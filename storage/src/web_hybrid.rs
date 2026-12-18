@@ -679,3 +679,99 @@ mod tests {
         assert_ne!(content_stamp(b"abc"), content_stamp(b"abc\0"));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wasm_bindgen_test::*;
+
+    wasm_bindgen_test_configure!(run_in_browser);
+
+    #[wasm_bindgen_test(async)]
+    async fn v3_publication_is_idb_only_and_a_rejected_opfs_candidate_cannot_poison_exact_reads() {
+        let name = format!(
+            "cell-v3-mirror-{}-{}",
+            js_sys::Date::now(),
+            js_sys::Math::random()
+        );
+        let storage = WebHybridStorage::open(&name).await.unwrap();
+        let ctx = OperationContext::default();
+        let new_segment: VirtualPath = "project://.cell/document-storage/segments/new.dat"
+            .parse()
+            .unwrap();
+        storage
+            .write_atomic_async(&new_segment, b"new", &ctx)
+            .await
+            .unwrap();
+        let batch_segment: VirtualPath = "project://.cell/document-storage/segments/batch.dat"
+            .parse()
+            .unwrap();
+        storage
+            .apply_batch_atomic_async(
+                &[StorageMutation::Write {
+                    path: batch_segment.clone(),
+                    bytes: b"batch".to_vec(),
+                }],
+                &ctx,
+            )
+            .await
+            .unwrap();
+
+        // A separate IDB connection sees both authoritative writes.
+        let indexed_db = WebStorage::open(&name).await.unwrap();
+        assert_eq!(
+            indexed_db.read_async(&new_segment, &ctx).await.unwrap(),
+            b"new"
+        );
+        assert_eq!(
+            indexed_db.read_async(&batch_segment, &ctx).await.unwrap(),
+            b"batch"
+        );
+
+        let mirror = storage
+            .opfs
+            .as_ref()
+            .expect("OPFS browser acceptance requires OPFS");
+        assert!(mirror.file(&new_segment, false).await.is_err());
+        assert!(mirror.file(&batch_segment, false).await.is_err());
+
+        let old_segment: VirtualPath = "project://.cell/document-storage/segments/old.dat"
+            .parse()
+            .unwrap();
+        indexed_db
+            .write_atomic_async(&old_segment, b"auth", &ctx)
+            .await
+            .unwrap();
+        mirror.write(&old_segment, b"fake").await.unwrap();
+        let range = ByteRange::new(0, 4);
+        assert_eq!(
+            storage.read_async(&old_segment, &ctx).await.unwrap(),
+            b"auth"
+        );
+        assert_eq!(
+            storage
+                .read_range_async(&old_segment, range, &ctx)
+                .await
+                .unwrap(),
+            b"auth"
+        );
+        assert!(matches!(
+            storage.read_range_candidate_async(&old_segment, range, &ctx).await.unwrap(),
+            StorageRangeCandidate::Mirror(bytes) if bytes == b"fake"
+        ));
+        storage.reject_range_mirror(&old_segment);
+        assert_eq!(
+            storage
+                .read_range_authoritative_async(&old_segment, range, &ctx)
+                .await
+                .unwrap(),
+            b"auth"
+        );
+        assert!(matches!(
+            storage.read_range_candidate_async(&old_segment, range, &ctx).await.unwrap(),
+            StorageRangeCandidate::Authoritative(bytes) if bytes == b"auth"
+        ));
+        // Quarantine never mutates either copy; an offline cache sweep owns eviction.
+        assert_eq!(mirror.read(&old_segment, &ctx).await.unwrap(), b"fake");
+    }
+}

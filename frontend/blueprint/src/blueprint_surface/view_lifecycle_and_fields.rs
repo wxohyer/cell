@@ -20,7 +20,11 @@ impl View {
             shared.debug_surface.debug_canvas = Some(id);
             shared.canvas_ids.insert(id);
         }
-        let graph_view_key = state.borrow().author.context.map(BlueprintEditContext::view_key);
+        let graph_view_key = state
+            .borrow()
+            .author
+            .context
+            .map(BlueprintEditContext::view_key);
         let organization_context = state.borrow().author.context;
         let seen_debug_transition_seq = state.borrow().debug_surface.debug.transition_seq;
         let node_search = NodeSearch::new(state.clone());
@@ -124,10 +128,13 @@ impl View {
     pub(super) fn released_fusion_valid(&self, effect: ReleasedFusion) -> bool {
         let s = self.state.borrow();
         let same_document = s
-            .author.context
+            .author
+            .context
             .or(s.author.author_context)
             .map(|c| c.same_graph(effect.context))
-            .unwrap_or(s.author.graph_owner == Some(effect.context.view_key()) && s.busy && !s.read_only);
+            .unwrap_or(
+                s.author.graph_owner == Some(effect.context.view_key()) && s.busy && !s.read_only,
+            );
         let backed = s.pending.pending_wire.as_ref().is_some_and(|pending| {
             pending.context == effect.context
                 && matches!(&pending.kind, BlueprintEditKind::Connect { from_node, from_pin, to_node, to_pin }
@@ -157,7 +164,8 @@ impl View {
                     })
                 } && self.transform(d) == (effect.origin, effect.scale)
                     && (s
-                        .author.context
+                        .author
+                        .context
                         .is_none_or(|c| c.document_revision == effect.context.document_revision)
                         || d.connections
                             .iter()
@@ -167,14 +175,18 @@ impl View {
     pub(super) fn retracting_wire_valid(&self, effect: &RetractingWire) -> bool {
         let s = self.state.borrow();
         let same_document = s
-            .author.context
+            .author
+            .context
             .or(s.author.author_context)
             .map(|c| c.same_graph(effect.context))
-            .unwrap_or(s.author.graph_owner == Some(effect.context.view_key()) && s.busy && !s.read_only);
+            .unwrap_or(
+                s.author.graph_owner == Some(effect.context.view_key()) && s.busy && !s.read_only,
+            );
         same_document
             && !s.read_only
             && self.bounds == effect.bounds
-            && s.author.document
+            && s.author
+                .document
                 .as_ref()
                 .is_some_and(|d| self.transform(d) == (effect.origin, effect.scale))
     }
@@ -241,7 +253,8 @@ impl View {
         if self
             .state
             .borrow()
-            .pending.field_select
+            .pending
+            .field_select
             .is_some_and(|(source, _)| source == self.inline_editor.field_select.id())
         {
             self.state.borrow_mut().pending.field_select = None;
@@ -250,22 +263,28 @@ impl View {
         self.inline_editor.field = None;
         self.inline_editor.field_inline = None;
         self.inline_editor.literal_pin = None;
-        self.inline_editor.field_input
+        self.inline_editor
+            .field_input
             .update_interaction(eui::EventState::default());
         self.inline_editor.field_input.set_enabled(false);
         self.inline_editor.field_input.set_text("");
         self.inline_editor.field_input.clear_error();
         self.inline_editor.field_input.style_mut().min_size = Vec2::new(20., 24.);
-        self.inline_editor.field_input.layout(self.bounds.min, Vec2::ZERO);
+        self.inline_editor
+            .field_input
+            .layout(self.bounds.min, Vec2::ZERO);
         self.inline_editor.field_select.set_enabled(false);
         self.inline_editor.field_select.set_open(false);
-        self.inline_editor.field_select.layout(self.bounds.min, Vec2::ZERO);
+        self.inline_editor
+            .field_select
+            .layout(self.bounds.min, Vec2::ZERO);
         self.dirty = true;
     }
     pub(super) fn field_kind(&self, field: FieldLease) -> Option<FieldEditorKind> {
         let s = self.state.borrow();
         let node = s
-            .author.document
+            .author
+            .document
             .as_ref()
             .and_then(|document| document.node(field.node))?;
         if let Some(pin) = self.inline_editor.literal_pin {
@@ -289,7 +308,8 @@ impl View {
         }
         let state = self.state.borrow();
         if self
-            .interaction.gesture_selection
+            .interaction
+            .gesture_selection
             .as_ref()
             .is_some_and(|(primary, nodes)| {
                 state.selection.selected != *primary || state.selection.selected_nodes != *nodes
@@ -336,20 +356,25 @@ impl View {
         let delivered = match state.author.author_context {
             Some(author) => author == context,
             None => state
-                .viewport.geometry
+                .viewport
+                .geometry
                 .is_some_and(|geometry| geometry.context == context),
         };
         if !delivered {
             return None;
         }
         let document = state.author.document.as_ref()?;
-        if self.transform(document) != (painted.origin, painted.scale) {
+        let (origin, scale) = self.transform(document);
+        if scale != painted.scale
+            || (origin != painted.origin
+                && self.interaction.previous_edge_origin.get() != Some(painted.origin))
+        {
             return None;
         }
         Some(CanvasGeometry {
             widget: self.id,
             bounds: painted.bounds,
-            origin: painted.origin,
+            origin,
             scale: painted.scale,
             context,
             lease: state.viewport.geometry_lease,
@@ -358,7 +383,8 @@ impl View {
     pub(super) fn gesture_at_presented_bounds(&self) -> bool {
         self.gesture_valid()
             && self
-                .interaction.gesture_geometry
+                .interaction
+                .gesture_geometry
                 .is_some_and(|geometry| geometry.bounds == self.bounds)
     }
     pub(super) fn cancel_stale(&mut self) {
@@ -398,12 +424,14 @@ impl View {
         if self.inline_editor.field.is_some_and(|f| {
             !self.editable(f.context)
                 || self.state.borrow().selection.selected != Some(f.node)
-                || self.state.borrow().selection.selected_nodes != self.inline_editor.field_selection
+                || self.state.borrow().selection.selected_nodes
+                    != self.inline_editor.field_selection
                 || (self.field_uses_select(f)
                     && !self
                         .state
                         .borrow()
-                        .pending.field_select
+                        .pending
+                        .field_select
                         .is_some_and(|(source, _)| source == self.inline_editor.field_select.id()))
         }) {
             self.cancel_field();
@@ -433,7 +461,8 @@ impl View {
         self.inline_editor.event_once_menu.set_visible(false);
         let mut state = self.state.borrow_mut();
         if state
-            .org.organization_menu
+            .org
+            .organization_menu
             .as_ref()
             .is_some_and(|lease| lease.menu == self.inline_editor.event_once_menu.id())
         {
@@ -441,7 +470,8 @@ impl View {
             state.context_flow_pin = None;
         }
         if state
-            .debug_surface.debug_menu
+            .debug_surface
+            .debug_menu
             .is_some_and(|lease| lease.menu == self.inline_editor.event_once_menu.id())
         {
             state.debug_surface.debug_menu = None;
@@ -481,7 +511,10 @@ impl View {
                             | blueprint_editor::NodeTemplate::InputEvent
                     ) || (real_node.template == blueprint_editor::NodeTemplate::GetBinding
                         && state.widget_refs.widget_reference_context == state.author.context
-                        && state.widget_refs.widget_reference_capabilities.contains_key(&node)))
+                        && state
+                            .widget_refs
+                            .widget_reference_capabilities
+                            .contains_key(&node)))
             });
             (geometry, state.debug_surface.debug.context, origin, scale)
         };
@@ -502,7 +535,8 @@ impl View {
         } else if let Some(label) = self
             .state
             .borrow()
-            .author.document
+            .author
+            .document
             .as_ref()
             .and_then(|document| document.node(node))
             .and_then(|node| match node.template {
@@ -512,7 +546,9 @@ impl View {
             })
         {
             (
-                self.inline_editor.event_once_menu.add_item(eui::MenuItem::new(label)),
+                self.inline_editor
+                    .event_once_menu
+                    .add_item(eui::MenuItem::new(label)),
                 None,
                 None,
             )
@@ -520,7 +556,8 @@ impl View {
             let (value, text) = self
                 .state
                 .borrow()
-                .widget_refs.widget_reference_capabilities
+                .widget_refs
+                .widget_reference_capabilities
                 .get(&node)
                 .copied()
                 .unwrap_or_default();
@@ -531,7 +568,8 @@ impl View {
             if self
                 .state
                 .borrow()
-                .widget_refs.widget_reference_labels
+                .widget_refs
+                .widget_reference_labels
                 .get(&node)
                 .is_some_and(|(_, missing)| *missing)
             {
@@ -547,20 +585,23 @@ impl View {
         let debug_menu = debug_context.map(|context| {
             let state = self.state.borrow();
             let marker = state
-                .debug_surface.debug
+                .debug_surface
+                .debug
                 .markers
                 .get(&node)
                 .filter(|marker| marker.configured);
-            let toggle_or_remove =
-                self.inline_editor.event_once_menu
-                    .add_item(eui::MenuItem::new(if marker.is_some() {
-                        "移除断点"
-                    } else {
-                        "添加断点"
-                    }));
+            let toggle_or_remove = self
+                .inline_editor
+                .event_once_menu
+                .add_item(eui::MenuItem::new(if marker.is_some() {
+                    "移除断点"
+                } else {
+                    "添加断点"
+                }));
             let enabled = marker.map(|marker| {
                 (
-                    self.inline_editor.event_once_menu
+                    self.inline_editor
+                        .event_once_menu
                         .add_item(eui::MenuItem::new(if marker.enabled {
                             "禁用断点"
                         } else {
@@ -583,7 +624,11 @@ impl View {
             }
         });
         self.add_organization_to_node_menu();
-        if !self.inline_editor.event_once_menu.open_at(position, self.bounds) {
+        if !self
+            .inline_editor
+            .event_once_menu
+            .open_at(position, self.bounds)
+        {
             let mut state = self.state.borrow_mut();
             state.org.organization_menu = None;
             state.debug_surface.debug_menu = None;
@@ -674,12 +719,20 @@ impl View {
             let rect = Rect::from_min_max(min, min + Vec2::new(width, height));
             self.inline_editor.field_input.style_mut().min_size = rect.size();
             self.inline_editor.field_input.layout(rect.min, rect.size());
-            self.inline_editor.field_select.set_available_bounds(self.bounds);
-            self.inline_editor.field_select.layout(rect.min, rect.size());
+            self.inline_editor
+                .field_select
+                .set_available_bounds(self.bounds);
+            self.inline_editor
+                .field_select
+                .layout(rect.min, rect.size());
             return;
         }
-        self.inline_editor.field_input.layout(self.bounds.min, Vec2::ZERO);
-        self.inline_editor.field_select.layout(self.bounds.min, Vec2::ZERO);
+        self.inline_editor
+            .field_input
+            .layout(self.bounds.min, Vec2::ZERO);
+        self.inline_editor
+            .field_select
+            .layout(self.bounds.min, Vec2::ZERO);
     }
     pub(super) fn begin_field_at(
         &mut self,
@@ -717,11 +770,14 @@ impl View {
             .field_kind(lease)
             .map(field_editor_label)
             .unwrap_or("值");
-        self.inline_editor.field_input.set_placeholder(format!("输入{label}"));
+        self.inline_editor
+            .field_input
+            .set_placeholder(format!("输入{label}"));
         if self.field_uses_select(lease) {
             let state = self.state.borrow();
             let options = state
-                .author.document
+                .author
+                .document
                 .as_ref()
                 .and_then(|document| document.node(lease.node))
                 .map(|node| state.inspector_choices(node, lease.field))
@@ -735,7 +791,8 @@ impl View {
             self.inline_editor.field_select.set_value(Some(&value));
             drop(state);
             self.inline_editor.field_select.set_enabled(true);
-            self.state.borrow_mut().pending.field_select = Some((self.inline_editor.field_select.id(), lease));
+            self.state.borrow_mut().pending.field_select =
+                Some((self.inline_editor.field_select.id(), lease));
         } else {
             self.inline_editor.field_input.set_text(value);
             self.inline_editor.field_input.select_all();
@@ -770,18 +827,22 @@ impl View {
                 self.dirty = true;
                 return true;
             }
-            self.literal_edit(field, pin, self.inline_editor.field_input.text()).map(|kind| (kind, false))
+            self.literal_edit(field, pin, self.inline_editor.field_input.text())
+                .map(|kind| (kind, false))
         } else {
             let s = self.state.borrow();
-            s.author.document
+            s.author
+                .document
                 .as_ref()
                 .and_then(|d| d.node(field.node))
                 .ok_or_else(|| "节点已变化".to_owned())
                 .and_then(|node| {
-                    parse_field(node, field.field, self.inline_editor.field_input.text()).map(|kind| {
-                        let unchanged = field_feedback::unchanged(node, field.field, &kind);
-                        (kind, unchanged)
-                    })
+                    parse_field(node, field.field, self.inline_editor.field_input.text()).map(
+                        |kind| {
+                            let unchanged = field_feedback::unchanged(node, field.field, &kind);
+                            (kind, unchanged)
+                        },
+                    )
                 })
         };
         let result = result.and_then(|(kind, unchanged)| {
@@ -796,7 +857,10 @@ impl View {
         match result {
             Ok((kind, unchanged)) => {
                 if self.inline_editor.literal_pin.is_some() {
-                    self.state.borrow_mut().edits.push(BlueprintEditAction { context: field.context, kind });
+                    self.state.borrow_mut().edits.push(BlueprintEditAction {
+                        context: field.context,
+                        kind,
+                    });
                 } else if !unchanged {
                     self.state.borrow_mut().queue_field(
                         field,
@@ -813,7 +877,8 @@ impl View {
             }
             Err(error) => {
                 self.inline_editor.field_error = Some(error);
-                self.inline_editor.field_input
+                self.inline_editor
+                    .field_input
                     .set_error(self.inline_editor.field_error.clone().unwrap_or_default());
                 self.dirty = true;
                 false
@@ -848,7 +913,8 @@ impl View {
                 FieldEditorKind::Color => "RGBA 0–1".into(),
                 _ => String::new(),
             });
-            self.inline_editor.field_input
+            self.inline_editor
+                .field_input
                 .set_error(self.inline_editor.field_error.clone().unwrap_or_default());
             self.dirty = true;
             return;
@@ -858,7 +924,8 @@ impl View {
         } else {
             let state = self.state.borrow();
             state
-                .author.document
+                .author
+                .document
                 .as_ref()
                 .and_then(|document| document.node(field.node))
                 .is_some_and(|node| parse_field(node, field.field, &filtered).is_ok())

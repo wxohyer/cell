@@ -598,3 +598,95 @@ fn wire_drag_uses_larger_margin_to_leave_room_for_new_node_creation() {
     );
     assert!(wire_vy < 0.);
 }
+
+#[test]
+fn wire_release_opens_node_search_immediately_after_edge_pan() {
+    use blueprint_editor::NodeTemplate;
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+    use eui::{PointerButton, PointerEvent, PointerEventKind, UiEventKind, UiScene};
+
+    let size = Vec2::new(1000., 600.);
+    let mut graph = BlueprintEditor::new();
+    let node = graph.add_node(NodeTemplate::BeginPlay, Vec2::new(120., 160.));
+    let graph = Arc::new(graph);
+    let context = BlueprintEditContext {
+        project: SystemIdGenerator.generate(),
+        asset: SystemIdGenerator.generate(),
+        graph: GraphTarget::Definition {
+            definition: SystemIdGenerator.generate(),
+            graph: SystemIdGenerator.generate(),
+        },
+        project_revision: cell_project::ProjectRevision::new(1),
+        document_revision: 1,
+    };
+    let views = BlueprintViews::new();
+    views.set_edit_context(Some(context), false, false);
+    views.sync_author_snapshot(graph.clone(), context, None, String::new());
+    let mut scene = UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+    scene.update(size, Default::default());
+    let id = scene.root().id();
+    let pin_pos = scene
+        .with_widget(id, |w| {
+            let v = w.as_any().downcast_ref::<View>().unwrap();
+            v.publish_geometry();
+            let (origin, scale) = v.transform(&graph);
+            v.pin_position(graph.node(node).unwrap(), 0, origin, scale)
+        })
+        .unwrap();
+    // 1. 按下输出引脚
+    scene.update_with_event(
+        size,
+        Default::default(),
+        UiEventKind::Pointer(PointerEvent {
+            kind: PointerEventKind::Down,
+            button: PointerButton::Primary,
+            position: pin_pos,
+            pressed: true,
+            modifiers: Default::default(),
+        }),
+    );
+    // 2. 拖到右侧大 margin 区域（距右边缘 120px < 220px）
+    let drop_pos = Vec2::new(880., pin_pos.y);
+    scene.update_with_event(
+        size,
+        Default::default(),
+        UiEventKind::Pointer(PointerEvent {
+            kind: PointerEventKind::Move,
+            button: PointerButton::Primary,
+            position: drop_pos,
+            pressed: true,
+            modifiers: Default::default(),
+        }),
+    );
+    // 3. 触发一帧边缘自动平移（此时尚未重新 paint 刷新 painted_canvas）
+    let panned = scene
+        .with_widget_mut(id, |w| {
+            let v = w.as_any_mut().downcast_mut::<View>().unwrap();
+            assert!(v.edge_velocity().x < 0.);
+            v.tick_edge_pan(0.016)
+        })
+        .unwrap();
+    assert!(panned);
+    // 4. 在 paint 前直接松开鼠标：必须打开节点创建面板
+    scene.update_with_event(
+        size,
+        Default::default(),
+        UiEventKind::Pointer(PointerEvent {
+            kind: PointerEventKind::Up,
+            button: PointerButton::Primary,
+            position: drop_pos,
+            pressed: false,
+            modifiers: Default::default(),
+        }),
+    );
+    let opened = scene
+        .with_widget(id, |w| {
+            w.as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .node_search
+                .visible()
+        })
+        .unwrap();
+    assert!(opened, "pin 拖动触发边缘平移后松手应打开节点创建面板");
+}

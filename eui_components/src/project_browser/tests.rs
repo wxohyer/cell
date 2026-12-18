@@ -1656,3 +1656,45 @@ fn delete_context_menu_is_immediate_for_assets_and_folders_and_rejects_readonly(
     );
     assert!(browser.request_selected_delete_action().is_none());
 }
+
+#[test]
+fn large_asset_view_virtualizes_semantics_children_to_viewport() {
+    use eui::BoundedSemanticsWidget;
+    let mut m = model();
+    let root_key = m
+        .items
+        .iter()
+        .find(|item| item.kind == ProjectExplorerItemKind::ProjectRoot)
+        .unwrap()
+        .key
+        .clone();
+    let template = m
+        .items
+        .iter()
+        .find(|item| item.parent_key.as_deref() == Some("assets"))
+        .unwrap()
+        .clone();
+    for i in 0..2000 {
+        let mut item = template.clone();
+        item.key = format!("asset-{i:04}");
+        item.parent_key = Some(root_key.clone());
+        item.label = format!("Asset {i}");
+        m.items.push(item);
+    }
+    let mut browser = ProjectBrowser::new();
+    browser.set_model(m).unwrap();
+    browser.set_view_mode(ProjectBrowserViewMode::List);
+    let mut scene = UiScene::new(browser);
+    scene.render(Vec2::new(640.0, 260.0));
+
+    let browser = scene
+        .root()
+        .as_any()
+        .downcast_ref::<ProjectBrowser>()
+        .unwrap();
+    let sem_count = browser.asset_view().semantics_children().len();
+    assert!(
+        sem_count > 0 && sem_count < 80,
+        "2000-item asset view must virtualize semantics_children to viewport, got {sem_count}"
+    );
+}

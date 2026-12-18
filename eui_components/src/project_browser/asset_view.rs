@@ -41,6 +41,7 @@ pub(super) struct ProjectAssetView {
     pub(super) dark_palette: Option<eui::ThemePalette>,
     semantic_context: String,
     semantic_epoch: Uuid,
+    last_clip: std::cell::Cell<Option<Rect>>,
 }
 
 impl ProjectAssetView {
@@ -67,6 +68,7 @@ impl ProjectAssetView {
             dark_palette: None,
             semantic_context: String::new(),
             semantic_epoch: Uuid::new_v4(),
+            last_clip: std::cell::Cell::new(None),
         }
     }
 
@@ -737,6 +739,7 @@ impl Widget for ProjectAssetView {
             return;
         }
         let clip = renderer.clip_rect().unwrap_or(self.bounds);
+        self.last_clip.set(Some(clip));
         for index in self.visible_range(clip, 0) {
             let item = &self.items[index];
             let bounds = self
@@ -923,10 +926,26 @@ impl eui::BoundedSemanticsWidget for ProjectAssetView {
     }
 
     fn semantics_children(&self) -> Vec<eui::SemanticsNode> {
-        self.items
-            .iter()
-            .enumerate()
-            .filter_map(|(index, item)| {
+        const VIRTUAL_SEMANTICS_THRESHOLD: usize = 128;
+        let range = if self.items.len() <= VIRTUAL_SEMANTICS_THRESHOLD {
+            0..self.items.len()
+        } else if let Some(clip) = self.last_clip.get() {
+            self.visible_range(clip, 1)
+        } else {
+            0..VIRTUAL_SEMANTICS_THRESHOLD
+        };
+        let mut indices: Vec<usize> = range.collect();
+        if let Some(focused) = self.focused_index
+            && focused < self.items.len()
+            && !indices.contains(&focused)
+        {
+            indices.push(focused);
+            indices.sort_unstable();
+        }
+        indices
+            .into_iter()
+            .filter_map(|index| {
+                let item = self.items.get(index)?;
                 let bounds = self.item_bounds(index)?;
                 let mut actions = Vec::new();
                 if item.capabilities.select {

@@ -25,11 +25,21 @@ impl UiScene {
         _frame: &mut UiFrame,
         scratch: &mut FrameRoutingScratch,
     ) {
+        let mut tree = self.build_semantics_tree();
         for len in (1..=path.len()).rev() {
-            let Some(tree) = self.build_semantics_tree() else {
+            let ancestor_has_clip = visit_widget_on_path(self.root(), &path[..len], |widget| {
+                widget.hit_test_children_clip().is_some()
+            })
+            .unwrap_or(false);
+            if !ancestor_has_clip {
+                continue;
+            }
+            let Some(current_tree) = tree.as_ref() else {
                 return;
             };
-            let (Some(node), Some(parent)) = (tree.find(target), tree.find(path[len - 1])) else {
+            let (Some(node), Some(parent)) =
+                (current_tree.find(target), current_tree.find(path[len - 1]))
+            else {
                 continue;
             };
             let target_bounds = node.bounds;
@@ -67,6 +77,7 @@ impl UiScene {
             if changed {
                 self.dirty = true;
                 scratch.event_paint_requested = true;
+                tree = self.build_semantics_tree();
             }
         }
     }

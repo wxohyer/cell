@@ -103,32 +103,28 @@ impl ProjectBrowser {
             self.model.state.back_stack.clear();
             self.model.state.forward_stack.clear();
         }
-        let valid_locations = self
-            .model.sources
-            .iter()
-            .filter(|(_, source)| source.source.capabilities.browse)
-            .flat_map(|(source_id, source)| {
-                source
-                    .items
-                    .values()
-                    .filter(|item| {
-                        matches!(
-                            item.kind,
-                            ProjectExplorerItemKind::ProjectRoot | ProjectExplorerItemKind::Folder
-                        )
-                    })
-                    .map(move |item| ProjectBrowserLocation {
-                        source_id: source_id.clone(),
-                        entry_key: item.key.clone(),
-                    })
-            })
-            .collect::<BTreeSet<_>>();
-        self.model.state
+        let is_valid_folder = |sources: &BTreeMap<String, SourceData>,
+                               location: &ProjectBrowserLocation| {
+            sources
+                .get(&location.source_id)
+                .filter(|source| source.source.capabilities.browse)
+                .and_then(|source| source.items.get(&location.entry_key))
+                .is_some_and(|item| {
+                    matches!(
+                        item.kind,
+                        ProjectExplorerItemKind::ProjectRoot | ProjectExplorerItemKind::Folder
+                    )
+                })
+        };
+        let sources = &self.model.sources;
+        self.model
+            .state
             .back_stack
-            .retain(|location| valid_locations.contains(location));
-        self.model.state
+            .retain(|location| is_valid_folder(sources, location));
+        self.model
+            .state
             .forward_stack
-            .retain(|location| valid_locations.contains(location));
+            .retain(|location| is_valid_folder(sources, location));
         let sources = &self.model.sources;
         let current_location = self.model.state.current_location.clone();
         let asset_view_visible = self.model.state.asset_view_visible;
@@ -412,16 +408,19 @@ impl ProjectBrowser {
             return;
         };
         let items = self
-            .model.sources
+            .model
+            .sources
             .get(&location.source_id)
             .filter(|source| source.source.capabilities.browse)
-            .map(|source| {
+            .and_then(|source| {
                 source
-                    .items
-                    .values()
-                    .filter(|item| item.parent_key.as_deref() == Some(location.entry_key.as_str()))
-                    .cloned()
-                    .collect::<Vec<_>>()
+                    .children_by_parent
+                    .get(location.entry_key.as_str())
+                    .map(|keys| {
+                        keys.iter()
+                            .filter_map(|key| source.items.get(key).cloned())
+                            .collect::<Vec<_>>()
+                    })
             })
             .unwrap_or_default();
         let selected_key = self

@@ -319,4 +319,5 @@ pub(super) struct SourceData {
     pub(super) explorer_state: ProjectExplorerState,
     pub(super) message: String,
     pub(super) items: BTreeMap<String, ProjectExplorerItem>,
+    pub(super) children_by_parent: BTreeMap<String, Vec<String>>,
 }

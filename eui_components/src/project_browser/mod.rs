@@ -611,6 +611,15 @@ fn validated_source_data(
         }
     }
     validate_parent_cycles(&items)?;
+    let mut children_by_parent: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (key, item) in &items {
+        if let Some(parent) = &item.parent_key {
+            children_by_parent
+                .entry(parent.clone())
+                .or_default()
+                .push(key.clone());
+        }
+    }
     Ok((
         source_id,
         SourceData {
@@ -619,6 +628,7 @@ fn validated_source_data(
             explorer_state: source_model.explorer.state,
             message: source_model.explorer.message,
             items,
+            children_by_parent,
         },
     ))
 }
@@ -640,10 +650,13 @@ fn tree_projection_matches(left: &SourceData, right: &SourceData, include_assets
 }
 
 fn direct_children_match(left: &SourceData, right: &SourceData, parent: &str) -> bool {
-    let direct = |item: &&ProjectExplorerItem| item.parent_key.as_deref() == Some(parent);
-    let mut left = left.items.values().filter(direct);
-    let mut right = right.items.values().filter(direct);
-    left.by_ref().eq(right.by_ref())
+    let left_keys = left.children_by_parent.get(parent).map(Vec::as_slice).unwrap_or(&[]);
+    let right_keys = right.children_by_parent.get(parent).map(Vec::as_slice).unwrap_or(&[]);
+    left_keys.len() == right_keys.len()
+        && left_keys
+            .iter()
+            .zip(right_keys.iter())
+            .all(|(lk, rk)| lk == rk && left.items.get(lk) == right.items.get(rk))
 }
 
 fn is_descendant_of(

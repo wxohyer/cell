@@ -310,6 +310,8 @@ async fn execute(
                 "removed_logical_bytes": maintenance.removed_logical_bytes,
                 "deferred_for_readers": maintenance.deferred_for_readers,
                 "reader_epoch": maintenance.reader_epoch,
+                "dense_segment_bytes": maintenance.dense_segment_bytes,
+                "compaction_budget_limited": maintenance.compaction_budget_limited,
             }))
         }
     }

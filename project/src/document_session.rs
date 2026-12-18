@@ -244,14 +244,24 @@ pub struct ProjectDocumentSessionState {
     pub publication_uncertain: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize)]
 pub struct ProjectDocumentMaintenanceReceipt {
     pub examined_segments: usize,
     pub dense_segment_bytes: u64,
     pub removed_segments: usize,
     pub removed_logical_bytes: u64,
     pub deferred_for_readers: bool,
+    pub compaction_budget_limited: bool,
     pub reader_epoch: u64,
+}
+
+/// Last completed maintenance result for this session. Reporting a failure
+/// does not modify the outcome of the already-completed document save.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(tag = "state", content = "detail", rename_all = "snake_case")]
+pub enum ProjectDocumentMaintenanceStatus {
+    Completed(ProjectDocumentMaintenanceReceipt),
+    Failed(crate::ProjectDiagnostic),
 }
 
 /// The project catalog has a different undo target from an open document.
@@ -279,6 +289,9 @@ pub trait ProjectDocumentSessionPort {
     fn maintain_document_storage(
         &self,
     ) -> ProjectSessionFuture<'_, ProjectDocumentMaintenanceReceipt>;
+    fn document_maintenance_status(&self) -> Option<ProjectDocumentMaintenanceStatus> {
+        None
+    }
     /// Small presentation preferences that travel with this project, outside Author/Saved.
     fn read_project_preference(&self, key: &str) -> ProjectSessionFuture<'_, Option<Vec<u8>>>;
     fn write_project_preference(&self, key: &str, bytes: Vec<u8>) -> ProjectSessionFuture<'_, ()>;

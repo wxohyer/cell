@@ -560,12 +560,21 @@ fn lost_dense_checkpoint_acknowledgement_resumes_original_physical_plan() {
         runtime::gc_native::LOSE_RELOCATION_ACK.with(|armed| armed.set(true));
         assert!(writer.maintain_document_storage().await.is_err());
         assert!(writer.state().unwrap().publication_uncertain);
+        assert!(matches!(
+            writer.document_maintenance_status(),
+            Some(ProjectDocumentMaintenanceStatus::Failed(diagnostic))
+                if diagnostic.code == ProjectErrorCode::RecoveryRequired
+        ));
         let fs = mount(&path, ProjectAccessMode::ReadOnly).unwrap();
         let installed = read_selected_head(&fs, &OperationContext::default())
             .await
             .unwrap();
         let recovered = writer.maintain_document_storage().await.unwrap();
         assert!(recovered.removed_segments >= 20);
+        assert_eq!(
+            writer.document_maintenance_status(),
+            Some(ProjectDocumentMaintenanceStatus::Completed(recovered))
+        );
         assert!(!writer.state().unwrap().publication_uncertain);
         assert_eq!(
             read_selected_head(&fs, &OperationContext::default())

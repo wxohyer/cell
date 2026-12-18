@@ -53,6 +53,18 @@ impl<S: AsyncStorage> ProjectDocumentSessionPort for Session<S> {
         })
     }
 
+    fn document_maintenance_status(&self) -> Option<ProjectDocumentMaintenanceStatus> {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            self.authorize_project_view().ok()?;
+            let required = requirement(self.project(), None, "project.checkpoint").ok()?;
+            self.check(&required).ok()?;
+            self.maintenance.as_ref()?.status()
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        None
+    }
+
     fn read_project_preference(&self, key: &str) -> ProjectSessionFuture<'_, Option<Vec<u8>>> {
         let path = preference_path(key);
         Box::pin(async move {

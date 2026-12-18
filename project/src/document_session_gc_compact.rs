@@ -2,6 +2,12 @@
 //! The copy and verification happen before reserving the publication lane.
 use super::*;
 
+pub(super) enum CompactAttempt {
+    Deferred,
+    BudgetLimited,
+    Installed(u64),
+}
+
 impl Runner {
     pub(super) fn has_relocation(&self) -> bool {
         self.state
@@ -41,10 +47,12 @@ impl Runner {
         reader: &Reader<'_, DesktopFsStorage>,
         head: &DocumentStorageHead,
         image: BlobId,
-    ) -> Result<Option<u64>> {
+    ) -> Result<CompactAttempt> {
         let command = SystemIdGenerator.generate();
         let prepared = match pollster::block_on(pack(reader, head, image, command)) {
-            Err(error) if error.code == ProjectErrorCode::BudgetExceeded => return Ok(None),
+            Err(error) if error.code == ProjectErrorCode::BudgetExceeded => {
+                return Ok(CompactAttempt::BudgetLimited);
+            }
             result => result?,
         };
         if self
@@ -52,13 +60,13 @@ impl Runner {
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
         {
-            return Ok(None);
+            return Ok(CompactAttempt::Deferred);
         }
         let _lane = Publishing(&self.publishing);
         let publication = {
             let mut state = self.unchanged(image)?;
             if !state.opened.is_empty() || state.saved_preview.is_some() {
-                return Ok(None);
+                return Ok(CompactAttempt::Deferred);
             }
             let publication = Arc::new(Publication {
                 relocating: true,
@@ -74,7 +82,7 @@ impl Runner {
             publication
         };
         self.install_relocation(&publication)?;
-        Ok(Some(
+        Ok(CompactAttempt::Installed(
             publication
                 .plan
                 .inventory_entries()

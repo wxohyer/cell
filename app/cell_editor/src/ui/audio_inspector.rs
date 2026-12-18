@@ -22,7 +22,7 @@ const MAX_ATTEMPTS: u8 = 3;
 /// sound object, including when two objects reference the same WAV.
 #[derive(Default)]
 pub(super) struct EffectAudio {
-    clips: BTreeMap<db::AssetId, AudioInspector>,
+    clips: BTreeMap<AssetVersion, AudioInspector>,
     voices: BTreeMap<LocalId, (AssetVersion, AudioPreview)>,
     wake: Option<eui_winit::HostWaker>,
     pub(super) audition: Option<(LocalId, AssetVersion)>,
@@ -49,7 +49,7 @@ impl EffectAudio {
         &self,
         scope: Option<AssetVersion>,
     ) -> (&str, Option<&Arc<AudioClip>>) {
-        match scope.and_then(|s| self.clips.get(&s.asset)) {
+        match scope.and_then(|s| self.clips.get(&s)) {
             Some(inspector) => inspector.effect_track(scope),
             None => ("等待声音资源…", None),
         }
@@ -153,8 +153,9 @@ async fn read_audio(
     if entry.asset != key.asset || entry.kind != db::AssetKind::Audio {
         return Err(invalid("声音资源身份无效"));
     }
-    let revision = entry
-        .saved_revision
+    let revision = key
+        .pinned
+        .or(entry.saved_revision)
         .ok_or_else(|| invalid("声音资源没有可用版本"))?;
     let blob = session
         .read_resource_blob(
@@ -230,7 +231,7 @@ impl CellEditor {
         let tracks: Vec<_> = asset
             .sound_objects()
             .filter_map(|sound| {
-                let scope = controller.audio_asset_version(sound.clip.asset)?;
+                let scope = controller.audio_reference_version(sound.clip)?;
                 let state = logic.audio_at(&sound.id, seconds, asset.tick_rate);
                 if state.is_none() && self.particle_workbench.selected_sound_id() != Some(&sound.id)
                 {
@@ -267,14 +268,14 @@ impl CellEditor {
         mixer.poll(device);
         mixer
             .clips
-            .retain(|asset, _| tracks.iter().any(|(_, s, _)| s.asset == *asset));
+            .retain(|scope, _| tracks.iter().any(|(_, s, _)| s == scope));
         let mut cursor = None;
         let mut error = None;
         let mut busy = mixer.clips.values().any(|clip| clip.tasks.is_pending());
         for (id, scope, state) in tracks {
-            // Decode at most one distinct asset at a time. Only scheduled or
+            // Decode at most one distinct clip version at a time. Only scheduled or
             // selected objects need a decoded clip; the others are inert.
-            let clip = mixer.clips.entry(scope.asset).or_insert_with(|| {
+            let clip = mixer.clips.entry(scope).or_insert_with(|| {
                 let clip = AudioInspector::default();
                 if let Some(wake) = &mixer.wake {
                     clip.set_completion_waker(wake.clone());
@@ -478,7 +479,7 @@ mod tests {
         app.effect_audio.stop(&app.audio_device);
         let scope = app
             .project_controller
-            .audio_asset_version(sound.clip.asset)
+            .audio_reference_version(sound.clip)
             .unwrap();
         let session = app.project_controller.audio_asset_session(scope).unwrap();
         let info = pollster::block_on(read_audio(session.clone(), scope)).unwrap();
@@ -492,7 +493,7 @@ mod tests {
             ProjectResourceBlobRequest {
                 project: scope.project,
                 asset: scope.asset,
-                revision: meta.saved_revision.unwrap(),
+                revision: scope.pinned.or(meta.saved_revision).unwrap(),
                 role: "content".into(),
                 max_bytes: MAX_SOURCE_BYTES,
                 expected_project_revision: Some(scope.revision),
@@ -671,6 +672,56 @@ mod tests {
         assert!(
             app.audio_preview.asset().is_none(),
             "selection must never autoplay"
+        );
+
+
+        let floating = app.audio_asset_version().unwrap();
+        assert!(floating.pinned.is_none());
+        let session = app.project_controller.audio_asset_session(floating).unwrap();
+        let metadata = pollster::block_on(session.read_asset_metadata(
+            floating.project,
+            floating.asset,
+            floating.revision,
+        ))
+        .unwrap();
+        let pin = metadata.saved_revision.unwrap();
+        let pinned = app
+            .project_controller
+            .audio_reference_version(cell_3d::asset::AssetRef {
+                asset: floating.asset,
+                revision: Some(pin),
+            })
+            .unwrap();
+        assert_eq!(pinned.pinned, Some(pin));
+        assert_ne!(pinned, floating);
+        let exact = pollster::block_on(read_audio(
+            app.project_controller.audio_asset_session(pinned).unwrap(),
+            pinned,
+        ))
+        .unwrap();
+        assert_eq!(exact.clip.metadata.duration_seconds, 0.1);
+
+        let mut mixer = EffectAudio::default();
+        mixer.clips.insert(
+            pinned,
+            AudioInspector {
+                scope: Some(pinned),
+                result: Some(Ok(exact)),
+                ..Default::default()
+            },
+        );
+        assert!(mixer.effect_track(Some(pinned)).1.is_some());
+        assert!(mixer.effect_track(Some(floating)).1.is_none());
+
+        let missing = db::AssetRevisionId::from_bytes(1_u128.to_be_bytes()).unwrap();
+        assert_ne!(missing, pin);
+        let stale = AssetVersion {
+            pinned: Some(missing),
+            ..pinned
+        };
+        assert!(
+            pollster::block_on(read_audio(session, stale)).is_err(),
+            "an unavailable fixed revision must not play the current saved clip"
         );
     }
 }

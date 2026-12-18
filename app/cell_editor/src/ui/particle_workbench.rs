@@ -720,7 +720,7 @@ impl CellEditor {
             let panel = &self.particle_workbench.inspector;
             let scope = self
                 .project_controller
-                .audio_asset_version(sound.clip.asset);
+                .audio_reference_version(sound.clip);
             let auditioning = self.audio_preview.auditioning_effect()
                 && self
                     .effect_audio
@@ -2358,7 +2358,7 @@ impl CellEditor {
             .ok_or("声音对象已不存在")?;
         let scope = self
             .project_controller
-            .audio_asset_version(sound.clip.asset)
+            .audio_reference_version(sound.clip)
             .ok_or("特效音轨来源已变化")?;
         let (_, Some(clip)) = self.effect_audio.effect_track(Some(scope)) else {
             return Err("声音尚未就绪".into());

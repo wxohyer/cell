@@ -110,7 +110,7 @@ pub use image::{
     ImageHandle, ImageInfo, NineSlice, SharedImageAtlas, TextureDirtyRegion, UiTextureAtlas,
 };
 /// [`UiRuntime`] 消费的标准平台无关输入帧与修饰键快照。
-pub use input::{UiInputFrame, UiInputKey, UiKeypadKey, UiModifiers};
+pub use input::{UiInputFrame, UiInputKey, UiKeypadKey, UiModifiers, is_macos_host};
 /// UI 交互缓动的公共类型。
 pub use motion::{InteractionMotion, MotionTheme, OverlayMotion, TransitionSpec};
 /// 渲染器与描边样式。

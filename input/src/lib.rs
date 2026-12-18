@@ -26,6 +26,22 @@ pub use event::{InputEvent, ModifierKey, ScrollUnit};
 pub use manager::{FileDrop, InputFrame, InputManager};
 #[cfg(feature = "ecs")]
 pub use plugin::UiInputPlugin;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static MACOS_HOST: AtomicBool = AtomicBool::new(cfg!(target_os = "macos"));
+
+/// 返回当前宿主操作系统是否为 macOS。
+///
+/// Native 平台默认为编译目标判定；Web (`wasm32`) 宿主在启动时通过浏览器 UA/platform 注入。
+pub fn is_macos_host() -> bool {
+    MACOS_HOST.load(Ordering::Relaxed)
+}
+
+/// 由平台宿主（例如 Web 浏览器入口）在初始化时设置当前操作系统是否为 macOS。
+pub fn set_macos_host(is_macos: bool) {
+    MACOS_HOST.store(is_macos, Ordering::Relaxed);
+}
+
 pub use ui::{
     UiFocusNavigation, UiGesture, UiGesturePhase, UiImePreedit, UiInputCollector, UiInputCommand,
     UiInputEvent, UiInputEventKind, UiInputFrame, UiInputKey, UiKeyBinding, UiKeyStroke, UiKeypadKey,

@@ -20,7 +20,7 @@ winit = { workspace = true }
 console_log = "1.1.0"
 getrandom = { workspace = true, features = ["wasm_js"] }
 wasm-bindgen-futures = "0.4"
-web-sys = { workspace = true, features = ["ClipboardEvent", "DataTransfer", "DomRect", "DragEvent", "FileList", "HtmlCanvasElement", "EventTarget", "WheelEvent"] }
+web-sys = { workspace = true, features = ["ClipboardEvent", "DataTransfer", "DomRect", "DragEvent", "FileList", "HtmlCanvasElement", "EventTarget", "Navigator", "WheelEvent", "Window"] }
 wasm-bindgen = { workspace = true }
 js-sys = { workspace = true }
 

@@ -534,7 +534,7 @@ impl ImageViewport {
             && let Some(mode) = press.navigation
         {
             // macOS 的 Blender 中键操作按观察方向移动；缩放和滚动手势有独立映射。
-            let delta = if cfg!(target_os = "macos")
+            let delta = if eui::is_macos_host()
                 && press.immediate
                 && matches!(mode, DragNavigation::Orbit | DragNavigation::Pan)
             {

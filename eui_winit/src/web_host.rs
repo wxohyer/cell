@@ -309,9 +309,19 @@ pub(crate) fn browser_pinch_delta(delta_y: f64, delta_mode: u32) -> Option<f32> 
         .then(|| (-pixels * 0.01).clamp(-0.5, 0.5) as f32)
 }
 
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn browser_is_macos_host(platform: &str, user_agent: &str) -> bool {
+    let platform = platform.to_ascii_lowercase();
+    if platform.contains("mac") {
+        return true;
+    }
+    let ua = user_agent.to_ascii_lowercase();
+    ua.contains("macintosh") || ua.contains("mac os x")
+}
+
 #[cfg(test)]
 mod web_pinch_tests {
-    use super::browser_pinch_delta;
+    use super::{browser_is_macos_host, browser_pinch_delta};
 
     #[test]
     fn ctrl_wheel_delta_preserves_pinch_direction_and_bounds() {
@@ -320,6 +330,23 @@ mod web_pinch_tests {
         assert_eq!(browser_pinch_delta(-1000., 0), Some(0.5));
         assert_eq!(browser_pinch_delta(f64::NAN, 0), None);
         assert_eq!(browser_pinch_delta(1., 9), None);
+    }
+
+    #[test]
+    fn browser_host_detection_distinguishes_macos_from_windows_and_linux() {
+        assert!(browser_is_macos_host("MacIntel", ""));
+        assert!(browser_is_macos_host(
+            "",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"
+        ));
+        assert!(!browser_is_macos_host(
+            "Win32",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
+        ));
+        assert!(!browser_is_macos_host(
+            "Linux x86_64",
+            "Mozilla/5.0 (X11; Linux x86_64)"
+        ));
     }
 }
 
@@ -475,6 +502,12 @@ mod web {
                 return;
             }
             self.initializing = true;
+            if let Some(browser) = web_sys::window() {
+                let navigator = browser.navigator();
+                let platform = navigator.platform().unwrap_or_default();
+                let user_agent = navigator.user_agent().unwrap_or_default();
+                input::set_macos_host(browser_is_macos_host(&platform, &user_agent));
+            }
             set_startup_status("WASM started · creating browser canvas…");
 
             let attributes = WindowAttributes::default()

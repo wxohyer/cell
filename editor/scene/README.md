@@ -308,7 +308,7 @@ operation mapper。新入口读取当前 accepted author document，保留调用
 `save_all_session_edits` lane。`created_scene_entities_from_changes` 从 accepted changes 提取新建
 实体供选择，不伪造具有耐久发布含义的 `Applied` 回执。
 
-契约与回归导航：[Memory-first 决策](../../docs/adr/0030-memory-first-editor-authoring.md)、
+契约与回归导航：[Memory-first 决策](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0030-memory-first-editor-authoring.md)、
 [文档分页与跨资源引用回归](tests/document_pages.rs)、[资源快照与缓存边界回归](tests/asset_resource_snapshot.rs)。
 
 ## 导航与验证
@@ -318,7 +318,7 @@ operation mapper。新入口读取当前 accepted author document，保留调用
 - [渐进场景读取](docs/progressive-scene-loading.md)
 - [共享 CPU 资源](docs/shared-cpu-resources.md)
 - [轻量 Scene、Prefab 与 3D 资源架构](../../docs/architecture/scene-document-system.md)
-- [输入、命令与作品权威契约](../../docs/architecture/editor-interaction-command-contract.md)
+- [输入、命令与作品权威契约](../../docs/architecture/constitution.md)
 
 ```bash
 cargo test --locked -p scene_editor

@@ -1,7 +1,7 @@
 # Render 模块说明
 
 `render` 提供共享 GPU 设备、UI 绘制、图集、矩阵转换和帧调度能力。
-三维入口见[静态 Scene/Model 预览](docs/static-scene-preview.md)，领域边界见 [ADR-0027](../docs/adr/0027-three-d-domain-and-effects.md)。
+三维入口见[静态 Scene/Model 预览](docs/static-scene-preview.md)，领域边界见 [ADR-0027](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0027-three-d-domain-and-effects.md)。
 
 `render` 默认不启用 Cargo feature；`pathtrace` 提供光追核心，`pathtrace-denoise-oidn` 在
 Native 上提供 CPU OIDN，并为 macOS 模型视口提供[Metal 完成帧降噪](docs/path-tracing.md)。Editor 默认构建包含 `pathtrace`，模型预览光追在系统设置里默认关闭。

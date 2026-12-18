@@ -158,7 +158,7 @@ LocalTarget 声明校验 Some；没有 Host 上下文的调用拒绝目标。Lib
 普通 AuthorValue/ScalarValue 的 Binding/Handle 禁止门保持。本模块只有数据和校验，
 SDK、Runtime、Command/Inspector 与双端实际运行须分别验收。
 
-字段形状见[契约](../docs/architecture/blueprint-function-library-contract-v1.md#b2a-绑定对象上下文声明)，
+字段形状见[契约](../docs/history/blueprint-function-library-contract-v1.md#b2a-绑定对象上下文声明)，
 阶段边界见[M6B2 方案](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-m6b2-plan.md)。
 
 ## 库来源名义类型（M4B）

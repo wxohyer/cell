@@ -622,7 +622,7 @@ Instance State、运行时 Transform、GPU Handle、空间索引、选中和 Giz
 - [Scene Editor 当前模块](../../editor/scene/README.md)
 - [轻量 Scene、Prefab 与 3D 资源文档系统](../architecture/scene-document-system.md)
 - [Scene Editor 视觉方向](../../design/products/cell-editor-family/README.md)
-- [UI Editor PRD](ui-editor-prd-v0.1.0.md)
+- [UI Editor PRD](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/product/ui-editor-prd-v0.1.0.md)
 - [Blueprint Editor PRD](blueprint-editor-prd-v0.1.0.md)
 
 ### 5.4 待确认项

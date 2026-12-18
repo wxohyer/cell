@@ -2,7 +2,7 @@
 
 > **Reference 代历史方案。** 保留用户批准、设计理由和阶段证据；下文的 P2–P6 排程、容量
 > 与旧格式不是当前承诺。当前工程从[文档分区设计](document-scoped-project-storage.md)与
-> [格式基线](format-baseline.md)入手；长期作者/恢复边界见[强制契约](project-memory-persistence-contract.md)。
+> [格式基线](format-baseline.md)入手；长期作者/恢复边界见[强制契约](constitution.md)。
 
 > 2026-10-30：用户认可当前新格式 600～700 节点 Blueprint 优先交付，接续以
 > [具体设计](blueprint-storage-700-design.md)和
@@ -23,10 +23,10 @@ P0/P1 与此前独立提交的事实保留。旧方案可从 Git 历史追溯。
 
 依据：[本次审查记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p6-design-review-2026-10-26.md)、
 [修订实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-authoring-implementation-plan.md)、
-[单一格式决策](../adr/0035-single-project-format-baseline.md)和
-[输入、Command 与作品权威契约](editor-interaction-command-contract.md)。
+[单一格式决策](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0035-single-project-format-baseline.md)和
+[输入、Command 与作品权威契约](constitution.md)。
 用户已取消旧项目格式兼容。批准的 canonical / Saved 合同见
-[ADR-0036](../adr/0036-canonical-author-documents-and-staged-persistence.md)；实现状态仍由阶段证据决定。
+[ADR-0036](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0036-canonical-author-documents-and-staged-persistence.md)；实现状态仍由阶段证据决定。
 
 ## 1. 推荐结论、历史动因与当前基线
 
@@ -52,7 +52,7 @@ P0/P1 与此前独立提交的事实保留。旧方案可从 Git 历史追溯。
 [能力矩阵](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p3-r4-capability-matrix.md)与
 [蓝图 V3](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-ui-workflow-v3.md)；本次未复跑其外部收据。
 22 Role / 21 typed、Folders/Archive/resource effects 与剩余根缺口见
-[生存期合同](project-object-liveness-contract.md)。整体 R4D/E/F、normal-project、页/容量和 GC
+[生存期合同](../history/project-object-liveness-contract.md)。整体 R4D/E/F、normal-project、页/容量和 GC
 不能从这些局部交付推定完成。历史审查详见[原记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p6-design-review-2026-10-26.md)。
 旧 Chrome、Native 并发和新 Native 结果属于各自候选，不能拼成当前版本总体通过。
 
@@ -242,7 +242,7 @@ working copy 的 ConfirmedAuthor Full 受控 read job，精确 Saved 和其它�
 未来 Chunked 的 revision.content/role/version/拒绝策略先审，生产发布/load/Saved witness/
 closure ledger 同片闭合；相关 Blueprint R4D producer/身份/Saved/恢复基线稳定后才进入 A1。
 B1 接 R4C 生命周期与大量 retired/墓碑/revision，B2 逐域接 R4D/E/F；C 从 A1 起逐项接线。
-读取协议与累计账本从 A0 起冻结，不等页写完才补。详见[根读取合同](document-root-read-contract.md)。
+读取协议与累计账本从 A0 起冻结，不等页写完才补。详见[根读取合同](../history/document-root-read-contract.md)。
 
 | 消费者 | 目标边界 |
 | --- | --- |

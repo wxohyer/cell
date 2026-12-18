@@ -1,5 +1,7 @@
 # Editor 输入、命令与作品权威契约
 
+> **历史归档契约。** 本文已迁入历史归档供设计追溯与旧基线对照，不作为当前现行接口或工程格式依据。现行最高准则见[最高架构宪法](../architecture/constitution.md)及 `.agents/rules/` 下的按需领域法。
+
 编辑回显、持久队列、保存、关闭和恢复同时遵守
 [项目内存权威、异步持久化与可靠恢复契约](project-memory-persistence-contract.md)。
 ProjectSession的已接受内存状态驱动当前作品，Draft保持临时；界面不以写后完整回读为
@@ -7,7 +9,7 @@ ProjectSession的已接受内存状态驱动当前作品，Draft保持临时；�
 
 > 状态：已采纳的强制架构约束，自 2026-09-10 起适用于所有 Editor 及新增编辑能力。
 > 本文规定必须遵守的边界，不表示现有调用链已全部完成迁移。
-> 决策见 [ADR-0029](../adr/0029-editor-input-command-authority.md)；当前缺口与验收里程碑见
+> 决策见 [ADR-0029](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0029-editor-input-command-authority.md)；当前缺口与验收里程碑见
 > [边界收敛记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/editor-boundary-adoption.md)。
 
 本文适用于 Blueprint、UI、Scene、资源编辑器、Project Browser，以及其 GUI、Agent、CLI、
@@ -28,7 +30,7 @@ ProjectSession的已接受内存状态驱动当前作品，Draft保持临时；�
 新增能力必须满足四条约束。功能测试通过、仅未引用 WindowEvent、仅没有直接写磁盘，均不足以
 证明已经满足本契约。旧实现只能作为待迁移事实，不能成为新增旁路的依据。
 
-[ADR-0030](../adr/0030-memory-first-editor-authoring.md) 批准分离“会话接受作品修改”与
+[ADR-0030](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0030-memory-first-editor-authoring.md) 批准分离“会话接受作品修改”与
 “正式项目发布”。确认时仍需完成接受前校验并安装完整作者结果；作者接受、恢复性持久化和
 精确 Saved 的承诺以[内存与恢复契约](project-memory-persistence-contract.md)为准。旧路径用
 `Applied` 表达其实际保证，不能推断为新路径已完成恢复同步或保存。
@@ -233,7 +235,7 @@ Project/db 经 Storage / AsyncStorage 做虚拟路径和字节 I/O。Native 路�
 
 同一逻辑项目只允许一个被授权的写入权威；跨窗口/Tab/远程端需要共享会话或遵守租约、并发与冲突
 协议，不能为每个编辑器打开独立写会话。Web 的 OPFS 镜像与 Native 的 Content 投影也不能成为另一套
-Catalog、History 或提交判据。保持 [Storage 边界](storage-system.md)和[现有依赖政策](dependencies.md)。
+Catalog、History 或提交判据。保持 [Storage 边界](../architecture/storage-system.md)和[现有依赖政策](../architecture/dependencies.md)。
 
 ## 新能力的评审与验收门禁
 

@@ -1,7 +1,7 @@
 # 三编辑器内存优先编辑与延迟发布改造方案
 
 > 当前规则更新（2026-11-01）：后续编码遵守已批准的
-> [项目内存权威、异步持久化与可靠恢复契约](project-memory-persistence-contract.md)。
+> [项目内存权威、异步持久化与可靠恢复契约](constitution.md)。
 > Draft、Accepted、RecoverySynced、Saved分开表达；接受前完成必要语义与资源准入，
 > 正常编辑不依赖写后完整回读。本文以下状态、接口和数字保留历史范围，与新契约不一致的
 > 实施规则由新契约取代，不表示当前实现已通过新增验收。
@@ -196,10 +196,10 @@ Session 管理，不是编辑器私有的第二份作者权威。只保存当前
 | `CreateCheckpoint` 充当“保存项目” | Save All 发布全部 dirty；Checkpoint 是独立可选操作 | 菜单和状态文案改名；检查点不再掩盖未保存作者修改。 |
 | 每次命令后完整 Scene/UI/Browser 回读 | 从 Session 局部 Diff 原位安装，异常才全读 | Blueprint → UI → Scene 切片接入，对比旧权威结果。 |
 
-[Editor 输入、Command 与作品权威契约](editor-interaction-command-contract.md)的“确认一次 Command”、
+[Editor 输入、Command 与作品权威契约](constitution.md)的“确认一次 Command”、
 ProjectSession 唯一权威和 Input 边界继续成立；其中把已接受编辑直接等同持久发布的文字，
-以及 [ADR-0029](../adr/0029-editor-input-command-authority.md) 对 Applied 的约定，须在批准后
-以新 ADR 明确替代。[ADR-0022](../adr/0022-project-publication-and-resource-lifecycle.md)
+以及 [ADR-0029](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0029-editor-input-command-authority.md) 对 Applied 的约定，须在批准后
+以新 ADR 明确替代。[ADR-0022](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0022-project-publication-and-resource-lifecycle.md)
 的正式发布/恢复保护继续用于 Save，不应被恢复日志旁路。
 早期[单属性事务局部化设计](editor-property-transaction-refactor.md)和
 [Web 蓝图局部编辑方案](web-blueprint-incremental-editing.md)默认“每次命令耐久发布”；
@@ -257,5 +257,5 @@ ProjectSession 唯一权威和 Input 边界继续成立；其中把已接受编�
 3. **风险预算**：建议恢复日志 250 ms 批量同步、64 MiB/10,000 条上限；允许最后一次同步后
    的操作在强杀/断电时损失；UI 显示可恢复状态，详细序号只用于诊断。
 
-上述三项按本方案默认值实施，并允许用户设置调整；[ADR-0030](../adr/0030-memory-first-editor-authoring.md)
+上述三项按本方案默认值实施，并允许用户设置调整；[ADR-0030](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0030-memory-first-editor-authoring.md)
 记录已批准的目标。在生产切换门禁通过前，现行耐久命令语义不变。

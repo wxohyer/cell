@@ -5,7 +5,7 @@
 > 本方案统一内置 Rust 函数与外部 WASM 函数的描述、作者引用和调用语义；未完成阶段不视为已可用能力。
 > 实施拆分与验收见[实施里程碑](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-milestones.md)。
 
-M0 已明确的字段与编码以[标量契约 v1](blueprint-function-library-contract-v1.md)和对应 Rust 校验为准；
+M0 已明确的字段与编码以[标量契约 v1](../history/blueprint-function-library-contract-v1.md)和对应 Rust 校验为准；
 本页描述总体范围及后续演进，不把后续 Bytes、复合类型或 Host 能力算作标量 v1。
 
 蓝图函数库允许开发者通过 Rust 标签发布函数，让用户从同一个节点面板查找、创建、连接和运行。
@@ -513,7 +513,7 @@ kind 区分解析/授权/输入/业务失败/trap/预算/输出/内部协议。r
 正式 Result 类型或失败分支作为后续语言能力，需与 VM 一同设计。
 
 M6A 已实现调用点显式的业务错误捕获并通过本版验收，决策见
-[ADR-0031](../adr/0031-library-business-error-capture.md)。普通调用仍保持前述首版行为。
+[ADR-0031](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0031-library-business-error-capture.md)。普通调用仍保持前述首版行为。
 仅有声明错误的 compute Task 可选择捕获；新增失败口和错误文本属于调用模式，不改
 外部成功合同。先核验实际错误 code/field，再决定捕获；系统错误仍终止调用链。
 编译及 Core 同时检查成功/失败分支的数据支配、循环结果退休和显式完整 Return，
@@ -693,6 +693,6 @@ Native 离线在无 Rust 工具链、无全局缓存环境验收；Web 离线明
 Draft/Undo/Redo、精确依赖保存冷重开、缺包无损、真实 Native/Web 与发布闭包。
 编译、单元测试、运行、视觉和分发是不同证据层。当前设计文档没有代替这些实现验收。
 
-相关约束：[输入与作品权威](editor-interaction-command-contract.md)、
+相关约束：[输入与作品权威](constitution.md)、
 [受控数据作者说明](../../editor/blueprint/docs/controlled-runtime-authoring.md)、
 [格式基线](format-baseline.md)、[验证矩阵](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/validation-matrix.md)。

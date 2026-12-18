@@ -77,7 +77,7 @@ CSS 样式表、选择器、变量、注释或转义语法；Vector Lab 的「�
 
 `cargo test --locked -p cell_graphics`；共享路径另执行 wasm32 检查。
 测试覆盖 SVG 语义、恶意复杂度、缓存旧帧、帧追加/分离/回滚引用。
-[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/canvas-svg-implementation-plan.md)、[ADR-0026](../docs/adr/0026-cpu-graphics.md)。
+[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/canvas-svg-implementation-plan.md)、[ADR-0026](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0026-cpu-graphics.md)。
 [渐变交付与验证](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/svg-gradient-acceptance.md)。
 
 ## 外部图像引用

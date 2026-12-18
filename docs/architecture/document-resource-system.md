@@ -9,13 +9,13 @@
 加载，不执行 Blueprint，也不解析渲染或办公文档的领域语义。
 
 对应决策见
-[ADR-0006：统一文档与资源存储](../adr/0006-document-resource-storage.md)，权限设计见
+[ADR-0006：统一文档与资源存储](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0006-document-resource-storage.md)，权限设计见
 [统一权限系统](permission-system.md)。
 
 项目级会话、单一 Explorer、跨领域命令和统一撤销历史的已批准编排架构见
 [项目会话、单一 Explorer 与统一事务系统](project-session-explorer.md)。该编排已由 cell_project
 在 db 之上实现，不改变 db 不拥有 UI、活动编辑器和应用生命周期的边界。作品修改同时遵守
-[Editor 输入、Command 与作品权威契约](editor-interaction-command-contract.md)。
+[Editor 输入、Command 与作品权威契约](constitution.md)。
 
 ## 需求范围
 

@@ -63,7 +63,7 @@ P1 后可以并行推进模型拖放与曲线工具，共同在 P3 验收。P4 �
 5. **命令与增量。** 输入经统一 Input 生成意图，拖动仅更新 Draft，确认一次 Project Command。GUI、Agent 和 CLI 共用领域校验。按资源、实例、路径和控制点身份生成正反 Diff，引用联动同一事务。针对当前 CFXD 壳先测写放大，若拆分资源或路径页，列明旧壳到新页的映射、版本兼容、回退与损坏检测。保持现行 Effect 正文预算，模型与贴图内容不拷进特效。
 6. **格式门槛。** 资源树重排优先使用现有字段。引入持久点身份、编辑专用引用、共享碰撞体或新运动类型前，提交字段表、默认值、旧样本映射、读写版本、迁移失败保护和回退验证。按[格式基线](../architecture/format-baseline.md)评审，不能假定严格解码器会忽略新字段。此计划不授权直接迁移现有工程。
 
-实施遵循[输入与作品权威](../architecture/editor-interaction-command-contract.md)、[存储与类型解耦](../architecture/storage-type-independence-contract.md)和[内存与持久化](../architecture/project-memory-persistence-contract.md)契约。选区、视角和求值缓存不成为作品权威。已接受修改立即从内存回显，分别呈现恢复同步与保存状态，持久化失败保留已接受内容。
+实施遵循[输入与作品权威](../architecture/constitution.md)、[存储与类型解耦](../architecture/constitution.md)和[内存与持久化](../architecture/constitution.md)契约。选区、视角和求值缓存不成为作品权威。已接受修改立即从内存回显，分别呈现恢复同步与保存状态，持久化失败保留已接受内容。
 
 ## 四冲程验收脚本
 

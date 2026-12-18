@@ -248,7 +248,7 @@ Enabled采用显式`NodeEnabledChanged`与真实属性/作者记录，完整Ref�
 NodeUpdated保持完整行语义；G1的公共enabled费用消费实际目标记录与同源行schema，
 不按degree预留全图重建，也不按模板名豁免费用。各操作的大图准入仍以实际闭包与
 本轮收据为准。nestedDiff严格使用`cell.semantic_diff`
-schema1，Snapshot仍1，无旧reader；见[ADR-0053](../../docs/adr/0053-enabled-state-semantic-diff.md)。
+schema1，Snapshot仍1，无旧reader；见[ADR-0053](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0053-enabled-state-semantic-diff.md)。
 
 其它结构修改仍使用带版本的可逆拓扑前后像，严格校验目标图、现有节点／边、
 展示及事件附属变化；字段和移动 Delta 保持当前格式。单次拓扑 Delta 最多 4 MiB，
@@ -288,7 +288,7 @@ Print String 的 `blueprint.text_color` 使用四个 `0–1` 的 RGBA 分量，A
 作者基线和最终槽位，并检查当前已知的退休身份；存活 Pin 保留身份。FormatText 和
 动态签名共用同一派生规则，缩参仍遵循原连接与 route 规则，Undo 恢复原身份与次序。
 正式请求实际需要新增 Pin 而缺少确认来源时拒绝；纯候选与 Draft 不获得项目写权限。
-具体合同见[ADR-0054](../../docs/adr/0054-confirmed-property-pin-birth.md)。本身份片仍在
+具体合同见[ADR-0054](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0054-confirmed-property-pin-birth.md)。本身份片仍在
 验证范围见当前实施记录；PinShape的限定通过不代替600/700长历史恢复。
 
 普通属性同值仍核对目标、类型、权限及基线，以不可持久化的临时 no-op proof 返回

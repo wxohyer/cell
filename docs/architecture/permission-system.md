@@ -10,7 +10,7 @@ Cell 需要让 Console、工程资源、Blueprint、场景、课件和未来远�
 统一的类型化 128 位表示。
 
 对应决策见
-[ADR-0005：独立权限基础模块](../adr/0005-shared-permission-foundation.md)。
+[ADR-0005：独立权限基础模块](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0005-shared-permission-foundation.md)。
 
 ## 设计目标
 

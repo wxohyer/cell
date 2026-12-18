@@ -1,18 +1,20 @@
 # 大文档 P0 冻结合同
 
+> **历史归档契约。** 本文已迁入历史归档供设计追溯与旧基线对照，不作为当前现行接口或工程格式依据。现行最高准则见[最高架构宪法](../architecture/constitution.md)及 `.agents/rules/` 下的按需领域法。
+
 > **历史阶段合同。** 保留用户授权与当时的 P0–P6 冻结边界，不用于判断当前工程的
-> 版本、历史上限或迁移支持。现行入口见[文档分区存储](document-scoped-project-storage.md)和
-> [格式基线](format-baseline.md)。
+> 版本、历史上限或迁移支持。现行入口见[文档分区存储](../architecture/document-scoped-project-storage.md)和
+> [格式基线](../architecture/format-baseline.md)。
 
 状态：P0 设计合同，2026-10-23。用户已批准 P0–P6 实施；本文冻结后续实现边界，
 不表示新作者接口、持久格式、容量或清理能力已经上线。源码基线为
 `e2bb9cbd`，工作分支 `codex/large-document-p0`。P0 的诊断实现和实际测量另行验收。
 
-本合同细化[总体设计](large-document-authoring-and-storage-design.md)与
+本合同细化[总体设计](../architecture/large-document-authoring-and-storage-design.md)与
 [实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-authoring-implementation-plan.md)，由
-[ADR-0034](../adr/0034-large-document-roots-and-chunk-storage.md)记录长期决策。
+[ADR-0034](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0034-large-document-roots-and-chunk-storage.md)记录长期决策。
 [输入、Command 与作品权威契约](editor-interaction-command-contract.md)及
-[ADR-0030](../adr/0030-memory-first-editor-authoring.md)继续有效。
+[ADR-0030](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0030-memory-first-editor-authoring.md)继续有效。
 下文的合同名表示职责与数据，不宣称已有同名 Rust 类型或 wire 字段。
 
 ## 1. 当前事实、目标及生效阶段

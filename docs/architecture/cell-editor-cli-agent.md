@@ -57,7 +57,7 @@ JSON 紧凑排版本身已经存在；本轮需要减少重复信息、补齐机
   prepared TTL 为 300 秒、receipt正文TTL为600秒；R3-C之后自动到期与显式ACK的小事实
   在同startup保留，4096条背压，不能在正文到期后重新接纳旧UUID。这些是资源上限，
   不是交互目标或跨重启持久去重。Core原CID事实独立保留，见
-  [ADR-0038](../adr/0038-command-result-facts-and-details.md)。
+  [ADR-0038](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0038-command-result-facts-and-details.md)。
 
 ### 2.1 已有演示记录提供的成本证据
 
@@ -356,5 +356,5 @@ MCP 后续复用同一 DTO、有效能力和服务，只发布当前模式允许
 其标准版本与兼容性在实施时对照官方规范验证。无需为 CLI 首期另起 MCP daemon，
 不依据静态 tools 列表推导目标 Host 可写。原 raw 接口继续服务现有脚本与诊断。
 
-本设计服从[输入、命令与作品权威契约](editor-interaction-command-contract.md)。
+本设计服从[输入、命令与作品权威契约](constitution.md)。
 Agent 的便利性来自共享服务和可发现的契约，不改变 Project/Document 的权威。

@@ -489,4 +489,4 @@ Core 在调用 Host 前按冻结错误目录预收有界诊断复制信用，与
 共享编译/准备校验追踪最近一次调用的 `then` 与 `failed` 支配关系，不能从失败路径读取旧成功值。
 Pure Function 图拒绝显式捕获控制流；普通同步 Function 仍可按数据需求求值。
 具体 profile、静态包与 App 运行门由
-[函数库契约](../docs/architecture/blueprint-function-library-contract-v1.md)及对应阶段证据管理。
+[函数库契约](../docs/history/blueprint-function-library-contract-v1.md)及对应阶段证据管理。

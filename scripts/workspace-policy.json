@@ -43,7 +43,8 @@
       "cell_permission",
       "cell_storage",
       "cell_semantics",
-      "db"
+      "db",
+      "cell_graphics"
     ],
     "db": [
       "cell_id",
@@ -352,6 +353,35 @@
       "cell_blueprint_function_wasm",
       "db",
       "cell_resources"
+    ],
+    "cell_editor_protocol": [
+      "cell_blueprint_function",
+      "cell_id"
+    ],
+    "cell_editor_host": [
+      "blueprint",
+      "blueprint_definition",
+      "blueprint_editor",
+      "cell_3d",
+      "cell_3d_tools",
+      "cell_blueprint_function",
+      "cell_blueprint_function_wasm",
+      "cell_editor_protocol",
+      "cell_id",
+      "cell_permission",
+      "cell_player",
+      "cell_project",
+      "cell_publish",
+      "cell_resources",
+      "cell_runtime",
+      "cell_semantics",
+      "cell_storage",
+      "cell_ui_eui",
+      "db",
+      "eui",
+      "math",
+      "scene_editor",
+      "ui_editor"
     ]
   },
   "exceptions": [
@@ -494,6 +524,27 @@
       "kind": "dev",
       "target": null,
       "reason": "ViewNavigation keyboard regressions consume canonical Space press/release through UiInputCollector and UiRuntime; this test-only edge disables input ECS defaults and adds no production input, platform host or domain dependency."
+    },
+    {
+      "source": "cell_editor_host",
+      "destination": "cell_release",
+      "kind": "dev",
+      "target": null,
+      "reason": "Headless publication tests inspect generated .cellapp release containers without adding release-reader dependencies to production authoring host."
+    },
+    {
+      "source": "cell_editor_host",
+      "destination": "cell_ui",
+      "kind": "dev",
+      "target": null,
+      "reason": "Headless UI automation tests construct neutral UI domain DTO fixtures without introducing Widget or frontend dependencies."
+    },
+    {
+      "source": "ui_editor_frontend",
+      "destination": "input",
+      "kind": "dev",
+      "target": null,
+      "reason": "UI editor frontend interaction regressions synthesize normalized input frames in tests; narrow input boundary remains preserved."
     }
   ],
   "edge_reasons": {
@@ -542,7 +593,12 @@
     "cell_editor_cli -> db": "CLI Host uses the shared typed ProjectId in result/source verification and the existing project/asset types in Host contract fixtures; it does not open repositories, load Content, or implement resource publication.",
     "cell_editor_cli -> cell_storage": "Optional Native pathtrace composition uses only the original typed CancellationToken to cancel and await the same recipe inspect/render future. It does not read or write Project/Storage, instantiate another Provider, implement a renderer, drop a live job on timeout, or grant permissions. The dependency is enabled by CLI pathtrace; oidn forwards that feature and the existing Editor OIDN adapter.",
     "eui_components -> input (dev)": "ViewNavigation keyboard regressions consume canonical Space press/release through UiInputCollector and UiRuntime; this test-only edge disables input ECS defaults and adds no production input, platform host or domain dependency.",
-    "cell_editor -> cell_perf": "Optional read-scale-benchmark composes target-neutral allocation diagnostics for controlled Native/Web QA; the default product feature set is unchanged, with no author/session authority or device ownership introduced."
+    "cell_editor -> cell_perf": "Optional read-scale-benchmark composes target-neutral allocation diagnostics for controlled Native/Web QA; the default product feature set is unchanged, with no author/session authority or device ownership introduced.",
+    "cell_project -> cell_graphics": "Bounded pure-CPU SVG structure validation during project asset transaction admission; introduces no UI, Widget, window or GPU dependency.",
+    "cell_editor_protocol -> cell_blueprint_function": "Shared automation wire schema reuses neutral function-library contract metadata types without execution backends.",
+    "cell_editor_protocol -> cell_id": "Shared MCP and automation wire envelopes carry typed Cell identities.",
+    "cell_editor_host -> cell_editor_protocol": "GUI/GPU-free formal ProjectSession and automation host serves the shared wire protocol and checked format inventory.",
+    "ui_editor_frontend -> input (dev)": "Test-only normalized input frame construction for UI workbench interaction regressions."
   },
   "feature_edges": [
     {

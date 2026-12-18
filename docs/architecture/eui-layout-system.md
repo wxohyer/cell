@@ -1,7 +1,7 @@
 # EUI 统一布局契约与编辑器接入详细设计
 
 状态：已批准，核心与编辑器接入已实施，综合验收中。日期：2026-09-09。设计核对基线：`0d766dd`。
-公共契约采纳决定见 [ADR-0028](../adr/0028-eui-slot-layout.md)；阶段完成情况见实施方案。
+公共契约采纳决定见 [ADR-0028](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0028-eui-slot-layout.md)；阶段完成情况见实施方案。
 
 本文定义 Slot、尺寸、百分比、对齐、AnchorPanel、OverlayPanel、输入和作者文档的目标契约。
 [实施方案](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/eui-layout-implementation-plan.md)负责阶段、改动入口、验收与回退。

@@ -1,13 +1,15 @@
 # 文档根读取合同：P4 前置
 
+> **历史归档契约。** 本文已迁入历史归档供设计追溯与旧基线对照，不作为当前现行接口或工程格式依据。现行最高准则见[最高架构宪法](../architecture/constitution.md)及 `.agents/rules/` 下的按需领域法。
+
 > 日期：2026-10-29。状态：已批准 P4-A0 提前启动的读取语义合同；**不是 P4 已实现或验收通过**。
 > 当前源码基线：`cb2e7972`（`codex/large-document-p1`，含蓝图界面 V3）。本次仅同步合同，
 > 未复跑历史验收；当前三条首片均见[阶段进展](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p4-p6-progress.md)。
 > 本文不定义新 ABI、wire 字段、role 或版本，不增加 writer/容量/配额。
 
 本文将 [输入、Command 与作品权威契约](editor-interaction-command-contract.md)、
-[ADR-0035 单基线](../adr/0035-single-project-format-baseline.md)与
-[ADR-0036 canonical 与精确 Saved](../adr/0036-canonical-author-documents-and-staged-persistence.md)
+[ADR-0035 单基线](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0035-single-project-format-baseline.md)与
+[ADR-0036 canonical 与精确 Saved](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0036-canonical-author-documents-and-staged-persistence.md)
 落实到读取方。执行顺序和退出条件见[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-authoring-implementation-plan.md)，
 逐消费者接线见[P4 清单](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/p4-document-reader-checklist.md)。
 

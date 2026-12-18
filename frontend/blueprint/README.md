@@ -333,7 +333,7 @@ Draft 代次，旧确认不清新草稿；IME preedit 不被规范化值覆盖�
 | `cell_graphics`、`cell_icons`、`math`、`render`、`wgpu` | 节点/连线几何、图标和可选 GPU 绘制缓存；设备与提交归 Host |
 
 本包不依赖 UI/Scene frontend 或 `app/cell_editor`；跨领域装配由 Host 完成。
-执行边界见[输入、命令与作品权威契约](../../docs/architecture/editor-interaction-command-contract.md)。
+执行边界见[输入、命令与作品权威契约](../../docs/architecture/constitution.md)。
 
 ## 验证与详细记录
 

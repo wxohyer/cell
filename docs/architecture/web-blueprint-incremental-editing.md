@@ -32,7 +32,7 @@ Worker 用于隔离主线程，局部算法用于降低总成本，两者都需�
 
 继续使用现有 Input、Project Command、Domain Adapter、Project Session、Storage Port，
 不另建 GUI 作者正文、独立历史或第二套保存服务。
-遵守[输入与作品权威契约](editor-interaction-command-contract.md)。
+遵守[输入与作品权威契约](constitution.md)。
 此前 Label 字号结果只是一个领域切片，不能证明 Blueprint 或 Web 已得到同样优化：
 见[实测及限制](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/property-font-correction-results-2026-09-19.md)。
 

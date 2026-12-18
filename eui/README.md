@@ -31,7 +31,7 @@ Inspector、浮动 Window、RetainerPanel 和 Descriptions 通过独立 Cargo fe
   包括 Workbench、ProjectBrowser、Plot 等，不计入本库基础控件总数。
 - [`eui_winit`](../eui_winit/README.md) 负责 Native/Web 窗口、Input、IME、剪贴板、
   调度和 GPU 适配；[eui_winit 的 Control 适配](../eui_winit/src/control.rs)提供帧策略接入。
-- 接入作品编辑遵守[输入、命令与作品权威契约](../docs/architecture/editor-interaction-command-contract.md)：
+- 接入作品编辑遵守[输入、命令与作品权威契约](../docs/architecture/constitution.md)：
   控件 Action / ViewModel 同步不能代替 Project Command，连续编辑先 Draft、确认后一次事务。
 - `StyleSheet::authoring_parse_shape` / `authoring_shape` / `authoring_resolve_shape`
   提供成功路径无分配的纯数字样式规模，解析和匹配复用正式规则。Work 与声明复制分项

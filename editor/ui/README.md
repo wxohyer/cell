@@ -16,7 +16,7 @@ JSON 使用两空格缩进；紧凑的当前 JSON 可以读取，字段、节点
 冷开先验证作者正文，再建立当前节点、
 名称、父子位置、曲线、公开 Slot 与行为附件的索引。确认编辑只替换受影响的记录和索引路径。
 UI 树与 Inspector 通过当前租约读取这些记录，保存、导出、运行冻结和显式完整读取从同一根物化。
-设计、命令范围与独立验收记录见[统一局部作者合同](../../docs/architecture/ui-local-authoring-contract.md)、
+设计、命令范围与独立验收记录见[统一局部作者合同](../../docs/history/ui-local-authoring-contract.md)、
 [命令重建计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/parabola-command-rebuild-plan.md)和[验证记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/parabola-command-rebuild-validation.md)。
 
 | 操作 | 修改与校验 |
@@ -37,8 +37,8 @@ v3 文档工程的内嵌图通过 `blueprint.library_call_create` 创建外部�
 控件输入先形成 Draft。GUI、CLI 和 Agent 在确认时提交同一个 Project Command。接受后通过
 作者租约或返回的双向 Diff 回显。权限、作者修订、撤销／重做、恢复同步和保存发布由
 ProjectSession 管理。未保存的 Accepted 数据可供继续编辑或运行，RecoverySynced 与 Saved
-分别核对。见[输入与命令契约](../../docs/architecture/editor-interaction-command-contract.md)与
-[项目内存权威与可靠恢复契约](../../docs/architecture/project-memory-persistence-contract.md)。
+分别核对。见[输入与命令契约](../../docs/architecture/constitution.md)与
+[项目内存权威与可靠恢复契约](../../docs/architecture/constitution.md)。
 
 ## UI 历史格式
 
@@ -77,7 +77,7 @@ Checkpoint 和精确 Saved 的同作业复用有各自的来源与规则约束�
 权限和既有历史仍须通过 Project 校验。正式 Hot 预算为 Work 512 MiB、Stage／Resident 各
 64 MiB。Cold 预算为 Work 64 GiB、Stage 8 GiB、Resident 2 GiB。有界 typed 作者根的留存上限与
 Cold Resident 共用 2 GiB。存储层的通用职责见
-[存储与具体类型解耦契约](../../docs/architecture/storage-type-independence-contract.md)。
+[存储与具体类型解耦契约](../../docs/architecture/constitution.md)。
 
 新建课件已通过 Preserve Save、独立进程冷重开及实际 Native、Web 运行验收。原定
 600／700 控件与各 1000 次 Undo／Redo 的压力验收已取消。实际覆盖范围与课件交付收据见
@@ -159,7 +159,7 @@ Cargo feature `memory-first-authoring` 转发给 `blueprint_editor` 和 `cell_pr
 编辑器组合根需启用 `ui_editor/memory-first-authoring`。UI 使用代码注册的 EUI 工厂与样式合同；
 保留外部来源的操作必须取得授权 descriptors。挂载资源显示实际的 OverlayPanel 头，调用方
 内容按真实 part 分区校验。完整 Inline 图使用 Blueprint 的索引子根；编译及运行通过独立冻结
-的作者输入进行。见[Memory-first 作者状态决策](../../docs/adr/0030-memory-first-editor-authoring.md)。
+的作者输入进行。见[Memory-first 作者状态决策](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0030-memory-first-editor-authoring.md)。
 
 固定根的查询可按选中的字段、kind 或页投影当前 Widget。GUI 识别的字段与边记录按真实旧值
 局部更新，无法完整解释的变更从正式租约刷新。完整快照、宽查询、导出或运行冻结可能遍历

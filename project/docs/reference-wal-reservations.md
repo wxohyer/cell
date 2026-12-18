@@ -24,7 +24,7 @@ Folders中的trash，Author/SelectedSaved/Published各有真实根。Saved index
 逻辑选择与物理发布分别校验。即使Author等于Selected，实际Published不同仍须真实
 保存及当前权限；无逻辑变化边不制造空checkpoint。恢复独立重算原CID对应历史身份，
 不再次分配Create/Copy身份，不改原Entry。详细字段、scope与平台任务合同见
-[ADR-0044](../../docs/adr/0044-resource-lifecycle-and-sparse-saved.md)，
+[ADR-0044](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0044-resource-lifecycle-and-sparse-saved.md)，
 分层验收见[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 
 ## 范围
@@ -61,7 +61,7 @@ saved_through；scope 的 frozen_cursor 与全局确认前缀分别验证。
 Host 在交付时再叠当前 grant，不能使用 worker 启动时的旧授权。canonical domain schema
 的完整 fingerprint 保持原义，能力限制另作 metadata。正常项目矩阵尚未闭合，
 `normal_project_ready` 保持 false；GUI、属性面板和渲染验收后置，Preview 不动。
-设计见 [ADR-0039](../../docs/adr/0039-reference-project-settings-and-effective-capabilities.md)，
+设计见 [ADR-0039](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0039-reference-project-settings-and-effective-capabilities.md)，
 动态结果与未验范围统一见[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 
 ## R4B1：目录持久根与正式创建
@@ -88,7 +88,7 @@ UndoSave不改作者或物理根。Checkpoint/Preserve沿原History合同，prev
 
 Port/CLI提供明确的folders-only三来源查询，不用Catalog/Explorer猜空目录；命名saved
 读SelectedSaved，Published为显式source。CreateFolder以外的目录生命周期仍未开放，
-normal_project_ready保持false。合同见[ADR-0040](../../docs/adr/0040-reference-project-folders-and-creation.md)，
+normal_project_ready保持false。合同见[ADR-0040](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0040-reference-project-folders-and-creation.md)，
 运行/继承/未验范围见[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 
 冷恢复shared state的嵌套future使用同原Budget的有界堆容器：调用factory前按实际
@@ -111,7 +111,7 @@ metadata作有界fresh投影（最多1999节点），独立batch经merge_charged
 显式保本次history实际keys，避免pending prefix差集抹掉重新需要的节点；实际编码、
 ledger、D声明、CAS及读回验证
 沿原预算；不放宽reader/ByteVerifiedCache或借全CAS存在抹漏项。普通接受保原缓存。
-有限代价与后续优化边界见[ADR-0041](../../docs/adr/0041-empty-folder-subtree-rename-and-move.md)。
+有限代价与后续优化边界见[ADR-0041](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0041-empty-folder-subtree-rename-and-move.md)。
 GUI/属性/渲染和Preview仍不在本片；目录Delete/Restore、含资产子树后续收口。
 
 ## R4B3：纯目录删除记录与原路径恢复
@@ -135,7 +135,7 @@ Folders lexical depth5/items24602/string6144；serde前按实际词法项数乘6
 SaveAll、Checkpoint/Preserve、N/tailM与UndoSave保整个bundle；即使活动集合已相同，
 trash不同仍dirty。部分scope不选目录；冷恢复hydrate完整活动集合与记录，不能用
 Catalog或缓存补全。保B1有界future与B2 fresh History metadata/final D carry，原闭包
-与字节校验不放宽。合同见[ADR-0042](../../docs/adr/0042-folder-trash-bundle-and-restore.md)，
+与字节校验不放宽。合同见[ADR-0042](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0042-folder-trash-bundle-and-restore.md)，
 动态结果、证据继承和本轮未验范围见[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 
 ## R4C1：已有资产路径与保存选择
@@ -161,7 +161,7 @@ VERSION不新增。所有proof进入原RequiredCollector/ledger/Source C/D与三
 同步Undo/SavedSelection所需Catalog缓存绑定原完整ObjectRef并typed重编码核对，只
 共享已验证Arc；尾重放token carrier有界并先预算，不提供CAS存在信用。保原有界
 cold future、fresh History metadata与final D carry。设计见
-[ADR-0043](../../docs/adr/0043-reference-asset-paths-and-saved-selection.md)，实际测试、
+[ADR-0043](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0043-reference-asset-paths-and-saved-selection.md)，实际测试、
 CLI/Native/真实IDB与未验范围见[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 
 ## 接受与预留
@@ -481,7 +481,7 @@ Native 文件、真实 Chrome IndexedDB、公有 Blueprint 模板及 Host/CLI �
 分别登记在[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。生成外部
 故障现场的 testcase 只证明真实 Unknown 现场可供接续，不计为恢复通过。实际 CLI、
 GUI 与冷开有各自门禁；R3-C 结果生命周期和 R3-D 其余后端故障仍单独推进。设计决策见
-[ADR-0037](../../docs/adr/0037-original-creation-recovery.md)。
+[ADR-0037](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0037-original-creation-recovery.md)。
 
 ## R3-C：原结果事实与可退休详情
 
@@ -507,7 +507,7 @@ typed成功结果缓存经弱Session+CID复核当前权限/可用性，不能保
 能交小事实，Unknown/Unsupported不授权正文。明确LegacySession沿旧缓存合同，外部
 完整fact Query对legacy仍Unsupported，不新增旧格式持久账。
 
-设计及CLI入口见[ADR-0038](../../docs/adr/0038-command-result-facts-and-details.md)和
+设计及CLI入口见[ADR-0038](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0038-command-result-facts-and-details.md)和
 [CLI文档](../../app/cell_editor_cli/README.md#原命令结果与详情过期)。本轮退出门以
 CLI/无界面编辑、Undo/Redo、Save、关闭重开与失败恢复，及Native真实文件/真实浏览器
 IDB底层验证为准。界面接线保留但GUI、属性面板、渲染验收另开阶段；Preview继续暂停。

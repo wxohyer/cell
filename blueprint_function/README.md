@@ -7,7 +7,7 @@ Rust 蓝图函数 SDK。普通 Rust 函数经标签生成静态 CallableSpec 和
 当前代码提供内置 Function、scalar/buffer/typed Task 的严格 Wire、编译期记录和 guest ABI。
 Native/Web 引擎、项目接入与 GUI 分别验收，不能因 SDK 示例运行就视为完成外部插件产品闭环。架构与阶段见
 [统一设计](../docs/architecture/blueprint-function-library-design.md)、
-[M0 标量契约](../docs/architecture/blueprint-function-library-contract-v1.md)。
+[M0 标量契约](../docs/history/blueprint-function-library-contract-v1.md)。
 
 ## 开发接口
 

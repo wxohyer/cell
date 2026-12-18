@@ -2,7 +2,7 @@
 
 本页记录 Scene 参考网格的实现合同与质量回归。网格由 render 的程序化 fullscreen Shader
 生成，使用 StaticCamera、StaticEnvironment 和可选的视口调色板；不生成作品实体或修改 Project / Document。
-输入、Command 和作者事务仍遵守[统一 Editor 边界](../../docs/architecture/editor-interaction-command-contract.md)。
+输入、Command 和作者事务仍遵守[统一 Editor 边界](../../docs/architecture/constitution.md)。
 
 ## 参考与取舍
 

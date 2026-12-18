@@ -31,7 +31,7 @@
 | 代码和资源都复用 | 复用现有 CPU/GPU 池，补材质不可变绑定共享、精确表示键与文档驻留租约 | 同一模型跨场景/预览复用；实例动画和相机不串；最后引用释放且在途完成才回收 |
 | 响应只能改善、不能退步 | 每阶段保留同输入基线；以端到端长尾、构建/读取/上传计数和资源峰值共同卡门禁 | 平均值改善不能掩盖 P99 退步；缩略图开关对比不引入长帧 |
 
-模块化继续遵守[输入、命令与作品权威契约](editor-interaction-command-contract.md)。
+模块化继续遵守[输入、命令与作品权威契约](constitution.md)。
 已批准的[内存优先作者会话](editor-memory-first-authoring-proposal-2026-09-23.md)是编辑响应的
 底层依赖；其[施工记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/editor-memory-first-implementation.md)仍有应用接入、
 保存并发和 Worker 门禁，本版不把这些未完成能力当作现状。

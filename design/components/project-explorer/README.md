@@ -9,7 +9,7 @@
 - 默认高度：280 logical px；同一运行态还原原几何，跨启动高度持久化尚未接线
 - 权威产品规范：[Project Browser 产品规范](../../../docs/product/ui/project-explorer.md)
 - 关联架构：[项目会话、单一 Project Browser 与统一事务系统](../../../docs/architecture/project-session-explorer.md)
-- 关联 ADR：[ADR-0017](../../../docs/adr/0017-project-session-single-explorer.md)
+- 关联 ADR：[ADR-0017](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0017-project-session-single-explorer.md)
 
 本目录原有 Project Explorer 资产保留为 v1 视觉基线。Project Browser v2 不再单独制作视觉原型，
 直接复用 EUI Workbench、TreeView、工具栏、面包屑、Tiles/List、Focus 和 Theme token 的现有

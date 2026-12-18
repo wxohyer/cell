@@ -227,7 +227,7 @@ conflict；Web 经 `WebProjectGenerationChannel`（BroadcastChannel）传播最�
 - [领域查询与准备命令](../../docs/architecture/project-domain-discovery.md)
 - [外部作者文件的接收](../../docs/architecture/project-external-changes.md)
 - [远程项目 Gateway 与会话协议](../../docs/architecture/remote-project-gateway.md)
-- [Input、Command 与作品权威契约](../../docs/architecture/editor-interaction-command-contract.md)
+- [Input、Command 与作品权威契约](../../docs/architecture/constitution.md)
 
 模块级合同（本目录）：[import-staging](import-staging.md)、[resource-package](resource-package.md)、
 [project-folder-import](project-folder-import.md)、[domain-relations](domain-relations.md)。

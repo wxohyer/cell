@@ -4,7 +4,7 @@
 [实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-debugging-implementation-2026-10-11.md)为准。
 它延续[个人断点](blueprint-personal-breakpoints.md)、
 [只读现场](blueprint-debug-inspection.md)与
-[输入、命令及作品权威契约](editor-interaction-command-contract.md)。
+[输入、命令及作品权威契约](constitution.md)。
 
 ## 唯一执行与真实身份
 

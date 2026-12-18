@@ -11,6 +11,14 @@
 | 渲染、课件与独立运行器 | [光追实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/path-tracing-implementation-progress-2026-10-05.md) · [内燃机 3D 实施](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/engine-courseware-3d-progress.md) · [运行器实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-implementation-progress.md) |
 | 系统改进与审计 | [系统改进验收](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/system-improvement-acceptance.md) · [项目可靠性审查](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-project-review-2026-09-07.md) · [早期三维源码审计](three-d-system-audit-2026-09-08.md) |
 
+## 已归档的早期契约与阶段合同
+
+以下原有契约原稿已由[最高架构宪法](../architecture/constitution.md)及 `.agents/rules/` 下的专项领域法提纯替代，封存于此供演进追溯、测试向量核对与旧代设计对照：
+
+- **原三大通用契约原稿**：[输入、命令与作品权威契约](editor-interaction-command-contract.md) · [项目内存权威、异步持久化与可靠恢复契约](project-memory-persistence-contract.md) · [存储与具体类型解耦契约](storage-type-independence-contract.md)
+- **函数库与跨语言 Wasm 详规及提案**：[蓝图函数库 M0–M3 契约 v1](blueprint-function-library-contract-v1.md) · [蓝图对象与跨语言 Wasm 契约提案](blueprint-object-wasm-contract-proposal.md)
+- **旧代存储与领域阶段合同**：[大文档 P0 冻结合同](large-document-p0-contracts.md) · [文档根读取合同（P4 前置）](document-root-read-contract.md) · [项目对象生存期合同（P5 前置）](project-object-liveness-contract.md) · [UI 当前作者根与局部变更合同](ui-local-authoring-contract.md) · [M7 内嵌蓝图资源复用与类型合同](embedded-blueprint-reuse-contract-2026-09-29.md)
+
 ## 渲染与 Web 验收
 
 - [首次完整应用与 Web 光追验收](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/full-acceptance-closure-2026-10-11/README.md) · [调整大小与首次管线准备](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/web-resize-cold-closure-2026-10-12/README.md) · [三材质生命周期](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/evidence/web-material-lifecycle-2026-10-12/README.md)。各批次的观察器、配方、浏览器与采样范围以各自记录为准。

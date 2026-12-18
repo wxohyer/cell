@@ -1,8 +1,10 @@
 # 蓝图函数库 M0 契约 v1
 
+> **历史归档契约。** 本文已迁入历史归档供设计追溯与旧基线对照，不作为当前现行接口或工程格式依据。现行最高准则见[最高架构宪法](../architecture/constitution.md)及 `.agents/rules/` 下的按需领域法。
+
 > 状态：M0 标量契约，2026-10-11；M1 已实现纯描述、SDK、标签宏与受控运行调用。
 > M2/M2A 已实现标量双宿主及项目闭环；M3A 数值、M3B Runtime 与 M3C buffer 双宿主已实现；Bytes App/GUI 继续 M3D。
-> 总体边界见[统一设计](blueprint-function-library-design.md)，阶段见[实施里程碑](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-milestones.md)。
+> 总体边界见[统一设计](../architecture/blueprint-function-library-design.md)，阶段见[实施里程碑](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-function-library-milestones.md)。
 
 本契约固定标量函数库的作者声明、静态描述和后续执行适配边界。M0 不修改现有作品格式，
 不把函数库 DTO 接入 BlueprintDefinition 正文，不增加可运行的 LibraryCall。
@@ -13,7 +15,7 @@ M3B 在同一描述版本中增加 `bytes` 字段类型及 `bytes { max_bytes }`
 没有 ScalarValue::Bytes、字节持久默认值或字节参数。标量 SDK、raw/static 记录与
 `cell.scalar.v1` profile 显式拒绝 Bytes，正确摘要也不能绕过门禁。
 Number32 的 Schema 枚举在 M3B 补齐，修正 M3A 代码已支持而结构 Schema 未同步的差异；
-Rust 校验和既有数值摘要向量不变。详见[Runtime Bytes 契约](runtime-bytes.md)。
+Rust 校验和既有数值摘要向量不变。详见[Runtime Bytes 契约](../architecture/runtime-bytes.md)。
 
 M3C 独立 `cell.buffer.v1` 使用八个严格传输 imports、栈内 finite BufferContext、本 call
 只读 input 和 owned/sealed output。buffer 控制消息与 raw 记录单独登记为版本 1，旧 scalar
@@ -28,7 +30,7 @@ App 在真正 suspended ticket 上完成 Runtime staging 接纳。该作者运�
 `schema_id = cell.blueprint_function_library`、`schema_version = 1`。
 未知信封版本、未知字段和未知枚举值拒绝。当前 Rust 类型位于
 [`blueprint_definition::function_library`](../../blueprint_definition/src/function_library.rs)。
-结构 Schema 见[机器 Schema](schemas/blueprint-function-library-v1.schema.json)，语义校验仍由 Rust
+结构 Schema 见[机器 Schema](../architecture/schemas/blueprint-function-library-v1.schema.json)，语义校验仍由 Rust
 validator 拥有；[标量目录 fixture](../../blueprint_definition/fixtures/function_library/scalar-library.json)
 是可复用输入。[校验示例](../../blueprint_definition/examples/function_library_contract.rs)只读取描述、
 校验并打印身份，不编译或执行客体。

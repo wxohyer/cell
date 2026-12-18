@@ -9,7 +9,7 @@ Console 是系统设置、观测状态和注册命令的交互前端，不拥有
 `console/` 中的 `cell_console` 提供平台无关的会话和展示模型；终端、EUI 和远程连接
 复用同一个结构化 Control API。
 
-对应决策见[ADR-0009：Console 作为 Control 前端](../adr/0009-console-control-frontend.md)。
+对应决策见[ADR-0009：Console 作为 Control 前端](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0009-console-control-frontend.md)。
 
 ## 分层
 

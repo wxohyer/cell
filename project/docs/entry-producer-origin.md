@@ -45,7 +45,7 @@ Preserve 不新增条目。保存 tail 的 metadata 重构会经过正式 recove
 
 本片只接入生产内存，不改变当前 recovery、retained 和 transport 的编码。当前记录读回
 没有 producer 证据，仍保持 unproven；不能由逻辑 ID 或当前请求补造原创建者。
-按 [ADR-0035](../../docs/adr/0035-single-project-format-baseline.md)，后续持久 Entry、
+按 [ADR-0035](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0035-single-project-format-baseline.md)，后续持久 Entry、
 WAL 和项目布局采用新的单一格式，允许直接替换尚未启用的原型 codec。无需保留旧项目
 读取或转换路径，也不以旧 EntryWithOriginV1 的字段限制新协议；新协议必须如实表达
 Single、Merged 或未知来源，不能把历史关联当作 payload 封印或当前授权。

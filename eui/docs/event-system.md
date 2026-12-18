@@ -47,7 +47,7 @@ Popconfirm 分别保留 Incremented/Decremented 与 Confirmed/Cancelled 语义�
 旧控件公开的 `update_interaction` 可继续用于直接单元测试，但生产 Scene 只调用统一的
 `Widget::handle_event`。Canvas、Panel/ScrollView scrollbar、LogView 及基础 pressable
 控件已通过 `EventContext` 请求捕获和失效。破坏式删除策略见
-[ADR-0012](../../docs/adr/0012-eui-kernel-2-breaking-migration.md)。
+[ADR-0012](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0012-eui-kernel-2-breaking-migration.md)。
 
 ## 指针捕获
 

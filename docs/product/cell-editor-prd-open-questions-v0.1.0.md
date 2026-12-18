@@ -7,7 +7,7 @@
 本清单汇总以下文档中的 **[待确认]**、**[假设]** 和 **[高风险假设]**：
 
 - [CellEditor 总 PRD](cell-editor-prd-v0.1.0.md)
-- [UI Editor PRD](ui-editor-prd-v0.1.0.md)
+- [UI Editor PRD](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/product/ui-editor-prd-v0.1.0.md)
 - [Blueprint Editor PRD](blueprint-editor-prd-v0.1.0.md)
 - [3D Scene Editor PRD](scene-editor-prd-v0.1.0.md)
 

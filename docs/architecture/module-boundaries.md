@@ -1,7 +1,7 @@
 # 模块边界
 
 所有 Editor 的 Input、Command、Draft、Project/Document 和 Storage 边界以
-[强制契约](editor-interaction-command-contract.md)为准。以下模块职责不授予任何作品写入旁路。
+[强制契约](constitution.md)为准。以下模块职责不授予任何作品写入旁路。
 
 ## 正式模块
 
@@ -74,7 +74,7 @@
 MSAA 准备后按 UI 原顺序合成。旧 SVG 与 UiMesh 已从 math 迁入 graphics；直接 SVG 控件
 仍保留兼容行为。三维 Scene/Prefab 内核现由 cell_3d 拥有；其余资源与渲染按三维实施计划推进。
 设计目录保存评审与版本快照，不是第二份运行时源。具体 API 和限制见
-[Cell Icons](../../icons/README.md)与[图标资源 ADR](../adr/0025-icon-resources.md)。
+[Cell Icons](../../icons/README.md)与[图标资源 ADR](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0025-icon-resources.md)。
 
 ## 组合与实验
 

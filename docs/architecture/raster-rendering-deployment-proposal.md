@@ -151,7 +151,7 @@
 | 低 / 中 / 高 | 固定同一设备、场景与视口依次切档，在一个限额条件下再测高档 | 记录 requested/actual、目标尺寸、阴影分辨率、可选效果与原因；暂停和点击行为等价，必需课件特效不消失，切档不写作者 Revision。 |
 | Native / Web 发布 | 同一 Saved 发布两个正式目标；Native verify/headless 后打开真实窗口；Web 经正式播放器启动，resize、暂停、关闭再打开 | 包核验/启动/真实可用画面分开记；Web 网络传输含播放器/包分项。不支持的必要能力明确报错；不宣称设备/色差未验的目标通过 |
 
-基线与候选每个稳定场景至少三轮，报告中位和 p95、阻塞/缺帧次数、实际 pass/上传变化，记录环境负载、冷暖状态。先用基线确定噪声区间，再设性能门槛；交互、动作、资产/ABI 与作者契约是硬门槛。切换视图、运行、停机或降级不得增加作者 Revision 或 Undo；有作者改动时按已有 [Draft/Accepted/Saved 契约](project-memory-persistence-contract.md)分别测试。CPU 数、GPU 毫秒和显存不可互相推算。
+基线与候选每个稳定场景至少三轮，报告中位和 p95、阻塞/缺帧次数、实际 pass/上传变化，记录环境负载、冷暖状态。先用基线确定噪声区间，再设性能门槛；交互、动作、资产/ABI 与作者契约是硬门槛。切换视图、运行、停机或降级不得增加作者 Revision 或 Undo；有作者改动时按已有 [Draft/Accepted/Saved 契约](constitution.md)分别测试。CPU 数、GPU 毫秒和显存不可互相推算。
 
 现有入口（见 [构建与测试](../development/build-and-test.md)、[Native / Web 操作](../../app/cell/README.md)）：
 

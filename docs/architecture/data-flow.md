@@ -13,7 +13,7 @@
 每个应用帧只生成一次输入快照；UI 子事件保持到达顺序。原始平台事件不能进入 Editor，
 归一化键鼠状态也不能作为上层用例协议。命中、捕获和设备手势解释留在输入边界内部。
 Input 的基础机制见 [input 设计](../../input/docs/design.md)，强制职责边界见
-[Editor 契约](editor-interaction-command-contract.md)。
+[Editor 契约](constitution.md)。
 
 ## 作品修改与观察
 

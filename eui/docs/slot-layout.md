@@ -2,7 +2,7 @@
 
 本页记录已经接入的 Rust 几何与排列接口；完整接入范围与尚未完成的验收见
 [实施方案](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/eui-layout-implementation-plan.md)。长期决定见
-[ADR-0028](../../docs/adr/0028-eui-slot-layout.md)。
+[ADR-0028](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0028-eui-slot-layout.md)。
 
 ## 尺寸与布局能力
 

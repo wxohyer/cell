@@ -87,7 +87,7 @@ operation 或创建回退；未知字段被拒绝。
 `cell_editor_cli --session HOST --json operation get ORIGINAL_OPERATION` 查询同一回执。
 项目安装会轮换 generation 与 attach grant；本轮实际遇到等待读的鉴权竞态，重新读取
 原 operation 后得到已完成的恢复。它不能作为重新发送 Create 或 Recover 的依据。
-设计见[ADR-0037](../../docs/adr/0037-original-creation-recovery.md)，当前实际验收与限制见
+设计见[ADR-0037](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0037-original-creation-recovery.md)，当前实际验收与限制见
 [P3 阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 
 ## 原命令结果与详情过期
@@ -112,7 +112,7 @@ Host正文到期返回`payload_expired`，用户显式ACK返回`acknowledged`，
 
 本轮仅进行CLI/无界面核心流程、真实Native文件与真实浏览器IndexedDB验证，GUI、属性
 及渲染验收另列阶段。现有Web显式诊断桥可读`operation:"session.result"`，保留实现，
-本轮不以该桥运行GUI验收。合同见[ADR-0038](../../docs/adr/0038-command-result-facts-and-details.md)，
+本轮不以该桥运行GUI验收。合同见[ADR-0038](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0038-command-result-facts-and-details.md)，
 实际结果与限制见[P3阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 
 ## Agent 结果协议（A0）
@@ -399,7 +399,7 @@ prepare/apply；同名/同父需按真实path leaf和display_name判断，模板
 SaveSettings/CommitWorkingCopy保持隔离，UndoSave不回滚实际Published路径。
 普通创建、删除/恢复、复制、混合Folder/Asset及含资产目录子树后续分片。新记录采用
 必填原来源proof，缺字段旧effect拒绝加载；范围和实际结果见
-[ADR-0043](../../docs/adr/0043-reference-asset-paths-and-saved-selection.md)及阶段记录。
+[ADR-0043](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0043-reference-asset-paths-and-saved-selection.md)及阶段记录。
 
 目录写沿原CreateFolder、RenameEntry、MoveEntries Checked prepare/apply；Create parent
 明确为项目或已有目录，嵌套需先父后子。R4B2 Rename/Move仅Folder目标和无资产整子树，
@@ -411,9 +411,9 @@ R4B3 DeleteEntries/RestoreEntries仅支持无资产Folder子树，复用原Check
 Undo/Redo；Restore有独立`command.prepare.restore`路由和`project.resource.restore`授权。
 prepare/cancel不改作者bundle。恢复保原路径，已占用或缺外部父目录明确拒绝；嵌套删除
 记录先父后子恢复。纯空标准目录同样可删恢复，显式快照不补默认路径。
-范围见[ADR-0040](../../docs/adr/0040-reference-project-folders-and-creation.md)和
-[ADR-0041](../../docs/adr/0041-empty-folder-subtree-rename-and-move.md)及
-[ADR-0042](../../docs/adr/0042-folder-trash-bundle-and-restore.md)。
+范围见[ADR-0040](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0040-reference-project-folders-and-creation.md)和
+[ADR-0041](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0041-empty-folder-subtree-rename-and-move.md)及
+[ADR-0042](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0042-folder-trash-bundle-and-restore.md)。
 
 长寿命可写会话中的五个非引用字段继续经原 `UpdateProjectSettings` Checked
 prepare/apply；`main`、`icon` 本片须保持原值。Settings-only 保存使用正式

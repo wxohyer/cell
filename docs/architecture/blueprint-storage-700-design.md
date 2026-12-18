@@ -2,7 +2,7 @@
 
 > **Reference 代专项设计与验收历史。** 文中的阶段号、旧 wire 基线及长历史指标只适用于
 > 当时的授权与样本。正式文档工程的历史与打开规则见[文档分区设计](document-scoped-project-storage.md)；
-> [存储与具体类型解耦](storage-type-independence-contract.md)和[内存权威与恢复](project-memory-persistence-contract.md)继续适用。
+> [存储与具体类型解耦](constitution.md)和[内存权威与恢复](constitution.md)继续适用。
 
 日期：2026-10-30。审查基线：`d7d6913c1adc282e33a6751f6aba15fa600bf365`，
 工作区分支 `file-storage`。2026-10-30用户授权实施，2026-11-01批准按两条强制契约
@@ -15,12 +15,12 @@
 实施顺序、指标和里程碑以[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-storage-700-implementation-plan.md)
 为唯一入口；本页定义机制和代码所有权。
 
-2026-11-01用户明确要求所有存储工作遵守[存储与具体类型解耦契约](storage-type-independence-contract.md)。
+2026-11-01用户明确要求所有存储工作遵守[存储与具体类型解耦契约](constitution.md)。
 外部函数库和用户节点扩展是已有能力；增量、预算、历史、恢复和回收不得依赖具体
 节点或函数名单。专项样本只作回归，最终设计与验收必须覆盖未预置的扩展节点；
 本约束优先于历史计划中的专项实现安排，不表示已有实现已完成通用化。
 
-同日用户批准[项目内存权威、异步持久化与可靠恢复契约](project-memory-persistence-contract.md)。
+同日用户批准[项目内存权威、异步持久化与可靠恢复契约](constitution.md)。
 运行期间以Session已接受内存状态驱动编辑和绘制，后台持久化冻结版本；正常写入不默认
 完整回读，回执不能覆盖更新作者状态。Draft、Accepted、RecoverySynced、Saved分开表达；
 正常关闭、Unknown、异常恢复和有界队列须按契约验收。复用现有memory-first及发布能力，
@@ -30,7 +30,7 @@
 
 保留唯一 ProjectSession、Project Command、领域 reducer、共享不可变历史、CAS、单 writer
 原子发布、精确 Saved、原 CID 和 Unknown 恢复。Storage 仍只处理路径和字节，不换存储引擎，
-不增加 GUI 私有保存、历史或作者状态。遵守[输入与作品权威契约](editor-interaction-command-contract.md)。
+不增加 GUI 私有保存、历史或作者状态。遵守[输入与作品权威契约](constitution.md)。
 
 本设计替代[原总体设计](large-document-authoring-and-storage-design.md)及
 [原 P2–P6 排程](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-authoring-implementation-plan.md)中该目标的后续执行顺序：

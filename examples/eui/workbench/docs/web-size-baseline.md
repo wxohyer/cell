@@ -7,7 +7,7 @@ Web 体积优化暂不阻塞 View、Panel、布局、拖放、多窗口和渲染
 稳定后，再以独立里程碑进行体积、启动时间和资源交付优化。
 
 这份记录是后续优化的测量基线和问题清单，不表示下列优化已经实现，也不改变
-[EUI 统一字体资源系统](../../../../docs/adr/0013-eui-font-resource-system.md)的现有决策。
+[EUI 统一字体资源系统](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0013-eui-font-resource-system.md)的现有决策。
 
 ## 2026-08-30 基线
 

@@ -94,6 +94,37 @@ def check_generated_design_assets(errors: list[str]) -> None:
         errors.extend(line for line in result.stdout.splitlines() if line)
 
 
+def check_governance_contracts(errors: list[str]) -> None:
+    """Enforce slim federal AGENTS.md files and on-demand domain rules (zero token bloat)."""
+    constitution = ROOT / "docs/architecture/constitution.md"
+    if not constitution.is_file():
+        errors.append("missing top-level constitution: docs/architecture/constitution.md")
+
+    root_agents = ROOT / "AGENTS.md"
+    if not root_agents.is_file():
+        errors.append("missing root AGENTS.md")
+    elif root_agents.stat().st_size > 4500:
+        errors.append(
+            f"root AGENTS.md exceeds 4500-byte constitutional budget ({root_agents.stat().st_size} bytes)"
+        )
+
+    for state_agents in sorted(ROOT.glob("*/AGENTS.md")):
+        if state_agents.stat().st_size > 3500:
+            rel = state_agents.relative_to(ROOT)
+            errors.append(
+                f"state AGENTS.md exceeds 3500-byte local budget: {rel} ({state_agents.stat().st_size} bytes)"
+            )
+
+    rules_dir = ROOT / ".agents/rules"
+    if rules_dir.is_dir():
+        for rule in sorted(rules_dir.glob("*.md")):
+            head = "\n".join(rule.read_text(encoding="utf-8").splitlines()[:20])
+            if "trigger: model_decision" not in head:
+                errors.append(
+                    f"domain rule must use 'trigger: model_decision' to avoid always-on token cost: {rule.relative_to(ROOT)}"
+                )
+
+
 def main() -> int:
     errors: list[str] = []
     files = markdown_files()
@@ -102,6 +133,7 @@ def main() -> int:
     check_locations(files, errors)
     check_mermaid_fences(files, errors)
     check_generated_design_assets(errors)
+    check_governance_contracts(errors)
     if errors:
         print("Documentation checks failed:")
         for error in errors:

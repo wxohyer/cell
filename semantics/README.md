@@ -32,12 +32,12 @@ changes，严格拒绝旧无头格式、错误/重复/缺失/未知字段。Rust
 `state.enabled`，消费前核对原bool和外层基线，保留其余state、metadata、属性及关系。
 同值不构成该变体；其它metadata变化仍使用完整行，真实属性和关系变化继续分别表达。
 比较器借用比较字段，不为启用状态复制未变化的关系。所有生产/消费与计费共同切换，
-具体决策见[ADR-0053](../docs/adr/0053-enabled-state-semantic-diff.md)，实际验收见
+具体决策见[ADR-0053](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0053-enabled-state-semantic-diff.md)，实际验收见
 [700节点实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-storage-700-progress.md)。
-兼容边界与验证原则见 [ADR-0021](../docs/adr/0021-complete-semantic-diffs.md)。
+兼容边界与验证原则见 [ADR-0021](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0021-complete-semantic-diffs.md)。
 
 完整架构见 [Cell 语义系统](../docs/architecture/semantic-system.md)和
-[ADR-0015](../docs/adr/0015-cell-semantic-system.md)。
+[ADR-0015](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0015-cell-semantic-system.md)。
 
 ## 验证
 

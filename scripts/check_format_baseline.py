@@ -2526,10 +2526,10 @@ def check(root=ROOT, registry_path=REGISTRY):
     # This is a reviewed call-site allowlist, not Rust data-flow proof. A new/changed Serde call
     # requires envelope/nested/third-party review; codec behavior is independently tested.
     # The public automation inventory must include this exact checked JSON, not a copied table.
-    automation = (root/'app/cell_editor/src/format_registry.rs').read_text()
+    automation = (root/'editor/protocol/src/format_registry.rs').read_text()
     require('include_str!' in automation and 'docs/architecture/format-baseline-registry.json' in automation, 'automation registry is not the shared source')
-    schema = (root/'app/cell_editor/src/automation/schema.rs').read_text()
-    require('crate::format_registry::current_inventory()' in schema, 'automation capabilities omit the shared registry')
+    schema = (root/'editor/host/src/automation/schema.rs').read_text()
+    require('format_registry::current_inventory()' in schema, 'automation capabilities omit the shared registry')
     return errors, len(formats), len(covered)
 
 def pin_shape_binding_self_test(root=ROOT):

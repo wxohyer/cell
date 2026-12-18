@@ -135,6 +135,7 @@ flowchart LR
     p9 -->|"normal"| p33
     p9 -->|"dev"| p34
     p9 -->|"normal"| p38
+    p9 -->|"dev"| p38
     p9 -->|"normal"| p43
     p9 -->|"normal"| p48
     p9 -->|"normal"| p50
@@ -564,6 +565,9 @@ flowchart LR
 - `cell_editor_cli -> cell_project`: Independent read-only Host opens through DesktopProjectStoreProvider and original permission-filtered author/saved ports. Writable lifecycle authority stays in Core through cell_editor; named CurrentSaved publication captures one ReadOnly binding and delegates the same product service without historical wire context or writer lease. No CLI-owned catalog, history, recovery log or persistence path is introduced. C5b local create uses the original trusted Provider lifecycle command and closed terminal outcome; local resource export captures one ReadOnly CurrentSaved binding with selection-only input. Formal author settings/manifest_hash remains a bounded original read port, not CLI persistence.
 - `cell_editor_cli -> cell_storage`: Optional Native pathtrace composition uses only the original typed CancellationToken to cancel and await the same recipe inspect/render future. It does not read or write Project/Storage, instantiate another Provider, implement a renderer, drop a live job on timeout, or grant permissions. The dependency is enabled by CLI pathtrace; oidn forwards that feature and the existing Editor OIDN adapter.
 - `cell_editor_cli -> db`: CLI Host uses the shared typed ProjectId in result/source verification and the existing project/asset types in Host contract fixtures; it does not open repositories, load Content, or implement resource publication.
+- `cell_editor_host -> cell_editor_protocol`: GUI/GPU-free formal ProjectSession and automation host serves the shared wire protocol and checked format inventory.
+- `cell_editor_protocol -> cell_blueprint_function`: Shared automation wire schema reuses neutral function-library contract metadata types without execution backends.
+- `cell_editor_protocol -> cell_id`: Shared MCP and automation wire envelopes carry typed Cell identities.
 - `cell_fire_lab -> cell_fire`: 演示宿主调用通用场景、求解和体积渲染接口。
 - `cell_fire_lab -> render`: 试炼与正式 Effect 视口共享稀疏烟火 GPU 预览。
 - `cell_fluid_lab -> cell_fluid`: 流体试验场通过独立浅水内核运行五种场景和固定步验证。
@@ -572,6 +576,7 @@ flowchart LR
 - `cell_player -> cell_resources`: Runtime hosts consume exact resource metadata and immutable prepared snapshots without Project author proofs or source decoders.
 - `cell_player -> cell_runtime`: Shared application lifecycle delegates scheduling, owners, tasks and budgets to the existing device-neutral runtime.
 - `cell_player -> eui_winit`: Optional Scene presentation consumes the shared GPU frame/submit adapter; application main loops, window policy and Project remain in composition roots.
+- `cell_project -> cell_graphics`: Bounded pure-CPU SVG structure validation during project asset transaction admission; introduces no UI, Widget, window or GPU dependency.
 - `cell_publish -> blueprint_program_codec`: Publication writes validated executable program/instance DTOs, never serialized author presentation or live VM state.
 - `cell_publish -> cell_project`: Immutable saved source preparation reuses the authorized Project read path; no Player, application or author write authority is owned by the publisher.
 - `cell_release -> cell_id`: Runtime container records instance identifiers for compiled constructor bindings without importing UI or Blueprint domain implementations.
@@ -591,3 +596,4 @@ flowchart LR
 - `scene_view -> cell_player`: Editor previews delegate to the unique neutral runtime Scene/effect implementation; the player never depends on the frontend or author adapter.
 - `ui_editor -> cell_ui`: Project author adapter and EUI conversion reuse neutral UI identity, node, slot and resource-composition DTOs.
 - `ui_editor_frontend -> cell_player`: Author previews and published playback reuse the single runtime UI driver; source conversion stays in author adapters.
+- `ui_editor_frontend -> input (dev)`: Test-only normalized input frame construction for UI workbench interaction regressions.

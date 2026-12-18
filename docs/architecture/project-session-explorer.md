@@ -13,11 +13,11 @@
 > 接入 `cell_editor`，重命名、两阶段删除和右键菜单也已闭环；真实指针拖放、外部文件接收和大目录
 > 性能仍未完成。
 > 长期的一项目一会话、一资源视图、一历史决策记录见
-> [ADR-0017](../adr/0017-project-session-single-explorer.md)，具体执行见
+> [ADR-0017](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0017-project-session-single-explorer.md)，具体执行见
 > [项目会话与 Explorer 实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/project-session-explorer-implementation-plan.md)。
 
 所有作品改变（包含已确认但未保存的编辑）同时遵守
-[Editor 输入、Command 与作品权威契约](editor-interaction-command-contract.md)。历史计划中的示意类型
+[Editor 输入、Command 与作品权威契约](constitution.md)。历史计划中的示意类型
 不能替代当前 ProjectCommand / ProjectDomainAdapter 正式入口；存量对齐见[收敛记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/editor-boundary-adoption.md)。
 
 ## 目标

@@ -82,7 +82,7 @@ Widget 还通过通用协议声明命中可见性、子节点裁剪、表面优�
 兜底释放；若指针流异常结束，Scene
 先向捕获目标发送 Pointer Cancel，再清理捕获路径和控件瞬态状态。
 统一事件内核的后续迁移约束见
-[ADR-0011](../../docs/adr/0011-eui-runtime-foundations.md)。
+[ADR-0011](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0011-eui-runtime-foundations.md)。
 
 `OverlayManager` 是 Popup、`Window`、Popover/Popconfirm/ContextMenu、`Modal` 和
 `Message` 的权威浮层栈。每个条目记录 owner、边界、指针策略、关闭策略、焦点作用域和
@@ -167,7 +167,7 @@ fallback、Cell 内置 fallback 的顺序解析。公开注册 API 返回 `FontL
 
 EUI 的通用 Inspector 不拥有领域对象或项目历史。作品宿主将连续编辑保留在临时 Draft，
 确认后执行正式 Project Command；UiAction 和 ViewModel 同步不构成作品提交。
-完整边界见[输入、命令与作品权威合同](../../docs/architecture/editor-interaction-command-contract.md)。
+完整边界见[输入、命令与作品权威合同](../../docs/architecture/constitution.md)。
 
 文本命中、光标、选择和输入法位置的共享几何见 [文本编辑与排版几何](text-editing.md)。
 

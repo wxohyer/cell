@@ -116,14 +116,14 @@ request、必填可空birth、仅目标node/presentation的before/after、原Pin
 正反回放重新核对同一作者规则、存活/退休身份及完整影响闭包。PropertyTopology1的
 producer/reader已物理删除，不读descriptor6历史，不增加fallback或迁移器。
 NodeInsert2、WireDelta1、Diff2、Snapshot1、Program1、working2与Reference4保持；
-Pin出生合同见[ADR-0054](../adr/0054-confirmed-property-pin-birth.md)，实施范围见
+Pin出生合同见[ADR-0054](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0054-confirmed-property-pin-birth.md)，实施范围见
 [700节点记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-storage-700-progress.md)。格式登记及静态检查
 不代表Main运行、真实外部包GUI、保存新进程或600/700完整阶段验收已完成。
 
 2026-11-01 Enabled联合候选新增独立`cell.semantic_diff`当前schema2，要求显式
 schema_id/schema_version/changes，只读当前格式；SemanticSnapshot保持1，Blueprint
 descriptor切为5。作者正文、working和Project Reference不机械升版；新变体、全部
-生产/消费者和费用校准按[ADR-0053](../adr/0053-enabled-state-semantic-diff.md)同片接线。
+生产/消费者和费用校准按[ADR-0053](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0053-enabled-state-semantic-diff.md)同片接线。
 旧无头Diff与旧候选项目不加reader或迁移器，QA按原配方重建；实施与验收状态见
 [700节点记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-storage-700-progress.md)，格式登记不等于阶段已通过。
 
@@ -131,7 +131,7 @@ descriptor切为5。作者正文、working和Project Reference不机械升版；
 > 在此基础上补齐 D1。Full 首片限制仅用于合法 None 后的 Full 路径；当前实现和验证状态
 > 以[集成记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/domain-full-d1-main-integration.md)为准。下文原阶段状态保留，不回写历史通过。
 
-2026-10-29 G0 已具体批准[DomainFull / Reference v3](../adr/0051-bounded-domain-full-candidates.md)
+2026-10-29 G0 已具体批准[DomainFull / Reference v3](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0051-bounded-domain-full-candidates.md)
 及[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/r4d-full-candidate-plan.md)：Reference Envelope/ObjectRef/Head 与
 Bootstrap/Manifest 新基线3、22Role不变、manifest无capability握手；DomainFull完整source/
 allocation key/无delta、确定身份和全消费者同片。**当前集成候选的源码和机器登记已切换到 v3，
@@ -142,9 +142,9 @@ D1 整体验收尚未完成**；具体通过项和冷恢复预算限制见集成
 R3-C新增输出专用`cell.command_result` v1，Native与显式Web诊断桥使用同一转换函数，
 完整保留原Core结果事实和Available/Expired详情状态。它不是作者正文、持久结果索引、
 执行授权或重试凭据。原Terminal/StateRoot/WAL/Role及版本不变；只有已验证Terminal派生
-缓存与详情读取策略变化，见[ADR-0038](../adr/0038-command-result-facts-and-details.md)。
+缓存与详情读取策略变化，见[ADR-0038](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0038-command-result-facts-and-details.md)。
 
-2026-10-26 决策更新：后续项目格式按 [ADR-0035](../adr/0035-single-project-format-baseline.md)
+2026-10-26 决策更新：后续项目格式按 [ADR-0035](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0035-single-project-format-baseline.md)
 采用新单一基线，不要求旧项目兼容或迁移。新布局尚未接线时，本文以下内容仍描述当前
 代码及已交付原型，不把计划视为新的 reader／writer 支持。
 
@@ -159,7 +159,7 @@ P1 对项目信封作唯一受控扩展：默认新建项目仍写 Manifest 1 / 
 迁移保护原作品、历史和恢复材料，取得唯一租约并耐久验证后才接受新 UI property effect。
 原 P1 迁移入口文档 `app/cell_editor/docs/project-format-upgrade.md` 已随接口移除；
 其当时范围见 [P1 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p1-progress.md)和
-[ADR-0034](../adr/0034-large-document-roots-and-chunk-storage.md)。
+[ADR-0034](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0034-large-document-roots-and-chunk-storage.md)。
 
 这是现行 v1 项目的单次显式升级，不恢复此前全部历史 decoder。Content 仍是完整 JSON，
 Catalog、恢复外层和发行容器各自按所属 codec 校验；P1 不启用 WAL v2、HistoryRoot 或分块正文。
@@ -207,7 +207,7 @@ reader 拒绝符号链接、非文件、超限与非规范字节，核对身份�
 恢复调用者再与实际 Project、bootstrap、原 plan 和路径绑定，取得 writer lease 后重读相等。
 它仅约束原创建目的地，不是作者状态、恢复权限或发布成功证明；缺失时保留材料并拒绝，不补猜记录。
 登记因此由前述 134 family／118 header 增为 135 family／119 header，没有为请求 context
-伪造新持久信封。具体边界见 [ADR-0037](../adr/0037-original-creation-recovery.md)。
+伪造新持久信封。具体边界见 [ADR-0037](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0037-original-creation-recovery.md)。
 
 本项精确登记 location reader 的 `from_slice / to_vec` 与原 create producer 的 `to_vec`。
 Host 的 `decode_creation_recovery_context / from_value` 与有界编码另按内部 DTO 登记，

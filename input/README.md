@@ -149,7 +149,7 @@ fn update(input: &mut InputManager, delta_seconds: f32) {
 
 ## Editor 接入约束
 
-[统一 Editor 边界契约](../docs/architecture/editor-interaction-command-contract.md)区分平台事件、
+[统一 Editor 边界契约](../docs/architecture/constitution.md)区分平台事件、
 归一化输入和设备无关意图。UiInputFrame 的按键/指针条目只供输入路由、通用 Widget 与窄输入适配
 内部消费；上层不能据聚合 pointer_down / pressed / released 决定领域 Draft 的提交。
 复杂手势和命中到编辑意图的转换可由窄适配器组合纯求解器完成，不将 EUI、领域或 Project 依赖引入 input。

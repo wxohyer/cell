@@ -1,5 +1,7 @@
 # 蓝图对象与跨语言 Wasm 契约设计
 
+> **历史归档契约。** 本文已迁入历史归档供设计追溯与旧基线对照，不作为当前现行接口或工程格式依据。现行最高准则见[最高架构宪法](../architecture/constitution.md)及 `.agents/rules/` 下的按需领域法。
+
 **评审稿 · 2026-12-12 · 代码基线 `bb6dcf84b`**。本稿给出建议的开发者接口、二进制约定、接入点和验收标准。第 2 节列出已验证事实，其他章节中新增的宏、命令、类型和格式均为提案。现行[函数库契约](blueprint-function-library-contract-v1.md)继续有效。
 
 **阅读顺序**。希望先判断能否落地，可先看第 2 节测试结果和第 8 节交付条件。写库的开发者重点看第 3、4 节。实现导入器、编译器和运行器时对照第 5 至 7 节。
@@ -395,7 +397,7 @@ Runtime 按 request_id 收到 Reply(value | error) → step(continuation, reply)
 4. **保存和重新打开**。Accepted 后立即回显，RecoverySynced 与 Saved 分开显示，持久化失败保留已接受作品。重开按真实来源、契约摘要和实现重验。缺库时保留节点、稳定引脚和原连线，标明缺失来源并阻止依赖它的运行。编辑器可以展示冻结签名，绝不能仅凭缓存运行代码。
 5. **发布和授权**。发布只读取 Saved 根和依赖闭包。预览按当前作者快照单独冻结。项目允许导入、用户允许执行、当前 Owner 有权访问目标三项单独判定。权限取平台、用户授予、模块声明、节点声明和目标权限的交集。对象所有权另行校验。任何一项缺失默认拒绝。包变化需要重新绑定和确认新增权限。Native 外部包复用隔离进程、fuel、内存限制和超时，Web 限制 Worker 消息和生命周期，超时终止并废弃旧票据。两端保证同一业务规则，不能把 Worker 墙钟超时等同于 Wasmtime fuel。
 
-以上路径遵守[输入与命令](editor-interaction-command-contract.md)、[项目内存与持久化](project-memory-persistence-contract.md)、[存储类型解耦](storage-type-independence-contract.md)和[格式登记](format-baseline.md)。新增跨 crate 依赖要同步检查架构边界。Storage 不理解函数包，Project 不连接具体插件，Blueprint 不依赖编辑器或平台，平台差异留在 Host 与 Adapter。
+以上路径遵守[输入与命令](editor-interaction-command-contract.md)、[项目内存与持久化](project-memory-persistence-contract.md)、[存储类型解耦](storage-type-independence-contract.md)和[格式登记](../architecture/format-baseline.md)。新增跨 crate 依赖要同步检查架构边界。Storage 不理解函数包，Project 不连接具体插件，Blueprint 不依赖编辑器或平台，平台差异留在 Host 与 Adapter。
 
 ### 7.3 初版格式和显式重绑
 

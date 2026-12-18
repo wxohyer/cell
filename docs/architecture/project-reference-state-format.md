@@ -32,7 +32,7 @@ schema 与 delta version 同步采用各自当前 1.0 基线，仍逐轴校验�
 > 在此基础上补齐 D1。Full 首片限制仅用于合法 None 后的 Full 路径；当前实现和验证状态
 > 以[集成记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/domain-full-d1-main-integration.md)为准。下文原阶段状态保留，不回写历史通过。
 
-2026-10-29 G0 已具体批准[DomainFull / Reference v3](../adr/0051-bounded-domain-full-candidates.md)
+2026-10-29 G0 已具体批准[DomainFull / Reference v3](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0051-bounded-domain-full-candidates.md)
 及[实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/r4d-full-candidate-plan.md)：Reference Envelope/ObjectRef/Head 与
 Bootstrap/Manifest 新基线3、22Role不变、manifest无capability握手；DomainFull完整source/
 allocation key/无delta、确定身份和全消费者同片。**当前集成候选的源码和机器登记已切换到 v3，
@@ -41,7 +41,7 @@ D1 整体验收尚未完成**；具体通过项和冷恢复预算限制见集成
 旧项目兼容/迁移及旧writer握手不恢复，RawBody/领域codec/API/IDB版本不一律改3。
 
 2026-10-28当前补充：C2–C5联合资源生命周期候选已统一ResourceArchive与稀疏Saved；
-具体字段、原预算及兼容拒绝边界见[ADR-0044](../adr/0044-resource-lifecycle-and-sparse-saved.md)。
+具体字段、原预算及兼容拒绝边界见[ADR-0044](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0044-resource-lifecycle-and-sparse-saved.md)。
 下文保留早期纵切片设计，不能以旧owner等集或Folders trash约定解释当前候选；
 本批实施与实际验收状态以[阶段记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)为准。
 
@@ -49,10 +49,10 @@ D1 整体验收尚未完成**；具体通过项和冷恢复预算限制见集成
 整体方案审阅并批准恢复实施；新的[总体设计修订稿](large-document-authoring-and-storage-design.md)与
 [实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-authoring-implementation-plan.md)已批准。
 下文候选 wire 与实现事实保留；canonical/Saved anchor、热冷职责按
-[ADR-0036](../adr/0036-canonical-author-documents-and-staged-persistence.md)分阶段调整，不能冒称已实现。
+[ADR-0036](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0036-canonical-author-documents-and-staged-persistence.md)分阶段调整，不能冒称已实现。
 
 状态：2026-10-26，设计已通过独立审查，实际纵切片实现中；当前生产实现尚未切换。范围依据
-[ADR-0035](../adr/0035-single-project-format-baseline.md)，实现与验收见
+[ADR-0035](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0035-single-project-format-baseline.md)，实现与验收见
 [P2／P3 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。新格式只设一个基线，
 不提供旧项目 reader、转换器、双 writer 或能力迁移握手。未知格式在任何作品写入前拒绝。
 预览优化保持暂停，正式容量仍由 P4 单独验收。

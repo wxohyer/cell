@@ -2,7 +2,7 @@
 
 日期：2026-11-01。设计已按Reference v4当前基线实施，并通过真实SDK导入、编辑、运行、保存与新进程冷开的限定Native验收，见[阶段证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-storage-g1-2026-11-01/README.md)。审查基线 `/Volumes/App/worktrees/3dc9/Cell`，分支 `file-storage`，HEAD `1160f2608e2222b73179ef1099caefb5ddb46eef`，当时未提交G1/Pin候选与契约修改保留。本文是实施合同，不替代验收收据；其它领域未登记的profile不因此变为支持。
 
-遵守[存储类型解耦](storage-type-independence-contract.md)、[内存权威与持久化](project-memory-persistence-contract.md)及[输入与命令](editor-interaction-command-contract.md)三项契约。本片是[通用G1设计](blueprint-storage-generic-mutations-design.md)被真实SDK运行暴露的必要导入前置，完整G1仍须公共字段、实际运行、保存与新进程验收全部通过后交付。
+遵守[存储类型解耦](constitution.md)、[内存权威与持久化](constitution.md)及[输入与命令](constitution.md)三项契约。本片是[通用G1设计](blueprint-storage-generic-mutations-design.md)被真实SDK运行暴露的必要导入前置，完整G1仍须公共字段、实际运行、保存与新进程验收全部通过后交付。
 
 ## 结论与范围
 

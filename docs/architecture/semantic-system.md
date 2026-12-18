@@ -2,7 +2,7 @@
 
 Cell 语义系统让人类界面、自动化测试和大模型在不依赖内部字段或屏幕坐标的情况下，读取
 系统当前含义并执行受约束操作。对应决策见
-[ADR-0015](../adr/0015-cell-semantic-system.md)。
+[ADR-0015](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0015-cell-semantic-system.md)。
 
 ## 核心原则
 

@@ -9,7 +9,7 @@
 - 默认高度：280 logical px；同一运行态最大化还原原几何，跨启动 Panel 高度/完整布局尚未持久化
 - 关联架构：[项目会话、单一 Project Browser 与统一事务系统](../../architecture/project-session-explorer.md)
 - 关联设计系统：[UI 设计系统](design-system.md)
-- 关联 ADR：[ADR-0017](../../adr/0017-project-session-single-explorer.md)
+- 关联 ADR：[ADR-0017](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0017-project-session-single-explorer.md)
 - 主要参考：[Unity Project 窗口两列模式](https://docs.unity3d.com/cn/current/Manual/ProjectView.html)
 
 本文取代旧版“Primary Side Bar 中的全文件 Project Explorer”表现规则。当前

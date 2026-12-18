@@ -117,7 +117,7 @@ cargo test --locked -p cell_blueprint_function
 cargo check --locked -p cell_blueprint_function --target wasm32-unknown-unknown
 ```
 
-契约详见 [M0 规范](../docs/architecture/blueprint-function-library-contract-v1.md)。宏/SDK 测试通过
+契约详见 [M0 规范](../docs/history/blueprint-function-library-contract-v1.md)。宏/SDK 测试通过
 不代表蓝图 VM、GUI、保存重开或外部 WASM 已验收。
 
 ## 显式 buffer profile

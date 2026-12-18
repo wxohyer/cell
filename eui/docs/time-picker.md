@@ -62,7 +62,7 @@ RangePicker、毫秒、Dayjs 兼容及中文“凌晨/上午/中午/下午”等
   子 TextInput 的临时 Text 动作不能当作时间绑定提交。
 
 控件 Draft 不是项目作者权威。宿主若将控件用于作品属性编辑，仍需按
-[Editor 输入和 Command 合同](../../docs/architecture/editor-interaction-command-contract.md)
+[Editor 输入和 Command 合同](../../docs/architecture/constitution.md)
 确认一次 Project Command；GUI 与无窗口入口共用候选校验与事务路径。
 
 ## 列、禁用与输入

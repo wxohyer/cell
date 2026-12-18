@@ -2,7 +2,7 @@
 
 状态：用户已于 2026-10-18 批准分阶段实施，P0–P4 进行中；尚未完成的模块不代表现有能力。
 设计审计基线：`bd01a96a`；实施起点：`cell_app` / `14fb6ae1`。
-冻结决策见 [ADR-0032](../adr/0032-cell-player-and-runtime-package.md)，实际进展见
+冻结决策见 [ADR-0032](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0032-cell-player-and-runtime-package.md)，实际进展见
 [实施记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-implementation-progress.md)。
 执行顺序见[分阶段重构计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-player-refactor-plan.md)。
 

@@ -1,5 +1,7 @@
 # 项目内存权威、异步持久化与可靠恢复契约
 
+> **历史归档契约。** 本文已迁入历史归档供设计追溯与旧基线对照，不作为当前现行接口或工程格式依据。现行最高准则见[最高架构宪法](../architecture/constitution.md)及 `.agents/rules/` 下的按需领域法。
+
 - 状态：已批准的强制架构约束，2026-11-01。
 - 适用范围：所有项目作品的编辑、查询、绘制、存储、保存、历史、恢复及相关性能优化；
   覆盖 Blueprint、UI、Scene，以及符合现有扩展协议的外部函数库和用户节点。
@@ -139,7 +141,7 @@ Unknown 先核实原提交，不因缺少成功回执就重复非幂等操作。
 恢复识别有效提交、验证必需对象及引用，按原顺序恢复完整合法的已提交日志，核对
 身份、版本、历史和精确 Saved，建立内存作者状态后再开放编辑。
 
-对已批准的文档分区格式，工程级校验覆盖提交点、已同步事务序列与当前根；文档可写还要求验证该文档和当前操作所需的依赖。文档会话负责至多 100 步内存 Undo/Redo，关闭最后一个编辑视图释放历史，崩溃重开从空列表开始。已经 RecoverySynced 的作者修改和精确 Saved 独立恢复。见[文档存储与事务设计](document-scoped-project-storage.md)。
+对已批准的文档分区格式，工程级校验覆盖提交点、已同步事务序列与当前根；文档可写还要求验证该文档和当前操作所需的依赖。文档会话负责至多 100 步内存 Undo/Redo，关闭最后一个编辑视图释放历史，崩溃重开从空列表开始。已经 RecoverySynced 的作者修改和精确 Saved 独立恢复。见[文档存储与事务设计](../architecture/document-scoped-project-storage.md)。
 
 未完成提交的尾部或未被有效提交引用的预写对象，不能猜为成功修改。已经确认持久
 成功的记录缺失或损坏须明确报告，不能跳过中间记录、静默退回旧状态并称完整恢复。
@@ -208,8 +210,8 @@ Unknown 先核实原提交，不因缺少成功回执就重复非幂等操作。
 现有差距登记整改，旧收据保留历史范围，不自动认定合规。文档检查不替代实际运行。
 当前[700 节点计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/blueprint-storage-700-implementation-plan.md)沿原会话、
 发布与恢复接口实施，不新增平行作者状态或持久化系统；格式调整另行按阶段冻结，
-遵守[当前格式基线](format-baseline.md)，不恢复旧 reader 或迁移器。
+遵守[当前格式基线](../architecture/format-baseline.md)，不恢复旧 reader 或迁移器。
 
 本契约与[输入、命令与作品权威契约](editor-interaction-command-contract.md)共同适用。
-[早期内存优先方案](editor-memory-first-authoring-proposal-2026-09-23.md)保留历史设计及证据，
+[早期内存优先方案](../architecture/editor-memory-first-authoring-proposal-2026-09-23.md)保留历史设计及证据，
 其中不一致的后续实施规则以本契约为准；本文不改写历史通过状态。

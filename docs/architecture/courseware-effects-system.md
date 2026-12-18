@@ -6,7 +6,7 @@
 
 上游：[产品设计](../product/courseware-effects-prd.md)。配套：[文件规格](courseware-effect-format-v1.md)、
 [评审与阶段](../product/courseware-effects-review.md)。本提案收拢旧[特效总体设计](three-d-effects-system.md)的首版范围，
-沿用已采纳的 [ADR-0027](../adr/0027-three-d-domain-and-effects.md) 模块边界，不另建特效平台。
+沿用已采纳的 [ADR-0027](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0027-three-d-domain-and-effects.md) 模块边界，不另建特效平台。
 
 ## 1. 设计结论
 

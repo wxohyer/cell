@@ -313,8 +313,8 @@ V2 已批准从 C1 建立独立 `app/cell_editor_cli` package/binary，初期复
 `prepare_session_edit` / `apply_prepared_session_edit` 和 session save 路径。
 实际会话模式仍以 Provider 能力和激活结果为准，不能仅靠编译 feature 推断。
 
-[强制契约](editor-interaction-command-contract.md) 和
-[ADR-0030](../adr/0030-memory-first-editor-authoring.md) 中“生产仍逐命令发布”的历史时态，
+[强制契约](constitution.md) 和
+[ADR-0030](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0030-memory-first-editor-authoring.md) 中“生产仍逐命令发布”的历史时态，
 以及[早期施工记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/editor-memory-first-implementation.md)的默认关闭描述，
 与当前 manifest/调用链有差异。实现以当前源和正式回执为准；新 CLI 不据旧文档强制切回耐久编辑。
 本提案记录这项漂移，不重写历史验收记录。

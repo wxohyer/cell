@@ -1,5 +1,7 @@
 # 项目对象生存期合同（P5 前置）
 
+> **历史归档契约。** 本文已迁入历史归档供设计追溯与旧基线对照，不作为当前现行接口或工程格式依据。现行最高准则见[最高架构宪法](../architecture/constitution.md)及 `.agents/rules/` 下的按需领域法。
+
 > 2026-10-29，当前源码基线 `cb2e7972`，分支 `codex/large-document-p1`。
 > 已批准刷新合同并提前开展 P5-A 只读准备；不是全图 walker 已完成、P5-B/C 已实现或删除授权。
 > 本次仅同步文档，编译、测试、Native/Web 运行和真实删除均 NOT RUN。
@@ -31,7 +33,7 @@ Native 保存完成后，后台在原工程目录上使用只读挂载运行正�
 ProjectSession 仍是作者状态、历史、发布和恢复的唯一权威；Storage 只管理字节。
 本合同区分完整对象身份、引用用途、验证依赖、计费和持有者生命周期，遵守
 [输入、Command 与作品权威契约](editor-interaction-command-contract.md)、
-[大文档设计](large-document-authoring-and-storage-design.md)与
+[大文档设计](../architecture/large-document-authoring-and-storage-design.md)与
 [实施计划](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-authoring-implementation-plan.md)。
 启动与证据状态见[P4–P6 进展](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p4-p6-progress.md)，
 读取者清单见[P4 消费者](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/p4-document-reader-checklist.md)。
@@ -48,7 +50,7 @@ R3-C 也已实现 Terminal fact 与详情用途退休：过水位的本结果用
 证据在 `/Volumes/App/codex/cell-large-document-p2-p3-20261025/p5-prep-liveness` 的
 `source-binding.json`/`ready.json`，旧文可从 Git 历史追溯。它不再是当前矩阵或当前
 BLOCKED 判断的依据；旧“待 R2 Saved 锚”和“所有结果仍冷读 Request/Diff”已被实现替代。
-[ADR-0036](../adr/0036-canonical-author-documents-and-staged-persistence.md)的 canonical
+[ADR-0036](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0036-canonical-author-documents-and-staged-persistence.md)的 canonical
 规则不变；RawBody 角色名不意味着外部源原排版，二进制/source 原件按各自合同保留。
 
 ## 2. 边、身份与计费的共同约束

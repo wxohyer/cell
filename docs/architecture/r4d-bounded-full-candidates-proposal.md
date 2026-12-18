@@ -7,7 +7,7 @@
 > 状态：**Accepted / G0 合同已批准，D1 实现与验收 NOT RUN**，2026-10-29。
 > 当前事实基线 `3908fa3e7dbf1363e03ef37c32a7f6b1d8339931`（`codex/large-document-p1`）。
 > 用户已具体批准本提案与实施计划；版本、nonce、Full 路由和首片范围按
-> [ADR-0051](../adr/0051-bounded-domain-full-candidates.md)及下文 G0 精确冻结。
+> [ADR-0051](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0051-bounded-domain-full-candidates.md)及下文 G0 精确冻结。
 > 当前源码/正式 registry 仍是变更前事实；本稿不把批准的 VERSION 3 或新 producer 写成已交付。
 
 ## 1. 目标、范围与决策边界
@@ -24,7 +24,7 @@ Blueprint 节点、连线和受限属性仍走原增量 producer，不切换成�
 P4 生产页或容量、P5 实际删除、GUI/属性面板/渲染与 Preview 优化。
 `normal_project_ready` 不能因新增 effect 或 descriptor 改为 true。
 
-[输入与作品权威契约](editor-interaction-command-contract.md)继续适用：GUI/Agent/CLI
+[输入与作品权威契约](constitution.md)继续适用：GUI/Agent/CLI
 共享 Command；连续交互仅更新 Draft，确认一次事务；Editor 不另建历史或持久化入口。
 [实施拆分](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/r4d-full-candidate-plan.md)明确可先行的只读工作和批准门。
 
@@ -84,7 +84,7 @@ ProjectManifest 的 `format_version=3` 且 `required_capabilities=None`；现 he
 但不重赋其语义，不作为新 Reference dispatch、兼容读取或迁移入口；旧 1/2 bootstrap 在安装前拒绝。
 当前正式 registry 还未更新，D1 实现时与所有读写消费者、严格拒绝和绑定同候选同步。
 
-沿[ADR-0035](../adr/0035-single-project-format-baseline.md)，不读/迁移旧项目、不造双 writer、
+沿[ADR-0035](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0035-single-project-format-baseline.md)，不读/迁移旧项目、不造双 writer、
 旧客户端能力握手或旧 writer 拒绝演练门。这里的“拒绝”指新 reader/writer 对未知、旧、缺失/重复字段、
 role/version/codec 的安装前严格拒绝，不对旧应用追加承诺。旧材料保持原字节，不覆盖、删除、
 重建成空工程；验证使用独立新建 VERSION 3 项目。
@@ -256,7 +256,7 @@ save_replay/selection/latest proof、closure/declared、WAL/transport 及有效�
 A−C⊆D、C∪A∪D 与完整 ObjectRef 身份核验；logical ImageID 不代替 exact ImageRef。
 prepared/pending/projection/SaveFlight/Unknown/原 plan 是真实 holder，未写 journal 不等于 orphan。
 
-按[对象生存合同](project-object-liveness-contract.md)及[P5-A 工具](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/p5-typed-retention-preparation.md)
+按[对象生存合同](../history/project-object-liveness-contract.md)及[P5-A 工具](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/p5-typed-retention-preparation.md)
 同步审核 `Role` 闭集和所有 effect variant/边；DomainFull 复用现 Effect/Image/RawBody
 角色，不凭空增加 Role。现 closed Role 枚举、格式登记、P5 source-binding/inventory/checker
 均需逐项复核；未知 variant/role 不能默认叶子，不能只刷 hash 让门转绿。P5 根覆盖仍 BLOCKED、

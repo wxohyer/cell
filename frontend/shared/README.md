@@ -57,7 +57,7 @@ cargo test --locked -p editor_ui_shared
 python3 scripts/workspace_dependencies.py --check
 ```
 
-边界以[输入、命令与作品权威契约](../../docs/architecture/editor-interaction-command-contract.md)为准。
+边界以[输入、命令与作品权威契约](../../docs/architecture/constitution.md)为准。
 模板装配背景见[前端模块化方案](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-editor-modularization-implementation-plan-2026-09-26.md)，
 层级投影优化与证据见[层级分配记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/hierarchy-allocation-optimizations-2026-10-25.md)。
 历史记录用于追溯，不能代替本次功能、保存重开或 Native/Web 运行验收。

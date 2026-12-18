@@ -83,7 +83,7 @@ Widget 测量 / 文本绘制
   这不等于完整复杂文字 shaping。
 
 保留合同见 [字体文档](../../eui/docs/fonts.md)、[文本编辑](../../eui/docs/text-editing.md)、
-[共享 Host](../../eui_winit/README.md) 和 [输入与作品权威](editor-interaction-command-contract.md)。
+[共享 Host](../../eui_winit/README.md) 和 [输入与作品权威](constitution.md)。
 
 ### 2.3 历史数值与当前未知项
 

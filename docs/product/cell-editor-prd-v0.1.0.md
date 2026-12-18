@@ -11,7 +11,7 @@
 
 关联文档：
 
-- [Cell UI Editor PRD](ui-editor-prd-v0.1.0.md)
+- [Cell UI Editor PRD](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/product/ui-editor-prd-v0.1.0.md)
 - [Cell Blueprint Editor PRD](blueprint-editor-prd-v0.1.0.md)
 - [Cell 3D Scene Editor PRD](scene-editor-prd-v0.1.0.md)
 - [PRD 待确认项清单](cell-editor-prd-open-questions-v0.1.0.md)

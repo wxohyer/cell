@@ -18,7 +18,7 @@
 ## 架构与实现
 
 - [架构导航](architecture/README.md)：分层、项目格式、输入、运行与渲染。
-- [输入、Command 与作品权威](architecture/editor-interaction-command-contract.md)、[项目内存权威与恢复](architecture/project-memory-persistence-contract.md)、[存储与具体类型解耦](architecture/storage-type-independence-contract.md)是强制契约；不等同于所有既有实现已通过验收。
+- [最高架构宪法](architecture/constitution.md)定义跨模块恒久公理与海关豁免权；专项领域法位于 `.agents/rules/`（按需触发），各子系统局部规则位于对应目录 `AGENTS.md`。
 - [架构决策记录](adr/README.md)说明为什么做出决策；[历史索引](history/README.md)提供旧方案、阶段记录和证据的查找入口。
 
 | 模块 | 入口 |
@@ -32,5 +32,5 @@
 ## 产品与设计
 
 - [愿景](product/vision.md) · [术语](product/terminology.md) · [Cell Editor PRD](product/cell-editor-prd-v0.1.0.md)。
-- [Blueprint PRD](product/blueprint-editor-prd-v0.1.0.md) · [UI PRD](product/ui-editor-prd-v0.1.0.md) · [Scene PRD](product/scene-editor-prd-v0.1.0.md)。产品文档说明目标，不作为实现状态或 API 参考。
+- [Blueprint PRD](product/blueprint-editor-prd-v0.1.0.md) · [UI PRD](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/product/ui-editor-prd-v0.1.0.md) · [Scene PRD](product/scene-editor-prd-v0.1.0.md)。产品文档说明目标，不作为实现状态或 API 参考。
 - [UI 产品规范](product/ui/README.md)约定行为；[视觉设计工作区](../design/README.md)保留视觉稿和评审，按稿件状态使用。

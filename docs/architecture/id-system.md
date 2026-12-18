@@ -8,7 +8,7 @@ Cell 的持久化对象需要跨文档、版本、权限、复制和远程连接
 系统由根目录 `id/` 中的基础 crate `cell_id` 提供。它不依赖其它 Cell crate，
 `cell_permission`、`cell_core`、`db` 和需要持久身份的领域模块可以依赖它。
 
-对应决策见[ADR-0007：统一类型化 ID](../adr/0007-unified-typed-id.md)。
+对应决策见[ADR-0007：统一类型化 ID](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0007-unified-typed-id.md)。
 
 ## ID 分类
 

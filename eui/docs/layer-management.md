@@ -251,7 +251,7 @@ Portal 只改变绘制阶段，不改变 Widget 的所有权、事件路径或�
 - `eui/src/renderer.rs`：Portal owner 延迟绘制；
 - [EUI 架构](architecture.md)；
 - [事件系统](event-system.md)；
-- [ADR-0011：统一 EUI 输入、事件、图层与焦点内核](../../docs/adr/0011-eui-runtime-foundations.md)。
+- [ADR-0011：统一 EUI 输入、事件、图层与焦点内核](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0011-eui-runtime-foundations.md)。
 
 ## 关闭候选与执行时校验
 

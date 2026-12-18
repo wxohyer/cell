@@ -94,14 +94,14 @@ SVG 解析与光栅化复用 resvg，关闭默认字体、系统字体和外部�
 文件系统或网络，Desktop/Web 由相同字节入口装配，平台验证仍分别执行。
 
 二维 SVG/UI Mesh 已迁入 graphics；三维 Mesh 尚未迁移。首期原有约定见
-[图标资源 ADR](../adr/0025-icon-resources.md)。
+[图标资源 ADR](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0025-icon-resources.md)。
 
 ## 二维绘制依赖理由
 
 `cell_graphics → math` 使用基础几何、颜色与路径。`eui`、`eui_components` 和 `render`
 直接使用迁出的二维绘制与兼容 SVG 类型；应用/Console 的 UiMesh 消费方也改为直接引用。
 math 不重导出 graphics，不存在反向依赖。G1 保留旧行为，SVG 语义与矢量后端分批实现。
-迁移决策见 [ADR-0026](../adr/0026-cpu-graphics.md)。
+迁移决策见 [ADR-0026](https://github.com/wxohyer/cell/blob/cbc8b55fb8d1331aa7a8a45081074856c4b77f8c/docs/adr/0026-cpu-graphics.md)。
 
 `cell_icons → cell_graphics` 共享一次规范化文档及严格 SVG 校验，保持注册/修订与几何算法分工。
 `ui_showcase → cell_graphics` 用于同源 Vector Lab 验证，`cell_editor → cell_graphics` 用于节点标题表现；

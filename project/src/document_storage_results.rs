@@ -309,7 +309,7 @@ pub(crate) async fn read_result_index<S: AsyncStorage + ?Sized>(
     root: Option<Record>,
     budget: &mut DocumentStorageReadBudget,
 ) -> Result<ResultIndex> {
-    load_result_index(reader, root, budget, None).await
+    load_result_index(reader, root, budget, None, false).await
 }
 
 async fn load_result_index<S: AsyncStorage + ?Sized>(
@@ -317,6 +317,7 @@ async fn load_result_index<S: AsyncStorage + ?Sized>(
     root: Option<Record>,
     budget: &mut DocumentStorageReadBudget,
     mut retained: Option<&mut BTreeSet<BlobId>>,
+    verify_payloads: bool,
 ) -> Result<ResultIndex> {
     let Some(root) = root else {
         return Ok(ResultIndex::default());
@@ -342,6 +343,13 @@ async fn load_result_index<S: AsyncStorage + ?Sized>(
                 return Err(damaged("document result descriptor sequence"));
             }
             ambiguous = slot.sequence < upper;
+            if verify_payloads {
+                for chunks in descriptor.chunks.chunks(16) {
+                    reader
+                        .read_records(chunks, DOCUMENT_PAGE_MAX_BYTES, budget)
+                        .await?;
+                }
+            }
             if let Some(segments) = retained.as_deref_mut() {
                 segments.insert(record.segment);
                 segments.extend(descriptor.chunks.into_iter().map(|chunk| chunk.segment));
@@ -419,12 +427,13 @@ pub(crate) async fn collect_retained_segments<S: AsyncStorage + ?Sized>(
     reader: &DocumentStorageReader<'_, S>,
     root: Option<Record>,
     budget: &mut DocumentStorageReadBudget,
+    verify_payloads: bool,
 ) -> Result<BTreeSet<BlobId>> {
     let mut segments = root
         .into_iter()
         .map(|root| root.segment)
         .collect::<BTreeSet<_>>();
-    load_result_index(reader, root, budget, Some(&mut segments)).await?;
+    load_result_index(reader, root, budget, Some(&mut segments), verify_payloads).await?;
     Ok(segments)
 }
 
@@ -703,7 +712,7 @@ mod tests {
                 .unwrap();
             second_segment.stage(&publisher, &context).await.unwrap();
             assert_eq!(
-                collect_retained_segments(&reader, Some(second_root), &mut budget)
+                collect_retained_segments(&reader, Some(second_root), &mut budget, false)
                     .await
                     .unwrap(),
                 BTreeSet::from([first_root.segment, second_root.segment]),
@@ -722,7 +731,7 @@ mod tests {
             assert_eq!(index.expired_through(), 0);
             assert!(index.find(second.command_id).unwrap().1.record.is_none());
             assert_eq!(
-                collect_retained_segments(&reader, Some(root), &mut budget)
+                collect_retained_segments(&reader, Some(root), &mut budget, false)
                     .await
                     .unwrap(),
                 BTreeSet::from([first_root.segment, root.segment]),
@@ -734,7 +743,7 @@ mod tests {
             ack_segment.stage(&publisher, &context).await.unwrap();
             assert_eq!(index.expired_through(), 2);
             assert_eq!(
-                collect_retained_segments(&reader, Some(root), &mut budget)
+                collect_retained_segments(&reader, Some(root), &mut budget, false)
                     .await
                     .unwrap(),
                 BTreeSet::from([root.segment]),

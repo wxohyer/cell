@@ -241,6 +241,12 @@ impl ProjectController {
     }
 
     /// Access mode is independent of the temporary command-busy input gate.
+    pub(crate) fn uses_document_import_limits(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|s| s.document_session().is_some())
+    }
+
     pub fn has_project_write_access(&self) -> bool {
         let Some(session) = self.session.as_ref() else {
             self.access_presentation.borrow_mut().take();

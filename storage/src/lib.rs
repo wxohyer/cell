@@ -1,3 +1,6 @@
+#[cfg(all(test, target_arch = "wasm32"))]
+wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+
 mod async_storage;
 mod error;
 mod memory;
@@ -12,7 +15,7 @@ mod web;
 #[cfg(target_arch = "wasm32")]
 mod web_hybrid;
 
-pub use async_storage::{AsyncStorage, StorageFuture};
+pub use async_storage::{AsyncStorage, StorageFuture, StorageRangeCandidate};
 #[cfg(not(target_arch = "wasm32"))]
 pub use desktop::{
     DesktopExclusiveMount, DesktopFsStorage, DesktopFsStorageBuilder, DesktopProjectMountIdentity,

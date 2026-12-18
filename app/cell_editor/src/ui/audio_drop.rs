@@ -25,6 +25,7 @@ impl CellEditor {
                     destination,
                     drop.paths(),
                     drop.overflow(),
+                    self.project_controller.uses_document_import_limits(),
                 );
                 self.track_audio_drop_read(result);
             }
@@ -39,9 +40,12 @@ impl CellEditor {
         };
         match self.project_controller.audio_import_target(Some(&target)) {
             Ok((project, destination)) => {
-                let result = self
-                    .audio_picker
-                    .read_dropped_audio_web(project, destination, files);
+                let result = self.audio_picker.read_dropped_audio_web(
+                    project,
+                    destination,
+                    files,
+                    self.project_controller.uses_document_import_limits(),
+                );
                 self.track_audio_drop_read(result);
             }
             Err(outcome) => self.apply_project_outcome(outcome),

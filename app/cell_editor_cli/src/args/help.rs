@@ -24,6 +24,7 @@ Commands:
   project recover-creation   Original recovery context JSON; connected or closed --project PATH
   project open               GUI lifecycle JSON, or --project PATH terminal document open
   project compact            Compact unreferenced native document project segments
+  project recovery-info      Verify the previous commit without modifying the project
   import3d prepare           Prepare bounded glTF/GLB import (checked JSON input)
   import3d glb               Import a self-contained GLB in a terminal document project (JSON input)
   import3d cancel [HANDLE]   Cancel an original unconsumed glTF prepared import

@@ -560,12 +560,21 @@ fn lost_dense_checkpoint_acknowledgement_resumes_original_physical_plan() {
         runtime::gc_native::LOSE_RELOCATION_ACK.with(|armed| armed.set(true));
         assert!(writer.maintain_document_storage().await.is_err());
         assert!(writer.state().unwrap().publication_uncertain);
+        assert!(matches!(
+            writer.document_maintenance_status(),
+            Some(ProjectDocumentMaintenanceStatus::Failed(diagnostic))
+                if diagnostic.code == ProjectErrorCode::RecoveryRequired
+        ));
         let fs = mount(&path, ProjectAccessMode::ReadOnly).unwrap();
         let installed = read_selected_head(&fs, &OperationContext::default())
             .await
             .unwrap();
         let recovered = writer.maintain_document_storage().await.unwrap();
         assert!(recovered.removed_segments >= 20);
+        assert_eq!(
+            writer.document_maintenance_status(),
+            Some(ProjectDocumentMaintenanceStatus::Completed(recovered))
+        );
         assert!(!writer.state().unwrap().publication_uncertain);
         assert_eq!(
             read_selected_head(&fs, &OperationContext::default())
@@ -599,7 +608,33 @@ fn dense_checkpoint_preserves_exact_saved_revisions_and_old_reader() {
             .open_document_project(locator.clone(), ProjectAccessMode::ReadOnly)
             .await
             .unwrap();
-        let before = tree_sizes(&path);
+        let initial_storage = mount(&path, ProjectAccessMode::ReadOnly).unwrap();
+        let context = OperationContext::default();
+        let (initial_head, _) = read_selected_head(&initial_storage, &context)
+            .await
+            .unwrap();
+        let initial_reader = crate::document_storage::DocumentStorageReader::new(
+            &initial_storage,
+            initial_head.project,
+            &context,
+        );
+        let mut budget = crate::document_storage::DocumentStorageReadBudget::new(1 << 20, 64);
+        let entry = initial_reader
+            .lookup(
+                crate::document_storage::DocumentDirectorySource::Saved(
+                    initial_head.saved_directory,
+                ),
+                ids[19],
+                &mut budget,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let old_body = initial_reader
+            .read_document_root(entry, &mut budget)
+            .await
+            .unwrap();
+        let retired_body = path.join(segment_path(old_body.first_page.segment).unwrap().path());
         let old = reader.open_saved_document(ids[0]).await.unwrap();
         let opened = writer.open_document(ids[1]).await.unwrap();
         let id = SystemIdGenerator.generate();
@@ -668,9 +703,55 @@ fn dense_checkpoint_preserves_exact_saved_revisions_and_old_reader() {
             payload
         );
         drop(reader);
+        // The previous logical commits still select the old physical body.
+        // That remains true after reader retirement. Do not reclaim it until
+        // both roots have advanced beyond the relocation.
+        writer.maintain_document_storage().await.unwrap();
+        assert!(
+            retired_body.exists(),
+            "recovery slots still reach the pre-compaction body"
+        );
+        let recovered = provider
+            .open_document_recovery(locator.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            recovered
+                .open_saved_document(ids[19])
+                .await
+                .unwrap()
+                .working
+                .encode(),
+            payload
+        );
+        drop(recovered);
+
+        for command in [
+            ProjectCommand::CreateFolder {
+                parent: crate::ProjectEntryRef::Project {
+                    id: initial_head.project,
+                },
+                name: "AfterCompaction".into(),
+            },
+            ProjectCommand::SaveAll,
+        ] {
+            writer
+                .execute_project_command(
+                    writer.current_revision().unwrap(),
+                    SystemIdGenerator.generate(),
+                    command,
+                )
+                .await
+                .unwrap();
+            writer.flush_document_recovery().await.unwrap();
+        }
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while tree_sizes(&path).1 >= before.1 {
-            assert!(std::time::Instant::now() < deadline);
+        while retired_body.exists() {
+            let _ = writer.maintain_document_storage().await;
+            assert!(
+                std::time::Instant::now() < deadline,
+                "rotated recovery slots must not pin expired body"
+            );
             std::thread::sleep(std::time::Duration::from_millis(40));
         }
         drop(writer);
@@ -763,5 +844,153 @@ fn replacing_head_under_live_writer_fences_the_actual_unlink() {
             writer.open_document(asset).await.unwrap().working.encode(),
             b"after"
         );
+    });
+}
+
+#[test]
+fn previous_document_point_is_explicit_read_only_after_head_damage() {
+    pollster::block_on(async {
+        let temp = tempfile::tempdir().unwrap();
+        let (provider, path, locator, asset, _) = create_fixture(temp.path(), "PreviousHead").await;
+        assert!(
+            provider
+                .open_document_recovery(locator.clone())
+                .await
+                .is_err()
+        );
+        let writer = provider
+            .open_document_project(locator.clone(), ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        let selected = writer.open_document(asset).await.unwrap();
+        writer
+            .execute_document_command(selected.baseline, edit(selected.baseline))
+            .await
+            .unwrap();
+        writer.flush_document_recovery().await.unwrap();
+        assert_eq!(
+            writer
+                .current_open_document(asset)
+                .unwrap()
+                .working
+                .encode(),
+            b"after"
+        );
+        writer.maintain_document_storage().await.unwrap();
+        drop(writer);
+
+        let head = path.join(crate::publication::PROJECT_HEAD_PATH);
+        std::fs::write(&head, b"damaged-current-head").unwrap();
+        assert!(
+            provider
+                .open_document_project(locator.clone(), ProjectAccessMode::ReadOnly)
+                .await
+                .is_err(),
+            "normal Saved must not silently select an older point"
+        );
+        let previous = provider
+            .open_document_recovery(locator.clone())
+            .await
+            .unwrap();
+        assert_eq!(previous.access_mode(), ProjectAccessMode::ReadOnly);
+        assert_eq!(
+            previous
+                .open_saved_document(asset)
+                .await
+                .unwrap()
+                .working
+                .encode(),
+            b"before"
+        );
+        assert!(previous.maintain_document_storage().await.is_err());
+        assert_eq!(std::fs::read(&head).unwrap(), b"damaged-current-head");
+        drop(previous);
+
+        // Requiring every referenced record also catches damaged data instead
+        // of certifying a recovery point merely because its HEAD parses.
+        let fs = mount(&path, ProjectAccessMode::ReadOnly).unwrap();
+        let (previous, _) = crate::document_storage::control::read_recovery_head(
+            &fs,
+            1,
+            &OperationContext::default(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        use crate::document_storage::{
+            DocumentDirectorySource, DocumentStorageReadBudget, DocumentStorageReader,
+        };
+        let context = OperationContext::default();
+        let reader = DocumentStorageReader::new(&fs, previous.project, &context);
+        let mut budget = DocumentStorageReadBudget::new(1 << 20, 32);
+        let entry = reader
+            .lookup(
+                DocumentDirectorySource::Saved(previous.saved_directory),
+                asset,
+                &mut budget,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let root = reader.read_document_root(entry, &mut budget).await.unwrap();
+        let object = path.join(segment_path(root.first_page.segment).unwrap().path());
+        std::fs::remove_file(object).unwrap();
+        assert!(provider.open_document_recovery(locator).await.is_err());
+        assert_eq!(std::fs::read(&head).unwrap(), b"damaged-current-head");
+    });
+}
+
+#[test]
+fn interrupted_primary_replacement_keeps_the_other_recovery_slot() {
+    pollster::block_on(async {
+        let temp = tempfile::tempdir().unwrap();
+        let (provider, path, locator, asset, _) = create_fixture(temp.path(), "TwinHead").await;
+        let writer = provider
+            .open_document_project(locator.clone(), ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        let opened = writer.open_document(asset).await.unwrap();
+        let edit = writer
+            .execute_document_command(opened.baseline, edit(opened.baseline))
+            .await
+            .unwrap();
+        writer
+            .save_document_project(edit.baseline, SystemIdGenerator.generate())
+            .await
+            .unwrap();
+        let fs = mount(&path, ProjectAccessMode::ReadOnly).unwrap();
+        let context = OperationContext::default();
+        let (current, _) = read_selected_head(&fs, &context).await.unwrap();
+        assert_eq!(current.sequence, 2);
+        drop(writer);
+
+        // This is the exact state after storing the predecessor of sequence
+        // three, but before the replacement of the primary HEAD succeeds.
+        use crate::document_storage::control::RECOVERY_HEAD_SLOTS;
+        std::fs::write(path.join(RECOVERY_HEAD_SLOTS[1]), current.bytes().unwrap()).unwrap();
+        let point = provider
+            .open_document_recovery(locator.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            point.state().unwrap().author,
+            1,
+            "the active HEAD is not a predecessor"
+        );
+        assert_eq!(
+            point.open_document(asset).await.unwrap().working.encode(),
+            b"after"
+        );
+        drop(point);
+
+        // Now fail the latest candidate's own checkpoint segment. The older
+        // slot remains valid and the verifier may still open its exact roots.
+        let broken = path.join(segment_path(current.checkpoint.segment).unwrap().path());
+        std::fs::remove_file(broken).unwrap();
+        let head = path.join(crate::publication::PROJECT_HEAD_PATH);
+        std::fs::write(&head, b"bad-current-control").unwrap();
+        let point = provider.open_document_recovery(locator).await.unwrap();
+        assert_eq!(point.state().unwrap().author, 1);
+        assert_eq!(std::fs::read(head).unwrap(), b"bad-current-control");
     });
 }

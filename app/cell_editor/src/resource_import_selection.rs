@@ -10,6 +10,7 @@ pub(crate) struct ImportTarget {
     pub destination: ProjectEntryRef,
     pub revision: ProjectRevision,
     pub generation: u64,
+    pub document_limits: bool,
 }
 
 pub(crate) struct SelectedResources {
@@ -64,6 +65,17 @@ impl Format {
             Self::Audio => AUDIO,
             Self::Images => IMAGES,
             Self::Gaussian => GAUSSIAN,
+        }
+    }
+
+    fn input_policy(self, document: bool) -> SourcePolicy {
+        match self {
+            Self::Audio | Self::Images | Self::Gaussian => {
+                self.policy().for_document_import(document)
+            }
+            // A model or package is a container for several resources. Limit
+            // the individual decoded resource, not the whole source file.
+            _ => self.policy(),
         }
     }
 
@@ -150,7 +162,7 @@ impl ResourcePackagePicker {
             if let Some(paths) = paths.filter(|paths| !paths.is_empty()) {
                 self.dispatch_native(move || {
                     Ok(PackageFileResult::Import(
-                        read_native_resources(&paths)
+                        read_native_resources(&paths, target.document_limits)
                             .map(|files| Some(SelectedResources { target, files })),
                     ))
                 });
@@ -167,7 +179,7 @@ impl ResourcePackagePicker {
                 .join(",");
             let state = self.0.clone();
             wasm_bindgen_futures::spawn_local(async move {
-                let result = read_web_resources(&accept)
+                let result = read_web_resources(&accept, target.document_limits)
                     .await
                     .map(|selection| selection.map(|files| SelectedResources { target, files }));
                 state.lock().unwrap().result = Some(Ok(PackageFileResult::Import(result)));
@@ -178,7 +190,10 @@ impl ResourcePackagePicker {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn read_native_resources(paths: &[std::path::PathBuf]) -> Result<ResourceFiles, String> {
+fn read_native_resources(
+    paths: &[std::path::PathBuf],
+    document: bool,
+) -> Result<ResourceFiles, String> {
     let names = paths
         .iter()
         .map(|p| {
@@ -192,13 +207,13 @@ fn read_native_resources(paths: &[std::path::PathBuf]) -> Result<ResourceFiles, 
         Format::Package => read_native(&paths[0]).map(ResourceFiles::Package),
         // Desktop glTF can contain bounded relative companions; preserve its source path.
         Format::Model => GltfSource::read_native(&paths[0]).map(ResourceFiles::Model),
-        _ => crate::image_file_picker::read_native_sources(paths, format.policy())
+        _ => crate::image_file_picker::read_native_sources(paths, format.input_policy(document))
             .map(|files| format.from_sources(files)),
     }
 }
 
 #[cfg(target_arch = "wasm32")]
-async fn read_web_resources(accept: &str) -> Result<Option<ResourceFiles>, String> {
+async fn read_web_resources(accept: &str, document: bool) -> Result<Option<ResourceFiles>, String> {
     let Some(files) = crate::web_resource_file_dialog::select_files(
         "导入资源",
         accept,
@@ -210,7 +225,8 @@ async fn read_web_resources(accept: &str) -> Result<Option<ResourceFiles>, Strin
         return Ok(None);
     };
     let format = Format::classify(files.iter().map(|file| file.name()))?;
-    let files = crate::image_file_picker::read_web_sources(files, format.policy()).await?;
+    let files =
+        crate::image_file_picker::read_web_sources(files, format.input_policy(document)).await?;
     Ok(Some(format.from_sources(files)))
 }
 
@@ -253,11 +269,11 @@ mod tests {
         let bytes = include_bytes!("../fixtures/two-material-cube.glb");
         std::fs::write(&package, b"package bytes for its own validator").unwrap();
         std::fs::write(&glb, bytes).unwrap();
-        let ResourceFiles::Package(raw) = read_native_resources(&[package]).unwrap() else {
+        let ResourceFiles::Package(raw) = read_native_resources(&[package], true).unwrap() else {
             panic!("package must be passed to its existing importer unchanged");
         };
         assert_eq!(raw, b"package bytes for its own validator");
-        let ResourceFiles::Model(model) = read_native_resources(&[glb]).unwrap() else {
+        let ResourceFiles::Model(model) = read_native_resources(&[glb], true).unwrap() else {
             panic!("GLB must be passed to the model loader");
         };
         assert_eq!(model.name, "Cube.GLB");
@@ -272,7 +288,7 @@ mod tests {
         let bytes = br#"{"document":"example"}"#;
         std::fs::write(&effect, bytes).unwrap();
         let ResourceFiles::Effect(file) =
-            read_native_resources(std::slice::from_ref(&effect)).unwrap()
+            read_native_resources(std::slice::from_ref(&effect), true).unwrap()
         else {
             panic!("descriptor must not go through the package or image importer");
         };
@@ -282,6 +298,6 @@ mod tests {
             .unwrap()
             .set_len(cell_3d::asset::MAX_DESCRIPTOR_BYTES as u64 + 1)
             .unwrap();
-        assert!(read_native_resources(&[effect]).is_err());
+        assert!(read_native_resources(&[effect], true).is_err());
     }
 }

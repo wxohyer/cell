@@ -1,13 +1,20 @@
 //! Read-only selection of roots. A decoded HEAD alone does not authorize an editor or
 //! certify the checkpoint, WAL, or data it refers to.
 use super::{MAX_STORED_RECORD_BYTES, damaged, storage_read_error};
-use cell_storage::{AsyncStorage, OperationContext, StorageScheme, VirtualPath};
+use cell_storage::{
+    AsyncStorage, OperationContext, StorageError, StorageMutation, StorageScheme, VirtualPath,
+};
 use db::{BlobId, DocumentStorageBootstrap, DocumentStorageRecordRef, ProjectId};
 use serde::{Deserialize, Serialize};
 
 const HEAD_VERSION: u32 = db::DOCUMENT_STORAGE_VERSION;
 const HEAD_SCHEMA: &str = "cell.document-project.head";
 const MAX_HEAD_BYTES: usize = 8192;
+/// Two independent recovery candidates, never alternate publication pointers.
+pub(crate) const RECOVERY_HEAD_SLOTS: [&str; 2] = [
+    ".cell/document-storage/recovery-head-0.json",
+    ".cell/document-storage/recovery-head-1.json",
+];
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -253,6 +260,52 @@ impl DocumentPublication {
         if read_selected_head(storage, context).await?.1 != self.source {
             return Err(damaged("document HEAD changed while staging"));
         }
+        // Only rotate on logical publication. Acknowledgement and compaction
+        // must not overwrite a useful recovery point with the same revision.
+        if observed.sequence != self.target.sequence {
+            // Retry writes the same slot. If source retention installs but
+            // the primary replacement fails, the other slot still points at
+            // a strictly earlier logical commit.
+            let slot = self.target.sequence as usize & 1;
+            let previous = VirtualPath::new(StorageScheme::Project, RECOVERY_HEAD_SLOTS[slot])
+                .map_err(storage_read_error)?;
+            let original_bytes = observed.bytes()?;
+            if capabilities.atomic_batch {
+                // IndexedDB can publish the two small control records as one transaction.
+                storage
+                    .apply_batch_atomic_async(
+                        &[
+                            StorageMutation::Write {
+                                path: previous,
+                                bytes: original_bytes,
+                            },
+                            StorageMutation::Write {
+                                path,
+                                bytes: self.target_bytes.clone(),
+                            },
+                        ],
+                        context,
+                    )
+                    .await
+                    .map_err(storage_read_error)?;
+                writer.check(project)?;
+                return Ok(self.target_image);
+            }
+            storage
+                .write_atomic_async(&previous, &original_bytes, context)
+                .await
+                .map_err(storage_read_error)?;
+            storage
+                .flush_parent_async(&previous)
+                .await
+                .map_err(storage_read_error)?;
+            writer.publication_check(project)?;
+            if read_selected_head(storage, context).await?.1 != self.source {
+                return Err(damaged(
+                    "document HEAD changed while retaining recovery point",
+                ));
+            }
+        }
         storage
             .write_atomic_async(&path, &self.target_bytes, context)
             .await
@@ -266,6 +319,32 @@ impl DocumentPublication {
 /// The caller pins the underlying read generation and rechecks HEAD when acquiring a lease.
 pub(crate) async fn read_selected_head<S: AsyncStorage + ?Sized>(
     storage: &S,
+    context: &OperationContext,
+) -> super::Result<(DocumentStorageHead, BlobId)> {
+    read_head_at(storage, crate::publication::PROJECT_HEAD_PATH, context).await
+}
+
+/// On older projects there can be no candidate. An existing, malformed
+/// candidate is an error, not an excuse for garbage collection to forget roots.
+pub(crate) async fn read_recovery_head<S: AsyncStorage + ?Sized>(
+    storage: &S,
+    slot: usize,
+    context: &OperationContext,
+) -> super::Result<Option<(DocumentStorageHead, BlobId)>> {
+    let name = RECOVERY_HEAD_SLOTS
+        .get(slot)
+        .ok_or_else(|| damaged("document recovery slot is invalid"))?;
+    let path = VirtualPath::new(StorageScheme::Project, name).map_err(storage_read_error)?;
+    match storage.metadata_async(&path).await {
+        Ok(_) => read_head_at(storage, name, context).await.map(Some),
+        Err(StorageError::NotFound(_)) => Ok(None),
+        Err(error) => Err(storage_read_error(error)),
+    }
+}
+
+async fn read_head_at<S: AsyncStorage + ?Sized>(
+    storage: &S,
+    name: &str,
     context: &OperationContext,
 ) -> super::Result<(DocumentStorageHead, BlobId)> {
     let bytes = read_control(
@@ -283,13 +362,7 @@ pub(crate) async fn read_selected_head<S: AsyncStorage + ?Sized>(
     remaining.byte_budget = context
         .byte_budget
         .map(|limit| limit.saturating_sub(bootstrap_bytes));
-    let bytes = read_control(
-        storage,
-        crate::publication::PROJECT_HEAD_PATH,
-        MAX_HEAD_BYTES,
-        &remaining,
-    )
-    .await?;
+    let bytes = read_control(storage, name, MAX_HEAD_BYTES, &remaining).await?;
     Ok((
         DocumentStorageHead::decode(bootstrap, &bytes)?,
         BlobId::for_bytes(&bytes),

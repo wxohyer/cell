@@ -148,6 +148,7 @@ pub enum Command {
     ProjectRecoverCreation,
     ProjectOpen,
     ProjectCompact,
+    ProjectRecoveryInfo,
     CommandPrepare,
     DocumentExecute,
     DocumentResultGet,
@@ -203,6 +204,7 @@ impl Command {
             Self::ProjectCreate
                 | Self::ProjectOpen
                 | Self::ProjectCompact
+                | Self::ProjectRecoveryInfo
                 | Self::ProjectInfo
                 | Self::AssetList
                 | Self::DocumentQuery

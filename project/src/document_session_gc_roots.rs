@@ -13,9 +13,16 @@ pub(super) struct RootCache {
     directory:
         BTreeMap<(BlobId, u64, u32, BlobId, bool), (u8, Option<(AssetId, AssetId)>, Arc<Segments>)>,
     refs: usize,
+    verify_payloads: bool,
 }
 
 impl RootCache {
+    pub(super) fn verifying() -> Self {
+        Self {
+            verify_payloads: true,
+            ..Self::default()
+        }
+    }
     fn reserve(&mut self, count: usize) -> Result<()> {
         if count > REFERENCE_LIMIT {
             return Err(super::budget("retention reference budget exceeded"));
@@ -56,6 +63,11 @@ impl RootCache {
         let groups = pages::decode_index(reader.project_id(), entry.asset, &bytes)?;
         let mut segments = Segments::from([r.segment, root.first_page.segment]);
         for group in groups {
+            if self.verify_payloads {
+                for window in group.chunks.chunks(16) {
+                    reader.read_records(window, PAGE_LIMIT, budget).await?;
+                }
+            }
             group.retain_segments(&mut segments);
         }
         let segments = Arc::new(segments);
@@ -100,6 +112,12 @@ impl RootCache {
                 for entry in entries {
                     if saved && entry.saved_revision.is_none() {
                         return Err(damaged("Saved retention entry has no revision"));
+                    }
+                    if self.verify_payloads {
+                        let metadata = reader
+                            .read_record(entry.metadata, PAGE_LIMIT, budget)
+                            .await?;
+                        pages::decode_asset(reader.project_id(), entry.asset, &metadata)?;
                     }
                     segments.insert(entry.metadata.segment);
                     segments.extend(self.document(reader, entry, budget).await?.iter().copied());
@@ -177,6 +195,7 @@ impl RootCache {
                     reader,
                     state.result_root,
                     budget,
+                    self.verify_payloads,
                 )
                 .await?,
             );

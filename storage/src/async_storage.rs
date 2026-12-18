@@ -8,6 +8,12 @@ use crate::{
 
 pub type StorageFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, StorageError>> + 'a>>;
 
+/// Range bytes for a consumer that verifies lengths and authenticated digests.
+pub enum StorageRangeCandidate {
+    Authoritative(Vec<u8>),
+    Mirror(Vec<u8>),
+}
+
 /// Object-safe asynchronous storage contract used by cross-platform consumers such as `db`.
 pub trait AsyncStorage {
     fn capabilities_async(&self, scheme: StorageScheme) -> StorageFuture<'_, StorageCapabilities>;
@@ -38,6 +44,34 @@ pub trait AsyncStorage {
         range: ByteRange,
         context: &'a OperationContext,
     ) -> StorageFuture<'a, Vec<u8>>;
+    /// Select a candidate copy of an immutable range. A Mirror is never a
+    /// substitute for the caller's digest check. Ordinary backends need no
+    /// separate copy and use the default implementation.
+    fn read_range_candidate_async<'a>(
+        &'a self,
+        path: &'a VirtualPath,
+        range: ByteRange,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, StorageRangeCandidate> {
+        Box::pin(async move {
+            self.read_range_async(path, range, context)
+                .await
+                .map(StorageRangeCandidate::Authoritative)
+        })
+    }
+    /// Quarantine a mirror that failed caller-side validation. This must not
+    /// remove authoritative data or block on an optional cache write.
+    fn reject_range_mirror(&self, _path: &VirtualPath) {}
+    /// Re-read a range directly from the authority, without consulting a
+    /// cache. Any implementation returning Mirror above must override this.
+    fn read_range_authoritative_async<'a>(
+        &'a self,
+        path: &'a VirtualPath,
+        range: ByteRange,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, Vec<u8>> {
+        self.read_range_async(path, range, context)
+    }
     /// Async form of `Storage::write_atomic`, with the same exact-byte success
     /// and uncertain-error contract. Await the backend's full completion
     /// boundary, not merely an intermediate request acknowledgement. Dropping

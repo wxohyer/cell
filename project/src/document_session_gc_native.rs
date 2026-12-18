@@ -111,6 +111,7 @@ struct Runner {
     state: Arc<Mutex<State>>,
     pin: Arc<Mutex<Arc<ReaderLease>>>,
     sweep: Mutex<Sweep>,
+    status: Mutex<Option<ProjectDocumentMaintenanceStatus>>,
     inventory: Mutex<Option<(u64, BTreeMap<BlobId, u64>)>>,
     retiring: Mutex<BTreeSet<BlobId>>,
     retired_batch: std::sync::Condvar,
@@ -149,6 +150,7 @@ impl Maintenance {
                 state,
                 pin: Arc::clone(&pin),
                 sweep: Mutex::new(Sweep::default()),
+                status: Mutex::new(None),
                 inventory: Mutex::new(None),
                 retiring: Mutex::new(BTreeSet::new()),
                 retired_batch: std::sync::Condvar::new(),
@@ -237,6 +239,10 @@ impl Maintenance {
         });
         let _ = sender.try_send(());
     }
+    pub(super) fn status(&self) -> Option<ProjectDocumentMaintenanceStatus> {
+        self.runner.as_ref()?.status.lock().ok()?.clone()
+    }
+
     pub(super) fn run(&self) -> PortResult<ProjectDocumentMaintenanceReceipt> {
         let runner = self.runner.as_ref().ok_or_else(|| {
             port(
@@ -302,6 +308,30 @@ impl Runner {
     }
 
     fn run(&self) -> Result<ProjectDocumentMaintenanceReceipt> {
+        let result = self.run_inner();
+        let status = match &result {
+            Ok(report) => ProjectDocumentMaintenanceStatus::Completed(*report),
+            Err(error) => ProjectDocumentMaintenanceStatus::Failed(error.diagnostic()),
+        };
+        if let Ok(mut last) = self.status.lock() {
+            if last.as_ref() != Some(&status) {
+                // Keep background failures observable without calling a failed
+                // optional GC pass a failed author save.
+                if let ProjectDocumentMaintenanceStatus::Failed(diagnostic) = &status
+                    && diagnostic.code != ProjectErrorCode::RevisionConflict
+                {
+                    eprintln!(
+                        "Cell document storage maintenance: {:?}: {}",
+                        diagnostic.code, diagnostic.message
+                    );
+                }
+                *last = Some(status);
+            }
+        }
+        result
+    }
+
+    fn run_inner(&self) -> Result<ProjectDocumentMaintenanceReceipt> {
         let mut sweep = self
             .sweep
             .lock()
@@ -369,6 +399,17 @@ impl Runner {
             &head,
             &mut budget,
         ))?);
+        for slot in 0..RECOVERY_HEAD_SLOTS.len() {
+            if let Some((previous, _)) =
+                pollster::block_on(read_recovery_head(self.storage(), slot, &context))?
+            {
+                live.extend(pollster::block_on(sweep.cache.collect(
+                    &reader,
+                    &previous,
+                    &mut budget,
+                ))?);
+            }
+        }
         pollster::block_on(
             sweep
                 .cache
@@ -381,11 +422,16 @@ impl Runner {
             && self.can_compact(image)?
             && pollster::block_on(sweep.cache.saved_segment_count(&reader, &head, &mut budget))?
                 >= 16
-            && let Some(bytes) = self.compact_clean(&reader, &head, image)?
         {
-            let mut collected = self.at_selection(sweep, false)?;
-            collected.dense_segment_bytes = bytes;
-            return Ok(collected);
+            match self.compact_clean(&reader, &head, image)? {
+                compact::CompactAttempt::Installed(bytes) => {
+                    let mut collected = self.at_selection(sweep, false)?;
+                    collected.dense_segment_bytes = bytes;
+                    return Ok(collected);
+                }
+                compact::CompactAttempt::BudgetLimited => report.compaction_budget_limited = true,
+                compact::CompactAttempt::Deferred => {}
+            }
         }
         let mut inventory = {
             let cache = self

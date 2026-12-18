@@ -9,6 +9,7 @@ use cell_project::{
     PROJECT_DOCUMENT_IMPORT_MAX_ASSETS, PROJECT_DOCUMENT_IMPORT_MAX_BYTES,
     PROJECT_DOCUMENT_RESOURCE_MAX_BYTES, ProjectCommand, ProjectCommandId,
     ProjectDocumentBlobImport, ProjectDocumentResourceImport, ProjectDomainAdapter,
+    ProjectSessionErrorCode, ProjectSessionPortError,
 };
 use cell_storage::OperationContext;
 use db::{
@@ -217,14 +218,22 @@ async fn prepare_document_gltf_import_inner(
                 },
             )
             .map_err(sink_error)?;
-        let resource_bytes =
-            bytes.len() as u64 + manifest.iter().map(|block| block.len).sum::<u64>();
-        if resource_bytes > PROJECT_DOCUMENT_RESOURCE_MAX_BYTES as u64 {
-            return Err(ImportError::Budget("document resource import bytes").into());
+        let resource_bytes = manifest
+            .iter()
+            .try_fold(bytes.len() as u64, |sum, block| sum.checked_add(block.len));
+        if resource_bytes.is_none_or(|bytes| bytes > PROJECT_DOCUMENT_RESOURCE_MAX_BYTES as u64) {
+            return Err(document_import_budget(format!(
+                "资源“{}”的正文与附件合计超过 {} MiB",
+                candidate.display_name,
+                PROJECT_DOCUMENT_RESOURCE_MAX_BYTES >> 20
+            )));
         }
         total += bytes.len() as u64;
         if total > options.limits.max_output_bytes {
-            return Err(ImportError::Budget("document resource batch bytes").into());
+            return Err(document_import_budget(format!(
+                "转换后的资源批次超过 {} MiB，请拆分模型后再导入",
+                options.limits.max_output_bytes >> 20
+            )));
         }
         let blobs = manifest
             .into_iter()
@@ -304,6 +313,15 @@ impl IdGenerator for SourceObjectIds {
         self.next += 1;
         id
     }
+}
+
+fn document_import_budget(message: String) -> GltfImportError {
+    ProjectSessionPortError::new(
+        ProjectSessionErrorCode::BudgetExceeded,
+        "prepare document glTF import",
+        message,
+    )
+    .into()
 }
 
 fn invalid(message: &str) -> GltfImportError {

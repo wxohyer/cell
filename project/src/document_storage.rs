@@ -2,7 +2,8 @@
 //! validated HEAD and authorize the document before using the returned payload.
 
 use cell_storage::{
-    AsyncStorage, ByteRange, OperationContext, StorageError, StorageScheme, VirtualPath,
+    AsyncStorage, ByteRange, OperationContext, StorageError, StorageRangeCandidate, StorageScheme,
+    VirtualPath,
 };
 use db::{AssetId, BlobId, DocumentStorageRecordRef, ProjectId};
 
@@ -52,6 +53,7 @@ pub(crate) struct DocumentStorageReadUsage {
 pub(crate) struct DocumentStorageReadBudget {
     byte_limit: u64,
     range_limit: u32,
+    lookup_range_attempts: u32,
     usage: DocumentStorageReadUsage,
 }
 
@@ -60,6 +62,7 @@ impl DocumentStorageReadBudget {
         Self {
             byte_limit,
             range_limit,
+            lookup_range_attempts: 0,
             usage: DocumentStorageReadUsage::default(),
         }
     }
@@ -86,10 +89,15 @@ impl DocumentStorageReadBudget {
             .range_attempts
             .checked_add(1)
             .ok_or_else(exhausted)?;
-        if requested_bytes > self.byte_limit || range_attempts > self.range_limit {
+        let lookup_range_attempts = self
+            .lookup_range_attempts
+            .checked_add(1)
+            .ok_or_else(exhausted)?;
+        if requested_bytes > self.byte_limit || lookup_range_attempts > self.range_limit {
             return Err(exhausted());
         }
         context.check(requested_bytes).map_err(storage_read_error)?;
+        self.lookup_range_attempts = lookup_range_attempts;
         self.usage = DocumentStorageReadUsage {
             requested_bytes,
             range_attempts,
@@ -142,8 +150,14 @@ impl<'a, S: AsyncStorage + ?Sized> DocumentStorageReader<'a, S> {
         // A project-level rename replaces only metadata. It cannot advance a
         // document's content revision or change its immutable root/identity.
         let metadata_only = before.metadata != after.metadata
-            && after == (DocumentDirectoryEntry { metadata: after.metadata, ..before });
-        if before.asset != after.asset || (!metadata_only && after.author_revision <= before.author_revision) {
+            && after
+                == (DocumentDirectoryEntry {
+                    metadata: after.metadata,
+                    ..before
+                });
+        if before.asset != after.asset
+            || (!metadata_only && after.author_revision <= before.author_revision)
+        {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::InvalidRequest,
                 "document update identity or revision",
@@ -259,21 +273,89 @@ impl<'a, S: AsyncStorage + ?Sized> DocumentStorageReader<'a, S> {
             .map_err(|error| damaged(error.to_string()))?;
         let path = segment_path(record.segment).map_err(storage_read_error)?;
         let length = u64::from(record.length);
-        budget.reserve(length, self.context)?;
-        let bytes = self
+        self.read_verified_range(
+            &path,
+            ByteRange::new(record.offset, length),
+            budget,
+            |bytes| decode_verified_frame(bytes, max_length, record.digest),
+        )
+        .await
+    }
+
+    async fn read_verified_range<T>(
+        &self,
+        path: &VirtualPath,
+        range: ByteRange,
+        budget: &mut DocumentStorageReadBudget,
+        verify: impl Fn(&[u8]) -> Result<T>,
+    ) -> Result<T> {
+        let verify = |bytes: &[u8]| {
+            if bytes.len() as u64 != range.length {
+                return Err(damaged("document storage range length mismatch"));
+            }
+            verify(bytes)
+        };
+        budget.reserve(range.length, self.context)?;
+        let candidate = self
             .storage
-            .read_range_async(&path, ByteRange::new(record.offset, length), self.context)
+            .read_range_candidate_async(path, range, self.context)
             .await
             .map_err(storage_read_error)?;
         self.context.check(0).map_err(storage_read_error)?;
-        if bytes.len() as u64 != length {
-            return Err(damaged("document storage range length mismatch"));
+        match candidate {
+            StorageRangeCandidate::Authoritative(bytes) => verify(&bytes),
+            StorageRangeCandidate::Mirror(bytes) => match verify(&bytes) {
+                Ok(value) => Ok(value),
+                Err(_) => {
+                    self.storage.reject_range_mirror(path);
+                    drop(bytes);
+                    // A physical retry is bounded and may be cancelled. The
+                    // same length, structure and digest checks apply to IDB.
+                    budget.reserve(range.length, self.context)?;
+                    let bytes = self
+                        .storage
+                        .read_range_authoritative_async(path, range, self.context)
+                        .await
+                        .map_err(storage_read_error)?;
+                    self.context.check(0).map_err(storage_read_error)?;
+                    verify(&bytes)
+                }
+            },
         }
-        let logical = segment::decode_frame(&bytes, max_length)?;
-        if BlobId::for_bytes(&logical) != record.digest {
-            return Err(damaged("document storage range digest mismatch"));
+    }
+
+    /// Charge a structurally bounded metadata scan to the calling operation's
+    /// byte limit, without using its random lookup allowance for every row.
+    /// The caller bounds the total number of records by the directory format;
+    /// each call bounds decoded memory and physical attempts independently.
+    pub(crate) async fn read_directory_metadata_window(
+        &self,
+        records: &[DocumentStorageRecordRef],
+        budget: &mut DocumentStorageReadBudget,
+    ) -> Result<Vec<Vec<u8>>> {
+        if records.len() > 128 {
+            return Err(damaged("document directory metadata window is too large"));
         }
-        Ok(logical)
+        let mut window = DocumentStorageReadBudget::new(
+            budget
+                .byte_limit
+                .min(self.context.byte_budget.unwrap_or(u64::MAX))
+                .saturating_sub(budget.usage.requested_bytes),
+            records.len() as u32,
+        );
+        let result = self
+            .read_records(records, DOCUMENT_PAGE_MAX_BYTES, &mut window)
+            .await;
+        budget.usage.requested_bytes += window.usage.requested_bytes;
+        budget.usage.range_attempts = budget
+            .usage
+            .range_attempts
+            .checked_add(window.usage.range_attempts)
+            .ok_or_else(|| damaged("document directory range accounting overflow"))?;
+        self.context
+            .check(budget.usage.requested_bytes)
+            .map_err(storage_read_error)?;
+        result
     }
 
     /// Reads multiple immutable spans, coalescing contiguous or overlapping ranges
@@ -330,25 +412,32 @@ impl<'a, S: AsyncStorage + ?Sized> DocumentStorageReader<'a, S> {
                     }
                 }
                 let span_len = span_end - span_start;
-                budget.reserve(span_len, self.context)?;
-                let buffer = self
-                    .storage
-                    .read_range_async(&path, ByteRange::new(span_start, span_len), self.context)
-                    .await
-                    .map_err(storage_read_error)?;
-                self.context.check(0).map_err(storage_read_error)?;
-                if buffer.len() as u64 != span_len {
-                    return Err(damaged("document storage coalesced range length mismatch"));
-                }
-                for &(original_index, rec) in &items[cursor..group_end] {
-                    let rel_start = (rec.offset - span_start) as usize;
-                    let rel_end = rel_start + rec.length as usize;
-                    let slice = &buffer[rel_start..rel_end];
-                    let logical = segment::decode_frame(slice, max_length)?;
-                    if BlobId::for_bytes(&logical) != rec.digest {
-                        return Err(damaged("document storage range digest mismatch"));
-                    }
-                    results[original_index] = Some(logical);
+                let group = &items[cursor..group_end];
+                let decoded = self
+                    .read_verified_range(
+                        &path,
+                        ByteRange::new(span_start, span_len),
+                        budget,
+                        |buffer| {
+                            group
+                                .iter()
+                                .map(|(_, rec)| {
+                                    let start = (rec.offset - span_start) as usize;
+                                    let end = start + rec.length as usize;
+                                    decode_verified_frame(
+                                        &buffer[start..end],
+                                        max_length,
+                                        rec.digest,
+                                    )
+                                })
+                                .collect::<Result<Vec<_>>>()
+                        },
+                    )
+                    .await?;
+                // A rejected coalesced candidate must not install a partial
+                // result for earlier records in that same physical range.
+                for (&(original_index, _), bytes) in group.iter().zip(decoded) {
+                    results[original_index] = Some(bytes);
                 }
                 cursor = group_end;
             }
@@ -358,6 +447,14 @@ impl<'a, S: AsyncStorage + ?Sized> DocumentStorageReader<'a, S> {
             .map(|item| item.expect("every requested record decoded"))
             .collect())
     }
+}
+
+fn decode_verified_frame(bytes: &[u8], max_length: u32, digest: BlobId) -> Result<Vec<u8>> {
+    let logical = segment::decode_frame(bytes, max_length)?;
+    if BlobId::for_bytes(&logical) != digest {
+        return Err(damaged("document storage range digest mismatch"));
+    }
+    Ok(logical)
 }
 
 pub(crate) fn segment_path(segment: BlobId) -> std::result::Result<VirtualPath, StorageError> {

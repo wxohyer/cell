@@ -142,6 +142,21 @@ pub struct DesktopProjectStoreProvider {
 }
 
 impl DesktopProjectStoreProvider {
+    /// Opens the explicitly selected retained predecessor, on a read-only mount.
+    /// This never replaces current HEAD or silently changes ordinary Saved reads.
+    /// An older writer/collector may not retain this optional V3 recovery point.
+    pub fn open_document_recovery(
+        &self,
+        locator: ProjectLocator,
+    ) -> ProjectStoreFuture<'_, crate::ProjectDocumentProjectHandle> {
+        Box::pin(async move {
+            let ProjectLocator::DesktopPath(root) = locator else {
+                return Err(ProjectStoreError::InvalidLocator(locator));
+            };
+            crate::document_session::native::open_recovery(root, self.creation.domains()?).await
+        })
+    }
+
     /// Shared platform user-state location, including CELL_USER_DATA_PATH override.
     pub fn default_user_state_root() -> Option<PathBuf> {
         platform_data_root()

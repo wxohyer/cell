@@ -1,6 +1,12 @@
-//! Relocate a clean, closed selection into a bounded dense immutable segment.
+//! Relocate a clean, closed selection into a bounded dense immutable segments.
 //! The copy and verification happen before reserving the publication lane.
 use super::*;
+
+pub(super) enum CompactAttempt {
+    Deferred,
+    BudgetLimited,
+    Installed(u64),
+}
 
 impl Runner {
     pub(super) fn has_relocation(&self) -> bool {
@@ -41,10 +47,12 @@ impl Runner {
         reader: &Reader<'_, DesktopFsStorage>,
         head: &DocumentStorageHead,
         image: BlobId,
-    ) -> Result<Option<u64>> {
+    ) -> Result<CompactAttempt> {
         let command = SystemIdGenerator.generate();
         let prepared = match pollster::block_on(pack(reader, head, image, command)) {
-            Err(error) if error.code == ProjectErrorCode::BudgetExceeded => return Ok(None),
+            Err(error) if error.code == ProjectErrorCode::BudgetExceeded => {
+                return Ok(CompactAttempt::BudgetLimited);
+            }
             result => result?,
         };
         if self
@@ -52,13 +60,13 @@ impl Runner {
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
         {
-            return Ok(None);
+            return Ok(CompactAttempt::Deferred);
         }
         let _lane = Publishing(&self.publishing);
         let publication = {
             let mut state = self.unchanged(image)?;
             if !state.opened.is_empty() || state.saved_preview.is_some() {
-                return Ok(None);
+                return Ok(CompactAttempt::Deferred);
             }
             let publication = Arc::new(Publication {
                 relocating: true,
@@ -74,7 +82,13 @@ impl Runner {
             publication
         };
         self.install_relocation(&publication)?;
-        Ok(Some(publication.plan.inventory_entry().1))
+        Ok(CompactAttempt::Installed(
+            publication
+                .plan
+                .inventory_entries()
+                .map(|(_, bytes)| bytes)
+                .sum(),
+        ))
     }
 
     fn install_relocation(&self, publication: &Publication) -> Result<()> {
@@ -108,6 +122,40 @@ impl Runner {
     }
 }
 
+/// Keep metadata and the atomic checkpoint in the primary segment. Spill body
+/// pages into additional per-publication segments instead of making the 8 MiB
+/// physical segment limit the whole-project compaction limit.
+struct DenseBodySegments {
+    project: ProjectId,
+    command: ProjectCommandId,
+    extra: Vec<DocumentSegment>,
+}
+
+impl DenseBodySegments {
+    fn append(&mut self, primary: &mut DocumentSegment, bytes: &[u8]) -> Result<Record> {
+        const PRIMARY_HEADROOM: usize = 1 << 20;
+        if self.extra.is_empty()
+            && primary.available().saturating_sub(bytes.len()) >= PRIMARY_HEADROOM
+        {
+            return primary.append_page(bytes);
+        }
+        if self
+            .extra
+            .last()
+            .is_none_or(|segment| segment.available() < bytes.len())
+        {
+            let ordinal = u32::try_from(self.extra.len() + 1)
+                .map_err(|_| super::super::budget("dense segment count exceeded"))?;
+            self.extra
+                .push(DocumentSegment::new(self.project, self.command, ordinal));
+        }
+        self.extra
+            .last_mut()
+            .expect("body segment exists")
+            .append_page(bytes)
+    }
+}
+
 async fn pack(
     reader: &Reader<'_, DesktopFsStorage>,
     head: &DocumentStorageHead,
@@ -132,6 +180,11 @@ async fn pack(
     }
     // Multiple references to the same content occupy one immutable leaf.
     let mut copied = BTreeMap::new();
+    let mut bodies = DenseBodySegments {
+        project,
+        command,
+        extra: Vec::new(),
+    };
     for entry in &mut entries {
         let mut root = reader.read_document_root(*entry, &mut budget).await?;
         let index = reader
@@ -146,7 +199,7 @@ async fn pack(
                 *chunk = match copied.entry((chunk.digest, chunk.length)) {
                     std::collections::btree_map::Entry::Occupied(slot) => *slot.get(),
                     std::collections::btree_map::Entry::Vacant(slot) => {
-                        *slot.insert(segment.append_page(&bytes)?)
+                        *slot.insert(bodies.append(&mut segment, &bytes)?)
                     }
                 };
             }
@@ -179,10 +232,52 @@ async fn pack(
         result_root,
         ..Checkpoint::selected(head)
     };
-    DocumentPublication::prepare_physical_checkpoint(head, image, next, segment)
+    Ok(
+        DocumentPublication::prepare_physical_checkpoint(head, image, next, segment)?
+            .with_additional_segments(bodies.extra),
+    )
 }
 
 #[cfg(test)]
 thread_local! {
     pub(in crate::document_session) static LOSE_RELOCATION_ACK: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
+}
+
+#[cfg(test)]
+mod dense_tests {
+    use super::*;
+
+    #[test]
+    fn incompressible_bodies_spill_without_consuming_primary_checkpoint_headroom() {
+        let project = SystemIdGenerator.generate();
+        let command = SystemIdGenerator.generate();
+        let mut primary = DocumentSegment::new(project, command, 0);
+        let mut bodies = DenseBodySegments {
+            project,
+            command,
+            extra: Vec::new(),
+        };
+        let mut seed = 47u64;
+        let mut locations = BTreeSet::new();
+        for _ in 0..(24 << 4) {
+            let bytes = (0..PAGE_LIMIT)
+                .map(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    seed as u8
+                })
+                .collect::<Vec<_>>();
+            locations.insert(bodies.append(&mut primary, &bytes).unwrap().segment);
+        }
+        assert!(locations.contains(&primary.inventory_entry().0));
+        assert!(bodies.extra.len() >= 2);
+        assert!(primary.available() >= 1 << 20);
+        assert!(
+            bodies
+                .extra
+                .iter()
+                .all(|s| s.inventory_entry().1 <= 8 << 20)
+        );
+    }
 }

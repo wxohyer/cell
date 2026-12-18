@@ -21,7 +21,7 @@ tempfile = { workspace = true }
 js-sys = "0.3"
 wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = "0.4"
-web-sys = { workspace = true }
+web-sys = { workspace = true, features = ["DomException"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = { workspace = true }

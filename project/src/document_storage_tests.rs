@@ -112,7 +112,7 @@ fn document_directory_split_retains_saved_rows_and_paginates_by_asset() {
         let mut changed_segment = segment::DocumentSegment::new(project, ids.generate(), 0);
         let mut budget = DocumentStorageReadBudget::new(256 << 10, 24);
         let author = reader
-            .insert_author_entry(saved, new, &mut changed_segment, &mut budget)
+            .insert_directory_entry(saved, new, &mut changed_segment, &mut budget)
             .await
             .unwrap();
         changed_segment.stage(&publisher, &context).await.unwrap();
@@ -120,7 +120,8 @@ fn document_directory_split_retains_saved_rows_and_paginates_by_asset() {
             reader
                 .changed_author_entries(author, saved, &mut budget)
                 .await
-                .unwrap().changed,
+                .unwrap()
+                .changed,
             vec![(new, None)]
         );
         let source = DocumentDirectorySource::Author(author);
@@ -683,4 +684,212 @@ fn document_storage_v3_frames_compress_and_coalesce_contiguous_range_reads() {
         assert_eq!(decoded[1], tiny_raw);
         assert_eq!(decoded[2], high_entropy);
     });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod mirror_revalidation {
+    use super::*;
+    use cell_storage::{StorageCapabilities, StorageFuture, StorageMetadata, StorageMutation};
+    use std::cell::Cell;
+
+    struct Replica {
+        authority: MemoryStorage,
+        mirror: Vec<u8>,
+        quarantined: Cell<bool>,
+        authoritative_reads: Cell<u32>,
+    }
+
+    impl AsyncStorage for Replica {
+        fn capabilities_async(
+            &self,
+            scheme: StorageScheme,
+        ) -> StorageFuture<'_, StorageCapabilities> {
+            self.authority.capabilities_async(scheme)
+        }
+
+        fn read_async<'a>(
+            &'a self,
+            path: &'a VirtualPath,
+            context: &'a OperationContext,
+        ) -> StorageFuture<'a, Vec<u8>> {
+            self.authority.read_async(path, context)
+        }
+
+        fn read_range_async<'a>(
+            &'a self,
+            path: &'a VirtualPath,
+            range: ByteRange,
+            context: &'a OperationContext,
+        ) -> StorageFuture<'a, Vec<u8>> {
+            self.authority.read_range_async(path, range, context)
+        }
+
+        fn read_range_candidate_async<'a>(
+            &'a self,
+            path: &'a VirtualPath,
+            range: ByteRange,
+            context: &'a OperationContext,
+        ) -> StorageFuture<'a, StorageRangeCandidate> {
+            Box::pin(async move {
+                if self.quarantined.get() {
+                    self.read_range_authoritative_async(path, range, context)
+                        .await
+                        .map(StorageRangeCandidate::Authoritative)
+                } else {
+                    let end = (range.offset + range.length) as usize;
+                    Ok(StorageRangeCandidate::Mirror(
+                        self.mirror[range.offset as usize..end].to_vec(),
+                    ))
+                }
+            })
+        }
+
+        fn reject_range_mirror(&self, _: &VirtualPath) {
+            self.quarantined.set(true);
+        }
+
+        fn read_range_authoritative_async<'a>(
+            &'a self,
+            path: &'a VirtualPath,
+            range: ByteRange,
+            context: &'a OperationContext,
+        ) -> StorageFuture<'a, Vec<u8>> {
+            self.authoritative_reads
+                .set(self.authoritative_reads.get() + 1);
+            self.authority.read_range_async(path, range, context)
+        }
+
+        fn metadata_async<'a>(
+            &'a self,
+            path: &'a VirtualPath,
+        ) -> StorageFuture<'a, StorageMetadata> {
+            self.authority.metadata_async(path)
+        }
+        fn list_async<'a>(
+            &'a self,
+            path: &'a VirtualPath,
+        ) -> StorageFuture<'a, Vec<StorageMetadata>> {
+            self.authority.list_async(path)
+        }
+        fn write_atomic_async<'a>(
+            &'a self,
+            _: &'a VirtualPath,
+            _: &'a [u8],
+            _: &'a OperationContext,
+        ) -> StorageFuture<'a, ()> {
+            unsupported()
+        }
+        fn apply_batch_atomic_async<'a>(
+            &'a self,
+            _: &'a [StorageMutation],
+            _: &'a OperationContext,
+        ) -> StorageFuture<'a, ()> {
+            unsupported()
+        }
+        fn copy_async<'a>(
+            &'a self,
+            _: &'a VirtualPath,
+            _: &'a VirtualPath,
+            _: &'a OperationContext,
+        ) -> StorageFuture<'a, ()> {
+            unsupported()
+        }
+        fn move_path_async<'a>(
+            &'a self,
+            _: &'a VirtualPath,
+            _: &'a VirtualPath,
+            _: &'a OperationContext,
+        ) -> StorageFuture<'a, ()> {
+            unsupported()
+        }
+        fn remove_async<'a>(&'a self, _: &'a VirtualPath) -> StorageFuture<'a, ()> {
+            unsupported()
+        }
+        fn flush_async(&self, _: StorageScheme) -> StorageFuture<'_, ()> {
+            unsupported()
+        }
+    }
+
+    fn unsupported() -> StorageFuture<'static, ()> {
+        Box::pin(async { Err(StorageError::Unsupported("read-only mirror fixture")) })
+    }
+
+    fn fixture(
+        corrupt_authority: bool,
+    ) -> (Replica, DocumentStorageRecordRef, DocumentStorageRecordRef) {
+        let mut segment = SegmentFixture::new(b"mirror fixture");
+        let first = segment.append(b"frame one");
+        let second = segment.append(b"frame two");
+        let mut mirror = segment.bytes.clone();
+        *mirror.last_mut().unwrap() ^= 0x20;
+        if corrupt_authority {
+            segment.bytes[1] ^= 0x20;
+        }
+        let authority = MemoryStorage::default();
+        segment.install(&authority);
+        (
+            Replica {
+                authority,
+                mirror,
+                quarantined: Cell::new(false),
+                authoritative_reads: Cell::new(0),
+            },
+            first,
+            second,
+        )
+    }
+
+    #[test]
+    fn document_storage_revalidates_the_entire_coalesced_range_against_the_authority() {
+        pollster::block_on(async {
+            let (storage, first, second) = fixture(false);
+            let (project, _, _, _) = ids();
+            let context = OperationContext::default();
+            let reader = DocumentStorageReader::new(&storage, project, &context);
+            let both = u64::from(first.length + second.length);
+            let mut budget = DocumentStorageReadBudget::new(both * 2, 2);
+            assert_eq!(
+                reader
+                    .read_records(&[second, first], DOCUMENT_PAGE_MAX_BYTES, &mut budget)
+                    .await
+                    .unwrap(),
+                vec![b"frame two".to_vec(), b"frame one".to_vec()]
+            );
+            assert!(storage.quarantined.get());
+            assert_eq!(storage.authoritative_reads.get(), 1);
+            assert_eq!(budget.usage().requested_bytes, both * 2);
+            assert_eq!(budget.usage().range_attempts, 2);
+        });
+    }
+
+    #[test]
+    fn document_storage_never_recovers_from_corrupt_authority_or_exceeds_the_retry_budget() {
+        pollster::block_on(async {
+            let (storage, first, second) = fixture(true);
+            let (project, _, _, _) = ids();
+            let context = OperationContext::default();
+            let reader = DocumentStorageReader::new(&storage, project, &context);
+            let mut budget = DocumentStorageReadBudget::new(100, 1);
+            assert_eq!(
+                reader
+                    .read_record(second, DOCUMENT_PAGE_MAX_BYTES, &mut budget)
+                    .await
+                    .unwrap_err()
+                    .code,
+                ProjectErrorCode::BudgetExceeded
+            );
+            assert!(storage.quarantined.get());
+            assert_eq!(storage.authoritative_reads.get(), 0);
+            let mut budget = DocumentStorageReadBudget::new(100, 2);
+            assert_eq!(
+                reader
+                    .read_record(first, DOCUMENT_PAGE_MAX_BYTES, &mut budget)
+                    .await
+                    .unwrap_err()
+                    .code,
+                ProjectErrorCode::RecoveryRequired
+            );
+            assert_eq!(storage.authoritative_reads.get(), 1);
+        });
+    }
 }

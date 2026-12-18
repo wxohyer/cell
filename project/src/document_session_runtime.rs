@@ -3,7 +3,7 @@ use super::*;
 use crate::document_storage::{
     DOCUMENT_PAGE_MAX_BYTES as PAGE_LIMIT, DocumentDirectorySource, DocumentStorageReadBudget,
     DocumentStorageReader,
-    control::{DocumentPublication, DocumentStorageHead, read_selected_head},
+    control::{DocumentPublication, DocumentStorageHead, read_recovery_head, read_selected_head},
     damaged,
     pages::{
         DocumentDirectoryChild, DocumentDirectoryEntry, DocumentDirectoryPage, DocumentRootPage,
@@ -35,7 +35,7 @@ use std::{
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[path = "document_session_gc_native.rs"]
 pub(super) mod gc_native;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "document_session_gc_roots.rs"]
 mod gc_roots;
 #[path = "document_session_pages.rs"]
@@ -45,12 +45,12 @@ use pages::*;
 #[path = "document_project_commands.rs"]
 mod project_commands;
 pub(crate) use project_commands::PreparedProjectDocumentCommand;
+#[path = "document_resource_package_source.rs"]
+mod package_source;
 #[path = "document_session_resource_import.rs"]
 mod resource_import;
 #[path = "document_session_resources.rs"]
 mod resources;
-#[path = "document_resource_package_source.rs"]
-mod package_source;
 #[path = "document_session_results.rs"]
 mod results;
 
@@ -68,6 +68,7 @@ pub(super) struct Session<S> {
     publisher: ProjectPublisher<S>,
     writer: Option<ProjectReferenceWriterGuard>,
     mode: ProjectAccessMode,
+    recovery_head: Option<usize>,
     metadata: ProjectMetadata,
     principal: PrincipalContext,
     session: ProjectEditSessionId,
@@ -327,6 +328,10 @@ mod session_ops;
 #[path = "document_session_runtime/session_prepare_and_apply.rs"]
 mod session_prepare_and_apply;
 
-pub(super) use mount_and_init::{initialize, open_session, select_mount, validate_initial};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::document_storage::control::RECOVERY_HEAD_SLOTS;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use mount_and_init::select_recovery_mount;
 use mount_and_init::{authorize, requirement};
+pub(super) use mount_and_init::{initialize, open_session, select_mount, validate_initial};
 use session_prepare_and_apply::{check_command, pending_created};

@@ -200,12 +200,15 @@ fn right_click_opens_blender_context_menu_and_applies_mode() {
             .downcast_ref::<BlueprintTimelinePanel>()
             .unwrap();
         assert!(panel.context_menu.is_visible());
+        let menu_entry = scene
+            .overlay_manager()
+            .entries()
+            .iter()
+            .find(|entry| entry.kind == eui::OverlayKind::ContextMenu)
+            .expect("ContextMenu overlay entry should be registered");
         assert!(
-            scene
-                .overlay_manager()
-                .entries()
-                .iter()
-                .any(|entry| entry.kind == eui::OverlayKind::ContextMenu)
+            !menu_entry.portal,
+            "embedded ContextMenu overlay must not use portal=true (otherwise render_overlay is skipped)"
         );
     }
     // Escape 由 OverlayManager 关闭右键菜单

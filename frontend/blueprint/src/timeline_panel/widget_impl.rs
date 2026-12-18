@@ -383,6 +383,7 @@ impl Widget for BlueprintTimelinePanel {
                         }
                         self.open_context_menu_at(pointer.position, ContextSubmenu::None);
                         ctx.request_focus();
+                        ctx.request_layout();
                         ctx.request_paint();
                         ctx.stop_propagation();
                     }
@@ -595,7 +596,13 @@ impl Widget for BlueprintTimelinePanel {
 
 impl eui::OverlayWidget for BlueprintTimelinePanel {
     fn overlay_descriptor(&self) -> Option<eui::OverlayDescriptor> {
-        self.context_menu.overlay_descriptor()
+        // 内嵌 ContextMenu 通过本控件的 render_overlay 绘制；
+        // 不能透传 portal: true，否则 UiScene::render_overlay_entry 会走 render_portal_widget
+        // 只重绘时间轴主体而跳过 render_overlay，导致右键菜单完全不可见。
+        self.context_menu.overlay_descriptor().map(|mut descriptor| {
+            descriptor.portal = false;
+            descriptor
+        })
     }
 
     fn prepare_overlay(&mut self, viewport: Rect) {
@@ -604,6 +611,10 @@ impl eui::OverlayWidget for BlueprintTimelinePanel {
 
     fn overlay_escapes_parent_clip(&self) -> bool {
         true
+    }
+
+    fn captures_overlay_keyboard(&self) -> bool {
+        self.context_menu.captures_overlay_keyboard()
     }
 
     fn dismiss_overlay(&mut self, reason: eui::OverlayDismissReason) -> Option<eui::WidgetUpdate> {

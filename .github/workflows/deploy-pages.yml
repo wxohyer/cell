@@ -1,0 +1,92 @@
+name: Deploy Web to GitHub Pages
+
+on:
+  push:
+    branches: ["release"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  NO_COLOR: "true"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Activate pinned Rust toolchain
+        run: rustup show active-toolchain
+
+      - name: Cache Cargo build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm-pages
+
+      - name: Resolve locked wasm-bindgen version
+        id: wasm-bindgen
+        run: echo "version=$(python3 scripts/wasm_runner_version.py)" >> "$GITHUB_OUTPUT"
+
+      - name: Install Trunk, wasm-bindgen-cli, and wasm-opt
+        uses: taiki-e/install-action@v2
+        with:
+          tool: trunk,wasm-bindgen-cli@${{ steps.wasm-bindgen.outputs.version }},wasm-opt
+
+      # Build Cell Editor into the site root first because Trunk cleans its --dist directory.
+      - name: Build Cell Editor (root)
+        working-directory: app/cell_editor
+        run: |
+          mkdir -p "$RUNNER_TEMP/pages-site"
+          trunk build --release --locked \
+            --features scene-demo \
+            --public-url ./ \
+            --dist "$RUNNER_TEMP/pages-site"
+
+      - name: Build Cell Player (/player/)
+        working-directory: app/cell
+        run: |
+          mkdir -p "$RUNNER_TEMP/pages-site/player"
+          trunk build --release --locked \
+            --features all-widgets \
+            --public-url ./ \
+            --dist "$RUNNER_TEMP/pages-site/player"
+
+      - name: Finalize and verify Pages output
+        run: |
+          touch "$RUNNER_TEMP/pages-site/.nojekyll"
+          test -f "$RUNNER_TEMP/pages-site/index.html"
+          test -f "$RUNNER_TEMP/pages-site/player/index.html"
+          ls -lah "$RUNNER_TEMP/pages-site"
+          ls -lah "$RUNNER_TEMP/pages-site/player"
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/pages-site
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

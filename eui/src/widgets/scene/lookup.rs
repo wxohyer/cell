@@ -1,5 +1,28 @@
 use super::*;
 
+pub(super) fn count_widget_matches(widget: &dyn Widget, id: WidgetId) -> usize {
+    let mut count = 0;
+    count_widget_matches_inner(widget, id, &mut count);
+    count
+}
+
+fn count_widget_matches_inner(widget: &dyn Widget, id: WidgetId, count: &mut usize) {
+    if *count >= 2 {
+        return;
+    }
+    if widget.id() == id {
+        *count += 1;
+        if *count >= 2 {
+            return;
+        }
+    }
+    widget.visit_all_children(&mut |child| {
+        if *count < 2 {
+            count_widget_matches_inner(child, id, count);
+        }
+    });
+}
+
 pub(super) fn visit_widget<R>(
     widget: &dyn Widget,
     id: WidgetId,

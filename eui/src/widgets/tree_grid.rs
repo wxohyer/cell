@@ -699,6 +699,10 @@ impl TreeGrid {
 
     /// 静默滚动并钳制到视口范围；非数值偏移忽略。仅偏移变化时标记重绘。
     pub fn set_scroll_offset(&mut self, offset: f32) -> bool {
+        self.set_scroll_offset_internal(offset, true)
+    }
+
+    pub(super) fn set_scroll_offset_internal(&mut self, offset: f32, arrange_inline: bool) -> bool {
         if offset.is_nan() {
             return false;
         }
@@ -709,6 +713,9 @@ impl TreeGrid {
         self.cancel_row_drag();
         self.offset = offset;
         self.hover = None;
+        if arrange_inline && self.inline.is_some() {
+            self.arrange_inline();
+        }
         self.request_paint();
         true
     }
@@ -745,7 +752,12 @@ impl TreeGrid {
             self.reveal(position);
         }
         self.hover = None;
-        self.request_paint();
+        if self.inline.is_some() {
+            self.layout_inline();
+            self.invalidation = WidgetInvalidation::Layout;
+        } else {
+            self.request_paint();
+        }
     }
 
     fn first_viewport_row(&self) -> Option<TreeGridRowId> {

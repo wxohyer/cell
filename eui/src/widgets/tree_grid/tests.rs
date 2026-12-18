@@ -790,3 +790,82 @@ fn inline_editor_holds_the_row_identity_and_cancels_without_a_virtual_selection(
         assert!(ui.scene().with_widget(field, |_| ()).is_none());
     }
 }
+
+#[test]
+fn inline_editor_tracks_row_moves_on_expand_set_rows_and_scroll() {
+    use crate::{TextInput, Widget};
+    let rows = vec![
+        TreeGridRow::new(id(1), ["group", "dir"]).with_expanded(false),
+        TreeGridRow::new(id(2), ["child-a", "leaf"]).with_parent(id(1)),
+        TreeGridRow::new(id(3), ["child-b", "leaf"]).with_parent(id(1)),
+        TreeGridRow::new(id(4), ["target", "leaf"]),
+        TreeGridRow::new(id(5), ["tail-1", "leaf"]),
+        TreeGridRow::new(id(6), ["tail-2", "leaf"]),
+        TreeGridRow::new(id(7), ["tail-3", "leaf"]),
+        TreeGridRow::new(id(8), ["tail-4", "leaf"]),
+        TreeGridRow::new(id(9), ["tail-5", "leaf"]),
+        TreeGridRow::new(id(10), ["tail-6", "leaf"]),
+        TreeGridRow::new(id(11), ["tail-7", "leaf"]),
+        TreeGridRow::new(id(12), ["tail-8", "leaf"]),
+    ];
+    let (mut ui, mut input) = mount(rows);
+    update(&mut ui, &mut input);
+    let host = grid(&ui).id();
+    let edit = TextInput::new();
+    let field = edit.id();
+    ui.scene_mut()
+        .with_widget_mut(host, |w| {
+            w.as_any_mut()
+                .downcast_mut::<TreeGrid>()
+                .unwrap()
+                .set_inline_editor(Some(id(4)), Some(Box::new(edit)));
+        })
+        .unwrap();
+    update(&mut ui, &mut input);
+    let y_initial = ui.scene().with_widget(field, |w| w.bounds().min.y).unwrap();
+
+    // 1. 展开上方分支：目标行从第 1 行下移到第 3 行，内联编辑器必须同步下移。
+    change_grid(&mut ui, |g| {
+        assert!(g.set_expanded(id(1), true));
+    });
+    let y_after_expand = ui.scene().with_widget(field, |w| w.bounds().min.y).unwrap();
+    assert!(
+        y_after_expand > y_initial,
+        "expanding ancestor above inline row must move inline editor down: {y_initial} -> {y_after_expand}"
+    );
+    assert_eq!(grid(&ui).row_bounds(id(4)).unwrap().min.y, y_after_expand);
+
+    // 2. 通过 set_rows 改变目标行顺序：内联编辑器必须同步跟随新位置。
+    change_grid(&mut ui, |g| {
+        g.set_rows(vec![
+            TreeGridRow::new(id(4), ["target", "leaf"]),
+            TreeGridRow::new(id(5), ["tail-1", "leaf"]),
+            TreeGridRow::new(id(6), ["tail-2", "leaf"]),
+            TreeGridRow::new(id(7), ["tail-3", "leaf"]),
+            TreeGridRow::new(id(8), ["tail-4", "leaf"]),
+            TreeGridRow::new(id(9), ["tail-5", "leaf"]),
+            TreeGridRow::new(id(10), ["tail-6", "leaf"]),
+            TreeGridRow::new(id(11), ["tail-7", "leaf"]),
+            TreeGridRow::new(id(12), ["tail-8", "leaf"]),
+            TreeGridRow::new(id(13), ["tail-9", "leaf"]),
+            TreeGridRow::new(id(14), ["tail-10", "leaf"]),
+        ])
+        .unwrap();
+    });
+    let y_after_set_rows = ui.scene().with_widget(field, |w| w.bounds().min.y).unwrap();
+    assert_eq!(
+        y_after_set_rows,
+        grid(&ui).body_bounds().min.y,
+        "moving target row to index 0 via set_rows must move inline editor to top"
+    );
+
+    // 3. 滚动列表：内联编辑器必须随滚动偏移移动，不得停留在旧坐标。
+    change_grid(&mut ui, |g| {
+        assert!(g.set_scroll_offset(10.0));
+    });
+    let y_after_scroll = ui.scene().with_widget(field, |w| w.bounds().min.y).unwrap();
+    assert!(
+        (y_after_scroll - (y_after_set_rows - 10.0)).abs() < 1e-3,
+        "scrolling must shift inline editor by -scroll_offset: {y_after_set_rows} -> {y_after_scroll}"
+    );
+}

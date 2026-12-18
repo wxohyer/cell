@@ -645,17 +645,20 @@ impl UiScene {
 
     /// 控件是否正在过渡，或目标已被外部修改、仍需下一次场景更新观察。
     pub fn needs_frame(&self) -> bool {
-        self.has_pending_focus()
+        let summary = summarize_tree(self.root());
+        self.dirty
+            || self.has_pending_focus()
             || self.surface_composition_dirty
             || !self.clipboard_completions.is_empty()
-            || self.resources.images.borrow().limits_revision() != self.resources.observed_image_limits_revision
+            || self.resources.images.borrow().limits_revision()
+                != self.resources.observed_image_limits_revision
             || self.resources.icon.pending
-            || self
-                .resources.icon.resources
-                .as_ref()
-                .is_some_and(|i| i.borrow().stamp(self.resources.icon.dpr) != self.resources.icon.prepared.stamp)
+            || self.resources.icon.resources.as_ref().is_some_and(|i| {
+                i.borrow().stamp(self.resources.icon.dpr) != self.resources.icon.prepared.stamp
+            })
             || self.animations_active
-            || summarize_tree(self.root()).needs_frame
+            || summary.needs_frame
+            || summary.invalidation.needs_paint()
     }
 
     /// 返回上一帧从后向前排列的权威浮层栈。
@@ -894,6 +897,9 @@ impl UiScene {
             let path = self.widget_index.all_path(id)?;
             return visit_widget_on_path(self.root(), path, visitor);
         }
+        if count_widget_matches(self.root(), id) != 1 {
+            return None;
+        }
         visit_widget(self.root(), id, visitor)
     }
 
@@ -923,6 +929,9 @@ impl UiScene {
             self.widget_paths_dirty = true;
             self.dirty = true;
             return visit_widget_mut_on_path(self.root.as_mut(), &path, visitor);
+        }
+        if count_widget_matches(self.root(), id) != 1 {
+            return None;
         }
         self.block_surface_reuse_for(id);
         if self.surfaces.has_boundaries() || self.surfaces.tracks_embedded_paint() {

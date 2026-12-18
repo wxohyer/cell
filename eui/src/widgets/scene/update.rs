@@ -863,24 +863,25 @@ impl UiScene {
                 &mut scratch,
             );
 
-            let cancel_consumed = if input.cancel {
-                self.overlays
-                    .topmost_escape_dismissible()
-                    .cloned()
-                    .is_some_and(|entry| {
-                        dismiss_overlay_entry(
-                            self.root.as_mut(),
-                            &self.widget_index,
-                            &entry,
-                            OverlayDismissReason::Escape,
-                            None,
-                            &mut frame,
-                            &mut scratch,
-                        )
-                    })
+            let escape_overlay = if input.cancel {
+                self.overlays.topmost_escape_dismissible().cloned()
             } else {
-                false
+                None
             };
+            let cancel_consumed = escape_overlay
+                .as_ref()
+                .filter(|entry| entry.pointer_policy != crate::OverlayPointerPolicy::PassThrough)
+                .is_some_and(|entry| {
+                    dismiss_overlay_entry(
+                        self.root.as_mut(),
+                        &self.widget_index,
+                        entry,
+                        OverlayDismissReason::Escape,
+                        None,
+                        &mut frame,
+                        &mut scratch,
+                    )
+                });
             let cancel_consumed = cancel_consumed
                 || input.cancel
                     && self
@@ -915,6 +916,21 @@ impl UiScene {
                         scratch.pointer_capture_request = None;
                         true
                     };
+            let cancel_consumed = cancel_consumed
+                || escape_overlay
+                    .as_ref()
+                    .filter(|entry| entry.pointer_policy == crate::OverlayPointerPolicy::PassThrough)
+                    .is_some_and(|entry| {
+                        dismiss_overlay_entry(
+                            self.root.as_mut(),
+                            &self.widget_index,
+                            entry,
+                            OverlayDismissReason::Escape,
+                            None,
+                            &mut frame,
+                            &mut scratch,
+                        )
+                    });
             self.dirty |= cancel_consumed;
 
             self.refresh_overlay_keyboard_owner();

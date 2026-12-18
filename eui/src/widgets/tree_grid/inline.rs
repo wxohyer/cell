@@ -48,10 +48,24 @@ impl TreeGrid {
         let body = self.row_viewport();
         // Keep the anchor in view as a signature grows or the dock shrinks.
         // A retired row stays cancellable at the top, never on a different ID.
+        if let Some(index) = self.inline_position() {
+            let top = index as f32 * self.style.row_height;
+            self.set_scroll_offset_internal(
+                self.offset.min(top).max(top + height - body.height()),
+                false,
+            );
+        }
+        self.arrange_inline();
+    }
+
+    pub(super) fn arrange_inline(&mut self) {
+        let Some(height) = self.inline.as_ref().map(|editor| editor.height) else {
+            return;
+        };
+        let body = self.row_viewport();
         let y = if let Some(index) = self.inline_position() {
             let top = index as f32 * self.style.row_height;
-            self.set_scroll_offset(self.offset.min(top).max(top + height - body.height()));
-            body.min.y + (top - self.offset).max(0.)
+            body.min.y + (top - self.offset)
         } else {
             body.min.y
         };

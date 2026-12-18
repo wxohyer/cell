@@ -125,9 +125,11 @@ impl DeclarativeUi {
         theme: Theme,
         font: FontAtlas,
     ) -> Result<Self, DeclarativeError> {
-        let (root, output) = build_root_with_theme(xml, css, factories, theme)?;
+        let (root, mut output) = build_root_with_theme(xml, css, factories, theme)?;
         let mut scene = UiScene::with_font(root, font);
+        let prepared = output.prepare_theme_update(&scene, &theme)?;
         scene.set_theme(theme).map_err(theme_error)?;
+        output.apply_theme_update(&mut scene, prepared);
         Ok(Self::finish_build(
             scene,
             output,
@@ -187,12 +189,14 @@ impl DeclarativeUi {
         theme: Theme,
         resources: DeclarativeUiResources,
     ) -> Result<Self, DeclarativeError> {
-        let (root, output) = build_root_with_theme(xml, css, factories, theme)?;
+        let (root, mut output) = build_root_with_theme(xml, css, factories, theme)?;
         let mut scene = UiScene::with_shared_resources(root, resources.font, resources.images);
         if let Some(icons) = resources.icons {
             scene.set_icon_resources(icons);
         }
+        let prepared = output.prepare_theme_update(&scene, &theme)?;
         scene.set_theme(theme).map_err(theme_error)?;
+        output.apply_theme_update(&mut scene, prepared);
         Ok(Self::finish_build(
             scene,
             output,
@@ -409,5 +413,37 @@ mod tests {
             .scene_mut()
             .render(math::Vec2::new(320.0, 180.0));
         assert_eq!(ui.theme().mode, crate::ThemeMode::Light);
+    }
+
+    #[test]
+    fn themed_build_preserves_css_override_over_default_theme() {
+        let light = Theme::light();
+        assert_ne!(light.palette.accent, light.palette.text);
+        let ui = DeclarativeUi::new_with_theme(
+            r#"<Label id="accent-label">Accent</Label>"#,
+            "Label { color: token(color.accent); }",
+            &WidgetFactoryRegistry::new(),
+            BTreeMap::new(),
+            light,
+            FontAtlas::default(),
+        )
+        .unwrap();
+        let label_id = ui.output().id("accent-label").unwrap();
+        let color = ui
+            .runtime()
+            .scene()
+            .with_widget(label_id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<crate::Label>()
+                    .unwrap()
+                    .style()
+                    .text_color
+            })
+            .unwrap();
+        assert_eq!(
+            color, light.palette.accent,
+            "new_with_theme must not overwrite CSS token overrides with default widget theme"
+        );
     }
 }

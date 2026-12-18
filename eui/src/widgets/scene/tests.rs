@@ -838,6 +838,101 @@ fn widget_index_rejects_duplicate_ids_instead_of_routing_ambiguously() {
 }
 
 #[test]
+fn dirty_widget_index_rejects_duplicate_ids_for_read_and_mutation() {
+    let first = TestLeaf::new();
+    let duplicate_id = first.id;
+    let mut second = TestLeaf::new();
+    second.id = duplicate_id;
+    let mut root = Panel::new();
+    root.add_child(Box::new(first));
+    root.add_child(Box::new(second));
+    let mut scene = UiScene::new(root);
+
+    // 尚未渲染时 widget_paths_dirty == true，读写都必须拒绝重复 ID。
+    assert_eq!(scene.with_widget(duplicate_id, Widget::id), None);
+    let mut mutated = false;
+    assert_eq!(
+        scene.with_widget_mut(duplicate_id, |_| {
+            mutated = true;
+        }),
+        None
+    );
+    assert!(!mutated);
+
+    // 渲染后再通过正常结构修改标脏索引，仍必须拒绝重复 ID。
+    let root_id = scene.root().id();
+    scene.render(Vec2::new(240.0, 140.0));
+    assert!(scene.with_widget_mut(root_id, |_| ()).is_some());
+    assert_eq!(scene.with_widget(duplicate_id, Widget::id), None);
+    assert_eq!(
+        scene.with_widget_mut(duplicate_id, |_| {
+            mutated = true;
+        }),
+        None
+    );
+    assert!(!mutated);
+    assert_eq!(
+        scene.with_widget_mut_preserving_structure(duplicate_id, |_| {
+            mutated = true;
+        }),
+        None
+    );
+    assert!(!mutated);
+}
+
+#[test]
+fn static_scene_invalidation_wakes_needs_frame_until_rendered() {
+    let label = Label::new("initial");
+    let label_id = label.id();
+    let mut root = Panel::new();
+    root.add_child(Box::new(label));
+    let mut scene = UiScene::new(root);
+
+    scene.render(Vec2::new(240.0, 140.0));
+    assert!(!scene.needs_frame());
+
+    scene
+        .with_widget_mut(label_id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<Label>()
+                .unwrap()
+                .set_text("updated");
+        })
+        .unwrap();
+    assert!(
+        scene.needs_frame(),
+        "static widget mutation must wake a dirty-only host for the next frame"
+    );
+
+    scene.render(Vec2::new(240.0, 140.0));
+    assert!(
+        !scene.needs_frame(),
+        "static scene must return to idle after rendering the pending invalidation"
+    );
+
+    scene
+        .with_widget_mut_preserving_structure(label_id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<Label>()
+                .unwrap()
+                .set_text("updated-again");
+        })
+        .unwrap();
+    assert!(scene.needs_frame());
+
+    scene.render(Vec2::new(240.0, 140.0));
+    assert!(!scene.needs_frame());
+
+    scene.set_theme(Theme::light()).unwrap();
+    assert!(scene.needs_frame());
+
+    scene.render(Vec2::new(240.0, 140.0));
+    assert!(!scene.needs_frame());
+}
+
+#[test]
 fn structure_preserving_widget_mutation_reuses_the_widget_index() {
     let label = Label::new("before");
     let label_id = label.id();

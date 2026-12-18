@@ -355,15 +355,24 @@ impl OverlayManager {
     }
 
     fn topmost_dismissible(&self, reason: OverlayDismissReason) -> Option<&OverlayEntry> {
+        let mut passthrough_fallback = None;
         for entry in self.entries.iter().rev() {
             if entry.dismiss_policy.dismisses(reason) {
-                return Some(entry);
+                if reason == OverlayDismissReason::Escape
+                    && entry.pointer_policy == OverlayPointerPolicy::PassThrough
+                {
+                    if passthrough_fallback.is_none() {
+                        passthrough_fallback = Some(entry);
+                    }
+                } else {
+                    return Some(entry);
+                }
             }
             if entry.blocks_dismissal_below() {
-                return None;
+                return passthrough_fallback;
             }
         }
-        None
+        passthrough_fallback
     }
 
     /// 在执行前重新核对同一关闭来源与作用域；迟到的候选不能越过新屏障。
@@ -694,5 +703,113 @@ mod tests {
             OverlayDismissReason::OutsidePointer,
             Some(Vec2::splat(80.))
         ));
+    }
+
+    #[test]
+    fn escape_prioritizes_interactive_overlay_over_passthrough_transient_tooltip() {
+        let dropdown = Uuid::new_v4();
+        let tooltip = Uuid::new_v4();
+        let mut manager = OverlayManager::default();
+        manager.register(
+            dropdown,
+            OverlayKind::Dropdown,
+            Rect::from_min_max(Vec2::ZERO, Vec2::splat(100.)),
+            &[],
+            OverlayPointerPolicy::BlockWithin,
+            OverlayDismissPolicy::POPUP,
+            false,
+        );
+        manager.register(
+            tooltip,
+            OverlayKind::CustomTransient,
+            Rect::from_min_max(Vec2::splat(10.), Vec2::splat(80.)),
+            &[],
+            OverlayPointerPolicy::PassThrough,
+            OverlayDismissPolicy {
+                escape: true,
+                ..OverlayDismissPolicy::MANUAL
+            },
+            false,
+        );
+        manager.finish();
+
+        // Tooltip 渲染在更高层（Transient > Popup），但 Escape 必须先关闭交互式 Dropdown。
+        assert_eq!(
+            manager
+                .topmost_escape_dismissible()
+                .map(|entry| entry.owner),
+            Some(dropdown)
+        );
+        assert!(manager.allows_dismissal(dropdown, OverlayDismissReason::Escape, None));
+        assert!(!manager.allows_dismissal(tooltip, OverlayDismissReason::Escape, None));
+
+        // 仅剩 Tooltip 时，Escape 仍可关闭它。
+        let mut tooltip_only = OverlayManager::default();
+        tooltip_only.register(
+            tooltip,
+            OverlayKind::CustomTransient,
+            Rect::from_min_max(Vec2::splat(10.), Vec2::splat(80.)),
+            &[],
+            OverlayPointerPolicy::PassThrough,
+            OverlayDismissPolicy {
+                escape: true,
+                ..OverlayDismissPolicy::MANUAL
+            },
+            false,
+        );
+        tooltip_only.finish();
+        assert_eq!(
+            tooltip_only
+                .topmost_escape_dismissible()
+                .map(|entry| entry.owner),
+            Some(tooltip)
+        );
+    }
+
+    #[test]
+    fn escape_passthrough_inside_non_escape_modal_does_not_cross_modal_barrier() {
+        let dropdown = Uuid::new_v4();
+        let modal = Uuid::new_v4();
+        let tooltip = Uuid::new_v4();
+        let mut manager = OverlayManager::default();
+        manager.register(
+            dropdown,
+            OverlayKind::Dropdown,
+            Rect::from_min_max(Vec2::ZERO, Vec2::splat(100.)),
+            &[],
+            OverlayPointerPolicy::BlockWithin,
+            OverlayDismissPolicy::POPUP,
+            false,
+        );
+        let modal_context = manager.register(
+            modal,
+            OverlayKind::Modal,
+            Rect::from_min_max(Vec2::ZERO, Vec2::splat(200.)),
+            &[],
+            OverlayPointerPolicy::BlockAll,
+            OverlayDismissPolicy::MANUAL,
+            true,
+        );
+        manager.register(
+            tooltip,
+            OverlayKind::CustomTransient,
+            Rect::from_min_max(Vec2::splat(20.), Vec2::splat(60.)),
+            &modal_context,
+            OverlayPointerPolicy::PassThrough,
+            OverlayDismissPolicy {
+                escape: true,
+                ..OverlayDismissPolicy::MANUAL
+            },
+            false,
+        );
+        manager.finish();
+
+        // Modal 禁止 Escape，不得穿透到下层 Dropdown；但 Modal 内的 Tooltip 仍可被 Escape 关闭。
+        assert_eq!(
+            manager
+                .topmost_escape_dismissible()
+                .map(|entry| entry.owner),
+            Some(tooltip)
+        );
     }
 }

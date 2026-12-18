@@ -40,6 +40,12 @@ impl ProjectController {
     }
 
     pub fn save_project(&mut self) -> ProjectControllerOutcome {
+        if self.effect_author_queued() {
+            return scene_controller_error(
+                ProjectSessionErrorCode::Busy,
+                "特效修改正在确认，本次未保存；确认后请重新保存",
+            );
+        }
         #[cfg(feature = "memory-authoring-test")]
         if let Err(error) = self.ensure_bound_authoring() {
             return scene_port_outcome(error);

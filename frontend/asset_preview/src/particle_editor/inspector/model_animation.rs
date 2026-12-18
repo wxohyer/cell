@@ -229,7 +229,7 @@ mod tests {
                 author: Some(&author),
                 writable: true,
                 pending: false,
-                unknown: false,
+                unknown: None,
                 error: None,
             }),
         );

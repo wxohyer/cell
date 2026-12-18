@@ -1860,9 +1860,9 @@ impl CellEditor {
                         .report_error(&mut self.declarative, error);
                 }
             }
-            EffectAuthorDecision::Verify => {
+            EffectAuthorDecision::Verify(target) => {
                 if let Err(error) =
-                    PreviewProjectPort::verify_effect_write(&mut self.project_controller)
+                    PreviewProjectPort::verify_effect_write(&mut self.project_controller, target)
                 {
                     self.particle_workbench
                         .inspector

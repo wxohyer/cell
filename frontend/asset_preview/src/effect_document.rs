@@ -617,7 +617,7 @@ impl EffectDocument {
                         || f.asset != v.asset
                         || f.lease != lease
                         || f.error.is_some()
-                        || f.unknown
+                        || f.unknown.is_some()
                 })
         }) {
             self.transform_handoff = None;
@@ -1063,7 +1063,7 @@ mod tests {
                 author: self.author_error.is_none().then_some(&self.author),
                 writable: true,
                 pending: false,
-                unknown: false,
+                unknown: None,
                 error: self.author_error,
             })
         }

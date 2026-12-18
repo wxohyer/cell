@@ -2,7 +2,7 @@
 use super::*;
 use asset_preview::effect_author_inspector::{
     EffectApplyRequest, EffectAuthorFrame, EffectAuthorVersion, EffectSubmissionResult,
-    EffectViewLease,
+    EffectVerifyTarget, EffectViewLease,
 };
 use cell_id::IdGeneratorExt;
 
@@ -142,7 +142,7 @@ impl ProjectController {
         // A root command/author worker owns the Session resource gate. Even
         // access-mode reads can interrupt its strict asynchronous read. Only
         // retain presentation while pending; confirmed writes revalidate live.
-        if self.tasks.is_pending() || self.external_command_pending {
+        if self.tasks.is_pending() || self.external_command_pending || self.effect_author_queued() {
             return;
         }
         // Do not compete with an owned disposable resource read for metadata locks.
@@ -263,7 +263,13 @@ impl ProjectController {
         self.effect_author.queued.is_some()
     }
     pub(super) fn start_queued_effect_author(&mut self) -> Option<ProjectControllerOutcome> {
-        if self.tasks.is_pending() || self.background_read_in_flight() {
+        // Skip the queue's own busy bit and disposable refresh requests. All
+        // live command/publication gates still have priority over dispatch.
+        if self.tasks.is_pending()
+            || self.background_read_in_flight()
+            || self.session_save_pending()
+            || self.project_transaction_pending()
+        {
             return None;
         }
         let queued = self.effect_author.queued.take()?;
@@ -318,24 +324,18 @@ impl ProjectController {
             && self.effect_author.snapshot.is_none()
             && self.effect_author.error.is_none()
     }
-    pub fn verify_effect_write(&mut self) -> ProjectControllerOutcome {
+    pub fn verify_effect_write(&mut self, target: EffectVerifyTarget) -> ProjectControllerOutcome {
         if self.has_pending_operation() {
             return scene_controller_error(
                 ProjectSessionErrorCode::Busy,
                 "等待项目操作完成后核实特效写入结果",
             );
         }
-        let active_key = self.current_project_id().and_then(|project| {
-            let (asset, EditorKind::Effect) = self.active_document()? else {
-                return None;
-            };
-            Some((project, asset))
-        });
-        let owner = active_key
-            .and_then(|key| self.effect_author.unknown.get(&key).cloned())
-            .or_else(|| self.effect_author.unknown.values().next().cloned());
-        let Some(owner) = owner else {
-            return outcome("没有未知特效写入结果");
+        let Some(owner) = self.effect_write_to_verify(target) else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "特效核实目标或原命令已改变",
+            );
         };
         self.dispatch_task(
             move || async move {
@@ -352,6 +352,22 @@ impl ProjectController {
             },
             "正在核实原特效文档命令…".into(),
         )
+    }
+    fn effect_write_to_verify(
+        &self,
+        target: EffectVerifyTarget,
+    ) -> Option<Arc<UnknownEffectWrite>> {
+        if self.current_project_id() != Some(target.project)
+            || self.active_document() != Some((target.asset, EditorKind::Effect))
+            || self.effect_author.lease != Some(target.lease)
+        {
+            return None;
+        }
+        self.effect_author
+            .unknown
+            .get(&(target.project, target.asset))
+            .filter(|owner| owner.ticket.command_id == target.command)
+            .cloned()
     }
     pub(super) fn finish_effect_outcome(
         &mut self,
@@ -427,7 +443,8 @@ impl ProjectController {
             unknown: self
                 .effect_author
                 .unknown
-                .contains_key(&(key.project, asset)),
+                .get(&(key.project, asset))
+                .map(|owner| owner.ticket.command_id),
             error: self.effect_author.error.as_deref(),
             lease: key.lease,
         })
@@ -500,7 +517,7 @@ impl ProjectController {
                 "特效写入结果未知，保留原会话与命令见证，不能盲重试",
             );
         }
-        if self.has_pending_operation() {
+        if self.has_pending_operation() || self.session_save_pending() {
             return scene_controller_error(
                 ProjectSessionErrorCode::Busy,
                 "项目操作尚未完成，请稍后应用特效参数",
@@ -603,6 +620,7 @@ impl ProjectController {
                 ticket,
                 result: Err(error),
             } => {
+                let command = ticket.command_id;
                 self.effect_author.unknown.insert(
                     (version.project, version.asset),
                     Arc::new(UnknownEffectWrite {
@@ -613,7 +631,10 @@ impl ProjectController {
                     }),
                 );
                 (
-                    EffectSubmissionResult::Unknown(error.to_string()),
+                    EffectSubmissionResult::Unknown {
+                        command,
+                        error: error.to_string(),
+                    },
                     scene_port_outcome(error),
                     false,
                 )
@@ -634,6 +655,7 @@ impl ProjectController {
                         )
                     })
                 {
+                    let command = ticket.command_id;
                     self.effect_author.unknown.insert(
                         (version.project, version.asset),
                         Arc::new(UnknownEffectWrite {
@@ -645,7 +667,10 @@ impl ProjectController {
                     );
                     let message = "特效文档修改需要核实原命令结果";
                     (
-                        EffectSubmissionResult::Unknown(message.into()),
+                        EffectSubmissionResult::Unknown {
+                            command,
+                            error: message.into(),
+                        },
                         scene_controller_error(ProjectSessionErrorCode::RecoveryRequired, message),
                         false,
                     )
@@ -768,5 +793,179 @@ impl ProjectController {
             ) => Ok((id, kind, item.display_name)),
             _ => Err(crate::scene_ui::status("请选择项目模型、贴图或声音")),
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::super::tests::{controller_fixture, drain_scene_tasks};
+    use super::*;
+    use cell_3d::asset::{AssetData, AssetDocument};
+    use cell_3d::effects::ops::ParticlePreset;
+    use cell_project::ProjectRevision;
+
+    #[test]
+    fn effect_verify_cannot_fall_back_to_another_asset_or_ticket() {
+        let (_dir, mut controller) = controller_fixture("effect-ticket-target");
+        let project = controller.current_project_id().unwrap();
+        let session = controller.session.clone().unwrap();
+        let mut ids = cell_id::SystemIdGenerator;
+        let [a, b, c]: [AssetId; 3] = std::array::from_fn(|_| ids.generate());
+        let lease = EffectViewLease {
+            owner: uuid::Uuid::new_v4(),
+            generation: 1,
+        };
+        let version = |asset| EffectAuthorVersion {
+            project,
+            asset,
+            project_revision: ProjectRevision::INITIAL,
+            author_revision: 1,
+        };
+        let mut unknown = |asset| {
+            let command_id = ids.generate();
+            Arc::new(UnknownEffectWrite {
+                session: session.clone(),
+                version: version(asset),
+                lease,
+                ticket: cell_project::ProjectDocumentCommandTicket {
+                    project,
+                    command_id,
+                    expected_revision: ProjectRevision::INITIAL,
+                    principal_binding: db::BlobId::for_bytes(b"principal"),
+                    request_binding: db::BlobId::for_bytes(b"request"),
+                },
+            })
+        };
+        let owner_a = unknown(a);
+        let owner_b = unknown(b);
+        controller
+            .effect_author
+            .unknown
+            .insert((project, a), owner_a.clone());
+        controller
+            .effect_author
+            .unknown
+            .insert((project, b), owner_b.clone());
+        controller.effect_author.lease = Some(lease);
+        let target = EffectVerifyTarget {
+            project,
+            asset: b,
+            lease,
+            command: owner_b.ticket.command_id,
+        };
+        controller.active_document = Some((b, EditorKind::Effect));
+        assert!(Arc::ptr_eq(
+            &controller.effect_write_to_verify(target).unwrap(),
+            &owner_b
+        ));
+        assert!(
+            controller
+                .effect_write_to_verify(EffectVerifyTarget {
+                    command: owner_a.ticket.command_id,
+                    ..target
+                })
+                .is_none()
+        );
+        controller.active_document = Some((c, EditorKind::Effect));
+        assert!(controller.effect_write_to_verify(target).is_none());
+        assert_eq!(
+            controller
+                .verify_effect_write(EffectVerifyTarget { asset: c, ..target })
+                .error_code,
+            Some(ProjectControllerErrorCode::Session(
+                ProjectSessionErrorCode::InvalidTarget
+            ))
+        );
+        assert!(!controller.tasks.is_pending());
+        assert_eq!(controller.effect_author.unknown.len(), 2);
+    }
+
+    #[test]
+    fn queued_effect_survives_leaving_tab_and_blocks_save_and_second_apply() {
+        let (_dir, mut controller) = controller_fixture("queued-effect-write");
+        let project = controller.current_project_id().unwrap();
+        let original = ParticlePreset::Fountain.build("Queued effect");
+        let bytes = AssetDocument::new(AssetData::Effect(original.clone()))
+            .encode()
+            .unwrap();
+        let imported = controller.import_effect_descriptor(
+            project,
+            ProjectEntryRef::Project { id: project },
+            "Queued.fx".into(),
+            bytes.clone(),
+            BTreeMap::new(),
+        );
+        let receipts = drain_scene_tasks(&mut controller, imported);
+        assert!(
+            receipts.iter().all(|r| r.error_code.is_none()),
+            "{receipts:?}"
+        );
+        let asset = controller
+            .current_catalog_for_test()
+            .unwrap()
+            .assets
+            .values()
+            .find(|a| a.kind == scene_editor::effect_asset_kind())
+            .unwrap()
+            .id;
+        let opened = controller.open_document(project, asset);
+        let receipts = drain_scene_tasks(&mut controller, opened);
+        assert!(
+            receipts.iter().all(|r| r.error_code.is_none()),
+            "{receipts:?}"
+        );
+        let lease = EffectViewLease {
+            owner: uuid::Uuid::new_v4(),
+            generation: 1,
+        };
+        controller.request_effect_author(Some(asset), lease);
+        drain_scene_tasks(&mut controller, outcome("test author read"));
+        let snapshot = controller.cached_effect_author(asset).unwrap();
+        let version = EffectAuthorVersion {
+            project,
+            asset,
+            project_revision: snapshot.project_revision,
+            author_revision: snapshot.document.revision,
+        };
+        let mut definition = original;
+        definition.name = "Confirmed queued edit".into();
+        let request = EffectApplyRequest {
+            version,
+            lease,
+            original_hash: db::BlobId::for_bytes(&snapshot.document.bytes),
+            definition,
+        };
+        let session = controller.session.clone().unwrap();
+        controller.effect_author.queued = Some(QueuedEffectApply {
+            request: request.clone(),
+            session: session.clone(),
+            session_generation: controller.session_binding_generation,
+            baseline: controller.effect_author.key.as_ref().unwrap().baseline,
+        });
+        controller.request_effect_author(None, lease);
+        controller.active_document = None;
+        assert!(controller.has_pending_operation());
+        assert!(controller.save_project().status.contains("本次未保存"));
+        assert!(
+            controller
+                .apply_effect_author(request)
+                .status
+                .contains("项目操作尚未完成")
+        );
+        assert!(controller.effect_author_queued());
+        let receipts = drain_scene_tasks(&mut controller, outcome("drain queued apply"));
+        assert!(
+            receipts.iter().all(|r| r.error_code.is_none()),
+            "{receipts:?}"
+        );
+        let (actual, actual_lease, result) = controller.take_effect_author_receipt().unwrap();
+        assert_eq!((actual, actual_lease), (version, lease));
+        assert!(matches!(result, EffectSubmissionResult::Applied));
+        let docs = session
+            .document_session()
+            .unwrap()
+            .current_open_document(asset)
+            .unwrap();
+        assert!(docs.baseline.document_revision() > version.author_revision);
     }
 }

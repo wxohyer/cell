@@ -13,8 +13,11 @@ impl PreviewProjectPort for ProjectController {
             .map(|_| ())
             .map_err(|error| error.to_string())
     }
-    fn verify_effect_write(&mut self) -> Result<(), String> {
-        let outcome = ProjectController::verify_effect_write(self);
+    fn verify_effect_write(
+        &mut self,
+        target: asset_preview::effect_author_inspector::EffectVerifyTarget,
+    ) -> Result<(), String> {
+        let outcome = ProjectController::verify_effect_write(self, target);
         outcome.error_code.map_or(Ok(()), |_| Err(outcome.status))
     }
     fn request_effect_author(

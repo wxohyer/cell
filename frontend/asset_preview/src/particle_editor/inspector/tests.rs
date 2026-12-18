@@ -19,7 +19,7 @@ fn inspector() -> (DeclarativeUi, ParticleInspector) {
             author: Some(&author),
             writable: true,
             pending: false,
-            unknown: false,
+            unknown: None,
             error: None,
         }),
     );
@@ -1162,7 +1162,7 @@ fn curve_edit_survives_spatial_submission_author_gaps_and_reordering() {
                 author: Some(&author),
                 writable: true,
                 pending: false,
-                unknown: false,
+                unknown: None,
                 error: None,
             }),
         );
@@ -1356,7 +1356,7 @@ fn audio_track_uses_inspector_draft_and_one_apply() {
             author: Some(&author),
             writable: true,
             pending: false,
-            unknown: false,
+            unknown: None,
             error: None,
         }),
     );
@@ -1440,11 +1440,15 @@ fn unknown_submission_blocks_blind_retry_and_only_allows_verify() {
     let Some(EffectAuthorDecision::Apply(request)) = panel.apply(&mut ui) else {
         panic!("expected apply request");
     };
+    let command = cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator);
     panel.complete(
         &mut ui,
         request.version,
         request.lease,
-        EffectSubmissionResult::Unknown("网络中断，写入结果未知".into()),
+        EffectSubmissionResult::Unknown {
+            command,
+            error: "网络中断，写入结果未知".into(),
+        },
     );
     // 未知回执状态下禁止盲重试，只能核实原命令结果。
     assert!(panel.apply(&mut ui).is_none());
@@ -1466,7 +1470,7 @@ fn unknown_submission_blocks_blind_retry_and_only_allows_verify() {
             &mut ui,
             &UiAction::new(panel.verify, UiActionKind::Activated)
         ),
-        Some(EffectAuthorDecision::Verify)
+        Some(EffectAuthorDecision::Verify(target)) if target.command == command
     ));
     // 核实确认成功后清除未知状态并进入等待新作者快照状态。
     panel.complete(
@@ -1475,6 +1479,59 @@ fn unknown_submission_blocks_blind_retry_and_only_allows_verify() {
         request.lease,
         EffectSubmissionResult::Applied,
     );
-    assert!(!panel.unknown);
+    assert!(panel.unknown.is_none());
     assert!(panel.submitted);
+}
+
+#[test]
+fn returning_to_a_rejected_submission_recovers_only_its_matching_draft() {
+    let (mut ui, mut panel, author, original_lease) = inspector_fixture();
+    let frame = |lease, pending| EffectAuthorFrame {
+        project: author.project,
+        asset: author.asset,
+        project_revision: author.project_revision,
+        lease,
+        author: Some(&author),
+        writable: true,
+        pending,
+        unknown: None,
+        error: None,
+    };
+    panel.sync(&mut ui, Some(frame(original_lease, false)));
+    edit_field(
+        &mut ui,
+        &mut panel,
+        NumField::Global(GlobalField::Seed),
+        77.,
+    );
+    assert!(matches!(
+        panel.apply(&mut ui),
+        Some(EffectAuthorDecision::Apply(_))
+    ));
+    let mut parked = panel.suspend_tab(&mut ui);
+    let returned_lease = EffectViewLease {
+        owner: original_lease.owner,
+        generation: original_lease.generation + 1,
+    };
+    panel.sync_tab(
+        &mut ui,
+        Some(frame(returned_lease, true)),
+        true,
+        &mut parked,
+    );
+    assert!(
+        panel.apply(&mut ui).is_none(),
+        "the original write still owns the lane"
+    );
+    panel.sync_tab(
+        &mut ui,
+        Some(frame(returned_lease, false)),
+        true,
+        &mut parked,
+    );
+    let Some(EffectAuthorDecision::Apply(request)) = panel.apply(&mut ui) else {
+        panic!("a rejected write with an unchanged author base must retain the draft");
+    };
+    assert_eq!(request.lease, returned_lease);
+    assert_eq!(request.definition.seed, 77);
 }

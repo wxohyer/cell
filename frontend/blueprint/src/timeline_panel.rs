@@ -39,12 +39,6 @@ const COLOR_BAR_H: f32 = 14.0;
 const KEY_HIT_RADIUS: f32 = 9.0;
 const HANDLE_HIT_RADIUS: f32 = 8.0;
 
-const MENU_W: f32 = 196.0;
-const MENU_ITEM_H: f32 = 24.0;
-const MENU_HEADER_H: f32 = 22.0;
-const MENU_SEP_H: f32 = 7.0;
-
-
 mod context_menu;
 mod paint;
 mod panel;
@@ -52,12 +46,11 @@ mod state;
 mod widget_impl;
 
 use paint::{
-    bounded_key_time, channel_count, contains, draw_line, float_keys, float_keys_mut,
-    handle_type_color, hit_test_handle, hit_test_key, key_count, pan_plot, stroke,
+    bounded_key_time, channel_count, contains, float_keys, float_keys_mut, hit_test_handle,
+    hit_test_key, key_count, pan_plot,
 };
 use state::{
-    ContextMenuState, ContextSubmenu, DragMode, HitRect, KeySelection, MenuAction, MenuHitRect,
-    TimelinePanelState, ToolbarAction,
+    ContextSubmenu, DragMode, HitRect, KeySelection, MenuAction, TimelinePanelState, ToolbarAction,
 };
 
 pub use panel::BlueprintTimelinePanel;

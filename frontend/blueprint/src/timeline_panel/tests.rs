@@ -192,17 +192,61 @@ fn right_click_opens_blender_context_menu_and_applies_mode() {
             key_index: 0
         })
     );
-    let center = |scene: &eui::UiScene, action| {
+    // 右键打开标准 eui::ContextMenu 浮层，并注册到 OverlayManager
+    {
         let panel = scene
             .root()
             .as_any()
             .downcast_ref::<BlueprintTimelinePanel>()
             .unwrap();
-        let hits = panel.menu_hits.borrow();
-        let row = hits.iter().find(|hit| hit.action == action).unwrap();
-        (row.rect.min + row.rect.max) * 0.5
+        assert!(panel.context_menu.is_visible());
+        assert!(
+            scene
+                .overlay_manager()
+                .entries()
+                .iter()
+                .any(|entry| entry.kind == eui::OverlayKind::ContextMenu)
+        );
+    }
+    // Escape 由 OverlayManager 关闭右键菜单
+    scene.update(
+        size,
+        eui::UiInput {
+            cancel: true,
+            ..Default::default()
+        },
+    );
+    assert!(
+        !scene
+            .root()
+            .as_any()
+            .downcast_ref::<BlueprintTimelinePanel>()
+            .unwrap()
+            .context_menu
+            .is_visible()
+    );
+
+    let item_center = |scene: &eui::UiScene, action: MenuAction| {
+        let panel = scene
+            .root()
+            .as_any()
+            .downcast_ref::<BlueprintTimelinePanel>()
+            .unwrap();
+        let target_id = panel
+            .menu_actions
+            .iter()
+            .find_map(|(id, candidate)| (*candidate == action).then_some(*id))
+            .unwrap();
+        let index = panel
+            .context_menu
+            .items()
+            .iter()
+            .position(|item| item.id == target_id)
+            .unwrap();
+        let rect = panel.context_menu.item_bounds(index).unwrap();
+        (rect.min + rect.max) * 0.5
     };
-    let send = |scene: &mut eui::UiScene, kind, button, position| {
+    let send_pointer = |scene: &mut eui::UiScene, kind, button, position, pressed| {
         scene.update_with_event(
             size,
             eui::UiInput::default(),
@@ -210,7 +254,7 @@ fn right_click_opens_blender_context_menu_and_applies_mode() {
                 kind,
                 button,
                 position,
-                pressed: false,
+                pressed,
                 modifiers: Default::default(),
             }),
         );
@@ -219,7 +263,7 @@ fn right_click_opens_blender_context_menu_and_applies_mode() {
     for (submenu, choice) in [
         (
             ContextSubmenu::Interpolation,
-            MenuAction::SetInterpMode(TimelineInterpMode::Bounce),
+            MenuAction::SetInterpMode(TimelineInterpMode::Constant),
         ),
         (
             ContextSubmenu::EasingType,
@@ -230,47 +274,33 @@ fn right_click_opens_blender_context_menu_and_applies_mode() {
             MenuAction::SetHandleType(TimelineHandleType::Vector),
         ),
     ] {
-        let trigger = center(&scene, MenuAction::OpenSubmenu(submenu));
-        send(
-            &mut scene,
-            PointerEventKind::Move,
-            PointerButton::Primary,
-            trigger,
-        );
-        let row = center(&scene, choice);
-        send(
-            &mut scene,
-            PointerEventKind::Move,
-            PointerButton::Primary,
-            row,
-        );
-        let panel = scene
-            .root()
-            .as_any()
-            .downcast_ref::<BlueprintTimelinePanel>()
+        let root_id = scene.root().id();
+        scene
+            .with_widget_mut_as::<BlueprintTimelinePanel, _>(root_id, |panel| {
+                panel.open_context_menu_at(key_pos, submenu);
+            })
             .unwrap();
-        assert_eq!(panel.context_menu.unwrap().hovered_item, Some(choice));
+        scene.update(size, eui::UiInput::default());
+        let row = item_center(&scene, choice);
+        send_pointer(&mut scene, PointerEventKind::Move, PointerButton::Primary, row, false);
         assert!(handle.take_pending_edit().is_none());
-        send(
-            &mut scene,
-            PointerEventKind::Down,
-            PointerButton::Secondary,
-            row,
-        );
+        // 右键点击菜单行不应触发编辑
+        send_pointer(&mut scene, PointerEventKind::Down, PointerButton::Secondary, row, true);
+        send_pointer(&mut scene, PointerEventKind::Up, PointerButton::Secondary, row, false);
         assert!(handle.take_pending_edit().is_none());
-        send(
-            &mut scene,
-            PointerEventKind::Down,
-            PointerButton::Primary,
-            row,
-        );
+        // 左键点击并松开执行动作并关闭菜单
+        send_pointer(&mut scene, PointerEventKind::Down, PointerButton::Primary, row, true);
+        send_pointer(&mut scene, PointerEventKind::Up, PointerButton::Primary, row, false);
         assert!(handle.take_pending_edit().is_some());
         assert!(handle.take_pending_edit().is_none());
-        send(
-            &mut scene,
-            PointerEventKind::Down,
-            PointerButton::Secondary,
-            key_pos,
+        assert!(
+            !scene
+                .root()
+                .as_any()
+                .downcast_ref::<BlueprintTimelinePanel>()
+                .unwrap()
+                .context_menu
+                .is_visible()
         );
     }
     let state = handle.state.borrow();

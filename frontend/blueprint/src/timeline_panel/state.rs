@@ -37,16 +37,6 @@ pub(super) enum ContextSubmenu {
     EasingType,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(super) struct ContextMenuState {
-    pub(super) anchor: Vec2,
-    pub(super) click_time: f64,
-    pub(super) click_value: f64,
-    pub(super) submenu: ContextSubmenu,
-    pub(super) hovered_main: Option<usize>,
-    pub(super) hovered_item: Option<MenuAction>,
-}
-
 #[derive(Clone, Debug)]
 pub(super) struct HitRect {
     pub(super) rect: Rect,
@@ -89,21 +79,12 @@ pub(super) enum MenuAction {
     CopyKey,
     PasteKey,
     PasteKeyFlipped,
-    OpenSubmenu(ContextSubmenu),
     SetHandleType(TimelineHandleType),
     SetInterpMode(TimelineInterpMode),
     SetEasingType(TimelineEasingType),
     InsertKeyAtClick,
     DuplicateKey,
     DeleteKey,
-}
-
-#[derive(Clone, Debug)]
-pub(super) struct MenuHitRect {
-    pub(super) rect: Rect,
-    pub(super) action: MenuAction,
-    pub(super) is_submenu_trigger: Option<ContextSubmenu>,
-    pub(super) main_row_index: Option<usize>,
 }
 
 pub(super) struct TimelinePanelState {

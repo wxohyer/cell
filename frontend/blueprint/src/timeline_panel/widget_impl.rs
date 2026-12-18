@@ -1,6 +1,7 @@
 //! `BlueprintTimelinePanel` 的 `eui::Widget` 生命周期与交互事件分发。
 
 use super::*;
+use eui::WidgetExt;
 
 impl Widget for BlueprintTimelinePanel {
     fn apply_theme(&mut self, theme: &eui::Theme) {
@@ -8,6 +9,7 @@ impl Widget for BlueprintTimelinePanel {
         self.dirty |= self.colors != colors;
         self.colors = colors;
         crate::blueprint_theme::theme_input(&mut self.rename_input, theme);
+        self.context_menu.apply_theme(theme);
     }
     fn id(&self) -> WidgetId {
         self.id
@@ -28,7 +30,7 @@ impl Widget for BlueprintTimelinePanel {
     }
 
     fn invalidation(&self) -> eui::WidgetInvalidation {
-        if self.dirty || self.painted.get() != self.state.borrow().epoch {
+        let own = if self.dirty || self.painted.get() != self.state.borrow().epoch {
             if self.renaming_track.is_some() {
                 eui::WidgetInvalidation::Layout
             } else {
@@ -36,11 +38,13 @@ impl Widget for BlueprintTimelinePanel {
             }
         } else {
             eui::WidgetInvalidation::Clean
-        }
+        };
+        own.max(self.context_menu.invalidation())
     }
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.context_menu.mark_clean();
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -104,6 +108,34 @@ impl Widget for BlueprintTimelinePanel {
             return;
         }
 
+        // 标准 eui::ContextMenu 浮层打开时优先路由菜单事件
+        if self.context_menu.is_visible() {
+            self.context_menu.handle_event(ctx, event);
+            if let Some(selected_id) = self.context_menu.take_last_selected()
+                && let Some((_, action)) = self
+                    .menu_actions
+                    .iter()
+                    .find(|(id, _)| *id == selected_id)
+                    .copied()
+            {
+                self.execute_menu_action(action, ctx);
+                ctx.request_focus();
+            }
+            if !self.context_menu.is_visible() {
+                self.menu_actions.clear();
+                self.menu_click = None;
+                self.dirty = true;
+                ctx.request_paint();
+            }
+            if matches!(
+                event.kind,
+                UiEventKind::Pointer(_) | UiEventKind::Wheel(_) | UiEventKind::Key(_)
+            ) {
+                ctx.stop_propagation();
+            }
+            return;
+        }
+
         // 复制 / 粘贴命令（⌘C / ⌘V）
         if let UiEventKind::Command(cmd) = &event.kind {
             match cmd.command {
@@ -138,12 +170,6 @@ impl Widget for BlueprintTimelinePanel {
                     return;
                 }
 
-                if self.context_menu.take().is_some() {
-                    self.dirty = true;
-                    ctx.request_paint();
-                    ctx.stop_propagation();
-                    return;
-                }
                 if self.renaming_track.is_some() {
                     self.finish_rename(false);
                     ctx.request_layout();
@@ -152,7 +178,7 @@ impl Widget for BlueprintTimelinePanel {
                 }
             }
             if matches!(k.key, UiKey::Delete | UiKey::Backspace) {
-                self.context_menu = None;
+                self.close_context_menu();
                 if self.state.borrow_mut().delete_selected_key() {
                     self.dirty = true;
                     ctx.request_paint();
@@ -205,7 +231,7 @@ impl Widget for BlueprintTimelinePanel {
                             (s.cursor_time, v)
                         };
                         if self.state.borrow_mut().insert_key(ct, val) {
-                            self.context_menu = None;
+                            self.close_context_menu();
                             self.dirty = true;
                             ctx.request_paint();
                             ctx.stop_propagation();
@@ -214,7 +240,7 @@ impl Widget for BlueprintTimelinePanel {
                     }
                     b'd' => {
                         if self.state.borrow_mut().duplicate_selected_key() {
-                            self.context_menu = None;
+                            self.close_context_menu();
                             self.dirty = true;
                             ctx.request_paint();
                             ctx.stop_propagation();
@@ -223,7 +249,7 @@ impl Widget for BlueprintTimelinePanel {
                     }
                     b'x' => {
                         if self.state.borrow_mut().delete_selected_key() {
-                            self.context_menu = None;
+                            self.close_context_menu();
                             self.dirty = true;
                             ctx.request_paint();
                             ctx.stop_propagation();
@@ -239,7 +265,7 @@ impl Widget for BlueprintTimelinePanel {
         if let UiEventKind::Zoom { position, factor } = &event.kind {
             let outer = self.canvas_outer_rect();
             if contains(outer, *position) && factor.is_finite() && *factor > 0.0 {
-                self.context_menu = None;
+                self.close_context_menu();
                 let mut s = self.state.borrow_mut();
                 let is_color = s
                     .definition
@@ -265,7 +291,7 @@ impl Widget for BlueprintTimelinePanel {
         if let Some(wheel) = editor_input::wheel(event) {
             let outer = self.canvas_outer_rect();
             if contains(outer, wheel.position) {
-                self.context_menu = None;
+                self.close_context_menu();
                 let mut s = self.state.borrow_mut();
                 let is_color = s
                     .definition
@@ -285,82 +311,6 @@ impl Widget for BlueprintTimelinePanel {
         let Some(pointer) = editor_input::pointer(event) else {
             return;
         };
-
-        // 当右键菜单打开时，优先处理菜单悬停与点击
-        if self.context_menu.is_some() {
-            match pointer.phase {
-                editor_input::PointerPhase::Update => {
-                    let hit = self
-                        .menu_hits
-                        .borrow()
-                        .iter()
-                        .rev()
-                        .find(|hit| contains(hit.rect, pointer.position))
-                        .map(|hit| (hit.main_row_index, hit.is_submenu_trigger, hit.action));
-                    if let Some(menu) = &mut self.context_menu {
-                        let previous = (menu.hovered_main, menu.hovered_item, menu.submenu);
-                        menu.hovered_item =
-                            hit.and_then(|(row, _, action)| row.is_none().then_some(action));
-                        if let Some((Some(row), submenu, _)) = hit {
-                            menu.hovered_main = Some(row);
-                            menu.submenu = submenu.unwrap_or(ContextSubmenu::None);
-                        } else if menu.submenu == ContextSubmenu::None {
-                            menu.hovered_main = None;
-                        }
-                        if previous != (menu.hovered_main, menu.hovered_item, menu.submenu) {
-                            self.dirty = true;
-                            ctx.request_paint();
-                        }
-                    }
-                    ctx.stop_propagation();
-                    return;
-                }
-                editor_input::PointerPhase::Leave => {
-                    if let Some(menu) = &mut self.context_menu {
-                        menu.hovered_item = None;
-                        menu.hovered_main = None;
-                    }
-                    self.dirty = true;
-                    ctx.request_paint();
-                    return;
-                }
-                editor_input::PointerPhase::Begin => {
-                    let hit_menu = self
-                        .menu_hits
-                        .borrow()
-                        .iter()
-                        .rev()
-                        .find(|h| contains(h.rect, pointer.position))
-                        .map(|h| h.action);
-                    if let Some(action) = hit_menu
-                        && pointer.button == eui::PointerButton::Primary
-                    {
-                        self.execute_menu_action(action, ctx);
-                        ctx.request_focus();
-                        ctx.stop_propagation();
-                        return;
-                    }
-                    let inside_panel = self
-                        .menu_rects
-                        .borrow()
-                        .iter()
-                        .any(|r| contains(*r, pointer.position));
-                    if inside_panel {
-                        ctx.stop_propagation();
-                        return;
-                    }
-                    // 点击菜单外部关闭菜单（如果是右键，则允许在下方重新打开新位置菜单）
-                    self.context_menu = None;
-                    self.dirty = true;
-                    ctx.request_paint();
-                    if pointer.button == eui::PointerButton::Primary {
-                        ctx.stop_propagation();
-                        return;
-                    }
-                }
-                _ => {}
-            }
-        }
 
         match pointer.phase {
             editor_input::PointerPhase::Begin => {
@@ -629,7 +579,42 @@ impl Widget for BlueprintTimelinePanel {
         eui::WidgetPolicy {
             focus_policy: eui::FocusPolicy::Strong,
             layout_support: eui::layout::LayoutSupport::Slot,
+            needs_frame: self.context_menu.needs_frame(),
             ..eui::WidgetPolicy::DEFAULT
         }
+    }
+
+    fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
+        Some(self)
+    }
+
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn eui::OverlayWidget> {
+        Some(self)
+    }
+}
+
+impl eui::OverlayWidget for BlueprintTimelinePanel {
+    fn overlay_descriptor(&self) -> Option<eui::OverlayDescriptor> {
+        self.context_menu.overlay_descriptor()
+    }
+
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        self.context_menu.prepare_overlay(viewport);
+    }
+
+    fn overlay_escapes_parent_clip(&self) -> bool {
+        true
+    }
+
+    fn dismiss_overlay(&mut self, reason: eui::OverlayDismissReason) -> Option<eui::WidgetUpdate> {
+        let update = self.context_menu.dismiss_overlay(reason);
+        self.menu_actions.clear();
+        self.menu_click = None;
+        self.dirty = true;
+        update
+    }
+
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        self.context_menu.render_overlay(renderer);
     }
 }

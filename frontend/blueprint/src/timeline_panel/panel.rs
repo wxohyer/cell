@@ -14,9 +14,9 @@ pub struct BlueprintTimelinePanel {
     pub(super) drag_dirty: bool,
     pub(super) drag_source: Option<(BlueprintEditContext, NodeId)>,
     pub(super) hits: RefCell<Vec<HitRect>>,
-    pub(super) menu_hits: RefCell<Vec<MenuHitRect>>,
-    pub(super) menu_rects: RefCell<Vec<Rect>>,
-    pub(super) context_menu: Option<ContextMenuState>,
+    pub(super) context_menu: eui::ContextMenu,
+    pub(super) menu_actions: Vec<(eui::MenuItemId, MenuAction)>,
+    pub(super) menu_click: Option<(f64, f64)>,
     pub(super) last_canvas_click: Option<(Instant, Vec2)>,
     pub(super) last_track_click: Option<(usize, Instant)>,
     pub(super) renaming_track: Option<usize>,
@@ -43,9 +43,9 @@ impl BlueprintTimelinePanel {
             drag_dirty: false,
             drag_source: None,
             hits: RefCell::new(Vec::new()),
-            menu_hits: RefCell::new(Vec::new()),
-            menu_rects: RefCell::new(Vec::new()),
-            context_menu: None,
+            context_menu: eui::ContextMenu::themed(),
+            menu_actions: Vec::new(),
+            menu_click: None,
             last_canvas_click: None,
             last_track_click: None,
             renaming_track: None,
@@ -215,8 +215,17 @@ impl BlueprintTimelinePanel {
         }
     }
 
+    pub(super) fn close_context_menu(&mut self) {
+        if self.context_menu.is_visible() {
+            self.context_menu.set_visible(false);
+            self.dirty = true;
+        }
+        self.menu_actions.clear();
+        self.menu_click = None;
+    }
+
     pub(super) fn open_context_menu_at(&mut self, anchor: Vec2, submenu: ContextSubmenu) {
-        let (click_time, click_value) = {
+        let (click_time, click_value, items, actions) = {
             let s = self.state.borrow();
             let is_color = s
                 .definition
@@ -224,20 +233,23 @@ impl BlueprintTimelinePanel {
                 .get(s.selected_track)
                 .is_some_and(|t| matches!(t.kind, TimelineTrackKind::Color { .. }));
             let plot = self.plot_rect(is_color);
+            let (items, actions) = context_menu::build_context_menu_items(&s, submenu);
             (
                 Self::x_to_time(&s, plot, anchor.x).max(0.0),
                 Self::y_to_val(&s, plot, anchor.y),
+                items,
+                actions,
             )
         };
-        self.context_menu = Some(ContextMenuState {
-            anchor,
-            click_time,
-            click_value,
-            submenu,
-            hovered_main: None,
-            hovered_item: None,
-        });
-        self.dirty = true;
+        if self.context_menu.set_items(items).is_ok()
+            && self.context_menu.open_at(anchor, self.bounds)
+        {
+            self.menu_actions = actions;
+            self.menu_click = Some((click_time, click_value));
+            self.dirty = true;
+        } else {
+            self.close_context_menu();
+        }
     }
 
     pub(super) fn selected_key_screen_anchor(&self) -> Vec2 {
@@ -281,28 +293,17 @@ impl BlueprintTimelinePanel {
     }
 
     pub(super) fn execute_menu_action(&mut self, action: MenuAction, ctx: &mut EventContext<'_>) {
-        let menu_snapshot = self.context_menu;
+        let click = self.menu_click;
         match action {
-            MenuAction::OpenSubmenu(sub) => {
-                if let Some(m) = &mut self.context_menu {
-                    m.submenu = sub;
-                    m.hovered_item = None;
-                }
-                self.dirty = true;
-                ctx.request_paint();
-                return;
-            }
             MenuAction::CopyKey => {
                 self.state.borrow_mut().copy_selected_key();
             }
             MenuAction::PasteKey => {
-                let t =
-                    menu_snapshot.map_or_else(|| self.state.borrow().cursor_time, |m| m.click_time);
+                let t = click.map_or_else(|| self.state.borrow().cursor_time, |(t, _)| t);
                 self.state.borrow_mut().paste_key_at(t, false);
             }
             MenuAction::PasteKeyFlipped => {
-                let t =
-                    menu_snapshot.map_or_else(|| self.state.borrow().cursor_time, |m| m.click_time);
+                let t = click.map_or_else(|| self.state.borrow().cursor_time, |(t, _)| t);
                 self.state.borrow_mut().paste_key_at(t, true);
             }
             MenuAction::SetHandleType(ht) => {
@@ -315,10 +316,8 @@ impl BlueprintTimelinePanel {
                 self.state.borrow_mut().set_selected_key_easing(easing);
             }
             MenuAction::InsertKeyAtClick => {
-                if let Some(m) = menu_snapshot {
-                    self.state
-                        .borrow_mut()
-                        .insert_key(m.click_time, m.click_value);
+                if let Some((click_time, click_value)) = click {
+                    self.state.borrow_mut().insert_key(click_time, click_value);
                 }
             }
             MenuAction::DuplicateKey => {
@@ -328,13 +327,13 @@ impl BlueprintTimelinePanel {
                 self.state.borrow_mut().delete_selected_key();
             }
         }
-        self.context_menu = None;
+        self.close_context_menu();
         self.dirty = true;
         ctx.request_paint();
     }
 
     pub(super) fn execute_action(&mut self, action: ToolbarAction, ctx: &mut EventContext<'_>) {
-        self.context_menu = None;
+        self.close_context_menu();
         match action {
             ToolbarAction::OpenInterpMenu => {
                 let anchor = self.selected_key_screen_anchor();

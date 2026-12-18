@@ -942,14 +942,6 @@ impl BlueprintTimelinePanel {
             r.pop_clip();
         }
 
-        // 5. 顶层悬浮右键菜单（F-Curve Context Menu）
-        if let Some(menu) = self.context_menu {
-            self.render_context_menu(r, &s, menu);
-        } else {
-            self.menu_hits.borrow_mut().clear();
-            self.menu_rects.borrow_mut().clear();
-        }
-
         r.pop_clip();
     }
 }

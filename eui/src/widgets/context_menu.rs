@@ -57,6 +57,7 @@ pub struct ContextMenu {
     hover_pending: Option<(usize, f32)>,
     grace_pending: Option<(Option<usize>, f32)>,
     last_pointer: Option<Vec2>,
+    last_selected: Option<MenuItemId>,
 }
 
 impl ContextMenu {
@@ -105,7 +106,13 @@ impl ContextMenu {
             hover_pending: None,
             grace_pending: None,
             last_pointer: None,
+            last_selected: None,
         }
+    }
+
+    /// 取出最近一次交互选中的菜单项身份，供组合控件就地消费。
+    pub fn take_last_selected(&mut self) -> Option<MenuItemId> {
+        self.last_selected.take()
     }
 
     /// 显式挂入应用级浮层时不参与流式布局，保留局部锚点菜单的布局行为。
@@ -241,6 +248,7 @@ impl ContextMenu {
             self.set_visible(false);
             return false;
         }
+        self.last_selected = None;
         self.set_visible(false);
         self.set_visible(true);
         self.anchor = Some(position);
@@ -1021,6 +1029,9 @@ impl Widget for ContextMenu {
             ctx.is_focus_visible(),
         ) {
             let response = self.update_interaction(interaction);
+            if response.selected.is_some() {
+                self.last_selected = response.selected;
+            }
             let update = self.event_update(response);
             ctx.apply_widget_update(update);
             if self.layout_dirty {

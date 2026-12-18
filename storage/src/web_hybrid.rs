@@ -685,8 +685,6 @@ mod tests {
     use super::*;
     use wasm_bindgen_test::*;
 
-    wasm_bindgen_test_configure!(run_in_browser);
-
     #[wasm_bindgen_test(async)]
     async fn v3_publication_is_idb_only_and_a_rejected_opfs_candidate_cannot_poison_exact_reads() {
         let name = format!(

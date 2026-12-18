@@ -749,7 +749,6 @@ fn js_error(operation: &'static str, value: JsValue) -> StorageError {
 mod error_tests {
     use super::*;
     use wasm_bindgen_test::wasm_bindgen_test;
-    wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
 
     #[wasm_bindgen_test]
     fn quota_exhaustion_is_distinct_from_other_browser_abort() {

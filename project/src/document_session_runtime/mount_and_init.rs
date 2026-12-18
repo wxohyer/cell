@@ -111,6 +111,7 @@ pub(in super::super) async fn select_mount<S: AsyncStorage>(storage: &S) -> Resu
     select_head(storage, head, image, None, &context).await
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(in super::super) async fn select_recovery_mount<S: AsyncStorage>(
     storage: &S,
 ) -> Result<SelectedMount> {
@@ -144,7 +145,8 @@ pub(in super::super) async fn select_recovery_mount<S: AsyncStorage>(
                 .collect(&reader, &selected.head, &mut budget)
                 .await?;
             Ok(selected)
-        }.await;
+        }
+        .await;
         match selected {
             Ok(selected) => return Ok(selected),
             Err(error) if error.code == ProjectErrorCode::RecoveryRequired => failure = Some(error),
@@ -648,7 +650,9 @@ fn folder_scan_reaches_assets_beyond_the_old_global_range_limit() {
                 created_at: now,
                 updated_at: now,
             };
-            let metadata = segment.append_page(&encode_asset(project, &record).unwrap()).unwrap();
+            let metadata = segment
+                .append_page(&encode_asset(project, &record).unwrap())
+                .unwrap();
             // Folder validation never follows resource body references.
             entries.push(DocumentDirectoryEntry {
                 asset: id,
@@ -775,7 +779,11 @@ fn sparse_metadata_import_exceeds_old_range_limit_without_rewriting_the_director
             segment.stage(&session.publisher, &context).await.unwrap();
         }
         let selected = reader
-            .lookup(DocumentDirectorySource::Saved(next.saved), expected, &mut reads)
+            .lookup(
+                DocumentDirectorySource::Saved(next.saved),
+                expected,
+                &mut reads,
+            )
             .await
             .unwrap()
             .unwrap();

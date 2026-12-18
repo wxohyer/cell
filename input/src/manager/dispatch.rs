@@ -55,7 +55,7 @@ impl InputManager {
         };
         if (self.pointer_scale_factor - scale_factor).abs() > f32::EPSILON {
             self.pointer_scale_factor = scale_factor;
-            if self.primary_touch.take().is_some() {
+            if self.touch.reset() {
                 self.ui.cancel_primary_touch();
                 self.cursor_position = None;
                 return;
@@ -322,43 +322,53 @@ impl InputManager {
         consumed
     }
 
-    /// Only the first active finger owns the single EUI pointer. A touch never
-    /// manufactures a physical mouse binding (including release-to-commit on OS cancel).
-    fn handle_touch(&mut self, touch: &winit::event::Touch) -> bool {
-        let id = (touch.device_id, touch.id);
-        let point = Vec2::new(
-            touch.location.x as f32 / self.pointer_scale_factor,
-            touch.location.y as f32 / self.pointer_scale_factor,
-        );
-        let valid = point.x.is_finite() && point.y.is_finite();
-        match touch.phase {
-            TouchPhase::Started if self.primary_touch.is_none()
-                && self.pressed_mouse_buttons.is_empty() && valid => {
-                self.primary_touch = Some(id);
-                self.cursor_position = Some(point);
-                self.ui.pointer_moved(point);
-                self.ui.primary_pressed();
-            }
-            TouchPhase::Moved if self.primary_touch == Some(id) && valid => {
-                self.cursor_position = Some(point);
-                self.ui.pointer_moved(point);
-            }
-            TouchPhase::Ended | TouchPhase::Cancelled if self.primary_touch == Some(id) => {
-                if touch.phase == TouchPhase::Ended && valid {
-                    if self.cursor_position != Some(point) {
-                        self.ui.pointer_moved(point);
-                    }
-                    self.ui.primary_released();
-                    self.ui.pointer_left();
-                } else {
-                    self.ui.cancel_primary_touch();
-                }
-                self.primary_touch = None;
-                self.cursor_position = None;
-            }
-            _ => return false,
+    /// 返回当前平板触屏手势参数配置。
+    pub fn tablet_touch_profile(&self) -> TabletTouchProfile {
+        self.touch.profile()
+    }
+
+    /// 更新平板触屏手势参数配置（统一作用于三星/苹果/华为等平板触控输入）。
+    pub fn set_tablet_touch_profile(&mut self, profile: TabletTouchProfile) {
+        self.touch.set_profile(profile);
+    }
+
+    /// 当前是否处于等待单指长按触发右键菜单的阶段，供宿主事件循环按需唤醒。
+    pub fn has_pending_touch_long_press(&self) -> bool {
+        self.touch.has_pending_long_press()
+    }
+
+    fn current_modifiers_state(&self) -> winit::keyboard::ModifiersState {
+        let mut state = winit::keyboard::ModifiersState::empty();
+        if self.modifier_state[ModifierKey::Shift.index()] {
+            state |= winit::keyboard::ModifiersState::SHIFT;
         }
-        true
+        if self.modifier_state[ModifierKey::Control.index()] {
+            state |= winit::keyboard::ModifiersState::CONTROL;
+        }
+        if self.modifier_state[ModifierKey::Alt.index()] {
+            state |= winit::keyboard::ModifiersState::ALT;
+        }
+        if self.modifier_state[ModifierKey::Command.index()] {
+            state |= winit::keyboard::ModifiersState::SUPER;
+        }
+        state
+    }
+
+    /// 统一处理单指点击/拖拽/长按右键，以及双指捏合缩放、双指旋转/平移、三指平移手势。
+    fn handle_touch(&mut self, touch: &winit::event::Touch) -> bool {
+        let modifiers = self.current_modifiers_state();
+        let outcome = self.touch.handle_touch(
+            touch,
+            self.pointer_scale_factor,
+            !self.pressed_mouse_buttons.is_empty(),
+            modifiers,
+            &mut self.cursor_position,
+            &mut self.ui,
+        );
+        if let Some(pinch_delta) = outcome.pinch_delta {
+            self.handle_input_event(InputEvent::TouchpadPinch(pinch_delta));
+        }
+        outcome.consumed
     }
 
     pub fn has_pending_file_drop(&self) -> bool {
@@ -414,9 +424,9 @@ impl InputManager {
             // Some hosts interleave compatibility mouse events with touch.
             // Do not let them steal or duplicate a captured finger transaction.
             WindowEvent::CursorMoved { .. } | WindowEvent::CursorLeft { .. }
-                if self.primary_touch.is_some() => return true,
+                if self.touch.should_suppress_compat_mouse() => return true,
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. }
-                if self.primary_touch.is_some() => {
+                if self.touch.should_suppress_compat_mouse() => {
                     self.ignore_touch_mouse_release = *state == ElementState::Pressed;
                     return true;
                 }
@@ -518,6 +528,8 @@ impl InputManager {
         } else {
             0.0
         };
+        self.touch
+            .advance_frame(delta_seconds, &mut self.cursor_position, &mut self.ui);
         let mut samples = Vec::new();
         for context in &mut self.contexts {
             context.collect_samples(&mut samples);
@@ -637,7 +649,7 @@ impl InputManager {
     /// Retire application interaction after an unpresentable UI candidate.
     /// Real OS focus is unchanged; queued focus facts remain in canonical order.
     pub fn retire_content_input(&mut self) {
-        self.primary_touch = None;
+        self.touch.reset();
         self.ignore_touch_mouse_release = false;
         self.cursor_position = None;
         self.pressed_mouse_buttons.clear();
@@ -656,7 +668,7 @@ impl InputManager {
     }
 
     pub(super) fn focus_lost(&mut self) {
-        self.primary_touch = None;
+        self.touch.reset();
         self.ignore_touch_mouse_release = false;
         self.cursor_position = None;
         self.pressed_mouse_buttons.clear();

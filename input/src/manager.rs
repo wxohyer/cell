@@ -21,7 +21,7 @@ pub struct InputManager {
     pending_drop: Option<FileDrop>,
     contexts: Vec<InputContext>,
     cursor_position: Option<Vec2>,
-    primary_touch: Option<(winit::event::DeviceId, u64)>,
+    touch: touch::TouchGestureTracker,
     ignore_touch_mouse_release: bool,
     pressed_mouse_buttons: HashSet<MouseButton>,
     previous_actions: HashMap<ActionId, PreviousAction>,
@@ -43,7 +43,7 @@ impl Default for InputManager {
             pending_drop: None,
             contexts: Vec::new(),
             cursor_position: None,
-            primary_touch: None,
+            touch: touch::TouchGestureTracker::default(),
             ignore_touch_mouse_release: false,
             pressed_mouse_buttons: HashSet::new(),
             previous_actions: HashMap::new(),
@@ -64,6 +64,8 @@ impl Default for InputManager {
 
 mod actions;
 mod dispatch;
+mod touch;
+pub use touch::TabletTouchProfile;
 
 use actions::resolve_action_samples;
 #[cfg(test)]

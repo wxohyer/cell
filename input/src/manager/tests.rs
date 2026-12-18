@@ -65,7 +65,6 @@ mod tests {
         m.set_pointer_scale_factor(2.);
         m.next_frame();
         assert!(m.handle_window_event(&touch(1, TouchPhase::Started, 40.)));
-        assert!(!m.handle_window_event(&touch(2, TouchPhase::Started, 140.)));
         assert!(m.handle_window_event(&touch(1, TouchPhase::Moved, 50.)));
         let frame = m.next_frame();
         assert_eq!(frame.pointer_position(), Some(Vec2::new(25., 10.)));
@@ -76,7 +75,6 @@ mod tests {
         let frame = m.next_frame();
         assert!(matches!(frame.ui().events(), [event] if matches!(event.kind, E::PointerLeave) && !event.pointer_down));
         assert!(!frame.ui().pointer_released());
-        assert!(!m.handle_window_event(&touch(2, TouchPhase::Ended, 140.)));
         m.handle_window_event(&touch(3, TouchPhase::Started, 60.));
         m.handle_window_event(&touch(3, TouchPhase::Ended, 60.));
         let frame = m.next_frame();

@@ -23,7 +23,7 @@ pub use config::{
 };
 pub use context::InputContext;
 pub use event::{InputEvent, ModifierKey, ScrollUnit};
-pub use manager::{FileDrop, InputFrame, InputManager};
+pub use manager::{FileDrop, InputFrame, InputManager, TabletTouchProfile};
 #[cfg(feature = "ecs")]
 pub use plugin::UiInputPlugin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -40,6 +40,18 @@ pub fn is_macos_host() -> bool {
 /// 由平台宿主（例如 Web 浏览器入口）在初始化时设置当前操作系统是否为 macOS。
 pub fn set_macos_host(is_macos: bool) {
     MACOS_HOST.store(is_macos, Ordering::Relaxed);
+}
+
+static TABLET_TOUCH_HOST: AtomicBool = AtomicBool::new(false);
+
+/// 返回当前宿主是否归类为平板触屏设备（三星 Android、苹果 iPadOS、华为 HarmonyOS 及通用触控平板）。
+pub fn is_tablet_touch_host() -> bool {
+    TABLET_TOUCH_HOST.load(Ordering::Relaxed)
+}
+
+/// 由平台宿主在初始化时设置当前是否运行在平板触屏环境。
+pub fn set_tablet_touch_host(is_tablet_touch: bool) {
+    TABLET_TOUCH_HOST.store(is_tablet_touch, Ordering::Relaxed);
 }
 
 pub use ui::{

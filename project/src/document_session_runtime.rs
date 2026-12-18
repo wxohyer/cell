@@ -3,7 +3,10 @@ use super::*;
 use crate::document_storage::{
     DOCUMENT_PAGE_MAX_BYTES as PAGE_LIMIT, DocumentDirectorySource, DocumentStorageReadBudget,
     DocumentStorageReader,
-    control::{DocumentPublication, DocumentStorageHead, read_recovery_head, read_selected_head},
+    control::{
+        DocumentPublication, DocumentStorageHead, RECOVERY_HEAD_SLOTS, read_recovery_head,
+        read_selected_head,
+    },
     damaged,
     pages::{
         DocumentDirectoryChild, DocumentDirectoryEntry, DocumentDirectoryPage, DocumentRootPage,
@@ -67,7 +70,7 @@ pub(super) struct Session<S> {
     publisher: ProjectPublisher<S>,
     writer: Option<ProjectReferenceWriterGuard>,
     mode: ProjectAccessMode,
-    recovery_head: bool,
+    recovery_head: Option<usize>,
     metadata: ProjectMetadata,
     principal: PrincipalContext,
     session: ProjectEditSessionId,

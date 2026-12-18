@@ -144,8 +144,8 @@ impl<S: AsyncStorage> Session<S> {
         context: &OperationContext,
     ) -> PortResult<()> {
         let storage = self.publisher.storage();
-        let actual = if self.recovery_head {
-            read_recovery_head(storage, context)
+        let actual = if let Some(slot) = self.recovery_head {
+            read_recovery_head(storage, slot, context)
                 .await
                 .map(|found| found.map(|(_, hash)| hash))
         } else {
@@ -170,7 +170,7 @@ impl<S: AsyncStorage> Session<S> {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         if self.mode == ProjectAccessMode::ReadOnly
             && self.maintenance.is_some()
-            && !self.recovery_head
+            && self.recovery_head.is_none()
         {
             return Ok(());
         }

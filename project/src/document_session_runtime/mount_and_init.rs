@@ -5,7 +5,7 @@ use super::*;
 pub(in super::super) struct SelectedMount {
     head: DocumentStorageHead,
     image: BlobId,
-    recovery_head: bool,
+    recovery_head: Option<usize>,
     metadata: ProjectMetadata,
     saved_manifest: Arc<ProjectManifest>,
     settled_commands: BTreeSet<ProjectCommandId>,
@@ -108,32 +108,57 @@ pub(in super::super) async fn select_mount<S: AsyncStorage>(storage: &S) -> Resu
     let context = OperationContext::default();
     // The bounded decoder rejects unsupported projects before taking a writer lease.
     let (head, image) = read_selected_head(storage, &context).await?;
-    select_head(storage, head, image, false, &context).await
+    select_head(storage, head, image, None, &context).await
 }
 
 pub(in super::super) async fn select_recovery_mount<S: AsyncStorage>(
     storage: &S,
 ) -> Result<SelectedMount> {
     let context = OperationContext::default();
-    let (head, image) = read_recovery_head(storage, &context)
-        .await?
-        .ok_or_else(|| damaged("no previous document recovery point is retained"))?;
-    let selected = select_head(storage, head, image, true, &context).await?;
-    let reader = Reader::new(storage, selected.head.project, &context);
-    // A normal mount checks control pages; recovery must also authenticate
-    // every retained payload it will expose. Do not silently skip over bounds.
-    let mut budget = DocumentStorageReadBudget::new(512 << 20, 131_072);
-    gc_roots::RootCache::verifying()
-        .collect(&reader, &selected.head, &mut budget)
-        .await?;
-    Ok(selected)
+    let current = match read_selected_head(storage, &context).await {
+        Ok((head, _)) => Some(head.sequence),
+        Err(error) if error.code == ProjectErrorCode::RecoveryRequired => None,
+        Err(error) => return Err(error),
+    };
+    let mut candidates = Vec::new();
+    let mut failure = None;
+    for slot in 0..RECOVERY_HEAD_SLOTS.len() {
+        match read_recovery_head(storage, slot, &context).await {
+            Ok(Some((head, image))) if current.is_none_or(|seq| head.sequence < seq) => {
+                candidates.push((slot, head, image));
+            }
+            Ok(_) => {}
+            Err(error) if error.code == ProjectErrorCode::RecoveryRequired => failure = Some(error),
+            Err(error) => return Err(error),
+        }
+    }
+    candidates.sort_unstable_by_key(|(_, head, _)| std::cmp::Reverse(head.generation));
+    for (slot, head, image) in candidates {
+        let selected: Result<SelectedMount> = async {
+            let selected = select_head(storage, head, image, Some(slot), &context).await?;
+            let reader = Reader::new(storage, selected.head.project, &context);
+            // A normal mount checks control pages; recovery must also authenticate
+            // every retained payload it will expose. Do not silently skip bounds.
+            let mut budget = DocumentStorageReadBudget::new(512 << 20, 131_072);
+            gc_roots::RootCache::verifying()
+                .collect(&reader, &selected.head, &mut budget)
+                .await?;
+            Ok(selected)
+        }.await;
+        match selected {
+            Ok(selected) => return Ok(selected),
+            Err(error) if error.code == ProjectErrorCode::RecoveryRequired => failure = Some(error),
+            Err(error) => return Err(error),
+        }
+    }
+    Err(failure.unwrap_or_else(|| damaged("no previous document recovery point is retained")))
 }
 
 async fn select_head<S: AsyncStorage>(
     storage: &S,
     head: DocumentStorageHead,
     image: BlobId,
-    recovery_head: bool,
+    recovery_head: Option<usize>,
     context: &OperationContext,
 ) -> Result<SelectedMount> {
     let reader = Reader::new(storage, head.project, context);
@@ -304,12 +329,12 @@ pub(in super::super) async fn open_session<S: AsyncStorage>(
     if (mode == ProjectAccessMode::Writable) != writer.is_some() {
         return Err(invalid("document access does not match its writer lease"));
     }
-    if recovery_head && mode != ProjectAccessMode::ReadOnly {
+    if recovery_head.is_some() && mode != ProjectAccessMode::ReadOnly {
         return Err(invalid("a previous document recovery point is read only"));
     }
     let context = OperationContext::default();
-    let current_image = if recovery_head {
-        read_recovery_head(&storage, &context)
+    let current_image = if let Some(slot) = recovery_head {
+        read_recovery_head(&storage, slot, &context)
             .await?
             .map(|(_, digest)| digest)
     } else {

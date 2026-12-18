@@ -10,8 +10,11 @@ use serde::{Deserialize, Serialize};
 const HEAD_VERSION: u32 = db::DOCUMENT_STORAGE_VERSION;
 const HEAD_SCHEMA: &str = "cell.document-project.head";
 const MAX_HEAD_BYTES: usize = 8192;
-/// A recovery candidate, never an alternate publication pointer.
-const RECOVERY_HEAD_PATH: &str = ".cell/document-storage/recovery-head.json";
+/// Two independent recovery candidates, never alternate publication pointers.
+pub(crate) const RECOVERY_HEAD_SLOTS: [&str; 2] = [
+    ".cell/document-storage/recovery-head-0.json",
+    ".cell/document-storage/recovery-head-1.json",
+];
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -260,7 +263,11 @@ impl DocumentPublication {
         // Only rotate on logical publication. Acknowledgement and compaction
         // must not overwrite a useful recovery point with the same revision.
         if observed.sequence != self.target.sequence {
-            let previous = VirtualPath::new(StorageScheme::Project, RECOVERY_HEAD_PATH)
+            // Retry writes the same slot. If source retention installs but
+            // the primary replacement fails, the other slot still points at
+            // a strictly earlier logical commit.
+            let slot = self.target.sequence as usize & 1;
+            let previous = VirtualPath::new(StorageScheme::Project, RECOVERY_HEAD_SLOTS[slot])
                 .map_err(storage_read_error)?;
             let original_bytes = observed.bytes()?;
             if capabilities.atomic_batch {
@@ -321,14 +328,15 @@ pub(crate) async fn read_selected_head<S: AsyncStorage + ?Sized>(
 /// candidate is an error, not an excuse for garbage collection to forget roots.
 pub(crate) async fn read_recovery_head<S: AsyncStorage + ?Sized>(
     storage: &S,
+    slot: usize,
     context: &OperationContext,
 ) -> super::Result<Option<(DocumentStorageHead, BlobId)>> {
-    let path =
-        VirtualPath::new(StorageScheme::Project, RECOVERY_HEAD_PATH).map_err(storage_read_error)?;
+    let name = RECOVERY_HEAD_SLOTS
+        .get(slot)
+        .ok_or_else(|| damaged("document recovery slot is invalid"))?;
+    let path = VirtualPath::new(StorageScheme::Project, name).map_err(storage_read_error)?;
     match storage.metadata_async(&path).await {
-        Ok(_) => read_head_at(storage, RECOVERY_HEAD_PATH, context)
-            .await
-            .map(Some),
+        Ok(_) => read_head_at(storage, name, context).await.map(Some),
         Err(StorageError::NotFound(_)) => Ok(None),
         Err(error) => Err(storage_read_error(error)),
     }

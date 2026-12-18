@@ -399,14 +399,16 @@ impl Runner {
             &head,
             &mut budget,
         ))?);
-        if let Some((previous, _)) =
-            pollster::block_on(read_recovery_head(self.storage(), &context))?
-        {
-            live.extend(pollster::block_on(sweep.cache.collect(
-                &reader,
-                &previous,
-                &mut budget,
-            ))?);
+        for slot in 0..RECOVERY_HEAD_SLOTS.len() {
+            if let Some((previous, _)) =
+                pollster::block_on(read_recovery_head(self.storage(), slot, &context))?
+            {
+                live.extend(pollster::block_on(sweep.cache.collect(
+                    &reader,
+                    &previous,
+                    &mut budget,
+                ))?);
+            }
         }
         pollster::block_on(
             sweep

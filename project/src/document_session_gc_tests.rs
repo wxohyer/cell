@@ -838,7 +838,7 @@ fn previous_document_point_is_explicit_read_only_after_head_damage() {
         // of certifying a recovery point merely because its HEAD parses.
         let fs = mount(&path, ProjectAccessMode::ReadOnly).unwrap();
         let (previous, _) =
-            crate::document_storage::control::read_recovery_head(&fs, &OperationContext::default())
+            crate::document_storage::control::read_recovery_head(&fs, 1, &OperationContext::default())
                 .await
                 .unwrap()
                 .unwrap();
@@ -862,5 +862,50 @@ fn previous_document_point_is_explicit_read_only_after_head_damage() {
         std::fs::remove_file(object).unwrap();
         assert!(provider.open_document_recovery(locator).await.is_err());
         assert_eq!(std::fs::read(&head).unwrap(), b"damaged-current-head");
+    });
+}
+
+#[test]
+fn interrupted_primary_replacement_keeps_the_other_recovery_slot() {
+    pollster::block_on(async {
+        let temp = tempfile::tempdir().unwrap();
+        let (provider, path, locator, asset, _) = create_fixture(temp.path(), "TwinHead").await;
+        let writer = provider
+            .open_document_project(locator.clone(), ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        let opened = writer.open_document(asset).await.unwrap();
+        let edit = writer
+            .execute_document_command(opened.baseline, edit(opened.baseline))
+            .await
+            .unwrap();
+        writer
+            .save_document_project(edit.baseline, SystemIdGenerator.generate())
+            .await
+            .unwrap();
+        let fs = mount(&path, ProjectAccessMode::ReadOnly).unwrap();
+        let context = OperationContext::default();
+        let (current, _) = read_selected_head(&fs, &context).await.unwrap();
+        assert_eq!(current.sequence, 2);
+        drop(writer);
+
+        // This is the exact state after storing the predecessor of sequence
+        // three, but before the replacement of the primary HEAD succeeds.
+        use crate::document_storage::control::RECOVERY_HEAD_SLOTS;
+        std::fs::write(path.join(RECOVERY_HEAD_SLOTS[1]), current.bytes().unwrap()).unwrap();
+        let point = provider.open_document_recovery(locator.clone()).await.unwrap();
+        assert_eq!(point.state().unwrap().author, 1, "the active HEAD is not a predecessor");
+        assert_eq!(point.open_document(asset).await.unwrap().working.encode(), b"after");
+        drop(point);
+
+        // Now fail the latest candidate's own checkpoint segment. The older
+        // slot remains valid and the verifier may still open its exact roots.
+        let broken = path.join(segment_path(current.checkpoint.segment).unwrap().path());
+        std::fs::remove_file(broken).unwrap();
+        let head = path.join(crate::publication::PROJECT_HEAD_PATH);
+        std::fs::write(&head, b"bad-current-control").unwrap();
+        let point = provider.open_document_recovery(locator).await.unwrap();
+        assert_eq!(point.state().unwrap().author, 1);
+        assert_eq!(std::fs::read(head).unwrap(), b"bad-current-control");
     });
 }

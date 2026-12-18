@@ -1,7 +1,7 @@
 //! App composition only: Scene/Prefab/Effect content and its owning author graph.
 use blueprint_editor_frontend::document::BlueprintDocument;
-use eui::{LayoutConstraints, Renderer, Widget, WidgetId, WidgetRef, WidgetVisibility};
-use eui::{WidgetExt, WidgetSurface};
+use eui::{Renderer, Widget, WidgetId, WidgetRef, WidgetSurface, WidgetVisibility};
+use eui_components::{ViewSwitcher, ViewSwitcherLayer};
 use math::{Rect, Vec2};
 use std::{cell::Cell, rc::Rc};
 pub type HostPresetAction = (
@@ -31,17 +31,17 @@ impl SpatialAuthorView {
     pub fn wrap(layout: WidgetRef, theme: &eui::Theme) -> (WidgetRef, Self) {
         let layout_root = layout.id();
         let surface = Rc::new(Cell::new(SceneAuthorSurface::Layout));
-        let logic_layer = SurfaceLayer::lazy(surface.clone(), SceneAuthorSurface::Logic);
+        let layout_surface = surface.clone();
+        let logic_surface = surface.clone();
+        let logic_layer =
+            ViewSwitcherLayer::lazy(SceneAuthorSurface::Logic, move || logic_surface.get());
         let logic_layer_id = logic_layer.id();
-        let root = Box::new(AuthorSurfaces {
-            id: WidgetId::new_v4(),
-            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            dirty: true,
-            children: [
-                SurfaceLayer::new(layout, surface.clone(), SceneAuthorSurface::Layout),
-                logic_layer,
-            ],
-        });
+        let root = Box::new(ViewSwitcher::new(vec![
+            ViewSwitcherLayer::new(layout, SceneAuthorSurface::Layout, move || {
+                layout_surface.get()
+            }),
+            logic_layer,
+        ]));
         (
             root,
             Self {
@@ -70,295 +70,18 @@ impl SpatialAuthorView {
             let mut pending: Option<WidgetRef> = Some(Box::new(logic_root));
             ui.runtime_mut()
                 .scene_mut()
-                .with_widget_mut(self.logic_layer, |w| {
-                    if let Some(layer) = w.as_any_mut().downcast_mut::<SurfaceLayer>()
-                        && let Some(child) = pending.take()
-                    {
-                        layer.install_child(child);
-                    }
-                });
+                .with_widget_mut_as::<ViewSwitcherLayer<SceneAuthorSurface>, _>(
+                    self.logic_layer,
+                    |layer| {
+                        if let Some(child) = pending.take() {
+                            layer.install_child(child);
+                        }
+                    },
+                );
             self.local_form = Some(local_form);
             self.logic = Some(logic);
         }
         self.logic.as_mut().expect("logic document initialized")
-    }
-}
-struct SurfaceLayer {
-    id: WidgetId,
-    child: Option<WidgetRef>,
-    views: SharedSurface,
-    surface: SceneAuthorSurface,
-    bounds: Rect,
-    dirty: bool,
-    last: SceneAuthorSurface,
-}
-impl SurfaceLayer {
-    fn new(child: WidgetRef, views: SharedSurface, surface: SceneAuthorSurface) -> Self {
-        let last = views.get();
-        Self {
-            id: WidgetId::new_v4(),
-            child: Some(child),
-            views,
-            surface,
-            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            dirty: true,
-            last,
-        }
-    }
-    fn lazy(views: SharedSurface, surface: SceneAuthorSurface) -> Self {
-        let last = views.get();
-        Self {
-            id: WidgetId::new_v4(),
-            child: None,
-            views,
-            surface,
-            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            dirty: true,
-            last,
-        }
-    }
-    fn install_child(&mut self, mut child: WidgetRef) {
-        if self.bounds.width() > 0.0 || self.bounds.height() > 0.0 {
-            child.arrange_in_slot(self.bounds);
-        }
-        self.child = Some(child);
-        self.dirty = true;
-    }
-}
-impl Widget for SurfaceLayer {
-    fn id(&self) -> WidgetId {
-        self.id
-    }
-    fn bounds(&self) -> Rect {
-        self.bounds
-    }
-    fn preferred_size(&self) -> Vec2 {
-        self.child
-            .as_ref()
-            .map_or(Vec2::ZERO, |child| child.preferred_size())
-    }
-    fn measure(&self, input: LayoutConstraints) -> Vec2 {
-        if self.visibility().participates_in_layout()
-            && let Some(child) = self.child.as_ref()
-        {
-            child.measure(input)
-        } else {
-            Vec2::ZERO
-        }
-    }
-    fn layout(&mut self, origin: Vec2, size: Vec2) {
-        self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
-    }
-    fn render(&self, renderer: &mut Renderer) {
-        if self.visibility().is_visible()
-            && let Some(child) = self.child.as_ref()
-        {
-            renderer.render_widget(child.as_ref());
-        }
-    }
-    fn visit_children(&self, visit: &mut dyn FnMut(&dyn Widget)) {
-        if self.visibility().participates_in_layout()
-            && let Some(child) = self.child.as_ref()
-        {
-            visit(child.as_ref());
-        }
-    }
-    fn visit_children_mut(&mut self, visit: &mut dyn FnMut(&mut dyn Widget)) {
-        if self.visibility().participates_in_layout()
-            && let Some(child) = self.child.as_mut()
-        {
-            visit(child.as_mut());
-        }
-    }
-    fn invalidation(&self) -> eui::WidgetInvalidation {
-        if self.last != self.views.get() {
-            // Showing/hiding a retained surface changes active geometry and focus.
-            eui::WidgetInvalidation::Layout
-        } else if self.dirty {
-            eui::WidgetInvalidation::Paint
-        } else {
-            eui::WidgetInvalidation::Clean
-        }
-    }
-    fn mark_clean(&mut self) {
-        self.dirty = false;
-        self.last = self.views.get();
-        if self.visibility().participates_in_layout()
-            && let Some(child) = self.child.as_mut()
-        {
-            child.mark_clean();
-        }
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-    fn widget_policy(&self) -> eui::WidgetPolicy {
-        eui::WidgetPolicy {
-            layout_support: eui::layout::LayoutSupport::Slot,
-            visibility: {
-                if self.views.get() == self.surface {
-                    WidgetVisibility::Visible
-                } else {
-                    WidgetVisibility::Collapsed
-                }
-            },
-            hit_test_behavior: eui::HitTestBehavior::ChildrenOnly,
-            ..eui::WidgetPolicy::DEFAULT
-        }
-    }
-    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
-        Some(self)
-    }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
-        Some(self)
-    }
-    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
-        Some(self)
-    }
-    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
-        Some(self)
-    }
-}
-
-impl eui::BoundedSemanticsWidget for SurfaceLayer {
-    fn bounded_semantics_child_count(&self) -> Option<usize> {
-        Some(usize::from(self.child.is_some()))
-    }
-    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
-        (index == 0).then(|| self.child.as_deref()).flatten()
-    }
-    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
-        if index == 0 {
-            self.child.as_deref_mut()
-        } else {
-            None
-        }
-    }
-}
-
-impl eui::WidgetSurface for SurfaceLayer {
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.bounds = rect;
-        if let Some(child) = self.child.as_mut() {
-            child.arrange_in_slot(rect);
-        }
-        self.dirty = true;
-    }
-    fn visit_all_children(&self, visit: &mut dyn FnMut(&dyn Widget)) {
-        if let Some(child) = self.child.as_ref() {
-            visit(child.as_ref());
-        }
-    }
-    fn visit_all_children_mut(&mut self, visit: &mut dyn FnMut(&mut dyn Widget)) {
-        if let Some(child) = self.child.as_mut() {
-            visit(child.as_mut());
-        }
-    }
-}
-struct AuthorSurfaces {
-    id: WidgetId,
-    bounds: Rect,
-    children: [SurfaceLayer; 2],
-    dirty: bool,
-}
-impl Widget for AuthorSurfaces {
-    fn id(&self) -> WidgetId {
-        self.id
-    }
-    fn bounds(&self) -> Rect {
-        self.bounds
-    }
-    fn preferred_size(&self) -> Vec2 {
-        Vec2::new(640., 480.)
-    }
-    fn layout(&mut self, origin: Vec2, size: Vec2) {
-        self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
-    }
-    fn render(&self, renderer: &mut Renderer) {
-        for child in &self.children {
-            if child.visibility().is_visible() {
-                renderer.render_widget(child);
-            }
-        }
-    }
-    fn visit_children(&self, visit: &mut dyn FnMut(&dyn Widget)) {
-        for child in &self.children {
-            visit(child);
-        }
-    }
-    fn visit_children_mut(&mut self, visit: &mut dyn FnMut(&mut dyn Widget)) {
-        for child in &mut self.children {
-            visit(child);
-        }
-    }
-    fn invalidation(&self) -> eui::WidgetInvalidation {
-        // Child invalidation is summarized through the active tree. In
-        // particular, an unpainted hidden Blueprint must not become Layout here.
-        if self.dirty {
-            eui::WidgetInvalidation::Paint
-        } else {
-            eui::WidgetInvalidation::Clean
-        }
-    }
-    fn mark_clean(&mut self) {
-        self.dirty = false;
-        for child in &mut self.children {
-            child.mark_clean();
-        }
-    }
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-    fn widget_policy(&self) -> eui::WidgetPolicy {
-        eui::WidgetPolicy {
-            layout_support: eui::layout::LayoutSupport::Slot,
-            hit_test_behavior: eui::HitTestBehavior::ChildrenOnly,
-            ..eui::WidgetPolicy::DEFAULT
-        }
-    }
-    fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
-        Some(self)
-    }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
-        Some(self)
-    }
-    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
-        Some(self)
-    }
-    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
-        Some(self)
-    }
-}
-
-impl eui::BoundedSemanticsWidget for AuthorSurfaces {
-    // Keep the legacy retained slots, including the collapsed surface. EUI
-    // checks visibility on the exact indexed path before accepting input.
-    fn bounded_semantics_child_count(&self) -> Option<usize> {
-        Some(self.children.len())
-    }
-    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
-        self.children.get(index).map(|child| child as &dyn Widget)
-    }
-    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
-        self.children
-            .get_mut(index)
-            .map(|child| child as &mut dyn Widget)
-    }
-}
-
-impl eui::WidgetSurface for AuthorSurfaces {
-    fn arrange_in_slot(&mut self, rect: Rect) {
-        self.bounds = rect;
-        for child in &mut self.children {
-            child.arrange_in_slot(rect);
-        }
-        self.dirty = true;
     }
 }
 
@@ -967,19 +690,18 @@ mod retained_surface_test_support;
 fn retained_surface_invalidation_preserves_hidden_debt_and_active_child_paint() {
     retained_surface_test_support::exercise(|layout, logic| {
         let views = Rc::new(Cell::new(SceneAuthorSurface::Layout));
-        let root = AuthorSurfaces {
-            id: WidgetId::new_v4(),
-            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            dirty: true,
-            children: [
-                SurfaceLayer::new(layout, views.clone(), SceneAuthorSurface::Layout),
-                SurfaceLayer::new(
-                    Box::new(LocalReferenceForm::new(logic)),
-                    views.clone(),
-                    SceneAuthorSurface::Logic,
-                ),
-            ],
-        };
+        let layout_views = views.clone();
+        let logic_views = views.clone();
+        let root = ViewSwitcher::new(vec![
+            ViewSwitcherLayer::new(layout, SceneAuthorSurface::Layout, move || {
+                layout_views.get()
+            }),
+            ViewSwitcherLayer::new(
+                Box::new(LocalReferenceForm::new(logic)),
+                SceneAuthorSurface::Logic,
+                move || logic_views.get(),
+            ),
+        ]);
         (
             Box::new(root),
             Box::new(move |logic| {

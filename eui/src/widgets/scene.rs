@@ -970,6 +970,42 @@ impl UiScene {
         result
     }
 
+    /// 按具体控件类型只读访问单个控件；ID 不存在、重复或类型不匹配时返回 `None`。
+    pub fn with_widget_as<W: Widget + 'static, R>(
+        &self,
+        id: WidgetId,
+        visitor: impl FnOnce(&W) -> R,
+    ) -> Option<R> {
+        self.with_widget(id, |widget| {
+            widget.as_any().downcast_ref::<W>().map(visitor)
+        })
+        .flatten()
+    }
+
+    /// 按具体控件类型可变访问单个控件；ID 不存在、重复或类型不匹配时返回 `None`。
+    pub fn with_widget_mut_as<W: Widget + 'static, R>(
+        &mut self,
+        id: WidgetId,
+        visitor: impl FnOnce(&mut W) -> R,
+    ) -> Option<R> {
+        self.with_widget_mut(id, |widget| {
+            widget.as_any_mut().downcast_mut::<W>().map(visitor)
+        })
+        .flatten()
+    }
+
+    /// 按具体控件类型进行不改变树结构的高频可变访问。
+    pub fn with_widget_mut_preserving_structure_as<W: Widget + 'static, R>(
+        &mut self,
+        id: WidgetId,
+        visitor: impl FnOnce(&mut W) -> R,
+    ) -> Option<R> {
+        self.with_widget_mut_preserving_structure(id, |widget| {
+            widget.as_any_mut().downcast_mut::<W>().map(visitor)
+        })
+        .flatten()
+    }
+
     // 单元测试正在迁移到回调作用域访问；
     // 仅供测试的引用辅助函数不进入生产 API 和二进制。
     #[cfg(test)]

@@ -90,8 +90,19 @@ impl CellEditor {
         recovery_layer::RecoveryLayer::register(&mut factories).expect("recovery overlay layer");
         appearance_card::AppearanceCard::register(&mut factories).expect("appearance card factory");
         start_page::StartPage::register(&mut factories).expect("start page factory");
-        crate::blueprint_messages::BlueprintMessages::register(&mut factories)
-            .expect("Blueprint message overlay");
+        crate::blueprint_messages::register(&mut factories).expect("Blueprint message overlay");
+        crate::blueprint_messages::BlueprintMessages::register_screen_tag(
+            &mut factories,
+            "SingleEventMessages",
+        )
+        .expect("Single-event message overlay");
+        crate::blueprint_messages::BlueprintMessages::register_global_tag(
+            &mut factories,
+            "ProjectImportMessages",
+            2,
+            48.0,
+        )
+        .expect("Project import message overlay");
         let blueprint_palette = crate::blueprint_palette::BlueprintPalette::new();
         blueprint_palette.set_operation_availability(Default::default());
         blueprint_palette

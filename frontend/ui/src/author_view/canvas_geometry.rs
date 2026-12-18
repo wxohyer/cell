@@ -652,7 +652,7 @@ impl ResizeHandle {
     }
 }
 
-pub(super) use editor_ui_shared::canvas_overscroll::{
+pub(super) use eui_components::canvas_overscroll::{
     BOUNCE_STOP_EPSILON, BOUNCE_STOP_VELOCITY, CanvasStretchTransform, FOCUS_SPRING_OMEGA,
     MIN_VISIBLE_MARGIN as MIN_ARTBOARD_VISIBLE_MARGIN,
     step_critically_damped_axis, step_pan_inertia_with_overscroll,
@@ -736,7 +736,7 @@ pub(super) fn clamp_canvas_pan(
     zoom: f32,
     mode: UiAuthorMode,
 ) -> Vec2 {
-    editor_ui_shared::canvas_overscroll::clamp_pan(
+    eui_components::canvas_overscroll::clamp_pan(
         pan,
         canvas_pan_bounds(bounds, viewport, zoom, mode),
     )
@@ -750,7 +750,7 @@ pub(super) fn canvas_pan_overscroll(
     zoom: f32,
     mode: UiAuthorMode,
 ) -> Vec2 {
-    editor_ui_shared::canvas_overscroll::pan_overscroll(
+    eui_components::canvas_overscroll::pan_overscroll(
         pan,
         canvas_pan_bounds(bounds, viewport, zoom, mode),
     )
@@ -765,7 +765,7 @@ pub(super) fn apply_rubber_band_pan_delta(
     zoom: f32,
     mode: UiAuthorMode,
 ) -> Vec2 {
-    editor_ui_shared::canvas_overscroll::apply_rubber_band_pan_delta(
+    eui_components::canvas_overscroll::apply_rubber_band_pan_delta(
         pan,
         delta,
         canvas_pan_bounds(bounds, viewport, zoom, mode),
@@ -782,7 +782,7 @@ pub(super) fn step_pan_bounce_back(
     mode: UiAuthorMode,
     dt: f32,
 ) -> bool {
-    editor_ui_shared::canvas_overscroll::step_pan_bounce_back(
+    eui_components::canvas_overscroll::step_pan_bounce_back(
         pan,
         velocity,
         canvas_pan_bounds(bounds, viewport, zoom, mode),

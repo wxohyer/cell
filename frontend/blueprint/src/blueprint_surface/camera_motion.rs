@@ -1,6 +1,6 @@
 //! 蓝图画布的弹性边界、橡皮筋阻尼、临界阻尼回弹、整画布拉伸与平滑聚焦数学。
 
-pub(super) use editor_ui_shared::canvas_overscroll::{
+pub(super) use eui_components::canvas_overscroll::{
     BOUNCE_STOP_EPSILON, BOUNCE_STOP_VELOCITY, CanvasStretchTransform, FOCUS_SPRING_OMEGA,
     apply_rubber_band_pan_delta, pan_overscroll, step_critically_damped_axis,
     step_critically_damped_axis_with_thresholds, step_pan_bounce_back,

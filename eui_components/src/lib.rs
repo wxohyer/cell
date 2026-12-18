@@ -6,6 +6,7 @@
 
 mod activity_bar;
 mod anchor_preset_picker;
+pub mod canvas_overscroll;
 mod command_input;
 mod console_drawer;
 mod declarative;
@@ -18,14 +19,16 @@ mod inspector_alignment;
 mod log_view;
 pub mod plot;
 mod project_browser;
-mod project_drag;
+pub mod project_drag;
 mod project_explorer;
+mod scoped_message;
 mod side_bar_host;
 mod stat_overlay;
 mod theme;
 pub mod variable_inspector;
 mod view_grid;
 mod view_navigation;
+mod view_switcher;
 mod viewport_tools;
 mod viewport_transform_input;
 mod workbench;
@@ -70,6 +73,8 @@ pub use project_explorer::{
     ProjectExplorerItemState, ProjectExplorerModel, ProjectExplorerModelError,
     ProjectExplorerState, ProjectExplorerStyle, ProjectExplorerStylePatch,
 };
+pub use project_drag as drag;
+pub use scoped_message::ScopedMessageHost;
 pub use side_bar_host::{
     SideBarHost, SideBarHostStyle, SideBarHostStylePatch, SideBarPage, SideBarPageInfo,
     SideBarView, SideBarViewAxis, SideBarViewPlacement,
@@ -90,6 +95,7 @@ pub use view_grid::{
 pub use view_navigation::{
     NavigationAxis, ViewNavigation, ViewNavigationAction, ViewNavigationModel,
 };
+pub use view_switcher::{ViewSwitcher, ViewSwitcherLayer};
 pub use viewport_tools::ViewportTools;
 pub use workbench::{
     Workbench, WorkbenchChrome, WorkbenchLayoutState, WorkbenchPanelPosition, WorkbenchRegion,

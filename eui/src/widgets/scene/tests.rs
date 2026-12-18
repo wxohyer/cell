@@ -933,6 +933,40 @@ fn static_scene_invalidation_wakes_needs_frame_until_rendered() {
 }
 
 #[test]
+fn typed_widget_helpers_visit_matching_type_and_reject_mismatches() {
+    let label = Label::new("hello");
+    let label_id = label.id();
+    let mut root = Panel::new();
+    root.add_child(Box::new(label));
+    let mut scene = UiScene::new(root);
+    scene.render(Vec2::new(240.0, 140.0));
+
+    assert_eq!(
+        scene.with_widget_as::<Label, _>(label_id, |l| l.text().to_owned()),
+        Some("hello".to_owned())
+    );
+    assert_eq!(scene.with_widget_as::<Panel, _>(label_id, Widget::id), None);
+
+    scene
+        .with_widget_mut_as::<Label, _>(label_id, |l| l.set_text("world"))
+        .unwrap();
+    assert_eq!(
+        scene.with_widget_as::<Label, _>(label_id, |l| l.text().to_owned()),
+        Some("world".to_owned())
+    );
+
+    scene.render(Vec2::new(240.0, 140.0));
+    scene
+        .with_widget_mut_preserving_structure_as::<Label, _>(label_id, |l| l.set_text("fast"))
+        .unwrap();
+    assert!(!scene.widget_index_dirty);
+    assert_eq!(
+        scene.with_widget_as::<Label, _>(label_id, |l| l.text().to_owned()),
+        Some("fast".to_owned())
+    );
+}
+
+#[test]
 fn structure_preserving_widget_mutation_reuses_the_widget_index() {
     let label = Label::new("before");
     let label_id = label.id();

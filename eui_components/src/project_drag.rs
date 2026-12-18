@@ -10,11 +10,11 @@ use eui::{
 };
 use math::{Rect, Vec2};
 
-pub(crate) const MAX_DRAG_ENTRIES: usize = 65_536;
-pub(crate) const MAX_PENDING_DROPS: usize = 64;
+pub const MAX_DRAG_ENTRIES: usize = 65_536;
+pub const MAX_PENDING_DROPS: usize = 64;
 
 #[derive(Clone, Debug)]
-pub(crate) struct DragCandidate<K> {
+pub struct DragCandidate<K> {
     pub key: K,
     pub origin: Vec2,
     pub position: Vec2,
@@ -22,7 +22,7 @@ pub(crate) struct DragCandidate<K> {
     pub active: bool,
 }
 
-pub(crate) struct ProjectDrag<K, D> {
+pub struct ProjectDrag<K, D> {
     pub candidate: Option<DragCandidate<K>>,
     pub entries: Vec<K>,
     pub pending: VecDeque<D>,
@@ -43,7 +43,7 @@ impl<K, D> Default for ProjectDrag<K, D> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum DragUpdate {
+pub enum DragUpdate {
     None,
     Started,
     Moved,
@@ -234,19 +234,19 @@ impl<K: Clone + Ord, D> ProjectDrag<K, D> {
     }
 }
 
-pub(crate) fn owns_event(ctx: &EventContext<'_>, id: WidgetId) -> bool {
+pub fn owns_event(ctx: &EventContext<'_>, id: WidgetId) -> bool {
     ctx.phase() == UiEventPhase::Capture
         || (ctx.phase() == UiEventPhase::Target && ctx.target() == id)
 }
 
-pub(crate) trait DropTarget<K> {
+pub trait DropTarget<K> {
     fn id(&self) -> &str;
     fn bounds(&self) -> Rect;
     fn entries(&self) -> &[K];
     fn entries_mut(&mut self) -> &mut Vec<K>;
 }
 
-pub(crate) enum DropTargetError<K> {
+pub enum DropTargetError<K> {
     TooManyTargets,
     TooManyAcceptedEntries,
     InvalidId,
@@ -255,7 +255,7 @@ pub(crate) enum DropTargetError<K> {
     UnknownEntry(K),
 }
 
-pub(crate) fn validate_targets<K: Clone + Ord, T: DropTarget<K>>(
+pub fn validate_targets<K: Clone + Ord, T: DropTarget<K>>(
     targets: &mut [T],
     known: impl Fn(&K) -> bool,
 ) -> Result<(), DropTargetError<K>> {
@@ -293,7 +293,7 @@ pub(crate) fn validate_targets<K: Clone + Ord, T: DropTarget<K>>(
     Ok(())
 }
 
-pub(crate) fn external_target<'a, K: Ord, T: DropTarget<K>>(
+pub fn external_target<'a, K: Ord, T: DropTarget<K>>(
     targets: &'a [T],
     payload: &[K],
     position: Vec2,
@@ -314,7 +314,7 @@ pub(crate) fn external_target<'a, K: Ord, T: DropTarget<K>>(
         .map(DropTarget::id)
 }
 
-pub(crate) fn finite_point(point: Vec2) -> bool {
+pub fn finite_point(point: Vec2) -> bool {
     point.x.is_finite() && point.y.is_finite()
 }
 
@@ -325,7 +325,7 @@ fn contains(bounds: Rect, point: Vec2) -> bool {
         && point.y <= bounds.max.y
 }
 
-pub(crate) fn preview_bounds(label: &str, count: usize, copy: bool, position: Vec2) -> Rect {
+pub fn preview_bounds(label: &str, count: usize, copy: bool, position: Vec2) -> Rect {
     let width = (label.chars().count() as f32 * 7.0
         + 38.0
         + if count > 1 { 24.0 } else { 0.0 }
@@ -335,7 +335,7 @@ pub(crate) fn preview_bounds(label: &str, count: usize, copy: bool, position: Ve
     Rect::from_min_max(origin, origin + Vec2::new(width, 28.0))
 }
 
-pub(crate) fn preview_descriptor(bounds: Rect) -> OverlayDescriptor {
+pub fn preview_descriptor(bounds: Rect) -> OverlayDescriptor {
     OverlayDescriptor {
         kind: OverlayKind::DragPreview,
         bounds,

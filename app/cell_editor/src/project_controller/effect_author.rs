@@ -1013,5 +1013,32 @@ mod tests {
             .current_open_document(asset)
             .unwrap();
         assert!(docs.baseline.document_revision() > version.author_revision);
+        // Save only after Apply has finished. Verify the Saved body rather
+        // than relying on the in-memory working copy or a success toast.
+        let save = controller.save_project();
+        let receipts = drain_scene_tasks(&mut controller, save);
+        assert!(
+            receipts.iter().all(|r| r.error_code.is_none()),
+            "{receipts:?}"
+        );
+        let revision = session.current_project_revision().unwrap();
+        let meta =
+            pollster::block_on(session.read_asset_metadata(project, asset, revision)).unwrap();
+        let file = pollster::block_on(session.read_resource_blob(
+            cell_project::ProjectResourceBlobRequest {
+                project,
+                asset,
+                revision: meta.saved_revision.unwrap(),
+                role: "content".into(),
+                max_bytes: cell_3d::asset::MAX_DESCRIPTOR_BYTES as u64,
+                expected_project_revision: Some(revision),
+            },
+            cell_storage::OperationContext::default(),
+        ))
+        .unwrap();
+        let AssetData::Effect(saved) = AssetDocument::decode(&file.bytes).unwrap().data else {
+            panic!("the saved descriptor must still be an Effect");
+        };
+        assert_eq!(saved.name, "Confirmed queued edit");
     }
 }

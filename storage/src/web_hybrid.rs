@@ -681,7 +681,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod tests {
+mod browser_tests {
     use super::*;
     use wasm_bindgen_test::*;
 

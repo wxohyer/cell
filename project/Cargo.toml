@@ -28,9 +28,9 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 url = { workspace = true }
 web-time = { workspace = true }
+sha2 = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-sha2 = { workspace = true }
 pollster = { workspace = true }
 ureq = { workspace = true }
 

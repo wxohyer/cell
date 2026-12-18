@@ -446,6 +446,9 @@ impl ProjectController {
         Factory: FnOnce() -> F + Send + 'static,
         F: std::future::Future<Output = ProjectTaskEvent> + 'static,
     {
+        if let Some(outcome) = self.queued_effect_save_denial() {
+            return outcome;
+        }
         match self.session_saves.dispatch(factory) {
             Ok(ProjectTaskDispatch::Pending) => outcome(status),
             Ok(ProjectTaskDispatch::Busy) => outcome("保存正在进行；后续修改仍可编辑"),
@@ -462,6 +465,9 @@ impl ProjectController {
         Factory: FnOnce() -> F + 'static,
         F: std::future::Future<Output = ProjectTaskEvent> + 'static,
     {
+        if let Some(outcome) = self.queued_effect_save_denial() {
+            return outcome;
+        }
         match self.session_saves.dispatch(factory) {
             Ok(ProjectTaskDispatch::Pending) => outcome(status),
             Ok(ProjectTaskDispatch::Busy) => outcome("保存正在进行；后续修改仍可编辑"),

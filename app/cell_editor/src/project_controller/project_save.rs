@@ -39,12 +39,18 @@ impl ProjectController {
         )
     }
 
-    pub fn save_project(&mut self) -> ProjectControllerOutcome {
-        if self.effect_author_queued() {
-            return scene_controller_error(
+    pub(super) fn queued_effect_save_denial(&self) -> Option<ProjectControllerOutcome> {
+        self.effect_author_queued().then(|| {
+            scene_controller_error(
                 ProjectSessionErrorCode::Busy,
                 "特效修改正在确认，本次未保存；确认后请重新保存",
-            );
+            )
+        })
+    }
+
+    pub fn save_project(&mut self) -> ProjectControllerOutcome {
+        if let Some(outcome) = self.queued_effect_save_denial() {
+            return outcome;
         }
         #[cfg(feature = "memory-authoring-test")]
         if let Err(error) = self.ensure_bound_authoring() {
@@ -72,6 +78,9 @@ impl ProjectController {
         source: ProjectSessionHandle,
         only_asset: Option<AssetId>,
     ) -> ProjectControllerOutcome {
+        if let Some(outcome) = self.queued_effect_save_denial() {
+            return outcome;
+        }
         if let Some(outcome) = self.retry_document_save() {
             return outcome;
         }

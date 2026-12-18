@@ -948,6 +948,22 @@ mod tests {
         assert!(controller.save_project().status.contains("本次未保存"));
         assert!(
             controller
+                .dispatch_document_save(session.clone(), Some(asset))
+                .status
+                .contains("本次未保存")
+        );
+        #[cfg(feature = "memory-authoring-test")]
+        assert!(
+            controller
+                .dispatch_session_save(
+                    || async { panic!("queued apply must block publication dispatch") },
+                    "save".into(),
+                )
+                .status
+                .contains("本次未保存")
+        );
+        assert!(
+            controller
                 .apply_effect_author(request)
                 .status
                 .contains("项目操作尚未完成")

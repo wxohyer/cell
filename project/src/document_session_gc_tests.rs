@@ -608,7 +608,33 @@ fn dense_checkpoint_preserves_exact_saved_revisions_and_old_reader() {
             .open_document_project(locator.clone(), ProjectAccessMode::ReadOnly)
             .await
             .unwrap();
-        let before = tree_sizes(&path);
+        let initial_storage = mount(&path, ProjectAccessMode::ReadOnly).unwrap();
+        let context = OperationContext::default();
+        let (initial_head, _) = read_selected_head(&initial_storage, &context)
+            .await
+            .unwrap();
+        let initial_reader = crate::document_storage::DocumentStorageReader::new(
+            &initial_storage,
+            initial_head.project,
+            &context,
+        );
+        let mut budget = crate::document_storage::DocumentStorageReadBudget::new(1 << 20, 64);
+        let entry = initial_reader
+            .lookup(
+                crate::document_storage::DocumentDirectorySource::Saved(
+                    initial_head.saved_directory,
+                ),
+                ids[19],
+                &mut budget,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let old_body = initial_reader
+            .read_document_root(entry, &mut budget)
+            .await
+            .unwrap();
+        let retired_body = path.join(segment_path(old_body.first_page.segment).unwrap().path());
         let old = reader.open_saved_document(ids[0]).await.unwrap();
         let opened = writer.open_document(ids[1]).await.unwrap();
         let id = SystemIdGenerator.generate();
@@ -677,9 +703,55 @@ fn dense_checkpoint_preserves_exact_saved_revisions_and_old_reader() {
             payload
         );
         drop(reader);
+        // The previous logical commits still select the old physical body.
+        // That remains true after reader retirement. Do not reclaim it until
+        // both roots have advanced beyond the relocation.
+        writer.maintain_document_storage().await.unwrap();
+        assert!(
+            retired_body.exists(),
+            "recovery slots still reach the pre-compaction body"
+        );
+        let recovered = provider
+            .open_document_recovery(locator.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            recovered
+                .open_saved_document(ids[19])
+                .await
+                .unwrap()
+                .working
+                .encode(),
+            payload
+        );
+        drop(recovered);
+
+        for command in [
+            ProjectCommand::CreateFolder {
+                parent: crate::ProjectEntryRef::Project {
+                    id: initial_head.project,
+                },
+                name: "AfterCompaction".into(),
+            },
+            ProjectCommand::SaveAll,
+        ] {
+            writer
+                .execute_project_command(
+                    writer.current_revision().unwrap(),
+                    SystemIdGenerator.generate(),
+                    command,
+                )
+                .await
+                .unwrap();
+            writer.flush_document_recovery().await.unwrap();
+        }
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while tree_sizes(&path).1 >= before.1 {
-            assert!(std::time::Instant::now() < deadline);
+        while retired_body.exists() {
+            let _ = writer.maintain_document_storage().await;
+            assert!(
+                std::time::Instant::now() < deadline,
+                "rotated recovery slots must not pin expired body"
+            );
             std::thread::sleep(std::time::Duration::from_millis(40));
         }
         drop(writer);
@@ -837,11 +909,14 @@ fn previous_document_point_is_explicit_read_only_after_head_damage() {
         // Requiring every referenced record also catches damaged data instead
         // of certifying a recovery point merely because its HEAD parses.
         let fs = mount(&path, ProjectAccessMode::ReadOnly).unwrap();
-        let (previous, _) =
-            crate::document_storage::control::read_recovery_head(&fs, 1, &OperationContext::default())
-                .await
-                .unwrap()
-                .unwrap();
+        let (previous, _) = crate::document_storage::control::read_recovery_head(
+            &fs,
+            1,
+            &OperationContext::default(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         use crate::document_storage::{
             DocumentDirectorySource, DocumentStorageReadBudget, DocumentStorageReader,
         };
@@ -893,9 +968,19 @@ fn interrupted_primary_replacement_keeps_the_other_recovery_slot() {
         // three, but before the replacement of the primary HEAD succeeds.
         use crate::document_storage::control::RECOVERY_HEAD_SLOTS;
         std::fs::write(path.join(RECOVERY_HEAD_SLOTS[1]), current.bytes().unwrap()).unwrap();
-        let point = provider.open_document_recovery(locator.clone()).await.unwrap();
-        assert_eq!(point.state().unwrap().author, 1, "the active HEAD is not a predecessor");
-        assert_eq!(point.open_document(asset).await.unwrap().working.encode(), b"after");
+        let point = provider
+            .open_document_recovery(locator.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            point.state().unwrap().author,
+            1,
+            "the active HEAD is not a predecessor"
+        );
+        assert_eq!(
+            point.open_document(asset).await.unwrap().working.encode(),
+            b"after"
+        );
         drop(point);
 
         // Now fail the latest candidate's own checkpoint segment. The older

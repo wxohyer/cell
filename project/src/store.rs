@@ -197,6 +197,19 @@ pub trait ProjectStoreProvider {
         })
     }
 
+    fn create_document_project_from_snapshot(
+        &self,
+        _request: ProjectCreateRequest,
+        _snapshot: crate::ProjectDocumentSnapshotState,
+        _command: crate::ProjectCommandId,
+    ) -> ProjectStoreFuture<'_, crate::ProjectDocumentProjectHandle> {
+        Box::pin(async {
+            Err(ProjectStoreError::Unsupported {
+                operation: "save project as latest document format",
+            })
+        })
+    }
+
     fn open_document_project(
         &self,
         _locator: ProjectLocator,

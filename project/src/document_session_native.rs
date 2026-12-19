@@ -266,6 +266,61 @@ pub(crate) async fn create(
         })
 }
 
+pub(crate) async fn create_from_snapshot(
+    root: PathBuf,
+    name: String,
+    snapshot: ProjectDocumentSnapshotState,
+    domains: Vec<Arc<dyn ProjectDomainAdapter>>,
+    command: ProjectCommandId,
+) -> std::result::Result<ProjectDocumentProjectHandle, ProjectStoreError> {
+    let operation = "save project as latest document format";
+    let project = SystemIdGenerator.generate();
+    runtime::validate_snapshot(&snapshot).map_err(|e| store_error(operation, e))?;
+    let check_manifest = ProjectManifest::new(project, name.trim());
+    check_manifest
+        .validate()
+        .map_err(|error| crate::store::desktop::desktop_layout_error(operation, error))?;
+    let staging = CleanDocumentStaging::create(&root, operation)?;
+    let storage = mount(staging.path(), ProjectAccessMode::Writable)
+        .map_err(|e| store_error(operation, e))?;
+    let publisher = ProjectPublisher::new(storage);
+    let namespace = crate::host::DOCUMENT_OWNER_NAMESPACE;
+    let principal = crate::host::local_principal(project, namespace);
+    let mut policies = PolicySet::new();
+    crate::host::bootstrap_local_policy(project, &mut policies, &principal, namespace).map_err(
+        |error| {
+            ProjectStoreError::provider_with_code(
+                ProjectStoreErrorCode::PermissionDenied,
+                operation,
+                error,
+            )
+        },
+    )?;
+    runtime::initialize_snapshot(
+        &publisher,
+        project,
+        &name,
+        snapshot,
+        &domains,
+        policies,
+        command,
+    )
+    .await
+    .map_err(|e| store_error(operation, e))?;
+    drop(publisher);
+    staging.publish(operation)?;
+    open(root.clone(), ProjectAccessMode::Writable, domains)
+        .await
+        .map_err(|error| ProjectStoreError::PublishedNeedsOpen {
+            record: crate::ProjectStoreRecord {
+                project_id: project,
+                name,
+                locator: crate::ProjectLocator::DesktopPath(root),
+            },
+            error: Box::new(error),
+        })
+}
+
 #[cfg(test)]
 #[path = "document_session_tests.rs"]
 mod tests;

@@ -333,5 +333,5 @@ use crate::document_storage::control::RECOVERY_HEAD_SLOTS;
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) use mount_and_init::select_recovery_mount;
 use mount_and_init::{authorize, requirement};
-pub(super) use mount_and_init::{initialize, open_session, select_mount, validate_initial};
+pub(super) use mount_and_init::{initialize, initialize_snapshot, open_session, select_mount, validate_snapshot, validate_initial};
 use session_prepare_and_apply::{check_command, pending_created};

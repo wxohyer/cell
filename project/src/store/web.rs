@@ -51,6 +51,27 @@ impl ProjectStoreProvider for WebProjectStoreProvider {
         })
     }
 
+    fn create_document_project_from_snapshot(
+        &self,
+        request: ProjectCreateRequest,
+        snapshot: crate::ProjectDocumentSnapshotState,
+        command: crate::ProjectCommandId,
+    ) -> ProjectStoreFuture<'_, crate::ProjectDocumentProjectHandle> {
+        Box::pin(async move {
+            if let Some(locator) = request.locator {
+                return Err(ProjectStoreError::InvalidLocator(locator));
+            }
+            self.registry
+                .create_document_project_from_snapshot(
+                    request.name,
+                    snapshot,
+                    self.creation.domains()?,
+                    command,
+                )
+                .await
+        })
+    }
+
     fn open_document_project(
         &self,
         locator: ProjectLocator,

@@ -534,6 +534,321 @@ pub(in super::super) async fn initialize<S: AsyncStorage>(
     Ok(())
 }
 
+struct SnapshotSegments {
+    project: ProjectId,
+    namespace: ProjectCommandId,
+    segments: Vec<DocumentSegment>,
+}
+
+impl SnapshotSegments {
+    fn append(&mut self, bytes: &[u8]) -> Result<Record> {
+        if self
+            .segments
+            .last()
+            .is_none_or(|segment| segment.available() < bytes.len())
+        {
+            self.segments.push(DocumentSegment::new(
+                self.project,
+                self.namespace,
+                self.segments.len() as u32 + 1,
+            ));
+        }
+        self.segments
+            .last_mut()
+            .expect("snapshot segment selected")
+            .append_page(bytes)
+    }
+}
+
+fn collect_valid_explicit_folders(
+    requested: &BTreeSet<db::AssetPath>,
+    asset_paths: &BTreeSet<String>,
+) -> BTreeSet<db::AssetPath> {
+    let mut folders = BTreeSet::new();
+    let conflicts_with_asset = |candidate: &str| -> bool {
+        if asset_paths.contains(candidate) {
+            return true;
+        }
+        if candidate
+            .match_indices('/')
+            .any(|(offset, _)| asset_paths.contains(&candidate[..offset]))
+        {
+            return true;
+        }
+        false
+    };
+    for folder in requested {
+        let s = folder.as_str();
+        if conflicts_with_asset(s) {
+            continue;
+        }
+        // Include ancestor folder prefixes so document directory validation always succeeds.
+        for (offset, _) in s.match_indices('/') {
+            let parent = &s[..offset];
+            if !conflicts_with_asset(parent)
+                && let Ok(parent_path) = db::AssetPath::new(parent)
+            {
+                folders.insert(parent_path);
+            }
+        }
+        folders.insert(folder.clone());
+    }
+    folders
+}
+
+pub(in super::super) fn validate_snapshot(snapshot: &ProjectDocumentSnapshotState) -> Result<()> {
+    if snapshot.assets.len() > MAX_INITIAL_ASSETS {
+        return Err(budget("snapshot document count"));
+    }
+    let mut assets = BTreeSet::new();
+    let mut paths = BTreeSet::new();
+    for item in &snapshot.assets {
+        let asset = &item.asset;
+        if !assets.insert(asset.id)
+            || !paths.insert(&asset.path)
+            || asset.display_name.trim().is_empty()
+        {
+            return Err(invalid("snapshot asset identity, path or display name"));
+        }
+        let mut roles = BTreeSet::new();
+        for blob in &item.blobs {
+            let role = blob.reference.role.as_str();
+            if role == super::resources::CONTENT
+                || !super::resources::valid_role(role)
+                || !roles.insert(role)
+            {
+                return Err(invalid("invalid, duplicate or reserved snapshot blob role"));
+            }
+            if blob.reference.len != blob.bytes.len() as u64 {
+                return Err(invalid("snapshot blob length does not match declaration"));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(in super::super) async fn initialize_snapshot<S: AsyncStorage>(
+    publisher: &ProjectPublisher<S>,
+    project: ProjectId,
+    name: &str,
+    snapshot: ProjectDocumentSnapshotState,
+    domains: &[Arc<dyn ProjectDomainAdapter>],
+    policies: PolicySet,
+    command: ProjectCommandId,
+) -> Result<()> {
+    validate_snapshot(&snapshot)?;
+    let now = chrono::Utc::now();
+    let asset_ids: BTreeSet<AssetId> = snapshot.assets.iter().map(|item| item.asset.id).collect();
+    let asset_paths: BTreeSet<String> = snapshot
+        .assets
+        .iter()
+        .map(|item| item.asset.path.as_str().to_owned())
+        .collect();
+
+    let mut manifest = snapshot.source_manifest;
+    manifest.project_id = project;
+    manifest.name = name.trim().to_owned();
+    manifest.format = db::DOCUMENT_STORAGE_FORMAT.into();
+    manifest.format_version = db::DOCUMENT_STORAGE_VERSION;
+    manifest.created_at = now;
+    manifest.updated_at = now;
+    manifest.entrypoints.retain(|_, asset| asset_ids.contains(asset));
+    let mut requested_folders = manifest.document_folder_paths().unwrap_or_default();
+    requested_folders.extend(snapshot.explicit_folders);
+    let valid_folders = collect_valid_explicit_folders(&requested_folders, &asset_paths);
+    manifest
+        .set_document_folder_paths(valid_folders)
+        .map_err(invalid)?;
+
+    let context = OperationContext::default();
+    let metadata = ProjectMetadata {
+        manifest,
+        policies,
+        trash: Vec::new(),
+    };
+    let mut chunks = SnapshotSegments {
+        project,
+        namespace: command,
+        segments: Vec::new(),
+    };
+    let mut entries = Vec::with_capacity(snapshot.assets.len());
+    let mut domain_budget = crate::budget::ColdDomainBudget::new();
+
+    for item in snapshot.assets {
+        let mut asset = item.asset;
+        asset.kind = canonicalize_latest_asset_kind(asset.kind);
+        let adapter = domains.iter().find(|adapter| adapter.supports(&asset.kind));
+        let use_domain_pages = adapter
+            .is_some_and(|adapter| adapter.supports_document_pages_for_kind(&asset.kind))
+            && item.blobs.is_empty();
+
+        let record = AssetRecord {
+            id: asset.id,
+            kind: asset.kind.clone(),
+            path: asset.path.clone(),
+            display_name: asset.display_name.clone(),
+            tags: asset.tags.clone(),
+            current_revision: None,
+            created_at: now,
+            updated_at: now,
+        };
+
+        let (groups, encoded_metadata, saved_revision) = if use_domain_pages {
+            let adapter = adapter.expect("checked adapter");
+            domain_budget.prepare_environment(adapter.as_ref())?;
+            let pages = adapter.encode_document_pages(asset.id, &asset.kind, &asset.bytes)?;
+            let mut locations = Vec::with_capacity(pages.groups.len());
+            for group in &pages.groups {
+                if group.first > group.last
+                    || group.chunks.is_empty()
+                    || group.chunks.len() > u16::MAX as usize
+                {
+                    return Err(invalid("invalid document page group"));
+                }
+                let group_chunks = group
+                    .chunks
+                    .iter()
+                    .map(|bytes| chunks.append(bytes))
+                    .collect::<Result<Vec<_>>>()?;
+                locations.push(GroupLocation {
+                    role: group.role,
+                    first: group.first,
+                    last: group.last,
+                    chunks: group_chunks,
+                });
+            }
+            (
+                locations,
+                encode_asset(project, &record)?,
+                SystemIdGenerator.generate(),
+            )
+        } else {
+            let saved_rev: db::AssetRevisionId = SystemIdGenerator.generate();
+            let content_ref = db::BlobReference {
+                role: super::resources::CONTENT.into(),
+                blob: BlobId::for_bytes(&asset.bytes),
+                len: asset.bytes.len() as u64,
+            };
+            let mut blobs = item.blobs;
+            blobs.sort_unstable_by(|left, right| left.reference.role.cmp(&right.reference.role));
+            let sources = std::iter::once((content_ref, asset.bytes))
+                .chain(blobs.into_iter().map(|blob| (blob.reference, blob.bytes)));
+            let mut groups = Vec::new();
+            let mut raw_manifest = Vec::new();
+            for (ordinal, (reference, bytes)) in sources.enumerate() {
+                if !bytes.is_empty() {
+                    let key = super::resources::raw_key(ordinal + 1);
+                    let locations = bytes
+                        .chunks(PAGE_LIMIT as usize)
+                        .map(|slice| chunks.append(slice))
+                        .collect::<Result<Vec<_>>>()?;
+                    groups.push(GroupLocation {
+                        role: super::resources::RAW_ROLE,
+                        first: key,
+                        last: key,
+                        chunks: locations,
+                    });
+                }
+                raw_manifest.push(reference);
+            }
+            let index = super::resources::encode_manifest(&raw_manifest);
+            let locations = index
+                .chunks(PAGE_LIMIT as usize)
+                .map(|slice| chunks.append(slice))
+                .collect::<Result<Vec<_>>>()?;
+            groups.insert(
+                0,
+                GroupLocation {
+                    role: super::resources::RAW_ROLE,
+                    first: super::resources::raw_key(0),
+                    last: super::resources::raw_key(0),
+                    chunks: locations,
+                },
+            );
+            (
+                groups,
+                encode_raw_asset(project, record, saved_rev)?,
+                saved_rev,
+            )
+        };
+
+        let mut index_segment = DocumentSegment::new(
+            project,
+            command,
+            chunks.segments.len() as u32 + 1,
+        );
+        let first_page = append_index(project, asset.id, &groups, &mut index_segment)?;
+        let author_revision = 1;
+        let root = index_segment.append_page(
+            &DocumentRootPage {
+                asset: asset.id,
+                author_revision,
+                first_page,
+            }
+            .encode(project)?,
+        )?;
+        let metadata_ref = index_segment.append_page(&encoded_metadata)?;
+        chunks.segments.push(index_segment);
+        entries.push(DocumentDirectoryEntry {
+            asset: asset.id,
+            author_revision,
+            saved_revision: Some(saved_revision),
+            metadata: metadata_ref,
+            root,
+        });
+    }
+
+    for segment in chunks.segments {
+        segment
+            .stage(publisher, &context)
+            .await
+            .map_err(|e| damaged(e.to_string()))?;
+    }
+
+    entries.sort_unstable_by_key(|entry| entry.asset);
+    let mut segment = DocumentSegment::new(project, command, 0);
+    let root = append_directory(project, entries, &mut segment)?;
+    let metadata_ref = segment.append_page(&metadata.encode()?)?;
+    let initial = Checkpoint {
+        sequence: 0,
+        saved_through: 0,
+        author: root,
+        saved: root,
+        metadata: metadata_ref,
+        saved_metadata: metadata_ref,
+        result_root: None,
+    };
+    let checkpoint = segment.append_page(&initial.encode(project)?)?;
+    let head = DocumentStorageHead::at_checkpoint(project, 1, initial, checkpoint)?;
+    segment
+        .stage(publisher, &context)
+        .await
+        .map_err(|e| damaged(e.to_string()))?;
+    publisher
+        .storage()
+        .write_atomic_async(
+            &VirtualPath::new(StorageScheme::Project, PROJECT_HEAD_PATH)
+                .map_err(storage_read_error)?,
+            &head.bytes()?,
+            &context,
+        )
+        .await
+        .map_err(storage_read_error)?;
+    publisher
+        .storage()
+        .write_atomic_async(
+            &VirtualPath::new(StorageScheme::Project, "project.json")
+                .map_err(storage_read_error)?,
+            &DocumentStorageBootstrap { project }
+                .encode()
+                .map_err(|e| damaged(e.to_string()))?,
+            &context,
+        )
+        .await
+        .map_err(storage_read_error)?;
+    Ok(())
+}
+
 pub(super) fn initial_pages(
     adapter: Option<&Arc<dyn ProjectDomainAdapter>>,
     asset: &db::AssetImport,

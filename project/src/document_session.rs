@@ -136,6 +136,29 @@ pub struct ProjectDocumentInitialState {
     pub assets: Vec<db::AssetImport>,
 }
 
+/// One active asset and its auxiliary blobs captured for writing a new
+/// latest-format v3 document project (e.g. Save As).
+pub struct ProjectDocumentSnapshotAsset {
+    pub asset: db::AssetImport,
+    pub blobs: Vec<ProjectDocumentBlobImport>,
+}
+
+/// Complete author-state project snapshot for writing a new latest-format
+/// v3 document project (e.g. Save As).
+pub struct ProjectDocumentSnapshotState {
+    pub source_manifest: ProjectManifest,
+    pub explicit_folders: std::collections::BTreeSet<db::AssetPath>,
+    pub assets: Vec<ProjectDocumentSnapshotAsset>,
+}
+
+/// Normalize legacy asset kinds to the current canonical AssetKind.
+pub fn canonicalize_latest_asset_kind(kind: db::AssetKind) -> db::AssetKind {
+    match kind {
+        db::AssetKind::Custom(ref name) if name == "cell.effect" => db::AssetKind::Effect,
+        other => other,
+    }
+}
+
 /// A new asset with canonical content and an allocated exact revision.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]

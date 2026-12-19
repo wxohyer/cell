@@ -480,6 +480,7 @@ impl CellEditor {
                     match purpose {
                         ProjectSelectionPurpose::Create => context.new_project = Some(selection),
                         ProjectSelectionPurpose::Open => context.open_project = Some(selection),
+                        ProjectSelectionPurpose::SaveAs => context.save_project_as = Some(selection),
                     }
                     execution =
                         self.commands
@@ -490,6 +491,7 @@ impl CellEditor {
                         status: match purpose {
                             ProjectSelectionPurpose::Create => "已取消创建项目",
                             ProjectSelectionPurpose::Open => "已取消打开项目",
+                            ProjectSelectionPurpose::SaveAs => "已取消另存为项目",
                         }
                         .into(),
                         ..ProjectControllerOutcome::default()
@@ -561,6 +563,7 @@ impl CellEditor {
                     | CellEditorCommand::NewProject
                     | CellEditorCommand::ImportProject
                     | CellEditorCommand::SaveProject
+                    | CellEditorCommand::SaveProjectAs
             )
         {
             return false;
@@ -894,6 +897,16 @@ impl CellEditor {
             ProjectSelectionPurpose::Open => {
                 ("打开 Web 项目", "选择此浏览器中已有的逻辑项目。", "", false)
             }
+            ProjectSelectionPurpose::SaveAs => (
+                "另存为 Web 项目",
+                if service_ready {
+                    "将以当前最新项目格式重新保存为新的浏览器逻辑项目。"
+                } else {
+                    "Web 项目服务正在初始化；可以先输入新项目名称。"
+                },
+                "Untitled",
+                true,
+            ),
         };
         self.declarative
             .view_model_mut()
@@ -968,7 +981,7 @@ impl CellEditor {
             return;
         }
         let selection = match purpose {
-            ProjectSelectionPurpose::Create => {
+            ProjectSelectionPurpose::Create | ProjectSelectionPurpose::SaveAs => {
                 let name = self
                     .declarative
                     .runtime()
@@ -1031,11 +1044,13 @@ impl CellEditor {
         let command = match purpose {
             ProjectSelectionPurpose::Create => CellEditorCommand::NewProject,
             ProjectSelectionPurpose::Open => CellEditorCommand::OpenProject,
+            ProjectSelectionPurpose::SaveAs => CellEditorCommand::SaveProjectAs,
         };
         let mut context = self.command_context();
         match purpose {
             ProjectSelectionPurpose::Create => context.new_project = Some(selection),
             ProjectSelectionPurpose::Open => context.open_project = Some(selection),
+            ProjectSelectionPurpose::SaveAs => context.save_project_as = Some(selection),
         }
         if let CellEditorCommandExecution::Completed(outcome) =
             self.commands

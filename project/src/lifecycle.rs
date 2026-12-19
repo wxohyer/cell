@@ -391,20 +391,18 @@ impl<'a> ProjectLifecycleCommands<'a> {
 
 /// Capture the full Author state of an open project (v1 or v3), normalizing
 /// legacy asset kinds to the latest canonical kinds.
-pub async fn capture_project_save_as_snapshot(
-    source: &dyn crate::ProjectSessionPort,
+pub(crate) async fn capture_document_session_save_as_snapshot(
+    doc: &dyn crate::ProjectDocumentSessionPort,
     context: cell_storage::OperationContext,
 ) -> Result<crate::ProjectDocumentSnapshotState, crate::ProjectSessionPortError> {
     use crate::{
         ProjectAuthorDocumentRequest, ProjectDocumentBlobImport, ProjectDocumentSnapshotAsset,
-        ProjectDocumentSnapshotState, ProjectDocumentSource, ProjectEntryKind, ProjectEntryRef,
-        ProjectResourceBlobRequest, ProjectRevision, ProjectSessionErrorCode,
-        ProjectSessionPortError, canonicalize_latest_asset_kind,
+        ProjectDocumentSnapshotState, ProjectDocumentSource, ProjectResourceBlobRequest,
+        ProjectSessionErrorCode, ProjectSessionPortError, canonicalize_latest_asset_kind,
     };
     const OP: &str = "capture project for save as";
     const MAX_READ_BYTES: u64 = 256 << 20;
-
-    if let Some(doc) = source.document_session() {
+    {
         let source_manifest = doc.project_manifest(ProjectDocumentSource::Author)?;
         let revision = doc.current_revision()?;
         let project = source_manifest.project_id;
@@ -414,7 +412,7 @@ pub async fn capture_project_save_as_snapshot(
         let mut after = None;
         loop {
             let page = doc
-                .list_project_documents(ProjectDocumentSource::Author, after, 512)
+                .list_project_documents(ProjectDocumentSource::Author, after, 128)
                 .await?;
             if page.has_inaccessible_assets {
                 return Err(ProjectSessionPortError::new(
@@ -533,11 +531,29 @@ pub async fn capture_project_save_as_snapshot(
             });
         }
 
-        return Ok(ProjectDocumentSnapshotState {
+        Ok(ProjectDocumentSnapshotState {
             source_manifest,
             explicit_folders,
             assets,
-        });
+        })
+    }
+}
+
+pub async fn capture_project_save_as_snapshot(
+    source: &dyn crate::ProjectSessionPort,
+    context: cell_storage::OperationContext,
+) -> Result<crate::ProjectDocumentSnapshotState, crate::ProjectSessionPortError> {
+    use crate::{
+        ProjectAuthorDocumentRequest, ProjectDocumentBlobImport, ProjectDocumentSnapshotAsset,
+        ProjectDocumentSnapshotState, ProjectEntryKind, ProjectEntryRef,
+        ProjectResourceBlobRequest, ProjectRevision, ProjectSessionErrorCode,
+        ProjectSessionPortError, canonicalize_latest_asset_kind,
+    };
+    const OP: &str = "capture project for save as";
+    const MAX_READ_BYTES: u64 = 256 << 20;
+
+    if let Some(doc) = source.document_session() {
+        return capture_document_session_save_as_snapshot(doc, context).await;
     }
 
     // Legacy v1 / ReferenceSession path
@@ -933,6 +949,38 @@ mod tests {
         ))
         .expect("read aux blob");
         assert_eq!(read_aux.bytes.as_slice(), aux_blob.as_slice());
+
+        // 2b. Verify capturing and re-saving an open v3 document session succeeds
+        //     (regression test for directory page limit <= 128).
+        let v3_to_v3_root = dir.path().join("v3_to_v3_copy.cell");
+        let v3_snapshot = pollster::block_on(capture_document_session_save_as_snapshot(
+            reopened.as_ref(),
+            cell_storage::OperationContext::default(),
+        ))
+        .expect("capture open v3 project for save as");
+        let saved_from_v3 = pollster::block_on(provider.create_document_project_from_snapshot(
+            ProjectCreateRequest {
+                name: "ReSavedV3".into(),
+                locator: Some(ProjectLocator::DesktopPath(v3_to_v3_root)),
+            },
+            v3_snapshot,
+            SystemIdGenerator.generate(),
+        ))
+        .expect("save open v3 project as v3");
+        let saved_from_v3_manifest = saved_from_v3
+            .project_manifest(crate::ProjectDocumentSource::Author)
+            .expect("re-saved v3 manifest");
+        assert_ne!(saved_from_v3_manifest.project_id, reopened_project);
+        assert_eq!(saved_from_v3_manifest.name, "ReSavedV3");
+        assert!(saved_from_v3_manifest.raytracing_enabled);
+        let saved_from_v3_docs = pollster::block_on(saved_from_v3.list_project_documents(
+            crate::ProjectDocumentSource::Author,
+            None,
+            128,
+        ))
+        .expect("list re-saved v3 docs");
+        assert_eq!(saved_from_v3_docs.assets.len(), 2);
+        drop(saved_from_v3);
         drop(reopened);
 
         // 3. Verify ProjectLifecycleCommands::save_project_as_document_project upgrades an open

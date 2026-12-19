@@ -494,9 +494,9 @@ impl SystemPanel {
             self.add_preset,
         ]
         .contains(&source)
-            || self.bindings.index(source).is_some()
+            || self.bindings.owns_select(source)
             || self.collider_bindings.owns_response(source)
-            || self.collider_bindings.index(source).is_some()
+            || self.collider_bindings.owns_select(source)
             || self.fluid.owns(source)
             || self.controls.iter().any(|&(_, id)| id == source)
     }
@@ -1180,12 +1180,12 @@ impl ParticleInspector {
             self.change_collision_response(ui, action);
             return;
         }
-        if let Some(index) = self.systems.bindings.index(action.source) {
-            self.toggle_binding(ui, force_bindings::BindingKind::Force, index, action);
+        if self.systems.bindings.owns_select(action.source) {
+            self.update_bindings(ui, force_bindings::BindingKind::Force, action);
             return;
         }
-        if let Some(index) = self.systems.collider_bindings.index(action.source) {
-            self.toggle_binding(ui, force_bindings::BindingKind::Collider, index, action);
+        if self.systems.collider_bindings.owns_select(action.source) {
+            self.update_bindings(ui, force_bindings::BindingKind::Collider, action);
             return;
         }
         if self.systems.fluid.owns(action.source) {

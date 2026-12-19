@@ -509,16 +509,25 @@ fn emitter_force_checkboxes_bind_independently_and_survive_round_trip() {
     assert!(matches!(f.field,FireForceField::Vortex{lift,..} if lift == -1.));
     let particle = ForceEmitter::Particle(asset.emitter(0).unwrap().id.clone());
     panel.set_selected(&mut ui, ParticleSelection::Emitter(0));
-    let toggle = |ui: &mut DeclarativeUi, panel: &mut ParticleInspector, index, checked| {
-        let id = panel.force_checkbox(index).unwrap();
+    let set_forces = |ui: &mut DeclarativeUi, panel: &mut ParticleInspector, indices: &[usize]| {
+        let id = panel.force_select().unwrap();
+        let keys = indices
+            .iter()
+            .map(|&i| UiSelectionKey::Text(format!("{}:{i}", panel.option_generation)))
+            .collect();
         panel.action(
             ui,
-            &UiAction::new(id, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(checked)),
+            &UiAction::new(id, UiActionKind::SelectionChanged).with_value(
+                UiActionValue::SelectionSet {
+                    keys,
+                    primary: None,
+                },
+            ),
         );
     };
-    toggle(&mut ui, &mut panel, 0, true);
-    toggle(&mut ui, &mut panel, 1, true);
-    toggle(&mut ui, &mut panel, 1, true);
+    set_forces(&mut ui, &mut panel, &[0]);
+    set_forces(&mut ui, &mut panel, &[0, 1]);
+    set_forces(&mut ui, &mut panel, &[0, 1]);
     assert!(
         panel
             .draft()
@@ -527,7 +536,7 @@ fn emitter_force_checkboxes_bind_independently_and_survive_round_trip() {
             .iter()
             .all(|f| f.emitters.as_slice() == std::slice::from_ref(&particle))
     );
-    toggle(&mut ui, &mut panel, 0, false);
+    set_forces(&mut ui, &mut panel, &[1]);
     assert!(panel.draft().unwrap().force_fields[0].emitters.is_empty());
     assert!(panel.undo(&mut ui));
     assert_eq!(panel.draft().unwrap().force_fields[0].emitters.len(), 1);
@@ -537,9 +546,7 @@ fn emitter_force_checkboxes_bind_independently_and_survive_round_trip() {
         panic!()
     };
     panel.set_selected(&mut ui, ParticleSelection::FireObject(i, 0));
-    for index in 0..2 {
-        toggle(&mut ui, &mut panel, index, true);
-    }
+    set_forces(&mut ui, &mut panel, &[0, 1]);
     let asset = panel.draft().unwrap();
     assert!(matches!(
         asset.force_fields[1].emitters.as_slice(),
@@ -548,15 +555,15 @@ fn emitter_force_checkboxes_bind_independently_and_survive_round_trip() {
     let doc = AssetDocument::new(AssetData::Effect(asset.clone()));
     assert_eq!(AssetDocument::decode(&doc.encode().unwrap()).unwrap(), doc);
     select(&mut ui, &mut panel, Control::Mode, 1);
-    toggle(&mut ui, &mut panel, 0, true);
+    set_forces(&mut ui, &mut panel, &[0]);
     let asset = panel.draft().unwrap();
     assert!(asset.force_fields[0].emitters.is_empty());
     assert_eq!(asset.force_fields[1].emitters, vec![particle]);
-    let id = panel.force_checkbox(0).unwrap();
+    let id = panel.force_select().unwrap();
     assert_eq!(
         ui.runtime().scene().with_widget(id, |w| w
             .as_any()
-            .downcast_ref::<eui::Checkbox>()
+            .downcast_ref::<eui::Select>()
             .unwrap()
             .is_enabled()),
         Some(false)
@@ -789,32 +796,39 @@ fn collider_checkboxes_preserve_disabled_resources_and_support_burst_emitters() 
     assert!(panel.create_force(&mut ui, 0));
     assert!(panel.create_collider(&mut ui, ops::ColliderPrimitive::Box));
     assert!(panel.create_collider(&mut ui, ops::ColliderPrimitive::Sphere));
-    assert!(panel.collider_checkbox(0).is_none());
+    assert!(panel.collider_select().is_none());
     panel.set_selected(&mut ui, ParticleSelection::Emitter(0));
-    assert!(panel.collider_checkbox(2).is_none());
-    let toggle = |ui: &mut DeclarativeUi, panel: &mut ParticleInspector, index, checked| {
-        let id = panel.collider_checkbox(index).unwrap();
+    let set_colliders = |ui: &mut DeclarativeUi, panel: &mut ParticleInspector, indices: &[usize]| {
+        let id = panel.collider_select().unwrap();
+        let keys = indices
+            .iter()
+            .map(|&i| UiSelectionKey::Text(format!("{}:{i}", panel.option_generation)))
+            .collect();
         panel.action(
             ui,
-            &UiAction::new(id, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(checked)),
+            &UiAction::new(id, UiActionKind::SelectionChanged).with_value(
+                UiActionValue::SelectionSet {
+                    keys,
+                    primary: None,
+                },
+            ),
         );
     };
-    let state = |ui: &DeclarativeUi, panel: &ParticleInspector, index| {
+    let state = |ui: &DeclarativeUi, panel: &ParticleInspector, index: usize| {
         ui.runtime()
             .scene()
-            .with_widget(panel.collider_checkbox(index).unwrap(), |w| {
-                let cb = w.as_any().downcast_ref::<eui::Checkbox>().unwrap();
+            .with_widget(panel.collider_select().unwrap(), |w| {
+                let s = w.as_any().downcast_ref::<eui::Select>().unwrap();
+                let opt = &s.options()[index];
                 (
-                    cb.is_checked(),
-                    cb.is_enabled(),
-                    cb.label().contains("已停用"),
+                    s.is_index_selected(index),
+                    s.is_enabled() && !opt.is_disabled(),
+                    opt.label().contains("已停用"),
                 )
             })
             .unwrap()
     };
-    for index in 0..2 {
-        toggle(&mut ui, &mut panel, index, true);
-    }
+    set_colliders(&mut ui, &mut panel, &[0, 1]);
     panel.set_selected(&mut ui, ParticleSelection::Collider(1));
     panel.action(
         &mut ui,
@@ -834,10 +848,10 @@ fn collider_checkboxes_preserve_disabled_resources_and_support_burst_emitters() 
     };
     panel.set_selected(&mut ui, ParticleSelection::FireObject(i, 0));
     assert_eq!(state(&ui, &panel, 0), (false, true, false));
-    toggle(&mut ui, &mut panel, 0, true);
+    set_colliders(&mut ui, &mut panel, &[0]);
     select(&mut ui, &mut panel, Control::Mode, 1);
     assert_eq!(state(&ui, &panel, 0), (true, true, false));
-    toggle(&mut ui, &mut panel, 1, true);
+    set_colliders(&mut ui, &mut panel, &[0, 1]);
     let asset = panel.draft().unwrap();
     let system = &asset.systems[i];
     let fire = ForceEmitter::Fire {
@@ -848,7 +862,7 @@ fn collider_checkboxes_preserve_disabled_resources_and_support_burst_emitters() 
     assert!(asset.collider_selected(1, &fire));
     let doc = AssetDocument::new(AssetData::Effect(asset.clone()));
     assert_eq!(AssetDocument::decode(&doc.encode().unwrap()).unwrap(), doc);
-    toggle(&mut ui, &mut panel, 0, false);
+    set_colliders(&mut ui, &mut panel, &[1]);
     assert!(!panel.draft().unwrap().collider_selected(0, &fire));
     assert!(panel.draft().unwrap().collider_selected(0, &particle));
     assert!(panel.undo(&mut ui));

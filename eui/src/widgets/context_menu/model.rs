@@ -14,6 +14,8 @@ pub enum MenuItemKind {
     Command,
     Separator,
     GroupHeading,
+    /// 在多列平铺菜单中开启新的一列（仅影响布局，不可交互）。
+    ColumnBreak,
     Checkbox {
         checked: bool,
     },
@@ -63,6 +65,11 @@ impl MenuItem {
         item.kind = MenuItemKind::GroupHeading;
         item
     }
+    pub fn column_break() -> Self {
+        let mut item = Self::new("");
+        item.kind = MenuItemKind::ColumnBreak;
+        item
+    }
     pub fn checkbox(label: impl Into<String>, checked: bool) -> Self {
         let mut item = Self::new(label);
         item.kind = MenuItemKind::Checkbox { checked };
@@ -88,7 +95,7 @@ impl MenuItem {
         self.enabled
             && !matches!(
                 self.kind,
-                MenuItemKind::Separator | MenuItemKind::GroupHeading
+                MenuItemKind::Separator | MenuItemKind::GroupHeading | MenuItemKind::ColumnBreak
             )
     }
     pub fn checked(&self) -> Option<bool> {
@@ -178,7 +185,7 @@ pub(super) fn validate_items(items: &[MenuItem]) -> Result<(), ContextMenuItemsE
             }
             if matches!(
                 item.kind,
-                MenuItemKind::Separator | MenuItemKind::GroupHeading
+                MenuItemKind::Separator | MenuItemKind::GroupHeading | MenuItemKind::ColumnBreak
             ) && (item.icon.is_some() || item.shortcut.is_some() || item.danger)
             {
                 return Err(ContextMenuItemsError::InvalidKind);

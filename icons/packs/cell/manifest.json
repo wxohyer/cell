@@ -3308,7 +3308,12 @@
     {
       "name": "resources/fire-simulation",
       "category": "resources",
-      "tags": ["fire", "flame", "simulation", "effect"],
+      "tags": [
+        "fire",
+        "flame",
+        "simulation",
+        "effect"
+      ],
       "description": "Fire Simulation",
       "source": {
         "kind": "svg",
@@ -3316,7 +3321,12 @@
       },
       "color_mode": "symbolic",
       "default_size": 24,
-      "expected_view_box": [0, 0, 24, 24],
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
       "variants": [
         {
           "logical_size": 16,
@@ -3331,7 +3341,11 @@
     {
       "name": "resources/particle-emitter",
       "category": "resources",
-      "tags": ["emitter", "particle", "effect"],
+      "tags": [
+        "emitter",
+        "particle",
+        "effect"
+      ],
       "description": "Particle Emitter",
       "source": {
         "kind": "svg",
@@ -3339,7 +3353,12 @@
       },
       "color_mode": "symbolic",
       "default_size": 24,
-      "expected_view_box": [0, 0, 24, 24],
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
       "variants": [
         {
           "logical_size": 16,
@@ -3354,7 +3373,11 @@
     {
       "name": "resources/fire-emitter",
       "category": "resources",
-      "tags": ["emitter", "fire", "effect"],
+      "tags": [
+        "emitter",
+        "fire",
+        "effect"
+      ],
       "description": "Fire Emitter",
       "source": {
         "kind": "svg",
@@ -3362,7 +3385,12 @@
       },
       "color_mode": "symbolic",
       "default_size": 24,
-      "expected_view_box": [0, 0, 24, 24],
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
       "variants": [
         {
           "logical_size": 16,
@@ -3377,7 +3405,12 @@
     {
       "name": "resources/fire-wind",
       "category": "resources",
-      "tags": ["force", "wind", "fire", "effect"],
+      "tags": [
+        "force",
+        "wind",
+        "fire",
+        "effect"
+      ],
       "description": "Fire Editor Wind (Lucide)",
       "source": {
         "kind": "svg",
@@ -3385,13 +3418,23 @@
       },
       "color_mode": "symbolic",
       "default_size": 24,
-      "expected_view_box": [0, 0, 24, 24],
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
       "license": "ISC"
     },
     {
       "name": "resources/force-field",
       "category": "resources",
-      "tags": ["force", "wind", "vortex", "effect"],
+      "tags": [
+        "force",
+        "wind",
+        "vortex",
+        "effect"
+      ],
       "description": "Force Field",
       "source": {
         "kind": "svg",
@@ -3399,7 +3442,12 @@
       },
       "color_mode": "symbolic",
       "default_size": 24,
-      "expected_view_box": [0, 0, 24, 24],
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
       "variants": [
         {
           "logical_size": 16,
@@ -3414,7 +3462,11 @@
     {
       "name": "resources/force-wind",
       "category": "resources",
-      "tags": ["force", "wind", "effect"],
+      "tags": [
+        "force",
+        "wind",
+        "effect"
+      ],
       "description": "Wind Force",
       "source": {
         "kind": "svg",
@@ -3422,7 +3474,12 @@
       },
       "color_mode": "symbolic",
       "default_size": 24,
-      "expected_view_box": [0, 0, 24, 24],
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
       "variants": [
         {
           "logical_size": 16,
@@ -3437,7 +3494,11 @@
     {
       "name": "resources/force-turbulence",
       "category": "resources",
-      "tags": ["force", "turbulence", "effect"],
+      "tags": [
+        "force",
+        "turbulence",
+        "effect"
+      ],
       "description": "Turbulence Force",
       "source": {
         "kind": "svg",
@@ -3445,7 +3506,12 @@
       },
       "color_mode": "symbolic",
       "default_size": 24,
-      "expected_view_box": [0, 0, 24, 24],
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
       "variants": [
         {
           "logical_size": 16,
@@ -3460,7 +3526,11 @@
     {
       "name": "resources/force-vortex",
       "category": "resources",
-      "tags": ["force", "vortex", "effect"],
+      "tags": [
+        "force",
+        "vortex",
+        "effect"
+      ],
       "description": "Vortex Force",
       "source": {
         "kind": "svg",
@@ -3468,7 +3538,12 @@
       },
       "color_mode": "symbolic",
       "default_size": 24,
-      "expected_view_box": [0, 0, 24, 24],
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
       "variants": [
         {
           "logical_size": 16,
@@ -3483,7 +3558,11 @@
     {
       "name": "resources/force-radial",
       "category": "resources",
-      "tags": ["force", "radial", "effect"],
+      "tags": [
+        "force",
+        "radial",
+        "effect"
+      ],
       "description": "Radial Force",
       "source": {
         "kind": "svg",
@@ -3491,7 +3570,12 @@
       },
       "color_mode": "symbolic",
       "default_size": 24,
-      "expected_view_box": [0, 0, 24, 24],
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
       "variants": [
         {
           "logical_size": 16,
@@ -3506,7 +3590,11 @@
     {
       "name": "resources/particle-classic",
       "category": "resources",
-      "tags": ["classic", "particle", "effect"],
+      "tags": [
+        "classic",
+        "particle",
+        "effect"
+      ],
       "description": "Classic Particle System",
       "source": {
         "kind": "svg",
@@ -3514,7 +3602,12 @@
       },
       "color_mode": "symbolic",
       "default_size": 24,
-      "expected_view_box": [0, 0, 24, 24],
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
       "variants": [
         {
           "logical_size": 16,
@@ -3529,7 +3622,11 @@
     {
       "name": "resources/particle-fire",
       "category": "resources",
-      "tags": ["fire", "particle", "effect"],
+      "tags": [
+        "fire",
+        "particle",
+        "effect"
+      ],
       "description": "Fire Simulation System",
       "source": {
         "kind": "svg",
@@ -3537,7 +3634,12 @@
       },
       "color_mode": "symbolic",
       "default_size": 24,
-      "expected_view_box": [0, 0, 24, 24],
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
       "variants": [
         {
           "logical_size": 16,
@@ -3552,7 +3654,11 @@
     {
       "name": "resources/particle-anchor",
       "category": "resources",
-      "tags": ["anchor", "particle", "effect"],
+      "tags": [
+        "anchor",
+        "particle",
+        "effect"
+      ],
       "description": "Effect Anchor",
       "source": {
         "kind": "svg",
@@ -3560,7 +3666,12 @@
       },
       "color_mode": "symbolic",
       "default_size": 24,
-      "expected_view_box": [0, 0, 24, 24],
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
       "variants": [
         {
           "logical_size": 16,
@@ -3575,7 +3686,11 @@
     {
       "name": "resources/particle-fluid",
       "category": "resources",
-      "tags": ["fluid", "water", "effect"],
+      "tags": [
+        "fluid",
+        "water",
+        "effect"
+      ],
       "description": "Fluid System",
       "source": {
         "kind": "svg",
@@ -3583,7 +3698,12 @@
       },
       "color_mode": "symbolic",
       "default_size": 24,
-      "expected_view_box": [0, 0, 24, 24],
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
       "variants": [
         {
           "logical_size": 16,
@@ -3598,7 +3718,11 @@
     {
       "name": "resources/particle-system",
       "category": "resources",
-      "tags": ["particle", "effect", "fx"],
+      "tags": [
+        "particle",
+        "effect",
+        "fx"
+      ],
       "description": "Effect system container",
       "source": {
         "kind": "svg",
@@ -3606,7 +3730,12 @@
       },
       "color_mode": "symbolic",
       "default_size": 24,
-      "expected_view_box": [0, 0, 24, 24],
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
       "variants": [
         {
           "logical_size": 16,
@@ -3621,7 +3750,10 @@
     {
       "name": "resources/particle-effect",
       "category": "resources",
-      "tags": ["particle", "effect"],
+      "tags": [
+        "particle",
+        "effect"
+      ],
       "description": "Particle Effect",
       "source": {
         "kind": "svg",
@@ -3629,7 +3761,12 @@
       },
       "color_mode": "symbolic",
       "default_size": 24,
-      "expected_view_box": [0, 0, 24, 24],
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
       "license": "Cell-owned"
     },
     {
@@ -6916,6 +7053,710 @@
           "source": {
             "kind": "svg",
             "path": "assets/widgets/variants/16/progress-bar.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/timeline-handle-free",
+      "category": "editor",
+      "tags": [
+        "timeline",
+        "handle",
+        "free"
+      ],
+      "description": "Timeline keyframe handle: Free",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/timeline-handle-free.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/timeline-handle-free.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/timeline-handle-aligned",
+      "category": "editor",
+      "tags": [
+        "timeline",
+        "handle",
+        "aligned"
+      ],
+      "description": "Timeline keyframe handle: Aligned",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/timeline-handle-aligned.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/timeline-handle-aligned.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/timeline-handle-vector",
+      "category": "editor",
+      "tags": [
+        "timeline",
+        "handle",
+        "vector"
+      ],
+      "description": "Timeline keyframe handle: Vector",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/timeline-handle-vector.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/timeline-handle-vector.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/timeline-handle-auto",
+      "category": "editor",
+      "tags": [
+        "timeline",
+        "handle",
+        "auto"
+      ],
+      "description": "Timeline keyframe handle: Auto",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/timeline-handle-auto.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/timeline-handle-auto.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/timeline-handle-auto-clamped",
+      "category": "editor",
+      "tags": [
+        "timeline",
+        "handle",
+        "auto-clamped"
+      ],
+      "description": "Timeline keyframe handle: Auto Clamped",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/timeline-handle-auto-clamped.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/timeline-handle-auto-clamped.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/timeline-interp-constant",
+      "category": "editor",
+      "tags": [
+        "timeline",
+        "interpolation",
+        "constant"
+      ],
+      "description": "Timeline interpolation: Constant",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/timeline-interp-constant.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/timeline-interp-constant.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/timeline-interp-linear",
+      "category": "editor",
+      "tags": [
+        "timeline",
+        "interpolation",
+        "linear"
+      ],
+      "description": "Timeline interpolation: Linear",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/timeline-interp-linear.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/timeline-interp-linear.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/timeline-interp-bezier",
+      "category": "editor",
+      "tags": [
+        "timeline",
+        "interpolation",
+        "bezier"
+      ],
+      "description": "Timeline interpolation: Bezier",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/timeline-interp-bezier.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/timeline-interp-bezier.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/timeline-interp-sine",
+      "category": "editor",
+      "tags": [
+        "timeline",
+        "interpolation",
+        "sine"
+      ],
+      "description": "Timeline interpolation: Sine",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/timeline-interp-sine.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/timeline-interp-sine.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/timeline-interp-quad",
+      "category": "editor",
+      "tags": [
+        "timeline",
+        "interpolation",
+        "quad"
+      ],
+      "description": "Timeline interpolation: Quadratic",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/timeline-interp-quad.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/timeline-interp-quad.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/timeline-interp-cubic",
+      "category": "editor",
+      "tags": [
+        "timeline",
+        "interpolation",
+        "cubic"
+      ],
+      "description": "Timeline interpolation: Cubic",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/timeline-interp-cubic.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/timeline-interp-cubic.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/timeline-interp-quart",
+      "category": "editor",
+      "tags": [
+        "timeline",
+        "interpolation",
+        "quart"
+      ],
+      "description": "Timeline interpolation: Quartic",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/timeline-interp-quart.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/timeline-interp-quart.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/timeline-interp-quint",
+      "category": "editor",
+      "tags": [
+        "timeline",
+        "interpolation",
+        "quint"
+      ],
+      "description": "Timeline interpolation: Quintic",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/timeline-interp-quint.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/timeline-interp-quint.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/timeline-interp-expo",
+      "category": "editor",
+      "tags": [
+        "timeline",
+        "interpolation",
+        "expo"
+      ],
+      "description": "Timeline interpolation: Exponential",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/timeline-interp-expo.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/timeline-interp-expo.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/timeline-interp-circ",
+      "category": "editor",
+      "tags": [
+        "timeline",
+        "interpolation",
+        "circ"
+      ],
+      "description": "Timeline interpolation: Circular",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/timeline-interp-circ.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/timeline-interp-circ.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/timeline-interp-back",
+      "category": "editor",
+      "tags": [
+        "timeline",
+        "interpolation",
+        "back"
+      ],
+      "description": "Timeline interpolation: Back",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/timeline-interp-back.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/timeline-interp-back.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/timeline-interp-bounce",
+      "category": "editor",
+      "tags": [
+        "timeline",
+        "interpolation",
+        "bounce"
+      ],
+      "description": "Timeline interpolation: Bounce",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/timeline-interp-bounce.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/timeline-interp-bounce.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/timeline-interp-elastic",
+      "category": "editor",
+      "tags": [
+        "timeline",
+        "interpolation",
+        "elastic"
+      ],
+      "description": "Timeline interpolation: Elastic",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/timeline-interp-elastic.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/timeline-interp-elastic.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/timeline-easing-auto",
+      "category": "editor",
+      "tags": [
+        "timeline",
+        "easing",
+        "auto"
+      ],
+      "description": "Timeline easing: Auto",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/timeline-easing-auto.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/timeline-easing-auto.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/timeline-easing-ease-in",
+      "category": "editor",
+      "tags": [
+        "timeline",
+        "easing",
+        "ease-in"
+      ],
+      "description": "Timeline easing: Ease In",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/timeline-easing-ease-in.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/timeline-easing-ease-in.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/timeline-easing-ease-out",
+      "category": "editor",
+      "tags": [
+        "timeline",
+        "easing",
+        "ease-out"
+      ],
+      "description": "Timeline easing: Ease Out",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/timeline-easing-ease-out.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/timeline-easing-ease-out.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/timeline-easing-ease-in-out",
+      "category": "editor",
+      "tags": [
+        "timeline",
+        "easing",
+        "ease-in-out"
+      ],
+      "description": "Timeline easing: Ease In and Out",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/timeline-easing-ease-in-out.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/timeline-easing-ease-in-out.svg"
           }
         }
       ],

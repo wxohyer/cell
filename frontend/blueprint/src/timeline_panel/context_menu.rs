@@ -1,7 +1,45 @@
 //! 基于标准 `eui::ContextMenu` 的 Blender F-Curve 上下文菜单构建。
 
 use super::*;
-use eui::{MenuItem, MenuItemId};
+use cell_icons::builtin::editor as icons;
+use eui::{IconRef, MenuItem, MenuItemId};
+
+fn handle_type_icon(kind: TimelineHandleType) -> IconRef {
+    match kind {
+        TimelineHandleType::Free => icons::TIMELINE_HANDLE_FREE,
+        TimelineHandleType::Aligned => icons::TIMELINE_HANDLE_ALIGNED,
+        TimelineHandleType::Vector => icons::TIMELINE_HANDLE_VECTOR,
+        TimelineHandleType::Auto => icons::TIMELINE_HANDLE_AUTO,
+        TimelineHandleType::AutoClamped => icons::TIMELINE_HANDLE_AUTO_CLAMPED,
+    }
+}
+
+fn interp_mode_icon(mode: TimelineInterpMode) -> IconRef {
+    match mode {
+        TimelineInterpMode::Constant => icons::TIMELINE_INTERP_CONSTANT,
+        TimelineInterpMode::Linear => icons::TIMELINE_INTERP_LINEAR,
+        TimelineInterpMode::Bezier => icons::TIMELINE_INTERP_BEZIER,
+        TimelineInterpMode::Sine => icons::TIMELINE_INTERP_SINE,
+        TimelineInterpMode::Quad => icons::TIMELINE_INTERP_QUAD,
+        TimelineInterpMode::Cubic => icons::TIMELINE_INTERP_CUBIC,
+        TimelineInterpMode::Quart => icons::TIMELINE_INTERP_QUART,
+        TimelineInterpMode::Quint => icons::TIMELINE_INTERP_QUINT,
+        TimelineInterpMode::Expo => icons::TIMELINE_INTERP_EXPO,
+        TimelineInterpMode::Circ => icons::TIMELINE_INTERP_CIRC,
+        TimelineInterpMode::Back => icons::TIMELINE_INTERP_BACK,
+        TimelineInterpMode::Bounce => icons::TIMELINE_INTERP_BOUNCE,
+        TimelineInterpMode::Elastic => icons::TIMELINE_INTERP_ELASTIC,
+    }
+}
+
+fn easing_type_icon(easing: TimelineEasingType) -> IconRef {
+    match easing {
+        TimelineEasingType::Auto => icons::TIMELINE_EASING_AUTO,
+        TimelineEasingType::EaseIn => icons::TIMELINE_EASING_EASE_IN,
+        TimelineEasingType::EaseOut => icons::TIMELINE_EASING_EASE_OUT,
+        TimelineEasingType::EaseInOut => icons::TIMELINE_EASING_EASE_IN_OUT,
+    }
+}
 
 fn handle_type_items(
     sel_key: Option<TimelineFloatKey>,
@@ -15,7 +53,8 @@ fn handle_type_items(
                 format!("{} ({})", ht.label(), ht.english_label()),
                 "handle_type",
                 cur == Some(ht),
-            );
+            )
+            .with_icon_ref(handle_type_icon(ht));
             actions.push((item.id, MenuAction::SetHandleType(ht)));
             item
         })
@@ -34,7 +73,8 @@ fn interp_mode_items(
                 format!("{} {}", mode.label(), mode.english_label()),
                 "interp_mode",
                 cur == Some(mode),
-            );
+            )
+            .with_icon_ref(interp_mode_icon(mode));
             actions.push((item.id, MenuAction::SetInterpMode(mode)));
             item
         })
@@ -46,27 +86,26 @@ fn interpolation_items(
     actions: &mut Vec<(MenuItemId, MenuAction)>,
 ) -> Vec<MenuItem> {
     let cur = sel_key.map(|k| k.interp);
-    let mut items = vec![MenuItem::group_heading("插值")];
+    let mut items = vec![MenuItem::group_heading("插值 Interpolation")];
     items.extend(interp_mode_items(
         &TimelineInterpMode::INTERPOLATION_GROUP,
         cur,
         actions,
     ));
-    items.push(MenuItem::separator());
-    items.push(
-        MenuItem::new("缓动 (按强度)").with_children(interp_mode_items(
-            &TimelineInterpMode::EASING_GROUP,
-            cur,
-            actions,
-        )),
-    );
-    items.push(
-        MenuItem::new("动态效果").with_children(interp_mode_items(
-            &TimelineInterpMode::DYNAMIC_GROUP,
-            cur,
-            actions,
-        )),
-    );
+    items.push(MenuItem::column_break());
+    items.push(MenuItem::group_heading("缓动 (按强度) Easing"));
+    items.extend(interp_mode_items(
+        &TimelineInterpMode::EASING_GROUP,
+        cur,
+        actions,
+    ));
+    items.push(MenuItem::column_break());
+    items.push(MenuItem::group_heading("动态效果 Dynamic"));
+    items.extend(interp_mode_items(
+        &TimelineInterpMode::DYNAMIC_GROUP,
+        cur,
+        actions,
+    ));
     items
 }
 
@@ -82,7 +121,8 @@ fn easing_type_items(
                 format!("{} ({})", easing.label(), easing.english_label()),
                 "easing_type",
                 cur == Some(easing),
-            );
+            )
+            .with_icon_ref(easing_type_icon(easing));
             actions.push((item.id, MenuAction::SetEasingType(easing)));
             item
         })

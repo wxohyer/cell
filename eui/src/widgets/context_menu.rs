@@ -268,7 +268,7 @@ impl ContextMenu {
             return false;
         }
         self.viewport = Some(viewport);
-        let preferred = self.preferred_size();
+        let preferred = self.preferred_size_for(Some(viewport.width()));
         let size = Vec2::new(
             extent(preferred.x).min(viewport.width()),
             extent(preferred.y).min(viewport.height()),
@@ -709,7 +709,8 @@ impl ContextMenu {
         let Some(anchor) = self.item_bounds.get(*index).copied() else {
             return;
         };
-        let preferred = child.preferred_size();
+        let avail_w = child.viewport.map(|v| v.width().max(0.));
+        let preferred = child.preferred_size_for(avail_w);
         let size = child.viewport.map_or(preferred, |v| {
             Vec2::new(
                 preferred.x.min(v.width().max(0.)),
@@ -780,39 +781,74 @@ impl ContextMenu {
             return;
         }
         let viewport = self.content_viewport();
-        let mut cursor = Vec2::new(viewport.min.x, viewport.min.y - self.scroll_offset);
-        for item in &self.items {
-            let item_rect = Rect::from_min_max(
-                cursor,
-                Vec2::new(viewport.max.x, cursor.y + self.row_height(item)),
-            );
-            self.item_bounds.push(item_rect);
-            cursor.y = item_rect.max.y + self.style.item_spacing;
+        let ranges = column_ranges(&self.items);
+        let horizontal = self.is_horizontal_columns_for(&ranges, Some(self.bounds.width() + 0.5));
+        let empty = Rect::from_min_max(viewport.min, viewport.min);
+        self.item_bounds.resize(self.items.len(), empty);
+        if horizontal {
+            let col_widths: Vec<f32> = ranges
+                .iter()
+                .map(|r| self.slice_width(&self.items[r.clone()], false))
+                .collect();
+            let mut x = viewport.min.x;
+            for (col_idx, range) in ranges.iter().enumerate() {
+                let col_w = col_widths[col_idx];
+                let mut cursor = Vec2::new(x, viewport.min.y - self.scroll_offset);
+                for i in range.clone() {
+                    let item = &self.items[i];
+                    let h = self.row_height(item, true);
+                    let item_rect = Rect::from_min_max(cursor, Vec2::new(x + col_w, cursor.y + h));
+                    self.item_bounds[i] = item_rect;
+                    cursor.y = item_rect.max.y + self.style.item_spacing;
+                }
+                if range.end < self.items.len() {
+                    let p = Vec2::new(x + col_w, viewport.min.y);
+                    self.item_bounds[range.end] = Rect::from_min_max(p, p);
+                }
+                x += col_w + COLUMN_GAP;
+            }
+        } else {
+            let mut cursor = Vec2::new(viewport.min.x, viewport.min.y - self.scroll_offset);
+            for (i, item) in self.items.iter().enumerate() {
+                let h = self.row_height(item, false);
+                let item_rect = Rect::from_min_max(
+                    cursor,
+                    Vec2::new(viewport.max.x, cursor.y + h),
+                );
+                self.item_bounds[i] = item_rect;
+                cursor.y = item_rect.max.y + self.style.item_spacing;
+            }
         }
         self.dirty = true;
         self.layout_dirty = true;
     }
 
-    fn row_height(&self, item: &MenuItem) -> f32 {
+    fn row_height(&self, item: &MenuItem, horizontal: bool) -> f32 {
         match item.kind {
             MenuItemKind::Separator => self.style.separator_height,
             MenuItemKind::GroupHeading => self.style.group_height,
+            MenuItemKind::ColumnBreak => {
+                if horizontal {
+                    0.
+                } else {
+                    self.style.separator_height
+                }
+            }
             _ => self.style.item_height,
         }
     }
-    fn columns(&self) -> (f32, f32, f32, f32) {
-        let check = if self.items.iter().any(|i| i.checked().is_some()) {
+    fn columns_for(&self, items: &[MenuItem]) -> (f32, f32, f32, f32) {
+        let check = if items.iter().any(|i| i.checked().is_some()) {
             22.
         } else {
             0.
         };
-        let icon = if self.items.iter().any(|i| i.icon.is_some()) {
+        let icon = if items.iter().any(|i| i.icon.is_some()) {
             22.
         } else {
             0.
         };
-        let shortcut = self
-            .items
+        let shortcut = items
             .iter()
             .filter_map(|i| i.shortcut.as_ref())
             .map(|s| {
@@ -821,7 +857,7 @@ impl ContextMenu {
                     .min(112.)
             })
             .fold(0., f32::max);
-        let arrow = if self.items.iter().any(|i| !i.children.is_empty()) {
+        let arrow = if items.iter().any(|i| !i.children.is_empty()) {
             18.
         } else {
             0.
@@ -833,10 +869,14 @@ impl ContextMenu {
             arrow,
         )
     }
-    fn preferred_width(&self) -> f32 {
-        let (check, icon, shortcut, arrow) = self.columns();
-        let mut width = self.style.min_width;
-        for item in &self.items {
+    fn slice_width(&self, items: &[MenuItem], single_column: bool) -> f32 {
+        let (check, icon, shortcut, arrow) = self.columns_for(items);
+        let mut width = if single_column {
+            self.style.min_width
+        } else {
+            120.0
+        };
+        for item in items {
             width = width.max(
                 estimate_text_size(&item.label, self.style.font_size).x
                     + self.style.item_padding.x * 2.
@@ -846,12 +886,53 @@ impl ContextMenu {
                     + arrow,
             );
         }
-        (width + self.style.outer_padding.x * 2.).min(self.style.max_width)
+        width.min(self.style.max_width)
     }
-    fn preferred_height(&self) -> f32 {
-        self.items.iter().map(|i| self.row_height(i)).sum::<f32>()
-            + self.items.len().saturating_sub(1) as f32 * self.style.item_spacing
-            + self.style.outer_padding.y * 2.
+    fn slice_height(&self, items: &[MenuItem], horizontal: bool) -> f32 {
+        items
+            .iter()
+            .map(|i| self.row_height(i, horizontal))
+            .sum::<f32>()
+            + items.len().saturating_sub(1) as f32 * self.style.item_spacing
+    }
+    fn multi_column_width(&self, ranges: &[std::ops::Range<usize>]) -> f32 {
+        let total: f32 = ranges
+            .iter()
+            .map(|r| self.slice_width(&self.items[r.clone()], false))
+            .sum();
+        let gaps = ranges.len().saturating_sub(1) as f32 * COLUMN_GAP;
+        total + gaps + self.style.outer_padding.x * 2.
+    }
+    fn is_horizontal_columns_for(
+        &self,
+        ranges: &[std::ops::Range<usize>],
+        available_width: Option<f32>,
+    ) -> bool {
+        if ranges.len() <= 1 {
+            return false;
+        }
+        let needed = self.multi_column_width(ranges);
+        available_width.is_none_or(|avail| needed <= avail)
+    }
+    fn preferred_size_for(&self, available_width: Option<f32>) -> Vec2 {
+        let ranges = column_ranges(&self.items);
+        if self.is_horizontal_columns_for(&ranges, available_width) {
+            let w = self.multi_column_width(&ranges);
+            let h = ranges
+                .iter()
+                .map(|r| self.slice_height(&self.items[r.clone()], true))
+                .fold(0.0, f32::max)
+                + self.style.outer_padding.y * 2.;
+            Vec2::new(w, h)
+        } else {
+            let w = (self.slice_width(&self.items, true) + self.style.outer_padding.x * 2.)
+                .min(self.style.max_width);
+            let h = self.slice_height(&self.items, false) + self.style.outer_padding.y * 2.;
+            Vec2::new(w, h)
+        }
+    }
+    fn preferred_height_for(&self, available_width: Option<f32>) -> f32 {
+        self.preferred_size_for(available_width).y
     }
 
     fn content_viewport(&self) -> Rect {
@@ -873,7 +954,7 @@ impl ContextMenu {
         )
     }
     fn max_scroll(&self) -> f32 {
-        (self.preferred_height() - self.bounds.height()).max(0.)
+        (self.preferred_height_for(Some(self.bounds.width() + 0.5)) - self.bounds.height()).max(0.)
     }
     fn ensure_highlight_visible(&mut self) {
         let Some(rect) = self.highlighted.and_then(|i| self.item_bounds(i)) else {
@@ -1049,7 +1130,7 @@ impl Widget for ContextMenu {
 
 
     fn preferred_size(&self) -> Vec2 {
-        Vec2::new(self.preferred_width(), self.preferred_height())
+        self.preferred_size_for(self.viewport.map(|v| v.width()))
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
@@ -1067,7 +1148,7 @@ impl Widget for ContextMenu {
             self.item_bounds.clear();
             return;
         }
-        let preferred = self.preferred_size();
+        let preferred = self.preferred_size_for(Some(extent(max_size.x)));
         let size = Vec2::new(
             extent(preferred.x).min(extent(max_size.x)),
             extent(preferred.y).min(extent(max_size.y)),
@@ -1104,124 +1185,185 @@ impl Widget for ContextMenu {
             stroke,
             self.style.shadow,
         );
-        let (check, icon, shortcut, arrow) = self.columns();
-        renderer.push_clip(self.content_viewport());
-        for (index, item) in self.items.iter().enumerate() {
-            let Some(rect) = self.item_bounds.get(index).copied() else {
-                continue;
+        let ranges = column_ranges(&self.items);
+        let grouped = ranges.len() > 1;
+        let horizontal = self.is_horizontal_columns_for(&ranges, Some(self.bounds.width() + 0.5));
+        let viewport = self.content_viewport();
+        let divider_color = self
+            .style
+            .border_color
+            .unwrap_or(self.style.disabled_text_color);
+        renderer.push_clip(viewport);
+        for (col_idx, range) in ranges.iter().enumerate() {
+            let (check, icon, shortcut, arrow) = if horizontal {
+                self.columns_for(&self.items[range.clone()])
+            } else {
+                self.columns_for(&self.items)
             };
-            if intersect(rect, self.content_viewport()).is_none() {
-                continue;
-            }
-            renderer.push_clip(rect);
-            if matches!(item.kind, MenuItemKind::Separator) {
-                let y = (rect.min.y + rect.max.y) * 0.5;
+            if horizontal
+                && col_idx > 0
+                && let Some(first_rect) = self.item_bounds.get(range.start)
+            {
+                let sep_x = first_rect.min.x - COLUMN_GAP * 0.5;
                 renderer.draw_rect(
                     Rect::from_min_max(
-                        Vec2::new(rect.min.x + self.style.item_padding.x, y),
-                        Vec2::new(
-                            (rect.max.x - self.style.item_padding.x)
-                                .max(rect.min.x + self.style.item_padding.x),
-                            y + 1.,
+                        Vec2::new(sep_x, viewport.min.y + 4.0),
+                        Vec2::new(sep_x + 1.0, (viewport.max.y - 4.0).max(viewport.min.y + 4.0)),
+                    ),
+                    Some(divider_color),
+                    None,
+                );
+            }
+            for index in range.clone() {
+                let item = &self.items[index];
+                if matches!(item.kind, MenuItemKind::ColumnBreak) {
+                    continue;
+                }
+                let Some(rect) = self.item_bounds.get(index).copied() else {
+                    continue;
+                };
+                if intersect(rect, viewport).is_none() {
+                    continue;
+                }
+                renderer.push_clip(rect);
+                if matches!(item.kind, MenuItemKind::Separator) {
+                    let y = (rect.min.y + rect.max.y) * 0.5;
+                    renderer.draw_rect(
+                        Rect::from_min_max(
+                            Vec2::new(rect.min.x + self.style.item_padding.x, y),
+                            Vec2::new(
+                                (rect.max.x - self.style.item_padding.x)
+                                    .max(rect.min.x + self.style.item_padding.x),
+                                y + 1.,
+                            ),
                         ),
-                    ),
-                    Some(
-                        self.style
-                            .border_color
-                            .unwrap_or(self.style.disabled_text_color),
-                    ),
-                    None,
-                );
-                renderer.pop_clip();
-                continue;
-            }
-            if Some(index) == self.highlighted && item.is_actionable() {
-                renderer.draw_rounded_rect(
-                    rect,
-                    self.style.corner_radius.min(4.),
-                    Some(self.style.highlight_color),
-                    None,
-                );
-            }
-            let color = if !item.enabled || matches!(item.kind, MenuItemKind::GroupHeading) {
-                self.style.disabled_text_color
-            } else if item.danger {
-                Color32::from_rgb(235, 92, 96)
-            } else {
-                self.style.text_color
-            };
-            let left = rect.min.x + self.style.item_padding.x;
-            let center = Vec2::new(left + 7., (rect.min.y + rect.max.y) * 0.5);
-            if let Some(checked) = item.checked() {
-                if matches!(item.kind, MenuItemKind::Radio { .. }) {
-                    renderer.draw_circle(center, 5., None, Some(StrokeStyle::new(color, 1.)));
-                    if checked {
-                        renderer.draw_circle(center, 2.5, Some(color), None);
-                    }
-                } else if checked {
-                    renderer.draw_polyline(
-                        &[
-                            center + Vec2::new(-5., 0.),
-                            center + Vec2::new(-1., 4.),
-                            center + Vec2::new(6., -5.),
-                        ],
-                        StrokeStyle::new(color, 1.5),
-                        false,
+                        Some(divider_color),
+                        None,
+                    );
+                    renderer.pop_clip();
+                    continue;
+                }
+                if Some(index) == self.highlighted && item.is_actionable() {
+                    renderer.draw_rounded_rect(
+                        rect,
+                        self.style.corner_radius.min(4.),
+                        Some(self.style.highlight_color),
+                        None,
                     );
                 }
-            }
-            if let Some(reference) = &item.icon {
-                renderer.draw_icon(
-                    reference,
-                    menu_icon_bounds(rect, self.style.item_padding.x + check),
-                    color,
-                );
-            }
-            let text_left = left + check + icon;
-            let text_right =
-                (rect.max.x - self.style.item_padding.x - shortcut - arrow).max(text_left);
-            let y = rect.min.y + (rect.height() - self.style.font_size * 1.3).max(0.) * 0.5;
-            renderer.push_clip(Rect::from_min_max(
-                Vec2::new(text_left, rect.min.y),
-                Vec2::new(text_right, rect.max.y),
-            ));
-            renderer.draw_text(
-                Vec2::new(text_left, y),
-                &item.label,
-                color,
-                self.style.font_size,
-                None,
-            );
-            renderer.pop_clip();
-            if let Some(text) = &item.shortcut {
-                let x =
-                    (rect.max.x - self.style.item_padding.x - arrow - shortcut + 8.).max(text_left);
+                let color = if !item.enabled || matches!(item.kind, MenuItemKind::GroupHeading) {
+                    self.style.disabled_text_color
+                } else if item.danger {
+                    Color32::from_rgb(235, 92, 96)
+                } else {
+                    self.style.text_color
+                };
+                let left = rect.min.x + self.style.item_padding.x;
+                let center = Vec2::new(left + 7., (rect.min.y + rect.max.y) * 0.5);
+                if let Some(checked) = item.checked() {
+                    if matches!(item.kind, MenuItemKind::Radio { .. }) {
+                        renderer.draw_circle(center, 5., None, Some(StrokeStyle::new(color, 1.)));
+                        if checked {
+                            renderer.draw_circle(center, 2.5, Some(color), None);
+                        }
+                    } else if checked {
+                        renderer.draw_polyline(
+                            &[
+                                center + Vec2::new(-5., 0.),
+                                center + Vec2::new(-1., 4.),
+                                center + Vec2::new(6., -5.),
+                            ],
+                            StrokeStyle::new(color, 1.5),
+                            false,
+                        );
+                    }
+                }
+                if let Some(reference) = &item.icon {
+                    renderer.draw_icon(
+                        reference,
+                        menu_icon_bounds(rect, self.style.item_padding.x + check),
+                        color,
+                    );
+                }
+                let text_left = left + check + icon;
+                let text_right =
+                    (rect.max.x - self.style.item_padding.x - shortcut - arrow).max(text_left);
+                let y = rect.min.y + (rect.height() - self.style.font_size * 1.3).max(0.) * 0.5;
                 renderer.push_clip(Rect::from_min_max(
-                    Vec2::new(x, rect.min.y),
-                    Vec2::new(
-                        (rect.max.x - self.style.item_padding.x - arrow).max(x),
-                        rect.max.y,
-                    ),
+                    Vec2::new(text_left, rect.min.y),
+                    Vec2::new(text_right, rect.max.y),
                 ));
                 renderer.draw_text(
-                    Vec2::new(x, y + 1.),
-                    text,
-                    self.style.disabled_text_color,
-                    self.style.font_size * 0.85,
-                    None,
-                );
-                renderer.pop_clip();
-            }
-            if !item.children.is_empty() {
-                renderer.draw_text(
-                    Vec2::new(rect.max.x - self.style.item_padding.x - 10., y),
-                    "›",
+                    Vec2::new(text_left, y),
+                    &item.label,
                     color,
                     self.style.font_size,
                     None,
                 );
+                renderer.pop_clip();
+                if grouped && matches!(item.kind, MenuItemKind::GroupHeading) {
+                    renderer.draw_rect(
+                        Rect::from_min_max(
+                            Vec2::new(rect.min.x + self.style.item_padding.x, rect.max.y - 1.0),
+                            Vec2::new(
+                                (rect.max.x - self.style.item_padding.x)
+                                    .max(rect.min.x + self.style.item_padding.x),
+                                rect.max.y,
+                            ),
+                        ),
+                        Some(divider_color),
+                        None,
+                    );
+                }
+                if let Some(text) = &item.shortcut {
+                    let x = (rect.max.x - self.style.item_padding.x - arrow - shortcut + 8.)
+                        .max(text_left);
+                    renderer.push_clip(Rect::from_min_max(
+                        Vec2::new(x, rect.min.y),
+                        Vec2::new(
+                            (rect.max.x - self.style.item_padding.x - arrow).max(x),
+                            rect.max.y,
+                        ),
+                    ));
+                    renderer.draw_text(
+                        Vec2::new(x, y + 1.),
+                        text,
+                        self.style.disabled_text_color,
+                        self.style.font_size * 0.85,
+                        None,
+                    );
+                    renderer.pop_clip();
+                }
+                if !item.children.is_empty() {
+                    renderer.draw_text(
+                        Vec2::new(rect.max.x - self.style.item_padding.x - 10., y),
+                        "›",
+                        color,
+                        self.style.font_size,
+                        None,
+                    );
+                }
+                renderer.pop_clip();
             }
-            renderer.pop_clip();
+            if !horizontal && range.end < self.items.len() {
+                if let Some(rect) = self.item_bounds.get(range.end).copied() {
+                    if intersect(rect, viewport).is_some() {
+                        let y = (rect.min.y + rect.max.y) * 0.5;
+                        renderer.draw_rect(
+                            Rect::from_min_max(
+                                Vec2::new(rect.min.x + self.style.item_padding.x, y),
+                                Vec2::new(
+                                    (rect.max.x - self.style.item_padding.x)
+                                        .max(rect.min.x + self.style.item_padding.x),
+                                    y + 1.,
+                                ),
+                            ),
+                            Some(divider_color),
+                            None,
+                        );
+                    }
+                }
+            }
         }
         renderer.pop_clip();
         if let Some((_, child)) = &self.submenu {
@@ -1489,14 +1631,24 @@ impl crate::widgets::widget::WidgetSurface for ContextMenu {
         if !self.visible {
             return;
         }
-        let check_column = self.columns().0;
-        for (index, item) in self.items.iter().enumerate() {
-            if let (Some(icon), Some(rect)) = (&item.icon, self.item_bounds.get(index)) {
-                if intersect(*rect, self.content_viewport()).is_some() {
-                    collector.request(
-                        icon,
-                        menu_icon_bounds(*rect, self.style.item_padding.x + check_column),
-                    );
+        let viewport = self.content_viewport();
+        let ranges = column_ranges(&self.items);
+        let horizontal = self.is_horizontal_columns_for(&ranges, Some(self.bounds.width() + 0.5));
+        for range in &ranges {
+            let check_column = if horizontal {
+                self.columns_for(&self.items[range.clone()]).0
+            } else {
+                self.columns_for(&self.items).0
+            };
+            for index in range.clone() {
+                let item = &self.items[index];
+                if let (Some(icon), Some(rect)) = (&item.icon, self.item_bounds.get(index)) {
+                    if intersect(*rect, viewport).is_some() {
+                        collector.request(
+                            icon,
+                            menu_icon_bounds(*rect, self.style.item_padding.x + check_column),
+                        );
+                    }
                 }
             }
         }
@@ -1804,6 +1956,46 @@ mod tests {
     }
 
     #[test]
+    fn grouped_context_menu_switches_between_horizontal_and_vertical_by_width() {
+        let mut menu = ContextMenu::themed();
+        menu.set_items(vec![
+            MenuItem::group_heading("Interpolation"),
+            MenuItem::new("Constant"),
+            MenuItem::new("Linear"),
+            MenuItem::column_break(),
+            MenuItem::group_heading("Easing"),
+            MenuItem::new("Sinusoidal"),
+            MenuItem::new("Quadratic"),
+            MenuItem::column_break(),
+            MenuItem::group_heading("Dynamic"),
+            MenuItem::new("Back"),
+            MenuItem::new("Bounce"),
+        ])
+        .unwrap();
+        menu.set_visible(true);
+
+        // 宽视口：三列横向平铺
+        menu.layout(Vec2::ZERO, Vec2::new(1000.0, 600.0));
+        let col0 = menu.item_bounds(1).unwrap();
+        let col1 = menu.item_bounds(5).unwrap();
+        let col2 = menu.item_bounds(9).unwrap();
+        assert!(col1.min.x > col0.max.x);
+        assert!(col2.min.x > col1.max.x);
+        assert_eq!(col0.min.y, col1.min.y);
+        assert_eq!(col1.min.y, col2.min.y);
+
+        // 窄视口：自动降级为纵向分组堆叠
+        menu.layout(Vec2::ZERO, Vec2::new(260.0, 600.0));
+        let v0 = menu.item_bounds(1).unwrap();
+        let v1 = menu.item_bounds(5).unwrap();
+        let v2 = menu.item_bounds(9).unwrap();
+        assert_eq!(v0.min.x, v1.min.x);
+        assert_eq!(v1.min.x, v2.min.x);
+        assert!(v1.min.y > v0.max.y);
+        assert!(v2.min.y > v1.max.y);
+    }
+
+    #[test]
     fn managed_context_menu_follows_runtime_theme() {
         let mut menu = ContextMenu::themed();
         menu.apply_theme(&Theme::light());
@@ -1848,6 +2040,21 @@ fn same_item_metrics(a: &[MenuItem], b: &[MenuItem]) -> bool {
                 && std::mem::discriminant(&a.kind) == std::mem::discriminant(&b.kind)
                 && same_item_metrics(&a.children, &b.children)
         })
+}
+
+const COLUMN_GAP: f32 = 12.0;
+
+fn column_ranges(items: &[MenuItem]) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut start = 0;
+    for (i, item) in items.iter().enumerate() {
+        if matches!(item.kind, MenuItemKind::ColumnBreak) {
+            ranges.push(start..i);
+            start = i + 1;
+        }
+    }
+    ranges.push(start..items.len());
+    ranges
 }
 
 fn point_in_triangle(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {

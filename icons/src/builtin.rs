@@ -101,6 +101,50 @@ pub mod editor {
     pub const SNAP: IconRef = IconRef::from_static("cell/editor/snap");
     pub const SWITCH_ON_INT: IconRef = IconRef::from_static("cell/editor/switch-on-int");
     pub const SWITCH_ON_STRING: IconRef = IconRef::from_static("cell/editor/switch-on-string");
+    pub const TIMELINE_EASING_AUTO: IconRef =
+        IconRef::from_static("cell/editor/timeline-easing-auto");
+    pub const TIMELINE_EASING_EASE_IN: IconRef =
+        IconRef::from_static("cell/editor/timeline-easing-ease-in");
+    pub const TIMELINE_EASING_EASE_IN_OUT: IconRef =
+        IconRef::from_static("cell/editor/timeline-easing-ease-in-out");
+    pub const TIMELINE_EASING_EASE_OUT: IconRef =
+        IconRef::from_static("cell/editor/timeline-easing-ease-out");
+    pub const TIMELINE_HANDLE_ALIGNED: IconRef =
+        IconRef::from_static("cell/editor/timeline-handle-aligned");
+    pub const TIMELINE_HANDLE_AUTO: IconRef =
+        IconRef::from_static("cell/editor/timeline-handle-auto");
+    pub const TIMELINE_HANDLE_AUTO_CLAMPED: IconRef =
+        IconRef::from_static("cell/editor/timeline-handle-auto-clamped");
+    pub const TIMELINE_HANDLE_FREE: IconRef =
+        IconRef::from_static("cell/editor/timeline-handle-free");
+    pub const TIMELINE_HANDLE_VECTOR: IconRef =
+        IconRef::from_static("cell/editor/timeline-handle-vector");
+    pub const TIMELINE_INTERP_BACK: IconRef =
+        IconRef::from_static("cell/editor/timeline-interp-back");
+    pub const TIMELINE_INTERP_BEZIER: IconRef =
+        IconRef::from_static("cell/editor/timeline-interp-bezier");
+    pub const TIMELINE_INTERP_BOUNCE: IconRef =
+        IconRef::from_static("cell/editor/timeline-interp-bounce");
+    pub const TIMELINE_INTERP_CIRC: IconRef =
+        IconRef::from_static("cell/editor/timeline-interp-circ");
+    pub const TIMELINE_INTERP_CONSTANT: IconRef =
+        IconRef::from_static("cell/editor/timeline-interp-constant");
+    pub const TIMELINE_INTERP_CUBIC: IconRef =
+        IconRef::from_static("cell/editor/timeline-interp-cubic");
+    pub const TIMELINE_INTERP_ELASTIC: IconRef =
+        IconRef::from_static("cell/editor/timeline-interp-elastic");
+    pub const TIMELINE_INTERP_EXPO: IconRef =
+        IconRef::from_static("cell/editor/timeline-interp-expo");
+    pub const TIMELINE_INTERP_LINEAR: IconRef =
+        IconRef::from_static("cell/editor/timeline-interp-linear");
+    pub const TIMELINE_INTERP_QUAD: IconRef =
+        IconRef::from_static("cell/editor/timeline-interp-quad");
+    pub const TIMELINE_INTERP_QUART: IconRef =
+        IconRef::from_static("cell/editor/timeline-interp-quart");
+    pub const TIMELINE_INTERP_QUINT: IconRef =
+        IconRef::from_static("cell/editor/timeline-interp-quint");
+    pub const TIMELINE_INTERP_SINE: IconRef =
+        IconRef::from_static("cell/editor/timeline-interp-sine");
     pub const TRANSFORM: IconRef = IconRef::from_static("cell/editor/transform");
     pub const UI_HIERARCHY: IconRef = IconRef::from_static("cell/editor/ui-hierarchy");
     pub const VARIABLE: IconRef = IconRef::from_static("cell/editor/variable");
@@ -602,6 +646,94 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/switch-on-string.svg" => {
                 include_bytes!("../packs/cell/assets/editor/switch-on-string.svg")
             }
+            // sha256: c54e5c77f6227eda23adfef2311231e396766b55ff53b14008ae096c6b4a162c
+            "assets/editor/timeline-easing-auto.svg" => {
+                include_bytes!("../packs/cell/assets/editor/timeline-easing-auto.svg")
+            }
+            // sha256: f71ed9732c22ed1235e98e5dff3f5e82e4d6a1b5e5a148f8e9212a2ffc74b943
+            "assets/editor/timeline-easing-ease-in-out.svg" => {
+                include_bytes!("../packs/cell/assets/editor/timeline-easing-ease-in-out.svg")
+            }
+            // sha256: 5dec2b707e5221b9f0c38e5fd556fa59a08e409fd4dd9abb1aeb1af2c8c08be0
+            "assets/editor/timeline-easing-ease-in.svg" => {
+                include_bytes!("../packs/cell/assets/editor/timeline-easing-ease-in.svg")
+            }
+            // sha256: 74fedb24b718a9be3b2bb7b713f934bf1ddfd0b7512c44f4844d8b007c7e7777
+            "assets/editor/timeline-easing-ease-out.svg" => {
+                include_bytes!("../packs/cell/assets/editor/timeline-easing-ease-out.svg")
+            }
+            // sha256: 8093b2992ac6304bda07d5854c514c4f629758fb7f4b65d88c899f5426981bfd
+            "assets/editor/timeline-handle-aligned.svg" => {
+                include_bytes!("../packs/cell/assets/editor/timeline-handle-aligned.svg")
+            }
+            // sha256: 72ce970c8c74acdfec4dc1c26db3133b3f3a579d62fcb55406762bcb8e7efb9b
+            "assets/editor/timeline-handle-auto-clamped.svg" => {
+                include_bytes!("../packs/cell/assets/editor/timeline-handle-auto-clamped.svg")
+            }
+            // sha256: 33151680ba874cc61c3712fe645beb59e2ba94758c3c85bb74bdb428e0cf33df
+            "assets/editor/timeline-handle-auto.svg" => {
+                include_bytes!("../packs/cell/assets/editor/timeline-handle-auto.svg")
+            }
+            // sha256: 108129761598c0e14cab9493dac1c26b6b52653847b3eac74e42bbb21d08d1a7
+            "assets/editor/timeline-handle-free.svg" => {
+                include_bytes!("../packs/cell/assets/editor/timeline-handle-free.svg")
+            }
+            // sha256: fe8e3feb7a41ffc6abe728618a2be35ef64c6b03e4b0be7823c9b1cadf1793f6
+            "assets/editor/timeline-handle-vector.svg" => {
+                include_bytes!("../packs/cell/assets/editor/timeline-handle-vector.svg")
+            }
+            // sha256: 9ffe848e7dc66a5e81c92033f61ba8567238d8a25c2f89f415c4060779d77313
+            "assets/editor/timeline-interp-back.svg" => {
+                include_bytes!("../packs/cell/assets/editor/timeline-interp-back.svg")
+            }
+            // sha256: c54e5c77f6227eda23adfef2311231e396766b55ff53b14008ae096c6b4a162c
+            "assets/editor/timeline-interp-bezier.svg" => {
+                include_bytes!("../packs/cell/assets/editor/timeline-interp-bezier.svg")
+            }
+            // sha256: 66701e0c2c3b6b6f751695a598194913d840add33a6b685a4aa7807819ae8449
+            "assets/editor/timeline-interp-bounce.svg" => {
+                include_bytes!("../packs/cell/assets/editor/timeline-interp-bounce.svg")
+            }
+            // sha256: 7a380bce8c8f47b5688cb96fb5c46829eacba5c41c7dc536075ebece025667df
+            "assets/editor/timeline-interp-circ.svg" => {
+                include_bytes!("../packs/cell/assets/editor/timeline-interp-circ.svg")
+            }
+            // sha256: 893a816bc128bcfce16e985f423f55f9c0b19e1e5544cfb56c0024643061c0ee
+            "assets/editor/timeline-interp-constant.svg" => {
+                include_bytes!("../packs/cell/assets/editor/timeline-interp-constant.svg")
+            }
+            // sha256: f53ab17e3dc9a2aba194e851ffff2d41c2bf61f4e57a1fecfc6e9de1f2275640
+            "assets/editor/timeline-interp-cubic.svg" => {
+                include_bytes!("../packs/cell/assets/editor/timeline-interp-cubic.svg")
+            }
+            // sha256: 9fd2e7be914606ee4ebacd79d4e05b6fe4c42c469b7022a5193a75c59a8373f4
+            "assets/editor/timeline-interp-elastic.svg" => {
+                include_bytes!("../packs/cell/assets/editor/timeline-interp-elastic.svg")
+            }
+            // sha256: 5ef9627b379006da4b2be6c3bba3427a2b1445057ae30a969a30255dac8c332a
+            "assets/editor/timeline-interp-expo.svg" => {
+                include_bytes!("../packs/cell/assets/editor/timeline-interp-expo.svg")
+            }
+            // sha256: 485cac0d7528c45a0c5c4d6f795214c573207a7006fc35f1da01231849dd3ce7
+            "assets/editor/timeline-interp-linear.svg" => {
+                include_bytes!("../packs/cell/assets/editor/timeline-interp-linear.svg")
+            }
+            // sha256: 5dec2b707e5221b9f0c38e5fd556fa59a08e409fd4dd9abb1aeb1af2c8c08be0
+            "assets/editor/timeline-interp-quad.svg" => {
+                include_bytes!("../packs/cell/assets/editor/timeline-interp-quad.svg")
+            }
+            // sha256: 10ff96fbea7310c4a114e9693a2c0f65e27108d4c5275e31b8933c3040a55072
+            "assets/editor/timeline-interp-quart.svg" => {
+                include_bytes!("../packs/cell/assets/editor/timeline-interp-quart.svg")
+            }
+            // sha256: cc2fb3a12b3f8e9fc9109d6a9fcc8b33e13d5645b68e61fb350a4bd30fdc52de
+            "assets/editor/timeline-interp-quint.svg" => {
+                include_bytes!("../packs/cell/assets/editor/timeline-interp-quint.svg")
+            }
+            // sha256: b01ac9d01255d593f3f2bdc1d14f68bd9ef9a6b9218a8f39f63d488911ceeecf
+            "assets/editor/timeline-interp-sine.svg" => {
+                include_bytes!("../packs/cell/assets/editor/timeline-interp-sine.svg")
+            }
             // sha256: b1e785b9865e83c87263aa04b6de8ca5d8806a90e72bafb28601e2b5d3801d15
             "assets/editor/transform.svg" => {
                 include_bytes!("../packs/cell/assets/editor/transform.svg")
@@ -853,6 +985,94 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: cc76c18bba0b1292f6e9d5a27d2cd0c76f25ea101c671e0195b6baf1a862ea37
             "assets/editor/variants/16/switch-on-string.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/switch-on-string.svg")
+            }
+            // sha256: d48d42b5bac0e403f15260a1ff2f31c3d17cc92bd53b359beb58e0249744c411
+            "assets/editor/variants/16/timeline-easing-auto.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/timeline-easing-auto.svg")
+            }
+            // sha256: 99d50e6dc463340863dd219435ffffaa126a3926e04ac809442dd4b4fb0120d6
+            "assets/editor/variants/16/timeline-easing-ease-in-out.svg" => include_bytes!(
+                "../packs/cell/assets/editor/variants/16/timeline-easing-ease-in-out.svg"
+            ),
+            // sha256: 85e6fc9ead7cc2e523ec7de1f56647162d27bd6db75af46ba4f7fce421567c91
+            "assets/editor/variants/16/timeline-easing-ease-in.svg" => include_bytes!(
+                "../packs/cell/assets/editor/variants/16/timeline-easing-ease-in.svg"
+            ),
+            // sha256: 2ce5fc88ea9f1d6ff0530d476c4a4767489803455765e565afe3915394d3bf76
+            "assets/editor/variants/16/timeline-easing-ease-out.svg" => include_bytes!(
+                "../packs/cell/assets/editor/variants/16/timeline-easing-ease-out.svg"
+            ),
+            // sha256: 995c942a2886bb85cfd1c96d810cc4fdfd653ba921452a957dc565f9747016f6
+            "assets/editor/variants/16/timeline-handle-aligned.svg" => include_bytes!(
+                "../packs/cell/assets/editor/variants/16/timeline-handle-aligned.svg"
+            ),
+            // sha256: d4ccdc7041cfec89a10dedc0cbfc3b77d483102272bcf1c4f272e2635a571247
+            "assets/editor/variants/16/timeline-handle-auto-clamped.svg" => include_bytes!(
+                "../packs/cell/assets/editor/variants/16/timeline-handle-auto-clamped.svg"
+            ),
+            // sha256: c3f3f0ea0eea4d4717d86416308b277e365728a79475d8f4f060d804d73572f7
+            "assets/editor/variants/16/timeline-handle-auto.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/timeline-handle-auto.svg")
+            }
+            // sha256: 0425447a17b699bfe2f620795ea472d25256eda4b6fc4572ef9e6a5cfe25a5a4
+            "assets/editor/variants/16/timeline-handle-free.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/timeline-handle-free.svg")
+            }
+            // sha256: bdd38e8323731589640f7475bd985918a5390d5660082c3e2d1e45a4de8f96fd
+            "assets/editor/variants/16/timeline-handle-vector.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/timeline-handle-vector.svg")
+            }
+            // sha256: 0ae651efc348ad9cfa22dc5ae80e311a957f6ec4d97c7d7c8784b9eb0018319d
+            "assets/editor/variants/16/timeline-interp-back.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/timeline-interp-back.svg")
+            }
+            // sha256: d48d42b5bac0e403f15260a1ff2f31c3d17cc92bd53b359beb58e0249744c411
+            "assets/editor/variants/16/timeline-interp-bezier.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/timeline-interp-bezier.svg")
+            }
+            // sha256: 052f4e1a7dfcfdc21a4643c35e09443f1f8d8e6cf7a505a9d5d801e48223c29a
+            "assets/editor/variants/16/timeline-interp-bounce.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/timeline-interp-bounce.svg")
+            }
+            // sha256: 210dc63f00734457e43e5fa0328ad852dab80cfe0d1a88fb174638c70d88ba2d
+            "assets/editor/variants/16/timeline-interp-circ.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/timeline-interp-circ.svg")
+            }
+            // sha256: ee8a7493c9eca3ff6126311aad0cad82ee4590b7cb0312faa42e89134c3b0a5b
+            "assets/editor/variants/16/timeline-interp-constant.svg" => include_bytes!(
+                "../packs/cell/assets/editor/variants/16/timeline-interp-constant.svg"
+            ),
+            // sha256: c7758c9092c4a208b9c6cf422c30ab9d38b4657195d68a57928d2c19c2a774b2
+            "assets/editor/variants/16/timeline-interp-cubic.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/timeline-interp-cubic.svg")
+            }
+            // sha256: 5582f9fbbb9477822504b3d3df15320d5f3e248149955084866e0b89d8cfd3b6
+            "assets/editor/variants/16/timeline-interp-elastic.svg" => include_bytes!(
+                "../packs/cell/assets/editor/variants/16/timeline-interp-elastic.svg"
+            ),
+            // sha256: 4b2c7ded0d7b8a97f4231b77da0a0295b2757b46fcde39ed76207416f7669cab
+            "assets/editor/variants/16/timeline-interp-expo.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/timeline-interp-expo.svg")
+            }
+            // sha256: 3981875d57ac25ec858743a55c8854ec15df0ab8d61e9a54d208b140fee96fd1
+            "assets/editor/variants/16/timeline-interp-linear.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/timeline-interp-linear.svg")
+            }
+            // sha256: 85e6fc9ead7cc2e523ec7de1f56647162d27bd6db75af46ba4f7fce421567c91
+            "assets/editor/variants/16/timeline-interp-quad.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/timeline-interp-quad.svg")
+            }
+            // sha256: 6ae486b61a79769455e062cac7423574e3124531c76429846d8a17f98e013509
+            "assets/editor/variants/16/timeline-interp-quart.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/timeline-interp-quart.svg")
+            }
+            // sha256: d87c93994407e96c8d2cb6bc01d33ef9713f303b77c6b02cb968bf689e11c753
+            "assets/editor/variants/16/timeline-interp-quint.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/timeline-interp-quint.svg")
+            }
+            // sha256: 5272bc282f6adeafbc6272866a846a890f1e0c73f2f6d7d185abd8a6aa23591e
+            "assets/editor/variants/16/timeline-interp-sine.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/timeline-interp-sine.svg")
             }
             // sha256: 5c3bf9a523c92b369aa12c9c1abdc0f4926b4751f0bd75981b6496dbe65868f9
             "assets/editor/variants/16/transform.svg" => {

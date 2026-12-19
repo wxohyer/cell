@@ -592,6 +592,20 @@ impl Widget for BlueprintTimelinePanel {
     fn as_overlay_mut(&mut self) -> Option<&mut dyn eui::OverlayWidget> {
         Some(self)
     }
+
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::WidgetSurface for BlueprintTimelinePanel {
+    fn collect_icon_requests(&self, collector: &mut eui::IconRequestCollector) {
+        self.context_menu.collect_icon_requests(collector);
+    }
 }
 
 impl eui::OverlayWidget for BlueprintTimelinePanel {

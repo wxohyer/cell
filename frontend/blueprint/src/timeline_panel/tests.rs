@@ -605,3 +605,67 @@ fn delete_and_backspace_without_selected_key_still_stop_propagation() {
         "未选中关键帧时 Delete/Backspace 也不应冒泡到蓝图画布误删 Timeline 节点"
     );
 }
+
+#[test]
+fn context_menu_submenu_items_carry_system_icon_refs() {
+    let handle = BlueprintTimelineHandle::new();
+    let node: NodeId = SystemIdGenerator.generate();
+    handle.open(test_context(), node, "图标测试".into(), DEFAULT_TIMELINE, false);
+    handle.state.borrow_mut().selected_key = Some(KeySelection {
+        track_index: 0,
+        channel: 0,
+        key_index: 0,
+    });
+    let s = handle.state.borrow();
+    let (items, _) = context_menu::build_context_menu_items(&s, ContextSubmenu::None);
+
+    let sub_labels = [
+        "手柄类型 Handle Type",
+        "插值模式 Interpolation",
+        "缓动类型 Easing Type",
+    ];
+    for label in sub_labels {
+        let sub = items
+            .iter()
+            .find(|item| item.label == label)
+            .unwrap_or_else(|| panic!("missing submenu {label}"));
+        assert!(!sub.children.is_empty());
+        let mut checked = 0usize;
+        let mut stack = sub.children.clone();
+        while let Some(child) = stack.pop() {
+            if !child.children.is_empty() {
+                stack.extend(child.children);
+            } else if matches!(child.kind, eui::MenuItemKind::Radio { .. }) {
+                let icon = child.icon.as_ref().unwrap_or_else(|| {
+                    panic!(
+                        "submenu item {:?} in {label} must have a system IconRef",
+                        child.label
+                    )
+                });
+                assert!(
+                    icon.as_str().starts_with("cell/editor/timeline-"),
+                    "unexpected icon ref {:?} for {:?}",
+                    icon.as_str(),
+                    child.label
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked > 0, "submenu {label} should contain radio items");
+    }
+
+    let interp_sub = items
+        .iter()
+        .find(|item| item.label == "插值模式 Interpolation")
+        .unwrap();
+    let column_breaks = interp_sub
+        .children
+        .iter()
+        .filter(|item| matches!(item.kind, eui::MenuItemKind::ColumnBreak))
+        .count();
+    assert_eq!(column_breaks, 2, "Interpolation Mode should lay out 3 flat columns");
+    assert!(
+        interp_sub.children.iter().all(|item| item.children.is_empty()),
+        "Interpolation Mode should not nest submenus"
+    );
+}

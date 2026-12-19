@@ -602,13 +602,15 @@ pub(in super::super) fn validate_snapshot(snapshot: &ProjectDocumentSnapshotStat
     }
     let mut assets = BTreeSet::new();
     let mut paths = BTreeSet::new();
+    let mut revisions = BTreeSet::new();
     for item in &snapshot.assets {
         let asset = &item.asset;
         if !assets.insert(asset.id)
             || !paths.insert(&asset.path)
             || asset.display_name.trim().is_empty()
+            || item.saved_revision.is_some_and(|rev| !revisions.insert(rev))
         {
-            return Err(invalid("snapshot asset identity, path or display name"));
+            return Err(invalid("snapshot asset identity, path, revision or display name"));
         }
         let mut roles = BTreeSet::new();
         for blob in &item.blobs {
@@ -717,13 +719,18 @@ pub(in super::super) async fn initialize_snapshot<S: AsyncStorage>(
                     chunks: group_chunks,
                 });
             }
+            let saved_rev = item
+                .saved_revision
+                .unwrap_or_else(|| SystemIdGenerator.generate());
             (
                 locations,
                 encode_asset(project, &record)?,
-                SystemIdGenerator.generate(),
+                saved_rev,
             )
         } else {
-            let saved_rev: db::AssetRevisionId = SystemIdGenerator.generate();
+            let saved_rev: db::AssetRevisionId = item
+                .saved_revision
+                .unwrap_or_else(|| SystemIdGenerator.generate());
             let content_ref = db::BlobReference {
                 role: super::resources::CONTENT.into(),
                 blob: BlobId::for_bytes(&asset.bytes),

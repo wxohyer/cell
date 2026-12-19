@@ -140,6 +140,9 @@ pub struct ProjectDocumentInitialState {
 /// latest-format v3 document project (e.g. Save As).
 pub struct ProjectDocumentSnapshotAsset {
     pub asset: db::AssetImport,
+    /// Original saved revision ID to preserve so pinned dependency references
+    /// inside other documents remain valid after Save As.
+    pub saved_revision: Option<db::AssetRevisionId>,
     pub blobs: Vec<ProjectDocumentBlobImport>,
 }
 

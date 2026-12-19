@@ -527,6 +527,7 @@ pub(crate) async fn capture_document_session_save_as_snapshot(
                     message: String::new(),
                     bytes,
                 },
+                saved_revision: record.current_revision,
                 blobs,
             });
         }
@@ -659,6 +660,7 @@ pub async fn capture_project_save_as_snapshot(
                 message: String::new(),
                 bytes,
             },
+            saved_revision: record.current_revision,
             blobs,
         });
     }
@@ -798,6 +800,8 @@ mod tests {
 
         let effect_id: db::AssetId = SystemIdGenerator.generate();
         let raw_id: db::AssetId = SystemIdGenerator.generate();
+        let pinned_effect_rev: db::AssetRevisionId = SystemIdGenerator.generate();
+        let pinned_raw_rev: db::AssetRevisionId = SystemIdGenerator.generate();
         let aux_blob = b"auxiliary-texture-bytes".to_vec();
         let aux_digest = db::BlobId::for_bytes(&aux_blob);
         let raw_body = b"primary-raw-payload".to_vec();
@@ -821,6 +825,7 @@ mod tests {
                         message: String::new(),
                         bytes: effect_body.clone(),
                     },
+                    saved_revision: Some(pinned_effect_rev),
                     blobs: Vec::new(),
                 },
                 crate::ProjectDocumentSnapshotAsset {
@@ -833,6 +838,7 @@ mod tests {
                         message: String::new(),
                         bytes: raw_body.clone(),
                     },
+                    saved_revision: Some(pinned_raw_rev),
                     blobs: vec![crate::ProjectDocumentBlobImport {
                         reference: db::BlobReference {
                             role: "image.pixels".into(),
@@ -902,6 +908,7 @@ mod tests {
             .expect("effect asset preserved");
         assert_eq!(saved_effect.kind, db::AssetKind::Effect);
         assert_eq!(saved_effect.path.as_str(), "Effects/Fire/Flame.effect");
+        assert_eq!(saved_effect.current_revision, Some(pinned_effect_rev));
 
         let saved_raw = docs
             .assets
@@ -910,6 +917,7 @@ mod tests {
             .expect("raw asset preserved");
         assert_eq!(saved_raw.kind, db::AssetKind::Image);
         let saved_raw_rev = saved_raw.current_revision.expect("raw revision");
+        assert_eq!(saved_raw_rev, pinned_raw_rev);
 
         let raw_manifest = pollster::block_on(reopened.raw_document_blob_manifest(
             reopened_project,
@@ -980,6 +988,24 @@ mod tests {
         ))
         .expect("list re-saved v3 docs");
         assert_eq!(saved_from_v3_docs.assets.len(), 2);
+        assert_eq!(
+            saved_from_v3_docs
+                .assets
+                .iter()
+                .find(|doc| doc.id == effect_id)
+                .and_then(|doc| doc.current_revision),
+            Some(pinned_effect_rev),
+            "v3 -> v3 Save As must preserve effect saved_revision"
+        );
+        assert_eq!(
+            saved_from_v3_docs
+                .assets
+                .iter()
+                .find(|doc| doc.id == raw_id)
+                .and_then(|doc| doc.current_revision),
+            Some(pinned_raw_rev),
+            "v3 -> v3 Save As must preserve raw saved_revision"
+        );
         drop(saved_from_v3);
         drop(reopened);
 

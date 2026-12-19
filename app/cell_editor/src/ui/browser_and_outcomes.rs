@@ -81,6 +81,12 @@ impl CellEditor {
                     return;
                 }
                 let begin_rename = matches!(&action, ProjectExplorerAction::BeginRename { .. });
+                let reveal_audio_inspector = matches!(
+                    &action,
+                    ProjectExplorerAction::Select { .. }
+                        | ProjectExplorerAction::OpenPreview { .. }
+                        | ProjectExplorerAction::OpenPinned { .. }
+                );
                 let inspected_key = match &action {
                     ProjectExplorerAction::Select { key }
                     | ProjectExplorerAction::OpenPreview { key }
@@ -95,6 +101,9 @@ impl CellEditor {
                     });
                 }
                 self.handle_explorer_action(&source_id, action);
+                if reveal_audio_inspector && self.audio_asset_version().is_some() {
+                    self.show_blueprint_sidebar_view("properties");
+                }
                 if begin_rename && source_id == "project" {
                     self.request_project_browser_rename_focus();
                 }

@@ -526,6 +526,16 @@ impl ProjectController {
         else {
             return outcome(format!("{} 不是可打开资源", entry.entry_key));
         };
+        if kind == AssetKind::Audio {
+            if let Some(source) = self.session.as_ref()
+                && let Some(documents) = source.document_session()
+                && let Err(error) = documents.authorize_asset_view(id)
+            {
+                return scene_port_outcome(error);
+            }
+            self.scene.browser_selection = Some(id);
+            return outcome(format!("已在属性面板预览 {}", target.display_name));
+        }
         let descriptor = self.editor_registry.route_asset(&kind, path.as_str());
         if let Some(source) = self.session.clone()
             && let Some(documents) = source.document_session()

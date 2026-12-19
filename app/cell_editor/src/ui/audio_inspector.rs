@@ -631,6 +631,22 @@ mod tests {
             }
             advance(&mut app);
         };
+        let opened = app.project_controller.handle(
+            "project",
+            ProjectExplorerAction::OpenPinned { key: key.clone() },
+        );
+        assert!(
+            opened.error_code.is_none(),
+            "opening audio asset in V3 project must not fail: {opened:?}"
+        );
+        app.handle_browser_action(ProjectBrowserAction::Explorer {
+            source_id: "project".into(),
+            action: ProjectExplorerAction::OpenPreview { key: key.clone() },
+        });
+        assert!(
+            app.tool_view_visible("properties"),
+            "opening audio asset should reveal the properties sidebar"
+        );
         app.handle_browser_action(ProjectBrowserAction::Explorer {
             source_id: "project".into(),
             action: ProjectExplorerAction::Select { key },

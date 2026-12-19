@@ -106,6 +106,38 @@ impl WebProjectSessionRegistry {
         self.publish_document(staging, domains).await
     }
 
+    pub(crate) async fn create_document_project_from_snapshot(
+        &self,
+        name: String,
+        snapshot: ProjectDocumentSnapshotState,
+        domains: Vec<Arc<dyn ProjectDomainAdapter>>,
+        command: ProjectCommandId,
+    ) -> Result<ProjectDocumentProjectHandle, ProjectStoreError> {
+        let operation = "save project as latest document format";
+        if name.trim().is_empty() || name.len() > 255 || name.chars().any(char::is_control) {
+            return Err(web_store_error(
+                operation,
+                WebProjectError::InvalidProjectName,
+            ));
+        }
+        let project = SystemIdGenerator.generate();
+        let staging = DocumentStaging::new(project, operation).await?;
+        if let Err(error) = documents::initialize_snapshot(
+            &staging.storage,
+            project,
+            &name,
+            snapshot,
+            &domains,
+            command,
+        )
+        .await
+        {
+            cleanup_import_storage(&staging.storage).await;
+            return Err(error);
+        }
+        self.publish_document(staging, domains).await
+    }
+
     pub(crate) async fn import_document_project(
         &self,
         request: crate::ProjectImportRequest,

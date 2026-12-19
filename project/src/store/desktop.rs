@@ -736,6 +736,30 @@ impl ProjectStoreProvider for DesktopProjectStoreProvider {
             .await
         })
     }
+
+    fn create_document_project_from_snapshot(
+        &self,
+        request: ProjectCreateRequest,
+        snapshot: crate::ProjectDocumentSnapshotState,
+        command: crate::ProjectCommandId,
+    ) -> ProjectStoreFuture<'_, crate::ProjectDocumentProjectHandle> {
+        Box::pin(async move {
+            let Some(ProjectLocator::DesktopPath(root)) = request.locator else {
+                return Err(ProjectStoreError::Unsupported {
+                    operation: "save project as without a desktop path",
+                });
+            };
+            let root = canonical_creation_target(&root)?;
+            crate::document_session::native::create_from_snapshot(
+                root,
+                request.name,
+                snapshot,
+                self.creation.domains()?,
+                command,
+            )
+            .await
+        })
+    }
     fn open_document_project(
         &self,
         locator: ProjectLocator,

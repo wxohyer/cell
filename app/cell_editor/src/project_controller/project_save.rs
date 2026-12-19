@@ -71,6 +71,103 @@ impl ProjectController {
         )
     }
 
+    pub fn save_project_as(&mut self, selection: ProjectSelection) -> ProjectControllerOutcome {
+        if let Some(outcome) = self.queued_effect_save_denial() {
+            return outcome;
+        }
+        if self.has_pending_operation() {
+            return outcome("项目操作正在进行，请稍候");
+        }
+        if let Some(outcome) = self.guard_document_recovery_transition() {
+            return outcome;
+        }
+        let Some(source) = self.session.clone() else {
+            return outcome("当前没有打开的项目");
+        };
+        let Some(provider) = self.provider.clone() else {
+            return outcome("项目存储服务未就绪");
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let ProjectSelection::NativePath(path) = selection else {
+                return outcome("Desktop 另存为需要原生 .cell 路径");
+            };
+            let root = std::path::PathBuf::from(path);
+            let name = root
+                .file_stem()
+                .and_then(|value| value.to_str())
+                .filter(|value| !value.is_empty())
+                .unwrap_or("Untitled")
+                .to_owned();
+            self.dispatch_task(
+                move || async move {
+                    let request = ProjectCreateRequest {
+                        name,
+                        locator: Some(ProjectLocator::DesktopPath(root.clone())),
+                    };
+                    let selected_at = std::time::Instant::now();
+                    match cell_project::ProjectLifecycleCommands::trusted_local(provider.as_ref())
+                        .save_project_as_document_project(source.as_ref(), request)
+                        .await
+                    {
+                        Ok(new_source) => match document_project::SelectedDocumentPort::mount(
+                            new_source,
+                            None,
+                            Some(root),
+                            selected_at,
+                        ) {
+                            Ok(session) => {
+                                saved_open::document_opened_event("另存为", session, None)
+                            }
+                            Err(error) => {
+                                ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error))
+                            }
+                        },
+                        Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error)),
+                    }
+                },
+                "正在以最新格式另存为项目…".into(),
+            )
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let ProjectSelection::WebProjectName(name) = selection else {
+                return outcome("Web 另存为需要逻辑项目名称");
+            };
+            let pending = format!("正在另存为 Web 项目“{}”…", name.trim());
+            let known = self.web.projects.clone();
+            let flush = self.browser_state_writer.flush(Duration::from_secs(2));
+            self.dispatch_task(
+                move || async move {
+                    let result = async {
+                        if !flush.await {
+                            return Err(ProjectTaskFailure::Internal(
+                                "浏览器状态仍在保存，暂未另存为项目，请稍后重试".into(),
+                            ));
+                        }
+                        let new_source = cell_project::ProjectLifecycleCommands::trusted_local(
+                            provider.as_ref(),
+                        )
+                        .save_project_as_document_project(
+                            source.as_ref(),
+                            ProjectCreateRequest {
+                                name,
+                                locator: None,
+                            },
+                        )
+                        .await
+                        .map_err(ProjectTaskFailure::Store)?;
+                        finish_web_document_open(&provider, new_source, known, "另存为", false)
+                            .await
+                    }
+                    .await;
+                    result.unwrap_or_else(ProjectTaskEvent::Failed)
+                },
+                pending,
+            )
+        }
+    }
+
     // Keep the exact ticket through a failed publication. Only the workbench
     // that issued this SaveAll may consume its recovered result.
     pub(super) fn dispatch_document_save(

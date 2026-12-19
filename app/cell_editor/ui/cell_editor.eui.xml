@@ -20,6 +20,7 @@
               <MenuItem key="file.import-project" icon-ref="cell/navigation/folder-open" label="导入项目…"/>
               <MenuItem key="file.import-function-package" icon-ref="cell/actions/add" label="导入函数包…"/>
               <MenuItem key="file.save-project" icon-ref="cell/actions/save" label="保存项目" extra="Ctrl+S"/>
+              <MenuItem key="file.save-project-as" icon-ref="cell/actions/save" label="另存为…" extra="Ctrl+Shift+S"/>
               <SubMenu key="file.export-saved-run" label="导出已保存运行包">
                 <MenuItem key="file.export-saved-native-run" label="Native…"/>
                 <MenuItem key="file.export-saved-web-run" label="Web…"/>

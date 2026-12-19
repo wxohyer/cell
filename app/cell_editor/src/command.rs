@@ -25,6 +25,7 @@ pub enum CellEditorCommand {
     ImportProject,
     ImportGlb,
     SaveProject,
+    SaveProjectAs,
     ExportSavedNativeRun,
     ExportSavedWebRun,
     ProjectSettings,
@@ -90,6 +91,7 @@ impl CellEditorCommand {
             Self::ImportProject => "file.import-project",
             Self::ImportGlb => "file.import-glb",
             Self::SaveProject => "file.save-project",
+            Self::SaveProjectAs => "file.save-project-as",
             Self::ExportSavedNativeRun => "file.export-saved-native-run",
             Self::ExportSavedWebRun => "file.export-saved-web-run",
             Self::ProjectSettings => "file.project-settings",
@@ -155,6 +157,7 @@ impl CellEditorCommand {
             Self::ImportProject => "导入项目…",
             Self::ImportGlb => "导入 GLB…",
             Self::SaveProject => "保存项目",
+            Self::SaveProjectAs => "另存为…",
             Self::ExportSavedNativeRun => "发布已保存项目（Native）…",
             Self::ExportSavedWebRun => "发布已保存项目（Web 目标）…",
             Self::ProjectSettings => "项目设置…",
@@ -219,6 +222,7 @@ impl CellEditorCommand {
             Self::NewProject => Some("CmdOrCtrl+Shift+N"),
             Self::OpenProject => Some("CmdOrCtrl+O"),
             Self::SaveProject => Some("CmdOrCtrl+S"),
+            Self::SaveProjectAs => Some("CmdOrCtrl+Shift+S"),
             Self::RunProject => Some("CmdOrCtrl+R"),
             Self::NewBlueprint => Some("CmdOrCtrl+Alt+B"),
             Self::NewUi => Some("CmdOrCtrl+Alt+U"),
@@ -293,6 +297,7 @@ impl CellEditorCommand {
             Self::NewProject => primary!("Shift+N"),
             Self::OpenProject => primary!("O"),
             Self::SaveProject => primary!("S"),
+            Self::SaveProjectAs => primary!("Shift+S"),
             Self::RunProject => primary!("R"),
             Self::NewBlueprint => primary!("Alt+B"),
             Self::NewUi => primary!("Alt+U"),
@@ -360,6 +365,7 @@ pub const FILE_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::ImportProject,
     CellEditorCommand::ImportGlb,
     CellEditorCommand::SaveProject,
+    CellEditorCommand::SaveProjectAs,
     CellEditorCommand::ExportSavedNativeRun,
     CellEditorCommand::ExportSavedWebRun,
     CellEditorCommand::ProjectSettings,
@@ -462,12 +468,14 @@ pub struct CellEditorCommandContext {
     pub destination: Option<ProjectBrowserEntryRef>,
     pub new_project: Option<ProjectSelection>,
     pub open_project: Option<ProjectSelection>,
+    pub save_project_as: Option<ProjectSelection>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProjectSelectionPurpose {
     Create,
     Open,
+    SaveAs,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -551,6 +559,7 @@ impl CellEditorCommandRegistry {
             CellEditorCommand::NewBlueprint,
             CellEditorCommand::NewUi,
             CellEditorCommand::NewScene,
+            CellEditorCommand::SaveProjectAs,
             CellEditorCommand::SaveProject,
             CellEditorCommand::Redo,
             CellEditorCommand::Undo,
@@ -654,6 +663,11 @@ impl CellEditorCommandRegistry {
             CellEditorCommand::NewParticleSystem => {
                 project.can_create_asset(ProjectAssetTemplate::ParticleSystem)
             }
+            CellEditorCommand::SaveProjectAs => {
+                project.has_open_project()
+                    && !project.has_pending_operation()
+                    && !project.has_pending_publication()
+            }
             CellEditorCommand::SaveProject
             | CellEditorCommand::CreateCheckpoint
             | CellEditorCommand::ImportImages
@@ -727,6 +741,14 @@ impl CellEditorCommandRegistry {
             }
 
             CellEditorCommand::SaveProject => project.save_project(),
+            CellEditorCommand::SaveProjectAs => {
+                let Some(selection) = context.save_project_as else {
+                    return CellEditorCommandExecution::NeedsProjectSelection(
+                        ProjectSelectionPurpose::SaveAs,
+                    );
+                };
+                project.save_project_as(selection)
+            }
             CellEditorCommand::ExportSavedNativeRun => {
                 project.export_saved_run_package(cell_blueprint_function::LibraryTarget::Native)
             }

@@ -49,7 +49,7 @@ pub use document_session::{
     PROJECT_DOCUMENT_IMPORT_MAX_ASSETS, PROJECT_DOCUMENT_IMPORT_MAX_BYTES,
     PROJECT_DOCUMENT_MAX_GROUPS, PROJECT_DOCUMENT_PAGE_MAX_BYTES,
     PROJECT_DOCUMENT_RESOURCE_MAX_BYTES, ProjectDocumentBaseline, ProjectDocumentBlobImport,
-    ProjectDocumentCommandReceipt, ProjectDocumentInitialState, ProjectDocumentList,
+    ProjectDocumentCommandReceipt, ProjectDocumentInitialState, ProjectDocumentSnapshotAsset, ProjectDocumentSnapshotState, canonicalize_latest_asset_kind, ProjectDocumentList,
     ProjectDocumentMaintenanceReceipt, ProjectDocumentMaintenanceStatus,
     ProjectDocumentPageChanges, ProjectDocumentPageEdit, ProjectDocumentPageGroup,
     ProjectDocumentPageSplice, ProjectDocumentPages, ProjectDocumentPreparedCommand,

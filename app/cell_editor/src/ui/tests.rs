@@ -961,7 +961,7 @@ fn macos_uses_native_file_edit_and_help_menus() {
             .collect::<Vec<_>>(),
         vec!["文件", "编辑", "运行", "视图", "帮助"]
     );
-    assert_eq!(groups[0].items.len(), 31);
+    assert_eq!(groups[0].items.len(), 32);
     assert_eq!(
         groups[0]
             .items
@@ -971,12 +971,13 @@ fn macos_uses_native_file_edit_and_help_menus() {
         1,
     );
     assert_eq!(
-        groups[0].items[5..9]
+        groups[0].items[5..10]
             .iter()
             .map(|item| item.command.as_str())
             .collect::<Vec<_>>(),
         vec![
             "file.save-project",
+            "file.save-project-as",
             "file.export-saved-native-run",
             "file.export-saved-web-run",
             "file.project-settings",

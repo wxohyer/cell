@@ -69,6 +69,41 @@ pub(crate) async fn initialize(
     .map_err(|error| store_error(operation, error))
 }
 
+pub(crate) async fn initialize_snapshot(
+    storage: &WebHybridStorage,
+    project: ProjectId,
+    name: &str,
+    snapshot: ProjectDocumentSnapshotState,
+    domains: &[Arc<dyn ProjectDomainAdapter>],
+    command: ProjectCommandId,
+) -> Result<(), ProjectStoreError> {
+    let operation = "save project as latest document format";
+    runtime::validate_snapshot(&snapshot).map_err(|error| store_error(operation, error))?;
+    let namespace = crate::host::DOCUMENT_OWNER_NAMESPACE;
+    let principal = crate::host::local_principal(project, namespace);
+    let mut policies = PolicySet::new();
+    crate::host::bootstrap_local_policy(project, &mut policies, &principal, namespace).map_err(
+        |error| {
+            ProjectStoreError::provider_with_code(
+                ProjectStoreErrorCode::PermissionDenied,
+                operation,
+                error,
+            )
+        },
+    )?;
+    runtime::initialize_snapshot(
+        &ProjectPublisher::new(BorrowedStorage(storage)),
+        project,
+        name,
+        snapshot,
+        domains,
+        policies,
+        command,
+    )
+    .await
+    .map_err(|error| store_error(operation, error))
+}
+
 pub(crate) async fn open(
     database: &str,
     project: ProjectId,

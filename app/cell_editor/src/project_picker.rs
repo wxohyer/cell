@@ -40,6 +40,12 @@ impl ProjectPicker for PlatformProjectPicker {
             ProjectSelectionPurpose::Open => rfd::FileDialog::new()
                 .set_title("打开 Cell 项目目录")
                 .pick_folder(),
+            ProjectSelectionPurpose::SaveAs => rfd::FileDialog::new()
+                .set_title("另存为 Cell 项目")
+                .add_filter("Cell Project", &["cell"])
+                .set_file_name("Untitled.cell")
+                .save_file()
+                .map(ensure_cell_extension),
         };
         selected.map_or(ProjectSelectionResult::Cancelled, |path| {
             ProjectSelectionResult::Selected(ProjectSelection::NativePath(

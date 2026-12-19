@@ -199,10 +199,7 @@ SavedSelection 的重放子任务仍使用原先独立的受控 Box 容器，只
 Entry 的归档恢复和 SavedAbsent 原始来源验证也仅在实际分支创建受控子任务，保留
 原参数、来源与验证顺序，以及全部 Work／Stage／Resident 预付和 32 KiB 容器上限。
 上述计费节省不等同于 RSS，
-不减少鲜读验证、重置预算、删减历史或改变恢复结果。定向验证见
-[Image 库存测试](../src/reference_format/load_image_inventory_tests.rs)、
-[Saved baseline 测试](../src/reference_format/load_saved_baseline_tests.rs)及
-[冷 future 门](../src/reference_format/load_future_budget_tests.rs)。
+不减少鲜读验证、重置预算、删减历史或改变恢复结果。定向验证（V2 `reference_format` 相关单测已随纯 V3 清理移除）：Image 库存测试、Saved baseline 测试及冷 future 门。
 
 当前领域身份比较允许 Adapter 返回与其当前 `domain()` 相同的只读借用名称；
 该窄接口默认关闭，并要求返回过程无分配。Core 每次仍重新查询持久化 descriptor
@@ -210,8 +207,7 @@ Entry 的归档恢复和 SavedAbsent 原始来源验证也仅在实际分支创�
 version，不缓存当前身份。原身份比较 Work／Stage 预付保留；只在确实借用名称时
 不消费原临时身份 String 的 Resident，默认返回 None 时保持原完整收费和 owning
 `domain()` 调用。材料鲜读、权限、当前能力与 profile 复核均不因借用而省略。
-见[领域身份预算回归](../src/reference_format/load_entry_reuse_domain_identity_tests.rs)及
-[Blueprint 实际分配对照](../../editor/blueprint/src/project_adapter_domain_identity_tests.rs)。
+见 [Blueprint 实际分配对照](../../editor/blueprint/src/project_adapter_domain_identity_tests.rs)（V2 领域身份预算回归测试已随纯 V3 清理移除）。
 
 完整保存后恢复及历史往返进一步区分预算预留与实际消费。canonical 正文的
 Work／Stage 仍锁定原 `16 × bound + 65536` 临时工作上界；Resident 只需覆盖
@@ -226,15 +222,13 @@ Work／Stage 仍锁定原 `16 × bound + 65536` 临时工作上界；Resident �
 实际分配及容量守卫成功后，按整个新 buffer 的真实 capacity 和载体余量结算；
 不扣旧 buffer、不继承 clone/import 的付款、不改变账本事实或验证信用。失败仍消费
 完整预留，已发生费用不退回。对应回归检查先拒绝、累计扩容、失败和容量边界，见
-[canonical 预算测试](../src/reference_resource_save_budget_tests.rs)和
-[历史复用预算测试](../src/reference_format/history_ledger/reuse_tests.rs)。
+[canonical 预算测试](../src/reference_resource_save_budget_tests.rs)（V2 历史复用预算测试已随纯 V3 清理移除）。
 
 Saved 的 acted proof 仅在同一已取得资格的 SavedImages resolver、原 Delta 与当前
 Full 完整等价时，移动已经生成并付费的旧 canonical Vec 给随后一次比较使用。
 目标的完整 Ref、record／Body／Adapter 身份与实际鲜读凭据均须一致；Saved content
 真实读取后重新检查当前资格和 profile。普通路径、未 opt-in、相同 Ref 与 exact
-缓存命中保留原算法；最后 RawBody 读取和独立 frozen 比较继续执行。
-见[真实移交回归](../src/reference_format/load_saved_canonical_handoff_integration_tests.rs)。
+缓存命中保留原算法；最后 RawBody 读取和独立 frozen 比较继续执行（V2 真实移交回归测试已随纯 V3 清理移除）。
 
 空辅助内容验证使用独立、默认 false 的无分配合同，不借 SavedImages 资格少计费用。
 Blueprint 的 begin hook 继承原 `Ok(None)`，没有辅助验证器或正文分配。Core 仍保留
@@ -242,16 +236,14 @@ Blueprint 的 begin hook 继承原 `Ok(None)`，没有辅助验证器或正文�
 辅助费用与环境准备费用也保持；同步 callback 得到与原路径相同的可用额度。
 只有实际成功返回 None 且资格仍有效时，未使用的正文预留才不消费。错误、意外 Some
 或资格变化均完整计费，Some 仍执行 finish 后拒绝。默认 Adapter 和非空辅助内容
-继续执行原全部读取、hash、逐块与跨块验证。见[辅助验证预算](../src/reference_format/saved_anchor.rs)
-及[六项边界回归](../src/reference_format/saved_anchor/auxiliary_budget_tests.rs)。
+继续执行原全部读取、hash、逐块与跨块验证。见[辅助验证预算](../src/reference_format/saved_anchor.rs)（V2 六项边界回归测试已随纯 V3 清理移除）。
 
 历史树恢复使用有界的迭代后序遍历，每个 undo／redo 根只分配一次由原预算预付的
 walker Future；每条叶子的 retained／ordinary Future 内联在这个已付费容器中。
 原叶子的 Work／Stage 和 32 KiB 类型门保持，新增的 33 帧显式栈独立预付实际容量。
 只有确实不再分配的逐叶 Box 不再消费 Resident；Saved／Full 等子路径保留原容器。
 节点仍按原左到右 DFS 鲜读与记账，两个根共享重复节点和 Entry 检查；原深度、AVL、
-计数、费用与完整历史树校验顺序保持。见[有界历史遍历](../src/reference_format/load_history_walk.rs)
-及[真实遍历回归](../src/reference_format/load_history_walk_tests.rs)。
+计数、费用与完整历史树校验顺序保持。见[有界历史遍历](../src/reference_format/load_history_walk.rs)（V2 真实遍历回归测试已随纯 V3 清理移除）。
 
 
 ## 既有会话读取与命令 API

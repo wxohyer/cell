@@ -8,7 +8,7 @@
   - 正式产品 `ProjectSession` / `ProjectDocumentSession` 装配（[session_api.rs](src/session_api.rs)、[document_port.rs](src/document_port.rs)）。
   - 自动化协议、权限判定、回执与执行引擎（`automation`）。
   - 无窗口长会话宿主 `HeadlessHost` 与可插拔运行驱动接口 `HeadlessRuntimeFactory` / `HeadlessRuntimeDriver`（[headless.rs](src/headless.rs)）。
-  - 会话恢复调度（[session_recovery_host.rs](src/session_recovery_host.rs)）、项目生命周期、发布与 `.cellpack` 交换、glTF 源读取、函数库目录与运行输出窗口观察。
+  - 项目生命周期、发布与 `.cellpack` 交换、glTF 源读取、函数库目录与运行输出窗口观察。
 - **不负责**：
   - 不依赖 `wgpu`、`render`、`pathtrace`、`eui_winit`、`rfd`、`cell_audio`、`cell_icons/builtin`、`frontend/*` 或 `wasmtime`/`cranelift`。
   - 不另建第二套作品权威、历史或持久化通道；一切作品修改仍经 `ProjectSession` / `ProjectDocumentSession` 的正式 Command 路径。

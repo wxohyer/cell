@@ -143,6 +143,10 @@ pub struct ProjectDocumentSnapshotAsset {
     /// Original saved revision ID to preserve so pinned dependency references
     /// inside other documents remain valid after Save As.
     pub saved_revision: Option<db::AssetRevisionId>,
+    /// Whether this asset must be stored in raw-blob mode (preserving its
+    /// raw revision manifest for preview/catalog dependency resolution) rather
+    /// than encoded into domain document pages.
+    pub store_as_raw: bool,
     pub blobs: Vec<ProjectDocumentBlobImport>,
 }
 
@@ -152,14 +156,6 @@ pub struct ProjectDocumentSnapshotState {
     pub source_manifest: ProjectManifest,
     pub explicit_folders: std::collections::BTreeSet<db::AssetPath>,
     pub assets: Vec<ProjectDocumentSnapshotAsset>,
-}
-
-/// Normalize legacy asset kinds to the current canonical AssetKind.
-pub fn canonicalize_latest_asset_kind(kind: db::AssetKind) -> db::AssetKind {
-    match kind {
-        db::AssetKind::Custom(ref name) if name == "cell.effect" => db::AssetKind::Effect,
-        other => other,
-    }
 }
 
 /// A new asset with canonical content and an allocated exact revision.

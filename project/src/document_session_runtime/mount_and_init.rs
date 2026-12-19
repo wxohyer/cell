@@ -677,11 +677,10 @@ pub(in super::super) async fn initialize_snapshot<S: AsyncStorage>(
     let mut domain_budget = crate::budget::ColdDomainBudget::new();
 
     for item in snapshot.assets {
-        let mut asset = item.asset;
-        asset.kind = canonicalize_latest_asset_kind(asset.kind);
+        let asset = item.asset;
         let adapter = domains.iter().find(|adapter| adapter.supports(&asset.kind));
-        let use_domain_pages = adapter
-            .is_some_and(|adapter| adapter.supports_document_pages_for_kind(&asset.kind))
+        let use_domain_pages = !item.store_as_raw
+            && adapter.is_some_and(|adapter| adapter.supports_document_pages_for_kind(&asset.kind))
             && item.blobs.is_empty();
 
         let record = AssetRecord {

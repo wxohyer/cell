@@ -389,8 +389,9 @@ impl<'a> ProjectLifecycleCommands<'a> {
     }
 }
 
-/// Capture the full Author state of an open project (v1 or v3), normalizing
-/// legacy asset kinds to the latest canonical kinds.
+/// Capture the full Author state of an open v3 document project faithfully,
+/// preserving each asset's exact kind, saved revision, and raw-vs-paged
+/// storage representation.
 pub(crate) async fn capture_document_session_save_as_snapshot(
     doc: &dyn crate::ProjectDocumentSessionPort,
     context: cell_storage::OperationContext,
@@ -398,7 +399,7 @@ pub(crate) async fn capture_document_session_save_as_snapshot(
     use crate::{
         ProjectAuthorDocumentRequest, ProjectDocumentBlobImport, ProjectDocumentSnapshotAsset,
         ProjectDocumentSnapshotState, ProjectDocumentSource, ProjectResourceBlobRequest,
-        ProjectSessionErrorCode, ProjectSessionPortError, canonicalize_latest_asset_kind,
+        ProjectSessionErrorCode, ProjectSessionPortError,
     };
     const OP: &str = "capture project for save as";
     const MAX_READ_BYTES: u64 = 256 << 20;
@@ -450,6 +451,7 @@ pub(crate) async fn capture_document_session_save_as_snapshot(
             } else {
                 None
             };
+            let is_raw = raw_manifest.is_some();
             let (bytes, blobs) = if let Some(raw_manifest) = raw_manifest {
                 let saved_rev = record.current_revision.ok_or_else(|| {
                     ProjectSessionPortError::new(
@@ -520,7 +522,7 @@ pub(crate) async fn capture_document_session_save_as_snapshot(
             assets.push(ProjectDocumentSnapshotAsset {
                 asset: db::AssetImport {
                     id: record.id,
-                    kind: canonicalize_latest_asset_kind(record.kind),
+                    kind: record.kind,
                     path: record.path,
                     display_name: record.display_name,
                     tags: record.tags,
@@ -528,6 +530,7 @@ pub(crate) async fn capture_document_session_save_as_snapshot(
                     bytes,
                 },
                 saved_revision: record.current_revision,
+                store_as_raw: is_raw,
                 blobs,
             });
         }
@@ -548,7 +551,7 @@ pub async fn capture_project_save_as_snapshot(
         ProjectAuthorDocumentRequest, ProjectDocumentBlobImport, ProjectDocumentSnapshotAsset,
         ProjectDocumentSnapshotState, ProjectEntryKind, ProjectEntryRef,
         ProjectResourceBlobRequest, ProjectRevision, ProjectSessionErrorCode,
-        ProjectSessionPortError, canonicalize_latest_asset_kind,
+        ProjectSessionPortError,
     };
     const OP: &str = "capture project for save as";
     const MAX_READ_BYTES: u64 = 256 << 20;
@@ -650,10 +653,29 @@ pub async fn capture_project_save_as_snapshot(
             }
             (author.document.bytes.as_ref().clone(), aux_blobs)
         };
+        let is_paged_document_kind = matches!(
+            &record.kind,
+            db::AssetKind::Scene
+                | db::AssetKind::Blueprint
+                | db::AssetKind::Prefab
+                | db::AssetKind::Effect
+        ) || matches!(
+            &record.kind,
+            db::AssetKind::Custom(name)
+                if matches!(
+                    name.as_str(),
+                    "cell.effect"
+                        | "ui"
+                        | "render_recipe"
+                        | "blueprint_library"
+                        | "function_package"
+                )
+        );
+        let store_as_raw = is_opaque || !blobs.is_empty() || !is_paged_document_kind;
         assets.push(ProjectDocumentSnapshotAsset {
             asset: db::AssetImport {
                 id: record.id,
-                kind: canonicalize_latest_asset_kind(record.kind.clone()),
+                kind: record.kind.clone(),
                 path: record.path.clone(),
                 display_name: record.display_name.clone(),
                 tags: record.tags.clone(),
@@ -661,6 +683,7 @@ pub async fn capture_project_save_as_snapshot(
                 bytes,
             },
             saved_revision: record.current_revision,
+            store_as_raw,
             blobs,
         });
     }
@@ -784,15 +807,9 @@ mod tests {
         let saved_as_root = dir.path().join("SavedCopy.cell");
         let provider = crate::DesktopProjectStoreProvider::new();
 
-        // 1. Verify canonicalize_latest_asset_kind normalizes legacy cell.effect -> Effect.
-        assert_eq!(
-            crate::canonicalize_latest_asset_kind(db::AssetKind::Custom("cell.effect".into())),
-            db::AssetKind::Effect
-        );
-
-        // 2. Verify create_document_project_from_snapshot writes latest v3 format,
-        //    normalizes legacy asset kinds, and preserves manifest settings, folders,
-        //    and raw + auxiliary blobs.
+        // 1. Verify create_document_project_from_snapshot writes latest v3 format,
+        //    faithfully preserves asset kinds, saved revisions, raw-vs-paged storage mode
+        //    (including raw Material without auxiliary blobs), manifest settings, and folders.
         let mut source_manifest =
             db::ProjectManifest::new(SystemIdGenerator.generate(), "Original");
         source_manifest.raytracing_enabled = true;
@@ -800,11 +817,14 @@ mod tests {
 
         let effect_id: db::AssetId = SystemIdGenerator.generate();
         let raw_id: db::AssetId = SystemIdGenerator.generate();
+        let raw_material_id: db::AssetId = SystemIdGenerator.generate();
         let pinned_effect_rev: db::AssetRevisionId = SystemIdGenerator.generate();
         let pinned_raw_rev: db::AssetRevisionId = SystemIdGenerator.generate();
+        let pinned_material_rev: db::AssetRevisionId = SystemIdGenerator.generate();
         let aux_blob = b"auxiliary-texture-bytes".to_vec();
         let aux_digest = db::BlobId::for_bytes(&aux_blob);
         let raw_body = b"primary-raw-payload".to_vec();
+        let material_body = br#"{"format":"cell-material","version":1}"#.to_vec();
         let effect_body = br#"{"name":"LegacyFire","version":1}"#.to_vec();
 
         let mut explicit_folders = BTreeSet::new();
@@ -826,6 +846,22 @@ mod tests {
                         bytes: effect_body.clone(),
                     },
                     saved_revision: Some(pinned_effect_rev),
+                    store_as_raw: false,
+                    blobs: Vec::new(),
+                },
+                crate::ProjectDocumentSnapshotAsset {
+                    asset: db::AssetImport {
+                        id: raw_material_id,
+                        kind: db::AssetKind::Material,
+                        path: db::AssetPath::new("Materials/Body.cellmaterial")
+                            .expect("material path"),
+                        display_name: "Body".into(),
+                        tags: BTreeSet::new(),
+                        message: String::new(),
+                        bytes: material_body.clone(),
+                    },
+                    saved_revision: Some(pinned_material_rev),
+                    store_as_raw: true,
                     blobs: Vec::new(),
                 },
                 crate::ProjectDocumentSnapshotAsset {
@@ -839,6 +875,7 @@ mod tests {
                         bytes: raw_body.clone(),
                     },
                     saved_revision: Some(pinned_raw_rev),
+                    store_as_raw: true,
                     blobs: vec![crate::ProjectDocumentBlobImport {
                         reference: db::BlobReference {
                             role: "image.pixels".into(),
@@ -899,16 +936,34 @@ mod tests {
             64,
         ))
         .expect("list docs");
-        assert_eq!(docs.assets.len(), 2);
+        assert_eq!(docs.assets.len(), 3);
 
         let saved_effect = docs
             .assets
             .iter()
             .find(|doc| doc.id == effect_id)
             .expect("effect asset preserved");
-        assert_eq!(saved_effect.kind, db::AssetKind::Effect);
+        assert_eq!(saved_effect.kind, db::AssetKind::Custom("cell.effect".into()));
         assert_eq!(saved_effect.path.as_str(), "Effects/Fire/Flame.effect");
         assert_eq!(saved_effect.current_revision, Some(pinned_effect_rev));
+
+        let saved_material = docs
+            .assets
+            .iter()
+            .find(|doc| doc.id == raw_material_id)
+            .expect("material asset preserved");
+        assert_eq!(saved_material.kind, db::AssetKind::Material);
+        assert_eq!(saved_material.current_revision, Some(pinned_material_rev));
+        let material_raw_manifest = pollster::block_on(reopened.raw_document_blob_manifest(
+            reopened_project,
+            raw_material_id,
+            pinned_material_rev,
+            reopened_revision,
+            cell_storage::OperationContext::default(),
+        ))
+        .expect("read material raw manifest")
+        .expect("raw material must keep raw_document_blob_manifest");
+        assert!(material_raw_manifest.iter().any(|b| b.role == "content"));
 
         let saved_raw = docs
             .assets
@@ -987,7 +1042,21 @@ mod tests {
             128,
         ))
         .expect("list re-saved v3 docs");
-        assert_eq!(saved_from_v3_docs.assets.len(), 2);
+        assert_eq!(saved_from_v3_docs.assets.len(), 3);
+        let saved_v3_project = saved_from_v3_manifest.project_id;
+        let saved_v3_rev = saved_from_v3.current_revision().expect("re-saved v3 rev");
+        assert!(
+            pollster::block_on(saved_from_v3.raw_document_blob_manifest(
+                saved_v3_project,
+                raw_material_id,
+                pinned_material_rev,
+                saved_v3_rev,
+                cell_storage::OperationContext::default(),
+            ))
+            .expect("read re-saved material raw manifest")
+            .is_some(),
+            "v3 -> v3 Save As must preserve raw storage mode for Material"
+        );
         assert_eq!(
             saved_from_v3_docs
                 .assets

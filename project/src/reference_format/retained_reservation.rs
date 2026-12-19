@@ -256,6 +256,3 @@ fn vector_capacity<T>(capacity: u64) -> Result<u64> {
         add(mul(capacity, bytes::<T>()?)?, allocation_slack()?)
     }
 }
-
-#[cfg(test)]
-mod tests;

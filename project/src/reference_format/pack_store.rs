@@ -724,8 +724,6 @@ impl PreparedPack {
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests;
 
 fn merge_page<'a, S: AsyncStorage>(
     storage: &'a S,

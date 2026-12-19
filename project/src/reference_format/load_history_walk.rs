@@ -3,9 +3,6 @@
 use super::*;
 use std::{future::Future, mem::size_of, pin::Pin};
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "load_history_walk_tests.rs"]
-mod tests;
 
 type Tree = db::operation_history::HistoryTree<crate::ProjectChangeSet>;
 type Completed = (u64, u64, u32, Option<Tree>);

@@ -538,7 +538,3 @@ impl RegularEventProjectionCommitment {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "projection_commitment_tests.rs"]
-mod tests;

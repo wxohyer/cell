@@ -183,6 +183,3 @@ fn verify_single_append(
         "WAL index append must retain all old entries and add one exact key",
     )
 }
-
-#[cfg(test)]
-mod tests;

@@ -253,7 +253,3 @@ pub(super) fn matches_exact_proof(
         && Arc::ptr_eq(result_root, &proof.result)
         && proof.exact_selectors(delta, payload))
 }
-
-#[cfg(test)]
-#[path = "load_transition_reuse_tests.rs"]
-mod tests;

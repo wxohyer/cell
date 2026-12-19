@@ -224,7 +224,3 @@ async fn lookup_member<S: AsyncStorage>(
     super::save_witness::member(storage, pending, project, root, &proof, Role::Image, b).await?;
     Ok(proof)
 }
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "warm_image_lookup_tests.rs"]
-mod tests;

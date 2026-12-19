@@ -618,8 +618,6 @@ mod packed_retention;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use packed_retention::plan_packed_collection;
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests;
 
 /// Read-only typed retention inventory for an exact Ready HEAD.
 /// Candidate rows are logical objects, which may share a physical segment

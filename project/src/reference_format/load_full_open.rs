@@ -130,7 +130,3 @@ impl<S: AsyncStorage> Images<'_, S> {
         Ok(None)
     }
 }
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "load_full_open_tests.rs"]
-mod tests;

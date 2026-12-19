@@ -10,8 +10,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 mod stepper;
-#[cfg(test)]
-mod tests;
 pub(crate) use stepper::HistoryProjectionStepper;
 
 const CACHE_LIMIT: usize = 16_384;

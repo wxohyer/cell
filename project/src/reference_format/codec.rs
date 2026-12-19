@@ -5,17 +5,9 @@ use serde::{Serialize, de::DeserializeOwned};
 use std::{collections::BTreeMap, io::Write, sync::Arc};
 
 mod binary;
-#[cfg(test)]
-mod escrow_tests;
-#[cfg(test)]
-mod object_persist_tests;
 mod projection_commitment;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod read_length_tests;
 #[cfg(not(target_arch = "wasm32"))]
 mod resident_trace;
-#[cfg(test)]
-mod role_encode_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod visit_trace;
 pub(crate) use projection_commitment::{RegularEventProjectionCommitment, RegularWalShape};

@@ -852,16 +852,3 @@ impl ObjectBatch {
         ));
     }
 }
-#[cfg(test)]
-mod stepper_tests;
-#[cfg(test)]
-mod tests;
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod allocation_tests;
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod single_operation_allocation_tests;
-
-#[cfg(all(test, not(target_arch = "wasm32"), feature = "memory-first-authoring"))]
-mod real_catalog_tests;

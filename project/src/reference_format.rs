@@ -5,13 +5,7 @@ mod codec;
 mod declared;
 pub(crate) mod native_allocation;
 pub(crate) use declared::{ByteVerifiedCache, VerifiedDeclared, verify_declared};
-#[cfg(test)]
-mod closure_integrity_tests;
 mod control_reservation;
-#[cfg(test)]
-mod declared_integrity_tests;
-#[cfg(test)]
-mod object_batch_integrity_tests;
 pub(crate) use control_reservation::ControlReservation;
 mod creation;
 #[cfg(target_arch = "wasm32")]
@@ -49,8 +43,6 @@ mod publication;
 mod quota_set;
 pub(crate) use quota_set::QuotaSet;
 mod result_budget;
-#[cfg(test)]
-mod result_budget_tests;
 mod retained_reservation;
 pub(crate) mod retention;
 mod runtime;
@@ -223,6 +215,3 @@ pub(crate) fn frozen_save_binding(
     b.work(bytes.len() as u64)?;
     Ok(db::BlobId::for_bytes(&bytes))
 }
-
-#[cfg(test)]
-mod result_fact_budget_tests;

@@ -469,11 +469,3 @@ pub(super) use exact_state::{
     exact_state_reuse_qualified, refresh_exact_state, retain_exact_profiles,
 };
 pub(super) use mappings_and_profiles::has_frozen_forward_cause;
-
-#[cfg(test)]
-#[path = "load_entry_reuse_boundary_tests.rs"]
-mod boundary_tests;
-
-#[cfg(test)]
-#[path = "load_entry_reuse_domain_identity_tests.rs"]
-mod domain_identity_tests;

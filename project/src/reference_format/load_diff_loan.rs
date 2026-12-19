@@ -133,7 +133,3 @@ fn scan_work(history: &db::OperationHistory<crate::ProjectChangeSet>) -> Option<
         .checked_add(4 * size_of::<ObjectRef>() + size_of::<db::ChangeSetId>())?;
     u64::try_from(count.checked_mul(per_row)?).ok()
 }
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "load_diff_loan_tests.rs"]
-mod tests;

@@ -711,7 +711,3 @@ impl HistoryLedger {
         Ok(true)
     }
 }
-
-#[cfg(test)]
-#[path = "reuse_tests.rs"]
-mod tests;

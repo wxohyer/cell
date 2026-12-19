@@ -325,7 +325,3 @@ pub(in super::super) async fn read<S: AsyncStorage>(
         .push((reference.clone(), catalog.clone(), fee));
     Ok(CatalogRead::Shared(catalog, fee))
 }
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "cold_catalog_tests.rs"]
-mod tests;

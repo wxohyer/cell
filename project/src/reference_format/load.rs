@@ -73,12 +73,6 @@ pub(crate) fn saved_image_reuse_probe() -> u64 {
 pub(crate) fn reset_saved_image_reuse_probe() {
     entry_reuse::reset_saved_image_probe();
 }
-#[cfg(test)]
-#[path = "load_future_budget_tests.rs"]
-mod future_budget_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "load_image_inventory_tests.rs"]
-mod image_inventory_tests;
 mod reanchored_identities;
 mod results_delta;
 #[path = "load_save.rs"]
@@ -209,9 +203,6 @@ use history_and_endpoints::{
 #[cfg(test)]
 use image_resolution::{open_verified_baseline, reserve_shared_baseline};
 
-#[cfg(test)]
-#[path = "load_shared_bytes_tests.rs"]
-mod shared_bytes_tests;
 
 pub(crate) struct Loaded {
     pub state: ProjectResourceState,

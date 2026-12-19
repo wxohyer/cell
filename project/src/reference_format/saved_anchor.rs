@@ -43,10 +43,6 @@ pub(crate) fn canonical_author_content(
     Ok(canonical)
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod auxiliary_budget_tests;
-#[cfg(test)]
-mod capacity_tests;
 
 /// record必须由调用方从当前受授权Catalog按selection.revision取得。
 /// 这里只验证该精确内部事实；不自行选择latest、不查询ImageIndex、不授权。

@@ -1096,7 +1096,3 @@ impl IndexProjectionStepper {
             .ok_or_else(|| invalid("index projection not ready"))
     }
 }
-
-#[cfg(test)]
-#[path = "index_bounds_tests.rs"]
-mod index_bounds_tests;

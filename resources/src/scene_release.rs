@@ -132,7 +132,7 @@ pub async fn prepare_release_scene_with_cache(
             ) || matches!(&input.kind, AssetKind::Custom(kind) if kind == "cell.effect")
             {
                 let descriptor = AssetDocument::decode(&input.descriptor).map_err(invalid)?;
-                if descriptor.kind() != input.kind {
+                if !asset_kinds_compatible(&input.kind, &descriptor.kind()) {
                     return Err(invalid(
                         "release kind differs from canonical asset document",
                     ));
@@ -354,7 +354,7 @@ fn collect_exact_scene_closure(
         ) || matches!(&input.kind, AssetKind::Custom(kind) if kind == "cell.effect")
         {
             let document = AssetDocument::decode(&input.descriptor).map_err(invalid)?;
-            if document.kind() != input.kind {
+            if !asset_kinds_compatible(&input.kind, &document.kind()) {
                 return Err(invalid(
                     "release kind differs from canonical asset document",
                 ));
@@ -425,12 +425,19 @@ fn validate_dependencies(
         if dependency
             .expected_kind
             .as_ref()
-            .is_some_and(|kind| *kind != actual.kind)
+            .is_some_and(|kind| !asset_kinds_compatible(kind, &actual.kind))
         {
             return Err(invalid("release Scene dependency kind mismatch"));
         }
     }
     Ok(())
+}
+fn is_effect_kind(kind: &AssetKind) -> bool {
+    matches!(kind, AssetKind::Effect)
+        || matches!(kind, AssetKind::Custom(name) if name == "cell.effect")
+}
+fn asset_kinds_compatible(expected: &AssetKind, actual: &AssetKind) -> bool {
+    expected == actual || (is_effect_kind(expected) && is_effect_kind(actual))
 }
 fn chosen(snapshot: &SceneRuntimeSnapshot, version: ResourceVersion) -> bool {
     snapshot
@@ -446,7 +453,7 @@ fn admit_asset(
     assets: &[SceneReleaseAsset],
 ) -> Result<(), ResourceError> {
     let document = AssetDocument::decode(&input.descriptor).map_err(invalid)?;
-    if document.kind() != input.kind {
+    if !asset_kinds_compatible(&input.kind, &document.kind()) {
         return Err(invalid(
             "release kind differs from canonical asset document",
         ));

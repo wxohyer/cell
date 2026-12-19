@@ -140,7 +140,7 @@ impl AssetResourceSnapshot {
         if !matches!(
             kind,
             AssetKind::Model | AssetKind::Material | AssetKind::Texture
-        ) && kind != crate::effect_asset_kind()
+        ) && !crate::is_effect_asset_kind(&kind)
         {
             return Err(error(
                 Code::InvalidRequest,
@@ -246,7 +246,7 @@ impl AssetResourceSnapshot {
             result
                 .materials
                 .values()
-                .filter(|_| result.kind != crate::effect_asset_kind())
+                .filter(|_| !crate::is_effect_asset_kind(&result.kind))
                 .map(AsRef::as_ref),
             result.effects.values().map(AsRef::as_ref),
             |r| result.resolve_version(r),

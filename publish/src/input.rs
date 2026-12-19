@@ -652,7 +652,7 @@ pub async fn resolve_asset(
             let existing: &FrozenRunAsset = existing;
             if required_kind
                 .as_ref()
-                .is_some_and(|kind| kind != &existing.kind)
+                .is_some_and(|kind| !scene_editor::asset_kinds_compatible(kind, &existing.kind))
             {
                 return Err(error(
                     ProjectSessionErrorCode::InvalidTarget,
@@ -694,7 +694,7 @@ pub async fn resolve_asset(
         };
         if required_kind
             .as_ref()
-            .is_some_and(|kind| kind != &metadata.kind)
+            .is_some_and(|kind| !scene_editor::asset_kinds_compatible(kind, &metadata.kind))
         {
             return Err(error(
                 ProjectSessionErrorCode::InvalidTarget,

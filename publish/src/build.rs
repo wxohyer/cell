@@ -951,14 +951,14 @@ async fn publish_3d(
     chunks: &mut BuildChunks,
     payloads: &mut Vec<String>,
 ) -> Result<DomainCodec, String> {
-    let original = if asset.kind == scene_editor::effect_asset_kind() {
+    let original = if scene_editor::is_effect_asset_kind(&asset.kind) {
         scene_editor::EffectAdapter::new()
             .decode(&asset.bytes)
             .map_err(|error| error.to_string())?
     } else {
         cell_3d::asset::AssetDocument::decode(&asset.bytes).map_err(|error| error.to_string())?
     };
-    if original.kind() != asset.kind {
+    if !scene_editor::asset_kinds_compatible(&asset.kind, &original.kind()) {
         return Err("3D descriptor kind differs from exact source directory".into());
     }
     // Public compiled inputs can supply a stale reference list. An unrelated

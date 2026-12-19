@@ -157,7 +157,7 @@ pub(crate) fn validate(
             continue;
         };
         if let Some(d) = descriptors.get(fx.effect.asset, fx.effect.revision) {
-            if d.kind != crate::effect_asset_kind() {
+            if !crate::is_effect_asset_kind(&d.kind) {
                 return Err(invalid("Effect reference kind mismatch"));
             }
             let AssetData::Effect(effect) = AssetDocument::decode(&d.bytes).map_err(invalid)?.data

@@ -6,6 +6,7 @@
 extern crate self as cell_project;
 
 mod access;
+mod budget;
 mod change_set;
 mod command;
 mod creation_recovery;

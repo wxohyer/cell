@@ -327,8 +327,8 @@ impl<S: AsyncStorage> Session<S> {
             .find(|adapter| adapter.supports(&metadata.kind))
             .cloned()
             .ok_or_else(|| unsupported("no domain adapter for the selected document"))?;
-        let mut domain_budget = crate::reference_format::Budget::cold();
-        crate::domain_preparation::prepare_environment(adapter.as_ref(), &mut domain_budget)?;
+        let mut domain_budget = crate::budget::ColdDomainBudget::new();
+        domain_budget.prepare_environment(adapter.as_ref())?;
         let body = if let Some(revision) = raw {
             if !adapter.supports_document_pages_for_kind(&metadata.kind) {
                 return Err(unsupported("immutable resource has no paged editor"));

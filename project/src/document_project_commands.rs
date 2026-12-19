@@ -1032,8 +1032,8 @@ impl<S: AsyncStorage> Session<S> {
         }
         let (adapter, upper) = self.creation_adapter(&kind)?;
         let adapter = Arc::clone(adapter);
-        let mut domain_budget = crate::reference_format::Budget::cold();
-        crate::domain_preparation::prepare_environment(adapter.as_ref(), &mut domain_budget)?;
+        let mut domain_budget = crate::budget::ColdDomainBudget::new();
+        domain_budget.prepare_environment(adapter.as_ref())?;
         let footprint = (upper as u64 * 2 + 128) * 16;
         domain_budget.work(footprint)?;
         domain_budget.stage(footprint)?;

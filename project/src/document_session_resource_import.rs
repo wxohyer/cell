@@ -322,7 +322,7 @@ impl<S: AsyncStorage> Session<S> {
             segments: Vec::new(),
         };
         let mut changes = Vec::new();
-        let mut domain_budget = crate::reference_format::Budget::cold();
+        let mut domain_budget = crate::budget::ColdDomainBudget::new();
         let mut references_left = MAX_REFERENCE_COUNT;
         let mut inserted = Vec::with_capacity(resources.len());
         for resource in resources {
@@ -346,10 +346,7 @@ impl<S: AsyncStorage> Session<S> {
                 .collect::<Vec<_>>();
             let mut domain_pages = None;
             if let Some(adapter) = adapter {
-                crate::domain_preparation::prepare_environment(
-                    adapter.as_ref(),
-                    &mut domain_budget,
-                )?;
+                domain_budget.prepare_environment(adapter.as_ref())?;
                 domain_budget.work(asset.bytes.len() as u64)?;
                 domain_budget.resident(asset.bytes.len() as u64)?;
                 adapter.validate_resolved_import_manifest(kind, &asset.bytes, &blobs)?;
@@ -627,11 +624,8 @@ impl<S: AsyncStorage> Session<S> {
             let preserve_blobs =
                 adapter.supports_preserved_blob_commit(&record.kind) && existing_manifest.len() > 1;
             if preserve_blobs {
-                let mut domain_budget = crate::reference_format::Budget::cold();
-                crate::domain_preparation::prepare_environment(
-                    adapter.as_ref(),
-                    &mut domain_budget,
-                )?;
+                let mut domain_budget = crate::budget::ColdDomainBudget::new();
+                domain_budget.prepare_environment(adapter.as_ref())?;
                 domain_budget.work(bytes.len() as u64)?;
                 domain_budget.resident(bytes.len() as u64)?;
                 adapter.validate_resolved_import_manifest(

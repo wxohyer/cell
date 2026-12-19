@@ -535,8 +535,8 @@ impl<S: AsyncStorage> Session<S> {
         let Some(adapter) = adapter else {
             return Ok(Vec::new());
         };
-        let mut domain_budget = crate::reference_format::Budget::cold();
-        crate::domain_preparation::prepare_environment(adapter.as_ref(), &mut domain_budget)?;
+        let mut domain_budget = crate::budget::ColdDomainBudget::new();
+        domain_budget.prepare_environment(adapter.as_ref())?;
         if adapter.supports_document_pages_for_kind(&asset.kind) {
             Ok(adapter
                 .open_document_pages(row.asset, &asset.kind, &pages)?

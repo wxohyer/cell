@@ -334,7 +334,7 @@ fn resolve_selected(
     let mut imports = Imports::new();
     let mut sources = Images::default();
     let mut expanded = 0usize;
-    let mut domain_budget = crate::reference_format::Budget::cold();
+    let mut domain_budget = crate::budget::ColdDomainBudget::new();
     for entry in &package.assets {
         check(context, 0)?;
         let source = entry.source;
@@ -366,7 +366,8 @@ fn resolve_selected(
         }
         check(context, expanded as u64)?;
         if let Some(domain) = adapter(domains, &entry.kind)? {
-            crate::domain_preparation::prepare_environment(domain, &mut domain_budget)
+            domain_budget
+                .prepare_environment(domain)
                 .map_err(convert)?;
             domain.validate_document(body).map_err(convert)?;
             domain.validate_commit(body).map_err(convert)?;

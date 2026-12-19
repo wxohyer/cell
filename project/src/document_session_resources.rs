@@ -565,8 +565,8 @@ impl<S: AsyncStorage> Session<S> {
         let bytes =
             collect_payload(reader, chunks, reference, request.max_bytes, read_budget).await?;
         let references = if let Some(adapter) = adapter {
-            let mut domain_budget = crate::reference_format::Budget::cold();
-            crate::domain_preparation::prepare_environment(adapter.as_ref(), &mut domain_budget)?;
+            let mut domain_budget = crate::budget::ColdDomainBudget::new();
+            domain_budget.prepare_environment(adapter.as_ref())?;
             domain_budget.work(bytes.len() as u64)?;
             domain_budget.resident(bytes.len() as u64)?;
             let auxiliary = manifest.as_ref().map_or(&[][..], |manifest| &manifest[1..]);

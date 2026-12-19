@@ -436,7 +436,7 @@ pub(in super::super) async fn initialize<S: AsyncStorage>(
         trash: Vec::new(),
     };
     let mut entries = Vec::new();
-    let mut domain_budget = crate::reference_format::Budget::cold();
+    let mut domain_budget = crate::budget::ColdDomainBudget::new();
     let initial_kinds = initial
         .assets
         .iter()
@@ -539,10 +539,10 @@ pub(super) fn initial_pages(
     asset: &db::AssetImport,
     main: bool,
     kinds: &std::collections::BTreeMap<AssetId, AssetKind>,
-    domain_budget: &mut crate::reference_format::Budget,
+    domain_budget: &mut crate::budget::ColdDomainBudget,
 ) -> Result<ProjectDocumentPages> {
     if let Some(adapter) = adapter {
-        crate::domain_preparation::prepare_environment(adapter.as_ref(), domain_budget)?;
+        domain_budget.prepare_environment(adapter.as_ref())?;
         domain_budget.work(asset.bytes.len() as u64)?;
         match adapter.encode_document_pages(asset.id, &asset.kind, &asset.bytes) {
             Ok(pages) => {

@@ -24,6 +24,7 @@ use super::{
     RuntimeAccess, RuntimeIntent, native::Server, protocol::*, transport::AutomationTransport,
 };
 use capabilities::*;
+#[cfg(feature = "memory-authoring-test")]
 use cell_id::IdGeneratorExt;
 use cell_project::{AuthorizationRequirement, ProjectPreparedCommand, ProjectSessionHandle};
 pub use editor_ui_engine::FrozenEditorUiSource;
@@ -1658,6 +1659,7 @@ impl Automation {
         };
         #[cfg(not(feature = "memory-authoring-test"))]
         let reconcile_source: Option<SourceLease> = None;
+        #[allow(unused_mut)]
         let mut source = if let Some(source) = reconcile_source {
             Some(source)
         } else if let Some(prepared) = &prepared {

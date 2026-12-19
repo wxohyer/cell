@@ -86,6 +86,8 @@ impl PreparedPlan {
     }
 
     pub(super) fn retain_original_write(&self, source: &mut SourceLease) {
+        #[cfg(not(feature = "memory-authoring-test"))]
+        let _ = source;
         #[cfg(feature = "memory-authoring-test")]
         if let Self::Import {
             plan,

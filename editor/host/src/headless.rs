@@ -12,8 +12,10 @@ use crate::session_api::{ProjectAuthoringMode, inspect_authoring_capability};
 use crate::session_api::configure_product_session;
 #[cfg(feature = "memory-first-authoring")]
 use crate::session_recovery_host::SessionRecoveryHost;
+#[cfg(feature = "memory-first-authoring")]
+use cell_project::ProjectCommandStatus;
 use cell_project::{
-    AuthorizationRequirement, DesktopProjectStoreProvider, ProjectAccessMode, ProjectCommandStatus,
+    AuthorizationRequirement, DesktopProjectStoreProvider, ProjectAccessMode,
     ProjectLocator, ProjectSessionHandle, ProjectStoreProvider,
 };
 use serde_json::{Value, json};

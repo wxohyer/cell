@@ -1,7 +1,9 @@
 //! Versioned local protocol. Values sent by a client cannot select a Principal.
 use cell_project::{ProjectCommand, ProjectDomainQuery, ProjectRevision};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(feature = "memory-authoring-test")]
+use serde_json::json;
 
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const REQUEST_SCHEMA_ID: &str = "cell.automation_request";

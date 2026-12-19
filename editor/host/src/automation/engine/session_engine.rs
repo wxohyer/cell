@@ -281,16 +281,22 @@ impl Automation {
                 ));
             }
             #[cfg(not(feature = "memory-authoring-test"))]
-            return Err(BridgeError::unsupported(
-                "full Session close proof is unavailable",
-            ));
-            host(ViewIntent::SessionClose)?;
-            // Freeze engine author admission immediately. Remaining envelopes in
-            // this same pump cannot observe stale Ready HostContext and write.
-            self.set_accepting_requests(false);
-            Ok(
-                json!({"status":"close_accepted","project":source.project,"context":source.context(&self.instance().instance)}),
-            )
+            {
+                let _ = host;
+                Err(BridgeError::unsupported(
+                    "full Session close proof is unavailable",
+                ))
+            }
+            #[cfg(feature = "memory-authoring-test")]
+            {
+                host(ViewIntent::SessionClose)?;
+                // Freeze engine author admission immediately. Remaining envelopes in
+                // this same pump cannot observe stale Ready HostContext and write.
+                self.set_accepting_requests(false);
+                Ok(
+                    json!({"status":"close_accepted","project":source.project,"context":source.context(&self.instance().instance)}),
+                )
+            }
         })();
         let state = terminal(result);
         let bytes = encode_bounded(&state, MAX_RESULT_BYTES)?.len();

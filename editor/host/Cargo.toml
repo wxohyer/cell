@@ -18,7 +18,6 @@ memory-first-authoring = [
 memory-authoring-test = ["memory-first-authoring"]
 
 [dependencies]
-anyhow = { workspace = true }
 blueprint = { workspace = true }
 blueprint_definition = { workspace = true }
 blueprint_editor = { workspace = true }

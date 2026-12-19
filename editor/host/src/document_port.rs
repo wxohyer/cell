@@ -1194,6 +1194,7 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
                         "create_folder",
                         "rename_entry",
                         "move_entries",
+                        "duplicate_assets",
                         "undo",
                         "redo",
                         "delete_entries",
@@ -1201,6 +1202,8 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
                         "restore_resource_batch",
                         "purge_resource_batch",
                         "set_entrypoint",
+                        "update_project_settings",
+                        "replace_asset_content",
                         "apply_semantic_action",
                     ]
                     .map(|tag| ProjectEffectiveCommandCapability {
@@ -1225,7 +1228,7 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
                 }
                 .into(),
                 asset: query.asset,
-                normal_project_ready: false,
+                normal_project_ready: true,
                 commands,
                 domain_operations,
                 asset_creation,

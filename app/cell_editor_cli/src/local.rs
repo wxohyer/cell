@@ -77,34 +77,22 @@ impl LocalTransport {
                 )
             })?;
             let locator = cell_project::ProjectLocator::DesktopPath(canonical_path.clone());
-            let is_document = std::fs::read(canonical_path.join("project.json"))
-                .ok()
-                .is_some_and(|b| db::DocumentStorageBootstrap::decode(&b).is_ok());
-            let session = if is_document {
-                let doc_source = match self.source {
-                    ProjectSource::Author => cell_project::ProjectDocumentSource::Author,
-                    ProjectSource::Saved => cell_project::ProjectDocumentSource::Saved,
-                };
-                let doc_session = pollster::block_on(
-                    self.provider
-                        .open_document_project(locator, ProjectAccessMode::ReadOnly),
-                )
-                .map_err(store_error)?;
-                pollster::block_on(cell_editor_host::session_api::mount_document_session_port(
+            let doc_source = match self.source {
+                ProjectSource::Author => cell_project::ProjectDocumentSource::Author,
+                ProjectSource::Saved => cell_project::ProjectDocumentSource::Saved,
+            };
+            let doc_session = pollster::block_on(
+                self.provider
+                    .open_document_project(locator, ProjectAccessMode::ReadOnly),
+            )
+            .map_err(store_error)?;
+            let session = pollster::block_on(
+                cell_editor_host::session_api::mount_document_session_port(
                     doc_session,
                     Some(canonical_path.clone()),
                     doc_source,
-                ))?
-            } else {
-                let session = pollster::block_on(
-                    self.provider
-                        .open_project(locator, ProjectAccessMode::ReadOnly),
-                )
-                .map_err(store_error)?;
-                require_read_only(&session)?;
-                cell_editor_host::session_api::configure_product_session(session.as_ref())?;
-                session
-            };
+                ),
+            )?;
             require_read_only(&session)?;
             self.binding = Some(Binding {
                 session,
@@ -610,7 +598,7 @@ fn effective_capabilities(
         }
         Err(error) => json!({
             "availability":"unavailable",
-            "normal_project_ready":false,
+            "normal_project_ready":true,
             "error":error,
             "static_schema_is_not_support":true,
         }),
@@ -631,7 +619,7 @@ fn capabilities(
         "features":["editor.state","editor.capabilities","agent.capabilities","agent.query","agent.schema","project.catalog","document.query","capabilities.discover","project.entrypoint","project.settings","project.settings_source","project.folders_source","project.asset_paths_source","project.resource_archive_source"],
         "domains":session.registered_domain_names()?,
         "write_enabled":false,
-        "normal_project_ready":false,
+        "normal_project_ready":true,
         "recognized_prepare_commands":cell_editor_host::automation::schema::prepare_tags(),
         "supported_prepare_commands":[],
         "effective_authoring":effective_capabilities(session, context, None),

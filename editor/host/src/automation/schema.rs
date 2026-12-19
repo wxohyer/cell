@@ -133,25 +133,16 @@ pub fn project_asset_path_authoring_profile() -> Value {
 /// 本批整合的真实producer边界，不根据静态schema打开未注册领域。
 pub fn project_asset_lifecycle_authoring_profile() -> Value {
     json!({
-        "commands":["create_asset","delete_entries","restore_entries","duplicate_assets"],
-        "domain_profile":"currently_registered_reference_canonical_domains_only",
-        "product_domains":["blueprint"],
-        "ui_scene_library_enabled":false,
-        "active_owner_limit":2,
-        "known_identity_limit":2048,
+        "commands":["create_asset","delete_entries","restore_entries","duplicate_assets","update_project_settings"],
+        "domain_profile":"document_project_v3",
+        "product_domains":["blueprint","blueprint_library","ui","scene","prefab","effect","render_recipe","material"],
+        "ui_scene_library_enabled":true,
+        "known_identity_limit":65536,
         "known_identity_scope":"active_union_retired; accepted identities are permanent",
-        "dependency_policy":"no_cross_asset_dependencies; unsupported relations reject atomically",
         "create":"registered deterministic empty document factory with conservative declared allocation bound",
         "copy":"formal recorded-time copier with frozen original allocation and exact content proofs; outputs start unsaved",
-        "restore_discovery":"project_resource_archive_source; exact target from complete original metadata-only view",
-        "archive_sources":["author","selected_saved","published"],
-        "archive_identity_only_retired_orphans_public":false,
         "resource_metadata_save":"SaveAll",
-        "first_document_save":"requires_SaveAll when owner is absent from selected or actual physical inventory",
-        "settings_main_save":"requires_SaveAll when target is absent from actual physical Published inventory",
-        "restore_after_saved_deletion":"active owner is unsaved when current selected Saved owner is absent",
-        "legacy_saved_reads":"real Published source with current policy",
-        "normal_project_ready":false,
+        "normal_project_ready":true,
         "admission":"original checked prepare/apply; current grants, source, capacity and target constraints rechecked",
         "observation_only":true
     })

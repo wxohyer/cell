@@ -88,7 +88,7 @@ impl HeadlessHost {
                 .unwrap_or_else(|| "internal".into());
             BridgeError::new(&code, error.to_string())
         })?;
-        let session = pollster::block_on(provider.open_project(
+        let doc_session = pollster::block_on(provider.open_document_project(
             ProjectLocator::DesktopPath(canonical_path.clone()),
             ProjectAccessMode::Writable,
         ))
@@ -99,6 +99,11 @@ impl HeadlessHost {
                 .unwrap_or_else(|| "internal".into());
             BridgeError::new(&code, error.to_string())
         })?;
+        let session = pollster::block_on(crate::session_api::mount_document_session_port(
+            doc_session,
+            Some(canonical_path.clone()),
+            cell_project::ProjectDocumentSource::Author,
+        ))?;
         Self::bind_with_runtime(
             provider,
             session,
@@ -125,13 +130,18 @@ impl HeadlessHost {
         runtime_factory: Option<Box<dyn HeadlessRuntimeFactory>>,
         engine: impl FnOnce(db::ProjectId) -> Result<Automation, BridgeError>,
     ) -> Result<Self, BridgeError> {
-        configure_product_session(session.as_ref())?;
+        if session.document_session().is_none() {
+            configure_product_session(session.as_ref())?;
+        }
         let mut recovery = SessionRecoveryHost::default();
         // Match GUI activation ordering: retain the binding before capability probing.
         recovery.activate(&session);
-        if inspect_authoring_capability(session.as_ref())?.mode != ProjectAuthoringMode::Session {
+        if !matches!(
+            inspect_authoring_capability(session.as_ref())?.mode,
+            ProjectAuthoringMode::Document | ProjectAuthoringMode::Session
+        ) {
             return Err(BridgeError::unsupported(
-                "writable headless service requires Session authoring",
+                "writable headless service requires Document or Session authoring",
             ));
         }
         let mut automation = engine(session.manifest().project_id)?;
@@ -305,10 +315,7 @@ impl HeadlessHost {
                     // Durable effects/history are already installed by the original Core.
                 }
                 CompletedProjectOutcome::DocumentEdit { .. } => {
-                    self.receipt_error = Some(BridgeError::new(
-                        "unknown",
-                        "document-edit receipt belongs to the desktop document host",
-                    ));
+                    // V3 document edits are committed through ProjectDocumentSession.
                 }
                 CompletedProjectOutcome::SessionEdit(edit) => {
                     self.recovery
@@ -394,6 +401,38 @@ impl HeadlessHost {
                 "unknown",
                 "close refused: an original write result is unresolved; retain this session",
             ));
+        }
+        if let Some(documents) = self.session.document_session() {
+            return match documents.state() {
+                Ok(state)
+                    if !state.dirty && !state.publication_uncertain && !state.save_in_flight =>
+                {
+                    self.recovery.retire(&self.session);
+                    Ok(true)
+                }
+                Ok(state) if state.save_in_flight => Ok(false),
+                Ok(_) => {
+                    self.resume_admission();
+                    Err(BridgeError::new(
+                        "unpublished_state",
+                        "close refused: document project has unsaved changes; explicitly save before closing",
+                    ))
+                }
+                Err(error) if error.code() == cell_project::ProjectSessionErrorCode::Busy => {
+                    Ok(false)
+                }
+                Err(error) => {
+                    self.resume_admission();
+                    Err(BridgeError::new(
+                        serde_json::to_value(error.code())
+                            .ok()
+                            .and_then(|value| value.as_str().map(str::to_owned))
+                            .as_deref()
+                            .unwrap_or("internal"),
+                        error.to_string(),
+                    ))
+                }
+            };
         }
         match crate::session_api::check_session_fully_published(
             self.session.as_ref(),

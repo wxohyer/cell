@@ -3,6 +3,7 @@
 //! 核心负责稳定选项、单选、分组、滚动、搜索、清除和禁用状态；多选、标签与虚拟列表可以在
 //! `SelectOption` 和弹层协议之上扩展，不进入当前最小契约。
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use math::{Color32, CornerRadii, Rect, Vec2};
@@ -171,6 +172,8 @@ pub struct Select {
     groups: Vec<SelectGroup>,
     group_states: Vec<SelectGroupState>,
     selected: Option<usize>,
+    multiple: bool,
+    selected_indices: Vec<usize>,
     open: bool,
     enabled: bool,
     allow_clear: bool,
@@ -243,7 +246,7 @@ impl Select {
         (
             option,
             self.enabled && !option.disabled,
-            self.selected == Some(index),
+            self.is_index_selected(index),
         )
     }
     /// 兼容最简字符串列表的构造入口；字符串同时作为 value 与 label。
@@ -285,6 +288,8 @@ impl Select {
             groups: Vec::new(),
             group_states: Vec::new(),
             selected: None,
+            multiple: false,
+            selected_indices: Vec::new(),
             open: false,
             enabled: true,
             allow_clear: false,
@@ -352,9 +357,17 @@ impl Select {
         Some(Rect::from_min_max(min, min + Vec2::splat(size)))
     }
 
+    fn has_selection(&self) -> bool {
+        if self.multiple {
+            !self.selected_indices.is_empty()
+        } else {
+            self.selected.is_some()
+        }
+    }
+
     fn field_action_space(&self) -> f32 {
         self.style.action_width
-            * if self.allow_clear && self.selected.is_some() {
+            * if self.allow_clear && self.has_selection() {
                 2.0
             } else {
                 1.0
@@ -405,6 +418,14 @@ impl Select {
     pub fn set_option_items(&mut self, options: Vec<SelectOption>) {
         let highlighted_id = self.highlighted.map(|row| self.row_semantic_id(row));
         let selected_value = self.value().map(str::to_owned);
+        let selected_values: Vec<String> = if self.multiple {
+            self.selected_indices
+                .iter()
+                .filter_map(|&idx| self.options.get(idx).map(|o| o.value.clone()))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let ids = option_semantic_ids(
             self.id,
             &options,
@@ -412,11 +433,29 @@ impl Select {
         );
         self.options = options;
         self.option_semantic_ids = ids;
-        self.selected = selected_value.as_deref().and_then(|value| {
-            self.options
+        if self.multiple {
+            self.selected_indices = selected_values
                 .iter()
-                .position(|option| option.value == value && !option.disabled)
-        });
+                .filter_map(|value| {
+                    self.options
+                        .iter()
+                        .position(|option| option.value == *value && !option.disabled)
+                })
+                .collect();
+            self.selected_indices.sort_unstable();
+            self.selected_indices.dedup();
+            self.selected = self.selected_indices.first().copied();
+        } else {
+            self.selected = selected_value.as_deref().and_then(|value| {
+                self.options
+                    .iter()
+                    .position(|option| option.value == value && !option.disabled)
+            });
+            self.selected_indices.clear();
+            if let Some(index) = self.selected {
+                self.selected_indices.push(index);
+            }
+        }
         self.refresh_popup_rows(highlighted_id);
         self.layout_dirty = true;
         self.dirty = true;
@@ -437,6 +476,85 @@ impl Select {
         self.selected.and_then(|index| self.options.get(index))
     }
 
+    /// 切换多选模式；启用时点击选项会勾选/取消并保持弹层展开。
+    pub fn set_multiple(&mut self, multiple: bool) {
+        if self.multiple != multiple {
+            self.multiple = multiple;
+            if multiple {
+                self.selected_indices.clear();
+                if let Some(index) = self.selected {
+                    self.selected_indices.push(index);
+                }
+            } else {
+                self.selected = self.selected_indices.first().copied();
+                self.selected_indices.clear();
+                if let Some(index) = self.selected {
+                    self.selected_indices.push(index);
+                }
+            }
+            self.dirty = true;
+        }
+    }
+
+    pub fn is_multiple(&self) -> bool {
+        self.multiple
+    }
+
+    pub fn is_index_selected(&self, index: usize) -> bool {
+        if self.multiple {
+            self.selected_indices.binary_search(&index).is_ok()
+        } else {
+            self.selected == Some(index)
+        }
+    }
+
+    pub fn selected_indices(&self) -> &[usize] {
+        &self.selected_indices
+    }
+
+    pub fn selected_values(&self) -> Vec<&str> {
+        self.selected_indices
+            .iter()
+            .filter_map(|&index| self.options.get(index).map(SelectOption::value))
+            .collect()
+    }
+
+    /// 按下标列表静默设置多选状态；越界或禁用项自动过滤，按序去重。
+    pub fn set_selected_indices(&mut self, indices: Vec<usize>) {
+        let mut next: Vec<usize> = indices
+            .into_iter()
+            .filter(|&index| {
+                self.options
+                    .get(index)
+                    .is_some_and(|option| !option.disabled)
+            })
+            .collect();
+        next.sort_unstable();
+        next.dedup();
+        if !self.multiple {
+            next.truncate(1);
+        }
+        let primary = next.first().copied();
+        if self.selected_indices != next || self.selected != primary {
+            self.selected_indices = next;
+            self.selected = primary;
+            self.dirty = true;
+        }
+    }
+
+    /// 按稳定选项值列表静默设置多选状态，不产生 Changed。
+    pub fn set_values(&mut self, values: &[&str]) {
+        let indices = values
+            .iter()
+            .filter_map(|&value| {
+                self.options
+                    .iter()
+                    .position(|option| option.value == value && !option.disabled)
+            })
+            .collect();
+        self.set_selected_indices(indices);
+    }
+
     /// 按当前下标静默选择；越界或禁用下标视为无选择，变化只请求 Paint。
     pub fn set_selected(&mut self, index: Option<usize>) {
         let index = index.filter(|index| {
@@ -444,8 +562,10 @@ impl Select {
                 .get(*index)
                 .is_some_and(|option| !option.disabled)
         });
-        if self.selected != index {
+        let next_vec: Vec<usize> = index.into_iter().collect();
+        if self.selected != index || self.selected_indices != next_vec {
             self.selected = index;
+            self.selected_indices = next_vec;
             self.dirty = true;
         }
     }
@@ -841,7 +961,9 @@ impl Select {
 
     /// 用户清空入口；有选择时清空并返回 Cleared，无变化时返回 None。
     fn clear_selection(&mut self) -> SelectEvent {
-        if self.selected.take().is_some() {
+        if self.has_selection() {
+            self.selected = None;
+            self.selected_indices.clear();
             self.dirty = true;
             SelectEvent::Cleared
         } else {
@@ -890,13 +1012,28 @@ impl Select {
         }
     }
 
-    /// 提交存在且未禁用的候选并关闭弹层；值变化返回 Changed，同值返回 Closed，不在本方法检查搜索可见性。
+    /// 提交存在且未禁用的候选：单选关闭弹层，多选切换该项勾选状态并保持弹层展开。
     fn commit(&mut self, index: usize) -> SelectEvent {
         if self.options.get(index).is_none_or(|option| option.disabled) {
             return SelectEvent::None;
         }
+        if self.multiple {
+            match self.selected_indices.binary_search(&index) {
+                Ok(pos) => {
+                    self.selected_indices.remove(pos);
+                }
+                Err(pos) => {
+                    self.selected_indices.insert(pos, index);
+                }
+            }
+            self.selected = self.selected_indices.first().copied();
+            self.dirty = true;
+            return SelectEvent::Changed(index);
+        }
         let changed = self.selected != Some(index);
         self.selected = Some(index);
+        self.selected_indices.clear();
+        self.selected_indices.push(index);
         self.set_open(false);
         if changed {
             SelectEvent::Changed(index)
@@ -981,7 +1118,7 @@ impl Select {
 
         if just_pressed {
             if self.allow_clear
-                && self.selected.is_some()
+                && self.has_selection()
                 && rect_contains(self.clear_bounds, pointer.position)
             {
                 return self.clear_selection();
@@ -1009,13 +1146,30 @@ impl Select {
         SelectEvent::None
     }
 
-    fn display_text(&self) -> (&str, Color32) {
+    fn selected_summary_text(&self) -> Option<Cow<'_, str>> {
+        if !self.multiple {
+            return self.selected_option().map(|o| Cow::Borrowed(o.label()));
+        }
+        let labels: Vec<&str> = self
+            .selected_indices
+            .iter()
+            .filter_map(|&idx| self.options.get(idx).map(SelectOption::label))
+            .collect();
+        match labels.len() {
+            0 => None,
+            1 => Some(Cow::Borrowed(labels[0])),
+            2 => Some(Cow::Owned(format!("{}, {}", labels[0], labels[1]))),
+            n => Some(Cow::Owned(format!("已选 {n} 项 · {}", labels.join("、")))),
+        }
+    }
+
+    fn display_text(&self) -> (Cow<'_, str>, Color32) {
         if self.open && self.show_search && !self.search_query.is_empty() {
-            (&self.search_query, self.style.text_color)
-        } else if let Some(option) = self.selected_option() {
-            (option.label(), self.style.text_color)
+            (Cow::Borrowed(&self.search_query), self.style.text_color)
+        } else if let Some(summary) = self.selected_summary_text() {
+            (summary, self.style.text_color)
         } else {
-            (self.placeholder(), self.style.placeholder_color)
+            (Cow::Borrowed(self.placeholder()), self.style.placeholder_color)
         }
     }
 
@@ -1026,12 +1180,29 @@ impl Select {
             SelectEvent::Opened => UiAction::new(self.id, UiActionKind::Opened),
             SelectEvent::Closed => UiAction::new(self.id, UiActionKind::Closed),
             SelectEvent::Changed(index) => {
-                let key = self
+                let primary = self
                     .options
                     .get(index)
                     .map(|option| UiSelectionKey::Text(option.value.clone()));
-                UiAction::new(self.id, UiActionKind::SelectionChanged)
-                    .with_value(UiActionValue::Selection { index, key })
+                if self.multiple {
+                    let keys = self
+                        .selected_indices
+                        .iter()
+                        .filter_map(|&idx| {
+                            self.options
+                                .get(idx)
+                                .map(|option| UiSelectionKey::Text(option.value.clone()))
+                        })
+                        .collect();
+                    UiAction::new(self.id, UiActionKind::SelectionChanged)
+                        .with_value(UiActionValue::SelectionSet { keys, primary })
+                } else {
+                    UiAction::new(self.id, UiActionKind::SelectionChanged)
+                        .with_value(UiActionValue::Selection {
+                            index,
+                            key: primary,
+                        })
+                }
             }
             SelectEvent::Cleared => UiAction::new(self.id, UiActionKind::Cleared),
         };
@@ -1146,7 +1317,7 @@ impl Widget for Select {
                     origin_x - content.min.x,
                 );
         }
-        let base = renderer.layout_text(text, self.style.font_size, Vec2::new(origin_x, 0.), None);
+        let base = renderer.layout_text(text.as_ref(), self.style.font_size, Vec2::new(origin_x, 0.), None);
         let ink = base
             .glyphs
             .iter()
@@ -1179,7 +1350,7 @@ impl Widget for Select {
         // 宿主拒绝字体准备时，兼容绘制应保持可恢复；居中计算不能把失败变成 panic。
         let _ = renderer.draw_text_layout(&label, text_color);
         renderer.pop_clip();
-        if self.allow_clear && self.selected.is_some() && self.enabled {
+        if self.allow_clear && self.has_selection() && self.enabled {
             draw_centered(
                 renderer,
                 self.clear_bounds,
@@ -1355,9 +1526,8 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Select {
             role: SemanticsRole::ComboBox,
             label: budget.field_name(self.field_label.as_ref(), None)?,
             value: self
-                .selected
-                .and_then(|index| self.options.get(index))
-                .map(|option| budget.copy_text(&option.label))
+                .selected_summary_text()
+                .map(|text| budget.copy_text(text.as_ref()))
                 .transpose()?,
             expanded: Some(self.open),
             actions: if self.enabled {
@@ -1412,7 +1582,11 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Select {
                     SelectRow::Option(index) => {
                         let (option, _, selected) = self.semantics_option(index);
                         WidgetSemantics {
-                            role: SemanticsRole::RadioButton,
+                            role: if self.multiple {
+                                SemanticsRole::CheckBox
+                            } else {
+                                SemanticsRole::RadioButton
+                            },
                             label: Some(option.label.clone()),
                             checked: Some(if selected {
                                 super::widget::CheckedState::True
@@ -1579,9 +1753,7 @@ pub(crate) fn render_select_popup(select: &Select, renderer: &mut Renderer<'_>) 
         return;
     }
     for &(row, rect) in &select.row_bounds {
-        let selected = select
-            .selected
-            .is_some_and(|index| row == SelectRow::Option(index));
+        let selected = matches!(row, SelectRow::Option(index) if select.is_index_selected(index));
         let highlighted = select.highlighted == Some(row) || select.hovered == Some(row);
         let background = if selected {
             select.style.selected_background
@@ -1636,6 +1808,48 @@ pub(crate) fn render_select_popup(select: &Select, renderer: &mut Renderer<'_>) 
                     .group()
                     .is_some_and(|key| select.groups.iter().any(|group| group.key() == key));
                 let mut inset = if grouped { group_inset + 4.0 } else { 0.0 };
+                if select.multiple {
+                    let box_size = 14.0_f32.min((rect.height() - 6.0).max(10.0));
+                    let bx = rect.min.x + select.style.option_padding.x + inset;
+                    let by = rect.min.y + (rect.height() - box_size) * 0.5;
+                    let box_rect = Rect::from_min_max(
+                        Vec2::new(bx, by),
+                        Vec2::new(bx + box_size, by + box_size),
+                    );
+                    let (fill, stroke) = if selected {
+                        (
+                            Some(select.style.accent_color),
+                            Some(StrokeStyle::new(select.style.accent_color, 1.0)),
+                        )
+                    } else {
+                        (
+                            None,
+                            Some(StrokeStyle::new(
+                                if option.disabled {
+                                    select.style.disabled_text_color
+                                } else {
+                                    select.style.border
+                                },
+                                1.2,
+                            )),
+                        )
+                    };
+                    renderer.draw_rounded_rect(box_rect, CornerRadii::same(3.0), fill, stroke);
+                    if selected {
+                        let cx = bx + box_size * 0.5;
+                        let cy = by + box_size * 0.5;
+                        renderer.draw_polyline(
+                            &[
+                                Vec2::new(cx - box_size * 0.28, cy + box_size * 0.02),
+                                Vec2::new(cx - box_size * 0.05, cy + box_size * 0.24),
+                                Vec2::new(cx + box_size * 0.30, cy - box_size * 0.22),
+                            ],
+                            StrokeStyle::new(select.style.popup_background, 1.6),
+                            false,
+                        );
+                    }
+                    inset += box_size + 7.0;
+                }
                 if let Some(marker) = option.marker() {
                     let mut content = rect;
                     content.min.x += inset;
@@ -1657,7 +1871,7 @@ pub(crate) fn render_select_popup(select: &Select, renderer: &mut Renderer<'_>) 
             select.style.font_size,
             Some((rect.width() - select.style.option_padding.x * 2.0 - 20.0 - inset).max(0.0)),
         );
-        if selected {
+        if selected && !select.multiple {
             let check = Rect::from_min_max(Vec2::new(rect.max.x - 24.0, rect.min.y), rect.max);
             draw_centered(
                 renderer,
@@ -1890,7 +2104,7 @@ mod tests {
         assert_eq!(select.invalidation(), WidgetInvalidation::Paint);
         let theme = Theme::light();
         select.apply_theme(&theme);
-        assert_eq!(select.display_text(), ("多个值", theme.palette.muted));
+        assert_eq!(select.display_text(), (Cow::Borrowed("多个值"), theme.palette.muted));
         assert_eq!(select.style().background, theme.palette.field);
         select.set_placeholder_override(None);
         assert_eq!(select.display_text().0, select.style().placeholder);
@@ -2311,6 +2525,65 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(select.filtered_indices(), vec![1]);
+    }
+
+    #[test]
+    fn multi_select_toggles_items_keeps_popup_open_and_emits_selection_set() {
+        let mut select = Select::from_options(vec![
+            SelectOption::new("a", "Alpha"),
+            SelectOption::new("b", "Beta"),
+            SelectOption::new("c", "Gamma"),
+            SelectOption::new("d", "Disabled").with_disabled(true),
+        ]);
+        select.set_multiple(true);
+        select.set_allow_clear(true);
+        select.layout(Vec2::ZERO, Vec2::new(220.0, 28.0));
+        select.set_open(true);
+
+        assert_eq!(select.commit(0), SelectEvent::Changed(0));
+        assert!(select.is_open());
+        assert_eq!(select.selected_values(), vec!["a"]);
+
+        let ev = select.commit(2);
+        assert_eq!(ev, SelectEvent::Changed(2));
+        assert!(select.is_open());
+        assert_eq!(select.selected_values(), vec!["a", "c"]);
+        assert_eq!(select.display_text().0.as_ref(), "Alpha, Gamma");
+
+        let update = select.event_update(ev);
+        assert_eq!(update.actions.len(), 1);
+        assert_eq!(update.actions[0].kind, UiActionKind::SelectionChanged);
+        assert_eq!(
+            update.actions[0].value,
+            UiActionValue::SelectionSet {
+                keys: vec![
+                    UiSelectionKey::Text("a".into()),
+                    UiSelectionKey::Text("c".into()),
+                ],
+                primary: Some(UiSelectionKey::Text("c".into())),
+            }
+        );
+
+        // Disabled option cannot be toggled
+        assert_eq!(select.commit(3), SelectEvent::None);
+
+        // Re-clicking toggles off
+        assert_eq!(select.commit(0), SelectEvent::Changed(0));
+        assert_eq!(select.selected_values(), vec!["c"]);
+        assert_eq!(select.display_text().0.as_ref(), "Gamma");
+
+        // set_option_items preserves remaining selected values
+        select.set_values(&["a", "b", "c"]);
+        assert_eq!(select.display_text().0.as_ref(), "已选 3 项 · Alpha、Beta、Gamma");
+        select.set_option_items(vec![
+            SelectOption::new("c", "Gamma2"),
+            SelectOption::new("a", "Alpha2"),
+        ]);
+        assert_eq!(select.selected_values(), vec!["c", "a"]);
+
+        // Clear empties all selections
+        assert_eq!(select.clear_selection(), SelectEvent::Cleared);
+        assert!(select.selected_indices().is_empty());
     }
 
     #[test]

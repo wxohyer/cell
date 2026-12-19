@@ -206,15 +206,28 @@ fn independent_collider_motion_respects_particle_bindings_and_preserves_position
     let (mut ui, mut panel) = setup();
     assert!(panel.create_collider(&mut ui, ops::ColliderPrimitive::Box));
     panel.set_selected(&mut ui, ParticleSelection::Emitter(0));
-    let id = panel.collider_checkbox(0).unwrap();
-    let toggle =
-        |on| UiAction::new(id, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(on));
-    panel.action(&mut ui, &toggle(true));
+    let select_colliders = |ui: &mut DeclarativeUi, panel: &mut ParticleInspector, indices: &[usize]| {
+        let id = panel.collider_select().unwrap();
+        let keys = indices
+            .iter()
+            .map(|&i| UiSelectionKey::Text(format!("{}:{i}", panel.option_generation)))
+            .collect();
+        panel.action(
+            ui,
+            &UiAction::new(id, UiActionKind::SelectionChanged).with_value(
+                UiActionValue::SelectionSet {
+                    keys,
+                    primary: None,
+                },
+            ),
+        );
+    };
+    select_colliders(&mut ui, &mut panel, &[0]);
     panel.set_selected(&mut ui, ParticleSelection::Collider(0));
     select(&mut ui, &mut panel, Control::ColliderPath, 1);
     assert!(panel.draft().unwrap().colliders[0].motion.is_none());
     panel.set_selected(&mut ui, ParticleSelection::Emitter(0));
-    panel.action(&mut ui, &toggle(false));
+    select_colliders(&mut ui, &mut panel, &[]);
     panel.set_selected(&mut ui, ParticleSelection::Collider(0));
     edit_field(&mut ui, &mut panel, NumField::Transform(Position, 0), 2.);
     let original = panel.draft().unwrap().clone();

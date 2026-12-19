@@ -1042,14 +1042,14 @@ impl ProjectController {
         self.dispatch_task(
             move || async move {
                 #[cfg(not(target_arch = "wasm32"))]
-                let event = match crate::scene_demo::create_demo(provider.as_ref(), request).await {
-                    Ok(demo) => {
-                        // The demo has already been saved. A discovery failure must not
-                        // discard its session or turn the successful publication into failure.
-                        let projects = provider.list_projects().await.unwrap_or_default();
-                        ProjectTaskEvent::SceneDemoReady { demo, projects }
+                let event = match scene_demo_document::create_demo(provider.as_ref(), request).await
+                {
+                    Ok(source) => {
+                        scene_demo_document::finish_desktop_demo_open(&provider, source)
+                            .await
+                            .unwrap_or_else(ProjectTaskEvent::Failed)
                     }
-                    Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Internal(error)),
+                    Err(error) => ProjectTaskEvent::Failed(error),
                 };
                 #[cfg(target_arch = "wasm32")]
                 let event = match scene_demo_document::create_demo(provider.as_ref(), request).await

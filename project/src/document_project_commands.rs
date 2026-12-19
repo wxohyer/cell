@@ -288,7 +288,7 @@ impl<S: AsyncStorage> Session<S> {
         let mut matching = self.domains.iter().filter(|adapter| adapter.supports(kind));
         let adapter = matching
             .next()
-            .filter(|adapter| adapter.supports_document_project_creation())
+            .filter(|adapter| adapter.supports_document_pages_for_kind(kind))
             .ok_or_else(|| {
                 unsupported("creation domain adapter is not registered or lacks a paged factory")
             })?;
@@ -1209,7 +1209,7 @@ impl<S: AsyncStorage> Session<S> {
                     if raw.is_some()
                         || !self.domains.iter().any(|adapter| {
                             adapter.supports(&record.kind)
-                                && adapter.supports_document_project_creation()
+                                && adapter.supports_document_pages_for_kind(&record.kind)
                         })
                     {
                         // A restored immutable payload is not an editable document.

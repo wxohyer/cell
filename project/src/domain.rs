@@ -614,6 +614,12 @@ pub trait ProjectDomainAdapter: Send + Sync {
         false
     }
 
+    /// Whether a specific `AssetKind` handled by this adapter uses paged
+    /// author documents (as opposed to immutable raw imported blobs).
+    fn supports_document_pages_for_kind(&self, _kind: &AssetKind) -> bool {
+        self.supports_document_project_creation()
+    }
+
     fn document_operation_schema(&self) -> Result<crate::ProjectDomainSchema, ProjectCommandError> {
         self.operation_schema()
     }

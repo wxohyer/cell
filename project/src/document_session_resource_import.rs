@@ -381,7 +381,7 @@ impl<S: AsyncStorage> Session<S> {
                 if let Some(validation) = validation {
                     validation.finish()?;
                 }
-                let references = if adapter.supports_document_project_creation() {
+                let references = if adapter.supports_document_pages_for_kind(kind) {
                     if !blobs.is_empty() {
                         return Err(unsupported(
                             "paged author documents do not accept auxiliary roles",

@@ -361,7 +361,7 @@ impl<S: AsyncStorage> Session<S> {
                     .await?
                 {
                     raw.references
-                } else if adapter.supports_document_project_creation() {
+                } else if adapter.supports_document_pages_for_kind(&record.kind) {
                     self.read_document(reader, head, row.asset, false, None, limit)
                         .await?
                         .working
@@ -413,7 +413,7 @@ impl<S: AsyncStorage> Session<S> {
             .await?;
         if raw != Some(revision)
             || !self.domains.iter().any(|domain| {
-                domain.supports(&record.kind) && !domain.supports_document_project_creation()
+                domain.supports(&record.kind) && !domain.supports_document_pages_for_kind(&record.kind)
             })
         {
             return Err(unsupported(
@@ -528,7 +528,7 @@ impl<S: AsyncStorage> Session<S> {
             .iter()
             .find(|adapter| adapter.supports(&asset.kind));
         if raw_revision.is_none()
-            && adapter.is_some_and(|adapter| adapter.supports_document_project_creation())
+            && adapter.is_some_and(|adapter| adapter.supports_document_pages_for_kind(&asset.kind))
         {
             return Ok(None);
         }

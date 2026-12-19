@@ -164,6 +164,35 @@ pub(super) async fn create_demo(
     Ok(source)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) async fn finish_desktop_demo_open(
+    provider: &ProjectStoreProviderHandle,
+    source: ProjectDocumentProjectHandle,
+) -> Result<ProjectTaskEvent, ProjectTaskFailure> {
+    let author = document_project::open_author_main(source.as_ref())
+        .await
+        .map_err(ProjectTaskFailure::Session)?;
+    let main = author.as_ref().map(|snapshot| snapshot.asset.id);
+    let port = document_project::SelectedDocumentPort::mount(
+        source,
+        author.as_ref(),
+        None,
+        Instant::now(),
+    )
+    .map_err(ProjectTaskFailure::Session)?;
+    let projects = provider.list_document_projects().await.unwrap_or_default();
+    Ok(document_project::into_open_event(port, main, |session| {
+        ProjectTaskEvent::ProjectOpened {
+            session,
+            projects,
+            label: "已保存独立三维验收工程".into(),
+            browser_state: None,
+            scene_tool_state: None,
+            scene_tool_warning: None,
+        }
+    }))
+}
+
 async fn project_command(
     source: &dyn ProjectDocumentSessionPort,
     command: ProjectCommand,

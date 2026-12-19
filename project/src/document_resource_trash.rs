@@ -537,7 +537,7 @@ impl<S: AsyncStorage> Session<S> {
         };
         let mut domain_budget = crate::reference_format::Budget::cold();
         crate::domain_preparation::prepare_environment(adapter.as_ref(), &mut domain_budget)?;
-        if adapter.supports_document_project_creation() {
+        if adapter.supports_document_pages_for_kind(&asset.kind) {
             Ok(adapter
                 .open_document_pages(row.asset, &asset.kind, &pages)?
                 .referenced_assets()

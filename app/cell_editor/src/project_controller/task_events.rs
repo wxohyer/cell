@@ -382,29 +382,6 @@ impl ProjectController {
             }
             ProjectTaskEvent::Blueprint(event) => self.apply_blueprint_event(event),
             ProjectTaskEvent::Ui(event) => self.apply_ui_event(event),
-            #[cfg(all(feature = "scene-demo", not(target_arch = "wasm32")))]
-            ProjectTaskEvent::SceneDemoReady { demo, projects } => {
-                let scene = demo.scene;
-                let mut result = self.apply_task_event(ProjectTaskEvent::ProjectOpened {
-                    session: demo.session,
-                    projects,
-                    label: "已保存独立三维验收工程".into(),
-                    browser_state: None,
-                    scene_tool_state: None,
-                    scene_tool_warning: None,
-                });
-                if result.error_code.is_none() {
-                    let opened = self.handle(
-                        PROJECT_BROWSER_SOURCE_ID,
-                        ProjectExplorerAction::OpenPinned {
-                            key: scene.to_string(),
-                        },
-                    );
-                    result.status = opened.status;
-                    result.error_code = opened.error_code;
-                }
-                result
-            }
             ProjectTaskEvent::ProviderReady { provider, projects } => {
                 self.provider = Some(provider);
                 self.refresh_recent_projects(None);

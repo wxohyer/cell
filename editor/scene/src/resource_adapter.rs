@@ -118,6 +118,9 @@ impl ProjectDomainAdapter for ThreeDResourceAdapter {
     fn supports_document_project_creation(&self) -> bool {
         true
     }
+    fn supports_document_pages_for_kind(&self, kind: &AssetKind) -> bool {
+        *kind == AssetKind::Material
+    }
     fn encode_document_pages(
         &self,
         asset: AssetId,

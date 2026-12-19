@@ -330,7 +330,7 @@ impl<S: AsyncStorage> Session<S> {
         let mut domain_budget = crate::reference_format::Budget::cold();
         crate::domain_preparation::prepare_environment(adapter.as_ref(), &mut domain_budget)?;
         let body = if let Some(revision) = raw {
-            if !adapter.supports_document_project_creation() {
+            if !adapter.supports_document_pages_for_kind(&metadata.kind) {
                 return Err(unsupported("immutable resource has no paged editor"));
             }
             if metadata.current_revision.is_some_and(|pin| pin != revision)

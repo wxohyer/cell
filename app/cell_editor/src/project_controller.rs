@@ -578,11 +578,6 @@ enum ProjectTaskEvent {
     },
     Blueprint(BlueprintTaskEvent),
     Ui(UiTaskEvent),
-    #[cfg(all(feature = "scene-demo", not(target_arch = "wasm32")))]
-    SceneDemoReady {
-        demo: crate::scene_demo::DemoScene,
-        projects: Vec<ProjectStoreRecord>,
-    },
     ProviderReady {
         provider: ProjectStoreProviderHandle,
         projects: Vec<ProjectStoreRecord>,

@@ -22,8 +22,6 @@ pub mod resource_exchange_delivery;
 pub mod resource_exchange_service;
 pub mod run_observation;
 pub mod session_api;
-#[cfg(feature = "memory-first-authoring")]
-pub mod session_recovery_host;
 
 pub use cell_editor_protocol::format_registry;
 pub use cell_publish::input as run_input;

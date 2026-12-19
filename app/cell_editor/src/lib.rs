@@ -83,8 +83,6 @@ mod runtime_effect_surface;
 mod runtime_scene_surface;
 pub mod runtime_ui_host;
 pub use cell_editor_host::session_api;
-#[cfg(feature = "memory-authoring-test")]
-pub(crate) use cell_editor_host::session_recovery_host;
 mod spatial_author_document;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod test_session;

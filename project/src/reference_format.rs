@@ -90,8 +90,9 @@ pub(crate) use flush::Lane as PublicationLane;
 pub(crate) use history::{HistoryProjection, StoredEntry};
 pub(crate) use index::{Index, IndexProjectionStepper};
 pub(crate) use publication::CreationPublicationPlan;
-pub(crate) use publication::{ConfirmedHead, PreparedPublication, PublicationFence};
-pub use publication::{ProjectExclusiveBackendWriter, ProjectReferenceWriterGuard};
+pub(crate) use publication::{ConfirmedHead, PreparedPublication};
+pub(crate) use crate::writer_guard::PublicationFence;
+pub use crate::writer_guard::{ProjectExclusiveBackendWriter, ProjectReferenceWriterGuard};
 pub(crate) use runtime::{
     AcceptedEventFacts, DomainFullSource, DomainStage, HistoryAdmissionTask, PreparedEvent,
     Runtime, adapter, descriptor, stage_domain_full,

@@ -66,7 +66,8 @@ pub async fn read_packed_object_for_test<S: cell_storage::AsyncStorage>(
     )
     .await
 }
-pub use reference_format::{ProjectExclusiveBackendWriter, ProjectReferenceWriterGuard};
+mod writer_guard;
+pub use writer_guard::{ProjectExclusiveBackendWriter, ProjectReferenceWriterGuard};
 mod working_document;
 pub use working_document::{ProjectDocumentBytes, ProjectDocumentRootId, WeakProjectDocumentBytes};
 mod domain_extraction;
@@ -127,8 +128,6 @@ mod managed;
 mod open;
 mod prepared;
 mod project_import;
-#[cfg(not(target_arch = "wasm32"))]
-mod project_object_lease;
 mod read_admission;
 pub use project_import::{
     PROJECT_IMPORT_MAX_BYTES, PROJECT_IMPORT_MAX_FILE_BYTES, PROJECT_IMPORT_MAX_FILES,

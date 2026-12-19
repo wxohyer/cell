@@ -99,7 +99,7 @@ pub(super) fn producer_supported(
         cell_project::ProjectEffectiveCapabilitiesQuery {
             project: session.manifest().project_id,
             expected_revision: session.current_project_revision().unwrap(),
-            expected_cursor: session.edit_cursor().unwrap(),
+            expected_cursor: session.author_cursor().unwrap().expect("author cursor"),
             asset: Some(asset),
             create_kinds: vec![],
         },
@@ -156,7 +156,7 @@ pub(super) fn assert_unsupported_prepare_unchanged(
         } else {
             None
         };
-        json!({"author":source.document.bytes.materialize(8<<20).unwrap(),"author_revision":source.document.revision,"dirty":source.document.dirty,"cursor":s.edit_cursor().unwrap(),"history":s.history_state().unwrap(),"catalog":catalog,"saved":saved,"project_revision":revision})
+        json!({"author":source.document.bytes.materialize(8<<20).unwrap(),"author_revision":source.document.revision,"dirty":source.document.dirty,"cursor":s.author_cursor().unwrap(),"history":s.history_state().unwrap(),"catalog":catalog,"saved":saved,"project_revision":revision})
     }
     let before = state(session, asset);
     let receipt = run_terminal(

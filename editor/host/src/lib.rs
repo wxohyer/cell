@@ -12,7 +12,7 @@ pub mod document_port;
 pub mod function_library_catalog;
 pub mod function_package_execution;
 pub mod gltf_source;
-#[cfg(all(unix, not(target_arch = "wasm32"), feature = "memory-first-authoring"))]
+#[cfg(all(unix, not(target_arch = "wasm32")))]
 pub mod headless;
 pub mod native_file_delivery;
 pub mod project_lifecycle_service;

@@ -45,8 +45,9 @@ pub use state::UiAuthorSnapshot;
 pub(crate) use state::UiResourceAuthorContext;
 pub(super) use state::{
     UiControllerState, UiRequestKey, UiResourceSubmitResult, UiResourceSubmitSource, UiTaskEvent,
-    ordinary_ui_node_update, ordinary_ui_target,
 };
+#[cfg(feature = "memory-authoring-test")]
+pub(super) use state::{ordinary_ui_node_update, ordinary_ui_target};
 
 // 子模块内部共享状态与辅助函数，仅对 `ui_author::*` 可见。
 use state::*;

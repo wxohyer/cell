@@ -280,7 +280,11 @@ impl CellEditor {
         // This frame has not produced its author actions/Drafts yet. Consume
         // receipts and recovery here, but decide new publication only after
         // process_frame has handled the current device-independent actions.
-        if let Some(outcome) = self.project_controller.poll_async_without_publication() {
+        #[cfg(feature = "memory-authoring-test")]
+        let polled_outcome = self.project_controller.poll_async_without_publication();
+        #[cfg(not(feature = "memory-authoring-test"))]
+        let polled_outcome = self.project_controller.poll_async();
+        if let Some(outcome) = polled_outcome {
             self.apply_project_outcome(outcome);
         }
         #[cfg(feature = "pathtrace")]

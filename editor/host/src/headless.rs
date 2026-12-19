@@ -7,9 +7,10 @@ use crate::automation::{
     AdmissionGate, Automation, BridgeError, CompletedProjectOutcome, HostAdmission, HostContext,
     Instance,
 };
-use crate::session_api::{
-    ProjectAuthoringMode, configure_product_session, inspect_authoring_capability,
-};
+#[cfg(feature = "memory-first-authoring")]
+use crate::session_api::{ProjectAuthoringMode, inspect_authoring_capability};
+use crate::session_api::configure_product_session;
+#[cfg(feature = "memory-first-authoring")]
 use crate::session_recovery_host::SessionRecoveryHost;
 use cell_project::{
     AuthorizationRequirement, DesktopProjectStoreProvider, ProjectAccessMode, ProjectCommandStatus,
@@ -43,6 +44,7 @@ pub struct HeadlessHost {
     session: ProjectSessionHandle,
     canonical_path: PathBuf,
     automation: Automation,
+    #[cfg(feature = "memory-first-authoring")]
     recovery: SessionRecoveryHost,
     close_requested: bool,
     receipt_error: Option<BridgeError>,
@@ -113,7 +115,7 @@ impl HeadlessHost {
         )
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "memory-first-authoring"))]
     fn bind(
         provider: DesktopProjectStoreProvider,
         session: ProjectSessionHandle,
@@ -133,15 +135,24 @@ impl HeadlessHost {
         if session.document_session().is_none() {
             configure_product_session(session.as_ref())?;
         }
+        #[cfg(feature = "memory-first-authoring")]
         let mut recovery = SessionRecoveryHost::default();
         // Match GUI activation ordering: retain the binding before capability probing.
+        #[cfg(feature = "memory-first-authoring")]
         recovery.activate(&session);
+        #[cfg(feature = "memory-first-authoring")]
         if !matches!(
             inspect_authoring_capability(session.as_ref())?.mode,
             ProjectAuthoringMode::Document | ProjectAuthoringMode::Session
         ) {
             return Err(BridgeError::unsupported(
                 "writable headless service requires Document or Session authoring",
+            ));
+        }
+        #[cfg(not(feature = "memory-first-authoring"))]
+        if session.document_session().is_none() {
+            return Err(BridgeError::unsupported(
+                "writable headless service requires a V3 document project",
             ));
         }
         let mut automation = engine(session.manifest().project_id)?;
@@ -151,6 +162,7 @@ impl HeadlessHost {
             session,
             canonical_path,
             automation,
+            #[cfg(feature = "memory-first-authoring")]
             recovery,
             close_requested: false,
             receipt_error: None,
@@ -199,7 +211,11 @@ impl HeadlessHost {
         let writable = session
             .access_mode()
             .is_ok_and(|mode| mode == ProjectAccessMode::Writable);
-        let gate = if self.close_requested || self.recovery.has_pending_io() {
+        #[cfg(feature = "memory-first-authoring")]
+        let recovery_pending = self.recovery.has_pending_io();
+        #[cfg(not(feature = "memory-first-authoring"))]
+        let recovery_pending = false;
+        let gate = if self.close_requested || recovery_pending {
             AdmissionGate::Pending
         } else {
             AdmissionGate::Ready
@@ -277,10 +293,13 @@ impl HeadlessHost {
             self.request_close();
         }
         self.consume_completed_results();
+        #[cfg(feature = "memory-first-authoring")]
         let warning = self.recovery.tick_with_publication(
             Some(project),
             self.automation.is_mutating() || self.automation.has_unresolved_project_results(),
         );
+        #[cfg(not(feature = "memory-first-authoring"))]
+        let warning: Option<String> = None;
         if let Some(error) = self.receipt_error.clone() {
             return Err(error);
         }
@@ -317,10 +336,12 @@ impl HeadlessHost {
                 CompletedProjectOutcome::DocumentEdit { .. } => {
                     // V3 document edits are committed through ProjectDocumentSession.
                 }
+                #[cfg(feature = "memory-first-authoring")]
                 CompletedProjectOutcome::SessionEdit(edit) => {
                     self.recovery
                         .accepted(completed.project, completed.source, &edit);
                 }
+                #[cfg(feature = "memory-first-authoring")]
                 CompletedProjectOutcome::SessionDiscard(discard) => {
                     if discard.command.status == ProjectCommandStatus::Applied {
                         if let Err(message) =
@@ -332,6 +353,7 @@ impl HeadlessHost {
                         }
                     }
                 }
+                #[cfg(feature = "memory-first-authoring")]
                 CompletedProjectOutcome::SessionRecovery {
                     report,
                     expected_cursor,
@@ -345,6 +367,7 @@ impl HeadlessHost {
                         self.receipt_error = Some(BridgeError::new("recovery_required", message));
                     }
                 }
+                #[cfg(feature = "memory-first-authoring")]
                 CompletedProjectOutcome::SessionSave(save) => {
                     if save.command.status == ProjectCommandStatus::Applied {
                         self.recovery.published(
@@ -392,7 +415,11 @@ impl HeadlessHost {
             return Ok(false);
         }
         // The owning loop has already ticked; never drop the original write future.
-        if !self.automation.close_is_drained() || self.recovery.has_pending_io() {
+        #[cfg(feature = "memory-first-authoring")]
+        let recovery_pending = self.recovery.has_pending_io();
+        #[cfg(not(feature = "memory-first-authoring"))]
+        let recovery_pending = false;
+        if !self.automation.close_is_drained() || recovery_pending {
             return Ok(false);
         }
         if self.automation.has_unresolved_project_results() || self.receipt_error.is_some() {
@@ -407,6 +434,7 @@ impl HeadlessHost {
                 Ok(state)
                     if !state.dirty && !state.publication_uncertain && !state.save_in_flight =>
                 {
+                    #[cfg(feature = "memory-first-authoring")]
                     self.recovery.retire(&self.session);
                     Ok(true)
                 }
@@ -434,6 +462,7 @@ impl HeadlessHost {
                 }
             };
         }
+        #[cfg(feature = "memory-first-authoring")]
         match crate::session_api::check_session_fully_published(
             self.session.as_ref(),
             self.session.manifest().project_id,
@@ -455,6 +484,10 @@ impl HeadlessHost {
                 Err(error.into())
             }
         }
+        #[cfg(not(feature = "memory-first-authoring"))]
+        Err(BridgeError::unsupported(
+            "close requires a V3 document project session",
+        ))
     }
 }
 
@@ -513,7 +546,7 @@ fn supported_operation(
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "memory-first-authoring"))]
 mod tests {
     use super::*;
     use crate::automation::{

@@ -140,19 +140,19 @@ impl Policy {
                     )
                 })?;
             } else if matches!(inner, Request::SaveAll { .. }) {
-                let save: cell_project::ProjectSessionSaveResult =
-                    serde_json::from_value(payload.clone()).map_err(|_| {
+                let command_value = payload.get("command").unwrap_or(&payload);
+                let save: cell_project::ProjectCommandResult =
+                    serde_json::from_value(command_value.clone()).map_err(|_| {
                         BridgeError::new(
                             "unknown",
                             "save result is incomplete or is not the original typed receipt",
                         )
                     })?;
                 if !matches!(
-                    save.command.status,
+                    save.status,
                     cell_project::ProjectCommandStatus::Applied
                         | cell_project::ProjectCommandStatus::Validated
-                ) || Some(save.saved_through) != self.context.author_cursor
-                    || !save.command.diagnostics.is_empty()
+                ) || !save.diagnostics.is_empty()
                 {
                     return Err(BridgeError::new(
                         "unknown",
@@ -160,20 +160,20 @@ impl Policy {
                     ));
                 }
                 let old = self.context.published_revision.value();
-                let new = save.command.revision.value();
-                if save.command.diff.from_revision != self.context.published_revision
-                    || save.command.diff.to_revision != save.command.revision
-                    || (save.command.status == cell_project::ProjectCommandStatus::Applied
+                let new = save.revision.value();
+                if save.diff.from_revision != self.context.published_revision
+                    || save.diff.to_revision != save.revision
+                    || (save.status == cell_project::ProjectCommandStatus::Applied
                         && old.checked_add(1) != Some(new))
-                    || (save.command.status == cell_project::ProjectCommandStatus::Validated
-                        && (old != new || !save.command.diff.changes.is_empty()))
+                    || (save.status == cell_project::ProjectCommandStatus::Validated
+                        && (old != new || !save.diff.changes.is_empty()))
                 {
                     return Err(BridgeError::new(
                         "revision_conflict",
                         "save does not prove the exact original publication/no-op edge",
                     ));
                 }
-                self.context.published_revision = save.command.revision;
+                self.context.published_revision = save.revision;
             } else if matches!(
                 inner,
                 Request::AgentQuery { .. } | Request::Query { .. } | Request::SessionStatus

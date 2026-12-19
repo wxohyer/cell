@@ -365,15 +365,13 @@ impl AuthorPublicationQuiet {
         if std::mem::take(&mut self.was_active) {
             self.quiet_since = Some(now);
         }
-        let idle = std::time::Duration::from_millis(
-            cell_project::session_autosave::AutosavePolicy::default().idle_ms,
-        );
+        let idle = std::time::Duration::from_millis(1_500);
         self.quiet_since
             .is_some_and(|since| now.saturating_duration_since(since) < idle)
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "memory-authoring-test"))]
 mod author_publication_quiet_tests {
     use super::AuthorPublicationQuiet;
     use cell_project::session_autosave::{AutosavePolicy, SessionAutosaveScheduler};

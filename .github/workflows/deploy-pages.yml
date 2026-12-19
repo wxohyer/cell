@@ -16,6 +16,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
   NO_COLOR: "true"
 
 jobs:
@@ -35,26 +36,52 @@ jobs:
         with:
           key: wasm-pages
 
-      - name: Install Trunk
+      - name: Resolve locked wasm-bindgen version
+        id: wasm-bindgen
+        run: echo "version=$(python3 scripts/wasm_runner_version.py)" >> "$GITHUB_OUTPUT"
+
+      - name: Install Trunk, wasm-bindgen-cli, and wasm-opt
         uses: taiki-e/install-action@v2
         with:
-          tool: trunk
+          tool: trunk,wasm-bindgen-cli@${{ steps.wasm-bindgen.outputs.version }},wasm-opt
 
-      - name: Build Cell Editor Web (wasm32)
+      # Build both apps into one artifact. The editor transport adapter keeps its wasm
+      # under the static host's per-file upload limit.
+      - name: Build Cell Editor (/cell/)
         working-directory: app/cell_editor
         run: |
-          trunk build --release --locked --features scene-demo --public-url /cell/ --dist "${{ github.workspace }}/target/pages-dist"
-          python3 "${{ github.workspace }}/scripts/prepare_cell_editor_sites.py" "${{ github.workspace }}/target/pages-dist" --public-url /cell/ --max-bytes 100000000
-          touch "${{ github.workspace }}/target/pages-dist/.nojekyll"
-          ls -lh "${{ github.workspace }}/target/pages-dist"
+          mkdir -p "$RUNNER_TEMP/pages-site"
+          trunk build --release --locked \
+            --features scene-demo \
+            --public-url /cell/ \
+            --dist "$RUNNER_TEMP/pages-site"
+          python3 "${{ github.workspace }}/scripts/prepare_cell_editor_sites.py" \
+            "$RUNNER_TEMP/pages-site" --public-url /cell/ --max-bytes 100000000
 
-      - name: Setup Pages
+      - name: Build Cell Player (/cell/player/)
+        working-directory: app/cell
+        run: |
+          mkdir -p "$RUNNER_TEMP/pages-site/player"
+          trunk build --release --locked \
+            --features all-widgets \
+            --public-url /cell/player/ \
+            --dist "$RUNNER_TEMP/pages-site/player"
+
+      - name: Finalize and verify Pages output
+        run: |
+          touch "$RUNNER_TEMP/pages-site/.nojekyll"
+          test -f "$RUNNER_TEMP/pages-site/index.html"
+          test -f "$RUNNER_TEMP/pages-site/player/index.html"
+          ls -lah "$RUNNER_TEMP/pages-site"
+          ls -lah "$RUNNER_TEMP/pages-site/player"
+
+      - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: target/pages-dist
+          path: ${{ runner.temp }}/pages-site
 
   deploy:
     environment:

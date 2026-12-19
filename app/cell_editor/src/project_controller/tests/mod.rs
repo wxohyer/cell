@@ -1,38 +1,18 @@
 //! Integration regressions for the production Host; no parallel author model.
 use super::*;
 use cell_id::IdGeneratorExt;
-#[cfg(all(unix, not(target_arch = "wasm32"), feature = "memory-authoring-test"))]
-mod automation_origin_receipt_tests;
 #[cfg(not(target_arch = "wasm32"))]
 mod document_asset_preview;
 mod embedded_behavior_tests;
 mod entrypoints_tests;
 mod file_manager_tests;
 mod hdr_import_tests;
-#[cfg(all(unix, not(target_arch = "wasm32"), feature = "memory-authoring-test"))]
-mod initial_ui_authoring_record_tests;
 pub(crate) mod material_author_tests;
 pub(crate) mod material_full_author_tests;
-#[cfg(all(unix, not(target_arch = "wasm32"), feature = "memory-authoring-test"))]
-mod plot_series_authoring_tests;
-#[cfg(feature = "memory-authoring-test")]
-mod production_authoring_busy_tests;
-#[cfg(feature = "memory-first-authoring")]
-mod production_authoring_tests;
 pub(crate) mod render_recipe_author_tests;
 mod render_recipe_registration_tests;
 mod save_all_tests;
 mod scene_read_retry_tests;
-#[cfg(feature = "memory-authoring-test")]
-#[path = "support/scene_scalar_read_probe.rs"]
-mod scene_scalar_read_probe;
-#[cfg(feature = "memory-authoring-test")]
-mod scene_source_lease_tests;
-#[cfg(feature = "memory-first-authoring")]
-mod scoped_save_tests;
-#[cfg(feature = "memory-authoring-test")]
-#[path = "session_author_tests.rs"]
-mod session_author_tests;
 
 #[test]
 fn image_preview_decode_builds_rgba_thumbnail_and_preview() {

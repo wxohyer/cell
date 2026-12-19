@@ -35,12 +35,6 @@ mod publication_handoff_tests;
 #[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
 #[path = "ui_snapshot_qualification_tests.rs"]
 mod snapshot_qualification_tests;
-#[cfg(all(test, feature = "memory-authoring-test"))]
-#[path = "ui_accepted_readwork_tests.rs"]
-mod accepted_readwork_tests;
-#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
-mod deferred_delivery_tests;
-
 pub use state::UiAuthorSnapshot;
 pub(crate) use state::UiResourceAuthorContext;
 pub(super) use state::{

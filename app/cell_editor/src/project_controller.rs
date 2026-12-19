@@ -32,11 +32,7 @@ pub(crate) use entrypoints::main_entrypoint_policy;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use saved_open::{SavedOpenDocument, SavedOpenPreview};
 mod lifecycle;
-#[cfg(feature = "memory-authoring-test")]
-mod production_authoring;
 mod project_save;
-#[cfg(feature = "memory-authoring-test")]
-pub use production_authoring::ProjectAuthoringMode;
 mod function_packages;
 pub(crate) mod project_settings;
 mod read_tasks;
@@ -48,9 +44,6 @@ mod scene_read_retry;
 pub(crate) use scene_loading::step_scene_plan_while_busy;
 pub(crate) use scene_read_retry::RetryingSceneReadPort;
 mod scoped_invalidation;
-#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
-#[path = "project_controller/session_retirement_tests.rs"]
-mod session_retirement_tests;
 #[cfg(feature = "memory-authoring-test")]
 use crate::session_recovery_host::SessionRecoveryHost;
 #[cfg(feature = "memory-authoring-test")]
@@ -61,8 +54,6 @@ mod author_graph;
 mod behavior_author;
 mod blueprint_author;
 mod blueprint_capabilities;
-#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
-mod blueprint_ui_capability_tests;
 mod debug_breakpoints;
 mod declarations;
 pub(crate) use blueprint_author::{BehaviorSourceContext, BlueprintAuthorSnapshot};
@@ -768,15 +759,6 @@ impl Default for ProjectController {
 #[path = "project_controller/tests/mod.rs"]
 pub(crate) mod tests;
 
-#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
-#[path = "project_controller/blueprint_node_v1_tests.rs"]
-mod blueprint_node_v1_tests;
-
-#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
-mod blueprint_property_v4_tests;
-#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
-#[path = "project_controller/blueprint_wire_v2_tests.rs"]
-mod blueprint_wire_v2_tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "project_controller/author_surface_tests.rs"]

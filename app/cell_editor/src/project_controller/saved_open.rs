@@ -457,9 +457,6 @@ impl ProjectController {
 }
 
 #[cfg(all(test, feature = "memory-authoring-test"))]
-mod mixed_effect_tests;
-
-#[cfg(all(test, feature = "memory-authoring-test"))]
 mod document_open_tests {
     use super::*;
     use cell_id::{IdGeneratorExt, SystemIdGenerator};

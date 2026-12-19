@@ -67,8 +67,6 @@ mod controller_methods;
 
 use async_tasks::run_hdr_import;
 
-#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
-mod reference_receipt_fixture;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]

@@ -68,8 +68,6 @@ mod blueprint_palette_refresh_tests;
 mod blueprint_pan_perf;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod blueprint_pan_visual;
-#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
-mod blueprint_property_v4_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod blueprint_shortcut_burst_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]

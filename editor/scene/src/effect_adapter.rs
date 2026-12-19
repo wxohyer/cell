@@ -15,6 +15,13 @@ pub struct EffectAdapter {
 pub fn effect_asset_kind() -> AssetKind {
     AssetKind::Effect
 }
+pub fn is_effect_asset_kind(kind: &AssetKind) -> bool {
+    matches!(kind, AssetKind::Effect)
+        || matches!(kind, AssetKind::Custom(name) if name == "cell.effect")
+}
+pub fn asset_kinds_compatible(expected: &AssetKind, actual: &AssetKind) -> bool {
+    expected == actual || (is_effect_asset_kind(expected) && is_effect_asset_kind(actual))
+}
 pub fn effect_root_ref(asset: AssetId) -> SemanticRef {
     SemanticRef::document_path(
         n("effect.document"),
@@ -1097,8 +1104,7 @@ impl ProjectDomainAdapter for EffectAdapter {
         n("cell.effect")
     }
     fn supports(&self, kind: &AssetKind) -> bool {
-        matches!(kind, AssetKind::Effect)
-            || matches!(kind, AssetKind::Custom(name) if name == "cell.effect")
+        is_effect_asset_kind(kind)
     }
 
     fn operation_schema(&self) -> Result<ProjectDomainSchema, ProjectCommandError> {

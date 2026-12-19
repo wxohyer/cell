@@ -94,7 +94,8 @@ pub use glb_import::{
 
 mod effect_adapter;
 pub use effect_adapter::{
-    EffectAdapter, effect_asset_kind, effect_import_candidate, effect_root_ref,
+    EffectAdapter, asset_kinds_compatible, effect_asset_kind, effect_import_candidate,
+    effect_root_ref, is_effect_asset_kind,
 };
 mod effect_behavior;
 pub use effect_behavior::{

@@ -276,7 +276,7 @@ impl ProjectController {
         }
         let project_revision = ProjectRevision::new(snapshot.generation);
         if let Some(reference) = self.model_previews.effect_binding {
-            if reference.asset != id || asset.kind != scene_editor::effect_asset_kind() {
+            if reference.asset != id || !scene_editor::is_effect_asset_kind(&asset.kind) {
                 return Err("所选资源不是当前绑定的特效".into());
             }
             session.authorize_asset_views(project, &[id], project_revision)?;
@@ -297,7 +297,7 @@ impl ProjectController {
             Some(record) if record.asset_id == id && record.id == revision => {}
             // The directory has no raw blob inventory for a paged Effect or Prefab. This only
             // admits a request. The worker must prove its exact Saved root and pins.
-            None if (asset.kind == scene_editor::effect_asset_kind()
+            None if (scene_editor::is_effect_asset_kind(&asset.kind)
                 || asset.kind == AssetKind::Prefab)
                 && session.document_session().is_some() =>
             {
@@ -725,7 +725,7 @@ async fn load_preview_with_cache(
             .await?
         };
         ModelPreviewData::Prefab(Arc::new(snapshot))
-    } else if asset.kind == scene_editor::effect_asset_kind() {
+    } else if scene_editor::is_effect_asset_kind(&asset.kind) {
         let request = scene_editor::SceneSnapshotRequest {
             project: key.project,
             revision: key.project_revision,

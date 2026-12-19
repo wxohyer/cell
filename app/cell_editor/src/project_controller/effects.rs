@@ -24,7 +24,7 @@ impl ProjectController {
         for asset in catalog
             .assets
             .values()
-            .filter(|a| a.kind == scene_editor::effect_asset_kind())
+            .filter(|a| scene_editor::is_effect_asset_kind(&a.kind))
         {
             let revision = if session.document_session().is_some() {
                 None

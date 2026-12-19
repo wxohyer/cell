@@ -1533,3 +1533,86 @@ fn previous_without_shared_cache_is_still_rehashed_on_the_next_load() {
         );
     });
 }
+
+#[test]
+fn legacy_custom_cell_effect_kind_loads_referenced_model_for_preview() {
+    pollster::block_on(async {
+        let mut port = Port::new();
+        let mut ids = SequenceIdGenerator::new(82_900_000);
+        let effect_version = ResourceVersion {
+            asset: ids.generate(),
+            revision: ids.generate(),
+        };
+        let legacy_kind = AssetKind::Custom("cell.effect".into());
+        assert!(scene_editor::is_effect_asset_kind(&legacy_kind));
+        assert!(scene_editor::is_effect_asset_kind(&AssetKind::Effect));
+        assert!(scene_editor::asset_kinds_compatible(
+            &legacy_kind,
+            &AssetKind::Effect
+        ));
+        assert!(scene_editor::asset_kinds_compatible(
+            &AssetKind::Effect,
+            &legacy_kind
+        ));
+
+        let effect = cell_3d::effects::EffectAsset {
+            name: "Legacy Effect".into(),
+            profile: "teaching_v1".into(),
+            tick_rate: cell_3d::effects::TICK_RATE,
+            duration_ticks: 120,
+            play_mode: cell_3d::effects::PlayMode::Periodic,
+            seed: 1,
+            resources: vec![cell_3d::effects::EffectResource {
+                display_name: None,
+                preview_transform: None,
+                preview_animation: None,
+                id: local("hero_model"),
+                kind: cell_3d::effects::ResourceKind::Model,
+                source: cell_3d::effects::EffectResourceSource::Asset(AssetRef {
+                    asset: port.root.asset,
+                    revision: Some(port.root.revision),
+                }),
+            }],
+            anchors: vec![cell_3d::effects::EffectAnchor {
+                display_name: None,
+                id: local("origin"),
+                preview_transform: cell_3d::effects::EffectTransform::default(),
+            }],
+            force_fields: Vec::new(),
+            colliders: Vec::new(),
+            collider_bindings: Vec::new(),
+            paths: Vec::new(),
+            wind: Default::default(),
+            preview_audio: None,
+            audio_volume: 1.0,
+            audio_looping: false,
+            sounds: Vec::new(),
+            systems: Vec::new(),
+            surfaces: Vec::new(),
+            volumes: Vec::new(),
+            attachment: None,
+            metadata: Default::default(),
+        };
+        effect.validate_committed().unwrap();
+        let document = AssetDocument::new(AssetData::Effect(effect));
+        port.insert(effect_version, document, vec![], true);
+        port.catalog
+            .assets
+            .get_mut(&effect_version.asset)
+            .unwrap()
+            .kind = legacy_kind.clone();
+
+        let snapshot = port
+            .load(
+                effect_version,
+                legacy_kind,
+                SceneSnapshotLimits::default(),
+                OperationContext::default(),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(snapshot.effects.contains_key(&effect_version));
+        assert!(snapshot.models.contains_key(&port.root));
+    });
+}

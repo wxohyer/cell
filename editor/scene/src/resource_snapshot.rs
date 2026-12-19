@@ -831,7 +831,7 @@ impl<'a> Pending<'a> {
             self.current.insert(reference.asset, version);
         }
         if let Some(prior) = self.scheduled.get(&version) {
-            return if *prior == kind {
+            return if crate::asset_kinds_compatible(prior, &kind) {
                 Ok(())
             } else {
                 Err(invalid("resource has inconsistent expected kinds"))
@@ -936,7 +936,7 @@ fn resolve(
     if record.id != reference.asset {
         return Err(invalid("referenced asset identity mismatch"));
     }
-    if record.kind != *kind {
+    if !crate::asset_kinds_compatible(kind, &record.kind) {
         return Err(invalid("referenced resource kind mismatch"));
     }
     let revision = reference
@@ -1235,7 +1235,7 @@ impl<'a> Loader<'a> {
     ) -> Result<AssetDocument, Error> {
         self.check()?;
         let document = AssetDocument::decode(bytes).map_err(invalid)?;
-        if document.kind() != *kind {
+        if !crate::asset_kinds_compatible(kind, &document.kind()) {
             return Err(invalid("resource envelope kind mismatch"));
         }
         let manifest = &catalog

@@ -209,7 +209,9 @@ pub fn read(
                 None
             }
         }
-        AssetKind::Custom(kind) if kind == "cell.effect" => {
+        kind if matches!(kind, AssetKind::Effect)
+            || matches!(kind, AssetKind::Custom(name) if name == "cell.effect") =>
+        {
             let doc = scene_editor::EffectAdapter::new()
                 .decode(&asset.bytes)
                 .map_err(|e| e.to_string())?;

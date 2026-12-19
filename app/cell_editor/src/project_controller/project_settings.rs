@@ -93,7 +93,7 @@ impl ProjectController {
             );
         }
         #[cfg(feature = "memory-authoring-test")]
-        if matches!(&write, SettingsWrite::Save { .. }) {
+        if source.document_session().is_none() && matches!(&write, SettingsWrite::Save { .. }) {
             let Some(cursor) = edit else {
                 return (
                     scene_controller_error(

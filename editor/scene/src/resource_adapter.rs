@@ -115,6 +115,118 @@ impl cell_project::ProjectDomainWorkingState for ResourceRoot {
 }
 
 impl ProjectDomainAdapter for ThreeDResourceAdapter {
+    fn supports_document_project_creation(&self) -> bool {
+        true
+    }
+    fn encode_document_pages(
+        &self,
+        asset: AssetId,
+        kind: &AssetKind,
+        bytes: &[u8],
+    ) -> Result<cell_project::ProjectDocumentPages, ProjectCommandError> {
+        if *kind != AssetKind::Material {
+            return Err(unsupported("only Material has a paged editor"));
+        }
+        let canonical = self.canonical_image_bytes(asset, bytes)?;
+        Ok(cell_project::ProjectDocumentPages {
+            groups: vec![cell_project::ProjectDocumentPageGroup {
+                role: 1,
+                first: [0; 16],
+                last: [0; 16],
+                chunks: std::sync::Arc::from([canonical]),
+            }],
+        })
+    }
+    fn open_document_pages(
+        &self,
+        asset: AssetId,
+        kind: &AssetKind,
+        pages: &cell_project::ProjectDocumentPages,
+    ) -> Result<std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>, ProjectCommandError>
+    {
+        if *kind != AssetKind::Material {
+            return Err(unsupported("only Material has a paged editor"));
+        }
+        let [group] = pages.groups.as_slice() else {
+            return Err(invalid("material document expects one page group"));
+        };
+        if group.role != 1 || group.chunks.len() != 1 {
+            return Err(invalid("material page group shape mismatch"));
+        }
+        self.open_working_state(asset, &group.chunks[0])?
+            .ok_or_else(|| invalid("material working state unavailable"))
+    }
+    fn prepare_document_page_edit(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        source: &std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>,
+        pages: &cell_project::ProjectDocumentPages,
+        request: &SemanticActionRequest,
+    ) -> Result<cell_project::ProjectDocumentPageEdit, ProjectCommandError> {
+        let [group] = pages.groups.as_slice() else {
+            return Err(invalid("material document expects one page group"));
+        };
+        if group.role != 1 || group.chunks.len() != 1 {
+            return Err(invalid("material page group shape mismatch"));
+        }
+        let applied = self.apply_action(asset, &group.chunks[0], revision, request)?;
+        let changed = applied.bytes != group.chunks[0];
+        let candidate = if changed {
+            self.open_working_state(asset, &applied.bytes)?
+                .ok_or_else(|| invalid("material working state unavailable"))?
+        } else {
+            std::sync::Arc::clone(source)
+        };
+        let replacement = changed.then(|| {
+            (
+                0,
+                cell_project::ProjectDocumentPageGroup {
+                    role: 1,
+                    first: [0; 16],
+                    last: [0; 16],
+                    chunks: std::sync::Arc::from([applied.bytes]),
+                },
+            )
+        });
+        Ok(cell_project::ProjectDocumentPageEdit {
+            candidate,
+            result: cell_project::ProjectDomainDeltaResult {
+                delta: serde_json::Value::Null,
+                diff: applied.diff,
+                reverse_diff: applied.reverse_diff,
+            },
+            replacement,
+        })
+    }
+    fn prepare_document_resource_page_changes(
+        &self,
+        revision: u64,
+        source: &std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>,
+        pages: &cell_project::ProjectDocumentPages,
+        request: &SemanticActionRequest,
+        context: &cell_project::ProjectDomainPrepareContext,
+        sources: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<cell_project::ProjectDocumentPageChanges, ProjectCommandError> {
+        let current = source.encode();
+        let applied =
+            self.apply_action_with_sources(context.asset(), &current, revision, request, sources)?;
+        let candidate = self
+            .open_working_state(context.asset(), &applied.bytes)?
+            .ok_or_else(|| invalid("material working state unavailable"))?;
+        let after =
+            self.encode_document_pages(context.asset(), &AssetKind::Material, &applied.bytes)?;
+        let splices = cell_project::ProjectDocumentPageSplice::between(pages, after);
+        Ok(cell_project::ProjectDocumentPageChanges {
+            candidate,
+            result: cell_project::ProjectDomainDeltaResult {
+                delta: serde_json::Value::Null,
+                diff: applied.diff,
+                reverse_diff: applied.reverse_diff,
+            },
+            splices,
+        })
+    }
     fn persistence_descriptor(&self) -> Option<cell_project::ProjectDomainPersistenceDescriptor> {
         Some(cell_project::ProjectDomainPersistenceDescriptor {
             canonical_codec: RESOURCE_SCHEMA,
@@ -400,6 +512,10 @@ impl ProjectDomainAdapter for ThreeDResourceAdapter {
         }
         Ok(())
     }
+}
+
+fn invalid(message: impl Into<String>) -> ProjectCommandError {
+    ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message)
 }
 
 fn unsupported(message: &str) -> ProjectCommandError {

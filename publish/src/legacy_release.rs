@@ -294,7 +294,11 @@ async fn verify_archive_version(
             expected_project_revision: Some(revision),
         };
         let read = crate::input::read_with_backoff(context, || {
-            session.read_saved_publication_blob(request.clone(), context.clone())
+            if let Some(documents) = session.document_session() {
+                documents.read_document_blob(request.clone(), context.clone())
+            } else {
+                session.read_saved_publication_blob(request.clone(), context.clone())
+            }
         })
         .await
         .map_err(|e| e.to_string())?;

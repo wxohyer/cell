@@ -32,6 +32,7 @@ fn resource_kind(kind: &AssetKind) -> Result<ResourceKind, String> {
         AssetKind::Audio => ResourceKind::Audio,
         AssetKind::Custom(name) if name == "ui" => ResourceKind::Ui,
         AssetKind::Custom(name) if name == "blueprint_library" => ResourceKind::BlueprintLibrary,
+        AssetKind::Effect => ResourceKind::Effect,
         AssetKind::Custom(name) if name == "cell.effect" => ResourceKind::Effect,
         AssetKind::Custom(name) if name == "gaussian-splat" => ResourceKind::Gaussian,
         _ => return Err("该资源没有运行引用类型".into()),
@@ -283,6 +284,7 @@ fn prepare_run_internal(
         AssetKind::Scene => RunEntryKind::Scene,
         AssetKind::Prefab if allow_prefab => RunEntryKind::Prefab,
         AssetKind::Custom(ref name) if name == "ui" => RunEntryKind::Ui,
+        AssetKind::Effect if allow_prefab => RunEntryKind::Effect,
         AssetKind::Custom(ref name) if name == "cell.effect" && allow_prefab => {
             RunEntryKind::Effect
         }
@@ -481,7 +483,10 @@ fn prepare_run_internal(
                     None
                 }
             }
-            AssetKind::Custom(ref name) if name == "cell.effect" => {
+            ref kind
+                if matches!(kind, AssetKind::Effect)
+                    || matches!(kind, AssetKind::Custom(name) if name == "cell.effect") =>
+            {
                 let document = scene_editor::EffectAdapter::new()
                     .decode(&asset.bytes)
                     .map_err(|e| e.to_string())?;

@@ -338,6 +338,7 @@ impl<S: AsyncStorage> Session<S> {
                 | ProjectCommand::RestoreResourceBatch { .. } => "project.resource.restore",
                 ProjectCommand::ImportDocumentResources { .. } => "project.resource.import",
                 ProjectCommand::SetEntrypoint { .. } => "project.resource.set_entrypoint",
+                ProjectCommand::UpdateProjectSettings { .. } => "project.settings.edit",
                 ProjectCommand::ReplaceAssetContent { .. } => "project.domain.edit",
                 ProjectCommand::SaveAll => "project.domain.commit",
                 // Re-authorize the actual effect at project and asset scope during replay.
@@ -626,6 +627,65 @@ impl<S: AsyncStorage> Session<S> {
                     role,
                     before,
                     after: asset,
+                }]
+            }
+            ProjectCommand::UpdateProjectSettings {
+                settings,
+                expected_manifest,
+            } => {
+                settings
+                    .validate()
+                    .map_err(|error| port(operation, invalid(error)))?;
+                let before = manifest.settings();
+                let current_bytes = serde_json::to_vec(&before)
+                    .map_err(|error| port(operation, invalid(error.to_string())))?;
+                if db::BlobId::for_bytes(&current_bytes) != expected_manifest {
+                    return Err(port(
+                        operation,
+                        ProjectCommandError::new(
+                            ProjectErrorCode::RevisionConflict,
+                            "project settings manifest hash changed",
+                        ),
+                    ));
+                }
+                if let Some(asset) = settings.main {
+                    let required = requirement(self.project(), Some(asset), "asset.view")
+                        .map_err(|error| port(operation, error))?;
+                    self.check(&required)?;
+                    requirements.insert(required);
+                    if reader
+                        .lookup(
+                            DocumentDirectorySource::Author(head.author_directory),
+                            asset,
+                            &mut budget,
+                        )
+                        .await
+                        .map_err(|error| port(operation, error))?
+                        .is_none()
+                    {
+                        return Err(port(
+                            operation,
+                            ProjectCommandError::new(
+                                ProjectErrorCode::TargetNotFound,
+                                "entrypoint document is absent",
+                            ),
+                        ));
+                    }
+                }
+                let mut updated_manifest = (*manifest).clone();
+                updated_manifest.apply_settings(&settings);
+                let metadata = ProjectMetadata {
+                    manifest: updated_manifest,
+                    trash: history_update.trash.clone(),
+                    policies: self.metadata.policies.clone(),
+                };
+                next.metadata = segment
+                    .append_page(&metadata.encode().map_err(|error| port(operation, error))?)
+                    .map_err(|error| port(operation, error))?;
+                manifest_update = Some(Arc::new(metadata.manifest));
+                vec![ProjectChange::ProjectSettingsChanged {
+                    before: Box::new(before),
+                    after: Box::new(settings),
                 }]
             }
             ProjectCommand::ImportDocumentResources { resources } => {

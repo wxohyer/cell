@@ -105,8 +105,15 @@ fn domain_adapter(kind: &AssetKind) -> Option<Box<dyn ProjectDomainAdapter>> {
         AssetKind::Model | AssetKind::Material | AssetKind::Texture | AssetKind::Animation => {
             Box::new(scene_editor::ThreeDResourceAdapter::new())
         }
+        AssetKind::Effect => Box::new(scene_editor::EffectAdapter::new()),
         AssetKind::Custom(name) if name == "cell.effect" => {
             Box::new(scene_editor::EffectAdapter::new())
+        }
+        AssetKind::Custom(name) if name == "cell.render_recipe" => {
+            Box::new(scene_editor::RenderRecipeProjectAdapter)
+        }
+        AssetKind::Custom(name) if name == "cell.import_record" => {
+            Box::new(scene_editor::ImportRecordAdapter)
         }
         _ => return None,
     })

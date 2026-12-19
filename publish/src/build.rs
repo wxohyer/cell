@@ -128,6 +128,7 @@ fn kind_name(kind: &AssetKind) -> Result<String, String> {
         AssetKind::Blueprint => "blueprint",
         AssetKind::Scene => "scene",
         AssetKind::Prefab => "prefab",
+        AssetKind::Effect => "cell.effect",
         AssetKind::Model => "model",
         AssetKind::Material => "material",
         AssetKind::Texture => "texture",

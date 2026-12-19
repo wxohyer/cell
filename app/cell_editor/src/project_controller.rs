@@ -19,7 +19,6 @@ pub(crate) mod document_project;
 mod document_recovery;
 mod entrypoints;
 mod file_manager;
-#[cfg(not(target_arch = "wasm32"))]
 mod gltf_imports;
 mod lifecycle_guard;
 mod prefab_author;

@@ -433,6 +433,7 @@ fn parse_command(input: Value, save: bool) -> Result<OriginalCommand, BridgeErro
             | ProjectCommand::RenameEntry { .. }
             | ProjectCommand::DeleteEntries { .. }
             | ProjectCommand::SetEntrypoint { .. }
+            | ProjectCommand::UpdateProjectSettings { .. }
             | ProjectCommand::SaveAll
             | ProjectCommand::ApplySemanticAction { .. }
     ) {

@@ -771,7 +771,6 @@ impl ProjectController {
         self.invalidate_scene_snapshot();
         let context = OperationContext::default();
         self.scene_import_cancel = Some(context.cancellation.clone());
-        #[cfg(not(target_arch = "wasm32"))]
         if session.document_session().is_some() {
             return self.import_document_gltf(
                 session,

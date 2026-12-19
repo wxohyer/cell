@@ -1056,6 +1056,14 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
         })
     }
 
+    fn read_saved_publication_blob(
+        &self,
+        request: cell_project::ProjectResourceBlobRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, cell_project::ProjectResourceBlob> {
+        self.session.read_document_blob(request, context)
+    }
+
     fn query_project_settings(
         &self,
         query: cell_project::ProjectSettingsQuery,
@@ -1332,6 +1340,7 @@ fn is_project_command(command: &ProjectCommand) -> bool {
             | ProjectCommand::RestoreResourceBatch { .. }
             | ProjectCommand::PurgeResourceBatch { .. }
             | ProjectCommand::SetEntrypoint { .. }
+            | ProjectCommand::UpdateProjectSettings { .. }
             | ProjectCommand::ReplaceAssetContent { .. }
     )
 }

@@ -1061,7 +1061,7 @@ mod tests {
         let variants = execute["inputSchema"]["$defs"]["LocalDocumentProjectCommand"]["oneOf"]
             .as_array()
             .expect("command.execute LocalDocumentProjectCommand oneOf schema");
-        assert_eq!(variants.len(), 7);
+        assert_eq!(variants.len(), 8);
         let asset_kinds = execute["inputSchema"]["$defs"]["AssetKind"]["oneOf"][0]["enum"]
             .as_array()
             .expect("AssetKind enum schema");

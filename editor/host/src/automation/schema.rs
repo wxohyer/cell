@@ -804,12 +804,13 @@ pub fn command_input() -> Value {
 /// JSON Schema for local `--project --write` MCP `command.execute` tool arguments,
 /// exposing the exact 7 `ProjectCommand` variants supported by terminal document projects.
 pub fn local_command_execute_input() -> Value {
-    const LOCAL_KINDS: [&str; 7] = [
+    const LOCAL_KINDS: [&str; 8] = [
         "create_asset",
         "create_folder",
         "rename_entry",
         "delete_entries",
         "set_entrypoint",
+        "update_project_settings",
         "save_all",
         "apply_semantic_action",
     ];

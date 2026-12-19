@@ -254,6 +254,163 @@ impl Default for BlueprintLibraryProjectAdapter {
     }
 }
 impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
+    fn supports_document_project_creation(&self) -> bool {
+        true
+    }
+
+    fn initial_document_size_upper_bound(&self) -> Option<usize> {
+        Some(32 * 1024)
+    }
+
+    fn encode_document_pages(
+        &self,
+        _asset: AssetId,
+        kind: &AssetKind,
+        bytes: &[u8],
+    ) -> Result<cell_project::ProjectDocumentPages, ProjectCommandError> {
+        if !self.supports(kind) {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidRequest,
+                "blueprint library kind mismatch",
+            ));
+        }
+        self.validate_document(bytes)?;
+        Ok(cell_project::ProjectDocumentPages {
+            groups: vec![cell_project::ProjectDocumentPageGroup {
+                role: 1,
+                first: [0; 16],
+                last: [0; 16],
+                chunks: std::sync::Arc::from([bytes.to_vec()]),
+            }],
+        })
+    }
+
+    fn open_document_pages(
+        &self,
+        asset: AssetId,
+        kind: &AssetKind,
+        pages: &cell_project::ProjectDocumentPages,
+    ) -> Result<std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>, ProjectCommandError>
+    {
+        if !self.supports(kind) {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidRequest,
+                "blueprint library kind mismatch",
+            ));
+        }
+        let [group] = pages.groups.as_slice() else {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidRequest,
+                "blueprint library document expects one page group",
+            ));
+        };
+        if group.role != 1 || group.chunks.len() != 1 {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidRequest,
+                "blueprint library page group shape mismatch",
+            ));
+        }
+        self.open_working_state(asset, &group.chunks[0])?
+            .ok_or_else(|| {
+                ProjectCommandError::new(
+                    ProjectErrorCode::InvalidRequest,
+                    "blueprint library working state unavailable",
+                )
+            })
+    }
+
+    fn prepare_document_page_edit(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        source: &std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>,
+        pages: &cell_project::ProjectDocumentPages,
+        request: &SemanticActionRequest,
+    ) -> Result<cell_project::ProjectDocumentPageEdit, ProjectCommandError> {
+        let [group] = pages.groups.as_slice() else {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidRequest,
+                "blueprint library document expects one page group",
+            ));
+        };
+        if group.role != 1 || group.chunks.len() != 1 {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidRequest,
+                "blueprint library page group shape mismatch",
+            ));
+        }
+        let applied = self.apply_action(asset, &group.chunks[0], revision, request)?;
+        let changed = applied.bytes != group.chunks[0];
+        let candidate = if changed {
+            self.open_working_state(asset, &applied.bytes)?
+                .ok_or_else(|| {
+                    ProjectCommandError::new(
+                        ProjectErrorCode::InvalidRequest,
+                        "blueprint library working state unavailable",
+                    )
+                })?
+        } else {
+            std::sync::Arc::clone(source)
+        };
+        let replacement = changed.then(|| {
+            (
+                0,
+                cell_project::ProjectDocumentPageGroup {
+                    role: 1,
+                    first: [0; 16],
+                    last: [0; 16],
+                    chunks: std::sync::Arc::from([applied.bytes]),
+                },
+            )
+        });
+        Ok(cell_project::ProjectDocumentPageEdit {
+            candidate,
+            result: cell_project::ProjectDomainDeltaResult {
+                delta: serde_json::Value::Null,
+                diff: applied.diff,
+                reverse_diff: applied.reverse_diff,
+            },
+            replacement,
+        })
+    }
+
+    fn prepare_document_resource_page_changes(
+        &self,
+        revision: u64,
+        source: &std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>,
+        pages: &cell_project::ProjectDocumentPages,
+        request: &SemanticActionRequest,
+        context: &cell_project::ProjectDomainPrepareContext,
+        sources: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<cell_project::ProjectDocumentPageChanges, ProjectCommandError> {
+        let current = source.encode();
+        let applied =
+            self.apply_action_with_sources(context.asset(), &current, revision, request, sources)?;
+        let candidate = self
+            .open_working_state(context.asset(), &applied.bytes)?
+            .ok_or_else(|| {
+                ProjectCommandError::new(
+                    ProjectErrorCode::InvalidRequest,
+                    "blueprint library working state unavailable",
+                )
+            })?;
+        let after = self.encode_document_pages(
+            context.asset(),
+            &AssetKind::Custom("blueprint_library".into()),
+            &applied.bytes,
+        )?;
+        let splices = cell_project::ProjectDocumentPageSplice::between(pages, after);
+        Ok(cell_project::ProjectDocumentPageChanges {
+            candidate,
+            result: cell_project::ProjectDomainDeltaResult {
+                delta: serde_json::Value::Null,
+                diff: applied.diff,
+                reverse_diff: applied.reverse_diff,
+            },
+            splices,
+        })
+    }
+
     fn validate_persisted_delta(
         &self,
         asset: AssetId,

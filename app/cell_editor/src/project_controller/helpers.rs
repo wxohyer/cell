@@ -181,13 +181,11 @@ pub(super) fn model_from_project_snapshot(
     if document_scope {
         model.message = "项目目录".into();
     }
-    if read_only || document_scope {
+    if read_only {
         for item in &mut model.items {
-            if read_only {
-                item.capabilities.create = false;
-                item.capabilities.rename = false;
-                item.capabilities.delete = false;
-            }
+            item.capabilities.create = false;
+            item.capabilities.rename = false;
+            item.capabilities.delete = false;
             item.capabilities.duplicate = false;
         }
     }

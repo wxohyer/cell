@@ -15,7 +15,7 @@ mod scene_and_inspector;
 mod appearance_card;
 #[path = "ui/application_run.rs"]
 mod application_run;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
 #[path = "ui/application_run_gate_tests.rs"]
 mod application_run_gate_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -55,7 +55,7 @@ mod blueprint_breakpoints;
 mod blueprint_timeline;
 #[path = "ui/blueprint_functions.rs"]
 mod blueprint_functions;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
 #[path = "ui/blueprint_library_inspector_tests.rs"]
 mod blueprint_library_inspector_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -68,7 +68,7 @@ mod blueprint_palette_refresh_tests;
 mod blueprint_pan_perf;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod blueprint_pan_visual;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
 mod blueprint_property_v4_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod blueprint_shortcut_burst_tests;
@@ -78,7 +78,7 @@ mod blueprint_sidebar_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/blueprint_tests.rs"]
 mod blueprint_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
 #[path = "ui/blueprint_ui_v3_tests.rs"]
 mod blueprint_ui_v3_tests;
 #[path = "ui/blueprint_variables.rs"]
@@ -523,7 +523,7 @@ mod publish_handoff_tests;
 #[path = "ui/document_tabs_tests.rs"]
 mod document_tabs_tests;
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
 #[path = "ui/scene_drop_tests.rs"]
 mod scene_drop_tests;
 

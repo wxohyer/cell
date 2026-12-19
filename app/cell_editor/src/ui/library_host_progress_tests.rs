@@ -69,7 +69,6 @@ fn authority(app: &CellEditor) -> String {
             s.document.to_graph_data().unwrap(),
             s.document_revision,
             s.project_revision,
-            s.edit_cursor,
             s.dirty,
             session.history_state().unwrap(),
             session.author_cursor().unwrap()

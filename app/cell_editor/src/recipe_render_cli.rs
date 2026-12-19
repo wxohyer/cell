@@ -977,6 +977,6 @@ mod test_hooks {
         });
     }
 }
-#[cfg(test)]
+#[cfg(all(test, feature = "memory-authoring-test"))]
 #[path = "recipe_render_cli_tests.rs"]
 pub(super) mod tests;

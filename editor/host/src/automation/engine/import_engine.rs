@@ -579,7 +579,7 @@ impl Automation {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "memory-first-authoring"))]
 mod tests {
     use super::*;
     use cell_project::{

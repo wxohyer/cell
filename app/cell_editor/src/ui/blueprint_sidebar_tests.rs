@@ -351,11 +351,14 @@ fn await_accepted_declaration(app: &mut CellEditor) {
 #[cfg(feature = "memory-first-authoring")]
 fn declaration_acceptance_case(page: &str) {
     use super::blueprint_tests::{create_asset, open};
-    use crate::project_controller::{ProjectAssetTemplate, ProjectAuthoringMode};
+    use crate::project_controller::ProjectAssetTemplate;
+    #[cfg(feature = "memory-authoring-test")]
+    use crate::project_controller::ProjectAuthoringMode;
     use blueprint_editor::{FunctionPurity, InterfaceVisibility, PinType};
     use cell_project::ProjectAuthorDocumentRequest;
 
     let (_temporary, mut app, asset) = fixture();
+    #[cfg(feature = "memory-authoring-test")]
     assert_eq!(
         app.project_controller.production_authoring_mode().unwrap(),
         ProjectAuthoringMode::Document

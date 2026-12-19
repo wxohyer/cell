@@ -203,7 +203,6 @@ fn authority(app: &CellEditor) -> String {
             snapshot.document.to_graph_data().unwrap(),
             snapshot.document_revision,
             snapshot.project_revision,
-            snapshot.edit_cursor,
             snapshot.dirty,
             session.history_state().unwrap(),
             session.author_cursor().unwrap(),

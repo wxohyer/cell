@@ -207,6 +207,6 @@ mod plan_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "runtime_ui_host/resource_tests.rs"]
 mod resource_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
 #[path = "runtime_ui_host/tests.rs"]
 mod tests;

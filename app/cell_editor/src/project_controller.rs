@@ -61,7 +61,7 @@ mod author_graph;
 mod behavior_author;
 mod blueprint_author;
 mod blueprint_capabilities;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
 mod blueprint_ui_capability_tests;
 mod debug_breakpoints;
 mod declarations;
@@ -777,7 +777,7 @@ pub(crate) mod tests;
 #[path = "project_controller/blueprint_node_v1_tests.rs"]
 mod blueprint_node_v1_tests;
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
 mod blueprint_property_v4_tests;
 #[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
 #[path = "project_controller/blueprint_wire_v2_tests.rs"]

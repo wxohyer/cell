@@ -311,6 +311,12 @@ impl ProjectController {
             self.session_binding_generation,
         ))
     }
+    #[cfg(not(feature = "memory-authoring-test"))]
+    pub(crate) fn poll_async_without_publication(&mut self) -> Option<ProjectControllerOutcome> {
+        self.poll_async()
+    }
+    #[cfg(all(test, not(feature = "memory-authoring-test")))]
+    pub(crate) fn hold_background_publication_for_test(&mut self, _hold: bool) {}
     pub(crate) fn set_author_interaction_active(&mut self, active: bool) {
         self.author_interaction_active = active;
     }

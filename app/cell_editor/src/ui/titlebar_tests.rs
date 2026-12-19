@@ -1400,11 +1400,10 @@ fn titlebar_ui_logic_save_and_history_keep_the_ui_asset_owner() {
     );
     assert!(
         app.project_controller.has_pending_publication(),
-        "Logic Save must enter the actual publication lane: project={} asset={} revision={} cursor={:?} status={}",
+        "Logic Save must enter the actual publication lane: project={} asset={} revision={} status={}",
         target.project,
         target.asset,
         target.document_revision,
-        target.edit_cursor,
         app.project_controller.ui_status()
     );
     settle(&mut app, None);

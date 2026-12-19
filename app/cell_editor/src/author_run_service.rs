@@ -162,7 +162,7 @@ pub fn prepare_player(
     crate::player_input::prepare(input, registry)
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use cell_id::{IdGeneratorExt, SystemIdGenerator};

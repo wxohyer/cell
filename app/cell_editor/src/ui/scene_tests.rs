@@ -2552,7 +2552,7 @@ fn released_gizmo_pose_survives_busy_and_old_snapshots_until_author_handoff() {
         let snapshot = f.app.project_controller.scene_snapshot().unwrap();
         panic!("released pose remains visible: selected={:?}; before={before}; revision={}; author={}; cursor={:?}; draft={:?}; pending={}; author_pending={}; publication={}; background_reads={}; recovery_pending={}; translation={:?}; can_modify={}; write_access={}",
             f.app.project_controller.scene_selected_entity(), revision(&f.app),
-            snapshot.author_revision, f.app.project_controller.project_settings_source().map(|(session, _)| session.edit_cursor()),
+            snapshot.author_revision, f.app.project_controller.project_settings_source().map(|(session, _)| session.author_cursor()),
             f.app.editor_documents.scene_draft(),
             f.app.project_controller.has_pending_operation(),
             f.app.project_controller.has_pending_author_operation(),

@@ -2144,14 +2144,17 @@ impl ProjectController {
 
     pub(crate) fn source_busy_observation_for_test(&self) -> String {
         let background = self.background_poll_observation_for_test();
+        #[cfg(feature = "memory-authoring-test")]
+        let recovery = self.session_recovery.drain_observations_for_test();
+        #[cfg(not(feature = "memory-authoring-test"))]
+        let recovery = Vec::<String>::new();
         format!(
-            "project={:?} binding={} root_pending={} author_pending={} background_reads={} background={background:?} recovery={:?}",
+            "project={:?} binding={} root_pending={} author_pending={} background_reads={} background={background:?} recovery={recovery:?}",
             self.current_project_id(),
             self.session_binding_generation,
             self.has_pending_operation(),
             self.has_pending_author_operation(),
             self.background_read_in_flight(),
-            self.session_recovery.drain_observations_for_test()
         )
     }
 }

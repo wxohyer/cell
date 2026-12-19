@@ -876,6 +876,6 @@ pub fn derive_trace_recipe_input(
     })
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
 #[path = "trace_recipe_input_tests.rs"]
 mod tests;

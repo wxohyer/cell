@@ -252,7 +252,7 @@ impl Automation {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "memory-first-authoring"))]
 mod tests {
     use super::*;
     use cell_id::{IdGeneratorExt, SystemIdGenerator};
@@ -915,7 +915,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "memory-first-authoring"))]
 mod batch_authorization_tests {
     use super::tests::{context, drain, fixture};
     use super::*;

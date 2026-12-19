@@ -742,6 +742,7 @@ fn busy_parameter_source_retires_on_actual_policy_change_and_cold_leave() {
     );
 }
 
+#[cfg(feature = "memory-authoring-test")]
 #[test]
 fn parameters_retire_on_real_author_cursor_change_without_published_revision_change() {
     let (_dir, mut controller, port, material, _) =

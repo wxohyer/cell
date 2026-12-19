@@ -1841,7 +1841,7 @@ fn checked_test_request(
 #[cfg(test)]
 #[path = "tests/asset_paths_source_tests.rs"]
 mod asset_paths_source_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "memory-first-authoring"))]
 #[path = "tests/core_tests.rs"]
 mod core_tests;
 #[cfg(all(test, feature = "memory-authoring-test"))]
@@ -1850,10 +1850,10 @@ mod effective_capabilities_tests;
 #[cfg(test)]
 #[path = "tests/folders_source_tests.rs"]
 mod folders_source_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "memory-first-authoring"))]
 #[path = "tests/hosted_behavior_protocol_tests.rs"]
 mod hosted_behavior_protocol_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "memory-first-authoring"))]
 #[path = "tests/m7_protocol_tests.rs"]
 mod m7_protocol_tests;
 #[cfg(test)]

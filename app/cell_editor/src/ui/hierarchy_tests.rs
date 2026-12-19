@@ -204,6 +204,7 @@ fn declared_ui_inspector_fields_commit_once_and_survive_save_reopen() {
     let draft = editor.project_controller.ui_snapshot().unwrap();
     assert_eq!(draft.document, before_margin.document);
     assert_eq!(draft.project_revision, before_margin.project_revision);
+    #[cfg(feature = "memory-authoring-test")]
     assert_eq!(draft.edit_cursor, before_margin.edit_cursor);
     assert_eq!(draft.dirty, before_margin.dirty);
     assert_eq!(

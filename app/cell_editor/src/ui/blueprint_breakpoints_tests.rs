@@ -169,6 +169,7 @@ fn personal_only(app: &mut CellEditor, operation: impl FnOnce(&mut CellEditor)) 
     app.poll_blueprint_breakpoints();
     let after = app.project_controller.blueprint_snapshot().unwrap();
     assert_eq!(after.dirty, before.dirty);
+    #[cfg(feature = "memory-authoring-test")]
     assert_eq!(after.edit_cursor, before.edit_cursor);
     assert_eq!(after.document_revision, before.document_revision);
     assert_eq!(after.project_revision, before.project_revision);

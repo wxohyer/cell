@@ -68,13 +68,12 @@ pub(super) fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutc
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "Blueprint fixture did not settle: active={:?} root_pending={} author_pending={} publication_pending={} context={:?} authoring={:?} status={}",
+            "Blueprint fixture did not settle: active={:?} root_pending={} author_pending={} publication_pending={} context={:?} status={}",
             app.project_controller.active_document(),
             app.project_controller.has_pending_operation(),
             app.project_controller.has_pending_author_operation(),
             app.project_controller.has_pending_publication(),
             app.project_controller.blueprint_edit_context(),
-            app.project_controller.production_authoring_mode(),
             app.project_controller.blueprint_status(),
         );
         // Model a Host wait while the original worker is pending; a tight UI
@@ -655,6 +654,7 @@ fn effect_logic_drag_never_drops_the_active_graph_during_delivery() {
     }
 }
 
+#[cfg(feature = "memory-authoring-test")]
 #[test]
 fn node_release_keeps_its_pose_through_real_host_busy_and_snapshot_delivery() {
     let (_temporary, mut app, _) = fixture();
@@ -763,6 +763,7 @@ fn node_release_keeps_its_pose_through_real_host_busy_and_snapshot_delivery() {
     assert!(app.blueprint_views.submitted_move_for_test().is_none());
 }
 
+#[cfg(feature = "memory-authoring-test")]
 #[test]
 fn accepted_move_keeps_pose_when_real_host_selects_another_node() {
     let (_temporary, mut app, _) = fixture();

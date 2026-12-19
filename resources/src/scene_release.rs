@@ -124,7 +124,11 @@ pub async fn prepare_release_scene_with_cache(
             // retaining an unrelated root's payloads or selected Model/Prefab.
             if matches!(
                 input.kind,
-                AssetKind::Model | AssetKind::Material | AssetKind::Texture | AssetKind::Animation
+                AssetKind::Model
+                    | AssetKind::Material
+                    | AssetKind::Texture
+                    | AssetKind::Animation
+                    | AssetKind::Effect
             ) || matches!(&input.kind, AssetKind::Custom(kind) if kind == "cell.effect")
             {
                 let descriptor = AssetDocument::decode(&input.descriptor).map_err(invalid)?;
@@ -137,7 +141,11 @@ pub async fn prepare_release_scene_with_cache(
             continue;
         }
         match &input.kind {
-            AssetKind::Model | AssetKind::Material | AssetKind::Texture | AssetKind::Animation => {
+            AssetKind::Model
+            | AssetKind::Material
+            | AssetKind::Texture
+            | AssetKind::Animation
+            | AssetKind::Effect => {
                 admit_asset(&mut snapshot, &mut models, input, version, assets)?;
             }
             AssetKind::Custom(kind) if kind == "cell.effect" => {
@@ -338,7 +346,11 @@ fn collect_exact_scene_closure(
             }
         } else if matches!(
             input.kind,
-            AssetKind::Model | AssetKind::Material | AssetKind::Texture | AssetKind::Animation
+            AssetKind::Model
+                | AssetKind::Material
+                | AssetKind::Texture
+                | AssetKind::Animation
+                | AssetKind::Effect
         ) || matches!(&input.kind, AssetKind::Custom(kind) if kind == "cell.effect")
         {
             let document = AssetDocument::decode(&input.descriptor).map_err(invalid)?;

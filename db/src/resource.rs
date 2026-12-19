@@ -15,6 +15,7 @@ pub enum AssetKind {
     Blueprint,
     Scene,
     Prefab,
+    Effect,
     Model,
     Material,
     Texture,

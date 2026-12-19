@@ -110,10 +110,9 @@ fn get(app: &mut Automation, id: &str, ctx: &HostContext<'_>) -> Reply {
 #[test]
 fn real_typed_guard_rechecks_permissions_retires_body_and_releases_writer() {
     pollster::block_on(async {
-        let root = std::path::Path::new(
-            "/Volumes/App/codex/cell-large-document-p2-p3-20261025/p3-r3c-result-lifecycle",
-        )
-        .join(format!("guard-runtime-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir()
+            .join("cell-host-result-lifecycle")
+            .join(format!("guard-runtime-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let provider = DesktopProjectStoreProvider::with_user_state_root(root.join("state"));
         crate::session_api::configure_product_provider(&provider).unwrap();

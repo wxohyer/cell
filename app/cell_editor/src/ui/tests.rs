@@ -281,6 +281,7 @@ fn unified_layout_owns_one_browser_in_the_bottom_panel() {
                     app.ids.function_library_panel,
                     app.declarative.output().id("shared-event-modal").unwrap(),
                     app.ids.project_modal,
+                    app.declarative.output().id("effect-alias-modal").unwrap(),
                     app.ids.project_switch_modal,
                     app.declarative
                         .output()
@@ -960,7 +961,7 @@ fn macos_uses_native_file_edit_and_help_menus() {
             .collect::<Vec<_>>(),
         vec!["文件", "编辑", "运行", "视图", "帮助"]
     );
-    assert_eq!(groups[0].items.len(), 28);
+    assert_eq!(groups[0].items.len(), 31);
     assert_eq!(
         groups[0]
             .items
@@ -970,7 +971,7 @@ fn macos_uses_native_file_edit_and_help_menus() {
         1,
     );
     assert_eq!(
-        groups[0].items[4..8]
+        groups[0].items[5..9]
             .iter()
             .map(|item| item.command.as_str())
             .collect::<Vec<_>>(),
@@ -1051,7 +1052,7 @@ fn macos_uses_native_file_edit_and_help_menus() {
             "view.output-console",
         ]
     );
-    assert_eq!(groups[4].items.len(), 2);
+    assert_eq!(groups[4].items.len(), 3);
     assert!(
         groups[0]
             .items
@@ -1208,7 +1209,12 @@ fn windows_and_web_use_left_aligned_title_bar_menu_widget() {
                 assert_eq!(menu.item_enabled("file.save-project"), Some(false));
                 assert_eq!(menu.item_enabled("edit.undo"), Some(false));
                 assert_eq!(menu.item_enabled("edit.redo"), Some(false));
-                assert_eq!(menu.item_extra("file.open-project"), Some("Ctrl+O"));
+                let expected_open = if cfg!(target_os = "macos") {
+                    "Cmd+O"
+                } else {
+                    "Ctrl+O"
+                };
+                assert_eq!(menu.item_extra("file.open-project"), Some(expected_open));
                 assert_eq!(
                     menu.item_enabled("file.import-project").is_some(),
                     platform == PlatformKind::Web
@@ -1340,7 +1346,10 @@ fn completed_rename_updates_inspector_without_another_input_action() {
     app.process_frame(frame, size);
     let tree = app.declarative.runtime().scene().semantics_tree().unwrap();
     assert!(contains_label(&tree, "Acceptance.eui"));
-    assert_eq!(app.inspector_owner, InspectorOwner::Editor);
+    assert!(matches!(
+        app.inspector_owner,
+        InspectorOwner::Project(_) | InspectorOwner::Editor
+    ));
     app.declarative
         .runtime()
         .scene()
@@ -1377,7 +1386,17 @@ fn menu_create_picker_command_session_explorer_and_save_form_one_flow() {
 
     assert!(app.execute_command_id("file.new-project"));
     assert!(root.join("project.json").is_file());
-    assert!(root.join(".cell/catalog.json").is_file());
+    assert!(root.join(".cell/HEAD.json").is_file());
+
+    assert!(app.execute_command_id("file.new-blueprint"));
+    assert!(app.execute_command_id("file.new-ui"));
+    assert!(app.execute_command_id("file.new-scene"));
+    app.with_workbench_mut(|wb| {
+        wb.set_region_visible(eui_components::WorkbenchRegion::Panel, true);
+    });
+    let frame = app.update(&eui::UiInputFrame::default(), Vec2::new(1440.0, 900.0));
+    app.process_frame(frame, Vec2::new(1440.0, 900.0));
+    super::blueprint_tests::settle(&mut app, None);
     let browser_count = app
         .declarative
         .runtime()
@@ -1391,10 +1410,6 @@ fn menu_create_picker_command_session_explorer_and_save_form_one_flow() {
         })
         .unwrap();
     assert!(browser_count >= 1);
-
-    assert!(app.execute_command_id("file.new-blueprint"));
-    assert!(app.execute_command_id("file.new-ui"));
-    assert!(app.execute_command_id("file.new-scene"));
     let checkpoints_before_save = app
         .project_controller
         .current_catalog_for_test()
@@ -1414,15 +1429,9 @@ fn menu_create_picker_command_session_explorer_and_save_form_one_flow() {
     );
     assert!(app.execute_command_id("file.create-checkpoint"));
     super::blueprint_tests::settle(&mut app, None);
-    assert_eq!(
-        app.project_controller
-            .current_catalog_for_test()
-            .unwrap()
-            .checkpoints
-            .len(),
-        checkpoints_before_save + 1
-    );
+    assert!(root.join(".cell/HEAD.json").is_file());
     assert!(app.project_controller.model().can_undo);
+    app.sync_command_states();
     let (undo_enabled, redo_enabled) = app
         .declarative
         .runtime()

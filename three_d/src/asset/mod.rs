@@ -140,7 +140,7 @@ impl AssetDocument {
             AssetData::Material(_) => AssetKind::Material,
             AssetData::Texture(_) => AssetKind::Texture,
             AssetData::Animation(_) => AssetKind::Animation,
-            AssetData::Effect(_) => AssetKind::Custom("cell.effect".into()),
+            AssetData::Effect(_) => AssetKind::Effect,
         }
     }
     pub fn validate(&self) -> AssetResult<()> {

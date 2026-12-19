@@ -1191,6 +1191,7 @@ impl CellEditor {
                 self.inspector_owner = InspectorOwner::Editor;
                 let result = self.project_controller.select_scene_entity(entity);
                 self.apply_project_outcome(result);
+                self.show_blueprint_sidebar_view("properties");
                 changed = true;
                 continue;
             }
@@ -1294,6 +1295,7 @@ impl CellEditor {
                         self.editor_documents.cancel_scene_gestures();
                         let outcome = self.project_controller.pick_scene_entity(entity, mode);
                         self.apply_project_outcome(outcome);
+                        self.show_blueprint_sidebar_view("properties");
                     }
                     Ok(None) => {
                         self.editor_documents.cancel_scene_gestures();

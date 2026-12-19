@@ -42,6 +42,7 @@ fn fourstroke_v3_browser_previews_read_only() {
             AssetKind::Texture | AssetKind::Image => EditorKind::Asset,
             AssetKind::Material => EditorKind::Material,
             AssetKind::Model => EditorKind::Model,
+            AssetKind::Effect => EditorKind::Effect,
             AssetKind::Custom(value) if value == "cell.effect" => EditorKind::Effect,
             _ => continue,
         };

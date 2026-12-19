@@ -2,13 +2,14 @@
 use super::*;
 use cell_project::*;
 
-const ROOT: &str = "/Volumes/App/codex/cell-large-document-p2-p3-20261025/p3-r4-normal-project/p3-r4a-settings/tests";
 fn fixture() -> (
     DesktopProjectStoreProvider,
     ProjectLocator,
     ProjectSessionHandle,
 ) {
-    let root = std::path::Path::new(ROOT).join(format!("host-{}", uuid::Uuid::new_v4()));
+    let root = std::env::temp_dir()
+        .join("cell-host-effective-capabilities")
+        .join(format!("host-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
     let provider = DesktopProjectStoreProvider::with_user_state_root(root.join("state"));
     crate::session_api::configure_product_provider(&provider).unwrap();

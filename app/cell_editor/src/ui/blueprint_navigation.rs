@@ -167,6 +167,19 @@ pub(super) fn frozen_blueprint_definition(
             .as_ref()
             .and_then(|a| a.inline_definition())
             .cloned(),
+        db::AssetKind::Effect => {
+            let doc = scene_editor::EffectAdapter::new()
+                .decode(&asset.bytes)
+                .map_err(|e| e.to_string())?;
+            match doc.data {
+                cell_3d::asset::AssetData::Effect(effect) => effect
+                    .attachment
+                    .as_ref()
+                    .and_then(|a| a.inline_definition())
+                    .cloned(),
+                _ => None,
+            }
+        }
         db::AssetKind::Custom(kind) if kind == "cell.effect" => {
             let doc = scene_editor::EffectAdapter::new()
                 .decode(&asset.bytes)
@@ -420,7 +433,9 @@ async fn read_blueprint_reference(
             };
             Some((source, main))
         }
-        db::AssetKind::Custom(kind) if kind == "cell.effect" => {
+        kind if matches!(kind, db::AssetKind::Effect)
+            || matches!(kind, db::AssetKind::Custom(name) if name == "cell.effect") =>
+        {
             let doc = scene_editor::EffectAdapter::new()
                 .decode(&target.1)
                 .map_err(|e| e.to_string())?;

@@ -145,7 +145,9 @@ pub fn prepare(
         runtime.ui_documents.insert(*key, Arc::new(document));
     }
     for (key, asset) in &input.frozen.assets {
-        if !matches!(&asset.kind, db::AssetKind::Custom(name) if name == "cell.effect") {
+        if !matches!(&asset.kind, db::AssetKind::Effect)
+            && !matches!(&asset.kind, db::AssetKind::Custom(name) if name == "cell.effect")
+        {
             continue;
         }
         let document = scene_editor::EffectAdapter::new()

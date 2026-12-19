@@ -590,6 +590,16 @@ impl ProjectController {
             (
                 ProjectEntryRef::Asset { id },
                 ProjectEntryKind::Asset {
+                    asset_kind: AssetKind::Effect,
+                },
+            ) => SceneEditRequest::InstantiateEffect {
+                parent: None,
+                effect: id,
+                name: name.clone(),
+            },
+            (
+                ProjectEntryRef::Asset { id },
+                ProjectEntryKind::Asset {
                     asset_kind: AssetKind::Custom(kind),
                 },
             ) if kind == "cell.effect" => SceneEditRequest::InstantiateEffect {

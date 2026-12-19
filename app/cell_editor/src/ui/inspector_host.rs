@@ -140,30 +140,10 @@ impl super::CellEditor {
             self.sync_particle_workbench();
             return;
         }
-        if !reveal || !self.author_surface_is_blueprint() || self.tool_view_visible("properties") {
+        if !reveal || !self.author_surface_is_blueprint() {
             return;
         }
-        let Some((region, _, _)) = self.tool_view_owner("properties") else {
-            return;
-        };
-        // A covered tab in a shown dock is different from a deliberately closed
-        // dock. Don't resize the canvas while a node's pointer grab is active.
-        let shown = self
-            .declarative
-            .runtime()
-            .scene()
-            .with_widget(self.ids.workbench, |widget| {
-                let workbench = widget
-                    .as_any()
-                    .downcast_ref::<eui_components::Workbench>()
-                    .unwrap();
-                let bounds = workbench.region_bounds(region);
-                bounds.width() > 0. && bounds.height() > 0.
-            })
-            .unwrap_or(false);
-        if shown {
-            self.show_blueprint_sidebar_view("properties");
-        }
+        self.show_blueprint_sidebar_view("properties");
     }
 
     pub(super) fn select_inspector_tab(&mut self) {

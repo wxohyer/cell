@@ -80,6 +80,11 @@ impl AssetCreationState {
     }
 }
 impl ProjectController {
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub fn has_pending_asset_creation_probe(&self) -> bool {
+        self.asset_creation.needs_poll()
+    }
+
     fn asset_creation_key(&self) -> Option<Key> {
         let session = self.session.as_ref()?;
         Some(Key {

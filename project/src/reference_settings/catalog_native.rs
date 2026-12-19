@@ -35,6 +35,7 @@ impl Native {
                 | db::AssetKind::Blueprint
                 | db::AssetKind::Scene
                 | db::AssetKind::Prefab
+                | db::AssetKind::Effect
                 | db::AssetKind::Model
                 | db::AssetKind::Material
                 | db::AssetKind::Texture

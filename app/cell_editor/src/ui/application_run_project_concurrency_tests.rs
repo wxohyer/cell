@@ -25,12 +25,20 @@ impl Log {
     }
 }
 fn hashes(root: &Path) -> Result<BTreeMap<String, String>> {
-    let mut queue = vec![root.join("Content")];
-    let mut files = vec![
-        root.join("project.json"),
-        root.join(".cell/HEAD.json"),
-        root.join(".cell/catalog.json"),
-    ];
+    let mut queue = Vec::new();
+    for dir in [
+        root.join("Content"),
+        root.join(".cell/document-storage/segments"),
+    ] {
+        if dir.is_dir() {
+            queue.push(dir);
+        }
+    }
+    let mut files = vec![root.join("project.json"), root.join(".cell/HEAD.json")];
+    let catalog = root.join(".cell/catalog.json");
+    if catalog.is_file() {
+        files.push(catalog);
+    }
     while let Some(path) = queue.pop() {
         for entry in fs::read_dir(path)? {
             let entry = entry?;

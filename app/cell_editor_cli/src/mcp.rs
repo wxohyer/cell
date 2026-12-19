@@ -684,19 +684,20 @@ impl McpBackend for LocalProjectMcpBackend {
                     false,
                     false,
                 ),
-                tool_spec(
-                    "command.execute",
-                    "Execute one revision-bound ProjectCommand with an explicit command_id through ProjectDocumentSession.",
-                    json!({
-                        "expected_revision": {"type": "integer", "minimum": 0},
-                        "command_id": {"type": "string"},
-                        "command": {"type": "object"}
-                    }),
-                    &["expected_revision", "command_id", "command"],
-                    false,
-                    true,
-                    false,
-                ),
+                {
+                    let mut execute = tool_spec(
+                        "command.execute",
+                        "Execute one revision-bound ProjectCommand with an explicit command_id through ProjectDocumentSession.",
+                        json!({}),
+                        &[],
+                        false,
+                        true,
+                        false,
+                    );
+                    execute["inputSchema"] =
+                        cell_editor_host::automation::schema::local_command_execute_input();
+                    execute
+                },
                 tool_spec(
                     "project.save",
                     "Explicitly save author changes through ProjectDocumentSession.",
@@ -777,7 +778,19 @@ impl McpBackend for LocalProjectMcpBackend {
                 let parsed: cell_project::ProjectDomainQuery =
                     serde_json::from_value(query.clone())
                         .map_err(|err| McpToolCallError::new("invalid_request", err.to_string()))?;
-                self.run_local_read(Request::Discover { query: parsed })
+                if self.can_write() {
+                    let mut value =
+                        self.run_document_command(Command::DocumentQuery, None, Some(query))?;
+                    if let Some(object) = value.as_object_mut() {
+                        object.insert("host_kind".into(), json!("local_project"));
+                        object.insert("access".into(), json!("writable"));
+                        object.insert("author_mode".into(), json!("writable"));
+                        object.insert("source".into(), json!(self.source_label()));
+                    }
+                    Ok(value)
+                } else {
+                    self.run_local_read(Request::Discover { query: parsed })
+                }
             }
             "project.settings" => {
                 let query = obj.get("query").ok_or_else(|| {
@@ -1025,6 +1038,151 @@ mod tests {
             .filter_map(|t| t["name"].as_str())
             .collect();
         assert!(!saved_names.contains(&"command.execute"));
+
+        let _ = std::fs::remove_dir_all(&project_path);
+    }
+
+    #[test]
+    fn local_writable_mcp_exposes_command_schema_and_writable_discover_capabilities() {
+        let project_path = unique_temp_project("writable-discover");
+        let mut rw = LocalProjectMcpBackend::new(project_path.clone(), ProjectSource::Author, true);
+
+        let tools = handle_message(
+            &mut rw,
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+        )
+        .unwrap();
+        let execute = tools["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "command.execute")
+            .expect("command.execute tool");
+        let variants = execute["inputSchema"]["$defs"]["LocalDocumentProjectCommand"]["oneOf"]
+            .as_array()
+            .expect("command.execute LocalDocumentProjectCommand oneOf schema");
+        assert_eq!(variants.len(), 7);
+        let asset_kinds = execute["inputSchema"]["$defs"]["AssetKind"]["oneOf"][0]["enum"]
+            .as_array()
+            .expect("AssetKind enum schema");
+        assert!(asset_kinds.iter().any(|kind| kind == "effect"));
+
+        let created = handle_message(
+            &mut rw,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": "project.create", "arguments": {"name": "MCP Scene Check"}}
+            }),
+        )
+        .unwrap();
+        assert_eq!(created["result"]["isError"], false, "{created}");
+        let info_text = created["result"]["content"][0]["text"].as_str().unwrap();
+        let info: Value = serde_json::from_str(info_text).unwrap();
+        let project_id = info["project"].as_str().unwrap().to_string();
+        let mut revision = info["project_revision"].as_u64().unwrap();
+
+        for (idx, (name, kind)) in [
+            ("MainScene", json!("scene")),
+            ("MainEffect", json!("effect")),
+            ("MainRecipe", json!({"custom": "cell.render_recipe"})),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let res = handle_message(
+                &mut rw,
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 10 + idx,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "command.execute",
+                        "arguments": {
+                            "expected_revision": revision,
+                            "command_id": format!("projectcmd:{}", uuid::Uuid::new_v4()),
+                            "command": {
+                                "command": "create_asset",
+                                "parent": {"entry": "project", "id": project_id},
+                                "name": name,
+                                "kind": kind
+                            }
+                        }
+                    }
+                }),
+            )
+            .unwrap();
+            assert_eq!(res["result"]["isError"], false, "{name}: {res}");
+            let body: Value =
+                serde_json::from_str(res["result"]["content"][0]["text"].as_str().unwrap())
+                    .unwrap();
+            revision = body["revision"].as_u64().unwrap_or(revision + 1);
+        }
+
+        let listed = handle_message(
+            &mut rw,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 20,
+                "method": "tools/call",
+                "params": {"name": "asset.list", "arguments": {}}
+            }),
+        )
+        .unwrap();
+        assert_eq!(listed["result"]["isError"], false, "{listed}");
+        let list_body: Value =
+            serde_json::from_str(listed["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        let scene_entry = list_body["assets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|asset| asset["kind"] == "scene")
+            .expect("created scene asset");
+        let scene_asset = scene_entry["id"]
+            .as_str()
+            .or_else(|| scene_entry["asset"].as_str())
+            .expect("scene asset id")
+            .to_string();
+
+        let discover = handle_message(
+            &mut rw,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 21,
+                "method": "tools/call",
+                "params": {
+                    "name": "capabilities.discover",
+                    "arguments": {
+                        "query": {
+                            "schema_version": cell_semantics::SEMANTIC_SCHEMA_VERSION,
+                            "asset": scene_asset,
+                            "query": {
+                                "scope": null,
+                                "kinds": [],
+                                "include_descendants": true,
+                                "cursor": null,
+                                "limit": 64
+                            }
+                        }
+                    }
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(discover["result"]["isError"], false, "{discover}");
+        let discover_body: Value =
+            serde_json::from_str(discover["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(discover_body["access"], "writable");
+        assert_eq!(discover_body["author_mode"], "writable");
+        assert_eq!(discover_body["read_only"], false);
+        assert!(
+            !discover_body["schema"]["operations"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
 
         let _ = std::fs::remove_dir_all(&project_path);
     }

@@ -53,7 +53,10 @@ pub const EFFECT: EditorModuleRegistration = EditorModuleRegistration {
         title: "特效预览器",
         summary: "路径粒子、火花、烟雾与 UV 动画 · 可定位与逐帧回放",
     },
-    accepts: |kind, _| matches!(kind,AssetKind::Custom(value) if value == "cell.effect"),
+    accepts: |kind, _| {
+        matches!(kind, AssetKind::Effect)
+            || matches!(kind, AssetKind::Custom(value) if value == "cell.effect")
+    },
     inspector: None,
     sidebar: None,
 };

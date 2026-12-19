@@ -245,9 +245,13 @@ mod tests {
                 .is_err()
             );
         }
+        let valid_path = std::env::temp_dir()
+            .join("Valid.CELLAPP")
+            .to_string_lossy()
+            .into_owned();
         assert!(
             NativeOutput {
-                path: "/tmp/Valid.CELLAPP".into(),
+                path: valid_path,
                 overwrite: false
             }
             .validate()

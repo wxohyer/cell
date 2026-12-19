@@ -496,7 +496,7 @@ impl ProjectController {
                 EditorKind::Ui => db::AssetKind::Custom("ui".into()),
                 EditorKind::Scene => db::AssetKind::Scene,
                 EditorKind::Prefab => db::AssetKind::Prefab,
-                EditorKind::Effect => db::AssetKind::Custom("cell.effect".into()),
+                EditorKind::Effect => db::AssetKind::Effect,
                 _ => return None,
             };
             if asset != snapshot.asset

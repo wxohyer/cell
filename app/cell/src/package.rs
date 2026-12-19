@@ -786,6 +786,7 @@ pub fn asset_kind(kind: &str) -> db::AssetKind {
         "blueprint" => db::AssetKind::Blueprint,
         "scene" => db::AssetKind::Scene,
         "prefab" => db::AssetKind::Prefab,
+        "effect" | "cell.effect" => db::AssetKind::Effect,
         "model" => db::AssetKind::Model,
         "material" => db::AssetKind::Material,
         "texture" => db::AssetKind::Texture,

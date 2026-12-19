@@ -163,7 +163,7 @@ pub fn scene_effect_references(scene: &SceneDocument) -> Vec<SceneResourceRefere
         if let C::Effect(effect) = &component.kind {
             refs.push(reference(
                 effect.effect,
-                Some(AssetKind::Custom("cell.effect".into())),
+                Some(AssetKind::Effect),
             ));
             refs.extend(
                 effect

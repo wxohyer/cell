@@ -178,7 +178,7 @@ impl ProjectController {
         let asset_supports_blueprint_rebase = |kind: &AssetKind| {
             matches!(
                 kind,
-                AssetKind::Blueprint | AssetKind::Scene | AssetKind::Prefab
+                AssetKind::Blueprint | AssetKind::Scene | AssetKind::Prefab | AssetKind::Effect
             ) || matches!(kind, AssetKind::Custom(custom) if custom == "ui" || custom == "cell.effect")
         };
         if catalog.project_id != current.project_id

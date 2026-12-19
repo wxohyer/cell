@@ -14,7 +14,10 @@ impl CellEditor {
             || !input.frozen.assets.get(&input.frozen.root).is_some_and(|asset| {
                 matches!(
                     &asset.kind,
-                    db::AssetKind::Blueprint | db::AssetKind::Scene | db::AssetKind::Prefab
+                    db::AssetKind::Blueprint
+                        | db::AssetKind::Scene
+                        | db::AssetKind::Prefab
+                        | db::AssetKind::Effect
                 ) || matches!(&asset.kind, db::AssetKind::Custom(kind) if kind == "ui" || kind == "cell.effect")
             })
         {
@@ -64,7 +67,7 @@ impl CellEditor {
         // A bound resource can be mounted later by a handler. Keep its real host
         // available for the whole trial, even while no visual instance is mounted.
         let visual = input.frozen.assets.values().any(|asset| match &asset.kind {
-            db::AssetKind::Scene | db::AssetKind::Prefab => true,
+            db::AssetKind::Scene | db::AssetKind::Prefab | db::AssetKind::Effect => true,
             db::AssetKind::Custom(kind) => kind == "ui" || kind == "cell.effect",
             _ => false,
         });

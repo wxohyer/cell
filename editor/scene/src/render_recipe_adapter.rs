@@ -111,6 +111,116 @@ fn relations(
     })
 }
 impl ProjectDomainAdapter for RenderRecipeProjectAdapter {
+    fn supports_document_project_creation(&self) -> bool {
+        true
+    }
+    fn encode_document_pages(
+        &self,
+        _asset: AssetId,
+        kind: &AssetKind,
+        bytes: &[u8],
+    ) -> Result<ProjectDocumentPages, ProjectCommandError> {
+        if !self.supports(kind) {
+            return Err(invalid("render recipe kind mismatch"));
+        }
+        let canonical = self.decode(bytes)?.encode().map_err(recipe_error)?;
+        Ok(ProjectDocumentPages {
+            groups: vec![ProjectDocumentPageGroup {
+                role: 1,
+                first: [0; 16],
+                last: [0; 16],
+                chunks: std::sync::Arc::from([canonical]),
+            }],
+        })
+    }
+    fn open_document_pages(
+        &self,
+        asset: AssetId,
+        kind: &AssetKind,
+        pages: &ProjectDocumentPages,
+    ) -> Result<std::sync::Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
+        if !self.supports(kind) {
+            return Err(invalid("render recipe kind mismatch"));
+        }
+        let [group] = pages.groups.as_slice() else {
+            return Err(invalid("render recipe document expects one page group"));
+        };
+        if group.role != 1 || group.chunks.len() != 1 {
+            return Err(invalid("render recipe page group shape mismatch"));
+        }
+        working::open(asset, &group.chunks[0])
+    }
+    fn prepare_document_page_edit(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        source: &std::sync::Arc<dyn ProjectDomainWorkingState>,
+        pages: &ProjectDocumentPages,
+        request: &SemanticActionRequest,
+    ) -> Result<ProjectDocumentPageEdit, ProjectCommandError> {
+        let [group] = pages.groups.as_slice() else {
+            return Err(invalid("render recipe document expects one page group"));
+        };
+        if group.role != 1 || group.chunks.len() != 1 {
+            return Err(invalid("render recipe page group shape mismatch"));
+        }
+        let applied = self.apply_action(asset, &group.chunks[0], revision, request)?;
+        let changed = applied.bytes != group.chunks[0];
+        let candidate = if changed {
+            working::open(asset, &applied.bytes)?
+        } else {
+            std::sync::Arc::clone(source)
+        };
+        let replacement = changed.then(|| {
+            (
+                0,
+                ProjectDocumentPageGroup {
+                    role: 1,
+                    first: [0; 16],
+                    last: [0; 16],
+                    chunks: std::sync::Arc::from([applied.bytes]),
+                },
+            )
+        });
+        Ok(ProjectDocumentPageEdit {
+            candidate,
+            result: ProjectDomainDeltaResult {
+                delta: serde_json::Value::Null,
+                diff: applied.diff,
+                reverse_diff: applied.reverse_diff,
+            },
+            replacement,
+        })
+    }
+    fn prepare_document_resource_page_changes(
+        &self,
+        revision: u64,
+        source: &std::sync::Arc<dyn ProjectDomainWorkingState>,
+        pages: &ProjectDocumentPages,
+        request: &SemanticActionRequest,
+        context: &ProjectDomainPrepareContext,
+        sources: &ProjectDomainDescriptors,
+    ) -> Result<ProjectDocumentPageChanges, ProjectCommandError> {
+        let current = source.encode();
+        let applied =
+            self.apply_action_with_sources(context.asset(), &current, revision, request, sources)?;
+        let candidate = working::open(context.asset(), &applied.bytes)?;
+        let after = self.encode_document_pages(
+            context.asset(),
+            &render_recipe_asset_kind(),
+            &applied.bytes,
+        )?;
+        let splices = ProjectDocumentPageSplice::between(pages, after);
+        Ok(ProjectDocumentPageChanges {
+            candidate,
+            result: ProjectDomainDeltaResult {
+                delta: serde_json::Value::Null,
+                diff: applied.diff,
+                reverse_diff: applied.reverse_diff,
+            },
+            splices,
+        })
+    }
     fn persistence_descriptor(&self) -> Option<ProjectDomainPersistenceDescriptor> {
         Some(ProjectDomainPersistenceDescriptor {
             canonical_codec: RENDER_RECIPE_SCHEMA,

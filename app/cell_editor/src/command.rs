@@ -1377,7 +1377,7 @@ mod tests {
         let created = project.complete_pending_for_test(created);
         assert!(created.model_changed, "{}", created.status);
         assert!(root.join("project.json").is_file());
-        assert!(root.join(".cell/catalog.json").is_file());
+        assert!(root.join(".cell/HEAD.json").is_file());
 
         let already_open = registry.execute(
             CellEditorCommand::OpenProject,

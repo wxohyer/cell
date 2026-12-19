@@ -696,6 +696,21 @@ pub(crate) async fn build_from_compiled_with_dynamic(
                 )
                 .await?
             }
+            AssetKind::Effect => {
+                publish_3d(
+                    input,
+                    session,
+                    *key,
+                    asset,
+                    &current,
+                    &context,
+                    &prefix,
+                    &descriptor_id,
+                    &mut chunks,
+                    &mut payloads,
+                )
+                .await?
+            }
             AssetKind::Custom(name) if name == "cell.effect" => {
                 publish_3d(
                     input,

@@ -365,6 +365,11 @@ impl CellEditor {
                                 .and_then(|s| s.parse::<blueprint_editor::NodeId>().ok())
                         })
                         .flatten();
+                    let selected_nonempty = match kind {
+                        HierarchyKind::Scene => key.is_some(),
+                        HierarchyKind::Ui => selected_ui_node.is_some(),
+                        HierarchyKind::Blueprint => false,
+                    };
                     let outcome = match kind {
                         HierarchyKind::Scene => key
                             .and_then(|s| s.parse().ok())
@@ -381,6 +386,9 @@ impl CellEditor {
                             None
                         }
                     };
+                    if selected_nonempty {
+                        self.show_blueprint_sidebar_view("properties");
+                    }
                     if let Some(outcome) = outcome {
                         self.apply_project_outcome(outcome);
                     }

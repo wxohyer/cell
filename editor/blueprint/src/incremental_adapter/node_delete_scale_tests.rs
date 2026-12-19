@@ -323,10 +323,8 @@ fn run_scale(count: usize) {
     let _capture_window = SCALE_CAPTURE
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let base = std::path::Path::new(
-        "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-g4-20261102/r5",
-    );
-    std::fs::create_dir_all(base).unwrap();
+    let base = std::env::temp_dir().join("cell-blueprint-node-delete-scale-tests");
+    std::fs::create_dir_all(&base).unwrap();
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()

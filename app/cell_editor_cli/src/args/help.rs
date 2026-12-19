@@ -87,7 +87,7 @@ Options (separate option and value with a space):
   --agent                    Versioned Agent reply; retains original result/exit code
   --instance ID              Select an exact GUI Editor startup ID
   --session ID               Select an exact live headless session startup ID
-  --write                    Required explicit access for session serve
+  --write                    Required explicit access for session serve, mcp, command execute, project save, and project compact
   --project PATH             Open a native project read-only, without a GUI
   --document-project         Explicitly select the default document-project command path
   --source author|saved      Project source (default: author); requires --project
@@ -193,7 +193,7 @@ Standalone create returns the empty project's identity and initial revision.
 Standalone open returns the selected read-only project revision.
 GUI create/open uses original locator/access/expected_session_generation JSON;
 selected headless sessions cannot rebind. GUI lifecycle in batch must be last.
-Preview perform, function execution grants and MCP remain unavailable.
+Preview perform and function execution grants remain unavailable.
 Session close/discard and settings save require the complete original
 expected_context and expected_revision. Recovery restore/reconcile require the
 complete original expected_context and explicit candidate/original operation. Discard is project-wide: unpublished

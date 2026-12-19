@@ -512,11 +512,11 @@ mod tests {
     }
 
     fn fixture() -> (tempfile::TempDir, HeadlessHost, InProcessClient) {
-        let root = std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c5b/host-tests");
-        std::fs::create_dir_all(root).unwrap();
+        let root = std::env::temp_dir().join("cell-host-headless-tests");
+        std::fs::create_dir_all(&root).unwrap();
         let temporary = tempfile::Builder::new()
             .prefix("headless-")
-            .tempdir_in(root)
+            .tempdir_in(&root)
             .unwrap();
         let path = temporary.path().join("host.cell");
         let provider =

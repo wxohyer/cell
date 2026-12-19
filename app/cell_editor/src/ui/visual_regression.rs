@@ -173,7 +173,16 @@ fn fixture() -> (tempfile::TempDir, CellEditor) {
         },
     });
     settle(&mut app, None);
-    let begin = create_node(&mut app, NodeTemplate::BeginPlay, Vec2::new(30., 40.));
+    let begin = app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .iter()
+        .find(|node| node.template == NodeTemplate::BeginPlay)
+        .map(|node| node.id)
+        .unwrap_or_else(|| create_node(&mut app, NodeTemplate::BeginPlay, Vec2::new(30., 40.)));
     let branch = create_node(&mut app, NodeTemplate::Branch, Vec2::new(340., 40.));
     let delay = create_node(&mut app, NodeTemplate::Delay, Vec2::new(660., 40.));
     let print = create_node(&mut app, NodeTemplate::PrintString, Vec2::new(980., 40.));

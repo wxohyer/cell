@@ -73,12 +73,20 @@ fn revision(session: &dyn ProjectSessionPort) -> Result<ProjectRevision> {
     ))
 }
 fn author_hashes(root: &Path) -> Result<BTreeMap<String, String>> {
-    let mut pending = vec![root.join("Content")];
-    let mut files = vec![
-        root.join("project.json"),
-        root.join(".cell/HEAD.json"),
-        root.join(".cell/catalog.json"),
-    ];
+    let mut pending = Vec::new();
+    for dir in [
+        root.join("Content"),
+        root.join(".cell/document-storage/segments"),
+    ] {
+        if dir.is_dir() {
+            pending.push(dir);
+        }
+    }
+    let mut files = vec![root.join("project.json"), root.join(".cell/HEAD.json")];
+    let catalog = root.join(".cell/catalog.json");
+    if catalog.is_file() {
+        files.push(catalog);
+    }
     while let Some(directory) = pending.pop() {
         for entry in fs::read_dir(directory)? {
             let entry = entry?;

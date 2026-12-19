@@ -644,7 +644,12 @@ impl CellEditor {
                     outcome
                 }
                 UiAuthorAction::SelectMany { primary, nodes } => {
-                    self.project_controller.ui_select_nodes(primary, nodes)
+                    let has_selection = !nodes.is_empty();
+                    let outcome = self.project_controller.ui_select_nodes(primary, nodes);
+                    if has_selection {
+                        self.show_blueprint_sidebar_view("properties");
+                    }
+                    outcome
                 }
                 UiAuthorAction::SetSlots {
                     edits,
@@ -662,7 +667,11 @@ impl CellEditor {
                 {
                     self.project_controller.ui_delete_nodes(nodes)
                 }
-                UiAuthorAction::Select(Some(node)) => self.project_controller.ui_select_node(node),
+                UiAuthorAction::Select(Some(node)) => {
+                    let outcome = self.project_controller.ui_select_node(node);
+                    self.show_blueprint_sidebar_view("properties");
+                    outcome
+                }
                 UiAuthorAction::Select(None) => self.project_controller.ui_clear_selection(),
                 UiAuthorAction::Create {
                     parent,

@@ -508,7 +508,7 @@ impl ProjectController {
         };
         if !matches!(
             record.kind,
-            AssetKind::Blueprint | AssetKind::Scene | AssetKind::Prefab
+            AssetKind::Blueprint | AssetKind::Scene | AssetKind::Prefab | AssetKind::Effect
         ) && record.kind != AssetKind::Custom("ui".into())
             && record.kind != AssetKind::Custom("cell.effect".into())
         {

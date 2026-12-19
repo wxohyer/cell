@@ -948,12 +948,11 @@ mod accepted_ordering_tests {
     use std::{sync::Arc, time::Duration};
 
     fn fixture() -> (tempfile::TempDir, ProjectSessionHandle, SessionRecoveryHost) {
-        let root =
-            std::path::Path::new("/Volumes/App/codex/Cell-editor-cli/c4/c4b/shared-recovery-tests");
-        std::fs::create_dir_all(root).unwrap();
+        let root = std::env::temp_dir().join("cell-host-shared-recovery-tests");
+        std::fs::create_dir_all(&root).unwrap();
         let temporary = tempfile::Builder::new()
             .prefix("accepted-ordering-")
-            .tempdir_in(root)
+            .tempdir_in(&root)
             .unwrap();
         let source = pollster::block_on(
             DesktopProjectStoreProvider::with_user_state_root(temporary.path().join("state"))

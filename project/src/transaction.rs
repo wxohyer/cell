@@ -1467,6 +1467,8 @@ pub(crate) fn imported_kind(name: &str) -> db::AssetKind {
         Some("blueprint_library") => db::AssetKind::Custom("blueprint_library".into()),
         Some("scene") => db::AssetKind::Scene,
         Some("prefab") => db::AssetKind::Prefab,
+        Some("fx" | "celleffect") => db::AssetKind::Effect,
+        Some("eui") => db::AssetKind::Custom("ui".into()),
         Some("cellimport") => db::AssetKind::Custom("cell.import_record".into()),
         Some("cellrenderrecipe") => db::AssetKind::Custom("cell.render_recipe".into()),
         Some("material" | "cellmaterial") => db::AssetKind::Material,

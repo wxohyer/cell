@@ -188,7 +188,7 @@ impl ProjectController {
             EditorKind::Scene => db::AssetKind::Scene,
             EditorKind::Prefab => db::AssetKind::Prefab,
             EditorKind::Ui => db::AssetKind::Custom("ui".into()),
-            EditorKind::Effect => db::AssetKind::Custom("cell.effect".into()),
+            EditorKind::Effect => db::AssetKind::Effect,
             _ => {
                 return Err(blueprint_failure(
                     ProjectSessionErrorCode::InvalidTarget,

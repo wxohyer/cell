@@ -27,7 +27,7 @@ fn candidate_roundtrip_and_committed_alias_gate() {
     assert!(a.validate_committed().is_err());
     let d = AssetDocument::new(AssetData::Effect(a));
     assert_eq!(d, AssetDocument::decode(&d.encode().unwrap()).unwrap());
-    assert_eq!(d.kind(), db::AssetKind::Custom("cell.effect".into()));
+    assert_eq!(d.kind(), db::AssetKind::Effect);
     assert!(d.blobs().is_empty());
 }
 #[test]

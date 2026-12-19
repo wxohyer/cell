@@ -713,6 +713,7 @@ impl CellEditor {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while self.project_controller.has_pending_operation()
             || self.project_controller.has_pending_publication()
+            || self.project_controller.has_pending_asset_creation_probe()
         {
             self.sync_author_interaction_hint();
             if let Some(outcome) = self.project_controller.poll_async() {

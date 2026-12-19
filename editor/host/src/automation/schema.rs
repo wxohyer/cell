@@ -252,7 +252,7 @@ fn defs() -> Map<String, Value> {
     d.insert("AssetPath".into(),json!({"type":"string","minLength":1,"description":"Normalized project-relative AssetPath. No absolute path, parent traversal or OS file handles; formal AssetPath validator is authoritative."}));
     let entry = json!({"oneOf":[variant("entry","project",json!({"id":reference("ProjectId")}),&["id"]),variant("entry","folder",json!({"path":reference("AssetPath")}),&["path"]),variant("entry","asset",json!({"id":reference("AssetId")}),&["id"])]});
     d.insert("ProjectEntryRef".into(), entry);
-    d.insert("AssetKind".into(),json!({"oneOf":[{"enum":["document","blueprint","scene","prefab","model","material","texture","animation","audio","font","image","presentation","binary"]},object(json!({"custom":{"type":"string","minLength":1}}),&["custom"])]}));
+    d.insert("AssetKind".into(),json!({"oneOf":[{"enum":["document","blueprint","scene","prefab","effect","model","material","texture","animation","audio","font","image","presentation","binary"]},object(json!({"custom":{"type":"string","minLength":1}}),&["custom"])]}));
     d.insert("SemanticRef".into(),object(json!({"kind":reference("SemanticName"),"identity":{"oneOf":[variant("identity","persistent",json!({"id":reference("RawCellId")}),&["id"]),variant("identity","runtime",json!({"session":reference("SemanticSessionId"),"local":{"type":"string"}}),&["session","local"]),variant("identity","document_path",json!({"document":reference("RawCellId"),"path":{"type":"string","minLength":1,"description":"Exact current SemanticPath; use the complete reference returned by query."}}),&["document","path"])]}}),&["kind","identity"]));
     d.insert("SemanticValue".into(),json!({"oneOf":[variant("kind","null",json!({}),&[]),scalar("bool",json!({"type":"boolean"})),scalar("integer",json!({"type":"integer","minimum":i64::MIN,"maximum":i64::MAX})),scalar("number",json!({"type":"number","description":"Finite f64; NaN and infinities are unavailable in JSON."})),scalar("text",json!({"type":"string"})),scalar("list",array(reference("SemanticValue"))),scalar("object",json!({"type":"object","propertyNames":reference("SemanticName"),"additionalProperties":reference("SemanticValue")})),scalar("reference",reference("SemanticRef"))]}));
     d.insert("SemanticActionRequest".into(),object(json!({"request_id":reference("SemanticRequestId"),"target":reference("SemanticRef"),"operation":reference("SemanticName"),"arguments":{"type":"object","propertyNames":reference("SemanticName"),"properties":{"ui.slot":reference("SlotValueStoredSlot")},"additionalProperties":reference("SemanticValue")},"expected_revision":nullable(reference("ProjectRevision")),"dry_run":{"type":"boolean"}}),&["request_id","target","operation","arguments","expected_revision","dry_run"]));
@@ -798,6 +798,52 @@ pub fn command_input() -> Value {
         &["command", "label", "expected_revision", "expected_context"],
     );
     schema["$defs"] = Value::Object(defs());
+    schema
+}
+
+/// JSON Schema for local `--project --write` MCP `command.execute` tool arguments,
+/// exposing the exact 7 `ProjectCommand` variants supported by terminal document projects.
+pub fn local_command_execute_input() -> Value {
+    const LOCAL_KINDS: [&str; 7] = [
+        "create_asset",
+        "create_folder",
+        "rename_entry",
+        "delete_entries",
+        "set_entrypoint",
+        "save_all",
+        "apply_semantic_action",
+    ];
+    let mut definitions = defs();
+    let local_variants: Vec<Value> = definitions
+        .get("ProjectCommand")
+        .and_then(|v| v.get("oneOf"))
+        .and_then(Value::as_array)
+        .map(|variants| {
+            variants
+                .iter()
+                .filter(|variant| {
+                    variant
+                        .pointer("/properties/command/const")
+                        .and_then(Value::as_str)
+                        .is_some_and(|kind| LOCAL_KINDS.contains(&kind))
+                })
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    definitions.insert(
+        "LocalDocumentProjectCommand".into(),
+        json!({"oneOf": local_variants}),
+    );
+    let mut schema = object(
+        json!({
+            "expected_revision": reference("ProjectRevision"),
+            "command_id": reference("ProjectCommandId"),
+            "command": reference("LocalDocumentProjectCommand")
+        }),
+        &["expected_revision", "command_id", "command"],
+    );
+    schema["$defs"] = Value::Object(definitions);
     schema
 }
 

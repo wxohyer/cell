@@ -549,14 +549,19 @@ impl ProjectController {
                     return scene_port_outcome(error);
                 }
                 let access = entry.clone();
+                let prior = self.document_recovery.prior_publication(&source);
                 return self.dispatch_task(
                     move || async move {
-                        let result = source
-                            .document_session()
-                            .expect("document project")
-                            .open_document(id)
-                            .await
-                            .map(|_| ());
+                        let result = async {
+                            prior.wait(&OperationContext::default()).await?;
+                            source
+                                .document_session()
+                                .expect("document project")
+                                .open_document(id)
+                                .await
+                                .map(|_| ())
+                        }
+                        .await;
                         ProjectTaskEvent::DocumentAssetOpened {
                             source,
                             access,

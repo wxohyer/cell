@@ -261,9 +261,13 @@ mod tests {
             )
             .is_err()
         );
+        let valid_cellpack = std::env::temp_dir()
+            .join("Resources.cellpack")
+            .to_string_lossy()
+            .into_owned();
         assert!(
             NativeOutput {
-                path: "/tmp/Resources.cellpack".into(),
+                path: valid_cellpack,
                 overwrite: false
             }
             .validate()

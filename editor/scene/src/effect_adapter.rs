@@ -13,7 +13,7 @@ pub struct EffectAdapter {
     pub(crate) environment: blueprint_editor::BlueprintDefinitionEnvironment,
 }
 pub fn effect_asset_kind() -> AssetKind {
-    AssetKind::Custom("cell.effect".into())
+    AssetKind::Effect
 }
 pub fn effect_root_ref(asset: AssetId) -> SemanticRef {
     SemanticRef::document_path(
@@ -1097,7 +1097,8 @@ impl ProjectDomainAdapter for EffectAdapter {
         n("cell.effect")
     }
     fn supports(&self, kind: &AssetKind) -> bool {
-        *kind == effect_asset_kind()
+        matches!(kind, AssetKind::Effect)
+            || matches!(kind, AssetKind::Custom(name) if name == "cell.effect")
     }
 
     fn operation_schema(&self) -> Result<ProjectDomainSchema, ProjectCommandError> {

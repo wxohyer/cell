@@ -3472,9 +3472,6 @@ mod prepared_outcome_web_tests;
 #[path = "creation_recovery_web_tests.rs"]
 mod creation_recovery_web_tests;
 
-#[cfg(all(test, feature = "memory-first-authoring"))]
-#[path = "reference_save_projection_port_tests.rs"]
-pub(crate) mod reference_save_projection_port_tests;
 
 #[cfg(feature = "memory-first-authoring")]
 impl WebProjectSession {

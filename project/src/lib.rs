@@ -18,10 +18,6 @@ pub use creation_recovery::{
 mod desktop_startup;
 pub mod diagnostics;
 mod diff;
-#[cfg(feature = "memory-first-authoring")]
-mod document_read_meter;
-#[cfg(feature = "memory-first-authoring")]
-mod document_root_reader;
 #[allow(
     dead_code,
     reason = "staged document storage primitives await session integration"
@@ -30,17 +26,6 @@ mod document_storage;
 pub use document_storage::results::{
     ProjectDocumentCommandAcknowledgement, ProjectDocumentCommandOutcome,
     ProjectDocumentCommandTicket, ProjectDocumentResultConfirmation,
-};
-#[cfg(feature = "memory-first-authoring")]
-mod saved_document_root_reader;
-#[cfg(feature = "memory-first-authoring")]
-pub use document_read_meter::ProjectSavedDocumentReadMeter;
-#[cfg(feature = "memory-first-authoring")]
-pub use history::ProjectSavedRootLease;
-#[cfg(feature = "memory-first-authoring")]
-pub use saved_document_root_reader::{
-    ProjectExactSavedSource, ProjectFullSavedReadRequest, ProjectFullSavedReader,
-    ProjectSavedDocumentReadLimits, ProjectSavedDocumentReadUsage,
 };
 mod document_page_payload;
 mod document_session;
@@ -59,11 +44,6 @@ pub use document_session::{
     ProjectResourceHistory, ProjectTrashItem,
 };
 mod domain_preparation;
-#[cfg(feature = "memory-first-authoring")]
-pub use document_root_reader::{
-    ProjectConfirmedAuthorSource, ProjectDocumentReadLimits, ProjectDocumentReadUsage,
-    ProjectFullAuthorReadRequest, ProjectFullAuthorReader,
-};
 mod reference_format;
 #[cfg(feature = "packed-object-test-support")]
 pub use reference_format::{inspect_packed_object_for_test, stage_packed_records_for_test};
@@ -126,17 +106,6 @@ pub use history::{ProjectSettingsSource, ProjectSettingsSourceQuery, ProjectSett
 /// Unwired P3.0a immutable history codecs; not a supported persistence path.
 pub mod history_objects;
 pub mod history_payloads;
-#[cfg(feature = "memory-first-authoring")]
-pub use history::ProjectPreparedSessionEdit;
-#[cfg(feature = "memory-first-authoring")]
-pub use history::ProjectPreparedSessionSave;
-#[cfg(feature = "memory-first-authoring")]
-pub use history::ProjectSessionSaveScope;
-#[cfg(feature = "memory-first-authoring")]
-pub use history::{
-    PROJECT_SESSION_DISCARD_MAX_RECEIPT_BYTES, ProjectSessionDiscardResult,
-    ProjectSessionLifecycleStatus,
-};
 
 /// Automatic publication retains the author Undo/Redo branch; explicit Save
 /// keeps the existing reversible publication checkpoint.
@@ -181,8 +150,6 @@ pub use resource_operation::{ProjectResourceBodyTransition, ProjectResourceTopol
 mod resource_package;
 pub use package_source_read::{ProjectSavedAuthorDocument, ProjectSavedAuthorDocumentRequest};
 mod resource_read;
-#[cfg(feature = "memory-first-authoring")]
-pub mod session_autosave;
 pub mod session_recovery;
 pub use history::{
     PROJECT_SESSION_CHANGE_PAGE_BYTES, PROJECT_SESSION_INLINE_RECEIPT_BYTES,
@@ -274,8 +241,6 @@ pub use explorer_projection::{
 pub use external::{DesktopProjectWatcher, ProjectExternalChangeError, ProjectExternalChangeState};
 #[cfg(feature = "memory-first-authoring")]
 pub use history::PROJECT_SESSION_IMPORT_MAX_RECEIPT_BYTES;
-#[cfg(feature = "memory-first-authoring")]
-pub use history::ProjectSessionSaveResult;
 pub use history::{
     ASSET_QUERY_MAX_BYTES, ASSET_QUERY_MAX_LIMIT, ASSET_QUERY_MAX_SCANNED,
     ASSET_QUERY_SCHEMA_VERSION, AuthorizedAssetEntry, ProjectAssetPage, ProjectAssetQuery,
@@ -384,9 +349,3 @@ pub use history::{
 #[cfg(test)]
 mod object_codec_tests;
 
-#[cfg(feature = "memory-first-authoring")]
-pub use history::{
-    ProjectCommandResultAvailability, ProjectCommandResultBinding, ProjectCommandResultDetails,
-    ProjectCommandResultQuery, ProjectCommandResultState, ProjectSettledCommandDetails,
-    ProjectSettledCommandFact, ProjectSettledCommandOutcome,
-};

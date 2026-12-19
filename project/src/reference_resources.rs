@@ -7,8 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "reference_resources/metadata_and_topology.rs"]
 mod metadata_and_topology;
-#[path = "reference_resources/session_methods.rs"]
-mod session_methods;
 #[path = "reference_resources/transition_and_finalize.rs"]
 mod transition_and_finalize;
 

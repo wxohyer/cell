@@ -229,9 +229,6 @@ mod constructors;
 mod metadata_and_sharing;
 mod requirements_and_apply;
 
-#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-#[path = "domain_diff_sharing_tests.rs"]
-mod domain_diff_sharing_tests;
 
 #[cfg(test)]
 #[path = "domain_delta_shell_upper_tests.rs"]

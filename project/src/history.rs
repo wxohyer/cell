@@ -37,9 +37,6 @@ use crate::{
 #[path = "session_history_root_tests.rs"]
 mod session_history_root_tests;
 
-#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-#[path = "reference_pending_projection_tests.rs"]
-mod reference_pending_projection_tests;
 
 #[path = "entrypoint.rs"]
 mod entrypoint;
@@ -62,30 +59,19 @@ mod import_prepare;
 mod import_staging;
 #[path = "reference_dependencies.rs"]
 pub(crate) mod reference_dependencies;
-#[cfg(feature = "memory-first-authoring")]
-#[path = "reference_import.rs"]
-pub(crate) mod reference_import;
 #[path = "reference_import_plan.rs"]
 pub(crate) mod reference_import_plan;
 #[path = "reference_import_proof.rs"]
 pub(crate) mod reference_import_proof;
-#[cfg(feature = "memory-first-authoring")]
-#[path = "reference_import_source.rs"]
-mod reference_import_source;
 #[path = "reference_pin_closure.rs"]
 pub(crate) mod reference_pin_closure;
 #[path = "relation_validation.rs"]
 mod relation_validation;
-#[cfg(feature = "memory-first-authoring")]
-#[path = "saved_document_root_lease.rs"]
-mod saved_document_root_lease;
 pub(crate) use asset_query::bounded_json;
 pub use asset_query::{
     ASSET_QUERY_MAX_BYTES, ASSET_QUERY_MAX_LIMIT, ASSET_QUERY_MAX_SCANNED,
     ASSET_QUERY_SCHEMA_VERSION, AuthorizedAssetEntry, ProjectAssetPage, ProjectAssetQuery,
 };
-#[cfg(feature = "memory-first-authoring")]
-pub use saved_document_root_lease::ProjectSavedRootLease;
 #[path = "content_replace.rs"]
 mod content_replace;
 #[path = "save_all.rs"]
@@ -123,9 +109,6 @@ pub use reference_resource_archive::{
 pub(crate) mod reference_domain_full;
 #[path = "reference_domain_resource.rs"]
 pub(crate) mod reference_domain_resource;
-#[cfg(feature = "memory-first-authoring")]
-#[path = "reference_resource_prepare.rs"]
-pub(crate) mod reference_resource_prepare;
 #[path = "reference_resource_save.rs"]
 pub(crate) mod reference_resource_save;
 #[path = "reference_resources.rs"]
@@ -155,50 +138,8 @@ pub use reference_capabilities::{
 #[path = "reference_lifecycle.rs"]
 mod reference_lifecycle;
 pub(crate) use reference_lifecycle::ReferenceReadAuthority;
-#[cfg(feature = "memory-first-authoring")]
-#[path = "reference_maintenance.rs"]
-pub(crate) mod reference_maintenance;
-#[cfg(feature = "memory-first-authoring")]
-#[path = "reference_save.rs"]
-pub(crate) mod reference_save;
-#[cfg(feature = "memory-first-authoring")]
-#[path = "reference_selection.rs"]
-mod reference_selection;
-#[cfg(feature = "memory-first-authoring")]
-pub(crate) use reference_maintenance::{ReferenceMaintenanceTicket, ReferencePrepareStep};
-#[cfg(feature = "memory-first-authoring")]
-pub(crate) use reference_save::ReferenceSavePrepareStep;
-#[cfg(feature = "memory-first-authoring")]
-#[path = "reference_result.rs"]
-mod reference_result;
-#[cfg(feature = "memory-first-authoring")]
-#[path = "reference_session.rs"]
-mod reference_session;
-#[cfg(feature = "memory-first-authoring")]
-pub use reference_result::{
-    ProjectCommandResultAvailability, ProjectCommandResultBinding, ProjectCommandResultDetails,
-    ProjectCommandResultQuery, ProjectCommandResultState, ProjectSettledCommandDetails,
-    ProjectSettledCommandFact, ProjectSettledCommandOutcome,
-};
 #[path = "session_edit.rs"]
 mod session_edit;
-#[cfg(feature = "memory-first-authoring")]
-#[path = "session_review.rs"]
-mod session_review;
-#[cfg(feature = "memory-first-authoring")]
-pub use session_review::ProjectPreparedSessionEdit;
-#[cfg(feature = "memory-first-authoring")]
-#[path = "session_objects.rs"]
-mod session_objects;
-#[cfg(feature = "memory-first-authoring")]
-#[path = "session_reconcile.rs"]
-mod session_reconcile;
-#[cfg(feature = "memory-first-authoring")]
-#[path = "session_restore.rs"]
-mod session_restore;
-#[cfg(feature = "memory-first-authoring")]
-#[path = "session_save.rs"]
-mod session_save;
 pub use author_read::{ProjectAuthorDocument, ProjectAuthorDocumentRequest};
 pub use import_staging::{
     ImportBudget, ImportRun, ImportRunId, ImportStats, SealedImport, StagedBlob,
@@ -208,12 +149,6 @@ pub use session_edit::PROJECT_SESSION_IMPORT_MAX_RECEIPT_BYTES;
 pub use session_edit::{
     ProjectAuthorRootLease, ProjectEditCursor, ProjectEditSessionId, ProjectSessionAuthorImage,
     ProjectSessionEditRequest, ProjectSessionEditResult, ProjectSessionEditStatus,
-};
-#[cfg(feature = "memory-first-authoring")]
-pub use session_save::{
-    PROJECT_SESSION_DISCARD_MAX_RECEIPT_BYTES, ProjectPreparedSessionSave,
-    ProjectSessionDiscardResult, ProjectSessionLifecycleStatus, ProjectSessionSaveResult,
-    ProjectSessionSaveScope,
 };
 
 pub(crate) struct StoredProjectResourceState {
@@ -268,8 +203,6 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     recovery_disabled: bool,
     #[cfg(feature = "memory-first-authoring")]
     recovery_synced_seq: u64,
-    #[cfg(feature = "memory-first-authoring")]
-    recovery_restore_source: Option<session_reconcile::RecoveryRestoreSource>,
     // Current consumer satisfies db's stable-charge/clone-isolation contract:
     // ProjectResourceOperation::transition borrows operation data with &self;
     // ProjectChangeSet's Arc::make_mut detaches semantic data on replay scratch.

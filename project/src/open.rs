@@ -1,7 +1,5 @@
 //! 桌面项目会话（`DesktopProjectSession`）门面：整合查询、命令、适配器与外部变更端口。
 
-#[cfg(feature = "memory-first-authoring")]
-pub(crate) mod post_save_gc;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -26,8 +24,6 @@ use crate::{
 /// Finish eligible saved-project maintenance after this Host has released its
 /// project handles. A busy project remains eligible on its next writable open.
 pub fn finish_idle_project_object_collection() {
-    #[cfg(feature = "memory-first-authoring")]
-    post_save_gc::finish_idle();
 }
 
 pub struct DesktopProjectSession {
@@ -180,14 +176,9 @@ fn open_workspace_read(
     }
 }
 
-#[cfg(all(test, feature = "memory-first-authoring"))]
-#[path = "reference_save_projection_port_tests.rs"]
-pub(crate) mod reference_save_projection_port_tests;
 
 mod adapter_and_external;
 mod command_port;
-#[cfg(feature = "memory-first-authoring")]
-mod memory_authoring;
 mod query_port;
 mod session_ops;
 

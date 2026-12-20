@@ -11,8 +11,8 @@ use super::{
     is_opaque_package_kind, validate,
 };
 use crate::{
-    ImportAssetIdentity, ProjectDocumentSource, ProjectEntryRef, ProjectRevision,
-    ProjectSessionPort, ProjectSessionPortError,
+    ImportAssetIdentity, ProjectDocumentSessionPort, ProjectDocumentSource, ProjectEntryRef,
+    ProjectRevision, ProjectSessionPort, ProjectSessionPortError,
 };
 
 /// 只读内容包内的单资产摘要信息（用于索引构建与只读浏览器展示）。
@@ -83,7 +83,9 @@ pub fn build_standalone_resource_package(
     assets: Vec<db::AssetImport>,
 ) -> Result<Vec<u8>, ProjectSessionPortError> {
     if assets.is_empty() {
-        return Err(invalid("standalone resource package requires at least one asset"));
+        return Err(invalid(
+            "standalone resource package requires at least one asset",
+        ));
     }
     let mut pkg_assets = Vec::with_capacity(assets.len());
     let mut objects: BTreeMap<BlobId, Vec<u8>> = BTreeMap::new();
@@ -131,6 +133,201 @@ pub fn build_standalone_resource_package(
     encode(&package, &objects)
 }
 
+/// 内存中已解析的最小依赖闭包（单次解码 + BFS，避免去重检查后再重复解压重打包）。
+struct ParsedClosure {
+    root_asset_id: AssetId,
+    source_project: Option<db::ProjectId>,
+    assets: Vec<PackageAsset>,
+    objects: Vec<PackageObject>,
+    objects_map: BTreeMap<BlobId, Vec<u8>>,
+    asset_ids: Vec<AssetId>,
+    content_hash: String,
+}
+
+impl ParsedClosure {
+    fn parse(
+        package_bytes: &[u8],
+        root_asset_id: AssetId,
+    ) -> Result<Self, ProjectSessionPortError> {
+        let (package, all_objects) = decode(package_bytes)?;
+
+        let mut by_id: BTreeMap<AssetId, usize> = BTreeMap::new();
+        for (idx, asset) in package.assets.iter().enumerate() {
+            by_id.insert(asset.source.asset, idx);
+        }
+        if !by_id.contains_key(&root_asset_id) {
+            return Err(invalid(format!(
+                "asset {root_asset_id} not found in resource package"
+            )));
+        }
+
+        // BFS 收集根资产及其全部传递依赖
+        let mut visited = BTreeSet::new();
+        let mut queue = VecDeque::new();
+        visited.insert(root_asset_id);
+        queue.push_back(root_asset_id);
+
+        while let Some(current) = queue.pop_front() {
+            if let Some(&idx) = by_id.get(&current) {
+                let asset = &package.assets[idx];
+                for reference in &asset.references {
+                    if by_id.contains_key(&reference.asset) && visited.insert(reference.asset) {
+                        queue.push_back(reference.asset);
+                    }
+                }
+                for image in &asset.saved_images {
+                    for reference in &image.references {
+                        if by_id.contains_key(&reference.asset) && visited.insert(reference.asset) {
+                            queue.push_back(reference.asset);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut closure_assets = Vec::new();
+        let mut used_blobs = BTreeSet::new();
+        let mut asset_ids = Vec::new();
+
+        for asset in package.assets {
+            if !visited.contains(&asset.source.asset) {
+                continue;
+            }
+            if let Some(raw) = asset.raw_content {
+                used_blobs.insert(raw);
+            }
+            for blob in &asset.blobs {
+                used_blobs.insert(blob.blob);
+            }
+            for image in &asset.saved_images {
+                for blob in &image.blobs {
+                    used_blobs.insert(blob.blob);
+                }
+            }
+            asset_ids.push(asset.source.asset);
+            closure_assets.push(asset);
+        }
+
+        // 基于原始未改写路径与完整附属 Blob 计算稳定内容指纹（不受 path_prefix / extra_root_tag 影响）。
+        let content_hash = compute_stable_closure_hash(&closure_assets);
+
+        let mut objects_map = BTreeMap::new();
+        let mut objects = Vec::with_capacity(used_blobs.len());
+        for blob_id in used_blobs {
+            let data = all_objects
+                .get(&blob_id)
+                .ok_or_else(|| invalid("closure references missing object block"))?;
+            objects.push(PackageObject {
+                id: blob_id,
+                len: data.len() as u64,
+            });
+            objects_map.insert(blob_id, data.clone());
+        }
+
+        Ok(Self {
+            root_asset_id,
+            source_project: package.source_project,
+            assets: closure_assets,
+            objects,
+            objects_map,
+            asset_ids,
+            content_hash,
+        })
+    }
+
+    fn into_encoded(
+        mut self,
+        extra_root_tag: Option<String>,
+        path_prefix: Option<&str>,
+    ) -> Result<LibraryAssetClosure, ProjectSessionPortError> {
+        let trimmed_prefix = path_prefix
+            .map(|p| p.trim_matches('/'))
+            .filter(|p| !p.is_empty());
+
+        for asset in &mut self.assets {
+            if asset.source.asset == self.root_asset_id
+                && let Some(tag) = extra_root_tag.as_ref()
+            {
+                asset.tags.insert(tag.clone());
+            }
+            if let Some(prefix) = trimmed_prefix {
+                asset.path = AssetPath::new(format!("{prefix}/{}", asset.path.as_str()))
+                    .map_err(|e| invalid(e.to_string()))?;
+            }
+        }
+
+        let sub_package = Package {
+            schema: 1,
+            source_project: self.source_project,
+            assets: self.assets,
+            objects: self.objects,
+        };
+        validate(&sub_package)?;
+        let encoded = encode(&sub_package, &self.objects_map)?;
+
+        Ok(LibraryAssetClosure {
+            root_asset_id: self.root_asset_id,
+            asset_ids: self.asset_ids,
+            content_hash: self.content_hash,
+            package_bytes: encoded,
+        })
+    }
+}
+
+fn compute_stable_closure_hash(assets: &[PackageAsset]) -> String {
+    let mut ordered: Vec<&PackageAsset> = assets.iter().collect();
+    ordered.sort_by_key(|a| a.source.asset);
+
+    let mut hasher = Sha256::new();
+    for asset in ordered {
+        hasher.update(b"A\0");
+        hasher.update(asset.source.asset.to_string().as_bytes());
+        hasher.update(b"\0");
+        hasher.update(asset.path.as_str().as_bytes());
+        hasher.update(b"\0");
+        hasher.update((asset.document.len() as u64).to_le_bytes());
+        hasher.update(&asset.document);
+        if let Some(raw) = asset.raw_content {
+            hasher.update(b"R\0");
+            hasher.update(raw.to_string().as_bytes());
+        }
+        let mut blob_ids: BTreeSet<String> = asset
+            .blobs
+            .iter()
+            .map(|b| b.blob.to_string())
+            .collect();
+        for image in &asset.saved_images {
+            for b in &image.blobs {
+                blob_ids.insert(b.blob.to_string());
+            }
+        }
+        for bid in blob_ids {
+            hasher.update(b"B\0");
+            hasher.update(bid.as_bytes());
+        }
+    }
+    hex_encode(&hasher.finalize())
+}
+
+fn safe_library_dest_prefix(pack_id: &str) -> String {
+    let safe_pack_dir: String = pack_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let dir = if safe_pack_dir.is_empty() {
+        "pack".to_owned()
+    } else {
+        safe_pack_dir
+    };
+    format!("Imported/Library/{dir}")
+}
+
 /// 从 `.cellpack` 中按 `root_asset_id` 提取其传递依赖闭包并重打包为最小合法 `CELLPKB1` 子包。
 pub fn extract_asset_closure_from_package(
     package_bytes: &[u8],
@@ -138,117 +335,7 @@ pub fn extract_asset_closure_from_package(
     extra_root_tag: Option<String>,
     path_prefix: Option<&str>,
 ) -> Result<LibraryAssetClosure, ProjectSessionPortError> {
-    let (package, all_objects) = decode(package_bytes)?;
-
-    let mut by_id: BTreeMap<AssetId, usize> = BTreeMap::new();
-    for (idx, asset) in package.assets.iter().enumerate() {
-        by_id.insert(asset.source.asset, idx);
-    }
-    if !by_id.contains_key(&root_asset_id) {
-        return Err(invalid(format!(
-            "asset {root_asset_id} not found in resource package"
-        )));
-    }
-
-    // BFS 收集根资产及其全部传递依赖
-    let mut visited = BTreeSet::new();
-    let mut queue = VecDeque::new();
-    visited.insert(root_asset_id);
-    queue.push_back(root_asset_id);
-
-    while let Some(current) = queue.pop_front() {
-        if let Some(&idx) = by_id.get(&current) {
-            let asset = &package.assets[idx];
-            for reference in &asset.references {
-                if by_id.contains_key(&reference.asset) && visited.insert(reference.asset) {
-                    queue.push_back(reference.asset);
-                }
-            }
-            for image in &asset.saved_images {
-                for reference in &image.references {
-                    if by_id.contains_key(&reference.asset) && visited.insert(reference.asset) {
-                        queue.push_back(reference.asset);
-                    }
-                }
-            }
-        }
-    }
-
-    let mut closure_assets = Vec::new();
-    let mut used_blobs = BTreeSet::new();
-    let mut asset_ids = Vec::new();
-
-    for mut asset in package.assets {
-        if !visited.contains(&asset.source.asset) {
-            continue;
-        }
-        if asset.source.asset == root_asset_id
-            && let Some(tag) = extra_root_tag.as_ref()
-        {
-            asset.tags.insert(tag.clone());
-        }
-        if let Some(prefix) = path_prefix {
-            let trimmed = prefix.trim_matches('/');
-            if !trimmed.is_empty() {
-                asset.path = AssetPath::new(format!("{trimmed}/{}", asset.path.as_str()))
-                    .map_err(|e| invalid(e.to_string()))?;
-            }
-        }
-        if let Some(raw) = asset.raw_content {
-            used_blobs.insert(raw);
-        }
-        for blob in &asset.blobs {
-            used_blobs.insert(blob.blob);
-        }
-        for image in &asset.saved_images {
-            for blob in &image.blobs {
-                used_blobs.insert(blob.blob);
-            }
-        }
-        asset_ids.push(asset.source.asset);
-        closure_assets.push(asset);
-    }
-
-    let mut closure_objects_map = BTreeMap::new();
-    let mut closure_objects = Vec::new();
-    for blob_id in used_blobs {
-        let data = all_objects
-            .get(&blob_id)
-            .ok_or_else(|| invalid("closure references missing object block"))?;
-        closure_objects.push(PackageObject {
-            id: blob_id,
-            len: data.len() as u64,
-        });
-        closure_objects_map.insert(blob_id, data.clone());
-    }
-
-    let sub_package = Package {
-        schema: 1,
-        source_project: package.source_project,
-        assets: closure_assets,
-        objects: closure_objects,
-    };
-    validate(&sub_package)?;
-
-    // 基于规范化资产清单与对象哈希计算稳定内容指纹（不包含 extra_root_tag 以外的外部噪音）
-    let mut hasher = Sha256::new();
-    for asset in &sub_package.assets {
-        hasher.update(asset.source.asset.to_string().as_bytes());
-        hasher.update(asset.path.as_str().as_bytes());
-        hasher.update(&asset.document);
-        if let Some(raw) = asset.raw_content {
-            hasher.update(raw.to_string().as_bytes());
-        }
-    }
-    let content_hash = hex_encode(&hasher.finalize());
-
-    let encoded = encode(&sub_package, &closure_objects_map)?;
-    Ok(LibraryAssetClosure {
-        root_asset_id,
-        asset_ids,
-        content_hash,
-        package_bytes: encoded,
-    })
+    ParsedClosure::parse(package_bytes, root_asset_id)?.into_encoded(extra_root_tag, path_prefix)
 }
 
 /// 将只读外部库中的指定资产及其依赖闭包物化到当前项目，并按 `(pack_id, asset_id, content_hash)` 自动去重。
@@ -263,41 +350,28 @@ pub async fn materialize_library_asset_dedup(
     expected_revision: ProjectRevision,
     context: OperationContext,
 ) -> Result<MaterializedLibraryAsset, ProjectSessionPortError> {
-    // 1. 先提取闭包并计算稳定 content_hash
-    let preview_closure = extract_asset_closure_from_package(package_bytes, root_asset_id, None, None)?;
-    let origin_tag = library_origin_tag(pack_id, root_asset_id, &preview_closure.content_hash);
+    // 1. 单次解码 + BFS，并计算稳定的内容指纹
+    let parsed = ParsedClosure::parse(package_bytes, root_asset_id)?;
+    let origin_tag = library_origin_tag(pack_id, root_asset_id, &parsed.content_hash);
 
     // 2. 在当前项目检查是否已物化过相同来源资产
     if let Some((existing_id, existing_path)) = find_existing_by_tag(session, &origin_tag).await? {
         return Ok(MaterializedLibraryAsset::Reused {
             asset_id: existing_id,
             path: existing_path,
-            content_hash: preview_closure.content_hash,
+            content_hash: parsed.content_hash,
         });
     }
 
-    // 3. 首次物化：附带 origin_tag 重新打包最小依赖闭包并导入至 Imported/Library/<pack_id>
-    let safe_pack_dir: String = pack_id
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let dest_prefix = format!("Imported/Library/{safe_pack_dir}");
-    let tagged_closure = extract_asset_closure_from_package(
-        package_bytes,
-        root_asset_id,
-        Some(origin_tag.clone()),
-        Some(&dest_prefix),
-    )?;
+    // 3. 首次物化：直接基于内存中的闭包附带 origin_tag 与路径前缀编码并导入
+    let dest_prefix = safe_library_dest_prefix(pack_id);
+    let tagged_closure = parsed.into_encoded(Some(origin_tag.clone()), Some(&dest_prefix))?;
     let _ = import_resource_package(
         session,
         &tagged_closure.package_bytes,
-        ProjectEntryRef::Project { id: session.manifest().project_id },
+        ProjectEntryRef::Project {
+            id: session.manifest().project_id,
+        },
         expected_revision,
         context,
     )
@@ -305,9 +379,32 @@ pub async fn materialize_library_asset_dedup(
 
     Ok(MaterializedLibraryAsset::Imported {
         imported_count: tagged_closure.asset_ids.len(),
-        content_hash: preview_closure.content_hash,
+        content_hash: tagged_closure.content_hash,
         origin_tag,
     })
+}
+
+async fn find_existing_in_document(
+    doc: &dyn ProjectDocumentSessionPort,
+    origin_tag: &str,
+) -> Result<Option<(AssetId, AssetPath)>, ProjectSessionPortError> {
+    let mut after = None;
+    loop {
+        let page = doc
+            .list_project_documents(ProjectDocumentSource::Author, after, 128)
+            .await?;
+        for asset in &page.assets {
+            if asset.tags.contains(origin_tag) {
+                return Ok(Some((asset.id, asset.path.clone())));
+            }
+        }
+        if let Some(next) = page.next_after {
+            after = Some(next);
+        } else {
+            break;
+        }
+    }
+    Ok(None)
 }
 
 async fn find_existing_by_tag(
@@ -315,23 +412,7 @@ async fn find_existing_by_tag(
     origin_tag: &str,
 ) -> Result<Option<(AssetId, AssetPath)>, ProjectSessionPortError> {
     if let Some(doc) = session.document_session() {
-        let mut after = None;
-        loop {
-            let page = doc
-                .list_project_documents(ProjectDocumentSource::Author, after, 128)
-                .await?;
-            for asset in &page.assets {
-                if asset.tags.contains(origin_tag) {
-                    return Ok(Some((asset.id, asset.path.clone())));
-                }
-            }
-            if let Some(next) = page.next_after {
-                after = Some(next);
-            } else {
-                break;
-            }
-        }
-        return Ok(None);
+        return find_existing_in_document(doc, origin_tag).await;
     }
 
     let catalog = session.current_catalog()?;
@@ -354,58 +435,34 @@ fn hex_encode(bytes: &[u8]) -> String {
 
 /// 直接面向 V3 `ProjectDocumentSessionPort` 的外部库资产自动物化与去重接口。
 pub async fn materialize_library_asset_dedup_document(
-    doc: &dyn crate::ProjectDocumentSessionPort,
+    doc: &dyn ProjectDocumentSessionPort,
     pack_id: &str,
     package_bytes: &[u8],
     root_asset_id: AssetId,
     expected_revision: ProjectRevision,
     context: OperationContext,
 ) -> Result<MaterializedLibraryAsset, ProjectSessionPortError> {
-    let preview_closure = extract_asset_closure_from_package(package_bytes, root_asset_id, None, None)?;
-    let origin_tag = library_origin_tag(pack_id, root_asset_id, &preview_closure.content_hash);
+    let parsed = ParsedClosure::parse(package_bytes, root_asset_id)?;
+    let origin_tag = library_origin_tag(pack_id, root_asset_id, &parsed.content_hash);
 
-    let mut after = None;
-    loop {
-        let page = doc
-            .list_project_documents(ProjectDocumentSource::Author, after, 128)
-            .await?;
-        for asset in &page.assets {
-            if asset.tags.contains(&origin_tag) {
-                return Ok(MaterializedLibraryAsset::Reused {
-                    asset_id: asset.id,
-                    path: asset.path.clone(),
-                    content_hash: preview_closure.content_hash,
-                });
-            }
-        }
-        if let Some(next) = page.next_after {
-            after = Some(next);
-        } else {
-            break;
-        }
+    if let Some((existing_id, existing_path)) = find_existing_in_document(doc, &origin_tag).await? {
+        return Ok(MaterializedLibraryAsset::Reused {
+            asset_id: existing_id,
+            path: existing_path,
+            content_hash: parsed.content_hash,
+        });
     }
 
-    let safe_pack_dir: String = pack_id
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let dest_prefix = format!("Imported/Library/{safe_pack_dir}");
-    let tagged_closure = extract_asset_closure_from_package(
-        package_bytes,
-        root_asset_id,
-        Some(origin_tag.clone()),
-        Some(&dest_prefix),
-    )?;
+    let dest_prefix = safe_library_dest_prefix(pack_id);
+    let tagged_closure = parsed.into_encoded(Some(origin_tag.clone()), Some(&dest_prefix))?;
     let plan = doc
         .prepare_portable_package_import(
             &tagged_closure.package_bytes,
-            ProjectEntryRef::Project { id: doc.project_manifest(ProjectDocumentSource::Author)?.project_id },
+            ProjectEntryRef::Project {
+                id: doc
+                    .project_manifest(ProjectDocumentSource::Author)?
+                    .project_id,
+            },
             expected_revision,
             cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator),
             context,
@@ -415,7 +472,122 @@ pub async fn materialize_library_asset_dedup_document(
 
     Ok(MaterializedLibraryAsset::Imported {
         imported_count: tagged_closure.asset_ids.len(),
-        content_hash: preview_closure.content_hash,
+        content_hash: tagged_closure.content_hash,
         origin_tag,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+
+    #[test]
+    fn closure_hash_is_prefix_invariant_and_prunes_unrelated_assets_and_blobs() {
+        let mut id_gen = SystemIdGenerator;
+        let project_id: db::ProjectId = id_gen.generate();
+        let a_id: AssetId = id_gen.generate();
+        let b_id: AssetId = id_gen.generate();
+        let unrelated_id: AssetId = id_gen.generate();
+
+        let b_bytes = b"texture-bytes-for-b".to_vec();
+        let b_blob = BlobId::for_bytes(&b_bytes);
+        let unrelated_bytes = b"unrelated-blob-should-be-pruned".to_vec();
+        let unrelated_blob = BlobId::for_bytes(&unrelated_bytes);
+
+        let mut objects = BTreeMap::new();
+        objects.insert(b_blob, b_bytes.clone());
+        objects.insert(unrelated_blob, unrelated_bytes.clone());
+
+        let package = Package {
+            schema: 1,
+            source_project: Some(project_id),
+            assets: vec![
+                PackageAsset {
+                    source: ImportAssetIdentity {
+                        asset: a_id,
+                        revision: None,
+                    },
+                    kind: AssetKind::Material,
+                    path: AssetPath::new("Materials/steel.mat").unwrap(),
+                    display_name: "Steel".to_owned(),
+                    tags: BTreeSet::new(),
+                    document: b"{\"albedo\":\"ref_b\"}".to_vec(),
+                    raw_content: None,
+                    references: vec![crate::ProjectDomainAssetReference {
+                        asset: b_id,
+                        expected_kind: Some(AssetKind::Image),
+                        pinned_revision: None,
+                    }],
+                    blobs: Vec::new(),
+                    saved_images: Vec::new(),
+                },
+                PackageAsset {
+                    source: ImportAssetIdentity {
+                        asset: b_id,
+                        revision: None,
+                    },
+                    kind: AssetKind::Image,
+                    path: AssetPath::new("Textures/steel_albedo.png").unwrap(),
+                    display_name: "Steel Albedo".to_owned(),
+                    tags: BTreeSet::new(),
+                    document: Vec::new(),
+                    raw_content: Some(b_blob),
+                    references: Vec::new(),
+                    blobs: Vec::new(),
+                    saved_images: Vec::new(),
+                },
+                PackageAsset {
+                    source: ImportAssetIdentity {
+                        asset: unrelated_id,
+                        revision: None,
+                    },
+                    kind: AssetKind::Image,
+                    path: AssetPath::new("Textures/unrelated.png").unwrap(),
+                    display_name: "Unrelated".to_owned(),
+                    tags: BTreeSet::new(),
+                    document: Vec::new(),
+                    raw_content: Some(unrelated_blob),
+                    references: Vec::new(),
+                    blobs: Vec::new(),
+                    saved_images: Vec::new(),
+                },
+            ],
+            objects: vec![
+                PackageObject {
+                    id: b_blob,
+                    len: b_bytes.len() as u64,
+                },
+                PackageObject {
+                    id: unrelated_blob,
+                    len: unrelated_bytes.len() as u64,
+                },
+            ],
+        };
+        validate(&package).unwrap();
+        let pkg_bytes = encode(&package, &objects).unwrap();
+
+        let plain = extract_asset_closure_from_package(&pkg_bytes, a_id, None, None).unwrap();
+        let prefixed = extract_asset_closure_from_package(
+            &pkg_bytes,
+            a_id,
+            Some("cell:library-origin=test".to_owned()),
+            Some("Imported/Library/starter_materials"),
+        )
+        .unwrap();
+
+        // 1. 加不加路径前缀和标签，content_hash 必须严格一致
+        assert_eq!(plain.content_hash, prefixed.content_hash);
+        // 2. 仅保留传递依赖闭包 {a_id, b_id}，剪掉 unrelated_id 与 unrelated_blob
+        assert_eq!(plain.asset_ids.len(), 2);
+        assert!(plain.asset_ids.contains(&a_id));
+        assert!(plain.asset_ids.contains(&b_id));
+        assert!(!plain.asset_ids.contains(&unrelated_id));
+
+        let (decoded_sub, decoded_objs) = decode(&prefixed.package_bytes).unwrap();
+        assert_eq!(decoded_sub.assets.len(), 2);
+        assert_eq!(decoded_objs.len(), 1);
+        assert!(decoded_objs.contains_key(&b_blob));
+        assert!(!decoded_objs.contains_key(&unrelated_blob));
+    }
 }

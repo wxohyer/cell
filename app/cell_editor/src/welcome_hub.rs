@@ -11,9 +11,8 @@ use std::sync::Arc;
 
 use cell_content::{
     ContentAvailability, ContentByteFetcher, ContentError, ContentLayer, ContentRegistry,
-    LoadedSample, LoadedTemplate, RemoteInstallStatus, SampleManifest, TemplateManifest,
-    UserContentStore,
-    MAX_PACK_BYTES, read_verified_file, resolve_confined_path,
+    LoadedSample, LoadedTemplate, MAX_PROJECT_BYTES, RemoteInstallStatus, SampleManifest,
+    TemplateManifest, UserContentStore, read_verified_file, resolve_confined_path,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -21,7 +20,7 @@ use cell_id::{IdGeneratorExt, SystemIdGenerator};
 #[cfg(not(target_arch = "wasm32"))]
 use cell_project::{
     ProjectDocumentProjectHandle, ProjectDomainAdapter, ProjectStoreError,
-    create_project_from_template_path, open_sample_scratch_copy,
+    create_project_from_template_bytes, open_sample_scratch_copy_from_bytes,
 };
 
 /// Welcome Hub 当前激活的标签页。
@@ -98,6 +97,7 @@ pub struct WelcomeHubState {
     pub search_query: String,
     pub templates: Vec<WelcomeTemplateItem>,
     pub samples: Vec<WelcomeSampleItem>,
+    pub last_error: Option<String>,
 }
 
 impl Default for WelcomeHubState {
@@ -107,26 +107,32 @@ impl Default for WelcomeHubState {
 }
 
 impl WelcomeHubState {
-    /// 从给定的 `ContentRegistry` 加载模板与示例索引（容错降级：缺目录时返回空列表）。
+    /// 从给定的 `ContentRegistry` 加载模板与示例索引（容错降级并记录告警信息）。
     pub fn from_registry(registry: &ContentRegistry) -> Self {
-        let templates = registry
-            .load_templates()
-            .unwrap_or_default()
-            .into_iter()
-            .map(map_template)
-            .collect();
-        let samples = registry
-            .load_samples()
-            .unwrap_or_default()
-            .into_iter()
-            .map(map_sample)
-            .collect();
+        let mut last_error: Option<String> = None;
+        let templates = match registry.load_templates() {
+            Ok(list) => list.into_iter().map(map_template).collect(),
+            Err(err) => {
+                log::warn!("WelcomeHub failed to load templates: {err}");
+                last_error = Some(err.to_string());
+                Vec::new()
+            }
+        };
+        let samples = match registry.load_samples() {
+            Ok(list) => list.into_iter().map(map_sample).collect(),
+            Err(err) => {
+                log::warn!("WelcomeHub failed to load samples: {err}");
+                last_error = Some(err.to_string());
+                Vec::new()
+            }
+        };
         Self {
             active_tab: WelcomeHubTab::Recent,
             selected_category: None,
             search_query: String::new(),
             templates,
             samples,
+            last_error,
         }
     }
 
@@ -135,6 +141,7 @@ impl WelcomeHubState {
         let fresh = Self::from_registry(registry);
         self.templates = fresh.templates;
         self.samples = fresh.samples;
+        self.last_error = fresh.last_error;
     }
 
     /// 返回当前所有模板分类（按字母序去重）。
@@ -188,7 +195,7 @@ impl WelcomeHubState {
             .collect()
     }
 
-    /// 从指定模板无损创建新项目：先校验模板归档 SHA-256，再调用 V3 无损快照写入目标路径。
+    /// 从指定模板无损创建新项目：单次读取并校验模板归档 SHA-256，再调用 V3 无损快照写入目标路径。
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn create_project_from_template(
         &self,
@@ -212,9 +219,9 @@ impl WelcomeHubState {
                 return Err(WelcomeHubError::RequiresDownload(item.id.clone()));
             }
         };
-        verify_archive_file(project_file, sha256)?;
-        let handle = create_project_from_template_path(
-            project_file,
+        let archive_bytes = read_verified_archive(project_file, sha256)?;
+        let handle = create_project_from_template_bytes(
+            &archive_bytes,
             target_dir,
             new_name,
             domains,
@@ -224,7 +231,7 @@ impl WelcomeHubState {
         Ok(handle)
     }
 
-    /// 在隔离临时目录中打开演示工程的试玩副本（不修改只读内置示例）。
+    /// 在隔离临时目录中打开演示工程的试玩副本（单次校验读取，不修改只读内置示例）。
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn open_sample_for_play(
         &self,
@@ -247,9 +254,9 @@ impl WelcomeHubState {
                 return Err(WelcomeHubError::RequiresDownload(item.id.clone()));
             }
         };
-        verify_archive_file(project_file, sha256)?;
-        let result = open_sample_scratch_copy(
-            project_file,
+        let archive_bytes = read_verified_archive(project_file, sha256)?;
+        let result = open_sample_scratch_copy_from_bytes(
+            &archive_bytes,
             scratch_parent,
             &item.id,
             format!("{}（试玩）", item.title),
@@ -288,8 +295,10 @@ impl WelcomeHubState {
     }
 }
 
-
-fn verify_archive_file(project_file: &Path, expected_sha256: &str) -> Result<(), ContentError> {
+fn read_verified_archive(
+    project_file: &Path,
+    expected_sha256: &str,
+) -> Result<Vec<u8>, ContentError> {
     let parent = project_file
         .parent()
         .ok_or_else(|| ContentError::NotFound(project_file.display().to_string()))?;
@@ -297,8 +306,7 @@ fn verify_archive_file(project_file: &Path, expected_sha256: &str) -> Result<(),
         .file_name()
         .and_then(|s| s.to_str())
         .ok_or_else(|| ContentError::NotFound(project_file.display().to_string()))?;
-    let _ = read_verified_file(parent, name, MAX_PACK_BYTES, Some(expected_sha256))?;
-    Ok(())
+    read_verified_file(parent, name, MAX_PROJECT_BYTES, Some(expected_sha256))
 }
 
 fn map_availability(dir: &Path, availability: ContentAvailability) -> HubItemAvailability {
@@ -369,7 +377,7 @@ fn map_sample(loaded: LoadedSample) -> WelcomeSampleItem {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use cell_project::{ProjectDocumentSource};
+    use cell_project::ProjectDocumentSource;
 
     fn repo_content_root() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -386,6 +394,7 @@ mod tests {
             let registry = ContentRegistry::with_roots(Some(repo_content_root()), None);
             let mut hub = WelcomeHubState::from_registry(&registry);
 
+            assert!(hub.last_error.is_none());
             assert_eq!(hub.templates.len(), 4);
             assert_eq!(hub.samples.len(), 2);
             assert_eq!(

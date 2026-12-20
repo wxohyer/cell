@@ -5,17 +5,18 @@
 //! - 所有安装均走「临时暂存 -> 体积预算 + SHA-256 校验 -> 原子重命名发布」流程，失败不留半成品；
 //! - 通过 `ContentByteFetcher` 抽象支持远程按需下载与进度回调，同时保持 `cell_content` 零重型网络依赖。
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-
-use sha2::{Digest, Sha256};
 
 use crate::error::ContentError;
 use crate::manifest::{
     CatalogIndex, ContentAvailability, MANIFEST_SCHEMA_V1, PackManifest, SampleManifest,
     TemplateManifest,
 };
-use crate::security::{MAX_MANIFEST_BYTES, MAX_PACK_BYTES};
+use crate::security::{
+    MAX_MANIFEST_BYTES, MAX_PACK_BYTES, MAX_PROJECT_BYTES, read_bounded_file, verify_sha256,
+};
 
 static STAGE_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -26,6 +27,20 @@ fn io_err(path: impl Into<PathBuf>, source: std::io::Error) -> ContentError {
     }
 }
 
+fn next_unique_suffix() -> String {
+    let seq = STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{}-{seq}", std::process::id())
+}
+
+fn check_manifest_schema(actual: u32) -> Result<(), ContentError> {
+    if actual != MANIFEST_SCHEMA_V1 {
+        return Err(ContentError::UnsupportedSchema {
+            expected: MANIFEST_SCHEMA_V1,
+            actual,
+        });
+    }
+    Ok(())
+}
 
 /// 远程按需下载与安装过程中的实时状态。
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -92,6 +107,7 @@ impl UserContentStore {
         manifest: &PackManifest,
         package_bytes: &[u8],
     ) -> Result<PathBuf, ContentError> {
+        check_manifest_schema(manifest.schema)?;
         validate_safe_id(&manifest.pack_id)?;
         validate_safe_filename(&manifest.package_file)?;
         verify_payload(
@@ -113,7 +129,8 @@ impl UserContentStore {
                 }
             })?;
             let mf_stage = stage.join("pack.json");
-            std::fs::write(&mf_stage, format!("{manifest_json}\n")).map_err(|e| io_err(&mf_stage, e))?;
+            std::fs::write(&mf_stage, format!("{manifest_json}\n"))
+                .map_err(|e| io_err(&mf_stage, e))?;
 
             let packs_root = self.root.join("starter_packs");
             std::fs::create_dir_all(&packs_root).map_err(|e| io_err(&packs_root, e))?;
@@ -134,6 +151,7 @@ impl UserContentStore {
         manifest: &TemplateManifest,
         archive_bytes: &[u8],
     ) -> Result<PathBuf, ContentError> {
+        check_manifest_schema(manifest.schema)?;
         validate_safe_id(&manifest.id)?;
         let (expected_bytes, expected_sha256) = availability_expectations(&manifest.availability);
         verify_payload(
@@ -141,7 +159,7 @@ impl UserContentStore {
             archive_bytes,
             expected_bytes,
             expected_sha256,
-            MAX_PACK_BYTES,
+            MAX_PROJECT_BYTES,
         )?;
 
         let mut local_manifest = manifest.clone();
@@ -150,6 +168,8 @@ impl UserContentStore {
             sha256: expected_sha256.to_ascii_lowercase(),
             bytes: archive_bytes.len() as u64,
         };
+        // 仅安装归档字节时，若未附带本地封面文件则清空悬空的 cover 引用。
+        local_manifest.cover = None;
 
         let stage = self.create_stage_dir(&manifest.id)?;
         let res = (|| -> Result<PathBuf, ContentError> {
@@ -162,7 +182,8 @@ impl UserContentStore {
                 }
             })?;
             let mf_stage = stage.join("template.json");
-            std::fs::write(&mf_stage, format!("{manifest_json}\n")).map_err(|e| io_err(&mf_stage, e))?;
+            std::fs::write(&mf_stage, format!("{manifest_json}\n"))
+                .map_err(|e| io_err(&mf_stage, e))?;
 
             let templates_root = self.root.join("templates");
             std::fs::create_dir_all(&templates_root).map_err(|e| io_err(&templates_root, e))?;
@@ -188,6 +209,7 @@ impl UserContentStore {
         manifest: &SampleManifest,
         archive_bytes: &[u8],
     ) -> Result<PathBuf, ContentError> {
+        check_manifest_schema(manifest.schema)?;
         validate_safe_id(&manifest.id)?;
         let (expected_bytes, expected_sha256) = availability_expectations(&manifest.availability);
         verify_payload(
@@ -195,7 +217,7 @@ impl UserContentStore {
             archive_bytes,
             expected_bytes,
             expected_sha256,
-            MAX_PACK_BYTES,
+            MAX_PROJECT_BYTES,
         )?;
 
         let mut local_manifest = manifest.clone();
@@ -204,6 +226,8 @@ impl UserContentStore {
             sha256: expected_sha256.to_ascii_lowercase(),
             bytes: archive_bytes.len() as u64,
         };
+        // 仅安装归档字节时，若未附带本地封面文件则清空悬空的 cover 引用。
+        local_manifest.cover = None;
 
         let stage = self.create_stage_dir(&manifest.id)?;
         let res = (|| -> Result<PathBuf, ContentError> {
@@ -216,7 +240,8 @@ impl UserContentStore {
                 }
             })?;
             let mf_stage = stage.join("sample.json");
-            std::fs::write(&mf_stage, format!("{manifest_json}\n")).map_err(|e| io_err(&mf_stage, e))?;
+            std::fs::write(&mf_stage, format!("{manifest_json}\n"))
+                .map_err(|e| io_err(&mf_stage, e))?;
 
             let samples_root = self.root.join("samples");
             std::fs::create_dir_all(&samples_root).map_err(|e| io_err(&samples_root, e))?;
@@ -243,34 +268,12 @@ impl UserContentStore {
         fetcher: &dyn ContentByteFetcher,
         on_status: &mut dyn FnMut(RemoteInstallStatus),
     ) -> Result<PathBuf, ContentError> {
-        let ContentAvailability::Remote {
-            download_url,
-            bytes,
-            ..
-        } = &manifest.availability
-        else {
-            return Err(ContentError::InvalidRelativePath(
-                "sample is not remote".to_owned(),
-            ));
-        };
-        let total = *bytes;
-        on_status(RemoteInstallStatus::Downloading {
-            downloaded_bytes: 0,
-            total_bytes: total,
-        });
-        let fetched = fetcher.fetch(download_url, MAX_PACK_BYTES, &mut |done, tot| {
-            on_status(RemoteInstallStatus::Downloading {
-                downloaded_bytes: done,
-                total_bytes: tot.max(total),
-            });
-        });
-        let archive_bytes = match fetched {
-            Ok(b) => b,
-            Err(err) => {
-                on_status(RemoteInstallStatus::Failed(err.to_string()));
-                return Err(err);
-            }
-        };
+        let archive_bytes = fetch_remote_archive(
+            &manifest.availability,
+            "sample is not remote",
+            fetcher,
+            on_status,
+        )?;
         on_status(RemoteInstallStatus::Verifying);
         match self.install_sample_archive(manifest, &archive_bytes) {
             Ok(local_path) => {
@@ -293,34 +296,12 @@ impl UserContentStore {
         fetcher: &dyn ContentByteFetcher,
         on_status: &mut dyn FnMut(RemoteInstallStatus),
     ) -> Result<PathBuf, ContentError> {
-        let ContentAvailability::Remote {
-            download_url,
-            bytes,
-            ..
-        } = &manifest.availability
-        else {
-            return Err(ContentError::InvalidRelativePath(
-                "template is not remote".to_owned(),
-            ));
-        };
-        let total = *bytes;
-        on_status(RemoteInstallStatus::Downloading {
-            downloaded_bytes: 0,
-            total_bytes: total,
-        });
-        let fetched = fetcher.fetch(download_url, MAX_PACK_BYTES, &mut |done, tot| {
-            on_status(RemoteInstallStatus::Downloading {
-                downloaded_bytes: done,
-                total_bytes: tot.max(total),
-            });
-        });
-        let archive_bytes = match fetched {
-            Ok(b) => b,
-            Err(err) => {
-                on_status(RemoteInstallStatus::Failed(err.to_string()));
-                return Err(err);
-            }
-        };
+        let archive_bytes = fetch_remote_archive(
+            &manifest.availability,
+            "template is not remote",
+            fetcher,
+            on_status,
+        )?;
         on_status(RemoteInstallStatus::Verifying);
         match self.install_template_archive(manifest, &archive_bytes) {
             Ok(local_path) => {
@@ -378,8 +359,7 @@ impl UserContentStore {
     fn create_stage_dir(&self, prefix: &str) -> Result<PathBuf, ContentError> {
         let staging = self.staging_dir();
         std::fs::create_dir_all(&staging).map_err(|e| io_err(&staging, e))?;
-        let seq = STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = staging.join(format!("{prefix}-{}-{seq}", std::process::id()));
+        let dir = staging.join(format!("{prefix}-{}", next_unique_suffix()));
         std::fs::create_dir_all(&dir).map_err(|e| io_err(&dir, e))?;
         Ok(dir)
     }
@@ -400,6 +380,39 @@ impl UserContentStore {
         let mut index = read_or_empty_index(index_path)?;
         index.items.retain(|item| item != entry);
         write_index_atomic(index_path, &index)
+    }
+}
+
+fn fetch_remote_archive(
+    availability: &ContentAvailability,
+    not_remote_msg: &str,
+    fetcher: &dyn ContentByteFetcher,
+    on_status: &mut dyn FnMut(RemoteInstallStatus),
+) -> Result<Vec<u8>, ContentError> {
+    let ContentAvailability::Remote {
+        download_url,
+        bytes,
+        ..
+    } = availability
+    else {
+        return Err(ContentError::InvalidRelativePath(not_remote_msg.to_owned()));
+    };
+    let total = *bytes;
+    on_status(RemoteInstallStatus::Downloading {
+        downloaded_bytes: 0,
+        total_bytes: total,
+    });
+    match fetcher.fetch(download_url, MAX_PROJECT_BYTES, &mut |done, tot| {
+        on_status(RemoteInstallStatus::Downloading {
+            downloaded_bytes: done,
+            total_bytes: tot.max(total),
+        });
+    }) {
+        Ok(data) => Ok(data),
+        Err(err) => {
+            on_status(RemoteInstallStatus::Failed(err.to_string()));
+            Err(err)
+        }
     }
 }
 
@@ -432,22 +445,14 @@ fn verify_payload(
             actual: format!("bytes={actual_len}"),
         });
     }
-    let actual_sha = hex::encode(Sha256::digest(bytes));
-    if !actual_sha.eq_ignore_ascii_case(expected_sha256) {
-        return Err(ContentError::Sha256Mismatch {
-            path: PathBuf::from(label),
-            expected: expected_sha256.to_owned(),
-            actual: actual_sha,
-        });
-    }
-    Ok(())
+    verify_sha256(Path::new(label), bytes, expected_sha256)
 }
 
 fn validate_safe_id(id: &str) -> Result<(), ContentError> {
     if id.is_empty()
         || id.len() > 128
-        || id == "."
-        || id == ".."
+        || id.starts_with('.')
+        || id.contains("..")
         || !id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
@@ -458,15 +463,30 @@ fn validate_safe_id(id: &str) -> Result<(), ContentError> {
 }
 
 fn validate_safe_filename(name: &str) -> Result<(), ContentError> {
-    if name.is_empty() || name.contains('/') || name.contains('\\') || name == "." || name == ".." {
+    if name.is_empty()
+        || name.starts_with('.')
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains("..")
+        || name.chars().any(|c| c.is_control() || c == '\0')
+    {
         return Err(ContentError::InvalidRelativePath(name.to_owned()));
     }
     Ok(())
 }
 
+fn sibling_with_suffix(target: &Path, suffix: &str) -> Result<PathBuf, ContentError> {
+    let name = target
+        .file_name()
+        .ok_or_else(|| ContentError::InvalidRelativePath(target.display().to_string()))?;
+    let mut os = OsString::from(name);
+    os.push(suffix);
+    Ok(target.with_file_name(os))
+}
+
 fn atomic_replace_dir(stage: &Path, target: &Path) -> Result<(), ContentError> {
     if target.exists() {
-        let backup = target.with_extension("old-staging");
+        let backup = sibling_with_suffix(target, &format!(".old-{}", next_unique_suffix()))?;
         if backup.exists() {
             let _ = std::fs::remove_dir_all(&backup);
         }
@@ -494,14 +514,7 @@ fn read_or_empty_index(index_path: &Path) -> Result<CatalogIndex, ContentError> 
             items: Vec::new(),
         });
     }
-    let bytes = std::fs::read(index_path).map_err(|e| io_err(index_path, e))?;
-    if bytes.len() as u64 > MAX_MANIFEST_BYTES {
-        return Err(ContentError::FileTooLarge {
-            path: index_path.to_path_buf(),
-            actual: bytes.len() as u64,
-            limit: MAX_MANIFEST_BYTES,
-        });
-    }
+    let bytes = read_bounded_file(index_path, MAX_MANIFEST_BYTES)?;
     let index: CatalogIndex =
         serde_json::from_slice(&bytes).map_err(|e| ContentError::ManifestParse {
             path: index_path.to_path_buf(),
@@ -518,8 +531,11 @@ fn write_index_atomic(index_path: &Path, index: &CatalogIndex) -> Result<(), Con
         path: index_path.to_path_buf(),
         source: e,
     })?;
-    let tmp = index_path.with_extension("json.tmp");
+    let tmp = sibling_with_suffix(index_path, &format!(".tmp-{}", next_unique_suffix()))?;
     std::fs::write(&tmp, format!("{json}\n")).map_err(|e| io_err(&tmp, e))?;
-    std::fs::rename(&tmp, index_path).map_err(|e| io_err(index_path, e))?;
+    if let Err(err) = std::fs::rename(&tmp, index_path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(io_err(index_path, err));
+    }
     Ok(())
 }

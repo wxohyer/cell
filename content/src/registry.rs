@@ -1,3 +1,4 @@
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -167,15 +168,17 @@ impl ContentRegistry {
         loaded.read_hdr_bytes(entry)
     }
 
-    /// 加载引擎内置内容包索引（若尚未部署则返回 `Ok(None)`）。
+    /// 加载引擎内置内容包索引（若尚未部署则返回 `Ok(None)`，路径越界或清单损坏则返回错误）。
     pub fn load_engine_pack(&self) -> Result<Option<LoadedPack>, ContentError> {
         let root = self.bundled_root()?;
         let root_manifest = self.load_root_manifest()?;
         let Some(rel) = root_manifest.engine_content.as_deref() else {
             return Ok(None);
         };
-        let Ok(manifest_path) = resolve_confined_path(root, rel) else {
-            return Ok(None);
+        let manifest_path = match resolve_confined_path(root, rel) {
+            Ok(path) => path,
+            Err(err) if is_not_found(&err) => return Ok(None),
+            Err(err) => return Err(err),
         };
         let pack_dir = manifest_path
             .parent()
@@ -191,14 +194,24 @@ impl ContentRegistry {
     }
 
     /// 扫描 Bundled 与 User 两层的所有 Starter / 扩展内容包索引。
+    ///
+    /// 单个损坏包仅记录警告并跳过，不会连累其余健康包加载。
     pub fn load_starter_packs(&self) -> Result<Vec<LoadedPack>, ContentError> {
         let mut packs = Vec::new();
         if let Ok(root) = self.bundled_root() {
-            if let Ok(root_manifest) = self.load_root_manifest() {
-                if let Some(rel) = root_manifest.starter_packs_dir.as_deref() {
-                    if let Ok(dir) = resolve_confined_path(root, rel) {
-                        scan_packs_dir(&dir, ContentLayer::Bundled, &mut packs)?;
+            match self.load_root_manifest() {
+                Ok(root_manifest) => {
+                    if let Some(rel) = root_manifest.starter_packs_dir.as_deref() {
+                        match resolve_confined_path(root, rel) {
+                            Ok(dir) => scan_packs_dir(&dir, ContentLayer::Bundled, &mut packs)?,
+                            Err(err) if is_not_found(&err) => {}
+                            Err(err) => return Err(err),
+                        }
                     }
+                }
+                Err(err) if is_not_found(&err) => {}
+                Err(err) => {
+                    log::warn!("failed to load bundled root manifest for starter packs: {err}");
                 }
             }
         }
@@ -217,14 +230,28 @@ impl ContentRegistry {
     }
 
     /// 加载 Bundled 与 User 两层的全部项目模板清单。
+    ///
+    /// 单个损坏条目仅记录警告并跳过，不会连累其余健康模板加载。
     pub fn load_templates(&self) -> Result<Vec<LoadedTemplate>, ContentError> {
         let mut templates = Vec::new();
         if let Ok(root) = self.bundled_root() {
-            if let Ok(root_manifest) = self.load_root_manifest() {
-                if let Some(rel) = root_manifest.templates_index.as_deref() {
-                    if let Ok(index_path) = resolve_confined_path(root, rel) {
-                        load_templates_from_index(&index_path, ContentLayer::Bundled, &mut templates)?;
+            match self.load_root_manifest() {
+                Ok(root_manifest) => {
+                    if let Some(rel) = root_manifest.templates_index.as_deref() {
+                        match resolve_confined_path(root, rel) {
+                            Ok(index_path) => load_templates_from_index(
+                                &index_path,
+                                ContentLayer::Bundled,
+                                &mut templates,
+                            )?,
+                            Err(err) if is_not_found(&err) => {}
+                            Err(err) => return Err(err),
+                        }
                     }
+                }
+                Err(err) if is_not_found(&err) => {}
+                Err(err) => {
+                    log::warn!("failed to load bundled root manifest for templates: {err}");
                 }
             }
         }
@@ -232,10 +259,15 @@ impl ContentRegistry {
             let user_index = user_root.join("templates/index.json");
             if user_index.is_file() {
                 let mut user_templates = Vec::new();
-                load_templates_from_index(&user_index, ContentLayer::User, &mut user_templates)?;
-                for ut in user_templates {
-                    templates.retain(|existing| existing.manifest.id != ut.manifest.id);
-                    templates.push(ut);
+                if let Err(err) =
+                    load_templates_from_index(&user_index, ContentLayer::User, &mut user_templates)
+                {
+                    log::warn!("failed to load user templates index {}: {err}", user_index.display());
+                } else {
+                    for ut in user_templates {
+                        templates.retain(|existing| existing.manifest.id != ut.manifest.id);
+                        templates.push(ut);
+                    }
                 }
             }
         }
@@ -243,14 +275,28 @@ impl ContentRegistry {
     }
 
     /// 加载 Bundled 与 User 两层的全部演示工程清单。
+    ///
+    /// 单个损坏条目仅记录警告并跳过，不会连累其余健康演示工程加载。
     pub fn load_samples(&self) -> Result<Vec<LoadedSample>, ContentError> {
         let mut samples = Vec::new();
         if let Ok(root) = self.bundled_root() {
-            if let Ok(root_manifest) = self.load_root_manifest() {
-                if let Some(rel) = root_manifest.samples_index.as_deref() {
-                    if let Ok(index_path) = resolve_confined_path(root, rel) {
-                        load_samples_from_index(&index_path, ContentLayer::Bundled, &mut samples)?;
+            match self.load_root_manifest() {
+                Ok(root_manifest) => {
+                    if let Some(rel) = root_manifest.samples_index.as_deref() {
+                        match resolve_confined_path(root, rel) {
+                            Ok(index_path) => load_samples_from_index(
+                                &index_path,
+                                ContentLayer::Bundled,
+                                &mut samples,
+                            )?,
+                            Err(err) if is_not_found(&err) => {}
+                            Err(err) => return Err(err),
+                        }
                     }
+                }
+                Err(err) if is_not_found(&err) => {}
+                Err(err) => {
+                    log::warn!("failed to load bundled root manifest for samples: {err}");
                 }
             }
         }
@@ -258,15 +304,24 @@ impl ContentRegistry {
             let user_index = user_root.join("samples/index.json");
             if user_index.is_file() {
                 let mut user_samples = Vec::new();
-                load_samples_from_index(&user_index, ContentLayer::User, &mut user_samples)?;
-                for us in user_samples {
-                    samples.retain(|existing| existing.manifest.id != us.manifest.id);
-                    samples.push(us);
+                if let Err(err) =
+                    load_samples_from_index(&user_index, ContentLayer::User, &mut user_samples)
+                {
+                    log::warn!("failed to load user samples index {}: {err}", user_index.display());
+                } else {
+                    for us in user_samples {
+                        samples.retain(|existing| existing.manifest.id != us.manifest.id);
+                        samples.push(us);
+                    }
                 }
             }
         }
         Ok(samples)
     }
+}
+
+fn is_not_found(err: &ContentError) -> bool {
+    matches!(err, ContentError::Io { source, .. } if source.kind() == ErrorKind::NotFound)
 }
 
 fn check_schema(actual: u32) -> Result<(), ContentError> {
@@ -312,8 +367,17 @@ fn scan_packs_dir(
         if !pack_json.is_file() {
             continue;
         }
-        let manifest: PackManifest = read_json_manifest_path(&pack_json)?;
-        check_schema(manifest.schema)?;
+        let manifest: PackManifest = match read_json_manifest_path(&pack_json) {
+            Ok(m) => m,
+            Err(err) => {
+                log::warn!("skipping invalid pack manifest {}: {err}", pack_json.display());
+                continue;
+            }
+        };
+        if let Err(err) = check_schema(manifest.schema) {
+            log::warn!("skipping unsupported pack schema {}: {err}", pack_json.display());
+            continue;
+        }
         out.push(LoadedPack {
             layer,
             pack_dir,
@@ -334,13 +398,33 @@ fn load_templates_from_index(
         .parent()
         .ok_or_else(|| ContentError::InvalidRelativePath(index_path.display().to_string()))?;
     for item_rel in index.items {
-        let manifest_path = resolve_confined_path(base_dir, &item_rel)?;
-        let template_dir = manifest_path
-            .parent()
-            .ok_or_else(|| ContentError::InvalidRelativePath(item_rel.clone()))?
-            .to_path_buf();
-        let manifest: TemplateManifest = read_json_manifest_path(&manifest_path)?;
-        check_schema(manifest.schema)?;
+        let manifest_path = match resolve_confined_path(base_dir, &item_rel) {
+            Ok(p) => p,
+            Err(err) => {
+                log::warn!("skipping invalid template entry '{item_rel}': {err}");
+                continue;
+            }
+        };
+        let Some(template_dir) = manifest_path.parent().map(Path::to_path_buf) else {
+            continue;
+        };
+        let manifest: TemplateManifest = match read_json_manifest_path(&manifest_path) {
+            Ok(m) => m,
+            Err(err) => {
+                log::warn!(
+                    "skipping corrupted template manifest {}: {err}",
+                    manifest_path.display()
+                );
+                continue;
+            }
+        };
+        if let Err(err) = check_schema(manifest.schema) {
+            log::warn!(
+                "skipping unsupported template schema {}: {err}",
+                manifest_path.display()
+            );
+            continue;
+        }
         out.push(LoadedTemplate {
             layer,
             template_dir,
@@ -361,13 +445,33 @@ fn load_samples_from_index(
         .parent()
         .ok_or_else(|| ContentError::InvalidRelativePath(index_path.display().to_string()))?;
     for item_rel in index.items {
-        let manifest_path = resolve_confined_path(base_dir, &item_rel)?;
-        let sample_dir = manifest_path
-            .parent()
-            .ok_or_else(|| ContentError::InvalidRelativePath(item_rel.clone()))?
-            .to_path_buf();
-        let manifest: SampleManifest = read_json_manifest_path(&manifest_path)?;
-        check_schema(manifest.schema)?;
+        let manifest_path = match resolve_confined_path(base_dir, &item_rel) {
+            Ok(p) => p,
+            Err(err) => {
+                log::warn!("skipping invalid sample entry '{item_rel}': {err}");
+                continue;
+            }
+        };
+        let Some(sample_dir) = manifest_path.parent().map(Path::to_path_buf) else {
+            continue;
+        };
+        let manifest: SampleManifest = match read_json_manifest_path(&manifest_path) {
+            Ok(m) => m,
+            Err(err) => {
+                log::warn!(
+                    "skipping corrupted sample manifest {}: {err}",
+                    manifest_path.display()
+                );
+                continue;
+            }
+        };
+        if let Err(err) = check_schema(manifest.schema) {
+            log::warn!(
+                "skipping unsupported sample schema {}: {err}",
+                manifest_path.display()
+            );
+            continue;
+        }
         out.push(LoadedSample {
             layer,
             sample_dir,

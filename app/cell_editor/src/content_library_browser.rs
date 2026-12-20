@@ -4,13 +4,13 @@
 //! 仅在用户将库资产拖入或应用到当前项目时，按需校验并提取最小依赖闭包，
 //! 自动物化至 `Imported/Library/<pack_id>/...` 并按内容哈希去重。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use cell_content::{
     ContentError, ContentLayer, ContentRegistry, LoadedPack, MAX_PACK_BYTES, PackManifest,
-    PackMount, UserContentStore,
-    read_verified_file, resolve_confined_path,
+    PackMount, UserContentStore, read_verified_file, resolve_confined_path,
 };
 use cell_project::{
     MaterializedLibraryAsset, ProjectRevision, ProjectSessionPort, ProjectSessionPortError,
@@ -81,6 +81,10 @@ pub struct ContentLibraryBrowserState {
     pub selected_category: Option<String>,
     pub search_query: String,
     pub packs: Vec<MountedLibraryPack>,
+    pub last_error: Option<String>,
+    /// 按 `(pack_id, package_sha256)` 缓存已通过 SHA-256 校验的 `.cellpack` 字节，
+    /// 连续从同一内容包拖入多个资产时避免重复读盘与重复整包哈希校验。
+    verified_pack_cache: Arc<Mutex<BTreeMap<(String, String), Arc<[u8]>>>>,
 }
 
 impl Default for ContentLibraryBrowserState {
@@ -93,12 +97,24 @@ impl ContentLibraryBrowserState {
     /// 从 `ContentRegistry` 扫描并挂载 Engine Content 与所有 Starter/User 内容包索引。
     pub fn from_registry(registry: &ContentRegistry) -> Self {
         let mut packs = Vec::new();
-        if let Ok(Some(engine)) = registry.load_engine_pack() {
-            packs.push(map_pack(engine));
+        let mut last_error: Option<String> = None;
+        match registry.load_engine_pack() {
+            Ok(Some(engine)) => packs.push(map_pack(engine)),
+            Ok(None) => {}
+            Err(err) => {
+                log::warn!("ContentLibraryBrowser failed to load engine pack: {err}");
+                last_error = Some(err.to_string());
+            }
         }
-        if let Ok(starters) = registry.load_starter_packs() {
-            for pack in starters {
-                packs.push(map_pack(pack));
+        match registry.load_starter_packs() {
+            Ok(starters) => {
+                for pack in starters {
+                    packs.push(map_pack(pack));
+                }
+            }
+            Err(err) => {
+                log::warn!("ContentLibraryBrowser failed to load starter packs: {err}");
+                last_error = Some(err.to_string());
             }
         }
         Self {
@@ -106,17 +122,39 @@ impl ContentLibraryBrowserState {
             selected_category: None,
             search_query: String::new(),
             packs,
+            last_error,
+            verified_pack_cache: Arc::new(Mutex::new(BTreeMap::new())),
         }
     }
 
-    /// 重新扫描内容包目录（例如安装新包后调用）。
+    /// 重新扫描内容包目录（例如安装或卸载扩展包后调用），并清理已失效缓存。
     pub fn refresh(&mut self, registry: &ContentRegistry) {
         let fresh = Self::from_registry(registry);
         self.packs = fresh.packs;
+        self.last_error = fresh.last_error;
+        if let Ok(mut cache) = self.verified_pack_cache.lock() {
+            let valid_keys: BTreeSet<(String, String)> = self
+                .packs
+                .iter()
+                .map(|p| (p.pack_id.clone(), p.package_sha256.clone()))
+                .collect();
+            cache.retain(|key, _| valid_keys.contains(key));
+        }
     }
 
-    /// 返回所有已挂载只读包内的资产分类集合。
+    /// 返回当前 `active_mount` 下的资产分类集合（按字母序去重）。
     pub fn categories(&self) -> Vec<String> {
+        let set: BTreeSet<String> = self
+            .packs
+            .iter()
+            .filter(|pack| pack_matches_mount(pack, &self.active_mount))
+            .flat_map(|p| p.assets.iter().map(|a| a.category.clone()))
+            .collect();
+        set.into_iter().collect()
+    }
+
+    /// 返回全部已挂载只读内容包的全局资产分类集合。
+    pub fn all_categories(&self) -> Vec<String> {
         let set: BTreeSet<String> = self
             .packs
             .iter()
@@ -130,11 +168,7 @@ impl ContentLibraryBrowserState {
         let query = self.search_query.trim().to_ascii_lowercase();
         self.packs
             .iter()
-            .filter(|pack| match &self.active_mount {
-                LibraryMountRoot::Project => false,
-                LibraryMountRoot::Engine => pack.mount == PackMount::Engine,
-                LibraryMountRoot::Library(id) => pack.pack_id == *id,
-            })
+            .filter(|pack| pack_matches_mount(pack, &self.active_mount))
             .flat_map(|pack| pack.assets.iter())
             .filter(|asset| {
                 if let Some(cat) = self.selected_category.as_deref()
@@ -155,6 +189,26 @@ impl ContentLibraryBrowserState {
             .collect()
     }
 
+    fn load_verified_pack_bytes(&self, pack: &MountedLibraryPack) -> Result<Arc<[u8]>, ContentError> {
+        let key = (pack.pack_id.clone(), pack.package_sha256.clone());
+        if let Ok(cache) = self.verified_pack_cache.lock()
+            && let Some(cached) = cache.get(&key)
+        {
+            return Ok(Arc::clone(cached));
+        }
+        let raw = read_verified_file(
+            &pack.pack_dir,
+            &pack.package_file,
+            MAX_PACK_BYTES,
+            Some(&pack.package_sha256),
+        )?;
+        let shared: Arc<[u8]> = Arc::from(raw);
+        if let Ok(mut cache) = self.verified_pack_cache.lock() {
+            cache.insert(key, Arc::clone(&shared));
+        }
+        Ok(shared)
+    }
+
     /// 将只读库中的指定资产及其依赖闭包物化到当前可写项目（重复拖入自动去重复用）。
     pub async fn materialize_into_project(
         &self,
@@ -171,12 +225,7 @@ impl ContentLibraryBrowserState {
         let asset_id: AssetId = asset_id_str
             .parse()
             .map_err(|_| LibraryBrowserError::InvalidAssetId(asset_id_str.to_owned()))?;
-        let package_bytes = read_verified_file(
-            &pack.pack_dir,
-            &pack.package_file,
-            MAX_PACK_BYTES,
-            Some(&pack.package_sha256),
-        )?;
+        let package_bytes = self.load_verified_pack_bytes(pack)?;
         let result = materialize_library_asset_dedup(
             session,
             &pack.pack_id,
@@ -215,6 +264,13 @@ impl ContentLibraryBrowserState {
     }
 }
 
+fn pack_matches_mount(pack: &MountedLibraryPack, mount: &LibraryMountRoot) -> bool {
+    match mount {
+        LibraryMountRoot::Project => false,
+        LibraryMountRoot::Engine => pack.mount == PackMount::Engine,
+        LibraryMountRoot::Library(id) => pack.pack_id == *id,
+    }
+}
 
 fn map_pack(loaded: LoadedPack) -> MountedLibraryPack {
     let pack_id = loaded.manifest.pack_id.clone();

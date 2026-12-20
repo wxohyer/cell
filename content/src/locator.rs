@@ -42,7 +42,7 @@ impl ContentRootLocator {
         if let Some(raw) = env::var_os(CONTENT_DIR_ENV) {
             let path = PathBuf::from(raw);
             if Self::is_valid_content_root(&path) {
-                return Some(path);
+                return Some(normalize_existing(path));
             }
             // 显式指定但无效时不再静默落回工作区，便于测试与排错。
             return None;
@@ -53,7 +53,7 @@ impl ContentRootLocator {
                 // macOS .app: <App>.app/Contents/MacOS/<bin> -> <App>.app/Contents/Resources/cell_content
                 let macos_resources = exe_dir.join("../Resources").join(CONTENT_DIR_NAME);
                 if Self::is_valid_content_root(&macos_resources) {
-                    return Some(macos_resources);
+                    return Some(normalize_existing(macos_resources));
                 }
                 // Windows / Linux 标准发布目录
                 for candidate in [
@@ -61,7 +61,7 @@ impl ContentRootLocator {
                     exe_dir.join(CONTENT_DIR_NAME),
                 ] {
                     if Self::is_valid_content_root(&candidate) {
-                        return Some(candidate);
+                        return Some(normalize_existing(candidate));
                     }
                 }
             }
@@ -71,25 +71,25 @@ impl ContentRootLocator {
         {
             let xdg_system = PathBuf::from("/usr/share/cell").join(CONTENT_DIR_NAME);
             if Self::is_valid_content_root(&xdg_system) {
-                return Some(xdg_system);
+                return Some(normalize_existing(xdg_system));
             }
         }
 
         // 开发期工作区回退：从当前工作目录、可执行文件目录及编译期路径向上搜索。
         if let Ok(cwd) = env::current_dir() {
             if let Some(found) = Self::find_in_ancestors(&cwd) {
-                return Some(found);
+                return Some(normalize_existing(found));
             }
         }
         if let Ok(exe) = env::current_exe() {
             if let Some(exe_dir) = exe.parent() {
                 if let Some(found) = Self::find_in_ancestors(exe_dir) {
-                    return Some(found);
+                    return Some(normalize_existing(found));
                 }
             }
         }
         if let Some(found) = Self::find_in_ancestors(Path::new(env!("CARGO_MANIFEST_DIR"))) {
-            return Some(found);
+            return Some(normalize_existing(found));
         }
 
         None
@@ -140,4 +140,8 @@ impl ContentRootLocator {
         }
         None
     }
+}
+
+fn normalize_existing(path: PathBuf) -> PathBuf {
+    std::fs::canonicalize(&path).unwrap_or(path)
 }

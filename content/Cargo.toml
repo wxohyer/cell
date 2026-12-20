@@ -6,6 +6,7 @@ description = "External content root discovery, manifest schemas, and verified l
 
 [dependencies]
 hex = { workspace = true }
+log = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

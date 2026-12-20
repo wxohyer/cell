@@ -111,10 +111,17 @@ pub fn read_verified_file(
     Ok(bytes)
 }
 
+/// 计算字节切片的 32 字节原始 SHA-256 摘要（零堆分配）。
+pub fn sha256_digest(bytes: &[u8]) -> [u8; 32] {
+    let digest = Sha256::digest(bytes);
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&digest);
+    out
+}
+
 /// 计算字节切片的小写十六进制 SHA-256 摘要。
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    hex::encode(digest)
+    hex::encode(sha256_digest(bytes))
 }
 
 /// 解析 64 字符十六进制 SHA-256 摘要为固定 32 字节数组。
@@ -131,13 +138,13 @@ pub fn decode_sha256_hex(hex_str: &str) -> Result<[u8; 32], ContentError> {
 
 /// 校验字节切片与预期 SHA-256 摘要是否一致。
 pub fn verify_sha256(path: &Path, bytes: &[u8], expected_hex: &str) -> Result<(), ContentError> {
-    let _ = decode_sha256_hex(expected_hex)?;
-    let actual = sha256_hex(bytes);
-    if !actual.eq_ignore_ascii_case(expected_hex) {
+    let expected = decode_sha256_hex(expected_hex)?;
+    let actual = sha256_digest(bytes);
+    if actual != expected {
         return Err(ContentError::Sha256Mismatch {
             path: path.to_path_buf(),
             expected: expected_hex.to_ascii_lowercase(),
-            actual,
+            actual: hex::encode(actual),
         });
     }
     Ok(())

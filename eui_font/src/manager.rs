@@ -835,7 +835,7 @@ impl FontManager {
                 FaceBytes::System { .. } => stats.system_face_sources += 1,
                 #[cfg(not(target_arch = "wasm32"))]
                 FaceBytes::ExternalFile { loaded, .. } => {
-                    if let Some(Ok((bytes, _))) = loaded.get()
+                    if let Some(Ok(bytes)) = loaded.get()
                         && applications.insert((bytes.as_ptr() as usize, bytes.len()))
                     {
                         stats.application_owners += 1;

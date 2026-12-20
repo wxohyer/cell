@@ -19,7 +19,7 @@ pub(super) enum FaceBytes {
         path: std::path::PathBuf,
         expected_sha256: Option<[u8; 32]>,
         hint_compat_loopcall: bool,
-        loaded: Arc<std::sync::OnceLock<Result<(Arc<[u8]>, FileStamp), FontLoadError>>>,
+        loaded: Arc<std::sync::OnceLock<Result<Arc<[u8]>, FontLoadError>>>,
     },
 }
 
@@ -103,24 +103,18 @@ impl FaceData {
                     let raw = cell_content::read_bounded_file(path, cell_content::MAX_FONT_BYTES)
                         .map_err(|_| FontLoadError::Invalid("external fallback font file is unavailable"))?;
                     if let Some(expected) = expected_sha256 {
-                        let actual = cell_content::decode_sha256_hex(&cell_content::sha256_hex(&raw))
-                            .map_err(|_| FontLoadError::Invalid("external fallback font digest failed"))?;
-                        if &actual != expected {
+                        if &cell_content::sha256_digest(&raw) != expected {
                             return Err(FontLoadError::Invalid("external fallback font sha256 mismatch"));
                         }
                     }
-                    let stamp = FileStamp::read(path)?;
                     validate_metadata(&raw, self.collection_index)?;
-                    Ok((Arc::from(raw), stamp))
+                    Ok(Arc::from(raw))
                 });
-                let (bytes, stamp) = match entry {
-                    Ok(pair) => pair,
+                let bytes = match entry {
+                    Ok(bytes) => bytes,
                     Err(error) => return Err(*error),
                 };
-                stamp.check()?;
-                let result = action(bytes);
-                stamp.check()?;
-                result
+                action(bytes)
             }
         }
     }

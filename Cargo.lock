@@ -800,6 +800,7 @@ name = "cell_content"
 version = "0.1.0"
 dependencies = [
  "hex",
+ "log",
  "serde",
  "serde_json",
  "sha2",

@@ -693,7 +693,13 @@ def publish_bundle(bundle, *, binary_source, icon_source, info, build, update=Fa
         build = {key: value for key, value in build.items() if key != 'bundled_content'}
         resolved_content = Path(content_source) if content_source is not None else (Path(source_root) / 'cell_content')
         if (resolved_content / 'manifest.json').is_file():
-            checked_tree(resolved_content)
+            for src_entry in checked_tree(resolved_content):
+                if src_entry.is_file():
+                    with src_entry.open('rb') as handle:
+                        if handle.read(44).startswith(b'version https://git-lfs.github.com/spec/v1'):
+                            raise PackagingError(
+                                f'bundled content contains unresolved Git LFS pointer: {src_entry}'
+                            )
             shutil.copytree(resolved_content, stage_content)
             staged_files = sum(1 for p in checked_tree(stage_content) if p.is_file())
             build['bundled_content'] = {

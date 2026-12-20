@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""校验 cell_content/ 外部内容清单、文件完整性、魔数与 SHA-256。"""
+"""校验 cell_content/ 外部内容清单、文件完整性、魔数、LFS 状态与 SHA-256。"""
 
 import gzip
 import hashlib
@@ -10,6 +10,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CONTENT_ROOT = ROOT / "cell_content"
 LFS_PREFIX = b"version https://git-lfs.github.com/spec/v1"
+IMAGE_MAGIC = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"RIFF")
+ZIP_MAGIC = (b"PK\x03\x04", b"PK\x05\x06")
 
 
 def fail(msg: str) -> None:
@@ -17,7 +19,7 @@ def fail(msg: str) -> None:
     sys.exit(1)
 
 
-def safe_resolve(base: Path, rel: str) -> Path:
+def safe_resolve(base: Path, rel: str, *, expect_dir: bool = False) -> Path:
     if not rel or "\\" in rel or rel.startswith("/") or ".." in Path(rel).parts:
         fail(f"invalid relative path '{rel}' under {base}")
     target = (base / rel).resolve()
@@ -26,12 +28,30 @@ def safe_resolve(base: Path, rel: str) -> Path:
         target.relative_to(base_resolved)
     except ValueError:
         fail(f"path '{rel}' escapes {base_resolved}")
-    if not target.is_file():
+    if expect_dir:
+        if not target.is_dir():
+            fail(f"missing directory: {target}")
+    elif not target.is_file():
         fail(f"missing file: {target}")
     return target
 
 
-def verify_file(base: Path, rel: str, expected_bytes: int, expected_sha256: str, magic: tuple[bytes, ...] | None = None) -> None:
+def verify_image_file(base: Path, rel: str) -> None:
+    path = safe_resolve(base, rel)
+    head = path.read_bytes()[:64]
+    if head.startswith(LFS_PREFIX):
+        fail(f"unresolved Git LFS pointer: {path}")
+    if not any(head.startswith(m) for m in IMAGE_MAGIC):
+        fail(f"unexpected image magic for {path}: {head[:8]!r}")
+
+
+def verify_file(
+    base: Path,
+    rel: str,
+    expected_bytes: int,
+    expected_sha256: str,
+    magic: tuple[bytes, ...] | None = None,
+) -> None:
     path = safe_resolve(base, rel)
     data = path.read_bytes()
     if data.startswith(LFS_PREFIX):
@@ -83,27 +103,28 @@ def validate_content_root(content_root: Path = CONTENT_ROOT) -> None:
             magic=(b"#?RADIANCE", b"#?RGBE"),
         )
 
-    # 3. Optional engine_content pack
+    # 3. Declared engine_content pack (once declared in root manifest, must exist and be valid)
     engine_rel = root.get("engine_content")
-    if engine_rel and (content_root / engine_rel).is_file():
+    if engine_rel is not None:
         validate_pack(safe_resolve(content_root, engine_rel))
 
-    # 4. Optional starter packs
+    # 4. Declared starter packs directory
     starter_rel = root.get("starter_packs_dir")
-    if starter_rel and (content_root / starter_rel).is_dir():
-        for pack_dir in sorted((content_root / starter_rel).iterdir()):
+    if starter_rel is not None:
+        starter_dir = safe_resolve(content_root, starter_rel, expect_dir=True)
+        for pack_dir in sorted(starter_dir.iterdir()):
             pack_json = pack_dir / "pack.json"
             if pack_dir.is_dir() and pack_json.is_file():
                 validate_pack(pack_json)
 
-    # 5. Optional templates index
+    # 5. Declared templates index
     tpl_rel = root.get("templates_index")
-    if tpl_rel and (content_root / tpl_rel).is_file():
+    if tpl_rel is not None:
         validate_project_catalog(safe_resolve(content_root, tpl_rel), "template")
 
-    # 6. Optional samples index
+    # 6. Declared samples index
     smp_rel = root.get("samples_index")
-    if smp_rel and (content_root / smp_rel).is_file():
+    if smp_rel is not None:
         validate_project_catalog(safe_resolve(content_root, smp_rel), "sample")
 
     print(f"[validate_content] OK ({content_root})")
@@ -129,7 +150,7 @@ def validate_pack(pack_json_path: Path) -> None:
     for entry in pack.get("entries", []):
         thumb = entry.get("thumbnail")
         if thumb:
-            safe_resolve(pack_dir, thumb)
+            verify_image_file(pack_dir, thumb)
 
 
 def validate_project_catalog(index_path: Path, kind: str) -> None:
@@ -145,7 +166,7 @@ def validate_project_catalog(index_path: Path, kind: str) -> None:
         item_dir = item_path.parent
         cover = item.get("cover")
         if cover:
-            safe_resolve(item_dir, cover)
+            verify_image_file(item_dir, cover)
         avail = item.get("availability", {})
         if avail.get("mode") == "bundled":
             verify_file(
@@ -153,6 +174,7 @@ def validate_project_catalog(index_path: Path, kind: str) -> None:
                 avail["project_file"],
                 avail["bytes"],
                 avail["sha256"],
+                magic=ZIP_MAGIC,
             )
 
 

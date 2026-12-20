@@ -8,7 +8,9 @@ pub mod security;
 pub mod user_store;
 
 pub use error::ContentError;
-pub use locator::{CONTENT_DIR_ENV, ContentLayer, ContentRootLocator, ResolvedContentRoots, USER_CONTENT_DIR_ENV};
+pub use locator::{
+    CONTENT_DIR_ENV, ContentLayer, ContentRootLocator, ResolvedContentRoots, USER_CONTENT_DIR_ENV,
+};
 pub use manifest::{
     CatalogIndex, ContentAvailability, EnvironmentEntry, EnvironmentManifest, FontEntry,
     FontManifest, FontManifestRole, FontManifestStyle, HintCompatProfile, MANIFEST_SCHEMA_V1,
@@ -21,7 +23,7 @@ pub use registry::{
 pub use security::{
     MAX_ENVIRONMENT_BYTES, MAX_FONT_BYTES, MAX_MANIFEST_BYTES, MAX_PACK_BYTES, MAX_PROJECT_BYTES,
     MAX_THUMBNAIL_BYTES, decode_sha256_hex, read_bounded_file, read_verified_file,
-    resolve_confined_path, sha256_hex, validate_relative_path, verify_sha256,
+    resolve_confined_path, sha256_digest, sha256_hex, validate_relative_path, verify_sha256,
 };
 pub use user_store::{ContentByteFetcher, RemoteInstallStatus, UserContentStore};
 
@@ -117,7 +119,7 @@ mod tests {
             title: "云端演示工程".to_owned(),
             summary: "按需下载示例".to_owned(),
             tags: vec!["remote".to_owned()],
-            cover: None,
+            cover: Some("cover.png".to_owned()),
             min_engine_version: "0.1.0".to_owned(),
             availability: ContentAvailability::Remote {
                 download_url: "https://example.invalid/remote-demo.cell.zip".to_owned(),
@@ -159,6 +161,7 @@ mod tests {
         let samples = registry.load_samples().unwrap();
         assert_eq!(samples.len(), 1);
         assert_eq!(samples[0].layer, ContentLayer::User);
+        assert!(samples[0].manifest.cover.is_none());
         assert!(matches!(
             samples[0].manifest.availability,
             ContentAvailability::Bundled { .. }
@@ -168,5 +171,59 @@ mod tests {
         assert!(store.uninstall_sample("remote-demo").unwrap());
         assert!(registry.load_samples().unwrap().is_empty());
         assert_eq!(store.cleanup_staging().unwrap(), 0);
+    }
+
+    #[test]
+    fn user_store_rejects_dot_ids_and_bad_schema_and_upgrades_dotted_ids() {
+        let user_dir = tempdir().unwrap();
+        let store = UserContentStore::new(user_dir.path());
+        let payload = b"pack-bytes-v1".to_vec();
+        let digest = sha256_hex(&payload);
+
+        let mut bad_id_pack = PackManifest {
+            schema: MANIFEST_SCHEMA_V1,
+            pack_id: ".staging".to_owned(),
+            mount: PackMount::User,
+            display_name: "Bad".to_owned(),
+            version: "1.0.0".to_owned(),
+            package_file: "bad.cellpack".to_owned(),
+            package_sha256: digest.clone(),
+            package_bytes: payload.len() as u64,
+            entries: Vec::new(),
+        };
+        assert!(matches!(
+            store.install_starter_pack(&bad_id_pack, &payload),
+            Err(ContentError::InvalidRelativePath(_))
+        ));
+
+        bad_id_pack.pack_id = "my.pack.v1".to_owned();
+        bad_id_pack.schema = 99;
+        assert!(matches!(
+            store.install_starter_pack(&bad_id_pack, &payload),
+            Err(ContentError::UnsupportedSchema { .. })
+        ));
+
+        // 含点 ID 初次安装与原地原子升级均不应撞名或留存备份目录
+        bad_id_pack.schema = MANIFEST_SCHEMA_V1;
+        let p1 = store.install_starter_pack(&bad_id_pack, &payload).unwrap();
+        assert!(p1.is_dir());
+
+        let payload_v2 = b"pack-bytes-v2-upgraded".to_vec();
+        bad_id_pack.package_sha256 = sha256_hex(&payload_v2);
+        bad_id_pack.package_bytes = payload_v2.len() as u64;
+        bad_id_pack.version = "1.1.0".to_owned();
+        let p2 = store.install_starter_pack(&bad_id_pack, &payload_v2).unwrap();
+        assert_eq!(p1, p2);
+
+        // 损坏的兄弟包不应连累健康包加载
+        let broken_dir = user_dir.path().join("starter_packs/broken-pack");
+        fs::create_dir_all(&broken_dir).unwrap();
+        fs::write(broken_dir.join("pack.json"), "{ invalid json").unwrap();
+
+        let registry = ContentRegistry::with_roots(None, Some(user_dir.path().to_path_buf()));
+        let packs = registry.load_starter_packs().unwrap();
+        assert_eq!(packs.len(), 1);
+        assert_eq!(packs[0].manifest.pack_id, "my.pack.v1");
+        assert_eq!(packs[0].manifest.version, "1.1.0");
     }
 }

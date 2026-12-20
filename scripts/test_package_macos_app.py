@@ -465,6 +465,16 @@ class OptionsTests(unittest.TestCase):
             self.assertEqual(helper.read_bytes(), b'signed helper')
 
 
+    def test_managed_path_covers_bundled_content_tree(self):
+        self.assertTrue(
+            package.managed_path(Path('Contents/Resources/cell_content/manifest.json'), 'CellEditor')
+        )
+        self.assertTrue(
+            package.managed_path(
+                Path('Contents/Resources/cell_content/runtime/fonts/simsun.ttf'), 'CellEditor'
+            )
+        )
+
 @unittest.skipUnless(sys.platform == 'darwin', 'publisher uses macOS atomic renameatx_np')
 class PublisherTests(unittest.TestCase):
     def setUp(self):
@@ -956,6 +966,45 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(user.read_text(), 'keep extra resource')
         subprocess.run(['codesign', '--verify', '--strict', str(self.bundle)], check=True)
 
+
+    def test_bundled_content_is_staged_recorded_and_tamper_checked(self):
+        content_src = self.root / 'cell_content_fixture'
+        (content_src / 'runtime/fonts').mkdir(parents=True)
+        (content_src / 'manifest.json').write_text('{"schema":1}\n', encoding='utf-8')
+        (content_src / 'runtime/fonts/demo.ttf').write_bytes(b'\x00\x01\x00\x00demo')
+
+        options = {
+            'signer': self.resource_sign,
+            'previous_verifier': package.verify_previous_signature,
+            'content_source': content_src,
+        }
+        self.publish(**options)
+
+        staged_manifest = self.bundle / package.CONTENT_MANIFEST
+        self.assertTrue(staged_manifest.is_file())
+        build = json.loads((self.bundle / package.BUILD_METADATA).read_text(encoding='utf-8'))
+        self.assertEqual(build['bundled_content']['relative_path'], str(package.CONTENT_ROOT))
+        self.assertEqual(build['bundled_content']['file_count'], 2)
+        self.assertEqual(
+            build['bundled_content']['manifest_sha256'],
+            package.digest(staged_manifest),
+        )
+
+        # 篡改包内 cell_content 文件数量必须被 previous_verifier 拒绝
+        (self.bundle / package.CONTENT_ROOT / 'extra.txt').write_text('tamper', encoding='utf-8')
+        with self.assertRaisesRegex(package.PackagingError, 'managed bundled content'):
+            self.publish(update=True, **options)
+
+    def test_bundled_content_rejects_unresolved_git_lfs_pointer(self):
+        content_src = self.root / 'cell_content_lfs'
+        content_src.mkdir(parents=True)
+        (content_src / 'manifest.json').write_text('{"schema":1}\n', encoding='utf-8')
+        (content_src / 'font.ttf').write_text(
+            'version https://git-lfs.github.com/spec/v1\noid sha256:00\nsize 123\n',
+            encoding='utf-8',
+        )
+        with self.assertRaisesRegex(package.PackagingError, 'unresolved Git LFS pointer'):
+            self.publish(content_source=content_src)
 
 if __name__ == '__main__':
     unittest.main()

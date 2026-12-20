@@ -100,13 +100,15 @@ pub fn pack_project_dir_to_zip(
                 rel.to_string_lossy().replace('\\', "/")
             );
             if meta.is_dir() {
-                writer.add_directory(format!("{zip_rel}/"), options).map_err(|e| {
-                    ProjectStoreError::provider_with_code(
-                        ProjectStoreErrorCode::StorageUnavailable,
-                        OP,
-                        e,
-                    )
-                })?;
+                writer
+                    .add_directory(format!("{zip_rel}/"), options)
+                    .map_err(|e| {
+                        ProjectStoreError::provider_with_code(
+                            ProjectStoreErrorCode::StorageUnavailable,
+                            OP,
+                            e,
+                        )
+                    })?;
                 visit(base, &path, root_name, writer, options)?;
             } else if meta.is_file() {
                 writer.start_file(&zip_rel, options).map_err(|e| {
@@ -144,7 +146,7 @@ pub fn pack_project_dir_to_zip(
 
 /// 安全解压 `.cell.zip` 归档到目标目录，返回解压出的 `.cell` 项目根目录路径。
 ///
-/// 强制拦截路径穿越（`..`、绝对路径）、符号链接以及超过总大小/文件数预算的归档。
+/// 强制拦截路径穿越（`..`、绝对路径、反斜杠）、符号链接以及超过总大小/文件数预算的归档。
 pub fn extract_project_archive_to_dir(
     archive_bytes: &[u8],
     dest_dir: &Path,
@@ -178,7 +180,12 @@ pub fn extract_project_archive_to_dir(
         let mut entry = archive.by_index(idx).map_err(|e| {
             ProjectStoreError::provider_with_code(ProjectStoreErrorCode::InvalidLocator, OP, e)
         })?;
-        let raw_name = entry.name().map_err(|e| ProjectStoreError::provider_with_code(ProjectStoreErrorCode::InvalidLocator, OP, e))?.into_owned();
+        let raw_name = entry
+            .name()
+            .map_err(|e| {
+                ProjectStoreError::provider_with_code(ProjectStoreErrorCode::InvalidLocator, OP, e)
+            })?
+            .into_owned();
         let rel = validate_safe_archive_path(&raw_name, OP)?;
         if entry.is_symlink() {
             return Err(ProjectStoreError::provider_with_code(
@@ -276,7 +283,11 @@ pub fn extract_project_archive_to_dir(
 }
 
 fn validate_safe_archive_path(raw: &str, op: &'static str) -> Result<PathBuf, ProjectStoreError> {
-    if raw.is_empty() || raw.starts_with('/') || raw.starts_with('\\') || raw.contains('\0') {
+    if raw.is_empty()
+        || raw.starts_with('/')
+        || raw.contains('\\')
+        || raw.chars().any(|ch| ch.is_control() || ch == '\0')
+    {
         return Err(ProjectStoreError::provider_with_code(
             ProjectStoreErrorCode::PermissionDenied,
             op,
@@ -307,40 +318,14 @@ fn validate_safe_archive_path(raw: &str, op: &'static str) -> Result<PathBuf, Pr
     Ok(clean)
 }
 
-/// 从模板（`.cell` 目录或 `.cell.zip` 归档）无损创建新项目。
-///
-/// 会生成全新的 `ProjectId` 与指定的 `new_name`，同时 1:1 保留模板内的所有资产、
-/// 原始二进制流（音频/图片/模型等）、目录结构与项目入口点。
-pub async fn create_project_from_template_path(
-    template_path: &Path,
+async fn create_project_from_source_dir(
+    source_project_dir: PathBuf,
     target_dir: PathBuf,
     new_name: String,
     domains: Vec<Arc<dyn ProjectDomainAdapter>>,
     command: ProjectCommandId,
 ) -> Result<ProjectDocumentProjectHandle, ProjectStoreError> {
     const OP: &str = "create project from template";
-    let _temp_guard: Option<tempfile::TempDir>;
-    let source_project_dir = if template_path.is_dir() {
-        _temp_guard = None;
-        template_path.to_path_buf()
-    } else if template_path.is_file() {
-        let bytes = std::fs::read(template_path).map_err(|e| {
-            ProjectStoreError::provider_with_code(ProjectStoreErrorCode::StorageUnavailable, OP, e)
-        })?;
-        let temp = tempfile::tempdir().map_err(|e| {
-            ProjectStoreError::provider_with_code(ProjectStoreErrorCode::StorageUnavailable, OP, e)
-        })?;
-        let extracted = extract_project_archive_to_dir(&bytes, temp.path())?;
-        _temp_guard = Some(temp);
-        extracted
-    } else {
-        return Err(ProjectStoreError::provider_with_code(
-            ProjectStoreErrorCode::NotFound,
-            OP,
-            format!("模板路径不存在: {}", template_path.display()),
-        ));
-    };
-
     let source_handle = crate::document_session::native::open(
         source_project_dir,
         ProjectAccessMode::ReadOnly,
@@ -372,16 +357,72 @@ pub async fn create_project_from_template_path(
     .await
 }
 
-/// 为演示工程创建隔离的临时试玩副本，不污染只读的内置示例目录。
+/// 直接从已校验的 `.cell.zip` 字节流无损创建新项目（避免重复读盘与 TOCTOU 竞态）。
+pub async fn create_project_from_template_bytes(
+    archive_bytes: &[u8],
+    target_dir: PathBuf,
+    new_name: String,
+    domains: Vec<Arc<dyn ProjectDomainAdapter>>,
+    command: ProjectCommandId,
+) -> Result<ProjectDocumentProjectHandle, ProjectStoreError> {
+    const OP: &str = "create project from template";
+    let temp = tempfile::tempdir().map_err(|e| {
+        ProjectStoreError::provider_with_code(ProjectStoreErrorCode::StorageUnavailable, OP, e)
+    })?;
+    let extracted = extract_project_archive_to_dir(archive_bytes, temp.path())?;
+    create_project_from_source_dir(extracted, target_dir, new_name, domains, command).await
+}
+
+/// 从模板（`.cell` 目录或 `.cell.zip` 归档）无损创建新项目。
 ///
-/// 返回 `(试玩副本路径, 已打开的可写项目会话)`；用户试玩后可直接调用"另存为"保存为自己的正式项目。
-pub async fn open_sample_scratch_copy(
-    sample_path: &Path,
+/// 会生成全新的 `ProjectId` 与指定的 `new_name`，同时 1:1 保留模板内的所有资产、
+/// 原始二进制流（音频/图片/模型等）、目录结构与项目入口点。
+pub async fn create_project_from_template_path(
+    template_path: &Path,
+    target_dir: PathBuf,
+    new_name: String,
+    domains: Vec<Arc<dyn ProjectDomainAdapter>>,
+    command: ProjectCommandId,
+) -> Result<ProjectDocumentProjectHandle, ProjectStoreError> {
+    const OP: &str = "create project from template";
+    if template_path.is_dir() {
+        return create_project_from_source_dir(
+            template_path.to_path_buf(),
+            target_dir,
+            new_name,
+            domains,
+            command,
+        )
+        .await;
+    }
+    if template_path.is_file() {
+        let meta = std::fs::metadata(template_path).map_err(|e| {
+            ProjectStoreError::provider_with_code(ProjectStoreErrorCode::StorageUnavailable, OP, e)
+        })?;
+        if meta.len() > MAX_TEMPLATE_ARCHIVE_EXTRACTED_BYTES {
+            return Err(ProjectStoreError::provider_with_code(
+                ProjectStoreErrorCode::InvalidLocator,
+                OP,
+                "模板归档体积超过安全上限",
+            ));
+        }
+        let bytes = std::fs::read(template_path).map_err(|e| {
+            ProjectStoreError::provider_with_code(ProjectStoreErrorCode::StorageUnavailable, OP, e)
+        })?;
+        return create_project_from_template_bytes(&bytes, target_dir, new_name, domains, command)
+            .await;
+    }
+    Err(ProjectStoreError::provider_with_code(
+        ProjectStoreErrorCode::NotFound,
+        OP,
+        format!("模板路径不存在: {}", template_path.display()),
+    ))
+}
+
+fn allocate_scratch_target(
     scratch_parent: &Path,
     sample_slug: &str,
-    display_name: String,
-    domains: Vec<Arc<dyn ProjectDomainAdapter>>,
-) -> Result<(PathBuf, ProjectDocumentProjectHandle), ProjectStoreError> {
+) -> Result<PathBuf, ProjectStoreError> {
     const OP: &str = "open sample scratch copy";
     std::fs::create_dir_all(scratch_parent).map_err(|e| {
         ProjectStoreError::provider_with_code(ProjectStoreErrorCode::StorageUnavailable, OP, e)
@@ -403,7 +444,40 @@ pub async fn open_sample_scratch_copy(
     };
     let unique: db::ProjectId = SystemIdGenerator.generate();
     let suffix = &unique.into_raw().as_uuid().simple().to_string()[..8];
-    let target_dir = scratch_parent.join(format!("{slug}-{suffix}.cell"));
+    Ok(scratch_parent.join(format!("{slug}-{suffix}.cell")))
+}
+
+/// 直接从已校验的 `.cell.zip` 字节流创建演示工程隔离试玩副本（单次读取，无 TOCTOU）。
+pub async fn open_sample_scratch_copy_from_bytes(
+    archive_bytes: &[u8],
+    scratch_parent: &Path,
+    sample_slug: &str,
+    display_name: String,
+    domains: Vec<Arc<dyn ProjectDomainAdapter>>,
+) -> Result<(PathBuf, ProjectDocumentProjectHandle), ProjectStoreError> {
+    let target_dir = allocate_scratch_target(scratch_parent, sample_slug)?;
+    let handle = create_project_from_template_bytes(
+        archive_bytes,
+        target_dir.clone(),
+        display_name,
+        domains,
+        SystemIdGenerator.generate(),
+    )
+    .await?;
+    Ok((target_dir, handle))
+}
+
+/// 为演示工程创建隔离的临时试玩副本，不污染只读的内置示例目录。
+///
+/// 返回 `(试玩副本路径, 已打开的可写项目会话)`；用户试玩后可直接调用"另存为"保存为自己的正式项目。
+pub async fn open_sample_scratch_copy(
+    sample_path: &Path,
+    scratch_parent: &Path,
+    sample_slug: &str,
+    display_name: String,
+    domains: Vec<Arc<dyn ProjectDomainAdapter>>,
+) -> Result<(PathBuf, ProjectDocumentProjectHandle), ProjectStoreError> {
+    let target_dir = allocate_scratch_target(scratch_parent, sample_slug)?;
     let handle = create_project_from_template_path(
         sample_path,
         target_dir.clone(),
@@ -418,16 +492,17 @@ pub async fn open_sample_scratch_copy(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        ProjectDocumentInitialState, ProjectDocumentSource,
-    };
+    use crate::{ProjectDocumentInitialState, ProjectDocumentSource};
 
     #[test]
     fn template_creation_and_sample_scratch_copy_preserve_assets_losslessly() {
         pollster::block_on(async {
             let temp = tempfile::tempdir().unwrap();
             let template_dir = temp.path().join("source_template.cell");
-            let initial = ProjectDocumentInitialState { main: None, assets: Vec::new() };
+            let initial = ProjectDocumentInitialState {
+                main: None,
+                assets: Vec::new(),
+            };
             let template_handle = crate::document_session::native::create(
                 template_dir.clone(),
                 "Template Source".to_owned(),
@@ -486,20 +561,22 @@ mod tests {
     }
 
     #[test]
-    fn rejects_zip_slip_in_malformed_template_archive() {
-        let mut cursor = std::io::Cursor::new(Vec::new());
-        {
-            let mut writer = zip::ZipWriter::new(&mut cursor);
-            let options = zip::write::SimpleFileOptions::default();
-            writer.start_file("../escape.txt", options).unwrap();
-            writer.write_all(b"evil").unwrap();
-            writer.finish().unwrap();
+    fn rejects_zip_slip_and_backslash_in_malformed_template_archive() {
+        for bad_entry in ["../escape.txt", "project.cell\\..\\escape.txt"] {
+            let mut cursor = std::io::Cursor::new(Vec::new());
+            {
+                let mut writer = zip::ZipWriter::new(&mut cursor);
+                let options = zip::write::SimpleFileOptions::default();
+                writer.start_file(bad_entry, options).unwrap();
+                writer.write_all(b"evil").unwrap();
+                writer.finish().unwrap();
+            }
+            let temp = tempfile::tempdir().unwrap();
+            let err = extract_project_archive_to_dir(cursor.get_ref(), temp.path()).unwrap_err();
+            assert!(
+                matches!(err, ProjectStoreError::Provider { .. }),
+                "expected provider error for {bad_entry}, got {err:?}"
+            );
         }
-        let temp = tempfile::tempdir().unwrap();
-        let err = extract_project_archive_to_dir(cursor.get_ref(), temp.path()).unwrap_err();
-        assert!(
-            matches!(err, ProjectStoreError::Provider { .. }),
-            "expected provider error, got {err:?}"
-        );
     }
 }

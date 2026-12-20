@@ -1319,13 +1319,15 @@ mod tests {
             std::env::var_os("CELL_MODEL_PREVIEW_PROJECT_PATH").expect("project path"),
         );
         let open = Instant::now();
-        let session: ProjectSessionHandle = Arc::new(
-            pollster::block_on(cell_project::DesktopProjectSession::open(
-                root,
+        let provider = cell_project::DesktopProjectStoreProvider::new();
+        let session: ProjectSessionHandle = pollster::block_on(
+            cell_project::ProjectStoreProvider::open_project(
+                &provider,
+                cell_project::ProjectLocator::DesktopPath(root),
                 ProjectAccessMode::ReadOnly,
-            ))
-            .unwrap(),
-        );
+            ),
+        )
+        .unwrap();
         let catalog = session.current_catalog().unwrap();
         let revision =
             ProjectRevision::new(session.current_explorer_snapshot().unwrap().generation);

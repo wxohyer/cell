@@ -400,8 +400,10 @@ fn library_picker_flow(missing_initial_projection: bool) {
     assert!(!saved.document.dirty);
     drop(session);
     drop(app);
-    let reopened = pollster::block_on(cell_project::DesktopProjectSession::open(
-        temp.path().join("blueprint.cell"),
+    let provider = cell_project::DesktopProjectStoreProvider::new();
+    let reopened = pollster::block_on(cell_project::ProjectStoreProvider::open_project(
+        &provider,
+        cell_project::ProjectLocator::DesktopPath(temp.path().join("blueprint.cell")),
         cell_project::ProjectAccessMode::ReadOnly,
     ))
     .unwrap();
@@ -413,12 +415,11 @@ fn library_picker_flow(missing_initial_projection: bool) {
             blueprint_editor::BlueprintLibraryProjectAdapter::new(),
         ))
         .unwrap();
-    use cell_project::ProjectSessionQueryPort;
     let body = pollster::block_on(reopened.read_author_document(
         cell_project::ProjectAuthorDocumentRequest {
             project: reopened.manifest().project_id,
             asset: other,
-            expected_project_revision: reopened.revision(),
+            expected_project_revision: reopened.current_project_revision().unwrap(),
             max_bytes: 32 * 1024 * 1024,
         },
         Default::default(),
@@ -669,8 +670,10 @@ fn library_roundtrip(temp: tempfile::TempDir, mut app: CellEditor, asset: db::As
     let saved = author(&app, asset);
     assert!(!saved.document.dirty);
     drop(app);
-    let session = pollster::block_on(cell_project::DesktopProjectSession::open(
-        temp.path().join("blueprint.cell"),
+    let provider = cell_project::DesktopProjectStoreProvider::new();
+    let session = pollster::block_on(cell_project::ProjectStoreProvider::open_project(
+        &provider,
+        cell_project::ProjectLocator::DesktopPath(temp.path().join("blueprint.cell")),
         cell_project::ProjectAccessMode::ReadOnly,
     ))
     .unwrap();
@@ -679,12 +682,11 @@ fn library_roundtrip(temp: tempfile::TempDir, mut app: CellEditor, asset: db::As
             blueprint_editor::BlueprintLibraryProjectAdapter::new(),
         ))
         .unwrap();
-    use cell_project::ProjectSessionQueryPort;
     let reopened = pollster::block_on(session.read_author_document(
         cell_project::ProjectAuthorDocumentRequest {
             project: session.manifest().project_id,
             asset,
-            expected_project_revision: session.revision(),
+            expected_project_revision: session.current_project_revision().unwrap(),
             max_bytes: 32 * 1024 * 1024,
         },
         Default::default(),

@@ -367,7 +367,7 @@ fn full_material_workbench_alpha_draft_uses_sealed_input_and_cancel_restores_aut
 #[test]
 fn full_material_workbench_optics_alpha_and_double_sided_confirm_once_and_reopen() {
     use cell_3d::asset::{AlphaMode, AssetData, AssetDocument};
-    use cell_project::{ProjectAccessMode, ProjectAuthorDocumentRequest, ProjectSessionQueryPort};
+    use cell_project::{ProjectAccessMode, ProjectAuthorDocumentRequest};
     let (dir, controller, asset) = crate::project_controller::tests::material_author_tests::fixture(
         "FullMaterialWorkbenchOptics",
     );
@@ -525,8 +525,12 @@ fn full_material_workbench_optics_alpha_and_double_sided_confirm_once_and_reopen
     app.wait_for_project_task_for_test();
     drop(app);
     drop(session);
-    let reopened = pollster::block_on(cell_project::DesktopProjectSession::open(
-        dir.path().join("FullMaterialWorkbenchOptics.cell"),
+    let provider = cell_project::DesktopProjectStoreProvider::new();
+    let reopened = pollster::block_on(cell_project::ProjectStoreProvider::open_project(
+        &provider,
+        cell_project::ProjectLocator::DesktopPath(
+            dir.path().join("FullMaterialWorkbenchOptics.cell"),
+        ),
         ProjectAccessMode::ReadOnly,
     ))
     .unwrap();
@@ -536,7 +540,7 @@ fn full_material_workbench_optics_alpha_and_double_sided_confirm_once_and_reopen
         ))
         .unwrap();
     let revision =
-        cell_project::ProjectRevision::new(reopened.current_explorer_snapshot().generation);
+        cell_project::ProjectRevision::new(reopened.current_explorer_snapshot().unwrap().generation);
     let reopened_author = pollster::block_on(reopened.read_author_document(
         ProjectAuthorDocumentRequest {
             project,

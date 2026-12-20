@@ -1014,14 +1014,14 @@ fn managed_readonly_session_registers_query_adapters() {
         }))
         .unwrap(),
     );
-    let session = pollster::block_on(cell_project::DesktopProjectSession::open(
-        root,
+    let session = pollster::block_on(provider.open_project(
+        ProjectLocator::DesktopPath(root),
         ProjectAccessMode::ReadOnly,
     ))
     .unwrap();
-    register_session_adapters(&session).unwrap();
-    register_session_adapters(&session).unwrap();
-    assert_editor_domains(&session);
+    register_session_adapters(session.as_ref()).unwrap();
+    register_session_adapters(session.as_ref()).unwrap();
+    assert_editor_domains(session.as_ref());
 }
 
 #[test]

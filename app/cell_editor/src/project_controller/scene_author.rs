@@ -675,6 +675,7 @@ impl ProjectController {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn scene_import_target(
         &self,
         target: &ProjectBrowserEntryRef,

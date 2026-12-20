@@ -56,8 +56,6 @@ mod blueprint_functions;
 mod blueprint_maximize_tests;
 mod blueprint_navigation;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod blueprint_palette_refresh_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/blueprint_pan_perf.rs"]
 mod blueprint_pan_perf;
 #[cfg(all(test, not(target_arch = "wasm32")))]

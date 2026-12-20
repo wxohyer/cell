@@ -7,9 +7,6 @@ use std::{collections::BTreeMap, io::Write, sync::Arc};
 mod binary;
 #[cfg(not(target_arch = "wasm32"))]
 mod resident_trace;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod visit_trace;
-
 /// 原作业各轴的有限额度。它只是数值承诺，不创建新预算或重置累计费用。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct BudgetAllowance {
@@ -225,7 +222,6 @@ impl Budget {
         if self.visits.checked_add(self.visit_charged) == Some(256)
             || self.visits.checked_add(self.visit_charged) == Some(1_000_000)
         {
-            visit_trace::record(std::panic::Location::caller(), self.visits == 0);
         }
         let index = self.phase as usize;
         self.visit_attempts[index] = self.visit_attempts[index]
@@ -247,14 +243,6 @@ impl Budget {
                 )))
             }
         }
-    }
-    #[cfg(all(test, not(target_arch = "wasm32")))]
-    pub(crate) fn trace_visits_for_test() -> visit_trace::Guard {
-        visit_trace::begin()
-    }
-    #[cfg(all(test, not(target_arch = "wasm32")))]
-    pub(crate) fn visit_scope_for_test(label: &'static str) -> visit_trace::Scope {
-        visit_trace::scope(label)
     }
     #[cfg_attr(not(target_arch = "wasm32"), track_caller)]
     pub(crate) fn take_allowance(
@@ -350,10 +338,6 @@ impl Budget {
         self.resident += extra.resident;
         Ok(())
     }
-    #[cfg(test)]
-    pub(crate) fn visit_exhausted(&self) -> bool {
-        self.visit_exhausted
-    }
     pub fn io(&mut self, n: u64) -> Result<()> {
         Self::take(&mut self.logical_io, n, "logical IO")
     }
@@ -388,10 +372,6 @@ impl Budget {
     pub(crate) fn note_decode<T>(&self, _role: Role, _bytes: u64) {
         #[cfg(not(target_arch = "wasm32"))]
         resident_trace::record_decode(std::any::type_name::<T>(), _role, _bytes, self.resident);
-    }
-    #[cfg(all(test, not(target_arch = "wasm32")))]
-    pub(crate) fn trace_resident_for_test() -> resident_trace::Guard {
-        resident_trace::begin()
     }
 }
 struct Count {
@@ -654,75 +634,9 @@ pub(crate) fn encode_object<T: Serialize>(
     Ok(output.bytes)
 }
 
-#[cfg(test)]
-pub(crate) fn decode_object_for_test<T: DeserializeOwned + Serialize>(
-    bytes: &[u8],
-    role: Role,
-    budget: &mut Budget,
-) -> Result<Envelope<T>> {
-    let (_, project) = binary::header(bytes).map_err(binary_error)?;
-    Ok(Envelope {
-        role,
-        project,
-        version: VERSION,
-        payload: decode_envelope(bytes, project, role, budget)?,
-    })
-}
 
-#[cfg(test)]
-pub(crate) fn encode_object_for_test<T: Serialize>(envelope: &Envelope<T>) -> Result<Vec<u8>> {
-    // Crafts valid token streams even when the fixture intentionally exceeds
-    // its role's normal admission limits.
-    let mut bytes = Vec::new();
-    binary::write_object(
-        &mut bytes,
-        envelope,
-        binary::Limits {
-            depth: 127,
-            items: 16_000_000,
-            string_bytes: DATA_BYTES as usize,
-        },
-    )
-    .map_err(binary_error)?;
-    Ok(bytes)
-}
 
-/// Read a bounded structural projection for fixture assertions. Production
-/// consumers must verify references and decode the requested role's DTO.
-#[cfg(test)]
-#[doc(hidden)]
-pub fn inspect_packed_object_for_test(bytes: &[u8]) -> Result<serde_json::Value> {
-    require(bytes.len() <= 4 * 1024 * 1024, "QA object byte limit")?;
-    let (role, project) = binary::header(bytes).map_err(binary_error)?;
-    require(bytes.len() as u64 <= role.cap(), "QA object role cap")?;
-    let mut limits = binary_limits(role);
-    limits.items = limits.items.min(100_000);
-    binary::scan_object(bytes, limits).map_err(binary_error)?;
-    let payload: serde_json::Value = binary::read_payload(bytes).map_err(binary_error)?;
-    serde_json::to_value(Envelope {
-        role,
-        project,
-        version: VERSION,
-        payload,
-    })
-    .map_err(io)
-}
 
-#[cfg(test)]
-pub(crate) fn inspect_object<T: DeserializeOwned>(bytes: &[u8], role: Role) -> Result<Envelope<T>> {
-    let (actual, project) = binary::header(bytes).map_err(binary_error)?;
-    require(
-        actual == role && bytes.len() as u64 <= role.cap(),
-        "test envelope identity",
-    )?;
-    binary::scan_object(bytes, binary_limits(role)).map_err(binary_error)?;
-    Ok(Envelope {
-        role,
-        project,
-        version: VERSION,
-        payload: binary::read_payload(bytes).map_err(binary_error)?,
-    })
-}
 
 #[derive(Clone, Default)]
 pub(crate) struct ObjectBatch {
@@ -779,10 +693,6 @@ impl ObjectBatch {
     }
 
 
-    #[cfg(test)]
-    pub(crate) fn index_node_count(&self) -> usize {
-        self.index_nodes.len()
-    }
     pub(crate) fn merge_charged(&mut self, other: &Self, b: &mut Budget) -> Result<()> {
         let legacy = (other.objects.len() as u64)
             .checked_mul(256)
@@ -1030,36 +940,6 @@ impl ObjectBatch {
         self.refs
             .insert((reference.role, reference.digest), reference.clone());
         Ok(reference)
-    }
-    #[cfg(test)]
-    pub async fn persist<S: AsyncStorage>(&self, storage: &S, b: &mut Budget) -> Result<()> {
-        let publisher =
-            crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(storage));
-        for (digest, bytes) in &self.objects {
-            b.visit()?;
-            // Hash + existing-object comparison or write. These two byte
-            // passes and the IO reservation are conservative admission bounds,
-            // not measured backend IO (metadata may have backend-local costs).
-            // A missing object is confirmed by write_atomic's completion
-            // contract; an existing object still needs the publisher's full
-            // length/byte verification before reuse.
-            for _ in 0..2 {
-                b.work(bytes.len() as u64)?;
-            }
-            b.io((bytes.len() as u64)
-                .checked_mul(2)
-                .ok_or_else(|| budget("write IO"))?)?;
-            let context = OperationContext::default().with_budget(bytes.len() as u64);
-            require(
-                publisher
-                    .store_resource_object_bounded(bytes, &context)
-                    .await
-                    .map_err(io)?
-                    == *digest,
-                "stored object digest",
-            )?;
-        }
-        self.confirm_persisted_nodes()
     }
     pub(super) async fn persist_control_plan<S: AsyncStorage>(
         &self,

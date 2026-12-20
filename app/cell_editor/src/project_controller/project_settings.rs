@@ -22,7 +22,6 @@ pub(crate) enum SettingsProgress {
     Pending,
     Saved(cell_project::ProjectRevision),
     Rejected(String),
-    Unknown(String),
 }
 
 pub(crate) enum SettingsWrite {

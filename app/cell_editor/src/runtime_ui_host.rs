@@ -26,7 +26,7 @@ use ui_editor::UiNodeId;
 #[cfg(test)]
 use ui_editor::layout_document::LayoutBudget;
 #[cfg(test)]
-use ui_editor_frontend::runtime_instance::{RuntimeInputGate, RuntimeUiEventKind};
+use ui_editor_frontend::runtime_instance::RuntimeInputGate;
 
 pub struct RuntimeUiHost {
     pub(crate) core: cell_player::ui::host::RuntimeUiHost,

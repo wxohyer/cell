@@ -280,10 +280,6 @@ impl ProjectChangeSet {
         self.origin = crate::entry_origin::EntryOrigin::Single(producer);
         Ok(self)
     }
-    #[cfg(test)]
-    pub(crate) fn shares_payload_with(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.data, &other.data)
-    }
     /// 仅数据别名。调用方必须已完成独立N验证和完整Entry/request/双DiffRef匹配；
     /// 此方法不复用权限/operations/root，也不发行任何验证信用。
     pub(crate) fn share_domain_diff_payloads(&mut self, prior: &Self) -> bool {
@@ -310,11 +306,6 @@ impl ProjectChangeSet {
         data.forward_changes = prior.forward_changes.clone();
         data.reverse_changes = prior.reverse_changes.clone();
         true
-    }
-    #[cfg(test)]
-    pub(crate) fn shares_domain_diff_payloads_with(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.forward_changes, &other.forward_changes)
-            && Arc::ptr_eq(&self.reverse_changes, &other.reverse_changes)
     }
 
     /// O(1) owning capture of the formal recovery projection, not full ChangeSetData.

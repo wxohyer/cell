@@ -196,16 +196,6 @@ pub(crate) fn reserve_state_folder_copy(
     b.stage(upper)?;
     b.resident(upper)
 }
-#[cfg(test)]
-pub(crate) fn from_state_folders(
-    paths: &BTreeSet<AssetPath>,
-    b: &mut refs::Budget,
-) -> Result<refs::Folders, ProjectCommandError> {
-    reserve_state_folder_copy(paths, 1, b)?;
-    Ok(refs::Folders {
-        paths: paths.iter().cloned().collect(),
-    })
-}
 
 pub(crate) fn validate(
     value: &refs::Folders,

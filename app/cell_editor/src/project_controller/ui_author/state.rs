@@ -114,6 +114,7 @@ pub(in crate::project_controller) struct UiResourceSubmitSource {
     pub(super) guard: Arc<AtomicU64>,
     pub(super) binding_generation: u64,
     pub(super) request: SemanticActionRequest,
+    #[allow(dead_code)]
     pub(super) command_id: Option<cell_project::ProjectCommandId>,
     pub(super) label: String,
 }

@@ -291,7 +291,7 @@ fn real_resource_form_stages_slot_name_and_inserts_one_instance_through_project_
     let session = app.project_controller.automation_session().unwrap();
     let before = author(&app, child);
     let history = session.history_state().unwrap();
-    let published_before_declare = before.project_revision;
+    let _published_before_declare = before.project_revision;
     let name = app.ui_resource_author.id("resource-slot-name").unwrap();
     semantic(
         &mut app,

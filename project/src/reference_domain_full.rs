@@ -848,17 +848,6 @@ pub(crate) fn settle_cold_replay<'m>(
     crate::domain_preparation::charge(b, work, stage, resident)
 }
 
-#[cfg(test)]
-pub(crate) fn cold_diff_projection_for_test(
-    change: &ProjectChangeSet,
-    shared: bool,
-) -> Result<DomainResultAllocation, ProjectCommandError> {
-    if shared {
-        result_allocation::shared_diff_shell(change)
-    } else {
-        result_allocation::diffs(change)
-    }
-}
 
 #[cfg(test)]
 #[path = "native_retained_cause_tests.rs"]

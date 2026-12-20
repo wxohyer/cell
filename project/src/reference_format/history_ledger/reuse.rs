@@ -117,13 +117,6 @@ impl<K: Ord, V> AppendOnlyReuseMap<K, V> {
             }
         }
     }
-    /// 原existing-key insert的等价更新，不新增搜索（替换其原搜索）、不分配节点。
-    #[cfg(test)]
-    pub(crate) fn replace_existing(&mut self, key: &K, value: V) -> Option<V> {
-        self.map
-            .get_mut(key)
-            .map(|old| std::mem::replace(old, value))
-    }
 }
 
 #[cfg_attr(all(test, not(target_arch = "wasm32")), track_caller)]
@@ -521,24 +514,6 @@ impl ReuseCauseScratch {
             facts: &self.facts,
         }))
     }
-    #[cfg(test)]
-    pub(crate) fn commit_fresh_plan(
-        &mut self,
-        source: &HistoryLedger,
-        b: &mut Budget,
-    ) -> Result<bool> {
-        Ok(self.commit_verified_plan(source, b)?.is_some())
-    }
-    #[cfg(test)]
-    pub(crate) fn visited_now(&self) -> impl Iterator<Item = (&Key, bool)> {
-        self.facts
-            .iter()
-            .enumerate()
-            .filter_map(|(at, (key, fact))| {
-                (!self.facts[at + 1..].iter().any(|(other, _)| other == key))
-                    .then_some((key, fact.complete))
-            })
-    }
 }
 
 /// 整批fresh与完整Fact预检成功的只读借用；没有外部构造、Default或导入入口。
@@ -592,37 +567,6 @@ impl CommittedFact<'_> {
 }
 
 impl HistoryLedger {
-    /// 只识别向同一已验证账本重复define必为no-op的完整不可变Object。
-    /// Image等虚拟事实可能重绑表示，浅事实也不在此优化的证明范围。
-    #[cfg(test)]
-    pub(crate) fn inherited_object_fact_is_noop(
-        &self,
-        key: Key,
-        fact: &Fact,
-        b: &mut Budget,
-    ) -> Result<bool> {
-        let Key::Object(role, digest) = key else {
-            return Ok(false);
-        };
-        let Some(reference) = &fact.reference else {
-            return Ok(false);
-        };
-        if !fact.complete || reference.role != role || reference.digest != digest {
-            return Ok(false);
-        }
-        // 原固定AVL路径分配上界保守覆盖只读查找；比较前单独付完整有序边扫描。
-        // 无新容器、stage/resident预留或旧费用退款。
-        b.work(self.map.allocation_bound())?;
-        let Some(old) = self.map.get(&key) else {
-            return Ok(false);
-        };
-        let comparison = (fact.edges.len() as u64)
-            .checked_mul(size_of::<Edge>() as u64)
-            .and_then(|n| n.checked_add(size_of::<Fact>() as u64))
-            .ok_or_else(|| budget("inherited object fact comparison work"))?;
-        b.work(comparison)?;
-        Ok(old.fact.complete && old.fact.as_ref() == fact)
-    }
 
     /// 从 exact immutable entry 出发保留强/浅区别。任何尚不能证明完整的节点
     /// 都返回 None，调用方走原 loader；不能把未知节点猜成叶子。

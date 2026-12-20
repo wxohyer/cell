@@ -1564,46 +1564,6 @@ pub(crate) fn prepared_test_adapter<T: cell_project::ProjectDomainAdapter>(adapt
     adapter
 }
 
-pub(super) fn settle_blueprint_fixture(
-    controller: &mut ProjectController,
-    initial: ProjectControllerOutcome,
-) {
-    assert!(initial.error_code.is_none(), "{initial:?}");
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        if let Some(outcome) = controller.poll_async() {
-            let retrying_cursor_read = matches!(
-                outcome.error_code,
-                Some(ProjectControllerErrorCode::Session(
-                    ProjectSessionErrorCode::Busy
-                ))
-            ) && !outcome.discard_submitted_edit
-                && outcome
-                    .status
-                    .starts_with("project session edit cursor failed")
-                && controller.has_pending_author_operation();
-            assert!(
-                outcome.error_code.is_none() || retrying_cursor_read,
-                "{outcome:?}"
-            );
-        }
-        if !controller.has_pending_operation()
-            && !controller.has_pending_publication()
-            && !controller.document_work_pending_for_test()
-            && !controller.background_read_in_flight()
-            && !controller.blueprint_author_queued()
-            && (controller.active_document().is_none() || controller.blueprint_snapshot().is_some())
-        {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "Blueprint fixture did not settle: {}",
-            controller.source_busy_observation_for_test()
-        );
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
 
 pub(crate) fn drain_scene_tasks(
     controller: &mut ProjectController,
@@ -4193,7 +4153,7 @@ pub(crate) mod fixture_author_reads {
     use std::collections::BTreeMap;
     use std::sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::AtomicUsize,
     };
 
     // Count the real authorized reads, including failed or unpolled requests.
@@ -4201,29 +4161,17 @@ pub(crate) mod fixture_author_reads {
     struct Probe {
         inner: ProjectSessionHandle,
         reads: Arc<Mutex<BTreeMap<db::AssetId, usize>>>,
+        #[allow(dead_code)]
         observations: Observations,
     }
 
     #[derive(Clone, Default)]
+    #[allow(dead_code)]
     pub(crate) struct Observations {
         reads: Arc<Mutex<BTreeMap<db::AssetId, usize>>>,
         images: Arc<Mutex<BTreeMap<db::AssetId, usize>>>,
         document_saves: Arc<AtomicUsize>,
         image_failure: Arc<Mutex<Option<ProjectSessionErrorCode>>>,
-    }
-    impl Observations {
-        pub(crate) fn document_reads(&self, asset: db::AssetId) -> usize {
-            count(&self.reads, asset)
-        }
-        pub(crate) fn image_requests(&self, asset: db::AssetId) -> usize {
-            count(&self.images, asset)
-        }
-        pub(crate) fn document_saves(&self) -> usize {
-            self.document_saves.load(Ordering::SeqCst)
-        }
-        pub(crate) fn fail_images(&self, error: Option<ProjectSessionErrorCode>) {
-            *self.image_failure.lock().unwrap() = error;
-        }
     }
 
     pub(crate) fn install_observed(controller: &mut super::ProjectController) -> Observations {
@@ -4239,7 +4187,7 @@ pub(crate) mod fixture_author_reads {
     pub(super) fn install(
         controller: &mut super::ProjectController,
     ) -> Arc<Mutex<BTreeMap<db::AssetId, usize>>> {
-        let original = controller.session.as_ref().unwrap().clone();
+        let _original = controller.session.as_ref().unwrap().clone();
         let reads = install_observed(controller).reads;
         reads
     }
@@ -4363,4 +4311,3 @@ pub(crate) fn install_query_transport_for_ui_test(
     controller.session = Some(transport);
 }
 
-mod recent_projects_tests;

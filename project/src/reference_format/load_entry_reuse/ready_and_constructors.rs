@@ -326,29 +326,6 @@ impl<'a> EntryReuse<'a> {
         }
         Ok(Some(found.record.owner))
     }
-    #[cfg(test)]
-    pub(in super::super) fn new(
-        before: &'a ValidatedState,
-        frame: &WalFrame,
-        root: &StateRoot,
-        publication: &ObjectRef,
-        generation: u64,
-        domains: &[Arc<dyn ProjectDomainAdapter>],
-        images: &'a Index,
-        b: &mut Budget,
-    ) -> Result<Option<Self>> {
-        Self::new_for_state(
-            before,
-            frame,
-            root,
-            publication,
-            generation,
-            domains,
-            images,
-            false,
-            b,
-        )
-    }
     pub(in super::super) fn new_for_state(
         before: &'a ValidatedState,
         frame: &WalFrame,

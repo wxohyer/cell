@@ -28,6 +28,7 @@ pub(super) struct HdrImportState {
 pub(super) struct RetainedHdrImport {
     project: ProjectId,
     session: ProjectSessionHandle,
+    #[allow(dead_code)]
     generation: u64,
     job: ProjectHdrTextureImport,
     command: Option<cell_project::ProjectCommandId>,

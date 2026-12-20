@@ -66,10 +66,6 @@ impl ProjectController {
         outcome
     }
 
-    #[cfg(test)]
-    pub(crate) fn fail_next_blueprint_submission_delivery_for_test(&mut self) {
-        self.blueprint_author.fail_next_submission_delivery = true;
-    }
 
     pub(super) fn apply_blueprint_event_inner(
         &mut self,

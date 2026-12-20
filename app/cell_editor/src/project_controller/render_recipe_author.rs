@@ -945,7 +945,6 @@ async fn recipe_options(
 mod recovery_tests {
     use super::*;
     #[test]
-    #[test]
     fn recipe_recovery_explicit_healthy_rejection_and_known_reset_unknown_callback_are_distinct() {
         pollster::block_on(async {
             let (_dir, mut controller, asset) =

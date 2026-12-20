@@ -301,8 +301,8 @@ fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
             app.apply_project_outcome(outcome);
         }
 
-        let mut session_busy = false;
-        let mut fully_published = false;
+        let session_busy = false;
+        let fully_published = false;
         // Browser thumbnails may await a GPU presentation which this author
         // boundary does not supply. Keep every other reason and all actual
         // thumbnail/source reads and queued writes in the existing drain gate.

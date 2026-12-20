@@ -20,16 +20,6 @@ pub(crate) use history_ledger::{HistoryLedger, reserve_reuse_tree_insert};
 pub(crate) use live_source::LiveSource;
 mod index;
 mod load;
-#[cfg(test)]
-pub(crate) use load::{
-    cold_ready_final_reads_active, cold_ready_final_receipt, cold_ready_moved_reads_active,
-    expect_ready_final_source_receipt, take_cold_ready_moved_verified,
-};
-#[cfg(test)]
-pub(crate) use load::{
-    cold_reuse_probe, reset_cold_reuse_probe, reset_saved_image_reuse_probe,
-    saved_image_reuse_probe,
-};
 mod pack_store;
 mod publication;
 mod quota_set;
@@ -58,15 +48,9 @@ pub(crate) use saved_anchor::{
 };
 mod schema;
 
-#[cfg(test)]
-pub use codec::inspect_packed_object_for_test;
 pub(crate) use codec::{
     Budget, BudgetAllowance, ObjectBatch, decode, encode, measure_payload_for_role,
     read_packed_resource,
-};
-#[cfg(test)]
-pub(crate) use codec::{
-    decode_object_for_test, encode_object, encode_object_for_test, inspect_object,
 };
 pub(crate) use history::{HistoryProjection, StoredEntry};
 pub(crate) use index::Index;

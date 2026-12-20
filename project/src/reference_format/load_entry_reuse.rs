@@ -15,22 +15,6 @@ thread_local! {
     static SAVED_IMAGE_PROBE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 #[cfg(test)]
-pub(super) fn probe() -> (u64, u64, u64) {
-    PROBE.with(std::cell::Cell::get)
-}
-#[cfg(test)]
-pub(super) fn reset_probe() {
-    PROBE.with(|p| p.set((0, 0, 0)));
-}
-#[cfg(test)]
-pub(super) fn saved_image_probe() -> u64 {
-    SAVED_IMAGE_PROBE.with(std::cell::Cell::get)
-}
-#[cfg(test)]
-pub(super) fn reset_saved_image_probe() {
-    SAVED_IMAGE_PROBE.with(|p| p.set(0));
-}
-#[cfg(test)]
 fn probe_attempt() {
     PROBE.with(|p| {
         let (a, b, c) = p.get();

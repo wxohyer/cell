@@ -1,12 +1,12 @@
 //! Bounded, platform-neutral staging of a `.cell` directory import request.
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(target_arch = "wasm32")]
 use std::collections::BTreeSet;
 
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(target_arch = "wasm32")]
 use cell_storage::{MemoryStorage, StorageScheme, VirtualPath};
 use serde::{Deserialize, Serialize};
 
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(target_arch = "wasm32")]
 use crate::{ProjectStoreError, ProjectStoreErrorCode};
 
 pub const PROJECT_IMPORT_MAX_FILES: usize = 20_000;
@@ -40,13 +40,13 @@ pub struct ProjectImportRequest {
     pub files: Vec<ProjectImportFileEntry>,
 }
 
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(target_arch = "wasm32")]
 pub(crate) struct ProjectImportFiles {
     pub storage: MemoryStorage,
     pub paths: Vec<VirtualPath>,
 }
 
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(target_arch = "wasm32")]
 pub(crate) fn invalid(message: impl std::fmt::Display) -> ProjectStoreError {
     ProjectStoreError::provider_with_code(
         ProjectStoreErrorCode::InvalidRequest,
@@ -55,7 +55,7 @@ pub(crate) fn invalid(message: impl std::fmt::Display) -> ProjectStoreError {
     )
 }
 
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(target_arch = "wasm32")]
 pub(crate) fn stage_files(
     request: ProjectImportRequest,
 ) -> Result<ProjectImportFiles, ProjectStoreError> {

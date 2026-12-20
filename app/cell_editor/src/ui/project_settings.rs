@@ -534,7 +534,7 @@ impl CellEditor {
             }
             if matches!(
                 progress,
-                SettingsProgress::Pending | SettingsProgress::Unknown(_)
+                SettingsProgress::Pending
             ) {
                 self.project_settings.retired_writes.push(write);
             }
@@ -566,7 +566,7 @@ impl CellEditor {
         {
             if matches!(
                 progress,
-                SettingsProgress::Pending | SettingsProgress::Unknown(_)
+                SettingsProgress::Pending
             ) {
                 self.project_settings.retired_writes.push(write);
             }
@@ -575,12 +575,6 @@ impl CellEditor {
         match progress {
             SettingsProgress::Pending => {
                 self.project_settings.writing = Some(write);
-            }
-            SettingsProgress::Unknown(error) => {
-                self.project_settings.status =
-                    format!("{error}；结果未知，输入与原请求已保留。点击保存仅核实原请求");
-                self.project_settings.writing = Some(write);
-                changed = true;
             }
             SettingsProgress::Saved(revision) => {
                 if let Some(submitted) = write.submitted

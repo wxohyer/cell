@@ -29,6 +29,7 @@ pub(super) struct MemberSubmission {
     source: cell_project::ProjectSessionHandle,
     generation: u64,
     before: DeclarationContext,
+    #[allow(dead_code)]
     cursor: Option<cell_project::ProjectEditCursor>,
     terminal: Option<MemberTerminal>,
     rejection: Option<String>,
@@ -348,25 +349,6 @@ impl CellEditor {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn blueprint_member_pending_request_for_test(
-        &self,
-    ) -> Option<cell_semantics::SemanticRequestId> {
-        self.blueprint_member_submission
-            .as_ref()
-            .map(|pending| pending.request)
-    }
-    #[cfg(test)]
-    pub(super) fn pause_blueprint_member_projection_for_test(
-        &mut self,
-    ) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
-        let gate = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        self.blueprint_member_submission
-            .as_mut()
-            .expect("real submitted declaration")
-            .projection_gate = Some(gate.clone());
-        gate
-    }
 
     pub(super) fn attach_declaration_editor(&mut self, key: &str) {
         if let Some(index) = self

@@ -188,7 +188,7 @@ async fn retained_source(
     .unwrap();
     let plan = job.prepare(session.as_ref(), &request.bytes).await.unwrap();
     let command = plan.preview().command_id;
-    let mut witness = HdrWitness::from_preview(
+    let witness = HdrWitness::from_preview(
         plan.preview(),
         source,
         db::BlobId::for_bytes(&source_bytes),

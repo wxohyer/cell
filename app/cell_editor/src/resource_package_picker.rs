@@ -79,19 +79,7 @@ impl ResourcePackagePicker {
         self.0.lock().unwrap().test_save_requests
     }
 
-    #[cfg(all(test, not(target_arch = "wasm32")))]
-    pub(crate) fn hold_pending_for_test(&self) {
-        let mut state = self.0.lock().unwrap();
-        assert!(!state.pending && state.result.is_none());
-        state.pending = true;
-    }
 
-    #[cfg(all(test, not(target_arch = "wasm32")))]
-    pub(crate) fn finish_held_pending_for_test(&self) {
-        let mut state = self.0.lock().unwrap();
-        assert!(state.pending && state.result.is_none());
-        state.result = Some(Ok(PackageFileResult::Saved(false)));
-    }
     pub fn is_pending(&self) -> bool {
         self.0.lock().unwrap().pending
     }

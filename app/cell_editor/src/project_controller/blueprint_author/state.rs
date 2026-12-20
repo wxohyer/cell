@@ -115,8 +115,6 @@ pub(in crate::project_controller) struct BlueprintControllerState {
         u64,
     )>,
     pub(super) applied_receipt: Option<crate::blueprint_actions::BlueprintAppliedReceipt>,
-    #[cfg(test)]
-    pub(super) fail_next_submission_delivery: bool,
 }
 /// Single-slot confirmed Blueprint edit waiting for a disposable read to drain.
 #[derive(Clone)]

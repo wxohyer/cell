@@ -1,6 +1,6 @@
 //! Fresh native acceptance project. Both imports use production GLB commands.
 use super::*;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const QA_SIZE: Vec2 = Vec2::new(1440., 1000.);
 
@@ -56,112 +56,8 @@ pub(in crate::ui) fn reopen_effect_project(path: &Path, effect: db::AssetId) -> 
     app
 }
 
-fn import(
-    app: &mut CellEditor,
-    bytes: Vec<u8>,
-    name: String,
-    kind: db::AssetKind,
-) -> (db::AssetId, db::AssetId) {
-    // Give the two drag subjects their own visible browser folder. The GLB
-    // importer still publishes all dependencies together with their original IDs.
-    use cell_id::IdGeneratorExt;
-    use cell_project::ProjectCommand;
-    let controller = &mut app.project_controller;
-    let source = controller.automation_session().unwrap();
-    let project = source.manifest().project_id;
-    let session = source.document_session().unwrap();
-    let command = cell_id::SystemIdGenerator.generate();
-    let baseline = session.current_revision().unwrap();
-    let converted = pollster::block_on(scene_editor::prepare_document_glb_import(
-        &bytes,
-        &name,
-        scene_editor::DocumentGltfImportTarget {
-            project,
-            command,
-            directory: None,
-        },
-        cell_storage::OperationContext::default(),
-    ))
-    .unwrap();
-    let ProjectCommand::ImportDocumentResources { mut resources } = converted.command else {
-        panic!("missing GLB resources")
-    };
-    let entry = resources.iter_mut().find(|r| r.asset.kind == kind).unwrap();
-    entry.asset.path = db::AssetPath::new(if kind == db::AssetKind::Model {
-        "FX/Engine"
-    } else {
-        "FX/Checker"
-    })
-    .unwrap();
-    let id = entry.asset.id;
-    let receipt = pollster::block_on(session.execute_project_command(
-        baseline,
-        command,
-        ProjectCommand::ImportDocumentResources { resources },
-    ))
-    .unwrap();
-    assert_eq!(
-        receipt.status,
-        cell_project::ProjectCommandStatus::Applied,
-        "{receipt:?}"
-    );
-    let imported =
-        controller.consume_automation_result(project, controller.automation_generation(), receipt);
-    settle(app, Some(imported));
-    (id, converted.prefab)
-}
 
-pub(in crate::ui) fn fresh_effect_project()
--> (PathBuf, CellEditor, db::AssetId, db::AssetId, db::AssetId) {
-    let (path, app, model, texture, effect, _) = fresh_effect_project_with_prefab();
-    (path, app, model, texture, effect)
-}
 
-pub(in crate::ui) fn fresh_effect_project_with_prefab() -> (
-    PathBuf,
-    CellEditor,
-    db::AssetId,
-    db::AssetId,
-    db::AssetId,
-    db::AssetId,
-) {
-    let source = PathBuf::from(
-        std::env::var_os("CELL_FX_QA_GLB").expect("set CELL_FX_QA_GLB to the engine GLB"),
-    );
-    let dir = std::env::temp_dir();
-    std::fs::create_dir_all(&dir).unwrap();
-    let root = tempfile::Builder::new()
-        .prefix("fx-")
-        .tempdir_in(dir)
-        .unwrap()
-        .keep();
-    let path = root.join("EngineFX.cell");
-    eprintln!("FX QA project: {}", path.display());
-    let mut app = editor(&path);
-    let outcome = app
-        .project_controller
-        .create_project(ProjectSelection::NativePath(
-            path.to_string_lossy().into_owned(),
-        ));
-    settle(&mut app, Some(outcome));
-    let (model, prefab) = import(
-        &mut app,
-        std::fs::read(&source).unwrap(),
-        source.file_name().unwrap().to_string_lossy().into_owned(),
-        db::AssetKind::Model,
-    );
-    let (texture, _) = import(
-        &mut app,
-        checker_glb(),
-        "FX-checker.glb".into(),
-        db::AssetKind::Texture,
-    );
-    let effect =
-        crate::ui::blueprint_tests::create_asset(&mut app, ProjectAssetTemplate::ParticleSystem);
-    save(&mut app);
-    open_effect(&mut app, effect);
-    (path, app, model, texture, effect, prefab)
-}
 
 // Generate a distinctive new checker image, embedded on a triangle so the normal
 // importer creates a Texture dependency (a loose PNG would create an Image).

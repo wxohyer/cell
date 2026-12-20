@@ -241,28 +241,6 @@ struct CpuLedger {
     managed: Option<scene_editor::resource_cache::ManagedCacheScope>,
 }
 impl CpuLedger {
-    #[cfg(test)]
-    fn new(source: u64) -> Result<Self, String> {
-        let headers = std::mem::size_of::<RenderJob>()
-            + std::mem::size_of::<FramePins>()
-            + std::mem::size_of::<FrameResourceBudget>()
-            + std::mem::size_of::<GpuErrors>()
-            + 5 * std::mem::size_of::<usize>()
-            + 3 * std::mem::size_of::<wgpu::ErrorScopeGuard>();
-        let base = source
-            .checked_add(FRAME_CPU)
-            .and_then(|n| n.checked_add(FRAME_UPLOAD))
-            .and_then(|n| n.checked_add(headers as u64))
-            .ok_or("render CPU base overflow")?;
-        if base > CPU_CAP {
-            return Err("render CPU source/frame budget exceeded".into());
-        }
-        Ok(Self {
-            base,
-            peak: base,
-            managed: None,
-        })
-    }
     fn from_prepared_with_reserve(
         peak: u64,
         actual_reserve: u64,
@@ -332,23 +310,12 @@ impl CpuLedger {
         Ok(())
     }
 }
-#[cfg(test)]
-fn validate_output(input: &crate::trace_recipe_input::TraceRecipeInput) -> Result<(), String> {
-    validate_output_selected(input, None)
-}
 fn validate_output_selected(
     input: &crate::trace_recipe_input::TraceRecipeInput,
     library: Option<&std::path::Path>,
 ) -> Result<(), String> {
     validate_output_profile_selected(input.output(), input.settings(), library)?;
     render::pathtrace::validate_scene_settings(input.prepared().as_ref(), input.settings())
-}
-#[cfg(test)]
-fn validate_output_profile(
-    output: &cell_3d::render_recipe::RecipeOutput,
-    settings: render::pathtrace::tracer::TraceSettings,
-) -> Result<(), String> {
-    validate_output_profile_selected(output, settings, None)
 }
 fn validate_output_profile_selected(
     output: &cell_3d::render_recipe::RecipeOutput,
@@ -385,15 +352,6 @@ fn validate_output_profile_selected(
     )?;
     recipe_render_png::estimate(output.size[0], output.size[1])?;
     Ok(())
-}
-/// Reject known minimum readback/export coexistence before creating a GPU instance.
-/// This does not replace per-receipt actual capacity admission.
-#[cfg(all(test))]
-fn preflight_output(
-    input: &crate::trace_recipe_input::TraceRecipeInput,
-    ledger: &mut CpuLedger,
-) -> Result<(), String> {
-    preflight_output_container(input, ledger, OutputFormat::Png)
 }
 fn preflight_output_container(
     input: &crate::trace_recipe_input::TraceRecipeInput,
@@ -1148,6 +1106,7 @@ mod test_hooks {
         pub(super) static REFUSE_READBACK:std::cell::Cell<bool>=const {std::cell::Cell::new(false)};
         pub(super) static AFTER_SUBMIT:std::cell::RefCell<Option<Box<dyn FnMut(&RenderJob,bool,bool)->bool>>>=std::cell::RefCell::new(None);
     }
+    #[allow(dead_code)]
     pub(super) enum OwnerReplacement {
         Domain(Arc<DeviceResources>),
         Tracer(PathTracer),
@@ -1164,23 +1123,6 @@ mod test_hooks {
         pub wrong_polls: usize,
         pub after_fault_submissions: usize,
         pub after_fault_encode_attempts: usize,
-    }
-    pub(super) struct OwnerProbeGuard;
-    impl Drop for OwnerProbeGuard {
-        fn drop(&mut self) {
-            AFTER_SUBMIT.with(|hook| {
-                hook.borrow_mut().take();
-            });
-            OWNER_PROBE.with(|probe| {
-                probe.borrow_mut().take();
-            });
-        }
-    }
-    pub(super) fn install_owner_probe(probe: Rc<RefCell<OwnerProbe>>) -> OwnerProbeGuard {
-        OWNER_PROBE.with(|slot| {
-            assert!(slot.borrow_mut().replace(probe).is_none());
-        });
-        OwnerProbeGuard
     }
     pub(super) fn replace_owner_before_guard(job: &mut RenderJob) {
         OWNER_PROBE.with(|slot| {

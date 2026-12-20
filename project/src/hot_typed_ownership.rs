@@ -188,25 +188,3 @@ impl std::io::Write for Count {
     }
 }
 
-/// The retained delivery serializes exactly one result and root identity
-/// (UUIDs, revisions, cursor, scalar history, no author body/diagnostics).
-/// Use the just encoded actual forward changes, allowing Vec geometric growth
-/// and fixed metadata, before any delivery clone/encode or author acceptance.
-#[cfg(test)]
-pub(crate) fn reserve_delivery(
-    forward_wire: u64,
-    domain: &str,
-    b: &mut refs::Budget,
-) -> Result<(), ProjectCommandError> {
-    let mut root = Native(0);
-    root.tree::<db::AssetId, crate::ProjectWorkingCopy>(1)
-        .ok_or_else(overflow)?;
-    root.vector::<crate::ProjectAcceptedAuthorRoot>(1)
-        .ok_or_else(overflow)?;
-    root.text(domain).ok_or_else(overflow)?;
-    // Result envelope, root metadata and hash inputs: ID text/keys, scalar
-    // numbers (<=20 bytes each), and the zero diagnostics list fit in 2 KiB.
-    let wire = sum(&[forward_wire, 2048])?;
-    let peak = sum(&[mul(wire, 4)?, root.0])?;
-    charge(b, mul(peak, 2)?, peak, peak)
-}

@@ -88,6 +88,7 @@ impl LanguagePack {
 }
 
 /// 可供远端下载目录使用的语言包清单项。
+#[cfg(test)]
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct LanguagePackManifestEntry {
     pub locale: String,
@@ -100,6 +101,7 @@ pub(crate) struct LanguagePackManifestEntry {
 }
 
 /// 远端或本地可下载语言包目录清单。
+#[cfg(test)]
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct LanguagePackManifest {
     #[serde(default = "default_schema_version")]
@@ -108,6 +110,7 @@ pub(crate) struct LanguagePackManifest {
     pub packs: Vec<LanguagePackManifestEntry>,
 }
 
+#[cfg(test)]
 impl LanguagePackManifest {
     pub(crate) fn from_json_str(raw: &str) -> anyhow::Result<Self> {
         let manifest: Self = serde_json::from_str(raw).context("语言包清单 JSON 解析失败")?;
@@ -205,6 +208,7 @@ impl I18nCatalog {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn active_locale(&self) -> &str {
         &self.active_locale
     }
@@ -229,6 +233,7 @@ impl I18nCatalog {
         meta
     }
 
+    #[cfg(test)]
     pub(crate) fn remove_external_pack(&mut self, locale: &str) -> bool {
         let normalized = normalize_locale_tag(locale).unwrap_or_else(|| locale.to_owned());
         let removed = self.external.remove(&normalized).is_some();
@@ -443,6 +448,7 @@ pub(crate) fn set_locale(locale: &str) -> String {
 }
 
 /// 获取当前激活的语言标识。
+#[cfg(test)]
 pub(crate) fn current_locale() -> String {
     global_catalog()
         .read()

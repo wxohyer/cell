@@ -484,8 +484,6 @@ pub(crate) struct VerifiedCoverage {
     epoch: crate::ProjectEditSessionId,
     ordinal: u64,
     refs: VerifiedRefs,
-    #[cfg(test)]
-    declared_logical: u128,
 }
 impl VerifiedCoverage {
     pub(crate) fn baseline(
@@ -506,16 +504,10 @@ impl VerifiedCoverage {
             epoch,
             ordinal,
             refs: required.observed.clone(),
-            #[cfg(test)]
-            declared_logical: 0,
         })
     }
     pub(crate) fn refs(&self) -> &VerifiedRefs {
         &self.refs
-    }
-    #[cfg(test)]
-    pub(crate) fn declared_logical_bytes(&self) -> u128 {
-        self.declared_logical
     }
     pub(crate) fn observed_for(
         &self,
@@ -610,15 +602,12 @@ impl VerifiedCoverage {
             account = account.admit(self.refs.project, values.iter().cloned(), b)?;
         }
         let account = account.admit(self.refs.project, [frame_ref.clone()], b)?;
-        #[cfg(not(test))]
         let _ = account;
         Ok(Self {
             state: frame.state.clone(),
             epoch: self.epoch,
             ordinal: frame.sequence,
             refs,
-            #[cfg(test)]
-            declared_logical: account.logical_bytes(),
         })
     }
     /// 已完整验证的最新Save证明所需材料并入同一CP来源；不改变该CP坐标。

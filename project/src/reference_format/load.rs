@@ -34,42 +34,6 @@ use state_validation::{
 };
 #[path = "load_transition_reuse.rs"]
 mod transition_reuse;
-#[cfg(test)]
-pub(crate) fn cold_ready_final_reads_active() -> bool {
-    ready_audit::final_reads_active()
-}
-#[cfg(test)]
-pub(crate) fn cold_ready_final_receipt() -> ([u64; 6], bool) {
-    ready_audit::final_receipt()
-}
-#[cfg(test)]
-pub(crate) fn expect_ready_final_source_receipt(source: BlobId, entry: BlobId) {
-    ready_audit::expect_source_receipt(source, entry);
-}
-#[cfg(test)]
-pub(crate) fn cold_ready_moved_reads_active() -> bool {
-    ready_audit::moved_reads_active()
-}
-#[cfg(test)]
-pub(crate) fn take_cold_ready_moved_verified() -> u64 {
-    ready_audit::take_moved_verified()
-}
-#[cfg(test)]
-pub(crate) fn cold_reuse_probe() -> (u64, u64, u64) {
-    entry_reuse::probe()
-}
-#[cfg(test)]
-pub(crate) fn reset_cold_reuse_probe() {
-    entry_reuse::reset_probe();
-}
-#[cfg(test)]
-pub(crate) fn saved_image_reuse_probe() -> u64 {
-    entry_reuse::saved_image_probe()
-}
-#[cfg(test)]
-pub(crate) fn reset_saved_image_reuse_probe() {
-    entry_reuse::reset_saved_image_probe();
-}
 mod reanchored_identities;
 mod results_delta;
 #[path = "load_save.rs"]

@@ -21,7 +21,7 @@ pub(crate) use metadata_and_topology::{
     resource_change_id, resource_projection_token, same_resource_metadata,
 };
 #[cfg(test)]
-use metadata_and_topology::{project_owned_resource_metadata, reserve_active_business_records};
+use metadata_and_topology::project_owned_resource_metadata;
 
 pub(crate) use transition_and_finalize::{
     allocation_eq, copy_allocation, normalize_copy_proposal,
@@ -29,6 +29,5 @@ pub(crate) use transition_and_finalize::{
 };
 #[cfg(test)]
 use transition_and_finalize::{
-    finalize_reference_resource_change, finalize_resource_change_inner,
-    into_resource_topology_endpoint, require_partial_resource_proposal,
+    finalize_reference_resource_change, into_resource_topology_endpoint,
 };

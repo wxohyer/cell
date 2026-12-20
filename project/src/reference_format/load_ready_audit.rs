@@ -28,21 +28,8 @@ impl Drop for FinalReadProbe {
         FINAL_READS.with(|active| active.set(false));
     }
 }
-#[cfg(test)]
-pub(super) fn final_reads_active() -> bool {
-    FINAL_READS.with(std::cell::Cell::get)
-}
 
-#[cfg(test)]
-pub(super) fn final_receipt() -> ([u64; 6], bool) {
-    FINAL_RECEIPT.with(std::cell::Cell::get)
-}
 
-#[cfg(test)]
-pub(super) fn expect_source_receipt(source: BlobId, entry: BlobId) {
-    FINAL_EXPECTED.with(|expected| expected.set(Some((source, entry))));
-    FINAL_RECEIPT.with(|receipt| receipt.set(([0; 6], false)));
-}
 
 #[cfg(test)]
 thread_local! {
@@ -66,14 +53,6 @@ impl Drop for MovedReadProbe {
     fn drop(&mut self) {
         MOVED_READS.with(|active| active.set(false));
     }
-}
-#[cfg(test)]
-pub(super) fn moved_reads_active() -> bool {
-    MOVED_READS.with(std::cell::Cell::get)
-}
-#[cfg(test)]
-pub(super) fn take_moved_verified() -> u64 {
-    MOVED_VERIFIED.with(|count| count.replace(0))
 }
 
 pub(super) type RuntimeHistoryTree = db::operation_history::HistoryTree<crate::ProjectChangeSet>;

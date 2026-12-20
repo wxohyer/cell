@@ -1,6 +1,5 @@
 //! Closed scalar output accounting only; no claim of cold material/identity proof.
 use super::*;
-use crate::ProjectDomainWorkingState;
 
 fn change(asset: db::AssetId, label: &str) -> ProjectChangeSet {
     let mut ids = SequenceIdGenerator::new(0x3dc905);

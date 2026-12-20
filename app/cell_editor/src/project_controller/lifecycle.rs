@@ -481,13 +481,6 @@ impl ProjectController {
             "command_id":self.lifecycle.original_request.as_ref().map(|request| request.command_id),
         }))
     }
-    #[cfg(test)]
-    pub(crate) fn automation_lifecycle_counters_for_test(&self) -> (usize, usize) {
-        (
-            self.lifecycle.request_constructions,
-            self.lifecycle.dispatch_calls,
-        )
-    }
     #[cfg(any(not(target_arch = "wasm32"), feature = "read-scale-benchmark"))]
     pub(crate) fn begin_automation_lifecycle(
         &mut self,

@@ -361,15 +361,6 @@ fn finish_encoded_report(
     checkpoint(cancel, deadline)?;
     Ok(bytes)
 }
-#[cfg(test)]
-fn inspection_budget(
-    source: &crate::render_recipe_input::FrozenRecipeInput,
-    settled_cache_upper: u64,
-    overlap: u64,
-    max: u64,
-) -> Result<TraceRecipeBudget, String> {
-    inspection_budget_with_reserve(source, settled_cache_upper, overlap, max, 0)
-}
 fn inspection_budget_with_reserve(
     source: &crate::render_recipe_input::FrozenRecipeInput,
     settled_cache_upper: u64,

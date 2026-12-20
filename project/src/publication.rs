@@ -1164,28 +1164,6 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
     }
 
 
-    #[cfg(test)]
-    /// Same immutable-store contract, in the formal resource CAS namespace.
-    pub(crate) async fn store_resource_object_bounded(
-        &self,
-        bytes: &[u8],
-        context: &OperationContext,
-    ) -> Result<BlobId, ProjectCommitError> {
-        crate::diagnostics::ProjectPerformanceSpan::record(
-            crate::diagnostics::ProjectPerformanceStage::ObjectStoreRequest,
-            None,
-            crate::diagnostics::ProjectPerformanceWork {
-                items: 1,
-                logical_bytes: bytes.len() as u64,
-                physical_bytes: 0,
-            },
-        );
-        context.check(bytes.len() as u64)?;
-        let hash = BlobId::for_bytes(bytes);
-        self.store_immutable_at(resource_object_path(hash)?, bytes, context)
-            .await?;
-        Ok(hash)
-    }
 
     pub(crate) async fn store_immutable_at(
         &self,

@@ -255,10 +255,6 @@ pub(super) fn retain_image_mappings<'a>(
     }))
 }
 
-#[cfg(test)]
-pub(super) fn retains_exact_image_mappings(before: &Index, current: &Index, b: &mut Budget) -> Result<bool> {
-    Ok(retain_exact_image_mappings(before, current, b)?.is_some())
-}
 
 pub(super) fn stable_roots(a: &StateRoot, c: &StateRoot) -> bool {
     a.catalog == c.catalog
@@ -613,34 +609,4 @@ pub(super) fn retain_closed_profiles<'a>(
     Ok(Some(profiles))
 }
 
-/// 当前collector从同一prior.coverage继承库存；完整Object在账本和该库存中
-/// 都已精确存在，才省去重复carrier。该判断不提供本state物理读取/hash信用。
-#[cfg(test)]
-pub(super) fn inherited_object_fact_is_redundant(
-    prior: &ValidatedState,
-    key: Key,
-    fact: &crate::reference_format::history_ledger::Fact,
-    b: &mut Budget,
-) -> Result<bool> {
-    let Some(coverage) = &prior.coverage else {
-        return Ok(false);
-    };
-    if !prior
-        .history_ledger
-        .inherited_object_fact_is_noop(key, fact, b)?
-    {
-        return Ok(false);
-    }
-    let Some(reference) = &fact.reference else {
-        return Ok(false);
-    };
-    // 对应原末尾record_verified的固定work；contains_exact另收实际lookup工作。
-    b.work(size_of::<ObjectRef>() as u64)?;
-    if !coverage.refs().contains_exact(reference, b)? {
-        return Ok(false);
-    }
-    // 原define对相同fact也会先消费一次visit，不因省去carrier而获得该信用。
-    b.visit()?;
-    Ok(true)
-}
 

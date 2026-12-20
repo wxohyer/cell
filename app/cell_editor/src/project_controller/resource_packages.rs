@@ -224,12 +224,12 @@ impl ProjectController {
 /// Retain an unknown Apply's original outcome ticket and provider handle;
 /// observation may resolve it, but cleanup and command replay are forbidden.
 pub(super) struct UnknownImport {
-    session: ProjectSessionHandle,
+    _session: ProjectSessionHandle,
     _cleanup: Arc<OriginalImportCleanup>,
-    ticket: cell_project::ProjectPreparedOutcomeTicket,
+    _ticket: cell_project::ProjectPreparedOutcomeTicket,
     expected: Option<cell_project::ProjectEditCursor>,
-    label: String,
-    prefab: Option<AssetId>,
+    _label: String,
+    _prefab: Option<AssetId>,
     attempts: usize,
     next: Instant,
     in_flight: bool,
@@ -252,12 +252,12 @@ pub(super) fn unknown_import_event(
 ) -> ProjectTaskEvent {
     ProjectTaskEvent::ImportUnknownRequired {
         unknown: UnknownImport {
-            session,
+            _session: session,
             _cleanup: cleanup,
-            ticket,
+            _ticket: ticket,
             expected,
-            label: label.into(),
-            prefab,
+            _label: label.into(),
+            _prefab: prefab,
             attempts: 0,
             next: Instant::now() + Duration::from_millis(100),
             in_flight: false,

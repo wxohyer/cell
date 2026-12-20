@@ -5,7 +5,7 @@ use crate::project_controller::ProjectAssetTemplate;
 use eui::TextInput;
 const SIZE: Vec2 = Vec2::new(1440., 1000.);
 fn fixture() -> (tempfile::TempDir, CellEditor, db::AssetId) {
-    let (temporary, mut app, asset) = blueprint_fixture();
+    let (temporary, app, asset) = blueprint_fixture();
     // These cases control publication explicitly. Hold only the independent
     // autosave timer; real recovery flush, pending receipts and explicit saves
     // retain their original paths (see the existing publication-hold regression).

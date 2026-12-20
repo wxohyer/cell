@@ -67,19 +67,6 @@ pub struct ProjectAuthorRootLease {
     lifecycle: std::sync::Weak<()>,
 }
 impl ProjectAuthorRootLease {
-    /// 仅供 crate 内测试构造受控根；生产凭证仍只能由原 Session 签发。
-    #[cfg(test)]
-    pub(crate) fn for_test(
-        image: ProjectSessionAuthorImage,
-        principal: cell_permission::PrincipalContext,
-        lifecycle: std::sync::Weak<()>,
-    ) -> Self {
-        Self {
-            image,
-            principal,
-            lifecycle,
-        }
-    }
 
     pub fn project(&self) -> db::ProjectId {
         self.image.project

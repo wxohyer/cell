@@ -1,15 +1,3 @@
-//! Read-only fixture projection of a current Inline attachment. No alternate codec.
-pub(crate) fn inline_owned<R: Clone, L: Clone>(
-    attachment: &blueprint_editor::BehaviorAttachment<R, L>,
-) -> blueprint_editor::EmbeddedBehavior<R, L> {
-    blueprint_editor::EmbeddedBehavior {
-        definition: attachment
-            .inline_definition()
-            .expect("fixture owns Inline source")
-            .clone(),
-        slot: attachment.slot.clone(),
-    }
-}
 
 /// Author cache derived from an actual declaration, with its complete Inline
 /// source. Shared factories replace this with the real library source below.

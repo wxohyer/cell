@@ -286,6 +286,7 @@ impl ProjectController {
         self.application_run_install_source()
             .map_err(|error| error.to_string())
     }
+    #[cfg(test)]
     pub(crate) fn poll_async_without_publication(&mut self) -> Option<ProjectControllerOutcome> {
         self.poll_async()
     }
@@ -293,9 +294,6 @@ impl ProjectController {
     pub(crate) fn hold_background_publication_for_test(&mut self, _hold: bool) {}
     pub(crate) fn set_author_interaction_active(&mut self, active: bool) {
         self.author_interaction_active = active;
-    }
-    pub(crate) fn set_recovery_pending(&mut self, pending: bool) {
-        self.recovery_pending = pending;
     }
     /// QA observation only: every original source worker/receipt is drained before capture export.
     #[cfg(feature = "read-scale-benchmark")]

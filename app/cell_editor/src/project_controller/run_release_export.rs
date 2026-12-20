@@ -172,37 +172,6 @@ impl ProjectController {
     pub(crate) fn runtime_export_work_pending(&self) -> bool {
         self.runtime_export.is_some()
     }
-    #[cfg(test)]
-    pub(crate) fn runtime_export_verifications_for_test(&self) -> Option<usize> {
-        self.runtime_export
-            .as_ref()
-            .map(|export| export.source_verifications.get())
-    }
-    #[cfg(test)]
-    pub(crate) fn runtime_export_observation_for_test(&self) -> String {
-        let Some(export) = &self.runtime_export else {
-            return "no runtime artifact".into();
-        };
-        #[cfg(not(target_arch = "wasm32"))]
-        let stage = match export.stage {
-            RuntimeDeliveryStage::Waiting => "waiting",
-            RuntimeDeliveryStage::Ready(_) => "ready-to-stage",
-            RuntimeDeliveryStage::Writing(_) => "writing",
-            RuntimeDeliveryStage::Prepared(_) => "prepared",
-        };
-        #[cfg(target_arch = "wasm32")]
-        let stage = "browser";
-        format!(
-            "runtime stage={stage} selecting={} generation={} current_generation={} same_binding={} frozen_pr={} frozen_cursor={:?} live_cursor={:?}",
-            export.selecting,
-            export.generation,
-            self.session_binding_generation,
-            self.application_source_is_current(&export.session, export.generation),
-            export.publication.report.project_revision,
-            export.publication.source.author_cursor(),
-            export.session.author_cursor()
-        )
-    }
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn select_runtime_export_output(
@@ -389,7 +358,7 @@ impl ProjectController {
         }
     }
 
-    #[cfg(any(test, target_arch = "wasm32"))]
+    #[cfg(target_arch = "wasm32")]
     fn take_verified_runtime_export_bytes(&mut self) -> Option<Vec<u8>> {
         let mut export = self.runtime_export.take()?;
         match export.verify(self) {
@@ -415,25 +384,5 @@ impl ProjectController {
     pub(crate) fn take_runtime_export_for_browser(&mut self) -> Option<Vec<u8>> {
         self.take_verified_runtime_export_bytes()
     }
-    #[cfg(test)]
-    pub(crate) fn take_runtime_export(&mut self) -> Option<Vec<u8>> {
-        self.take_verified_runtime_export_bytes()
-    }
 }
 
-#[cfg(test)]
-pub(super) async fn publish_runtime_main(
-    session: &dyn ProjectSessionPort,
-    revision: cell_project::ProjectRevision,
-    target: cell_blueprint_function::LibraryTarget,
-    _specs: &[blueprint::HostOperationSpec],
-    context: OperationContext,
-) -> Result<cell_publish::build::RuntimePublication, String> {
-    crate::publication_service::build_saved(
-        session,
-        revision,
-        crate::publication_service::PublicationProfile::from_target(target),
-        context,
-    )
-    .await
-}

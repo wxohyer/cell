@@ -57,10 +57,6 @@ impl Map {
         }
         None
     }
-    #[cfg(test)]
-    pub(super) fn allocation_bound(&self) -> u64 {
-        (u64::from(self.height()) + 3) * 3 * std::mem::size_of::<Node>() as u64
-    }
     pub(super) fn put_allocation_upper(&self, key: &Key) -> u64 {
         let mut at = self.0.as_ref();
         let mut shared = false;

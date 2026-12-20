@@ -236,24 +236,6 @@ fn binding_for_epoch(epoch: u64) -> Option<CaptureBinding> {
         .cloned()
 }
 
-/// Frozen at task dispatch; late worker/receipt stages stay in that original sink.
-pub(crate) struct BoundCapture(Arc<ProjectPerformanceCapture>);
-pub(crate) fn bind_capture() -> Option<BoundCapture> {
-    let slot = GUI_CAPTURE.lock().ok()?;
-    slot.as_ref()
-        .filter(|_| ENABLED.load(Ordering::Relaxed))
-        .map(|binding| BoundCapture(binding.core.clone()))
-}
-impl BoundCapture {
-    pub fn span(
-        &self,
-        stage: Stage,
-        command: Option<cell_project::ProjectCommandId>,
-    ) -> ProjectPerformanceSpan {
-        self.0.span(stage, command)
-    }
-}
-
 /// Replaces the GUI observation session. Existing author work is never cancelled.
 /// Use `stop_capture` to stop GUI observation as well as the Core recorder.
 pub fn start_capture(capacity: usize) -> Arc<ProjectPerformanceCapture> {
@@ -446,10 +428,6 @@ impl Trace {
     pub fn prepared(&mut self, command: cell_project::ProjectCommandId) {
         self.command = Some(command);
         drop(self.point(Stage::UiCommandPrepared));
-    }
-    pub fn link(&mut self, command: cell_project::ProjectCommandId) {
-        self.command = Some(command);
-        drop(self.point(Stage::UiTraceLink));
     }
     pub fn ready(self, controller: &crate::project_controller::ProjectController) -> bool {
         if self.capture_epoch != current_epoch()

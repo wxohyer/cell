@@ -4,6 +4,7 @@ exclude = ["vendor/wgpu", "vendor/harfrust", "vendor/skrifa", "vendor/read-fonts
 members = [
     "id",
     "icons",
+    "content",
     "semantics",
     "project",
     "permission",
@@ -123,6 +124,7 @@ cell_graphics = { path = "graphics" }
 lyon_tessellation = "=1.0.16"
 svgtypes-legacy = { package = "svgtypes", version = "0.13" }
 cell_icons = { path = "icons" }
+cell_content = { path = "content" }
 resvg = { version = "=0.45.1", default-features = false }
 svgtypes = "0.15.3"
 eui_project = { path = "eui_project" }

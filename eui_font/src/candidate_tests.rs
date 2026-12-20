@@ -34,6 +34,18 @@ fn fresh_source(
             id: *id,
             stamp: stamp.clone(),
         },
+        #[cfg(not(target_arch = "wasm32"))]
+        FaceBytes::ExternalFile {
+            path,
+            expected_sha256,
+            hint_compat_loopcall,
+            ..
+        } => FaceBytes::ExternalFile {
+            path: path.clone(),
+            expected_sha256: *expected_sha256,
+            hint_compat_loopcall: *hint_compat_loopcall,
+            loaded: std::sync::Arc::new(std::sync::OnceLock::new()),
+        },
     };
     FaceData::new(bytes, source.collection_index).unwrap()
 }
@@ -476,15 +488,20 @@ fn candidate_bad_source_falls_back_with_diagnostic_and_all_bad_sources_fail() {
     let primary = manager
         .candidate_source(manager.resolve_chain(&FontRequest::default())[0])
         .unwrap();
-    let bytes = match &primary.bytes {
-        FaceBytes::Static(bytes) => *bytes,
-        _ => panic!("bundled source must remain static"),
+    let bytes: std::sync::Arc<[u8]> = match &primary.bytes {
+        FaceBytes::Static(bytes) => std::sync::Arc::from(*bytes),
+        FaceBytes::Application(bytes) => bytes.clone(),
+        #[cfg(not(target_arch = "wasm32"))]
+        FaceBytes::ExternalFile { path, .. } => {
+            std::sync::Arc::from(std::fs::read(path).expect("external fallback font bytes"))
+        }
+        _ => panic!("unexpected primary font source"),
     };
     // 模拟注册后目录/来源身份失效。
     let bad = BackendFace::new(std::sync::Arc::new(FaceData {
         key: uuid::Uuid::new_v4(),
         collection_index: u32::MAX,
-        bytes: FaceBytes::Static(bytes),
+        bytes: FaceBytes::Application(bytes),
     }));
     let mut candidates = vec![bad.clone()];
     candidates.extend(faces(false));

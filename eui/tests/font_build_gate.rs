@@ -33,7 +33,7 @@ fn validates_all_required_fonts_including_nested_paths() {
     let fixture = Fixture::new();
     assert_eq!(validate_runtime_fonts(&fixture.0), Ok(()));
     assert_eq!(
-        validate_runtime_fonts(&PathBuf::from(env!("CARGO_MANIFEST_DIR"))),
+        validate_runtime_fonts(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("cell_content")),
         Ok(())
     );
 }

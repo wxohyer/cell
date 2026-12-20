@@ -1,0 +1,84 @@
+{
+  "schema": 1,
+  "fonts": [
+    {
+      "id": "cell-inter-regular",
+      "role": "ui",
+      "family": "Cell Inter",
+      "weight": 400,
+      "style": "normal",
+      "path": "inter/Inter-Regular.ttf",
+      "collection_index": 0,
+      "bytes": 411640,
+      "sha256": "40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82"
+    },
+    {
+      "id": "cell-inter-semibold",
+      "role": "ui",
+      "family": "Cell Inter",
+      "weight": 600,
+      "style": "normal",
+      "path": "inter/Inter-SemiBold.ttf",
+      "collection_index": 0,
+      "bytes": 419744,
+      "sha256": "78a843fade9d4612a5567302fb595b56976eb5fcebf4fea5a5912d638bafcde3"
+    },
+    {
+      "id": "cell-jetbrains-mono-regular",
+      "role": "monospace",
+      "family": "Cell JetBrains Mono",
+      "weight": 400,
+      "style": "normal",
+      "path": "jetbrains-mono/JetBrainsMono-Regular.ttf",
+      "collection_index": 0,
+      "bytes": 270224,
+      "sha256": "e6fd0d7e91550b3ed2b735d4312474362c4716edc4fc0577a0f61ed782d5aed1",
+      "hint_compat_profile": "jetbrains_mono_loopcall"
+    },
+    {
+      "id": "cell-jetbrains-mono-semibold",
+      "role": "monospace",
+      "family": "Cell JetBrains Mono",
+      "weight": 600,
+      "style": "normal",
+      "path": "jetbrains-mono/JetBrainsMono-SemiBold.ttf",
+      "collection_index": 0,
+      "bytes": 273504,
+      "sha256": "12d4b18fe6e1af528e4bea69cb0997aeff22f9e52fccffcf66342dd88aa32ab8",
+      "hint_compat_profile": "jetbrains_mono_loopcall"
+    },
+    {
+      "id": "cell-cjk-fallback",
+      "role": "cjk_fallback",
+      "family": "Cell SimSun Fallback",
+      "weight": 400,
+      "style": "normal",
+      "path": "simsun.ttf",
+      "collection_index": 0,
+      "bytes": 10499104,
+      "sha256": "ca4da082cd970f0c8abaa79f213ddcbc475f7b5afabcb81b385998f9ebfbb53f"
+    },
+    {
+      "id": "cell-math-regular",
+      "role": "math",
+      "family": "Cell Math",
+      "weight": 400,
+      "style": "normal",
+      "path": "katex/KaTeX_Main-Regular.ttf",
+      "collection_index": 0,
+      "bytes": 53580,
+      "sha256": "d0332f52868370fd83ae7fa46470f90c8f2eab2fcf12bc4f88080b340c95a830"
+    },
+    {
+      "id": "cell-math-italic",
+      "role": "math",
+      "family": "Cell Math",
+      "weight": 400,
+      "style": "italic",
+      "path": "katex/KaTeX_Math-Italic.ttf",
+      "collection_index": 0,
+      "bytes": 31308,
+      "sha256": "08ce98e51b04d58945a301e639e02b6998af29fdfd61a7b8afdd07bbfc479d4a"
+    }
+  ]
+}

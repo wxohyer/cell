@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "environments": [
+    {
+      "preset_index": 10,
+      "id": "forest_slope",
+      "name": "林间山坡",
+      "category": "outdoor",
+      "hdr_path": "hdr/forest_slope.hdr",
+      "bytes": 1911047,
+      "sha256": "ef9f5232aed49263117291adc0605870baa92b079ba26bf206a83643001001b9"
+    },
+    {
+      "preset_index": 11,
+      "id": "venice_sunset",
+      "name": "威尼斯日落",
+      "category": "outdoor",
+      "hdr_path": "hdr/venice_sunset.hdr",
+      "bytes": 1440400,
+      "sha256": "92fe2b29b1957828fb8925a57633540bbba5bf380d9285ed553443e834249352"
+    },
+    {
+      "preset_index": 12,
+      "id": "lebombo",
+      "name": "室内展厅",
+      "category": "indoor",
+      "hdr_path": "hdr/lebombo.hdr",
+      "bytes": 1476927,
+      "sha256": "bb08423e60c2178bb0607fb0e1635dfd574b8531613fe97453ae8ded89f8e1dc"
+    }
+  ]
+}

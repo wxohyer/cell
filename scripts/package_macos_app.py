@@ -71,6 +71,9 @@ MANAGER = 'cell.package_macos_app'
 BUILD_METADATA = Path('Contents/Resources/cell-dev-build.json')
 # 内嵌作品在包内的固定位置(相对 .app 根)。
 EMBEDDED_PROJECT = Path('Contents/Resources/Project.cellapp')
+# 外部共享内容目录(字体/环境/模板/示例/内置包)在包内的固定位置。
+CONTENT_ROOT = Path('Contents/Resources/cell_content')
+CONTENT_MANIFEST = CONTENT_ROOT / 'manifest.json'
 # 与 Rust 侧 cell_release::ReaderLimits::default().max_package_bytes 一致;
 # 完整格式、profile 与解码数据预算仍由真实二进制在执行时强制校验。
 MAX_CELLAPP_BYTES = 2 * 1024 * 1024 * 1024
@@ -477,6 +480,24 @@ def verify_previous_signature(bundle):
                 or manifest.get('sha256') != digest(bundle / FUNCTION_HELPER)
                 or (expects_helper and build['native_function_helper'] != manifest)):
             raise PackagingError('managed Native helper differs from signed manifest')
+    content_dir = bundle / CONTENT_ROOT
+    if 'bundled_content' in build or content_dir.exists():
+        record = build.get('bundled_content')
+        content_manifest = bundle / CONTENT_MANIFEST
+        if (not isinstance(record, dict)
+                or set(record) != {'relative_path', 'manifest_sha256', 'file_count'}
+                or record.get('relative_path') != str(CONTENT_ROOT)
+                or not isinstance(record.get('manifest_sha256'), str)
+                or not re.fullmatch(r'[0-9a-f]{64}', record['manifest_sha256'])
+                or type(record.get('file_count')) is not int
+                or record['file_count'] <= 0
+                or not content_dir.is_dir() or content_dir.is_symlink()
+                or not content_manifest.is_file() or content_manifest.is_symlink()):
+            raise PackagingError('managed bundled content or its receipt is missing or invalid')
+        actual_files = sum(1 for p in checked_tree(content_dir) if p.is_file())
+        if digest(content_manifest) != record['manifest_sha256'] or actual_files != record['file_count']:
+            raise PackagingError('managed bundled content differs from its signed receipt')
+        managed.append(str(CONTENT_MANIFEST.relative_to('Contents')))
     # 受管资源逐个对照签名信封中的 hash2(sha256)。
     for relative in managed:
         record = envelope.get('files2', {}).get(relative, {})
@@ -530,7 +551,7 @@ def managed_path(relative, binary):
         Path('Contents/Info.plist'), Path('Contents/MacOS') / binary,
         Path('Contents/Resources/Cell.icns'), BUILD_METADATA, FUNCTION_HELPER, FUNCTION_MANIFEST,
         EMBEDDED_PROJECT,
-    } or relative.parts[:2] == ('Contents', '_CodeSignature')
+    } or relative.parts[:2] == ('Contents', '_CodeSignature') or relative.parts[:3] == ('Contents', 'Resources', 'cell_content')
 
 
 def copy_previous_bundle(bundle, stage, binary):
@@ -585,7 +606,8 @@ def publish_bundle(bundle, *, binary_source, icon_source, info, build, update=Fa
                    source_root=ROOT, signer=sign_bundle, verifier=verify_signature,
                    previous_verifier=verify_previous_signature,
                    helper_source=None, helper_sha256=None, helper_verifier=verify_signature,
-                   embedded_project=None, project_validator=verify_cellapp):
+                   embedded_project=None, project_validator=verify_cellapp,
+                   content_source=None):
     """在 staging 中备妥全部受管文件;发布前失败则旧 App 保持原样。
 
     发布协议(本脚本的核心，全程"先备妥、后切换"):
@@ -665,6 +687,20 @@ def publish_bundle(bundle, *, binary_source, icon_source, info, build, update=Fa
                 raise PackagingError('staged embedded project changed during verification')
             require_same_cellapp(embedded_project)
             build['embedded_project'] = embedded_project.receipt()
+        stage_content = stage / CONTENT_ROOT
+        if stage_content.exists() or stage_content.is_symlink():
+            shutil.rmtree(stage_content)
+        build = {key: value for key, value in build.items() if key != 'bundled_content'}
+        resolved_content = Path(content_source) if content_source is not None else (Path(source_root) / 'cell_content')
+        if (resolved_content / 'manifest.json').is_file():
+            checked_tree(resolved_content)
+            shutil.copytree(resolved_content, stage_content)
+            staged_files = sum(1 for p in checked_tree(stage_content) if p.is_file())
+            build['bundled_content'] = {
+                'relative_path': str(CONTENT_ROOT),
+                'manifest_sha256': digest(stage / CONTENT_MANIFEST),
+                'file_count': staged_files,
+            }
         (stage / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
         # 构建元数据:身份要素 + Cargo 产物哈希(注意口径是签名前的
         # cargo 产物，binary_hash_scope 记录了这一点)+ 来源追溯信息。

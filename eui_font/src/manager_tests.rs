@@ -15,7 +15,7 @@ fn request_chain_reuses_results_until_its_own_catalog_changes() {
 
     let named = FontRequest::families(FontFamilyList::new([FontFamily::named("New Face")]));
     let previous = manager.resolve_chain(&named);
-    let id = manager.register_font("New Face", UI_REGULAR_FONT).unwrap();
+    let id = manager.register_font("New Face", test_font_bytes()).unwrap();
     assert_ne!(previous.first(), Some(&id));
     assert_eq!(manager.resolve_chain(&named).first(), Some(&id));
 }
@@ -84,7 +84,7 @@ fn same_source_rename_recovery_retries_same_text_instead_of_retaining_fallback_l
 fn unused_over_budget_fallback_stays_lazy_but_a_required_source_budget_is_not_swallowed() {
     let limits = super::super::backend::BackendLimits::default();
     let mut bytes = vec![0; limits.source_bytes + 1];
-    bytes[..UI_REGULAR_FONT.len()].copy_from_slice(UI_REGULAR_FONT);
+    bytes[..test_font_bytes().len()].copy_from_slice(test_font_bytes());
     // 平台目录可引用有效大字体集合而不展开它。
     // 使用填充构造确定且有界的替代，避免依赖机器特定字体。
     let source = FaceData::new(FaceBytes::Application(Arc::from(bytes)), 0).unwrap();
@@ -161,7 +161,7 @@ fn register_only_manager_drop_releases_its_application_bytes_without_a_layout() 
             let mut manager = FontManager::empty();
             manager.cache = cache.clone();
             let id = manager
-                .register_font("Application", UI_REGULAR_FONT)
+                .register_font("Application", test_font_bytes())
                 .unwrap();
             Arc::downgrade(&manager.candidate_source(id).unwrap())
         };
@@ -179,7 +179,7 @@ fn default_catalog_and_cjk_coverage_do_not_expand_any_outlines() {
         manager
             .resolve_fallback(&FontRequest::default(), '中')
             .source,
-        Some(FontSourceKind::BuiltIn)
+        Some(FontSourceKind::BundledFallback)
     );
     let coverage = manager.backend_cache_stats();
     assert_eq!(coverage.metadata_builds, 0);
@@ -256,26 +256,27 @@ fn clone_keeps_local_registry_but_shares_selected_parsed_face() {
         .prepare_text("abc", &manager.resolve_chain(&FontRequest::default()))
         .unwrap();
     let mut cloned = manager.clone();
-    cloned.register_font("Local Only", UI_REGULAR_FONT).unwrap();
+    cloned.register_font("Local Only", test_font_bytes()).unwrap();
     assert_eq!(cloned.database().len(), manager.database().len() + 1);
     let request = FontRequest::families(FontFamilyList::new([FontFamily::named("Local Only")]));
     assert_ne!(
         manager.resolve_font(&request).family.as_deref(),
         Some("Local Only")
     );
+    let builds_before = manager.backend_cache_stats().metadata_builds;
     let clone_prepared = cloned
-        .prepare_text("abc", &cloned.resolve_chain(&request))
+        .prepare_text("abc", &cloned.resolve_chain(&FontRequest::default()))
         .unwrap();
     assert!(Arc::ptr_eq(&original.fonts[0], &clone_prepared.fonts[0]));
-    assert_eq!(manager.backend_cache_stats().metadata_builds, 1);
+    assert_eq!(manager.backend_cache_stats().metadata_builds, builds_before);
 }
 
 #[test]
 fn dense_layout_indices_are_not_stable_font_ids() {
     let mut manager = FontManager::empty();
     manager.cache = BackendFaceCache::isolated();
-    manager.register_font("First", UI_REGULAR_FONT).unwrap();
-    let last = manager.register_font("Last", UI_SEMIBOLD_FONT).unwrap();
+    manager.register_font("First", test_font_bytes()).unwrap();
+    let last = manager.register_font("Last", &read_fixture_font_by_id("cell-inter-semibold")).unwrap();
     let prepared = manager.prepare_text("A", &[last]).unwrap();
     assert_eq!(last.0, 1);
     assert_eq!(prepared.ids, [last]);
@@ -305,7 +306,7 @@ fn dense_layout_indices_are_not_stable_font_ids() {
 
 #[test]
 fn fixed_latin_coverage_keeps_cjk_and_missing_scalars_out_of_the_primary_face() {
-    let source = bundled_source(Bundled::UiRegular).unwrap();
+    let source = FaceData::new(FaceBytes::Application(Arc::from(test_font_bytes())), 0).unwrap();
     let samples = ['A', 'z', 'é', '中', '\u{0301}', '🦀', '\u{10ffff}'];
     assert_eq!(
         source.covered(&samples).unwrap(),
@@ -331,7 +332,7 @@ fn unavailable_first_face_reaches_valid_fallback_without_reusing_ids() {
             FontStyle::Normal,
         )
         .unwrap();
-    let good = manager.register_font("Good", UI_REGULAR_FONT).unwrap();
+    let good = manager.register_font("Good", test_font_bytes()).unwrap();
     let prepared = manager.prepare_text("abc", &[broken, good]).unwrap();
     assert_eq!(prepared.ids, [good]);
     assert_eq!(broken.0, 0);
@@ -354,7 +355,7 @@ fn missing_named_family_reaches_builtin_chinese_fallback() {
     let request = FontRequest::families(FontFamilyList::new([FontFamily::named("Missing")]));
     let resolution = manager.resolve_fallback(&request, '中');
     assert_eq!(resolution.status, FontResolutionStatus::BuiltInFallback);
-    assert_eq!(resolution.source, Some(FontSourceKind::BuiltIn));
+    assert_eq!(resolution.source, Some(FontSourceKind::BundledFallback));
 }
 
 #[test]
@@ -371,8 +372,8 @@ fn bundled_ui_font_is_the_cross_platform_latin_default() {
     let manager = FontManager::new();
     let resolution = manager.resolve_fallback(&FontRequest::default(), 'A');
     assert_eq!(resolution.family.as_deref(), Some(UI_FAMILY));
-    assert_eq!(resolution.source, Some(FontSourceKind::Application));
-    assert_eq!(resolution.status, FontResolutionStatus::Exact);
+    assert_eq!(resolution.source, Some(FontSourceKind::BundledFallback));
+    assert_eq!(resolution.status, FontResolutionStatus::BuiltInFallback);
 }
 
 #[test]
@@ -383,8 +384,8 @@ fn bundled_monospace_font_is_the_cross_platform_code_default() {
         'A',
     );
     assert_eq!(resolution.family.as_deref(), Some(MONOSPACE_FAMILY));
-    assert_eq!(resolution.source, Some(FontSourceKind::Application));
-    assert_eq!(resolution.status, FontResolutionStatus::Exact);
+    assert_eq!(resolution.source, Some(FontSourceKind::BundledFallback));
+    assert_eq!(resolution.status, FontResolutionStatus::BuiltInFallback);
 }
 
 #[test]
@@ -402,7 +403,7 @@ fn requested_weight_and_style_select_the_closest_registered_face() {
     let regular = manager
         .register_font_variant(
             "Typography Test",
-            BUILTIN_FONT,
+            &read_fixture_font_by_id("cell-cjk-fallback"),
             FontWeight::REGULAR,
             FontStyle::Normal,
         )
@@ -410,7 +411,7 @@ fn requested_weight_and_style_select_the_closest_registered_face() {
     let semibold_italic = manager
         .register_font_variant(
             "Typography Test",
-            BUILTIN_FONT,
+            &read_fixture_font_by_id("cell-cjk-fallback"),
             FontWeight::SEMIBOLD,
             FontStyle::Italic,
         )
@@ -458,11 +459,55 @@ fn registering_system_fonts_is_idempotent() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn macos_platform_default_prefers_the_bundled_face_for_latin() {
+fn macos_platform_default_prefers_system_font_for_latin() {
     let manager = FontManager::platform_default();
     let resolution = manager.resolve_fallback(&FontRequest::default(), 'A');
-    assert_eq!(resolution.family.as_deref(), Some(UI_FAMILY));
-    assert_eq!(resolution.source, Some(FontSourceKind::Application));
+    assert_eq!(resolution.source, Some(FontSourceKind::System));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn external_fallback_fonts_are_registered_lazily_without_reading_simsun() {
+    let manager = FontManager::new();
+    let built_in_id = manager.built_in.expect("external cjk fallback registered");
+    let data = manager.database.data(built_in_id).expect("face data");
+    assert!(
+        !data.is_external_loaded(),
+        "simsun.ttf must not be read from disk during startup registration"
+    );
+    let latin = manager.resolve_fallback(&FontRequest::default(), 'A');
+    assert_eq!(latin.source, Some(FontSourceKind::BundledFallback));
+    assert!(
+        !data.is_external_loaded(),
+        "simsun.ttf must remain unloaded when Latin is covered earlier in the chain"
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn system_fonts_outrank_external_fallbacks_in_resolution_chain() {
+    let mut manager = FontManager::empty();
+    let report = manager.register_system_fonts();
+    let ext_report = manager.register_default_external_fallbacks();
+    assert!(ext_report.registered >= 5);
+    if report.registered > 0 {
+        let latin = manager.resolve_fallback(&FontRequest::default(), 'A');
+        assert_eq!(
+            latin.source,
+            Some(FontSourceKind::System),
+            "system font must take precedence over external bundled fallback"
+        );
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn missing_external_content_root_degrades_gracefully() {
+    let registry = cell_content::ContentRegistry::with_roots(None, None);
+    assert!(registry.load_font_manifest().is_err());
+    let mut manager = FontManager::empty();
+    let _ = manager.register_system_fonts();
+    let _ = manager.resolve_font(&FontRequest::default());
 }
 
 #[cfg(test)]

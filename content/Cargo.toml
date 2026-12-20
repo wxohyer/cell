@@ -1,0 +1,15 @@
+[package]
+name = "cell_content"
+version = "0.1.0"
+edition = "2024"
+description = "External content root discovery, manifest schemas, and verified lazy asset loading for Cell"
+
+[dependencies]
+hex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

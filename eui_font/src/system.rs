@@ -122,6 +122,46 @@ pub(crate) fn register_system_fonts(manager: &mut FontManager) -> FontRegistrati
             &mut report,
         );
     }
+    for family in platform_monospace_families() {
+        register_named(
+            manager,
+            &database,
+            &mut registered,
+            family,
+            FontClass::Monospace,
+            &mut report,
+        );
+        register_named_variant(
+            manager,
+            &database,
+            &mut registered,
+            family,
+            FontClass::Monospace,
+            FontWeight::SEMIBOLD,
+            FontStyle::Normal,
+            &mut report,
+        );
+        register_named_variant(
+            manager,
+            &database,
+            &mut registered,
+            family,
+            FontClass::Monospace,
+            FontWeight::REGULAR,
+            FontStyle::Italic,
+            &mut report,
+        );
+        register_named_variant(
+            manager,
+            &database,
+            &mut registered,
+            family,
+            FontClass::Monospace,
+            FontWeight::SEMIBOLD,
+            FontStyle::Italic,
+            &mut report,
+        );
+    }
     register_query(
         manager,
         &database,
@@ -349,4 +389,23 @@ fn platform_fallback_families() -> &'static [&'static str] {
         "WenQuanYi Micro Hei",
         "Droid Sans Fallback",
     ]
+}
+
+#[cfg(target_os = "macos")]
+fn platform_monospace_families() -> &'static [&'static str] {
+    &["SF Mono", "Menlo", "Monaco"]
+}
+
+#[cfg(target_os = "windows")]
+fn platform_monospace_families() -> &'static [&'static str] {
+    &["Cascadia Mono", "Consolas"]
+}
+
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(target_os = "macos"),
+    not(target_os = "windows")
+))]
+fn platform_monospace_families() -> &'static [&'static str] {
+    &["JetBrains Mono", "DejaVu Sans Mono", "Liberation Mono"]
 }

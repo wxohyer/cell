@@ -8,13 +8,13 @@ fn fonts() -> Vec<(&'static str, FontAtlas)> {
     web_manager
         .register_font(
             "QA CellSimsunFallback",
-            include_bytes!("../assets/fonts/simsun.ttf"),
+            include_bytes!("../../cell_content/runtime/fonts/simsun.ttf"),
         )
         .unwrap();
     web_manager
         .register_font(
             "QA Inter fallback",
-            include_bytes!("../assets/fonts/inter/Inter-Regular.ttf"),
+            include_bytes!("../../cell_content/runtime/fonts/inter/Inter-Regular.ttf"),
         )
         .unwrap();
     web_manager.set_default_family(
@@ -44,7 +44,7 @@ fn fonts() -> Vec<(&'static str, FontAtlas)> {
         manager
             .register_font(
                 "QA Inter fallback",
-                include_bytes!("../assets/fonts/inter/Inter-Regular.ttf"),
+                include_bytes!("../../cell_content/runtime/fonts/inter/Inter-Regular.ttf"),
             )
             .unwrap();
         manager.set_default_family(

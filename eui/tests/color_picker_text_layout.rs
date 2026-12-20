@@ -9,13 +9,13 @@ fn web_font() -> FontAtlas {
     manager
         .register_font(
             "QA CellSimsunFallback",
-            include_bytes!("../assets/fonts/simsun.ttf"),
+            include_bytes!("../../cell_content/runtime/fonts/simsun.ttf"),
         )
         .unwrap();
     manager
         .register_font(
             "QA Inter fallback",
-            include_bytes!("../assets/fonts/inter/Inter-Regular.ttf"),
+            include_bytes!("../../cell_content/runtime/fonts/inter/Inter-Regular.ttf"),
         )
         .unwrap();
     manager.set_default_family(
@@ -44,7 +44,7 @@ fn native_font() -> FontAtlas {
     manager
         .register_font(
             "QA Inter fallback",
-            include_bytes!("../assets/fonts/inter/Inter-Regular.ttf"),
+            include_bytes!("../../cell_content/runtime/fonts/inter/Inter-Regular.ttf"),
         )
         .unwrap();
     manager.set_default_family(

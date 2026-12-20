@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 /// 字体字节的来源所有权：静态资源、共享应用字节或按需访问的系统数据库映射。
 pub(super) enum FaceBytes {
+    #[allow(dead_code)]
     Static(&'static [u8]),
     Application(Arc<[u8]>),
     #[cfg(not(target_arch = "wasm32"))]
@@ -12,6 +13,13 @@ pub(super) enum FaceBytes {
         database: Arc<fontdb::Database>,
         id: fontdb::ID,
         stamp: Option<FileStamp>,
+    },
+    #[cfg(not(target_arch = "wasm32"))]
+    ExternalFile {
+        path: std::path::PathBuf,
+        expected_sha256: Option<[u8; 32]>,
+        hint_compat_loopcall: bool,
+        loaded: Arc<std::sync::OnceLock<Result<(Arc<[u8]>, FileStamp), FontLoadError>>>,
     },
 }
 
@@ -31,6 +39,31 @@ impl FaceData {
         });
         source.with_bytes(|bytes| validate_metadata(bytes, collection_index).map(|_| ()))?;
         Ok(source)
+    }
+
+    /// 惰性登记外部后备字体：启动阶段零磁盘 I/O，首次真正命中时再校验读取。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn new_lazy_external(
+        path: std::path::PathBuf,
+        collection_index: u32,
+        expected_sha256: Option<[u8; 32]>,
+        hint_compat_loopcall: bool,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            key: uuid::Uuid::new_v4(),
+            collection_index,
+            bytes: FaceBytes::ExternalFile {
+                path,
+                expected_sha256,
+                hint_compat_loopcall,
+                loaded: Arc::new(std::sync::OnceLock::new()),
+            },
+        })
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub fn is_external_loaded(&self) -> bool {
+        matches!(&self.bytes, FaceBytes::ExternalFile { loaded, .. } if loaded.get().is_some())
     }
 
     pub fn with_bytes<T>(
@@ -57,6 +90,36 @@ impl FaceData {
                 if let Some(stamp) = stamp {
                     stamp.check()?;
                 }
+                result
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            FaceBytes::ExternalFile {
+                path,
+                expected_sha256,
+                loaded,
+                ..
+            } => {
+                let entry = loaded.get_or_init(|| {
+                    let raw = cell_content::read_bounded_file(path, cell_content::MAX_FONT_BYTES)
+                        .map_err(|_| FontLoadError::Invalid("external fallback font file is unavailable"))?;
+                    if let Some(expected) = expected_sha256 {
+                        let actual = cell_content::decode_sha256_hex(&cell_content::sha256_hex(&raw))
+                            .map_err(|_| FontLoadError::Invalid("external fallback font digest failed"))?;
+                        if &actual != expected {
+                            return Err(FontLoadError::Invalid("external fallback font sha256 mismatch"));
+                        }
+                    }
+                    let stamp = FileStamp::read(path)?;
+                    validate_metadata(&raw, self.collection_index)?;
+                    Ok((Arc::from(raw), stamp))
+                });
+                let (bytes, stamp) = match entry {
+                    Ok(pair) => pair,
+                    Err(error) => return Err(*error),
+                };
+                stamp.check()?;
+                let result = action(bytes);
+                stamp.check()?;
                 result
             }
         }
@@ -118,7 +181,7 @@ impl FaceData {
                 FaceBytes::Static(existing) => *existing == bytes,
                 FaceBytes::Application(existing) => existing.as_ref() == bytes,
                 #[cfg(not(target_arch = "wasm32"))]
-                FaceBytes::System { .. } => false,
+                FaceBytes::System { .. } | FaceBytes::ExternalFile { .. } => false,
             }
     }
     /// 不同 TTC 字体面身份复用不可变原始字节。
@@ -140,8 +203,8 @@ impl FaceData {
 #[cfg(test)]
 pub(super) fn test_two_face_collection() -> Vec<u8> {
     let fonts: [&[u8]; 2] = [
-        include_bytes!("../../eui/assets/fonts/inter/Inter-Regular.ttf"),
-        include_bytes!("../../eui/assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"),
+        include_bytes!("../../cell_content/runtime/fonts/inter/Inter-Regular.ttf"),
+        include_bytes!("../../cell_content/runtime/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"),
     ];
     let mut collection = vec![0u8; 20];
     collection[0..4].copy_from_slice(b"ttcf");

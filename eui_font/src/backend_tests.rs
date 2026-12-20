@@ -4,7 +4,7 @@ mod hint_compatibility_tests {
     use crate::data::{FaceBytes, FaceData};
     use skrifa::raw::tables::glyf::Glyph;
 
-    const INTER: &[u8] = include_bytes!("../../eui/assets/fonts/inter/Inter-Regular.ttf");
+    const INTER: &[u8] = include_bytes!("../../cell_content/runtime/fonts/inter/Inter-Regular.ttf");
 
     fn inter() -> BackendFace {
         BackendFace::new(FaceData::new(FaceBytes::Static(INTER), 0).unwrap())
@@ -206,8 +206,13 @@ mod hint_compatibility_tests {
     #[test]
     fn monospace_loopcall_retry_is_local_to_the_bundled_face_and_failed_glyph() {
         const MONO: &[u8] =
-            include_bytes!("../../eui/assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf");
-        let bundled = BackendFace::new(FaceData::new(FaceBytes::Static(MONO), 0).unwrap());
+            include_bytes!("../../cell_content/runtime/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf");
+        let manager = crate::FontManager::new();
+        let mono_id = manager
+            .resolve_font(&crate::FontRequest::role(crate::FontRole::Monospace))
+            .font
+            .expect("external monospace fallback registered");
+        let bundled = BackendFace::new(manager.candidate_source(mono_id).unwrap());
         let external =
             BackendFace::new(FaceData::new(FaceBytes::Application(MONO.into()), 0).unwrap());
         let limits = BackendLimits::default();

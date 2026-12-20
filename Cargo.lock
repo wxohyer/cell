@@ -796,6 +796,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cell_content"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "cell_core"
 version = "0.1.0"
 dependencies = [
@@ -822,6 +834,7 @@ dependencies = [
  "cell_audio",
  "cell_blueprint_function",
  "cell_blueprint_function_wasm",
+ "cell_content",
  "cell_editor_host",
  "cell_editor_protocol",
  "cell_graphics",
@@ -2106,6 +2119,7 @@ dependencies = [
 name = "eui_font"
 version = "0.1.0"
 dependencies = [
+ "cell_content",
  "cell_graphics",
  "fontdb",
  "harfrust",

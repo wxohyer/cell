@@ -17,13 +17,19 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::{FontId, FontLoadError};
 
+#[allow(dead_code)]
 const BUILTIN_FAMILY: &str = "Cell SimSun Fallback";
+#[allow(dead_code)]
 const UI_FAMILY: &str = "Cell Inter";
+#[allow(dead_code)]
 const MONOSPACE_FAMILY: &str = "Cell JetBrains Mono";
 /// 显式数学专用字族，不加入普通 UI 后备链。
 #[doc(hidden)]
 pub const MATH_FAMILY: &str = "Cell Math";
-include!(concat!(env!("OUT_DIR"), "/bundled_fonts.rs"));
+#[cfg(not(target_arch = "wasm32"))]
+const JETBRAINS_MONO_REGULAR_SHA256: [u8; 32] = [0xe6, 0xfd, 0x0d, 0x7e, 0x91, 0x55, 0x0b, 0x3e, 0xd2, 0xb7, 0x35, 0xd4, 0x31, 0x24, 0x74, 0x36, 0x2c, 0x47, 0x16, 0xed, 0xc4, 0xfc, 0x05, 0x77, 0xa0, 0xf6, 0x1e, 0xd7, 0x82, 0xd5, 0xae, 0xd1];
+#[cfg(not(target_arch = "wasm32"))]
+const JETBRAINS_MONO_SEMIBOLD_SHA256: [u8; 32] = [0x12, 0xd4, 0xb1, 0x8f, 0xe6, 0xe1, 0xaf, 0x52, 0x8e, 0x4b, 0xea, 0x69, 0xcb, 0x09, 0x97, 0xae, 0xff, 0x22, 0xf9, 0xe5, 0x2f, 0xcc, 0xff, 0xcf, 0x66, 0x34, 0x2d, 0xd8, 0x8a, 0xa3, 0x2a, 0xb8];
 
 /// 目录拥有的不可变来源载荷。平台映射/数据库堆不可观测，不报告为零；
 /// TTC 字体面共享应用字节拥有者。
@@ -44,7 +50,7 @@ pub struct FontSourceMemoryStats {
 pub enum FontSourceKind {
     Application,
     System,
-    BuiltIn,
+    BundledFallback,
 }
 
 /// 样式与字体请求接受的通用字族和命名字族选择器。
@@ -353,73 +359,122 @@ impl Drop for FontManager {
 }
 
 impl FontManager {
-    /// 创建具有确定性 UI、等宽字体和最终 Cell 内置 CJK 后备的管理器。
-    /// 损坏的内置字体会被跳过，避免阻止 UI 启动。
+    /// 创建登记外部后备字体清单的管理器（启动零磁盘读取，缺目录时优雅降级）。
     pub fn new() -> Self {
         let mut manager = Self::empty();
-        manager.register_bundled_defaults();
-        if let Ok(data) = bundled_source(Bundled::Chinese)
-            && let Ok(id) = manager.database.register_data(
-                BUILTIN_FAMILY.to_owned(),
-                FontSourceKind::BuiltIn,
-                data,
-                FontWeight::REGULAR,
-                FontStyle::Normal,
-            )
-        {
-            manager.built_in = Some(id);
-        }
-        // 在原五个内置字体后追加，保持 FontId 稳定。
-        // 注册仅保留不可变字节和元数据，轮廓保持惰性。
-        manager.register_bundled_math();
+        let _ = manager.register_default_external_fallbacks();
         manager
     }
 
-    fn register_bundled_math(&mut self) {
-        for (source, style) in [
-            (Bundled::MathRegular, FontStyle::Normal),
-            (Bundled::MathItalic, FontStyle::Italic),
-        ] {
-            if let Ok(data) = bundled_source(source) {
-                let _ = self.database.register_data(
-                    MATH_FAMILY.to_owned(),
-                    FontSourceKind::Application,
-                    data,
-                    FontWeight::REGULAR,
-                    style,
-                );
+    /// 从进程默认的外部内容目录加载后备字体清单（仅登记元数据，不读取 TTF 字节）。
+    pub fn register_default_external_fallbacks(&mut self) -> FontRegistrationReport {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            match cell_content::ContentRegistry::global().load_font_manifest() {
+                Ok(loaded) => self.register_external_fallback_manifest(&loaded),
+                Err(error) => FontRegistrationReport {
+                    registered: 0,
+                    skipped: 0,
+                    warnings: vec![format!(
+                        "external fallback font manifest unavailable ({error}); relying on system/application fonts"
+                    )],
+                },
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            FontRegistrationReport {
+                warnings: vec![
+                    "wasm external fallback fonts are loaded asynchronously via host fetch".into(),
+                ],
+                ..FontRegistrationReport::default()
             }
         }
     }
 
-    fn register_bundled_defaults(&mut self) {
-        for (source, weight, monospace) in [
-            (Bundled::UiRegular, FontWeight::REGULAR, false),
-            (Bundled::UiSemibold, FontWeight::SEMIBOLD, false),
-            (Bundled::MonoRegular, FontWeight::REGULAR, true),
-            (Bundled::MonoSemibold, FontWeight::SEMIBOLD, true),
-        ] {
-            if let Ok(data) = bundled_source(source)
-                && let Ok(id) = self.database.register_data(
-                    if monospace {
-                        MONOSPACE_FAMILY
-                    } else {
-                        UI_FAMILY
-                    }
-                    .to_owned(),
-                    FontSourceKind::Application,
-                    data,
-                    weight,
-                    FontStyle::Normal,
-                )
+    /// 按外部字体清单惰性登记后备字体（零磁盘 I/O，首次真正命中时再按 SHA-256 校验读取）。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn register_external_fallback_manifest(
+        &mut self,
+        loaded: &cell_content::LoadedFontManifest,
+    ) -> FontRegistrationReport {
+        use cell_content::{FontManifestRole, FontManifestStyle, HintCompatProfile};
+
+        let mut report = FontRegistrationReport::default();
+        for entry in &loaded.manifest.fonts {
+            let path = match loaded.resolve_font_path(entry) {
+                Ok(path) => path,
+                Err(error) => {
+                    report.skipped += 1;
+                    report.warnings.push(format!(
+                        "skipped external font '{}': {error}",
+                        entry.id
+                    ));
+                    continue;
+                }
+            };
+            let expected_sha256 = match cell_content::decode_sha256_hex(&entry.sha256) {
+                Ok(hash) => Some(hash),
+                Err(error) => {
+                    report.skipped += 1;
+                    report.warnings.push(format!(
+                        "skipped external font '{}': {error}",
+                        entry.id
+                    ));
+                    continue;
+                }
+            };
+            let hint_compat_loopcall =
+                entry.hint_compat_profile == Some(HintCompatProfile::JetbrainsMonoLoopcall);
+            let data = FaceData::new_lazy_external(
+                path,
+                entry.collection_index,
+                expected_sha256,
+                hint_compat_loopcall,
+            );
+            let style = match entry.style {
+                FontManifestStyle::Normal => FontStyle::Normal,
+                FontManifestStyle::Italic => FontStyle::Italic,
+            };
+            let weight = FontWeight(entry.weight);
+            let (family, source_kind) = match entry.role {
+                FontManifestRole::Ui => (entry.family.clone(), FontSourceKind::BundledFallback),
+                FontManifestRole::Monospace => {
+                    (entry.family.clone(), FontSourceKind::BundledFallback)
+                }
+                FontManifestRole::CjkFallback => {
+                    (entry.family.clone(), FontSourceKind::BundledFallback)
+                }
+                FontManifestRole::Math => (MATH_FAMILY.to_owned(), FontSourceKind::Application),
+            };
+            match self
+                .database
+                .register_data(family, source_kind, data, weight, style)
             {
-                if monospace {
-                    self.push_monospace(id);
-                } else {
-                    self.push_system_ui(id);
+                Ok(id) => {
+                    match entry.role {
+                        FontManifestRole::Ui => self.push_system_ui(id),
+                        FontManifestRole::Monospace => self.push_monospace(id),
+                        FontManifestRole::CjkFallback => {
+                            self.request_chains.clear();
+                            self.built_in = Some(id);
+                        }
+                        FontManifestRole::Math => {
+                            self.request_chains.clear();
+                        }
+                    }
+                    report.registered += 1;
+                }
+                Err(error) => {
+                    report.skipped += 1;
+                    report.warnings.push(format!(
+                        "failed to register external font '{}': {error}",
+                        entry.id
+                    ));
                 }
             }
         }
+        report
     }
 
     /// 创建无字体面的管理器，仍初始化角色默认字族；用于显式控制字体来源的宿主。
@@ -443,13 +498,14 @@ impl FontManager {
         }
     }
 
-    /// 创建 EUI 场景复用的缓存平台默认管理器。
+    /// 创建 EUI 场景复用的缓存平台默认管理器：系统原生字体优先，外部后备字体惰性兜底。
     pub fn platform_default() -> Self {
         static PLATFORM_DEFAULT: OnceLock<FontManager> = OnceLock::new();
         PLATFORM_DEFAULT
             .get_or_init(|| {
-                let mut manager = Self::new();
+                let mut manager = Self::empty();
                 let _ = manager.register_system_fonts();
+                let _ = manager.register_default_external_fallbacks();
                 manager
             })
             .clone()
@@ -641,7 +697,7 @@ impl FontManager {
                 .faces
                 .get(id.0 as usize)
                 .map(|face| face_rank(face, request))
-                .unwrap_or((FontSourceKind::BuiltIn, 1, u16::MAX))
+                .unwrap_or((FontSourceKind::BundledFallback, 1, u16::MAX))
         });
         ids
     }
@@ -777,6 +833,16 @@ impl FontManager {
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 FaceBytes::System { .. } => stats.system_face_sources += 1,
+                #[cfg(not(target_arch = "wasm32"))]
+                FaceBytes::ExternalFile { loaded, .. } => {
+                    if let Some(Ok((bytes, _))) = loaded.get()
+                        && applications.insert((bytes.as_ptr() as usize, bytes.len()))
+                    {
+                        stats.application_owners += 1;
+                        stats.application_bytes =
+                            stats.application_bytes.saturating_add(bytes.len());
+                    }
+                }
             }
         }
         stats.source_faces = faces.len();
@@ -815,6 +881,18 @@ impl FontManager {
                         database: database.clone(),
                         id: *id,
                         stamp: stamp.clone(),
+                    },
+                    #[cfg(not(target_arch = "wasm32"))]
+                    FaceBytes::ExternalFile {
+                        path,
+                        expected_sha256,
+                        hint_compat_loopcall,
+                        loaded,
+                    } => FaceBytes::ExternalFile {
+                        path: path.clone(),
+                        expected_sha256: *expected_sha256,
+                        hint_compat_loopcall: *hint_compat_loopcall,
+                        loaded: loaded.clone(),
                     },
                 };
                 Arc::new(FaceData {
@@ -954,7 +1032,7 @@ impl FontManager {
                 status: FontResolutionStatus::Unresolved,
             };
         };
-        let status = if face.source == FontSourceKind::BuiltIn {
+        let status = if face.source == FontSourceKind::BundledFallback {
             FontResolutionStatus::BuiltInFallback
         } else if fallback {
             FontResolutionStatus::Fallback
@@ -997,7 +1075,7 @@ impl FontSourceRecoveryFixture {
         std::fs::create_dir(&directory).unwrap();
         let path = directory.join("primary.ttf");
         let hidden = directory.join("primary-unavailable.ttf");
-        std::fs::write(&path, MONOSPACE_REGULAR_FONT).unwrap();
+        std::fs::write(&path, read_fixture_font_by_id("cell-jetbrains-mono-regular")).unwrap();
         let mut database = fontdb::Database::new();
         database.load_font_file(&path).unwrap();
         let id = database.faces().next().unwrap().id;
@@ -1013,7 +1091,7 @@ impl FontSourceRecoveryFixture {
             )
             .unwrap();
         let fallback = manager
-            .register_font("Stable Inter", UI_REGULAR_FONT)
+            .register_font("Stable Inter", &read_fixture_font_by_id("cell-inter-regular"))
             .unwrap();
         manager.set_default_family(FontRole::Ui, Self::families());
         let primary_source = manager.source_identity(primary).unwrap();
@@ -1087,39 +1165,41 @@ fn deduplicate(ids: &mut Vec<FontId>) {
     ids.retain(|id| seen.insert(*id));
 }
 
-/// 内置字体资源索引，供稳定默认目录和测试夹具定位不可变源字节。
-#[derive(Clone, Copy)]
-enum Bundled {
-    UiRegular,
-    UiSemibold,
-    MonoRegular,
-    MonoSemibold,
-    Chinese,
-    MathRegular,
-    MathItalic,
-}
-/// 只在 hint 失败后核实编译期字体来源，不以外部可指定的字族名或 FontId 授权。
+/// 只在 hint 失败后核实经清单 SHA-256 校验的官方 JetBrains Mono 来源，
+/// 不以外部可指定的字族名或 FontId 授权。
 pub(super) fn is_bundled_monospace(source: &FaceData) -> bool {
-    source.collection_index == 0
-        && matches!(&source.bytes, FaceBytes::Static(bytes)
-            if *bytes == MONOSPACE_REGULAR_FONT || *bytes == MONOSPACE_SEMIBOLD_FONT)
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        source.collection_index == 0
+            && matches!(
+                &source.bytes,
+                FaceBytes::ExternalFile {
+                    hint_compat_loopcall: true,
+                    expected_sha256: Some(hash),
+                    ..
+                } if *hash == JETBRAINS_MONO_REGULAR_SHA256 || *hash == JETBRAINS_MONO_SEMIBOLD_SHA256
+            )
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = source;
+        false
+    }
 }
 
-fn bundled_source(which: Bundled) -> Result<Arc<FaceData>, FontLoadError> {
-    static SOURCES: OnceLock<[Result<Arc<FaceData>, FontLoadError>; 7]> = OnceLock::new();
-    SOURCES.get_or_init(|| {
-        [
-            UI_REGULAR_FONT,
-            UI_SEMIBOLD_FONT,
-            MONOSPACE_REGULAR_FONT,
-            MONOSPACE_SEMIBOLD_FONT,
-            BUILTIN_FONT,
-            MATH_REGULAR_FONT,
-            MATH_ITALIC_FONT,
-        ]
-        .map(|bytes| FaceData::new(FaceBytes::Static(bytes), 0))
-    })[which as usize]
-        .clone()
+#[cfg(all(any(test, feature = "test-support"), not(target_arch = "wasm32")))]
+pub(super) fn read_fixture_font_by_id(id: &str) -> Vec<u8> {
+    let loaded = cell_content::ContentRegistry::global()
+        .load_font_manifest()
+        .expect("workspace cell_content fonts manifest should exist for tests");
+    let entry = loaded
+        .manifest
+        .fonts
+        .iter()
+        .find(|font| font.id == id)
+        .unwrap_or_else(|| panic!("fixture font '{id}' missing from manifest"));
+    let path = loaded.resolve_font_path(entry).expect("valid font path");
+    std::fs::read(path).expect("read fixture font")
 }
 
 /// 仅供测试的字体准备结果，拥有选中字体租约及字符到本地 FontId 的映射。
@@ -1138,9 +1218,10 @@ impl PreparedFonts {
             .unwrap_or(0)
     }
 }
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(super) fn test_font_bytes() -> &'static [u8] {
-    UI_REGULAR_FONT
+    static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
+    BYTES.get_or_init(|| read_fixture_font_by_id("cell-inter-regular"))
 }
 
 #[cfg(test)]

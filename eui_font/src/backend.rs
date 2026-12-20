@@ -502,6 +502,8 @@ impl BackendFace {
             FaceBytes::Application(_) => "application",
             #[cfg(not(target_arch = "wasm32"))]
             FaceBytes::System { .. } => "system",
+            #[cfg(not(target_arch = "wasm32"))]
+            FaceBytes::ExternalFile { .. } => "external_fallback",
         };
         let mut path = None::<String>;
         #[cfg(not(target_arch = "wasm32"))]

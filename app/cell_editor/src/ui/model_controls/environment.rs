@@ -165,18 +165,23 @@ async fn prepare(source: EnvironmentSource, flag: Arc<AtomicBool>) -> Reply {
             }));
         }
         EnvironmentSource::Preset(index, resolution) => {
-            let bytes: &[u8] = match index {
-                10 => include_bytes!("hdr/forest_slope.hdr"),
-                11 => include_bytes!("hdr/venice_sunset.hdr"),
-                12 => include_bytes!("hdr/lebombo.hdr"),
-                _ => return Err("未知 HDR 环境".into()),
-            };
-            return Ok(Some(PreparedLight {
-                index,
-                resolution,
-                name: None,
-                environment: decode(bytes, resolution, &cancelled)?,
-            }));
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let bytes = cell_content::ContentRegistry::global()
+                    .read_environment_hdr(index)
+                    .map_err(|error| format!("加载外部 HDR 环境失败: {error}"))?;
+                return Ok(Some(PreparedLight {
+                    index,
+                    resolution,
+                    name: None,
+                    environment: decode(&bytes, resolution, &cancelled)?,
+                }));
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = (index, resolution);
+                return Err("Web 端 HDR 环境贴图需通过外部静态资源加载".into());
+            }
         }
         #[cfg(not(target_arch = "wasm32"))]
         EnvironmentSource::File(path, resolution) => (

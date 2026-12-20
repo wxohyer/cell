@@ -2,24 +2,24 @@ use std::{fs, path::Path};
 
 /// 构建校验与生成 include_bytes 常量共用的运行字体清单。
 pub const RUNTIME_FONTS: &[(&str, &str)] = &[
-    ("BUILTIN_FONT", "assets/fonts/simsun.ttf"),
-    ("UI_REGULAR_FONT", "assets/fonts/inter/Inter-Regular.ttf"),
-    ("UI_SEMIBOLD_FONT", "assets/fonts/inter/Inter-SemiBold.ttf"),
+    ("BUILTIN_FONT", "runtime/fonts/simsun.ttf"),
+    ("UI_REGULAR_FONT", "runtime/fonts/inter/Inter-Regular.ttf"),
+    ("UI_SEMIBOLD_FONT", "runtime/fonts/inter/Inter-SemiBold.ttf"),
     (
         "MONOSPACE_REGULAR_FONT",
-        "assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf",
+        "runtime/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf",
     ),
     (
         "MONOSPACE_SEMIBOLD_FONT",
-        "assets/fonts/jetbrains-mono/JetBrainsMono-SemiBold.ttf",
+        "runtime/fonts/jetbrains-mono/JetBrainsMono-SemiBold.ttf",
     ),
     (
         "MATH_REGULAR_FONT",
-        "assets/fonts/katex/KaTeX_Main-Regular.ttf",
+        "runtime/fonts/katex/KaTeX_Main-Regular.ttf",
     ),
     (
         "MATH_ITALIC_FONT",
-        "assets/fonts/katex/KaTeX_Math-Italic.ttf",
+        "runtime/fonts/katex/KaTeX_Math-Italic.ttf",
     ),
 ];
 
@@ -35,7 +35,7 @@ pub fn validate_runtime_fonts(root: &Path) -> Result<(), String> {
         })?;
         if bytes.starts_with(b"version https://git-lfs.github.com/spec/v1") {
             return Err(format!(
-                "required EUI font {} is an unresolved Git LFS pointer; run git lfs checkout 'eui/assets/fonts/**'",
+                "required EUI font {} is an unresolved Git LFS pointer; run git lfs checkout 'eui/runtime/fonts/**'",
                 path.display()
             ));
         }

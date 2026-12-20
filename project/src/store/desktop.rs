@@ -885,21 +885,6 @@ impl ProjectStoreProvider for DesktopProjectStoreProvider {
         Box::pin(self.create_project_transaction(request, None))
     }
 
-    fn read_saved_open_preview(
-        &self,
-        locator: ProjectLocator,
-    ) -> ProjectStoreFuture<'_, Option<crate::ProjectSavedOpenPreview>> {
-        Box::pin(async move {
-            let ProjectLocator::DesktopPath(root) = locator else {
-                return Ok(None);
-            };
-            if self.read_admission.is_some() || self.registry.current(&root).is_some() {
-                return Ok(None);
-            }
-            crate::reference_format::open_preview::read(root).await
-        })
-    }
-
     fn open_project(
         &self,
         locator: ProjectLocator,

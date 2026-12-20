@@ -105,20 +105,6 @@ impl ControlReservation {
         coverage.require_projection_room(0, (257u64) << 20, (257u64) << 20)?;
         Ok(bounds)
     }
-    pub(crate) fn validate_generation(&self, head: &Head, pending: u64) -> Result<()> {
-        // At most one publication per queued event, plus a structural coverage
-        // job. Reserve two HEAD generations per job before author acceptance.
-        let jobs = pending
-            .checked_add(2)
-            .ok_or_else(|| budget("publication generation reservation"))?;
-        head.storage_generation
-            .checked_add(
-                jobs.checked_mul(2)
-                    .ok_or_else(|| budget("publication generation reservation"))?,
-            )
-            .ok_or_else(|| budget("publication generation exhausted"))?;
-        Ok(())
-    }
     /// Lock the initial bounded publication phase before metadata work starts.
     /// This guarantees one publication, not unbounded IO fault recovery. An
     /// explicit resume funds missing phase allowance from the SAME remaining

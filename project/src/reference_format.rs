@@ -20,7 +20,6 @@ pub(crate) use history_ledger::{HistoryLedger, reserve_reuse_tree_insert};
 pub(crate) use live_source::LiveSource;
 mod index;
 mod load;
-pub(crate) use load::CleanSavedEntrypointSource;
 #[cfg(test)]
 pub(crate) use load::{
     cold_ready_final_reads_active, cold_ready_final_receipt, cold_ready_moved_reads_active,
@@ -31,7 +30,6 @@ pub(crate) use load::{
     cold_reuse_probe, reset_cold_reuse_probe, reset_saved_image_reuse_probe,
     saved_image_reuse_probe,
 };
-pub(crate) mod open_preview;
 mod pack_store;
 mod publication;
 mod quota_set;
@@ -50,7 +48,6 @@ mod resource_archive;
 mod save_replay;
 mod save_witness;
 pub(crate) use resource_archive::read_mixed_raw;
-pub(crate) use save_witness::VerifiedResourceSource;
 mod saved_anchor;
 pub(crate) use save_replay::{
     AssetPathsReplay, SaveReplayKind, interpret_effect as interpret_save_effect,

@@ -92,7 +92,7 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
         context: cell_storage::OperationContext,
     ) -> ProjectSessionFuture<'_, crate::ProjectPreparedCommand> {
         Box::pin(async move {
-            let mut original = Some((seal, graph));
+            let original = Some((seal, graph));
             let request = ProjectCommandRequest {
                 command_id: SystemIdGenerator.generate(),
                 expected_revision,

@@ -16,19 +16,6 @@ impl ProjectChangeSet {
             ),
         }
     }
-    pub(super) fn recovered(data: ProjectChangeSetData) -> Self {
-        Self {
-            data: Arc::new(data),
-            reference_entry: None,
-            asset_path_catalogs: None,
-            resource_archives: None,
-            resource_folders: None,
-            resource_settings: None,
-            origin: crate::entry_origin::EntryOrigin::Unproven(
-                crate::entry_origin::UnprovenReason::RecoveryRecord,
-            ),
-        }
-    }
     /// 派生缓存只接受原Entry已绑定且重新typed编码相等的Catalog；不产生新的权威。
     pub(crate) fn with_asset_path_catalogs(
         mut self,
@@ -81,19 +68,6 @@ impl ProjectChangeSet {
         self.asset_path_catalogs = Some(Arc::new(AssetPathCatalogProof { before, after }));
         Ok(self)
     }
-    pub(crate) fn asset_path_catalog(
-        &self,
-        reference: &crate::reference_format::ObjectRef,
-    ) -> Option<&Arc<db::ResourceCatalog>> {
-        let cache = self.asset_path_catalogs.as_ref()?;
-        if cache.before.0 == *reference {
-            Some(&cache.before.1)
-        } else if cache.after.0 == *reference {
-            Some(&cache.after.1)
-        } else {
-            None
-        }
-    }
 
     pub(crate) fn with_resource_archives(
         mut self,
@@ -141,19 +115,6 @@ impl ProjectChangeSet {
         b.resident(1024)?;
         self.resource_archives = Some(Arc::new((before, after)));
         Ok(self)
-    }
-    pub(crate) fn resource_archive(
-        &self,
-        reference: &crate::reference_format::ObjectRef,
-    ) -> Option<&Arc<crate::reference_format::ResourceArchive>> {
-        let pair = self.resource_archives.as_ref()?;
-        if pair.0.0 == *reference {
-            Some(&pair.0.1)
-        } else if pair.1.0 == *reference {
-            Some(&pair.1.1)
-        } else {
-            None
-        }
     }
 
     pub(crate) fn with_resource_folders(
@@ -208,19 +169,6 @@ impl ProjectChangeSet {
         self.resource_folders = Some(Arc::new((before, after)));
         Ok(self)
     }
-    pub(crate) fn resource_folders(
-        &self,
-        reference: &crate::reference_format::ObjectRef,
-    ) -> Option<&Arc<crate::reference_format::Folders>> {
-        let pair = self.resource_folders.as_ref()?;
-        if pair.0.0 == *reference {
-            Some(&pair.0.1)
-        } else if pair.1.0 == *reference {
-            Some(&pair.1.1)
-        } else {
-            None
-        }
-    }
 
     pub(crate) fn with_resource_settings(
         mut self,
@@ -263,19 +211,6 @@ impl ProjectChangeSet {
         b.resident(1024)?;
         self.resource_settings = Some(Arc::new((before, after)));
         Ok(self)
-    }
-    pub(crate) fn resource_settings(
-        &self,
-        reference: &crate::reference_format::ObjectRef,
-    ) -> Option<&Arc<db::ProjectSettings>> {
-        let pair = self.resource_settings.as_ref()?;
-        if pair.0.0 == *reference {
-            Some(&pair.0.1)
-        } else if pair.1.0 == *reference {
-            Some(&pair.1.1)
-        } else {
-            None
-        }
     }
 
     pub(crate) fn from_reference_selection(
@@ -345,27 +280,6 @@ impl ProjectChangeSet {
         self.origin = crate::entry_origin::EntryOrigin::Single(producer);
         Ok(self)
     }
-    /// Sole production caller is in-process tail_change, rebuilding a record
-    /// from its exact source entry. Equal logical ID is only a sanity check,
-    /// never sufficient provenance for an ordinary legacy reader/import.
-    pub(crate) fn with_contextual_origin_from(
-        mut self,
-        source: &Self,
-    ) -> Result<Self, crate::ProjectCommandError> {
-        if self.id != source.id
-            || self.origin
-                != crate::entry_origin::EntryOrigin::Unproven(
-                    crate::entry_origin::UnprovenReason::RecoveryRecord,
-                )
-        {
-            return Err(crate::ProjectCommandError::new(
-                crate::ProjectErrorCode::InvalidRequest,
-                "contextual origin requires same in-process recovery source",
-            ));
-        }
-        self.origin = source.origin.clone();
-        Ok(self)
-    }
     #[cfg(test)]
     pub(crate) fn shares_payload_with(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
@@ -401,180 +315,6 @@ impl ProjectChangeSet {
     pub(crate) fn shares_domain_diff_payloads_with(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.forward_changes, &other.forward_changes)
             && Arc::ptr_eq(&self.reverse_changes, &other.reverse_changes)
-    }
-    /// Rebase save-only metadata while preserving the original command identity,
-    /// payloads, mappings and permission requirements. No author effect is replayed.
-    pub(crate) fn rebase_publication_metadata(
-        &self,
-        author: &ProjectResourceState,
-        published: &ProjectResourceState,
-    ) -> Self {
-        let mut next = self.clone();
-        let mut operations = ChangeSet::new(self.id, self.label.clone());
-        if let Some(key) = &self.merge_key {
-            operations = operations.with_merge_key(key.clone());
-        }
-        let mut dirty_before = BTreeMap::new();
-        let mut dirty_after = BTreeMap::new();
-        // A cold domain edit captures the exact original body before its final
-        // replacement. After publication, Undo must keep that body resident:
-        // absence would instead fall back to the newly saved edited version.
-        let initial_bodies: BTreeMap<_, _> = self
-            .operations()
-            .windows(2)
-            .filter_map(|pair| match (&pair[0], &pair[1]) {
-                (
-                    ProjectResourceOperation::SetWorkingCopy {
-                        asset,
-                        before: None,
-                        after: Some(initial),
-                    },
-                    ProjectResourceOperation::SetWorkingCopy {
-                        asset: next_asset,
-                        before: Some(before),
-                        ..
-                    },
-                ) if asset == next_asset && initial == before => Some((*asset, initial.clone())),
-                _ => None,
-            })
-            .collect();
-        let saved_copy = |asset: &AssetId| {
-            let old = author.working_copies.get(asset)?;
-            let saved = published.working_copies.get(asset)?;
-            (old.dirty
-                && !saved.dirty
-                && old.domain == saved.domain
-                && old.revision == saved.revision)
-                .then_some(saved)
-        };
-        for mut operation in self.operations().iter().cloned() {
-            match &mut operation {
-                ProjectResourceOperation::SetWorkingCopy {
-                    asset,
-                    before,
-                    after,
-                } => {
-                    if let Some(saved) = saved_copy(asset) {
-                        if before.is_none()
-                            && let Some(initial) = initial_bodies.get(asset)
-                        {
-                            *before = Some(initial.clone());
-                        }
-                        for copy in before.iter_mut().chain(after.iter_mut()) {
-                            if copy.domain == saved.domain {
-                                copy.dirty = copy.revision != saved.revision;
-                                if !copy.dirty {
-                                    copy.bytes = saved.bytes.clone();
-                                }
-                            }
-                        }
-                        dirty_before.insert(*asset, before.as_ref().is_some_and(|copy| copy.dirty));
-                        dirty_after.insert(*asset, after.as_ref().is_some_and(|copy| copy.dirty));
-                    }
-                }
-                ProjectResourceOperation::ApplyDomainDelta {
-                    asset,
-                    before,
-                    after,
-                    reversed,
-                    ..
-                } => {
-                    if let Some(saved) = saved_copy(asset) {
-                        for copy in [&mut *before, &mut *after] {
-                            if copy.domain == saved.domain {
-                                copy.dirty = copy.revision != saved.revision;
-                            }
-                        }
-                        dirty_before
-                            .insert(*asset, if *reversed { after.dirty } else { before.dirty });
-                        dirty_after
-                            .insert(*asset, if *reversed { before.dirty } else { after.dirty });
-                    }
-                }
-                ProjectResourceOperation::SetAsset { id, before, after }
-                | ProjectResourceOperation::SetRetiredAsset { id, before, after } => {
-                    if let (Some(old), Some(saved)) = (
-                        author.catalog.assets.get(id),
-                        published.catalog.assets.get(id),
-                    ) {
-                        for record in before.iter_mut().chain(after.iter_mut()) {
-                            if record.current_revision == old.current_revision {
-                                record.current_revision = saved.current_revision;
-                            }
-                            if record.updated_at == old.updated_at {
-                                record.updated_at = saved.updated_at;
-                            }
-                        }
-                    }
-                }
-                ProjectResourceOperation::SetCatalogUpdatedAt { before, after } => {
-                    for value in [&mut *before, &mut *after] {
-                        if *value == author.catalog.updated_at {
-                            *value = published.catalog.updated_at;
-                        }
-                    }
-                }
-                _ => {}
-            }
-            operations.push(operation);
-        }
-        next.operations = operations;
-        let next_data = Arc::make_mut(&mut next.data);
-        for (changes, flags) in [
-            (&mut next_data.forward_changes, &dirty_after),
-            (&mut next_data.reverse_changes, &dirty_before),
-        ] {
-            let changed = changes.iter().any(|change| match change {
-                ProjectChange::WorkingCopyChanged { asset, dirty } => {
-                    flags.get(asset).is_some_and(|value| value != dirty)
-                }
-                ProjectChange::AssetRevisionChanged {
-                    asset,
-                    before,
-                    after,
-                } => author
-                    .catalog
-                    .assets
-                    .get(asset)
-                    .zip(published.catalog.assets.get(asset))
-                    .is_some_and(|(old, saved)| {
-                        (*before == old.current_revision && *before != saved.current_revision)
-                            || (*after == old.current_revision && *after != saved.current_revision)
-                    }),
-                _ => false,
-            });
-            if !changed {
-                continue;
-            }
-            for change in Arc::make_mut(changes) {
-                match change {
-                    ProjectChange::WorkingCopyChanged { asset, dirty } => {
-                        if let Some(value) = flags.get(asset) {
-                            *dirty = *value;
-                        }
-                    }
-                    ProjectChange::AssetRevisionChanged {
-                        asset,
-                        before,
-                        after,
-                    } => {
-                        if let (Some(old), Some(saved)) = (
-                            author.catalog.assets.get(asset),
-                            published.catalog.assets.get(asset),
-                        ) {
-                            if *before == old.current_revision {
-                                *before = saved.current_revision;
-                            }
-                            if *after == old.current_revision {
-                                *after = saved.current_revision;
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        next
     }
 
     /// O(1) owning capture of the formal recovery projection, not full ChangeSetData.
@@ -632,60 +372,4 @@ impl ProjectChangeSet {
         }
     }
 
-    pub(crate) fn from_recovery_record(
-        catalog: &db::ResourceCatalog,
-        record: crate::session_recovery::RecoveryHistoryRecord,
-    ) -> Self {
-        let mut operations = ChangeSet::new(record.id, record.label.clone());
-        if let Some(key) = &record.merge_key {
-            operations = operations.with_merge_key(key.clone());
-        }
-        for operation in record.operations {
-            operations.push(operation);
-        }
-        let mut forward_requirements = crate::authorization::requirements(
-            catalog,
-            operations.operations(),
-            &record.capability,
-            false,
-        );
-        forward_requirements.extend(record.forward_requirements);
-        forward_requirements.sort();
-        forward_requirements.dedup();
-        let mut reverse_requirements = crate::authorization::requirements(
-            catalog,
-            operations.operations(),
-            &record.capability,
-            true,
-        );
-        reverse_requirements.extend(record.reverse_requirements);
-        reverse_requirements.sort();
-        reverse_requirements.dedup();
-        let relation_evidence = crate::domain_relations::ProjectRelationEvidence {
-            objects: record.objects.clone(),
-            ..Default::default()
-        };
-        Self::recovered(ProjectChangeSetData {
-            id: record.id,
-            label: record.label,
-            merge_key: record.merge_key,
-            dependency_impact: ProjectDependencyImpact {
-                affected_assets: record.affected_assets.clone(),
-                blocking_dependents: Vec::new(),
-            },
-            affected_assets: record.affected_assets,
-            operations,
-            forward_changes: Arc::new(record.forward_changes),
-            reverse_changes: Arc::new(record.reverse_changes),
-            capability: record.capability,
-            new_objects: Arc::new(BTreeMap::new()),
-            staged_objects: Arc::new(BTreeMap::new()),
-            forward_requirements,
-            reverse_requirements,
-            external_inputs: None,
-            relation_evidence,
-            semantic_mapping: Vec::new(),
-            verified_domain_noop: false,
-        })
-    }
 }

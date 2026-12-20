@@ -18,18 +18,17 @@ pub(super) use metadata_and_topology::reserve_asset_record_payload_copies;
 pub(crate) use metadata_and_topology::{
     normalize_active_from_sparse, normalize_known_pins_from_sparse, project_resource_metadata,
     raw_resource_candidate, rebuild_reference_topology, reference_create_asset_id,
-    resource_change_id, resource_image_id, resource_projection_token, same_resource_metadata,
+    resource_change_id, resource_projection_token, same_resource_metadata,
 };
 #[cfg(test)]
 use metadata_and_topology::{project_owned_resource_metadata, reserve_active_business_records};
 
 pub(crate) use transition_and_finalize::{
-    allocation_eq, archive_from_state, copy_allocation, finalize_reference_resource_change,
-    is_topology_command, normalize_copy_proposal, rebuild_and_finalize_owned_candidate,
-    resource_transition_changes,
+    allocation_eq, copy_allocation, normalize_copy_proposal,
+    rebuild_and_finalize_owned_candidate, resource_transition_changes,
 };
 #[cfg(test)]
 use transition_and_finalize::{
-    finalize_resource_change_inner, into_resource_topology_endpoint,
-    require_partial_resource_proposal,
+    finalize_reference_resource_change, finalize_resource_change_inner,
+    into_resource_topology_endpoint, require_partial_resource_proposal,
 };

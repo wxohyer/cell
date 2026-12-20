@@ -139,9 +139,6 @@ where
     pub fn storage(&self) -> &S {
         self.storage.as_inner()
     }
-    pub(crate) fn storage_host(&self) -> crate::project_storage_host::ProjectStorageHost<S> {
-        self.storage.clone()
-    }
 
     pub const fn revision(&self) -> ProjectRevision {
         self.revision

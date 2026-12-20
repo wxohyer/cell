@@ -245,60 +245,15 @@ pub(crate) struct PendingRecoveryFrame {
 
 
 
-type RecoveryStorageFrame = (RecoveryFrame, Option<(BlobId, Vec<u8>)>);
 
 impl PendingRecoveryFrame {
-    pub(crate) fn with_checkpoint(mut self, change: &crate::ProjectChangeSet) -> Self {
-        let mut entry = change.recovery_record();
-        entry.operations.clear();
-        self.history = Some(RecoveryHistoryEffect::Checkpoint { entry });
-        self
-    }
-    pub(crate) fn with_history_execute(mut self, change: &crate::ProjectChangeSet) -> Self {
-        let mut entry = change.recovery_record();
-        entry.operations.clear();
-        self.history = Some(RecoveryHistoryEffect::Execute { entry });
-        self
-    }
-    pub(crate) fn with_history_move(mut self, id: db::ChangeSetId, undo: bool) -> Self {
-        self.history = Some(if undo {
-            RecoveryHistoryEffect::Undo { id }
-        } else {
-            RecoveryHistoryEffect::Redo { id }
-        });
-        self
-    }
+    #[cfg(test)]
     pub(crate) fn with_history_seed(
         mut self,
         seed: Option<db::OperationHistory<crate::ProjectChangeSet>>,
     ) -> Self {
         self.history_seed = seed;
         self
-    }
-    pub(crate) fn from_domain_delta(
-        seq: u64,
-        command_id: ProjectCommandId,
-        operations: &[ProjectResourceOperation],
-        reverse: bool,
-    ) -> Result<Self, RecoveryLogError> {
-        if !matches!(
-            operations,
-            [ProjectResourceOperation::ApplyDomainDelta { .. }]
-        ) {
-            return Err(RecoveryLogError::Unsupported);
-        }
-        let mut operations = operations.to_vec();
-        if let ProjectResourceOperation::ApplyDomainDelta { reversed, .. } = &mut operations[0] {
-            *reversed ^= reverse;
-        }
-        Ok(Self {
-            seq,
-            command_id,
-            copies: Vec::new(),
-            operations,
-            history: None,
-            history_seed: None,
-        })
     }
     pub(crate) fn from_author_transition(
         seq: u64,
@@ -407,115 +362,11 @@ impl PendingRecoveryFrame {
         })
     }
 
-    pub(crate) fn to_storage_frame(&self) -> Result<RecoveryStorageFrame, RecoveryLogError> {
-        let mut span = crate::diagnostics::ProjectPerformanceSpan::start(
-            crate::diagnostics::ProjectPerformanceStage::RecoveryFrameEncode,
-            Some(self.command_id),
-        );
-        let frame = self.to_frame_bounded(MAX_RECOVERY_OBJECT_BYTES)?;
-        let bytes = serde_json::to_vec(&frame).map_err(|_| RecoveryLogError::Corrupt)?;
-        span.set_work(crate::diagnostics::ProjectPerformanceWork {
-            items: 1,
-            logical_bytes: bytes.len() as u64,
-            physical_bytes: 0,
-        });
-        if bytes.len() > MAX_RECOVERY_OBJECT_BYTES {
-            return Err(RecoveryLogError::Budget);
-        }
-        if bytes.len() <= MAX_RECOVERY_FRAME_BYTES {
-            return Ok((frame, None));
-        }
-        let hash = BlobId::for_bytes(&bytes);
-        let wrapper = RecoveryFrame {
-            seq: frame.seq,
-            command_id: frame.command_id,
-            copies: Vec::new(),
-            operations: Vec::new(),
-            history: None,
-            history_seed: None,
-            object_payload: Some(RecoveryObjectFrame {
-                blob: hash,
-                len: bytes.len() as u64,
-                objects: frame.object_roots()?,
-            }),
-        };
-        Ok((wrapper, Some((hash, bytes))))
-    }
 
 }
 
 impl RecoveryFrame {
-    fn object_roots(&self) -> Result<std::collections::BTreeMap<BlobId, u64>, RecoveryLogError> {
-        let mut objects = std::collections::BTreeMap::new();
-        let mut records = Vec::new();
-        if let Some(seed) = &self.history_seed {
-            records.extend(seed.undo.iter().chain(&seed.redo));
-        }
-        if let Some(
-            RecoveryHistoryEffect::Execute { entry } | RecoveryHistoryEffect::Checkpoint { entry },
-        ) = &self.history
-        {
-            records.push(entry);
-        }
-        let mut operations = self.operations.iter().collect::<Vec<_>>();
-        for record in records {
-            for (hash, len) in &record.objects {
-                if objects.insert(*hash, *len).is_some_and(|old| old != *len) {
-                    return Err(RecoveryLogError::Corrupt);
-                }
-            }
-            operations.extend(record.operations.iter());
-        }
-        for op in operations {
-            if let ProjectResourceOperation::SetRevisionRecord { before, after, .. } = op {
-                for blob in before.iter().chain(after).flat_map(|r| &r.blobs) {
-                    if objects
-                        .insert(blob.blob, blob.len)
-                        .is_some_and(|old| old != blob.len)
-                    {
-                        return Err(RecoveryLogError::Corrupt);
-                    }
-                }
-            }
-        }
-        Ok(objects)
-    }
 
-    pub(crate) async fn materialize<S: AsyncStorage>(
-        &self,
-        storage: &S,
-    ) -> Result<Self, RecoveryLogError> {
-        let Some(payload) = &self.object_payload else {
-            return Ok(self.clone());
-        };
-        if payload.len > MAX_RECOVERY_OBJECT_BYTES as u64
-            || !self.copies.is_empty()
-            || !self.operations.is_empty()
-            || self.history.is_some()
-            || self.history_seed.is_some()
-        {
-            return Err(RecoveryLogError::Corrupt);
-        }
-        let publisher =
-            crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(storage));
-        let bytes = publisher
-            .object_bounded(
-                payload.blob,
-                payload.len,
-                &OperationContext::default().with_budget(MAX_RECOVERY_OBJECT_BYTES as u64),
-            )
-            .await
-            .map_err(recovery_object_error)?;
-        let frame: Self = serde_json::from_slice(&bytes).map_err(|_| RecoveryLogError::Corrupt)?;
-        if frame.object_payload.is_some()
-            || frame.seq != self.seq
-            || frame.command_id != self.command_id
-            || frame.object_roots()? != payload.objects
-        {
-            return Err(RecoveryLogError::Corrupt);
-        }
-        Ok(frame)
-    }
     pub fn from_author_transition(
         seq: u64,
         command_id: ProjectCommandId,
@@ -555,12 +406,6 @@ impl RecoveryFrame {
     }
 }
 
-fn recovery_object_error(error: crate::ProjectCommitError) -> RecoveryLogError {
-    match error {
-        crate::ProjectCommitError::Storage(error) => RecoveryLogError::Storage(error),
-        _ => RecoveryLogError::Corrupt,
-    }
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecoveryLog {

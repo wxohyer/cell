@@ -488,15 +488,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         ))
     }
 
-    /// 仅在同一独占调用已验证seal且原作者安装已返回Accepted之后执行。
-    /// 不再验权或I/O，避免已接受作者被后置失败伪报为未接受。
-    pub(super) fn mark_accepted_import_consumed(&mut self, seal: &SealedImport) {
-        self.imports
-            .runs
-            .get_mut(&seal.run.id)
-            .expect("validated import remains under exclusive Session")
-            .phase = Phase::Consumed;
-    }
 
     pub(super) fn consume_import_seal(
         &mut self,

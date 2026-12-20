@@ -309,14 +309,6 @@ pub trait ProjectStoreProvider {
         })
     }
 
-    /// Optional immutable first view. Providers must opt in with their own current authority.
-    fn read_saved_open_preview(
-        &self,
-        _locator: ProjectLocator,
-    ) -> ProjectStoreFuture<'_, Option<crate::ProjectSavedOpenPreview>> {
-        Box::pin(async { Ok(None) })
-    }
-
     fn open_project(
         &self,
         locator: ProjectLocator,

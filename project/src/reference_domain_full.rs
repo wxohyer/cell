@@ -111,6 +111,7 @@ pub(crate) fn typed_try_upper(
 /// Phase A of one actual command; no transfer of credit across jobs or awaits.
 /// The Domain consumer separately admits its Core-owned shell and receipt.
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub(super) fn prepare_hot_typed(
     adapter: &dyn ProjectDomainAdapter,
     asset: db::AssetId,
@@ -208,14 +209,6 @@ pub(crate) fn measure_cached_action_request(
     result_allocation::action_request(action)
 }
 
-/// Existing closed borrowed-validator work projection. This performs no
-/// producer, body clone or encoding and grants no source authority.
-pub(crate) fn measure_borrowed_action_validation_work(
-    action: &cell_semantics::SemanticActionRequest,
-    retained_root_upper: u64,
-) -> Result<u64, ProjectCommandError> {
-    result_allocation::action_validation_work(action, retained_root_upper)
-}
 
 /// 实际已存Full端点/双Diff的字节与codec；只借用，不是持久或授权证明。
 pub(crate) struct RetainedFullBounds<'a> {

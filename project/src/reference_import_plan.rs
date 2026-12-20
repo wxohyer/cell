@@ -2,6 +2,7 @@
 use super::*;
 use crate::reference_format as refs;
 
+#[allow(dead_code)]
 pub(crate) struct ValidatedImportProposal {
     pub proposal: ProjectChangeSet,
     pub pinned_content: BTreeMap<db::AssetId, Vec<db::BlobReference>>,

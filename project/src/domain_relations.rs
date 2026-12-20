@@ -882,33 +882,6 @@ pub(crate) async fn validate_candidate_with_budget<'a, S: AsyncStorage>(
     Ok(resolver.evidence)
 }
 
-/// Validate one root's saved baseline and distinct supplied author image through
-/// the same resolver as candidate publication. A repaired draft cannot hide a bad
-/// saved baseline during reopen. The caller obtains and revision-binds the image.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn validate_document<S: AsyncStorage>(
-    storage: &S,
-    state: &ProjectResourceState,
-    principal: &PrincipalContext,
-    adapters: &[Arc<dyn ProjectDomainAdapter>],
-    asset: AssetId,
-    bytes: &[u8],
-    new_objects: &BTreeMap<BlobId, Vec<u8>>,
-    context: &OperationContext,
-) -> Result<ProjectRelationEvidence, ProjectCommandError> {
-    validate_document_in(
-        storage,
-        state,
-        principal,
-        adapters,
-        asset,
-        bytes,
-        new_objects,
-        context,
-        None,
-    )
-    .await
-}
 pub(crate) async fn validate_document_with_budget<S: AsyncStorage>(
     storage: &S,
     state: &ProjectResourceState,
@@ -1790,3 +1763,33 @@ mod tests {
         });
     }
 }
+
+#[cfg(test)]
+/// Validate one root's saved baseline and distinct supplied author image through
+/// the same resolver as candidate publication. A repaired draft cannot hide a bad
+/// saved baseline during reopen. The caller obtains and revision-binds the image.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn validate_document<S: AsyncStorage>(
+    storage: &S,
+    state: &ProjectResourceState,
+    principal: &PrincipalContext,
+    adapters: &[Arc<dyn ProjectDomainAdapter>],
+    asset: AssetId,
+    bytes: &[u8],
+    new_objects: &BTreeMap<BlobId, Vec<u8>>,
+    context: &OperationContext,
+) -> Result<ProjectRelationEvidence, ProjectCommandError> {
+    validate_document_in(
+        storage,
+        state,
+        principal,
+        adapters,
+        asset,
+        bytes,
+        new_objects,
+        context,
+        None,
+    )
+    .await
+}
+

@@ -2,19 +2,19 @@
 //! ProjectResourceState and its ONE OperationHistory<ProjectChangeSet>.
 use super::*;
 use crate::{
-    ProjectDomainAdapter, ProjectResourceState, ProjectSessionEditRequest, ProjectSessionEditResult,
+    ProjectDomainAdapter, ProjectResourceState,
 };
 use cell_id::{IdGenerator, IdGeneratorExt};
 use cell_storage::AsyncStorage;
 use db::{AssetId, BlobId, OperationHistory, ProjectId};
 use std::{
     collections::BTreeMap,
-    sync::{Arc, OnceLock},
+    sync::Arc,
 };
 
 
+#[allow(dead_code)]
 pub(crate) struct Runtime {
-    pub(crate) clean_saved_entrypoint: Option<Arc<CleanSavedEntrypointSource>>,
     pub creation_publication: Option<crate::ProjectReferencePublicationRecovery>,
     pub project: ProjectId,
     pub head: publication::ConfirmedHead,
@@ -540,7 +540,6 @@ impl Runtime {
         *ids = next_ids;
 
         Ok(Self {
-            clean_saved_entrypoint: None,
             control_reservation,
             maintenance_requested: false,
             creation_publication: Some(publication.recovery_context()),

@@ -721,6 +721,7 @@ pub(crate) struct PublicationPlan {
 }
 
 #[derive(Clone, Debug)]
+#[allow(dead_code)]
 pub(crate) struct SavedReceipt {
     /// Live detail authorization evidence, retired with the complete Diff.
     pub principal: Option<std::sync::Arc<cell_permission::PrincipalContext>>,

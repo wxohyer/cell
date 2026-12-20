@@ -105,6 +105,7 @@ pub(crate) fn project_catalog_metadata(
     Ok(Arc::new(catalog))
 }
 
+#[allow(dead_code)]
 pub(super) struct SettingsStage {
     pub change: ProjectChangeSet,
     pub catalog: refs::ObjectRef,

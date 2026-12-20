@@ -539,6 +539,7 @@ pub(crate) fn change(
     .with_project_view_requirement(&state.catalog))
 }
 
+#[allow(dead_code)]
 pub(super) struct FoldersStage {
     pub change: ProjectChangeSet,
     pub folders: refs::ObjectRef,

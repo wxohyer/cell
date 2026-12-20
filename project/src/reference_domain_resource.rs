@@ -2,187 +2,15 @@
 //! No domain-specific identities, persistence channel, or author authority lives here.
 use super::*;
 use crate::{
-    ProjectCommandId, ProjectDocumentBytes, ProjectDocumentRootId,
     ProjectDomainFullActionUpperBound, reference_format as refs,
 };
 
-pub(crate) fn supports(
-    state: &ProjectResourceState,
-    command: &ProjectCommand,
-    domains: &[Arc<dyn ProjectDomainAdapter>],
-) -> Result<bool, ProjectCommandError> {
-    let ProjectCommand::ApplySemanticAction { asset, request } = command else {
-        return Ok(false);
-    };
-    Ok(refs::adapter(state, *asset, domains)?.supports_resource_action(request))
-}
 
 pub(crate) struct Prepared {
     pub proposal: ProjectChangeSet,
-    pub pins: Vec<db::BlobReference>,
-    pub output_bound: u64,
-    pub(super) canonical: PreparedCanonical,
 }
 
-/// Capture request from the original owned resource task, not domain input.
-#[derive(Clone, Copy)]
-pub(crate) struct ResourcePinsRequest {
-    pub command_id: ProjectCommandId,
-    pub source_cursor: ProjectEditCursor,
-    pub change_id: db::ChangeSetId,
-    pub owner: db::AssetId,
-    pub image: refs::ImageId,
-    pub revision: u64,
-    pub before_root: ProjectDocumentRootId,
-}
-/// Source validation only. The witness resolver deliberately has no caller
-/// principal; consuming this same-task data must authorize every exact source.
-pub(crate) struct VerifiedResourcePins {
-    request: ResourcePinsRequest,
-    source: refs::ObjectRef,
-    catalog: refs::ObjectRef,
-    image: refs::Image,
-    roots: Vec<crate::ProjectDomainAssetReference>,
-    closure: super::reference_pin_closure::PinnedClosure,
-}
-impl VerifiedResourcePins {
-    pub(crate) fn new(
-        request: ResourcePinsRequest,
-        source: refs::ObjectRef,
-        catalog: refs::ObjectRef,
-        image: refs::Image,
-        roots: Vec<crate::ProjectDomainAssetReference>,
-        closure: super::reference_pin_closure::PinnedClosure,
-    ) -> Self {
-        Self {
-            request,
-            source,
-            catalog,
-            image,
-            roots,
-            closure,
-        }
-    }
-    #[allow(clippy::too_many_arguments)]
-    fn reuse(
-        self,
-        state: &ProjectResourceState,
-        original: &ProjectSessionEditRequest,
-        change_id: db::ChangeSetId,
-        witness: &refs::FrozenResourceSource,
-        owner: &refs::AuthorOwner,
-        copy: &crate::ProjectWorkingCopy,
-        codec: &refs::CodecIdentity,
-        required: &[crate::ProjectDomainAssetReference],
-        b: &mut refs::Budget,
-    ) -> Result<Option<super::reference_pin_closure::PinnedClosure>, ProjectCommandError> {
-        refs::require(
-            self.source == witness.source
-                && self.catalog == witness.header.catalog
-                && self.source.project == state.catalog.project_id
-                && self.request.command_id == original.command.command_id
-                && self.request.source_cursor == original.expected
-                && self.request.change_id == change_id
-                && self.request.owner == owner.owner
-                && self.request.image == owner.image
-                && self.request.revision == owner.revision
-                && self.request.before_root == copy.bytes.root_identity()
-                && copy.revision == owner.revision
-                && self.image.id == owner.image
-                && self.image.owner == owner.owner
-                && self.image.author_revision == owner.revision
-                && self.image.codec == *codec
-                && self.image.pinned_content == owner.pinned_content
-                && self.image.auxiliary == owner.auxiliary
-                && self.closure.blobs == self.image.pinned_content
-                && self.closure.sources.project() == Some(state.catalog.project_id),
-            "resource pins original task/source/owner/image/codec/closure binding",
-        )?;
-        let root = copy
-            .bytes
-            .working_state()
-            .ok_or_else(|| refs::invalid("resource pins owning root"))?;
-        refs::require(
-            same_exact_roots(&self.roots, root.referenced_assets(), b)?,
-            "resource pins current owning exact roots",
-        )?;
-        if !same_exact_roots(&self.roots, required, b)? {
-            return Ok(None);
-        }
-        super::reference_dependencies::validate_known(&state.catalog, required, b)?;
-        b.work(
-            (self.closure.assets.len() as u64)
-                .checked_mul(512)
-                .ok_or_else(|| refs::budget("resource pins authorization visits"))?,
-        )?;
-        for asset in &self.closure.assets {
-            crate::external_plan::authorize(
-                state,
-                &original.command.principal,
-                "asset.view",
-                Some(*asset),
-            )?;
-        }
-        Ok(Some(self.closure))
-    }
-}
 
-/// Same-task canonical result, never serialized or accepted from a domain.
-/// It grants only reuse of this exact prepared RAM body; CAS publication and
-/// cold verification retain their independent original obligations.
-pub(super) struct PreparedCanonical {
-    project: db::ProjectId,
-    command_id: ProjectCommandId,
-    source_cursor: ProjectEditCursor,
-    change_id: db::ChangeSetId,
-    owner: db::AssetId,
-    before_root: ProjectDocumentRootId,
-    before_revision: u64,
-    after_revision: u64,
-    codec: refs::CodecIdentity,
-    digest: db::BlobId,
-    length: u64,
-    bytes: ProjectDocumentBytes,
-}
-impl PreparedCanonical {
-    pub(super) fn owner(&self) -> db::AssetId {
-        self.owner
-    }
-    #[cfg(test)]
-    pub(super) fn corrupt_for_test(&mut self, field: &str) {
-        match field {
-            "project" => self.project = SystemIdGenerator.generate(),
-            "cid" => self.command_id = SystemIdGenerator.generate(),
-            "cursor" => self.source_cursor.seq += 1,
-            "change" => self.change_id = SystemIdGenerator.generate(),
-            "owner" => self.owner = SystemIdGenerator.generate(),
-            "before_root" => self.before_root = SystemIdGenerator.generate(),
-            "before_revision" => self.before_revision += 1,
-            "after_revision" => self.after_revision += 1,
-            "codec" => self.codec.delta_version += 1,
-            "digest" => self.digest = db::BlobId::for_bytes(b"forged canonical digest"),
-            "length" => self.length += 1,
-            "body" => {
-                self.bytes = ProjectDocumentBytes::from(
-                    self.bytes
-                        .materialize(refs::DATA_BYTES as usize)
-                        .unwrap()
-                        .to_vec(),
-                )
-            }
-            _ => panic!("unknown canonical receipt test field"),
-        }
-    }
-    pub(super) fn validate_raw(&self, body: &refs::ObjectRef) -> Result<(), ProjectCommandError> {
-        refs::require(
-            body.role == refs::Role::RawBody
-                && body.project == self.project
-                && body.digest == self.digest
-                && body.length == self.length,
-            "prepared canonical actual CAS body hash/length",
-        )
-    }
-}
 
 /// Equality of complete exact root sets, including expected kind. Duplicates
 /// and declaration order do not change a pinned closure; a strict subset does.
@@ -235,7 +63,6 @@ pub(crate) async fn prepare<S: AsyncStorage>(
     domains: &[Arc<dyn ProjectDomainAdapter>],
     source_owners: &BTreeMap<db::AssetId, refs::AuthorOwner>,
     witness: Option<&refs::FrozenResourceSource>,
-    verified_pins: Option<VerifiedResourcePins>,
     change_id: db::ChangeSetId,
     b: &mut refs::Budget,
 ) -> Result<Prepared, ProjectCommandError> {
@@ -338,40 +165,20 @@ pub(crate) async fn prepare<S: AsyncStorage>(
             && required.iter().all(|r| r.pinned_revision.is_some()),
         "resource action supports exact saved sources only",
     )?;
-    let reused_pins = if let Some(pins) = verified_pins {
-        Some(pins.reuse(
-            state,
-            original,
-            change_id,
-            witness.ok_or_else(|| refs::invalid("resource pins require original witness"))?,
-            source_owner,
-            copy,
-            &refs::descriptor(adapter.as_ref())?,
-            &required,
-            b,
-        )?)
-        .flatten()
-    } else {
-        None
-    };
-    let before_sources = if let Some(sources) = reused_pins {
-        sources
-    } else {
-        let sources = super::reference_pin_closure::resolve(
-            storage,
-            pending,
-            state,
-            domains,
-            &required,
-            Some(&original.command.principal),
-            b,
-        )
-        .await
-        .map_err(|e| {
-            super::reference_domain_full::phase_error("resource before source closure", e)
-        })?;
-        sources
-    };
+    let _ = witness;
+    let before_sources = super::reference_pin_closure::resolve(
+        storage,
+        pending,
+        state,
+        domains,
+        &required,
+        Some(&original.command.principal),
+        b,
+    )
+    .await
+    .map_err(|e| {
+        super::reference_domain_full::phase_error("resource before source closure", e)
+    })?;
     let bytes = copy.bytes.materialize(profile.max_body_bytes as usize)?;
     refs::require(
         adapter.validate_relations(*asset, bytes, &before_sources.sources)?
@@ -540,34 +347,6 @@ pub(crate) async fn prepare<S: AsyncStorage>(
         bytes: crate::ProjectDocumentBytes::with_baseline(after_root, canonical),
         dirty: true,
     };
-    let receipt_header = (std::mem::size_of::<PreparedCanonical>() as u64)
-        .checked_add(
-            (profile.canonical_codec.len()
-                + profile.working_schema.len()
-                + adapter.domain().as_str().len()) as u64
-                * 2,
-        )
-        .and_then(|n| n.checked_add(256))
-        .ok_or_else(|| refs::budget("prepared canonical header"))?;
-    crate::domain_preparation::charge(b, receipt_header, receipt_header, receipt_header)?;
-    let canonical_bytes = after_copy
-        .bytes
-        .materialize(profile.max_body_bytes as usize)?;
-    b.work(canonical_bytes.len() as u64)?;
-    let canonical = PreparedCanonical {
-        project: state.catalog.project_id,
-        command_id: original.command.command_id,
-        source_cursor: original.expected,
-        change_id,
-        owner: *asset,
-        before_root: copy.bytes.root_identity(),
-        before_revision: copy.revision,
-        after_revision: revision,
-        codec: refs::descriptor(adapter.as_ref())?,
-        digest: db::BlobId::for_bytes(canonical_bytes),
-        length: canonical_bytes.len() as u64,
-        bytes: after_copy.bytes.clone(),
-    };
     let mut forward = vec![
         ProjectChange::Semantic {
             asset: *asset,
@@ -632,54 +411,5 @@ pub(crate) async fn prepare<S: AsyncStorage>(
     )
     .with_project_view_requirement(&state.catalog)
     .with_bidirectional_source_reads(&state.catalog, reads);
-    Ok(Prepared {
-        proposal,
-        pins: after_sources.blobs,
-        output_bound: upper.output_bytes,
-        canonical,
-    })
-}
-
-#[cfg(test)]
-mod exact_source_tests {
-    use super::*;
-    #[test]
-    fn source_closure_reuse_requires_equal_complete_root_sets() {
-        let a = crate::ProjectDomainAssetReference {
-            asset: SystemIdGenerator.generate(),
-            pinned_revision: Some(SystemIdGenerator.generate()),
-            expected_kind: Some(db::AssetKind::Custom("source kind".into())),
-        };
-        let b = crate::ProjectDomainAssetReference {
-            asset: SystemIdGenerator.generate(),
-            ..a.clone()
-        };
-        assert!(
-            same_exact_roots(
-                &[a.clone(), b.clone(), a.clone()],
-                &[b.clone(), a.clone()],
-                &mut refs::Budget::hot()
-            )
-            .unwrap()
-        );
-        assert!(
-            !same_exact_roots(&[a.clone(), b.clone()], &[b], &mut refs::Budget::hot()).unwrap()
-        );
-        for changed in [
-            crate::ProjectDomainAssetReference {
-                pinned_revision: Some(SystemIdGenerator.generate()),
-                ..a.clone()
-            },
-            crate::ProjectDomainAssetReference {
-                expected_kind: None,
-                ..a.clone()
-            },
-            crate::ProjectDomainAssetReference {
-                expected_kind: Some(db::AssetKind::Custom("other".into())),
-                ..a.clone()
-            },
-        ] {
-            assert!(!same_exact_roots(&[a.clone()], &[changed], &mut refs::Budget::hot()).unwrap());
-        }
-    }
+    Ok(Prepared { proposal })
 }

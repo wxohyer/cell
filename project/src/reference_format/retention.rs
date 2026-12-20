@@ -322,32 +322,7 @@ async fn ready_head<S: AsyncStorage>(
     Ok((head, digest))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn require_collection_profile(head: &Head) -> Result<()> {
-    if !head.supports_object_collection() {
-        return Err(crate::ProjectCommandError::new(
-            ProjectErrorCode::Unsupported,
-            "project HEAD predates the object collection reader protocol",
-        ));
-    }
-    Ok(())
-}
 
-/// Observe a settled HEAD for automatic collection planning. The caller binds
-/// the resulting digest to its guarded source check before every deletion batch.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) async fn reference_collection_head<S: AsyncStorage>(
-    storage: &S,
-    project: ProjectId,
-    minimum_generation: u64,
-) -> Result<BlobId> {
-    let (head, digest) = ready_head(storage, None).await?;
-    require_collection_profile(&head)?;
-    if head.project != project || head.storage_generation < minimum_generation {
-        return Err(head_conflict());
-    }
-    Ok(digest)
-}
 
 /// Cheap recheck of the durable root boundary for a host holding maintenance exclusion.
 pub(crate) async fn validate_reference_retention_source<S: AsyncStorage>(
@@ -357,16 +332,6 @@ pub(crate) async fn validate_reference_retention_source<S: AsyncStorage>(
     Ok(source(storage, expected_head).await?.project)
 }
 
-/// Recheck the exact durable source and its reader protocol for a deletion batch.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) async fn validate_reference_collection_source<S: AsyncStorage>(
-    storage: &S,
-    expected_head: BlobId,
-) -> Result<ProjectId> {
-    let head = source(storage, expected_head).await?;
-    require_collection_profile(&head)?;
-    Ok(head.project)
-}
 
 #[derive(Default)]
 struct Retained {
@@ -616,7 +581,6 @@ async fn published_versions<S: AsyncStorage>(
 
 mod packed_retention;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use packed_retention::plan_packed_collection;
 
 
 /// Read-only typed retention inventory for an exact Ready HEAD.

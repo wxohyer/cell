@@ -65,20 +65,6 @@ pub struct ProjectWriteLease {
 }
 
 impl ProjectWriteLease {
-    /// Inspect the same native process identity as acquire, without reclaiming a record.
-    pub(crate) fn preview_has_no_live_writer(
-        layout: &ProjectLayout,
-        project: ProjectId,
-    ) -> Result<bool, ProjectLeaseError> {
-        match read_creation_owner_record(&layout.resource_storage_root().join(LEASE_FILE)) {
-            Ok(owner) => Ok(owner.project_id == project
-                && lease_is_reclaimable(&owner, &current_host_name(), &SystemProcessProbe)),
-            Err(ProjectLeaseError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-                Ok(true)
-            }
-            Err(error) => Err(error),
-        }
-    }
 
     pub fn acquire(
         layout: &ProjectLayout,
@@ -158,36 +144,7 @@ impl ProjectWriteLease {
         })
     }
 
-    /// Reserve the normal writer record while already excluding contemporary
-    /// backends with the OS mount lock. Reuse the same proven-dead takeover
-    /// protocol but leave no heartbeat, since ownership depends on live process
-    /// identity. An interrupted sweep therefore follows normal stale recovery.
-    pub(crate) fn try_reserve_for_object_maintenance(
-        layout: &ProjectLayout,
-        project: ProjectId,
-    ) -> Result<Option<Self>, ProjectLeaseError> {
-        match Self::acquire_with_probe(
-            layout,
-            project,
-            current_host_name(),
-            &SystemProcessProbe,
-            None,
-        ) {
-            Ok(lease) => Ok(Some(lease)),
-            Err(ProjectLeaseError::Busy(_) | ProjectLeaseError::Contention { .. }) => Ok(None),
-            Err(error) => Err(error),
-        }
-    }
 
-    pub(crate) fn verify_object_maintenance_owner(&self) -> Result<(), ProjectLeaseError> {
-        if self.creation_cleanup_identity.as_ref() == Some(&read_record(&self.path)?) {
-            Ok(())
-        } else {
-            Err(ProjectLeaseError::ProcessIdentity(
-                "project object maintenance writer owner changed".into(),
-            ))
-        }
-    }
 
     fn finish_acquire(
         path: PathBuf,

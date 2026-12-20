@@ -11,6 +11,7 @@ use crate::{ProjectCommandError, ProjectDomainTransitionUpperBound, ProjectDomai
 pub(crate) const TYPED_ROOT_RETAINED_MAX_BYTES: u64 = Budget::COLD_RESIDENT_BYTES;
 
 /// A receipt for one prepaid invocation, never a second reducer or a budget pool.
+#[cfg(test)]
 pub(crate) struct TransitionReservation {
     _prepaid: (),
 }
@@ -27,6 +28,7 @@ fn validate_root(root: &dyn ProjectDomainWorkingState) -> Result<(), ProjectComm
     Ok(())
 }
 
+#[cfg(test)]
 impl TransitionReservation {
     /// Call before installing the candidate produced by the already prepaid
     /// invocation. A rejected candidate does not restore any consumed allowance.
@@ -75,6 +77,7 @@ fn preflight_transition(
     Ok(Some(upper))
 }
 
+#[cfg(test)]
 pub(crate) fn reserve_transition(
     body: &dyn ProjectDomainWorkingState,
     delta: &serde_json::Value,
@@ -94,6 +97,7 @@ pub(crate) fn reserve_transition(
 /// Forward alone needs its paid object encoding to discover the exact wire
 /// length. Preserve decoder-before-encoding for legacy roots; required roots
 /// encode, prepay, then run that same decoder before the original operation.
+#[cfg(test)]
 pub(crate) fn prepare_forward_transition<T>(
     body: &dyn ProjectDomainWorkingState,
     delta: &serde_json::Value,

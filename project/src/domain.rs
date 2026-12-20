@@ -1685,54 +1685,6 @@ mod action_context_tests {
     }
 }
 
-/// Open byte-backed bodies before replaying typed recovery operations. Shared by
-/// formal recovery; the operation's
-/// exact old-value reducer remains ProjectResourceOperation/WorkingState.
-pub(crate) fn initialize_recovery_working_states(
-    state: &mut crate::ProjectResourceState,
-    adapters: &[std::sync::Arc<dyn ProjectDomainAdapter>],
-    operations: &[crate::ProjectResourceOperation],
-) -> Result<(), crate::session_recovery::RecoveryLogError> {
-    use crate::session_recovery::RecoveryLogError as Error;
-    for operation in operations {
-        if let crate::ProjectResourceOperation::ApplyDomainDelta { asset, schema, .. } = operation {
-            let kind = &state
-                .catalog
-                .assets
-                .get(asset)
-                .ok_or(Error::Precondition)?
-                .kind;
-            let adapter = adapters
-                .iter()
-                .find(|adapter| adapter.supports(kind))
-                .ok_or(Error::Validation)?;
-            if adapter.working_state_schema() != Some(schema.as_str()) {
-                return Err(Error::Validation);
-            }
-            let copy = state
-                .working_copies
-                .get_mut(asset)
-                .ok_or(Error::Precondition)?;
-            if copy
-                .bytes
-                .working_state()
-                .is_none_or(|body| body.schema() != schema)
-            {
-                let bytes = copy
-                    .bytes
-                    .materialize(64 * 1024 * 1024)
-                    .map_err(|_| Error::Budget)?
-                    .to_vec();
-                let body = adapter
-                    .open_working_state(*asset, &bytes)
-                    .map_err(|_| Error::Validation)?
-                    .ok_or(Error::Validation)?;
-                copy.bytes = crate::ProjectDocumentBytes::with_baseline(body, bytes);
-            }
-        }
-    }
-    Ok(())
-}
 
 #[cfg(test)]
 mod prepare_context_tests {

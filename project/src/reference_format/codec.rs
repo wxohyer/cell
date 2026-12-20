@@ -39,6 +39,7 @@ impl BudgetAllowance {
 /// changes admission or refunds a visit; no document/input data is captured.
 #[derive(Clone, Copy, Debug)]
 #[repr(usize)]
+#[allow(dead_code)]
 pub(crate) enum VisitPhase {
     Other,
     Domain,
@@ -120,23 +121,6 @@ impl Budget {
         }
         Ok(())
     }
-    /// 一个接受前准备作业只建立一次总额度。领域语义仍使用原 Hot 上限；
-    /// 历史精确准入在让出 Host 后消费该作业剩余额度，More、trim 与续接均不重置。
-    /// 这不是已接受 pending/WAL 的额度，也不提高其驻留、逻辑字节或历史上限。
-    /// 新多 owner 资源元数据可在原作业捕获时，从此原池剩余额度一次重分配 visits；
-    /// 领域动作和后续 More/重试不借此重新获得 Hot/Cold 预算。
-    pub(crate) fn reference_preparation() -> Result<(Self, Self)> {
-        let mut original = Self::cold();
-        let hot = Self::hot().remaining_allowance();
-        let semantic = original.take_allowance(
-            hot.visits,
-            hot.logical_io,
-            hot.work,
-            hot.stage,
-            hot.resident,
-        )?;
-        Ok((semantic, original))
-    }
     pub(crate) fn remaining_allowance(&self) -> BudgetAllowance {
         BudgetAllowance {
             visits: self.visits,
@@ -147,23 +131,6 @@ impl Budget {
         }
     }
 
-    /// move原作业及其累计诊断；留下零额度占位，不生成新的Hot/Cold。
-    pub(crate) fn take_remaining(&mut self) -> Self {
-        let empty = Self {
-            phase: self.phase,
-            visit_attempts: [0; 8],
-            visit_charged: 0,
-            visit_exhausted: false,
-            visits: 0,
-            logical_io: 0,
-            work: 0,
-            staged: 0,
-            resident: 0,
-            retention: None,
-            pack_source: None,
-        };
-        std::mem::replace(self, empty)
-    }
     /// 同一原作业的同步有限scope。先原子锁定上界；成功或失败都只归还
     /// 尚未消费的余额，实际work/stage/resident及visit诊断始终留在原作业。
     #[cfg_attr(not(target_arch = "wasm32"), track_caller)]
@@ -217,54 +184,6 @@ impl Budget {
         self.resident = remaining.resident;
         result
     }
-    /// 两个已消费过的phase只补缺额，先原子锁定再转入；保留原phase的累计诊断。
-    pub(crate) fn fund_pair(
-        &mut self,
-        first: &mut Self,
-        first_need: BudgetAllowance,
-        second: &mut Self,
-        second_need: BudgetAllowance,
-    ) -> Result<()> {
-        let missing = |phase: &Self, need: BudgetAllowance| BudgetAllowance {
-            visits: need.visits.saturating_sub(phase.visits),
-            logical_io: need.logical_io.saturating_sub(phase.logical_io),
-            work: need.work.saturating_sub(phase.work),
-            stage: need.stage.saturating_sub(phase.staged),
-            resident: need.resident.saturating_sub(phase.resident),
-        };
-        let (a, b) = self.take_pair(missing(first, first_need), missing(second, second_need))?;
-        for (phase, extra) in [(first, a), (second, b)] {
-            phase.visits += extra.visits;
-            phase.logical_io += extra.logical_io;
-            phase.work += extra.work;
-            phase.staged += extra.staged;
-            phase.resident += extra.resident;
-        }
-        Ok(())
-    }
-    /// 先核所有合计轴，再一次划拨。第二次切分由合计证明保证成功；没有退款路径。
-    pub(crate) fn take_pair(
-        &mut self,
-        first: BudgetAllowance,
-        second: BudgetAllowance,
-    ) -> Result<(Self, Self)> {
-        let total = first.checked_add(second)?;
-        let mut combined = self.take_allowance(
-            total.visits,
-            total.logical_io,
-            total.work,
-            total.stage,
-            total.resident,
-        )?;
-        let first = combined.take_allowance(
-            first.visits,
-            first.logical_io,
-            first.work,
-            first.stage,
-            first.resident,
-        )?;
-        Ok((first, combined))
-    }
 
     pub fn cold() -> Self {
         Self {
@@ -299,9 +218,6 @@ impl Budget {
     fn take(axis: &mut u64, n: u64, label: &str) -> Result<()> {
         *axis = axis.checked_sub(n).ok_or_else(|| budget(label))?;
         Ok(())
-    }
-    pub(crate) fn phase(&mut self, phase: VisitPhase) {
-        self.phase = phase;
     }
     #[cfg_attr(all(test, not(target_arch = "wasm32")), track_caller)]
     pub fn visit(&mut self) -> Result<()> {
@@ -339,49 +255,6 @@ impl Budget {
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn visit_scope_for_test(label: &'static str) -> visit_trace::Scope {
         visit_trace::scope(label)
-    }
-    /// Borrow a bounded metadata slice from this SAME job budget. Unused
-    /// escrow is returned; actually consumed visits/work/staging are never reset.
-    pub(crate) fn maintenance_slice<T>(
-        &mut self,
-        run: impl FnOnce(&mut Self) -> Result<T>,
-    ) -> Result<(T, (u64, u64, u64))> {
-        const V: u64 = MAINTENANCE_SLICE_VISITS;
-        const W: u64 = MAINTENANCE_SLICE_WORK;
-        const S: u64 = MAINTENANCE_SLICE_STAGE;
-        if self.visits < V || self.work < W || self.staged < S {
-            return Err(budget("maintenance job budget exhausted"));
-        }
-        self.visits -= V;
-        self.work -= W;
-        self.staged -= S;
-        let mut slice = Self {
-            phase: VisitPhase::WalIndex,
-            visit_attempts: [0; 8],
-            visit_charged: 0,
-            visit_exhausted: false,
-            visits: V,
-            work: W,
-            staged: S,
-            logical_io: 0,
-            resident: 0,
-            retention: self.retention.clone(),
-            pack_source: self.pack_source.clone(),
-        };
-        let result = run(&mut slice);
-        let used = (V - slice.visits, W - slice.work, S - slice.staged);
-        self.visits += slice.visits;
-        self.work += slice.work;
-        self.staged += slice.staged;
-        self.visit_charged = self
-            .visit_charged
-            .checked_add(used.0)
-            .ok_or_else(|| budget("maintenance visit accounting"))?;
-        self.visit_attempts[VisitPhase::WalIndex as usize] = self.visit_attempts
-            [VisitPhase::WalIndex as usize]
-            .checked_add(slice.visit_attempts[VisitPhase::WalIndex as usize])
-            .ok_or_else(|| budget("maintenance visit accounting"))?;
-        result.map(|value| (value, used))
     }
     #[cfg_attr(not(target_arch = "wasm32"), track_caller)]
     pub(crate) fn take_allowance(
@@ -871,12 +744,6 @@ pub(crate) struct ObjectBatch {
     )>,
 }
 
-/// 只绑定这份不可变incoming Arc的本地byte/hash证明，不是CAS或传递语义信用。
-/// Weak保留原分配身份：get_mut不能改它，make_mut换分配后旧证明即失效。
-pub(crate) struct VerifiedBatch {
-    source: std::sync::Weak<ObjectBatch>,
-    project: ProjectId,
-}
 // Positions are the packed-format v1 role codes.
 const BATCH_ROLES: [Role; 23] = [
     Role::RawBody,
@@ -904,63 +771,14 @@ const BATCH_ROLES: [Role; 23] = [
     Role::PublicationPlan,
 ];
 impl ObjectBatch {
-    pub(crate) fn verify_immutable(
-        source: &Arc<Self>,
-        project: ProjectId,
-        b: &mut Budget,
-    ) -> Result<VerifiedBatch> {
-        source.check_inventory(project, b)?;
-        b.work(std::mem::size_of::<VerifiedBatch>() as u64)?;
-        Ok(VerifiedBatch {
-            source: Arc::downgrade(source),
-            project,
-        })
-    }
 
-    /// 仅用于原Runtime已接受的受控pending目标：其payload由put/memo/checked
-    /// merge保持hash不变量。每次重核当前交叉身份/长度，incoming全hash只做一次。
-    /// 任意外来batch仍须调用通用check_compatible，不能借此免掉坏payload检查。
-    pub(crate) fn check_compatible_verified(
-        &self,
-        source: &Arc<Self>,
-        verified: &VerifiedBatch,
-        b: &mut Budget,
-    ) -> Result<()> {
-        b.work((2 * std::mem::size_of::<VerifiedBatch>()) as u64)?;
-        require(
-            verified.source.ptr_eq(&Arc::downgrade(source)),
-            "verified incoming batch allocation changed",
-        )?;
-        self.check_target_header(Some(verified.project), b)?;
-        source.check_layout(Some(verified.project), false, b)?;
-        self.check_intersection(source, Some(verified.project), false, b)
-    }
 
     /// 每次put/raw新增的固定交叉检查上界；旧同digest payload重hash另按字节计。
     pub(crate) fn insertion_work_upper() -> u64 {
         ((2 + BATCH_ROLES.len()) * std::mem::size_of::<ObjectRef>() + BATCH_ROLES.len()) as u64
     }
 
-    /// 对incoming完整库存及其与旧目标交叉部分的只读上界；不扫描旧目标。
-    pub(crate) fn compatibility_work_upper(refs: u64, objects: u64, bytes: u64) -> Result<u64> {
-        let per_object = (64
-            + BATCH_ROLES.len() * std::mem::size_of::<BlobId>()
-            + BATCH_ROLES.len()
-            + BATCH_ROLES.len() * std::mem::size_of::<ObjectRef>()) as u64;
-        refs.checked_mul((2 * std::mem::size_of::<ObjectRef>()) as u64)
-            .and_then(|n| n.checked_add(objects.checked_mul(per_object)?))
-            .and_then(|n| n.checked_add(bytes.checked_mul(2)?))
-            .and_then(|n| n.checked_add(std::mem::size_of::<ObjectRef>() as u64))
-            .ok_or_else(|| budget("batch compatibility work upper"))
-    }
 
-    pub(crate) fn inventory_work_upper(refs: u64, objects: u64, bytes: u64) -> Result<u64> {
-        let per_object = (64 + BATCH_ROLES.len() * std::mem::size_of::<BlobId>()) as u64;
-        refs.checked_mul(std::mem::size_of::<ObjectRef>() as u64)
-            .and_then(|n| n.checked_add(objects.checked_mul(per_object)?))
-            .and_then(|n| n.checked_add(bytes))
-            .ok_or_else(|| budget("batch inventory work upper"))
-    }
     #[cfg(test)]
     pub(crate) fn index_node_count(&self) -> usize {
         self.index_nodes.len()
@@ -1053,10 +871,6 @@ impl ObjectBatch {
         Ok(())
     }
 
-    /// 封帧前核本batch库存；强闭包证明仍属于真实领域/loader消费者。
-    pub(crate) fn check_inventory(&self, project: ProjectId, b: &mut Budget) -> Result<()> {
-        self.check_layout(Some(project), true, b)
-    }
 
     fn check_layout(
         &self,
@@ -1708,11 +1522,6 @@ async fn verify_bootstrap_in<S: AsyncStorage>(
     )
 }
 impl ObjectBatch {
-    pub(crate) fn merge(&mut self, other: Self, b: &mut Budget) -> Result<()> {
-        self.check_compatible(&other, b)?;
-        self.merge_verified(other);
-        Ok(())
-    }
 
     fn merge_verified(&mut self, other: Self) {
         self.ledger_facts.extend(other.ledger_facts);

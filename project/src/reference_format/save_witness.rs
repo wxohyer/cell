@@ -111,6 +111,7 @@ pub(crate) struct VerifiedPhysicalSource {
     pub saved: BTreeMap<db::AssetId, SavedOwner>,
 }
 
+#[allow(dead_code)]
 pub(crate) struct VerifiedResourceSource {
     pub physical: Option<VerifiedPhysicalSource>,
     pub related: BTreeMap<ImageId, (ObjectRef, Image)>,

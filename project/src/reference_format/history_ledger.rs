@@ -354,11 +354,6 @@ impl HistoryLedger {
 }
 
 impl ObjectBatch {
-    /// 续接作业需要独立持有计划，不能借用稍后仍会合并或移交的 batch。
-    pub(crate) fn ledger_plan(&self, b: &mut Budget) -> Result<Vec<(Key, Fact)>> {
-        self.reserve_ledger_plan(b)?;
-        Ok(self.ledger_facts.clone())
-    }
     /// 同步调用按原顺序借用事实，不复制整份 Vec；batch 留给后续闭包校验和发布。
     /// 两种计划沿用相同预收费，借用不授予新的验证或预算信用。
     pub(crate) fn borrowed_ledger_plan<'a>(

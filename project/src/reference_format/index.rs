@@ -25,8 +25,6 @@ pub(super) struct Node {
     logical_bytes: u128,
     height: u32,
     stored: OnceLock<ObjectRef>,
-    projection: IndexProjectionBounds,
-    retained_bytes: u64,
 }
 /// Exact loaded subtrees scoped to a top-level Ready cold audit. Stored
 /// nodes are immutable; no receipt is borrowed across projects or opens.
@@ -47,21 +45,9 @@ enum Body {
     Leaf(Vec<(String, ObjectRef)>),
     Branch(Arc<Node>, Arc<Node>),
 }
-/// 仅 Index::project 的对象引用数、编码字节与节点访问上界。
-/// 不含 StateRoot/WalFrame、codec 多遍 work、临时 clone 或 publication 费用。
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct IndexProjectionBounds {
-    pub(crate) object_refs: u64,
-    pub(crate) encoded_bytes: u64,
-    pub(crate) node_visits: u64,
-}
 fn bound_add(a: u64, b: u64) -> Result<u64> {
     a.checked_add(b)
         .ok_or_else(|| budget("index bound addition overflow"))
-}
-fn bound_mul(a: u64, b: u64) -> Result<u64> {
-    a.checked_mul(b)
-        .ok_or_else(|| budget("index bound multiplication overflow"))
 }
 fn bound_usize(value: usize) -> Result<u64> {
     u64::try_from(value).map_err(|_| budget("index bound usize overflow"))
@@ -70,174 +56,7 @@ fn bound_sum(values: impl IntoIterator<Item = u64>) -> Result<u64> {
     values.into_iter().try_fold(0, bound_add)
 }
 
-// 闭合 JSON 长度计数，不分配编码 buffer，不构造或 hash 占位 ObjectRef。
-// ProjectId 使用 typed.rs 的 PREFIX:hyphenated-UUID；BlobId 使用 blob:64hex。
-// 两者当前都是 ASCII。数字按完整 u32/u64 宽度，覆盖 put 尚未校验的 ref。
-const PROJECT_JSON_BYTES: u64 = 2 + "project:".len() as u64 + 36;
-const BLOB_JSON_BYTES: u64 = 2 + "blob:".len() as u64 + 64;
-const U32_JSON_BYTES: u64 = 10;
-const U64_JSON_BYTES: u64 = 20;
-fn role_json_bytes(role: Role) -> u64 {
-    let name = match role {
-        Role::RawBody => "raw_body",
-        Role::Catalog => "catalog",
-        Role::Settings => "settings",
-        Role::Folders => "folders",
-        Role::ResourceArchive => "resource_archive",
-        Role::PublishedCommit => "published_commit",
-        Role::Image => "image",
-        Role::IndexNode => "index_node",
-        Role::AuthorOwner => "author_owner",
-        Role::SavedOwner => "saved_owner",
-        Role::HistoryEntry => "history_entry",
-        Role::Effect => "effect",
-        Role::Delta => "delta",
-        Role::Diff => "diff",
-        Role::Request => "request",
-        Role::ImportProof => "import_proof",
-        Role::HistoryNode => "history_node",
-        Role::HistoryRoot => "history_root",
-        Role::TerminalResult => "terminal_result",
-        Role::StateRoot => "state_root",
-        Role::WalFrame => "wal_frame",
-        Role::Checkpoint => "checkpoint",
-        Role::PublicationPlan => "publication_plan",
-    };
-    name.len() as u64 + 2
-}
-fn json_string_bytes(value: &str) -> Result<u64> {
-    value.as_bytes().iter().try_fold(2, |sum, byte| {
-        // serde_json 的默认 UTF-8 writer：引号/反斜线与短控制转义占2字节，
-        // 其余 ASCII 控制字符为 \u00xx；非 ASCII 原字节保留。
-        let bytes = match *byte {
-            b'"' | b'\\' | b'\x08' | b'\t' | b'\n' | b'\x0c' | b'\r' => 2,
-            0..=0x1f => 6,
-            _ => 1,
-        };
-        bound_add(sum, bytes)
-    })
-}
-fn ref_json_upper(role: Role) -> Result<u64> {
-    bound_sum([
-        r#"{"role":"#.len() as u64,
-        role_json_bytes(role),
-        r#","version":"#.len() as u64,
-        U32_JSON_BYTES,
-        r#","project":"#.len() as u64,
-        PROJECT_JSON_BYTES,
-        r#","digest":"#.len() as u64,
-        BLOB_JSON_BYTES,
-        r#","length":"#.len() as u64,
-        U64_JSON_BYTES,
-        1,
-    ])
-}
-fn actual_ref_json_upper(value: &ObjectRef) -> Result<u64> {
-    // 新增字段时必须同步审查计数公式；角色和数值均无需在此改变合法性规则。
-    let ObjectRef {
-        role,
-        version: _,
-        project: _,
-        digest: _,
-        length: _,
-    } = value;
-    ref_json_upper(*role)
-}
-fn envelope_json_upper(payload: u64) -> Result<u64> {
-    bound_sum([
-        r#"{"role":"#.len() as u64,
-        role_json_bytes(Role::IndexNode),
-        r#","version":"#.len() as u64,
-        U32_JSON_BYTES,
-        r#","project":"#.len() as u64,
-        PROJECT_JSON_BYTES,
-        r#","payload":"#.len() as u64,
-        payload,
-        1,
-    ])
-}
-fn own_projection_bytes(node: &Node) -> Result<u64> {
-    let payload = match &node.body {
-        Body::Leaf(entries) => {
-            let mut bytes = r#"{"kind":"leaf","entries":["#.len() as u64;
-            for (at, (key, value)) in entries.iter().enumerate() {
-                bytes = bound_sum([
-                    bytes,
-                    u64::from(at > 0),
-                    3, // [key,reference] 的两个括号和逗号。
-                    json_string_bytes(key)?,
-                    actual_ref_json_upper(value)?,
-                ])?;
-            }
-            bound_add(bytes, "]}".len() as u64)?
-        }
-        Body::Branch(_, right) => bound_sum([
-            r#"{"kind":"branch","left":"#.len() as u64,
-            ref_json_upper(Role::IndexNode)?,
-            r#","right":"#.len() as u64,
-            ref_json_upper(Role::IndexNode)?,
-            r#","split_key":"#.len() as u64,
-            json_string_bytes(&right.min)?,
-            r#","min_key":"#.len() as u64,
-            json_string_bytes(&node.min)?,
-            r#","max_key":"#.len() as u64,
-            json_string_bytes(&node.max)?,
-            r#","count":"#.len() as u64,
-            U64_JSON_BYTES,
-            r#","height":"#.len() as u64,
-            U32_JSON_BYTES,
-            1,
-        ])?,
-    };
-    envelope_json_upper(payload)
-}
-
-// 与既有 retained_reservation 相同的保守 allocation policy：4个usize的
-// slack、Arc双atomic控制块及对齐。不是 allocator usable-size、peak 或 RSS。
-// Node inline 已包含 Vec/String/子Arc/OnceLock/摘要字段；下面只加其堆分配。
-const _: () = assert!(!std::mem::needs_drop::<ObjectRef>());
-fn allocation_slack() -> Result<u64> {
-    bound_mul(4, std::mem::size_of::<usize>() as u64)
-}
-fn string_retained_bytes(value: &String) -> Result<u64> {
-    if value.capacity() == 0 {
-        Ok(0)
-    } else {
-        bound_add(bound_usize(value.capacity())?, allocation_slack()?)
-    }
-}
-fn own_retained_bytes(node: &Node) -> Result<u64> {
-    let mut bytes = bound_sum([
-        std::mem::size_of::<Node>() as u64,
-        2 * std::mem::size_of::<std::sync::atomic::AtomicUsize>() as u64,
-        (std::mem::align_of::<Node>() - 1) as u64,
-        allocation_slack()?,
-        string_retained_bytes(&node.min)?,
-        string_retained_bytes(&node.max)?,
-    ])?;
-    match &node.body {
-        Body::Leaf(entries) => {
-            bytes = bound_add(
-                bytes,
-                bound_mul(
-                    bound_usize(entries.capacity())?,
-                    std::mem::size_of::<(String, ObjectRef)>() as u64,
-                )?,
-            )?;
-            if entries.capacity() > 0 {
-                bytes = bound_add(bytes, allocation_slack()?)?;
-            }
-            for (key, _) in entries {
-                bytes = bound_add(bytes, string_retained_bytes(key)?)?;
-            }
-        }
-        Body::Branch(left, right) => {
-            bytes = bound_sum([bytes, left.retained_bytes, right.retained_bytes])?;
-        }
-    }
-    Ok(bytes)
-}
-fn finish_node(mut node: Node, b: &mut Budget) -> Result<Arc<Node>> {
+fn finish_node(node: Node, b: &mut Budget) -> Result<Arc<Node>> {
     // 只扫描本节点最多16个key或branch的3个key。计费发生在转义长度扫描前，
     // 不遍历子树；子树投影和驻留费用直接读不可变摘要。
     let key_bytes = match &node.body {
@@ -250,27 +69,7 @@ fn finish_node(mut node: Node, b: &mut Budget) -> Result<Arc<Node>> {
             bound_usize(right.min.len())?,
         ])?,
     };
-    b.work(bound_add(
-        key_bytes,
-        std::mem::size_of::<IndexProjectionBounds>() as u64,
-    )?)?;
-    let mut projection = IndexProjectionBounds {
-        object_refs: 1,
-        encoded_bytes: own_projection_bytes(&node)?,
-        node_visits: 1,
-    };
-    if let Body::Branch(left, right) = &node.body {
-        for child in [left, right] {
-            let child = child.projection_bounds();
-            projection.object_refs = bound_add(projection.object_refs, child.object_refs)?;
-            projection.encoded_bytes = bound_add(projection.encoded_bytes, child.encoded_bytes)?;
-            projection.node_visits = bound_add(projection.node_visits, child.node_visits)?;
-        }
-    }
-    node.projection = projection;
-    node.retained_bytes = own_retained_bytes(&node)?;
-    // 保证 O(1) 的root查询能加上Index handle，不把checked失败延迟到接受之后。
-    bound_add(node.retained_bytes, std::mem::size_of::<Index>() as u64)?;
+    b.work(key_bytes)?;
     Ok(Arc::new(node))
 }
 fn leaf(entries: Vec<(String, ObjectRef)>, b: &mut Budget) -> Result<Arc<Node>> {
@@ -290,8 +89,6 @@ fn leaf(entries: Vec<(String, ObjectRef)>, b: &mut Budget) -> Result<Arc<Node>> 
             height: 1,
             body: Body::Leaf(entries),
             stored: OnceLock::new(),
-            projection: IndexProjectionBounds::default(),
-            retained_bytes: 0,
         },
         b,
     )
@@ -313,8 +110,6 @@ fn branch(a: Arc<Node>, c: Arc<Node>, b: &mut Budget) -> Result<Arc<Node>> {
                 .ok_or_else(|| budget("index height overflow"))?,
             body: Body::Branch(a, c),
             stored: OnceLock::new(),
-            projection: IndexProjectionBounds::default(),
-            retained_bytes: 0,
         },
         b,
     )
@@ -374,49 +169,7 @@ fn insert(node: &Arc<Node>, key: String, value: ObjectRef, b: &mut Budget) -> Re
         }
     })
 }
-fn remove(node: &Arc<Node>, key: &str, b: &mut Budget) -> Result<Option<Arc<Node>>> {
-    b.visit()?;
-    Ok(match &node.body {
-        Body::Leaf(old) => {
-            let Ok(at) = old.binary_search_by(|e| e.0.as_str().cmp(key)) else {
-                return Ok(Some(node.clone()));
-            };
-            let mut entries = old.clone();
-            entries.remove(at);
-            if entries.is_empty() {
-                None
-            } else {
-                Some(leaf(entries, b)?)
-            }
-        }
-        Body::Branch(a, c) => {
-            if key < c.min.as_str() {
-                match remove(a, key, b)? {
-                    None => Some(c.clone()),
-                    Some(x) => Some(balanced(x, c.clone(), b)?),
-                }
-            } else {
-                match remove(c, key, b)? {
-                    None => Some(a.clone()),
-                    Some(x) => Some(balanced(a.clone(), x, b)?),
-                }
-            }
-        }
-    })
-}
 impl Node {
-    fn projection_bounds(&self) -> IndexProjectionBounds {
-        if self.stored.get().is_some() {
-            // walk在缓存命中前仍调用visit。持久确认不减少root强持有量。
-            IndexProjectionBounds {
-                node_visits: 1,
-                ..Default::default()
-            }
-        } else {
-            // 子树稍后确认时，本摘要只会多计；无需反向修改共享祖先。
-            self.projection
-        }
-    }
     pub(super) fn confirm(&self, reference: ObjectRef) {
         let _ = self.stored.set(reference);
     }
@@ -456,23 +209,6 @@ impl<'a> IndexEntryWalk<'a> {
 }
 
 impl Index {
-    /// 原索引的逐节点投影。只持不可变根；每次step最多编码一个闭合IndexNode。
-    pub(crate) fn projection_bounds(&self) -> IndexProjectionBounds {
-        self.0
-            .as_ref()
-            .map_or_else(IndexProjectionBounds::default, |node| {
-                node.projection_bounds()
-            })
-    }
-    /// 包含当前handle和全部reachable节点；跨票据共享可保守重复计费。
-    /// 只计已持有结构，不含project临时clone/编码输出或进程RSS。
-    pub(crate) fn retained_root_bytes(&self) -> u64 {
-        self.0
-            .as_ref()
-            .map_or(0, |node| node.retained_bytes)
-            .checked_add(std::mem::size_of::<Self>() as u64)
-            .expect("root handle overflow checked during node construction")
-    }
     pub(crate) fn shares_root_with(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
             (None, None) => true,
@@ -561,12 +297,6 @@ impl Index {
         )?;
         Ok(Self(Some(next)))
     }
-    pub fn remove(&self, key: &str, b: &mut Budget) -> Result<Self> {
-        Ok(Self(match &self.0 {
-            None => None,
-            Some(n) => remove(n, key, b)?,
-        }))
-    }
     pub fn project(
         &self,
         project: ProjectId,
@@ -611,96 +341,7 @@ impl Index {
             count: self.len(),
         })
     }
-    /// Bounded path witness; it does not enumerate or attest sibling subtrees.
-    /// 完整小 owner 表共用一个实际 leaf 来源，避免每行重新投影、查找同一根。
-    /// 输出仍是原 membership wire；接收方照常验证实际 leaf 全集和每个端点。
-    pub(crate) fn complete_leaf_memberships(
-        &self,
-        project: ProjectId,
-        objects: &mut ObjectBatch,
-        b: &mut Budget,
-    ) -> Result<Vec<IndexMembership>> {
-        let Some(node) = &self.0 else {
-            return Ok(Vec::new());
-        };
-        let Body::Leaf(entries) = &node.body else {
-            return Err(invalid("complete owner membership requires canonical leaf"));
-        };
-        require(
-            entries.len() <= MAX_ACTIVE_AUTHORS,
-            "complete owner membership bound",
-        )?;
-        let root = self
-            .project(project, objects, b)?
-            .tree
-            .ok_or_else(|| invalid("complete owner membership root missing"))?;
-        let retained = entries.iter().try_fold(
-            std::mem::size_of::<Vec<IndexMembership>>() as u64,
-            |total, (key, _)| {
-                total
-                    .checked_add(
-                        (std::mem::size_of::<IndexMembership>()
-                            + std::mem::size_of::<ObjectRef>()
-                            + key.len()) as u64,
-                    )
-                    .ok_or_else(|| budget("complete owner membership allocation"))
-            },
-        )?;
-        b.work(retained)?;
-        b.stage(retained)?;
-        b.resident(retained)?;
-        Ok(entries
-            .iter()
-            .map(|(key, value)| IndexMembership {
-                key: key.clone(),
-                value: value.clone(),
-                path: vec![root.clone()],
-            })
-            .collect())
-    }
 
-    /// Bounded path witness; it does not enumerate or attest sibling subtrees.
-    pub(crate) fn membership(
-        &self,
-        key: &str,
-        project: ProjectId,
-        objects: &mut ObjectBatch,
-        b: &mut Budget,
-    ) -> Result<IndexMembership> {
-        self.project(project, objects, b)?;
-        let value = self
-            .get(key, b)?
-            .ok_or_else(|| invalid("membership key missing"))?
-            .clone();
-        let mut path = Vec::new();
-        let mut at = self
-            .0
-            .as_ref()
-            .ok_or_else(|| invalid("membership empty index"))?;
-        loop {
-            require(path.len() < 32, "membership depth")?;
-            b.visit()?;
-            // project has either a confirmed cache ref or this batch's exact
-            // bytes. Re-projecting one path never traverses confirmed siblings.
-            let one = Self(Some(at.clone())).project(project, objects, b)?;
-            path.push(one.tree.ok_or_else(|| invalid("membership node"))?);
-            match &at.body {
-                Body::Leaf(_) => break,
-                Body::Branch(left, right) => {
-                    at = if key < right.min.as_str() {
-                        left
-                    } else {
-                        right
-                    }
-                }
-            }
-        }
-        Ok(IndexMembership {
-            key: key.into(),
-            value,
-            path,
-        })
-    }
     pub async fn load<S: AsyncStorage>(
         storage: &S,
         root: &IndexRoot,
@@ -972,8 +613,3 @@ impl Index {
     }
 }
 
-#[derive(Clone)]
-enum IndexProjectionVisit {
-    Enter(Arc<Node>),
-    Leave(Arc<Node>),
-}

@@ -4,25 +4,13 @@ use super::*;
 
 impl<S: AsyncStorage> Images<'_, S> {
     pub(super) fn pending(&self) -> Option<&ObjectBatch> {
-        self.warm_images.as_ref().map(|(_, pending)| *pending)
+        None
     }
     pub(super) fn cold_index(&self) -> Result<&Index> {
-        require(
-            self.warm_images.is_none(),
-            "Cold image reuse excludes warm lookup",
-        )?;
         self.index
             .ok_or_else(|| invalid("Cold image index missing"))
     }
     pub(super) async fn image_reference(&self, id: ImageId, b: &mut Budget) -> Result<ObjectRef> {
-        if let Some((lookup, pending)) = &self.warm_images {
-            require(
-                self.index.is_none() && self.entry_reuse.is_none(),
-                "warm Images excludes Cold index/reuse",
-            )?;
-            let key = super::warm_image_lookup::image_key(id, b)?;
-            return lookup.lookup_bounded(self.storage, pending, &key, b)?.await;
-        }
         if let Some(reuse) = &self.entry_reuse {
             let reference = {
                 let key = super::warm_image_lookup::image_key(id, b)?;
@@ -52,7 +40,7 @@ impl<S: AsyncStorage> Images<'_, S> {
     ) -> Result<Option<EntryDeltaProof<'a>>> {
         if let Some(proof) = transition_reuse::exact_local_proof(
             self.transition_scope.as_ref(),
-            self.warm_images.is_none(),
+            true,
             adapter,
             before,
             after,
@@ -480,7 +468,6 @@ impl<S: AsyncStorage> Images<'_, S> {
         self.exact
             .insert(reference.digest, (reference.clone(), found.clone()));
         let qualified = if canonical_use == ExactCanonicalUse::SavedActedProof
-            && self.warm_images.is_none()
             && matches!(&found.record.representation, Representation::Delta { .. })
             && matches!(&current.record.representation, Representation::Full { .. })
             && found.record.auxiliary.is_empty()
@@ -540,7 +527,7 @@ impl<S: AsyncStorage> Images<'_, S> {
         )?;
         let adapter = runtime::adapter(self.state, exact.record.owner, self.domains)?;
         require(
-            self.warm_images.is_none()
+            true
                 && handoff.original == *original
                 && Arc::ptr_eq(&handoff.record, &exact.record)
                 && handoff.body.ptr_eq(&exact.body)
@@ -793,7 +780,7 @@ impl<S: AsyncStorage> Images<'_, S> {
         };
         // Keep only this allocation-free decision across the fresh read. The
         // synchronous helper rechecks the exact Full baseline before borrowing.
-        let borrow_baseline = self.warm_images.is_none()
+        let borrow_baseline = true
             && self.index.is_some()
             && saved_baseline::can_borrow(&image, &reference, b)?;
         let metadata = (12 * std::mem::size_of::<((AssetId, db::AssetRevisionId), ResolvedSaved)>()
@@ -839,8 +826,8 @@ impl<S: AsyncStorage> Images<'_, S> {
             .body
             .working_state()
             .ok_or_else(|| invalid("pinned source typed root missing"))?;
-        let pending = self.warm_images.as_ref().map(|(_, pending)| *pending);
-        let cache = if self.warm_images.is_none() && self.index.is_some() {
+        let pending: Option<&ObjectBatch> = None;
+        let cache = if self.index.is_some() {
             Some(&mut self.descriptor_roots)
         } else {
             None
@@ -876,34 +863,6 @@ impl<S: AsyncStorage> Images<'_, S> {
                 b,
             )
             .await?;
-        }
-        if let Some(capture) = self
-            .pin_capture
-            .as_mut()
-            .filter(|capture| capture.request.owner == image.record.owner)
-        {
-            let roots = root.referenced_assets();
-            let native = roots
-                .iter()
-                .try_fold(
-                    std::mem::size_of::<ResourcePinCapture>() as u64,
-                    |sum, reference| {
-                        let text = match &reference.expected_kind {
-                            Some(db::AssetKind::Custom(kind)) => kind.len() as u64,
-                            _ => 0,
-                        };
-                        sum.checked_add(
-                            (4 * std::mem::size_of::<crate::ProjectDomainAssetReference>() + 128)
-                                as u64,
-                        )?
-                        .checked_add(text.checked_mul(2)?)
-                    },
-                )
-                .ok_or_else(|| budget("resource pin capture metadata"))?;
-            b.work(native)?;
-            b.stage(native)?;
-            b.resident(native)?;
-            capture.value = Some((roots.to_vec(), expected));
         }
         Ok(())
     }
@@ -1056,7 +1015,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                                 Ok(((body, canonical_len), metrics))
                             },
                         )?;
-                    let opened_by = if self.index.is_some() && self.warm_images.is_none() {
+                    let opened_by = if self.index.is_some() {
                         let metadata =
                             (std::mem::size_of::<Arc<dyn ProjectDomainAdapter>>() + 32) as u64;
                         b.work(metadata)?;
@@ -1125,7 +1084,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                 .body
                 .working_state()
                 .ok_or_else(|| invalid("image base reducer"))?;
-            let cause_rules = if self.warm_images.is_none()
+            let cause_rules = if true
                 && !*reverse
                 && adapter.supports_same_job_delta_transition_reuse()
                 && reducer.requires_transition_budget_for(&value)
@@ -1149,7 +1108,7 @@ impl<S: AsyncStorage> Images<'_, S> {
             )?;
             let transition_proof = transition_reuse::VerifiedDeltaTransition::capture(
                 &mut self.transition_scope,
-                self.warm_images.is_none(),
+                true,
                 adapter,
                 &image,
                 reducer,
@@ -1270,166 +1229,4 @@ pub(super) fn open_verified_baseline(
         let metrics = reducer.preparation_metrics();
         Ok((ProjectDocumentBytes::with_baseline(reducer, bytes), metrics))
     }
-}
-
-
-pub(crate) async fn verify_resource_archive_context<S: AsyncStorage>(
-    storage: &S,
-    pending: &ObjectBatch,
-    project: db::ProjectId,
-    source: &ObjectRef,
-    header: &StateRoot,
-    catalog: &db::ResourceCatalog,
-    domains: &[Arc<dyn ProjectDomainAdapter>],
-    related_images: &[IndexMembership],
-    warm_images: Box<super::warm_image_lookup::WarmImageLookup>,
-    capture: Option<crate::history::reference_domain_resource::ResourcePinsRequest>,
-    clean_saved: Option<(
-        &CleanSavedEntrypointSource,
-        &crate::ProjectWorkingCopy,
-        &VerifiedResourceSource,
-    )>,
-    b: &mut Budget,
-) -> Result<(
-    ObjectBatch,
-    Option<crate::history::reference_domain_resource::VerifiedResourcePins>,
-    bool,
-)> {
-    codec::expected_reference(project, Role::Catalog, catalog, &header.catalog, b)
-        .map_err(|error| exact_context(error, "cold load.rs original L520: "))?;
-    warm_images.matches_source(project, source, &header.images)?;
-    let folders = read_folders_with_pending(
-        storage,
-        Some(pending),
-        project,
-        header
-            .folders
-            .as_ref()
-            .ok_or_else(|| invalid("author Folders root required"))?,
-        catalog,
-        b,
-    )
-    .await?;
-    crate::history::reference_settings::reserve_catalog_copy(catalog, 1, b)?;
-    let context = ProjectResourceState {
-        catalog: catalog.clone(),
-        folders: folders.folders,
-        tombstones: Vec::new(),
-        entrypoints: BTreeMap::new(),
-        working_copies: BTreeMap::new(),
-    };
-    // context仅作已核known owner的域lookup；完整source档案由下面真hydrate，不将它冒充作者state。
-    let mut images = Images {
-        storage,
-        project,
-        state: &context,
-        domains,
-        index: None,
-        warm_images: Some((warm_images, pending)),
-        catalogs: None,
-        resolved: BTreeMap::new(),
-        exact: BTreeMap::new(),
-        saved: BTreeMap::new(),
-        ledger: ObjectBatch::default(),
-        retained_images: BTreeMap::new(),
-        retained_canonical_bytes: 0,
-        causes: Default::default(),
-        entry_reuse: None,
-        pin_capture: capture.map(|request| ResourcePinCapture {
-            request,
-            value: None,
-        }),
-        descriptor_roots: Default::default(),
-        transition_scope: None,
-        diff_source: None,
-    };
-    let related = save_witness::verify_related_metadata(
-        storage,
-        pending,
-        project,
-        header,
-        catalog,
-        related_images,
-        b,
-    )
-    .await?;
-    let mut verified_pins = None;
-    let mut reused_saved = false;
-    for (id, (reference, image)) in related {
-        if let Some((proof, copy, tables)) = clean_saved
-            && proof.qualifies(source, copy, tables, &reference, &image)
-        {
-            let adapter = runtime::adapter(&context, image.owner, domains)?;
-            boxed_cold_state_future(b, |b| proof.refresh(storage, adapter, &context, copy, b))?
-                .await?;
-            let facts = (3
-                * (std::mem::size_of::<history_ledger::Key>()
-                    + std::mem::size_of::<history_ledger::Fact>())
-                + 1024) as u64;
-            b.work(facts)?;
-            b.stage(facts)?;
-            b.resident(facts)?;
-            images.ledger.ledger_image(&reference, &image);
-            reused_saved = true;
-            continue;
-        }
-        let found = images.get_exact(&reference, id, image.owner, b).await?;
-        if let Some(capture) = images
-            .pin_capture
-            .as_mut()
-            .filter(|capture| capture.request.image == id)
-        {
-            require(
-                found.record.owner == capture.request.owner
-                    && found.record.author_revision == capture.request.revision,
-                "resource pin capture exact owner image revision",
-            )?;
-            if let Some((roots, closure)) = capture.value.take() {
-                require(
-                    found
-                        .body
-                        .working_state()
-                        .is_some_and(|root| root.referenced_assets() == roots.as_slice())
-                        && closure.blobs == found.record.pinned_content,
-                    "resource pin capture exact resolved roots/content",
-                )?;
-                let metadata = std::mem::size_of::<
-                    crate::history::reference_domain_resource::VerifiedResourcePins,
-                >() as u64;
-                b.work(metadata)?;
-                b.stage(metadata)?;
-                b.resident(metadata)?;
-                verified_pins = Some(
-                    crate::history::reference_domain_resource::VerifiedResourcePins::new(
-                        capture.request,
-                        source.clone(),
-                        header.catalog.clone(),
-                        image_record::clone_owned(found.record.as_ref(), b)?,
-                        roots,
-                        closure,
-                    ),
-                );
-            }
-        }
-    }
-    images.pin_capture = None;
-    images.hydrate_archive(&header.archive, catalog, b).await?;
-    let selected: db::ResourceCatalog = codec::read_with_pending(
-        storage,
-        Some(pending),
-        &header.selected_resource_catalog,
-        project,
-        Role::Catalog,
-        b,
-    )
-    .await?;
-    let layer =
-        crate::history::reference_resources::project_resource_metadata(catalog, &selected, b)?;
-    images
-        .hydrate_archive(&header.selected_archive, layer.as_ref(), b)
-        .await?;
-    if let Some((proof, _, _)) = clean_saved.filter(|_| reused_saved) {
-        proof.recheck_head(storage, b).await?;
-    }
-    Ok((images.ledger, verified_pins, reused_saved))
 }

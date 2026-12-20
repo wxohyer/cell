@@ -7,7 +7,6 @@ use crate::{
     ProjectRevision, ProjectWorkingCopy,
 };
 
-/// Complete import Diff plus bounded surrounding receipt fits the existing wire budget.
 
 
 cell_id::define_id!(pub struct ProjectEditSessionId("projectedit"));
@@ -61,6 +60,7 @@ pub struct ProjectSessionAuthorImage {
 /// An opaque read credential created by the owning Session. Its body keeps the
 /// exact old root alive, while the weak lifecycle cannot keep a closed Session alive.
 #[derive(Clone, Debug)]
+#[allow(dead_code)]
 pub struct ProjectAuthorRootLease {
     image: ProjectSessionAuthorImage,
     principal: cell_permission::PrincipalContext,

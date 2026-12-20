@@ -34,6 +34,7 @@ pub(crate) struct CopyContentEvidence {
     pub(crate) content: db::BlobReference,
 }
 
+#[allow(dead_code)]
 pub(crate) struct PreparedReferenceCopy {
     pub(crate) proposal: ProjectChangeSet,
     pub(crate) identity_map: ProjectDocumentIdentityMap,

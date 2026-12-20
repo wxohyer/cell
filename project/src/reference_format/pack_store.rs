@@ -20,7 +20,6 @@ const PAGE_MAGIC: &[u8; 4] = b"CPI1";
 const SEGMENT_ID_DOMAIN: &[u8] = b"cell.project.segment.v1\0";
 const PAGE_CACHE_LIMIT: usize = 64;
 #[cfg(any(test, not(target_arch = "wasm32")))]
-const REPACK_BODY_BYTES: u64 = 32 << 20;
 const KEEP_OPAQUE: u8 = 1;
 const KEEP_RESULT: u8 = 2;
 
@@ -445,87 +444,6 @@ pub(super) struct PreparedPack {
 /// test must explicitly select the returned root in its own candidate HEAD.
 
 impl PreparedPack {
-    /// Rewrite the selected index from prevalidated live entries. Copy sparse
-    /// segments within a fixed byte ceiling and preserve the other locations.
-    #[cfg(any(test, not(target_arch = "wasm32")))]
-    pub(super) async fn for_collection<S: AsyncStorage>(
-        storage: &S,
-        all: &Inventory,
-        mut live: Entries,
-        physical_lengths: &BTreeMap<BlobId, u64>,
-        b: &mut Budget,
-    ) -> Result<(Self, BTreeSet<BlobId>, BTreeSet<BlobId>)> {
-        let mut live_sizes: BTreeMap<BlobId, u64> = BTreeMap::new();
-        for location in live.values() {
-            let total = live_sizes.entry(location.segment).or_default();
-            *total = total
-                .checked_add(location.length)
-                .ok_or_else(|| budget("live segment lengths"))?;
-        }
-        let mut move_segments = BTreeSet::new();
-        let mut remaining = REPACK_BODY_BYTES;
-        for (&segment, &needed) in &live_sizes {
-            let available = *physical_lengths
-                .get(&segment)
-                .ok_or_else(|| invalid("missing live pack segment"))?;
-            if needed < available / 2 && needed <= remaining {
-                move_segments.insert(segment);
-                remaining -= needed;
-            }
-        }
-        let mut moved = BTreeMap::new();
-        for (&key, &location) in &live {
-            if move_segments.contains(&location.segment) {
-                b.io(location.length)?;
-                b.work(location.length)?;
-                b.stage(location.length)?;
-                let bytes = read_record(
-                    storage,
-                    location,
-                    key,
-                    &OperationContext::default().with_budget(location.length),
-                )
-                .await?;
-                moved.insert(key, (Arc::from(bytes), location.retention_flags));
-            }
-        }
-        // Assemble the relocated records the same way as an ordinary append.
-        let mut segments = Vec::new();
-        let mut pending = Vec::new();
-        let mut len = 0;
-        let copied = moved.len() as u64;
-        for (key, (bytes, retention_flags)) in moved {
-            let bytes: Arc<[u8]> = bytes;
-            let size = bytes.len() as u64;
-            if !pending.is_empty()
-                && (len + size > SEGMENT_TARGET || pending.len() == SEGMENT_ENTRIES)
-            {
-                segments.push(seal_segment(std::mem::take(&mut pending), &mut live)?);
-                len = 0;
-            }
-            len += size;
-            pending.push((key, bytes, retention_flags));
-        }
-        if !pending.is_empty() {
-            segments.push(seal_segment(pending, &mut live)?);
-        }
-        let live_segments = live.values().map(|location| location.segment).collect();
-        let cache = PageCache::default();
-        let mut pages = BTreeMap::new();
-        let root = merge_page(storage, &cache, None, 0, live, &mut pages, b).await?;
-        let live_pages = pages.keys().copied().collect();
-        pages.retain(|id, _| !all.pages.contains(id));
-        Ok((
-            Self {
-                root,
-                segments,
-                pages,
-                object_count: copied,
-            },
-            live_segments,
-            live_pages,
-        ))
-    }
 
     pub(super) async fn for_publication<S: AsyncStorage>(
         storage: &S,

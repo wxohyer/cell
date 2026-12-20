@@ -15,8 +15,7 @@ impl<S: AsyncStorage> Images<'_, S> {
         b: &mut Budget,
     ) -> Result<Option<(ProjectDocumentBytes, u64)>> {
         // Warm保原算法；新opener合同默认关闭，不能借action hook省opening。
-        if self.warm_images.is_some()
-            || self.index.is_none()
+        if self.index.is_none()
             || !adapter.supports_retained_working_state_open()
         {
             return Ok(None);

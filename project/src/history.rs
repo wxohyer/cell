@@ -147,6 +147,7 @@ pub use session_edit::{
     ProjectSessionEditRequest, ProjectSessionEditResult, ProjectSessionEditStatus,
 };
 
+#[allow(dead_code)]
 pub(crate) struct StoredProjectResourceState {
     pub(crate) revision: ProjectRevision,
     pub(crate) state: ProjectResourceState,
@@ -194,9 +195,11 @@ mod session_commit_and_auth;
 mod session_queries;
 
 use session_commit_and_auth::{
-    history_error, history_state, operation_error, persistence_error,
-    require_atomic_replace, require_history_source,
+    history_state, operation_error, persistence_error,
+    require_atomic_replace,
 };
+#[cfg(test)]
+use session_commit_and_auth::require_history_source;
 
 #[cfg(test)]
 mod read_admission_error_tests;

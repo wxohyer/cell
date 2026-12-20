@@ -157,7 +157,6 @@ pub use lifecycle::{
     ProjectLifecycleCommand, ProjectLifecycleCommands, ProjectLifecycleOutcome,
     ProjectLifecycleRequest, ProjectLifecycleResult,
 };
-pub use reference_format::open_preview::ProjectSavedOpenPreview;
 mod transaction;
 mod user_state_writer;
 #[cfg(target_arch = "wasm32")]

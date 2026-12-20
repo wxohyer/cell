@@ -14,7 +14,6 @@ pub(crate) enum ProducerKind {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum UnprovenReason {
     Constructed,
-    RecoveryRecord,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum EntryOrigin {

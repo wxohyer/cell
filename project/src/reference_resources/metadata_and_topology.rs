@@ -2,18 +2,6 @@
 
 use super::*;
 
-pub(crate) fn resource_image_id(
-    project: db::ProjectId,
-    cid: crate::ProjectCommandId,
-    owner: AssetId,
-    revision: u64,
-    semantic: db::BlobId,
-) -> refs::ImageId {
-    cell_id::NamespacedIdGenerator::new(project.into_raw()).derive(format!(
-        "resource-image/1/{}/{}/{}/{}",
-        cid, owner, revision, semantic
-    ))
-}
 
 /// 原资源命令逻辑身份的纯复算；writer与cold均使用原request及确切before Catalog。
 /// 不接受wire logical_id作为输入，也不分配作者/资产身份。Copy沿正式copier自己的ID合同。
@@ -527,7 +515,6 @@ pub(crate) async fn rebuild_reference_topology<S: AsyncStorage>(
                 adapters,
                 source_owners
                     .ok_or_else(|| refs::invalid("resource action source owner table missing"))?,
-                None,
                 None,
                 change_id,
                 b,

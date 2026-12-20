@@ -1,8 +1,12 @@
 //! Core ownership following a successful native typed A. No domain tags,
 //! revision/authority decisions or credit from another preparation scope.
-use super::{result_allocation, *};
+use super::*;
+#[cfg(test)]
+use super::result_allocation;
+#[cfg(test)]
 use crate::domain_preparation::{charge, checked_mul as mul, checked_sum as sum};
 use crate::reference_format::native_allocation::Native;
+#[cfg(test)]
 use std::mem::size_of;
 
 fn overflow() -> ProjectCommandError {
@@ -35,6 +39,7 @@ pub(super) fn requirements(count: usize) -> Result<u64, ProjectCommandError> {
 /// ownership: actual command label/domain, references, producer, immutable
 /// change shell, history wrapper, preview/result/receipt and their native clones.
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub(crate) fn reserve(
     applied: &crate::ProjectDomainDeltaResult,
     request: &ProjectSessionEditRequest,
@@ -146,7 +151,9 @@ pub(crate) fn reserve(
     charge(b, sum(&[owned, forward.work, req.work])?, owned, owned)
 }
 
+#[cfg(test)]
 struct Keys<'a>(&'a mut usize);
+#[cfg(test)]
 impl serde_json::ser::Formatter for Keys<'_> {
     fn begin_object_key<W: ?Sized + std::io::Write>(
         &mut self,
@@ -161,10 +168,12 @@ impl serde_json::ser::Formatter for Keys<'_> {
     }
 }
 
+#[cfg(test)]
 struct Count {
     bytes: u64,
     cap: u64,
 }
+#[cfg(test)]
 impl std::io::Write for Count {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         self.bytes = self
@@ -183,6 +192,7 @@ impl std::io::Write for Count {
 /// (UUIDs, revisions, cursor, scalar history, no author body/diagnostics).
 /// Use the just encoded actual forward changes, allowing Vec geometric growth
 /// and fixed metadata, before any delivery clone/encode or author acceptance.
+#[cfg(test)]
 pub(crate) fn reserve_delivery(
     forward_wire: u64,
     domain: &str,

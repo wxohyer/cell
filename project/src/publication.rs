@@ -1163,6 +1163,8 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         Ok(hash)
     }
 
+
+    #[cfg(test)]
     /// Same immutable-store contract, in the formal resource CAS namespace.
     pub(crate) async fn store_resource_object_bounded(
         &self,

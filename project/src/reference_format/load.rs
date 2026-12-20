@@ -27,9 +27,6 @@ mod image_record;
 mod ready_audit;
 #[path = "load_saved_baseline.rs"]
 mod saved_baseline;
-#[path = "load_saved_entrypoint.rs"]
-mod saved_entrypoint;
-pub(crate) use saved_entrypoint::CleanSavedEntrypointSource;
 #[path = "load_state.rs"]
 mod state_validation;
 use state_validation::{
@@ -137,26 +134,12 @@ struct SavedCanonicalHandoff {
     adapter: Arc<dyn ProjectDomainAdapter>,
     bytes: Vec<u8>,
 }
-// Only the current owned resource-source witness opts into this local capture.
-// Every ordinary/cold Images initializer leaves it None.
-struct ResourcePinCapture {
-    request: crate::history::reference_domain_resource::ResourcePinsRequest,
-    value: Option<(
-        Vec<crate::ProjectDomainAssetReference>,
-        crate::history::reference_pin_closure::PinnedClosure,
-    )>,
-}
 struct Images<'a, S> {
     storage: &'a S,
     project: db::ProjectId,
     state: &'a ProjectResourceState,
     domains: &'a [Arc<dyn ProjectDomainAdapter>],
     index: Option<&'a Index>,
-    // 暖查找和Cold整Index/entry reuse互斥；pending仍是本次已捕获对象批。
-    warm_images: Option<(
-        Box<super::warm_image_lookup::WarmImageLookup>,
-        &'a ObjectBatch,
-    )>,
     catalogs: Option<cold_catalog::ColdCatalogs>,
     resolved: BTreeMap<ImageId, ResolvedImage>,
     exact: BTreeMap<BlobId, (ObjectRef, ResolvedImage)>,
@@ -168,7 +151,6 @@ struct Images<'a, S> {
     entry_reuse: Option<entry_reuse::EntryReuse<'a>>,
     // 仅独立Save N借同job已验证M的Diff数据；不参与EntryReuse或作者准入。
     diff_source: Option<&'a ValidatedState>,
-    pin_capture: Option<ResourcePinCapture>,
     descriptor_roots: crate::history::reference_pin_closure::DescriptorRoots,
     // Lazily prepaid, process-local scope; never borrowed from a prior state.
     transition_scope: Option<Arc<transition_reuse::TransitionScope>>,
@@ -189,21 +171,19 @@ mod open_flow;
 mod topology_and_saved_entry;
 
 pub(super) use history_and_endpoints::read_folders;
-pub(crate) use image_resolution::verify_resource_archive_context;
 pub(crate) use open_flow::{open, open_with_budget};
 
 // 子模块共享内部辅助函数
 use frame_verification::verify_frame;
 use history_and_endpoints::{
     authorize_entry, authorize_entry_catalog, boxed_cold_state_future, charge_settings_candidate,
-    history_entry_ids, load_history, read_folders_with_pending, same_index, same_owner, same_saved,
+    history_entry_ids, load_history, same_index, same_owner, same_saved,
     selected_resource_catalog, selected_settings, validate_stack_endpoints,
     verify_settings_catalog_source,
 };
-#[cfg(test)]
-use image_resolution::{open_verified_baseline, reserve_shared_baseline};
 
 
+#[allow(dead_code)]
 pub(crate) struct Loaded {
     pub state: ProjectResourceState,
     pub published: ProjectResourceState,

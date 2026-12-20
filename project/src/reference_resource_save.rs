@@ -41,35 +41,6 @@ pub(crate) fn reusable_candidate(
         })
         .cloned()
 }
-pub(crate) fn require_partial_target(
-    command: &ProjectCommand,
-    author: &ProjectResourceState,
-    selected: &db::ResourceCatalog,
-    physical: &ProjectResourceState,
-) -> Result<(), ProjectCommandError> {
-    let required = match command {
-        ProjectCommand::CommitWorkingCopy { asset, .. } => {
-            if !author.catalog.assets.contains_key(asset) {
-                return Err(refs::invalid("document author owner missing"));
-            }
-            Some(*asset)
-        }
-        ProjectCommand::SaveSettings => author.entrypoints.get("main").copied(),
-        _ => None,
-    };
-    if let Some(owner) = required {
-        if !physical.catalog.assets.contains_key(&owner)
-            || (matches!(command, ProjectCommand::CommitWorkingCopy { .. })
-                && !selected.assets.contains_key(&owner))
-        {
-            return Err(ProjectCommandError::new(
-                ProjectErrorCode::Unsupported,
-                "requires_SaveAll: isolated save target is absent from selected/physical inventory",
-            ));
-        }
-    }
-    Ok(())
-}
 /// 每一维皆被原scope覆盖，才可把冻结expected解释为全项目已保存前缀。
 pub(crate) fn covers_frozen_author(
     command: &ProjectCommand,

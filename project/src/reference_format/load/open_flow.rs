@@ -107,21 +107,6 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         } else {
             None
         };
-    // Only this closed, no-tail open can issue a warm Saved entrypoint proof.
-    // Its stamp is taken before any Full opener and never enters Ready reuse.
-    let saved_entrypoint_audit = if access == crate::ProjectAccessMode::Writable
-        && restart.is_none()
-        && head.root_view.last_sequence == checkpoint.covered_sequence
-        && published.owners.count == 1
-        && domains.len() <= MAX_ACTIVE_AUTHORS
-        && domains
-            .iter()
-            .any(|adapter| adapter.supports_same_job_saved_image_reuse())
-    {
-        ready_audit::ReadyAudit::new(storage, project, &original_head, domains, b)?
-    } else {
-        None
-    };
     // Capture rules before validating the Checkpoint Save's after-state.
     // ReadyAudit prepares the adapter environment before taking its stamp.
     // The exact-state and frozen adapter opt-in checks follow that preparation.
@@ -583,7 +568,6 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         state: &image_catalog,
         domains,
         index: Some(&current.images),
-        warm_images: None,
         catalogs: Some(cold_catalog::ColdCatalogs::default()),
         resolved: BTreeMap::new(),
         exact: BTreeMap::new(),
@@ -593,7 +577,6 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         retained_canonical_bytes: 0,
         causes: Default::default(),
         entry_reuse,
-        pin_capture: None,
         descriptor_roots: Default::default(),
         transition_scope: None,
         diff_source: None,
@@ -683,20 +666,6 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
     drop(images);
     // Do not lend a history-dependent root to the raw Full opener cache.
     reanchored_identities::restore(&mut current, ready_audit.as_ref(), domains, b)?;
-    let clean_saved_entrypoint = if let Some(audit) = &saved_entrypoint_audit {
-        CleanSavedEntrypointSource::capture(
-            &current,
-            &physical_selections,
-            &physical,
-            &published,
-            &head.root_view.published_commit,
-            &original_head,
-            audit,
-            b,
-        )?
-    } else {
-        None
-    };
     // Saved 已拥有自己的不可变 Arc，且最后一次当前规则复核已完成。
     // 验证期载体到此结束，避免与下方历史投影／运行态组装同时占用峰值。
     drop(image_catalog);
@@ -779,7 +748,6 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         .map(|fact| (fact.command_id, fact))
         .collect();
     let runtime = Runtime {
-        clean_saved_entrypoint: clean_saved_entrypoint.filter(|proof| proof.rules_current()),
         control_reservation,
         maintenance_requested: false,
         creation_publication: None,

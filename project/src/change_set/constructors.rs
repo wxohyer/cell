@@ -131,12 +131,6 @@ impl ProjectChangeSet {
             && self.reverse_changes.is_empty()
     }
 
-    pub(crate) fn is_domain_delta(&self) -> bool {
-        matches!(
-            self.operations(),
-            [ProjectResourceOperation::ApplyDomainDelta { .. }]
-        )
-    }
     /// Builds the common single-domain-edit operation set without cloning the complete
     /// ProjectResourceState or scanning every catalog collection. Dependency replacement is
     /// optional because a scalar edit with no domain reads leaves the catalog topology intact.

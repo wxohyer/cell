@@ -8,9 +8,6 @@ use std::sync::Arc;
 // These allowances are also used when the original flush explicitly resumes.
 // Initial publication is guaranteed by ControlReservation; later fault/query
 // attempts must be funded separately from that same job's unspent remainder.
-const RECONCILE_IO: u64 = 4 * CONTROL_BYTES;
-const RECONCILE_WORK: u64 = 4 * CONTROL_BYTES;
-const RECONCILE_STAGE: u64 = 2 * CONTROL_BYTES;
 const PERSIST_IO: u64 = 8 * CONTROL_BYTES;
 const PERSIST_WORK: u64 = 8 * CONTROL_BYTES;
 const PERSIST_STAGE: u64 = 4 * CONTROL_BYTES;
@@ -189,72 +186,6 @@ impl PreparedPublication {
         .map_err(unknown)?;
         self.confirmed()
     }
-    pub(crate) async fn reconcile<S: AsyncStorage>(
-        &self,
-        storage: &S,
-        fence: &PublicationFence,
-        b: &mut Budget,
-    ) -> Result<Option<ConfirmedHead>> {
-        b.io(RECONCILE_IO)?;
-        b.work(RECONCILE_WORK)?;
-        b.stage(RECONCILE_STAGE)?;
-        fence.publication_check(self.project)?;
-        codec::verify_bootstrap(storage, self.project, &OperationContext::default()).await?;
-        let actual = codec::head_bytes(storage).await?;
-        if actual.as_deref() == Some(self.plan.final_head.as_slice()) {
-            // A read after a rename/sync error is not a durable ACK. Re-ACK the
-            // SAME final bytes through the actual backend, then read them back.
-            // No command, CID, generation or semantic transition is reissued.
-            fence.publication_check(self.project)?;
-            storage
-                .write_atomic_async(
-                    &head_path()?,
-                    &self.plan.final_head,
-                    &OperationContext::default().with_budget(CONTROL_BYTES),
-                )
-                .await
-                .map_err(unknown)?;
-            fence.publication_check(self.project).map_err(unknown)?;
-            require(
-                codec::head_bytes(storage)
-                    .await
-                    .map_err(unknown)?
-                    .as_deref()
-                    == Some(self.plan.final_head.as_slice()),
-                "reconciled final backend ACK/readback",
-            )
-            .map_err(unknown)?;
-            return self.confirmed().map(Some);
-        }
-        if actual.as_deref() == self.plan.source.as_deref() {
-            return Ok(None);
-        }
-        if actual.as_deref() != Some(self.intent.as_slice()) {
-            return Err(unknown("foreign HEAD during reconciliation"));
-        }
-        // These exact roots were semantically validated before this process
-        // constructed the owning plan. Restart recovery must revalidate them.
-        fence.publication_check(self.project)?;
-        storage
-            .write_atomic_async(
-                &head_path()?,
-                &self.plan.final_head,
-                &OperationContext::default().with_budget(CONTROL_BYTES),
-            )
-            .await
-            .map_err(unknown)?;
-        fence.publication_check(self.project).map_err(unknown)?;
-        require(
-            codec::head_bytes(storage)
-                .await
-                .map_err(unknown)?
-                .as_deref()
-                == Some(self.plan.final_head.as_slice()),
-            "reconciled HEAD readback",
-        )
-        .map_err(unknown)?;
-        self.confirmed().map(Some)
-    }
     fn confirmed(&self) -> Result<ConfirmedHead> {
         // A staged segment is not a durable logical object until the HEAD
         // that locates it is selected. Earlier node confirmation lets later
@@ -264,42 +195,6 @@ impl PreparedPublication {
             head: self.final_head.clone(),
             bytes: Arc::from(self.plan.final_head.clone()),
         })
-    }
-    pub(crate) fn fund_reconcile(&self, owner: &mut Budget, phase: &mut Budget) -> Result<()> {
-        phase.fund_from(owner, 0, RECONCILE_IO, RECONCILE_WORK, RECONCILE_STAGE, 0)
-    }
-    pub(crate) fn fund_persist(&self, owner: &mut Budget, phase: &mut Budget) -> Result<()> {
-        let (visits, pack_passes, buffer) = self.pack.persistence_cost()?;
-        let passes = self
-            .plan_ref
-            .length
-            .checked_mul(2)
-            .and_then(|plan_passes| plan_passes.checked_add(pack_passes))
-            .ok_or_else(|| budget("original publication object passes"))?;
-        phase.fund_from(
-            owner,
-            visits
-                .checked_add(1)
-                .ok_or_else(|| budget("publication persist visits"))?,
-            PERSIST_IO
-                .checked_add(passes)
-                .ok_or_else(|| budget("original publication IO"))?,
-            PERSIST_WORK
-                .checked_add(passes)
-                .ok_or_else(|| budget("original publication work"))?,
-            PERSIST_STAGE
-                .checked_add(buffer)
-                .ok_or_else(|| budget("publication persist buffer"))?,
-            0,
-        )
-    }
-    pub(crate) fn recognizes_head(&self, actual: &[u8]) -> bool {
-        self.plan.source.as_deref() == Some(actual)
-            || self.intent.as_slice() == actual
-            || self.plan.final_head.as_slice() == actual
-    }
-    pub(crate) fn source(&self) -> Option<&[u8]> {
-        self.plan.source.as_deref()
     }
 }
 fn unknown(error: impl std::fmt::Display) -> crate::ProjectCommandError {

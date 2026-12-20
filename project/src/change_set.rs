@@ -183,6 +183,7 @@ pub struct ProjectChangeSet {
 }
 
 #[derive(Clone, Debug)]
+#[allow(dead_code)]
 struct AssetPathCatalogProof {
     before: (crate::reference_format::ObjectRef, Arc<db::ResourceCatalog>),
     after: (crate::reference_format::ObjectRef, Arc<db::ResourceCatalog>),

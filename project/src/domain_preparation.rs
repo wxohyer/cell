@@ -23,14 +23,6 @@ pub(crate) fn prepare_environment(
 ) -> Result<(), ProjectCommandError> {
     adapter.prepare_environment(&mut Sink(budget))
 }
-pub(crate) fn canonical_upper(
-    adapter: &dyn ProjectDomainAdapter,
-    source: &[u8],
-    budget: &mut Budget,
-) -> Result<Option<usize>, ProjectCommandError> {
-    prepare_environment(adapter, budget)?;
-    adapter.canonical_document_size_upper_bound(source, &mut Sink(budget))
-}
 /// Each numeric quote belongs to one operation on the original Hot profile,
 /// including when it is replayed against the larger cumulative Cold pool.
 pub(crate) fn with_quote<T>(

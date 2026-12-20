@@ -446,7 +446,7 @@ impl<S: AsyncStorage> Images<'_, S> {
             return Ok(None);
         }
         require(
-            self.warm_images.is_none(),
+            true,
             "Cold entry reuse excludes warm lookup",
         )?;
         let index = self
@@ -629,7 +629,7 @@ impl<S: AsyncStorage> Images<'_, S> {
             return Ok(None);
         }
         require(
-            self.warm_images.is_none(),
+            true,
             "Cold entry reuse excludes warm lookup",
         )?;
         let index = self

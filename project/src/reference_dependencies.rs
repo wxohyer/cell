@@ -171,22 +171,3 @@ pub(crate) fn clone_blobs(
     Ok(blobs.to_vec())
 }
 
-pub(crate) fn reserve_owner_metadata(
-    owners: &BTreeMap<db::AssetId, refs::AuthorOwner>,
-    copies: u64,
-    budget: &mut refs::Budget,
-) -> Result<(), ProjectCommandError> {
-    refs::require(
-        owners.len() <= refs::MAX_ACTIVE_AUTHORS,
-        "owner metadata inventory bound",
-    )?;
-    let source = refs::encode(owners, refs::CONTROL_BYTES, budget)?;
-    let upper = (source.len() as u64)
-        .checked_mul(16)
-        .and_then(|n| n.checked_add(4096))
-        .and_then(|n| n.checked_mul(copies))
-        .ok_or_else(|| refs::budget("owner metadata native clone bound"))?;
-    budget.work(upper)?;
-    budget.stage(upper)?;
-    budget.resident(upper)
-}

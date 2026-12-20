@@ -107,6 +107,11 @@ pub use resource_package::{
     export_saved_resource_package, import_resource_package, prepare_resource_package_import,
     prepare_resource_package_import_retained, validate_resource_package,
 };
+pub use resource_package::library_ops::{
+    LibraryAssetClosure, MaterializedLibraryAsset, PackageAssetSummary,
+    build_standalone_resource_package, extract_asset_closure_from_package, library_origin_tag,
+    list_package_assets, materialize_library_asset_dedup, materialize_library_asset_dedup_document,
+};
 mod read_retry;
 mod revision;
 pub use read_retry::retry_immutable_session_read;

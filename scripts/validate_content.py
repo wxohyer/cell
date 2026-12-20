@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """校验 cell_content/ 外部内容清单、文件完整性、魔数与 SHA-256。"""
 
+import gzip
 import hashlib
 import json
 import sys
@@ -118,8 +119,13 @@ def validate_pack(pack_json_path: Path) -> None:
         pack["package_file"],
         pack["package_bytes"],
         pack["package_sha256"],
-        magic=(b"CELLPKB1",),
+        magic=(b"\x1f\x8b",),
     )
+    pkg_path = safe_resolve(pack_dir, pack["package_file"])
+    with gzip.open(pkg_path, "rb") as gz:
+        inner = gz.read(8)
+    if inner != b"CELLPKB1":
+        fail(f"unexpected CELLPKB1 inner magic for {pkg_path}: {inner!r}")
     for entry in pack.get("entries", []):
         thumb = entry.get("thumbnail")
         if thumb:

@@ -1,0 +1,232 @@
+//! 只读内置资源库浏览器（`/Engine` 与 `/Library/<pack_id>` 虚拟命名空间）与拖入自动物化控制器。
+//!
+//! 浏览阶段仅解析 `pack.json` 索引与缩略图路径，不解压 `.cellpack` 本体；
+//! 仅在用户将库资产拖入或应用到当前项目时，按需校验并提取最小依赖闭包，
+//! 自动物化至 `Imported/Library/<pack_id>/...` 并按内容哈希去重。
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use cell_content::{
+    ContentError, ContentLayer, ContentRegistry, LoadedPack, MAX_PACK_BYTES, PackMount,
+    read_verified_file, resolve_confined_path,
+};
+use cell_project::{
+    MaterializedLibraryAsset, ProjectRevision, ProjectSessionPort, ProjectSessionPortError,
+    materialize_library_asset_dedup,
+};
+use cell_storage::OperationContext;
+use db::AssetId;
+
+/// 资源浏览器顶层虚拟命名空间。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum LibraryMountRoot {
+    /// 当前可写项目（`/Project`）。
+    Project,
+    /// 只读引擎内置基础资源（`/Engine`）。
+    Engine,
+    /// 只读入门包或用户扩展包（`/Library/<pack_id>`）。
+    Library(String),
+}
+
+/// 单个只读库资产的浏览视图项（零拷贝、不解压 `.cellpack`）。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LibraryAssetView {
+    pub pack_id: String,
+    pub mount: PackMount,
+    pub layer: ContentLayer,
+    pub asset_id: String,
+    pub virtual_path: String,
+    pub kind: String,
+    pub display_name: String,
+    pub category: String,
+    pub tags: Vec<String>,
+    pub thumbnail_path: Option<PathBuf>,
+    pub dependency_count: usize,
+}
+
+/// 已挂载的只读内容包摘要。
+#[derive(Clone, Debug)]
+pub struct MountedLibraryPack {
+    pub pack_id: String,
+    pub mount: PackMount,
+    pub layer: ContentLayer,
+    pub display_name: String,
+    pub version: String,
+    pub pack_dir: PathBuf,
+    pub package_file: String,
+    pub package_sha256: String,
+    pub package_bytes: u64,
+    pub assets: Vec<LibraryAssetView>,
+}
+
+/// 库浏览器操作错误。
+#[derive(Debug, thiserror::Error)]
+pub enum LibraryBrowserError {
+    #[error("内容包读取或校验失败: {0}")]
+    Content(#[from] ContentError),
+    #[error("项目物化导入失败: {0}")]
+    Project(#[from] ProjectSessionPortError),
+    #[error("未找到指定的内容包: {0}")]
+    PackNotFound(String),
+    #[error("无效的资产 ID: {0}")]
+    InvalidAssetId(String),
+}
+
+/// 只读内容库浏览器状态与控制器。
+#[derive(Clone, Debug)]
+pub struct ContentLibraryBrowserState {
+    pub active_mount: LibraryMountRoot,
+    pub selected_category: Option<String>,
+    pub search_query: String,
+    pub packs: Vec<MountedLibraryPack>,
+}
+
+impl Default for ContentLibraryBrowserState {
+    fn default() -> Self {
+        Self::from_registry(ContentRegistry::global())
+    }
+}
+
+impl ContentLibraryBrowserState {
+    /// 从 `ContentRegistry` 扫描并挂载 Engine Content 与所有 Starter/User 内容包索引。
+    pub fn from_registry(registry: &ContentRegistry) -> Self {
+        let mut packs = Vec::new();
+        if let Ok(Some(engine)) = registry.load_engine_pack() {
+            packs.push(map_pack(engine));
+        }
+        if let Ok(starters) = registry.load_starter_packs() {
+            for pack in starters {
+                packs.push(map_pack(pack));
+            }
+        }
+        Self {
+            active_mount: LibraryMountRoot::Project,
+            selected_category: None,
+            search_query: String::new(),
+            packs,
+        }
+    }
+
+    /// 重新扫描内容包目录（例如安装新包后调用）。
+    pub fn refresh(&mut self, registry: &ContentRegistry) {
+        let fresh = Self::from_registry(registry);
+        self.packs = fresh.packs;
+    }
+
+    /// 返回所有已挂载只读包内的资产分类集合。
+    pub fn categories(&self) -> Vec<String> {
+        let set: BTreeSet<String> = self
+            .packs
+            .iter()
+            .flat_map(|p| p.assets.iter().map(|a| a.category.clone()))
+            .collect();
+        set.into_iter().collect()
+    }
+
+    /// 返回当前选中挂载域 + 分类 + 搜索词过滤后的只读资产列表。
+    pub fn visible_assets(&self) -> Vec<&LibraryAssetView> {
+        let query = self.search_query.trim().to_ascii_lowercase();
+        self.packs
+            .iter()
+            .filter(|pack| match &self.active_mount {
+                LibraryMountRoot::Project => false,
+                LibraryMountRoot::Engine => pack.mount == PackMount::Engine,
+                LibraryMountRoot::Library(id) => pack.pack_id == *id,
+            })
+            .flat_map(|pack| pack.assets.iter())
+            .filter(|asset| {
+                if let Some(cat) = self.selected_category.as_deref()
+                    && asset.category != cat
+                {
+                    return false;
+                }
+                if query.is_empty() {
+                    return true;
+                }
+                asset.display_name.to_ascii_lowercase().contains(&query)
+                    || asset.virtual_path.to_ascii_lowercase().contains(&query)
+                    || asset
+                        .tags
+                        .iter()
+                        .any(|t| t.to_ascii_lowercase().contains(&query))
+            })
+            .collect()
+    }
+
+    /// 将只读库中的指定资产及其依赖闭包物化到当前可写项目（重复拖入自动去重复用）。
+    pub async fn materialize_into_project(
+        &self,
+        session: &dyn ProjectSessionPort,
+        pack_id: &str,
+        asset_id_str: &str,
+        expected_revision: ProjectRevision,
+    ) -> Result<MaterializedLibraryAsset, LibraryBrowserError> {
+        let pack = self
+            .packs
+            .iter()
+            .find(|p| p.pack_id == pack_id)
+            .ok_or_else(|| LibraryBrowserError::PackNotFound(pack_id.to_owned()))?;
+        let asset_id: AssetId = asset_id_str
+            .parse()
+            .map_err(|_| LibraryBrowserError::InvalidAssetId(asset_id_str.to_owned()))?;
+        let package_bytes = read_verified_file(
+            &pack.pack_dir,
+            &pack.package_file,
+            MAX_PACK_BYTES,
+            Some(&pack.package_sha256),
+        )?;
+        let result = materialize_library_asset_dedup(
+            session,
+            &pack.pack_id,
+            &package_bytes,
+            asset_id,
+            expected_revision,
+            OperationContext::default(),
+        )
+        .await?;
+        Ok(result)
+    }
+}
+
+fn map_pack(loaded: LoadedPack) -> MountedLibraryPack {
+    let pack_id = loaded.manifest.pack_id.clone();
+    let mount = loaded.manifest.mount;
+    let layer = loaded.layer;
+    let assets = loaded
+        .manifest
+        .entries
+        .into_iter()
+        .map(|entry| {
+            let thumbnail_path = entry
+                .thumbnail
+                .as_deref()
+                .and_then(|rel| resolve_confined_path(&loaded.pack_dir, rel).ok());
+            LibraryAssetView {
+                pack_id: pack_id.clone(),
+                mount,
+                layer,
+                asset_id: entry.asset_id,
+                virtual_path: entry.virtual_path,
+                kind: entry.kind,
+                display_name: entry.display_name,
+                category: entry.category,
+                tags: entry.tags,
+                thumbnail_path,
+                dependency_count: entry.dependency_count,
+            }
+        })
+        .collect();
+    MountedLibraryPack {
+        pack_id,
+        mount,
+        layer,
+        display_name: loaded.manifest.display_name,
+        version: loaded.manifest.version,
+        pack_dir: loaded.pack_dir,
+        package_file: loaded.manifest.package_file,
+        package_sha256: loaded.manifest.package_sha256,
+        package_bytes: loaded.manifest.package_bytes,
+        assets,
+    }
+}

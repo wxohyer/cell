@@ -1175,6 +1175,8 @@ fn decode(bytes: &[u8]) -> Result<(Package, BTreeMap<BlobId, Vec<u8>>), ProjectS
 
 #[path = "document_package_import.rs"]
 pub(crate) mod document_import;
+#[path = "library_package_ops.rs"]
+pub mod library_ops;
 
 /// Import an externally selected package through one ordinary graph transaction.
 pub async fn import_resource_package(

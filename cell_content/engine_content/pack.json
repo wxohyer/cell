@@ -1,0 +1,96 @@
+{
+  "display_name": "引擎内置基础资源 (Engine Content)",
+  "entries": [
+    {
+      "asset_id": "asset:01a2948d-dcb1-7783-9717-bb9ed6be5ba3",
+      "category": "Models",
+      "dependency_count": 0,
+      "display_name": "标准立方体 (Unit Cube)",
+      "kind": "mesh",
+      "tags": [
+        "engine",
+        "primitive",
+        "cube"
+      ],
+      "thumbnail": "thumbnails/unit_cube.png",
+      "virtual_path": "/engine-content/Models/unit_cube.obj"
+    },
+    {
+      "asset_id": "asset:01a2948d-dcb1-7783-9717-bbaf300d3c6c",
+      "category": "Models",
+      "dependency_count": 0,
+      "display_name": "标准平面 (Unit Plane)",
+      "kind": "mesh",
+      "tags": [
+        "engine",
+        "primitive",
+        "plane"
+      ],
+      "thumbnail": "thumbnails/unit_plane.png",
+      "virtual_path": "/engine-content/Models/unit_plane.obj"
+    },
+    {
+      "asset_id": "asset:01a2948d-dcb1-7783-9717-bbb4b84dc870",
+      "category": "Textures",
+      "dependency_count": 0,
+      "display_name": "UV 棋盘格校验贴图",
+      "kind": "texture",
+      "tags": [
+        "engine",
+        "texture",
+        "uv"
+      ],
+      "thumbnail": "thumbnails/uv_checker.png",
+      "virtual_path": "/engine-content/Textures/uv_checker.png"
+    },
+    {
+      "asset_id": "asset:01a2948d-dcb1-7783-9717-bbcc2808b58b",
+      "category": "Textures",
+      "dependency_count": 0,
+      "display_name": "默认法线贴图 (Flat Normal)",
+      "kind": "texture",
+      "tags": [
+        "engine",
+        "texture",
+        "normal"
+      ],
+      "thumbnail": "thumbnails/flat_normal.png",
+      "virtual_path": "/engine-content/Textures/flat_normal.png"
+    },
+    {
+      "asset_id": "asset:01a2948d-dcb1-7783-9717-bbd0f94056d0",
+      "category": "Textures",
+      "dependency_count": 0,
+      "display_name": "18% 中性灰校准贴图",
+      "kind": "texture",
+      "tags": [
+        "engine",
+        "texture",
+        "calibration"
+      ],
+      "thumbnail": "thumbnails/neutral_midgrey.png",
+      "virtual_path": "/engine-content/Textures/neutral_midgrey.png"
+    },
+    {
+      "asset_id": "asset:01a2948d-dcb1-7783-9717-bbe4ab9d692d",
+      "category": "Textures",
+      "dependency_count": 0,
+      "display_name": "默认柔和径向粒子贴图",
+      "kind": "texture",
+      "tags": [
+        "engine",
+        "vfx",
+        "particle"
+      ],
+      "thumbnail": "thumbnails/soft_particle.png",
+      "virtual_path": "/engine-content/Textures/soft_particle.png"
+    }
+  ],
+  "mount": "engine",
+  "pack_id": "engine-content",
+  "package_bytes": 3515,
+  "package_file": "engine_content.cellpack",
+  "package_sha256": "3640e872b1067418d423d48d31f44ced9594132d1ff33566c1cc6d6bad28afa8",
+  "schema": 1,
+  "version": "1.0.0"
+}

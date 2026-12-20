@@ -1,0 +1,54 @@
+{
+  "display_name": "入门特效粒子包 (Starter VFX)",
+  "entries": [
+    {
+      "asset_id": "asset:01a2948d-dcbd-7830-9a0f-0d7104fae5d2",
+      "category": "Effects",
+      "dependency_count": 0,
+      "display_name": "火焰核心辉光贴图",
+      "kind": "texture",
+      "tags": [
+        "starter",
+        "vfx",
+        "fire"
+      ],
+      "thumbnail": "thumbnails/flame_core.png",
+      "virtual_path": "/starter-vfx/VFX/flame_core.png"
+    },
+    {
+      "asset_id": "asset:01a2948d-dcbd-7830-9a0f-0d85a7df6d82",
+      "category": "Effects",
+      "dependency_count": 0,
+      "display_name": "火星飞溅粒子贴图",
+      "kind": "texture",
+      "tags": [
+        "starter",
+        "vfx",
+        "spark"
+      ],
+      "thumbnail": "thumbnails/ember_spark.png",
+      "virtual_path": "/starter-vfx/VFX/ember_spark.png"
+    },
+    {
+      "asset_id": "asset:01a2948d-dcbd-7830-9a0f-0d9a0137ea05",
+      "category": "Effects",
+      "dependency_count": 0,
+      "display_name": "柔和烟雾团贴图",
+      "kind": "texture",
+      "tags": [
+        "starter",
+        "vfx",
+        "smoke"
+      ],
+      "thumbnail": "thumbnails/smoke_puff.png",
+      "virtual_path": "/starter-vfx/VFX/smoke_puff.png"
+    }
+  ],
+  "mount": "starter",
+  "pack_id": "starter-vfx",
+  "package_bytes": 5290,
+  "package_file": "starter_vfx.cellpack",
+  "package_sha256": "f683453db53476571395fb30d4d938dace287f5e948af13ba395aa93c3fd4901",
+  "schema": 1,
+  "version": "1.0.0"
+}

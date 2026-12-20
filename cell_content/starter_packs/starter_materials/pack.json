@@ -1,0 +1,40 @@
+{
+  "display_name": "入门材质包 (Starter Materials)",
+  "entries": [
+    {
+      "asset_id": "asset:01a2948d-dcb7-7831-bf4d-b574c0b5934e",
+      "category": "Materials",
+      "dependency_count": 0,
+      "display_name": "拉丝不锈钢基础贴图",
+      "kind": "texture",
+      "tags": [
+        "starter",
+        "metal",
+        "pbr"
+      ],
+      "thumbnail": "thumbnails/brushed_steel.png",
+      "virtual_path": "/starter-materials/Materials/brushed_steel_albedo.png"
+    },
+    {
+      "asset_id": "asset:01a2948d-dcb8-78a2-9e31-0f6b0c186d4d",
+      "category": "Materials",
+      "dependency_count": 0,
+      "display_name": "哑光陶瓷方砖贴图",
+      "kind": "texture",
+      "tags": [
+        "starter",
+        "ceramic",
+        "pbr"
+      ],
+      "thumbnail": "thumbnails/ceramic_tile.png",
+      "virtual_path": "/starter-materials/Materials/ceramic_tile_albedo.png"
+    }
+  ],
+  "mount": "starter",
+  "pack_id": "starter-materials",
+  "package_bytes": 1699,
+  "package_file": "starter_materials.cellpack",
+  "package_sha256": "a4143460f27e5a8f65e2f733c53d0267aa3705a65e914b75fd7b94772084f972",
+  "schema": 1,
+  "version": "1.0.0"
+}

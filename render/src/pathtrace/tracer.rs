@@ -179,27 +179,6 @@ impl Default for TraceResolveFilters {
     }
 }
 
-impl GpuDenoiseMode {
-    fn steps(self) -> &'static [u32] {
-        match self {
-            Self::Off => &[],
-            Self::Light => &[1, 2, 4],
-            Self::Standard => &[1, 2, 4, 8],
-            Self::Strong => &[1, 2, 4, 8, 16],
-        }
-    }
-
-    /// `(sigma_luma, phi_normal, sigma_albedo, blend_strength)`
-    fn weights(self) -> [f32; 4] {
-        match self {
-            Self::Off => [0.0, 64.0, 0.25, 0.0],
-            Self::Light => [1.6, 96.0, 0.20, 0.78],
-            Self::Standard => [2.6, 72.0, 0.25, 0.92],
-            Self::Strong => [4.0, 48.0, 0.35, 1.0],
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TraceSettings {
     pub mask_filter: RecipeMaskFilter,
@@ -577,7 +556,6 @@ pub struct PathTracer {
 
     targets: AccumulationTargets,
     denoised_target: Option<ManagedTexture>,
-    gpu_denoise: Mutex<Option<GpuDenoiseWorkspace>>,
     trace_version: u64,
     pending_denoised: Option<DenoisedUpload>,
     pending_refit: Option<Arc<InstanceRefitCandidate>>,
@@ -596,7 +574,7 @@ mod readback;
 mod setup_and_state;
 
 use gpu_targets::{
-    AccumulationTargets, DenoiseParamsGpu, GpuDenoiseWorkspace, ManagedBuffer, ManagedTexture,
+    AccumulationTargets, ManagedBuffer, ManagedTexture,
     ResolveParamsGpu, TraceParamsGpu, UtilityParamsGpu,
 };
 pub use readback::ReadbackTicket;

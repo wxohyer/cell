@@ -77,11 +77,6 @@ pub(super) struct DisplayPipeline {
     pub shader: wgpu::ShaderModule,
     pub layout: wgpu::BindGroupLayout,
     pub pipeline_layout: wgpu::PipelineLayout,
-    pub dummy_denoised_view: wgpu::TextureView,
-    pub denoise_layout: wgpu::BindGroupLayout,
-    pub denoise_prepare_pipeline: wgpu::ComputePipeline,
-    pub denoise_step_pipeline: wgpu::ComputePipeline,
-    pub denoise_remodulate_pipeline: wgpu::ComputePipeline,
     render_pipelines: Mutex<Vec<(wgpu::TextureFormat, Arc<wgpu::RenderPipeline>)>>,
 }
 
@@ -212,8 +207,6 @@ fn make_display_key() -> PhysicalKey {
     hasher.update(b"cell.pathtrace.resolve.denoise.v4");
     hasher.update((super::RESOLVE_SOURCE.len() as u64).to_le_bytes());
     hasher.update(super::RESOLVE_SOURCE.as_bytes());
-    hasher.update((super::DENOISE_SOURCE.len() as u64).to_le_bytes());
-    hasher.update(super::DENOISE_SOURCE.as_bytes());
     let mut representation = [0u8; 32];
     let tag = b"cell.pathtrace.resolve.v4";
     representation[..tag.len()].copy_from_slice(tag);
@@ -557,16 +550,6 @@ impl PipelineCache {
                             },
                             count: None,
                         },
-                        wgpu::BindGroupLayoutEntry {
-                            binding: 2,
-                            visibility: wgpu::ShaderStages::FRAGMENT,
-                            ty: wgpu::BindingType::Texture {
-                                sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                                view_dimension: wgpu::TextureViewDimension::D2,
-                                multisampled: false,
-                            },
-                            count: None,
-                        },
                     ],
                 });
                 let pipeline_layout =
@@ -575,130 +558,11 @@ impl PipelineCache {
                         bind_group_layouts: &[Some(&layout)],
                         immediate_size: 0,
                     });
-                let dummy_tex = device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some("render.pathtrace.resolve.dummy_denoised"),
-                    size: wgpu::Extent3d {
-                        width: 1,
-                        height: 1,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: wgpu::TextureFormat::Rgba16Float,
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                });
-                let dummy_denoised_view =
-                    dummy_tex.create_view(&wgpu::TextureViewDescriptor::default());
-
-                let denoise_layout =
-                    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                        label: Some("render.pathtrace.denoise.bgl"),
-                        entries: &[
-                            wgpu::BindGroupLayoutEntry {
-                                binding: 0,
-                                visibility: wgpu::ShaderStages::COMPUTE,
-                                ty: wgpu::BindingType::Buffer {
-                                    ty: wgpu::BufferBindingType::Uniform,
-                                    has_dynamic_offset: false,
-                                    min_binding_size: None,
-                                },
-                                count: None,
-                            },
-                            wgpu::BindGroupLayoutEntry {
-                                binding: 1,
-                                visibility: wgpu::ShaderStages::COMPUTE,
-                                ty: wgpu::BindingType::Texture {
-                                    sample_type: wgpu::TextureSampleType::Float {
-                                        filterable: false,
-                                    },
-                                    view_dimension: wgpu::TextureViewDimension::D2Array,
-                                    multisampled: false,
-                                },
-                                count: None,
-                            },
-                            wgpu::BindGroupLayoutEntry {
-                                binding: 2,
-                                visibility: wgpu::ShaderStages::COMPUTE,
-                                ty: wgpu::BindingType::Texture {
-                                    sample_type: wgpu::TextureSampleType::Uint,
-                                    view_dimension: wgpu::TextureViewDimension::D2,
-                                    multisampled: false,
-                                },
-                                count: None,
-                            },
-                            wgpu::BindGroupLayoutEntry {
-                                binding: 3,
-                                visibility: wgpu::ShaderStages::COMPUTE,
-                                ty: wgpu::BindingType::Texture {
-                                    sample_type: wgpu::TextureSampleType::Float {
-                                        filterable: false,
-                                    },
-                                    view_dimension: wgpu::TextureViewDimension::D2,
-                                    multisampled: false,
-                                },
-                                count: None,
-                            },
-                            wgpu::BindGroupLayoutEntry {
-                                binding: 4,
-                                visibility: wgpu::ShaderStages::COMPUTE,
-                                ty: wgpu::BindingType::StorageTexture {
-                                    access: wgpu::StorageTextureAccess::WriteOnly,
-                                    format: wgpu::TextureFormat::Rgba16Float,
-                                    view_dimension: wgpu::TextureViewDimension::D2,
-                                },
-                                count: None,
-                            },
-                        ],
-                    });
-                let denoise_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                    label: Some("render.pathtrace.denoise.pl"),
-                    bind_group_layouts: &[Some(&denoise_layout)],
-                    immediate_size: 0,
-                });
-                let denoise_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                    label: Some("render.pathtrace.denoise_atrous.shader"),
-                    source: wgpu::ShaderSource::Wgsl(super::DENOISE_SOURCE.into()),
-                });
-                let denoise_prepare_pipeline =
-                    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                        label: Some("render.pathtrace.denoise_prepare"),
-                        layout: Some(&denoise_pl),
-                        module: &denoise_shader,
-                        entry_point: Some("denoise_prepare"),
-                        compilation_options: Default::default(),
-                        cache: None,
-                    });
-                let denoise_step_pipeline =
-                    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                        label: Some("render.pathtrace.denoise_atrous_step"),
-                        layout: Some(&denoise_pl),
-                        module: &denoise_shader,
-                        entry_point: Some("denoise_atrous_step"),
-                        compilation_options: Default::default(),
-                        cache: None,
-                    });
-                let denoise_remodulate_pipeline =
-                    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                        label: Some("render.pathtrace.denoise_remodulate"),
-                        layout: Some(&denoise_pl),
-                        module: &denoise_shader,
-                        entry_point: Some("denoise_remodulate"),
-                        compilation_options: Default::default(),
-                        cache: None,
-                    });
-
                 Ok(PoolValue::with_owned_metadata_upper(
                     DisplayPipeline {
                         shader,
                         layout,
                         pipeline_layout,
-                        dummy_denoised_view,
-                        denoise_layout,
-                        denoise_prepare_pipeline,
-                        denoise_step_pipeline,
-                        denoise_remodulate_pipeline,
                         render_pipelines: Mutex::new(Vec::new()),
                     },
                     0,

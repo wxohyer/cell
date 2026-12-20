@@ -54,10 +54,6 @@ pub(super) const UTILITY_SOURCE: &str = concat!(
     include_str!("shaders/tally.wgsl"),
 );
 pub(super) const TURQUIN_LUT_SOURCE: &str = include_str!("shaders/turquin_lut.wgsl");
-pub(super) const DENOISE_SOURCE: &str = concat!(
-    include_str!("shaders/sample_state.wgsl"),
-    include_str!("shaders/denoise_atrous.wgsl"),
-);
 pub(super) const RESOLVE_SOURCE: &str = concat!(
     include_str!("../shaders/display.wgsl"),
     "\n",
@@ -65,12 +61,11 @@ pub(super) const RESOLVE_SOURCE: &str = concat!(
 );
 
 /// Production WGSL shader sources validated on Native and Browser WebGPU backends.
-pub fn shader_sources() -> [(&'static str, &'static str); 5] {
+pub fn shader_sources() -> [(&'static str, &'static str); 4] {
     [
         ("render.pathtrace.integrator", INTEGRATOR_SOURCE),
         ("render.pathtrace.utility", UTILITY_SOURCE),
         ("render.pathtrace.turquin_lut", TURQUIN_LUT_SOURCE),
-        ("render.pathtrace.denoise_atrous", DENOISE_SOURCE),
         ("render.pathtrace.resolve", RESOLVE_SOURCE),
     ]
 }

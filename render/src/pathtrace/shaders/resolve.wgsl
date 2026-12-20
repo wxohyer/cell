@@ -6,7 +6,7 @@ struct ResolveParams {
     // x: src_w, y: src_h, z: dst_w, w: dst_h
     sizes: vec4<u32>,
     // x: display_profile, y: background_mode (5 = custom solid/gradient), z: debug_mode,
-    // w: flags (bit 0 = has_catcher, bit 1 = encode_srgb_oetf, bit 2 = use_denoised_src)
+    // w: flags (bit 0 = has_catcher, bit 1 = encode_srgb_oetf)
     modes: vec4<u32>,
     // x: exposure_scale, y: native denoised detail strength, zw: unused
     exposure: vec4<f32>,
@@ -18,7 +18,6 @@ struct ResolveParams {
 
 @group(0) @binding(0) var<uniform> resolve_params: ResolveParams;
 @group(0) @binding(1) var resolve_src: texture_2d_array<f32>;
-@group(0) @binding(2) var denoised_src: texture_2d<f32>;
 
 @vertex
 fn vs_main(@builtin(vertex_index) vertex_index: u32) -> @builtin(position) vec4<f32> {
@@ -30,19 +29,13 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> @builtin(position) vec4<
 fn load_accum_texel(
     ip: vec2<i32>,
     has_catcher: bool,
-    use_denoised: bool,
     out_catcher: ptr<function, vec3<f32>>,
 ) -> vec4<f32> {
-    var rgba = vec4<f32>(0.0);
-    if use_denoised {
-        rgba = textureLoad(denoised_src, ip, 0);
-    } else {
-        let r = textureLoad(resolve_src, ip, 0, 0).x;
-        let g = textureLoad(resolve_src, ip, 1, 0).x;
-        let b = textureLoad(resolve_src, ip, 2, 0).x;
-        let a = textureLoad(resolve_src, ip, 3, 0).x;
-        rgba = vec4<f32>(r, g, b, a);
-    }
+    let r = textureLoad(resolve_src, ip, 0, 0).x;
+    let g = textureLoad(resolve_src, ip, 1, 0).x;
+    let b = textureLoad(resolve_src, ip, 2, 0).x;
+    let a = textureLoad(resolve_src, ip, 3, 0).x;
+    let rgba = vec4<f32>(r, g, b, a);
     if has_catcher {
         let cu = max(textureLoad(resolve_src, ip, 10, 0).x, 0.0);
         let cb = clamp(textureLoad(resolve_src, ip, 11, 0).x, 0.0, cu);
@@ -57,7 +50,6 @@ fn load_accum_texel(
 fn sample_accum(
     dst_pos: vec2<f32>,
     has_catcher: bool,
-    use_denoised: bool,
     out_catcher: ptr<function, vec3<f32>>,
 ) -> vec4<f32> {
     let src_w = i32(resolve_params.sizes.x);
@@ -68,7 +60,7 @@ fn sample_accum(
 
     if src_w == dst_w && src_h == dst_h {
         let ip = clamp(vec2<i32>(dst_pos), vec2<i32>(0), max_c);
-        return load_accum_texel(ip, has_catcher, use_denoised, out_catcher);
+        return load_accum_texel(ip, has_catcher, out_catcher);
     }
 
     let uv = dst_pos / vec2<f32>(f32(max(dst_w, 1)), f32(max(dst_h, 1)));
@@ -85,10 +77,10 @@ fn sample_accum(
     var c10 = vec3<f32>(0.0);
     var c01 = vec3<f32>(0.0);
     var c11 = vec3<f32>(0.0);
-    let v00 = load_accum_texel(p00, has_catcher, use_denoised, &c00);
-    let v10 = load_accum_texel(p10, has_catcher, use_denoised, &c10);
-    let v01 = load_accum_texel(p01, has_catcher, use_denoised, &c01);
-    let v11 = load_accum_texel(p11, has_catcher, use_denoised, &c11);
+    let v00 = load_accum_texel(p00, has_catcher, &c00);
+    let v10 = load_accum_texel(p10, has_catcher, &c10);
+    let v01 = load_accum_texel(p01, has_catcher, &c01);
+    let v11 = load_accum_texel(p11, has_catcher, &c11);
 
     if has_catcher {
         *out_catcher = mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
@@ -139,7 +131,6 @@ fn detail_brightness(rgb: vec3<f32>) -> f32 {
 
 fn sharpen_detail(ip: vec2<i32>, rgb: vec3<f32>, composite: bool) -> vec3<f32> {
     let last = vec2<i32>(resolve_params.sizes.xy) - vec2<i32>(1);
-    let realtime = (resolve_params.modes.w & 4u) != 0u;
     let center = detail_brightness(rgb);
     var neighbors: vec4<f32>;
     var low = center;
@@ -147,11 +138,9 @@ fn sharpen_detail(ip: vec2<i32>, rgb: vec3<f32>, composite: bool) -> vec3<f32> {
     var sum = 0.0;
     let offsets = array(vec2<i32>(-1, 0), vec2<i32>(1, 0), vec2<i32>(0, -1), vec2<i32>(0, 1));
     for (var i = 0; i < 4; i++) {
-        // The CPU final pass uses the planar HDR source, the interactive
-        // denoiser uses the packed texture. Sample the same source as center.
         var ignored: vec3<f32>;
         let sample = load_accum_texel(clamp(ip + offsets[i], vec2<i32>(0), last),
-            false, realtime, &ignored);
+            false, &ignored);
         if composite && sample.a < 1.0 {
             return rgb;
         }
@@ -168,7 +157,7 @@ fn sharpen_detail(ip: vec2<i32>, rgb: vec3<f32>, composite: bool) -> vec3<f32> {
     let weight = resolve_params.exposure.y * detail;
     let residual = center - 0.25 * sum;
     var delta = clamp(residual * weight, max(low - center, -0.055), min(high - center, 0.055));
-    if !realtime {
+    {
         // The host only enables detail on a planar source after final denoising.
         // A thin line turns back on both sides along one axis. A step has
         // no turn, and an isolated speck turns equally along both axes.
@@ -184,7 +173,7 @@ fn sharpen_detail(ip: vec2<i32>, rgb: vec3<f32>, composite: bool) -> vec3<f32> {
         for (var i = 0; i < 4; i++) {
             var ignored: vec3<f32>;
             let sample = load_accum_texel(clamp(ip + diagonals[i], vec2<i32>(0), last),
-                false, false, &ignored);
+                false, &ignored);
             if composite && sample.a < 1.0 {
                 return rgb;
             }
@@ -224,11 +213,10 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let debug_mode = resolve_params.modes.z;
     let has_catcher = (resolve_params.modes.w & 1u) != 0u;
     let encode_srgb = (resolve_params.modes.w & 2u) != 0u;
-    let use_denoised = (resolve_params.modes.w & 4u) != 0u;
     let scale = resolve_params.exposure.x;
 
     var cat = vec3<f32>(0.0);
-    let mean = sample_accum(position.xy, has_catcher, use_denoised, &cat);
+    let mean = sample_accum(position.xy, has_catcher, &cat);
 
     let composite = debug_mode == 0u && bg_mode != 0u;
     let coverage = select(1.0, clamp(mean.a, 0.0, 1.0), composite);

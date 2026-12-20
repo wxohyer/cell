@@ -11,7 +11,7 @@ use crate::three_d::StaticCamera;
 use cell_3d::{
     asset::*,
     effects::{
-        EffectFrame, VolumeDraw, VolumeFlowDraw, VolumeFlowNode, VolumeIgnitionDraw,
+        EffectFrame, VolumeFlowDraw, VolumeFlowNode, VolumeIgnitionDraw,
         VolumeOccluderDraw,
     },
 };

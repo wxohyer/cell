@@ -249,7 +249,8 @@ pub fn configure_product_provider(
 pub fn configure_product_session(
     session: &dyn ProjectSessionPort,
 ) -> Result<(), ProjectSessionPortError> {
-    if let Err(error) = session.register_entrypoint_policy(main_entrypoint_policy())
+    if session.document_session().is_none()
+        && let Err(error) = session.register_entrypoint_policy(main_entrypoint_policy())
         && !(error.code() == ProjectSessionErrorCode::Unsupported
             && session
                 .access_mode()

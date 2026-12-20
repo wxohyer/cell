@@ -713,6 +713,7 @@ pub(crate) async fn create_v3_session(
     provider: &dyn cell_project::ProjectStoreProvider,
     request: cell_project::ProjectCreateRequest,
 ) -> Result<ProjectSessionHandle, cell_project::ProjectStoreError> {
+    let _ = crate::session_api::configure_product_provider(provider);
     let path = match &request.locator {
         Some(cell_project::ProjectLocator::DesktopPath(path)) => Some(path.clone()),
         _ => None,
@@ -736,6 +737,7 @@ pub(crate) async fn open_v3_session(
     locator: cell_project::ProjectLocator,
     access: cell_project::ProjectAccessMode,
 ) -> Result<ProjectSessionHandle, cell_project::ProjectStoreError> {
+    let _ = crate::session_api::configure_product_provider(provider);
     let path = match &locator {
         cell_project::ProjectLocator::DesktopPath(path) => Some(path.clone()),
         _ => None,

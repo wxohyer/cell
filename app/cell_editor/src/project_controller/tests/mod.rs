@@ -1047,96 +1047,36 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path().join("Unified.cell");
     let provider: ProjectStoreProviderHandle = Arc::new(DesktopProjectStoreProvider::new());
+    provider
+        .register_domain_adapters(vec![Arc::new(
+            blueprint_editor::BlueprintProjectAdapter::new(),
+        )])
+        .unwrap();
     let session = pollster::block_on(
         crate::project_controller::document_project::create_v3_session(
             provider.as_ref(),
             ProjectCreateRequest {
                 name: "Unified".into(),
-                locator: Some(ProjectLocator::DesktopPath(root)),
+                locator: Some(ProjectLocator::DesktopPath(root.clone())),
             },
         ),
     )
     .unwrap();
-    session
-        .register_domain_adapter(Arc::new(blueprint_editor::BlueprintProjectAdapter::new()))
-        .unwrap();
     register_session_adapters(session.as_ref()).unwrap();
     register_session_adapters(session.as_ref()).unwrap();
     assert_editor_domains(session.as_ref());
-    // This fixture composes a brand new empty session by hand. Apply the same
-    // explicit format initialization as the production create-project flow.
     pollster::block_on(behavior_author::initialize_new_editor_project(
         session.as_ref(),
     ))
     .unwrap();
+    drop(session);
 
-    let mut controller = ProjectController {
-        asset_creation: Default::default(),
-        package_import_cleanup: None,
-        import_unknown: None,
-        package_export: None,
-        runtime_export: None,
-        resource_cache: Arc::new(editor_resources::resource_cache::ResourceCache::new(
-            Default::default(),
-        )),
-        model: model_from_session(session.as_ref()).unwrap(),
-        session: Some(session),
-        access_presentation: Default::default(),
-        session_binding_generation: 0,
-        saved_preview: None,
-        open_preview_generation: 0,
-        document_open_frame: None,
-        document_recovery: Default::default(),
-        document_directory: Default::default(),
-        pending_document_history: None,
-        function_package_stamp: Vec::new(),
-        external_command_pending: false,
-        recovery_pending: false,
-        author_interaction_active: false,
-        lifecycle: Default::default(),
-        provider: Some(provider),
-        tasks: ProjectTaskHost::new(),
-        recent_projects: Default::default(),
-        images: ImageControllerState::default(),
-        asset_thumbnails: AssetThumbnailState::default(),
-        material_previews: MaterialPreviewState::default(),
-        author_material_previews: Default::default(),
-        material_draft_previews: Default::default(),
-        material_author: Default::default(),
-        render_recipe_author: Default::default(),
-        effect_author: Default::default(),
-        recipe_previews: Default::default(),
-        #[cfg(feature = "pathtrace")]
-        recipe_traces: Default::default(),
-        #[cfg(feature = "pathtrace")]
-        model_traces: Default::default(),
-        hdr_imports: Default::default(),
-        model_previews: ModelPreviewState::default(),
-        browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
-        pending_layout_write: None,
-        layout_write_completion: None,
-        debug_breakpoints: Default::default(),
-        browser_state_warnings: VecDeque::new(),
-        browser_state_poll_pending: false,
-        restored_browser_state: None,
-        restored_scene_tool_state: None,
-        browser_projection: BrowserProjection::Full,
-        editor_registry: EditorRegistry::new(),
-        active_editor: EditorKind::Scene,
-        active_document: None,
-        author_surface_suspended: false,
-        document_metadata: Vec::new(),
-        document_revision: None,
-        clipboard: None,
-        clipboard_generation: 0,
-        verified_author_revisions: VecDeque::new(),
-        scene: SceneControllerState::default(),
-        scene_import_cancel: None,
-        ui_author: UiControllerState::default(),
-        blueprint_author: BlueprintControllerState::default(),
-        blueprint_capabilities: Default::default(),
-    };
-    controller.bind_breakpoint_session();
+    let mut controller = ProjectController::new();
+    controller.provider = Some(provider);
+    let opened = controller.open_project(ProjectSelection::NativePath(
+        root.to_string_lossy().into_owned(),
+    ));
+    let _ = drain_scene_tasks(&mut controller, opened);
     controller.activate_editor("editor-blueprint");
     assert_eq!(controller.active_editor, EditorKind::Blueprint);
     controller.activate_editor("editor-ui");
@@ -1157,7 +1097,12 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
     ] {
         let parent = browser_entry(PROJECT_BROWSER_SOURCE_ID, root_key.clone());
         let initial = controller.create_asset(Some(&parent), template);
-        assert!(complete_task(&mut controller, initial).model_changed);
+        let outcomes = drain_scene_tasks(&mut controller, initial);
+        assert!(
+            outcomes.iter().all(|outcome| outcome.error_code.is_none())
+                && outcomes.iter().any(|outcome| outcome.model_changed),
+            "{outcomes:?}"
+        );
     }
     let catalog = controller
         .session
@@ -1203,10 +1148,18 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
     );
     let root = browser_entry(PROJECT_BROWSER_SOURCE_ID, root_key);
     let initial = controller.paste_entries(Some(&root));
-    assert!(complete_task(&mut controller, initial).model_changed);
+    let pasted = drain_scene_tasks(&mut controller, initial);
+    assert!(
+        pasted.iter().all(|o| o.error_code.is_none()) && pasted.iter().any(|o| o.model_changed),
+        "{pasted:?}"
+    );
     let initial = controller.save_project();
-    let save = complete_task(&mut controller, initial);
-    assert!(save.status.contains("保存项目"), "{}", save.status);
+    let saves = drain_scene_tasks(&mut controller, initial);
+    assert!(
+        saves.iter().all(|o| o.error_code.is_none())
+            && saves.iter().any(|o| o.project_save_completed || o.status.contains("保存项目")),
+        "{saves:?}"
+    );
 }
 
 #[test]

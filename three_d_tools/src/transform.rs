@@ -3,8 +3,9 @@ use serde_json::Value;
 
 use crate::{ImportError, ImportResult, invalid};
 
-/// Relative tolerance per matrix basis column; translation is copied without arithmetic.
-const MATRIX_TOLERANCE: f64 = 1.0e-9;
+/// Relative tolerance per matrix basis column; allows f32 exporter rounding
+/// while still rejecting genuine shear. Translation is copied without arithmetic.
+const MATRIX_TOLERANCE: f64 = 1.0e-5;
 
 /// Read the original JSON numbers instead of the glTF library's f32 transform view.
 pub(crate) fn node_transform(raw: &Value) -> ImportResult<Transform> {
@@ -352,6 +353,43 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(transform.scale, [-1e200, 1e-200, 1e100]);
+    }
+
+    #[test]
+    fn f32_precision_orthonormal_matrix_decomposes_without_false_shear() {
+        // Real-world glTF exporters commonly serialize orthonormal matrices from f32,
+        // introducing ~1e-8..1e-6 column dot-product noise without any real shear.
+        let transform = from_matrix([
+            0.9999731298122772,
+            2.4930389794687156e-10,
+            0.007271141677653514,
+            0.0,
+            0.00028589165525974325,
+            0.9992264402801116,
+            -0.03931766161519466,
+            0.0,
+            -0.007265516433916368,
+            0.03931874040150983,
+            0.9992006109755949,
+            0.0,
+            -0.002960038775295769,
+            0.19830312688243037,
+            0.8281509934188604,
+            1.0,
+        ])
+        .unwrap();
+        transform.validate().unwrap();
+        assert_eq!(
+            transform.translation,
+            [
+                -0.002960038775295769,
+                0.19830312688243037,
+                0.8281509934188604
+            ]
+        );
+        for component in transform.scale {
+            assert!((component - 1.0).abs() < 1.0e-5);
+        }
     }
 
     #[test]

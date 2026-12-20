@@ -668,7 +668,7 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
         ["project", "compact"] => Command::ProjectCompact,
         ["project", "recovery-info"] => Command::ProjectRecoveryInfo,
         ["import3d", "prepare"] => Command::Import3dPrepare,
-        ["import3d", "glb"] => Command::Import3dGlb,
+        ["import3d", "glb" | "gltf"] => Command::Import3dGlb,
         ["import3d", "cancel"] => Command::Import3dCancel { prepared: None },
         ["import3d", "cancel", prepared] => Command::Import3dCancel {
             prepared: Some((*prepared).into()),

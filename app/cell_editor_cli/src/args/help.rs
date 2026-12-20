@@ -26,7 +26,8 @@ Commands:
   project compact            Compact unreferenced native document project segments
   project recovery-info      Verify the previous commit without modifying the project
   import3d prepare           Prepare bounded glTF/GLB import (checked JSON input)
-  import3d glb               Import a self-contained GLB in a terminal document project (JSON input)
+  import3d gltf              Import a glTF/GLB model in a terminal document project (JSON input)
+  import3d glb               Alias for import3d gltf (JSON input)
   import3d cancel [HANDLE]   Cancel an original unconsumed glTF prepared import
   function-package prepare   Prepare a bounded .cellfn import (checked JSON input)
   function-package cancel [HANDLE]  Cancel the original .cellfn prepared import

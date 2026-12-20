@@ -82,8 +82,8 @@ async fn pick_web(
     destination: Option<cell_project::ProjectEntryRef>,
 ) -> Result<Option<SelectedGltf>, String> {
     let Some(file) = rfd::AsyncFileDialog::new()
-        .set_title("导入 GLB 模型")
-        .add_filter("glTF Binary", &["glb"])
+        .set_title("导入 glTF / GLB 模型")
+        .add_filter("glTF 2.0", &["glb", "gltf"])
         .pick_file()
         .await
     else {

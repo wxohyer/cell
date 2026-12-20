@@ -40,10 +40,7 @@ enum Format {
 const PACKAGE: SourcePolicy = single_resource_source(&["cellpack"], MAX_BYTES);
 const EFFECT: SourcePolicy =
     single_resource_source(&["fx"], cell_3d::asset::MAX_DESCRIPTOR_BYTES as u64);
-#[cfg(not(target_arch = "wasm32"))]
 const MODEL_EXTENSIONS: &[&str] = &["glb", "gltf"];
-#[cfg(target_arch = "wasm32")]
-const MODEL_EXTENSIONS: &[&str] = &["glb"];
 const MODEL: SourcePolicy =
     single_resource_source(MODEL_EXTENSIONS, scene_editor::MAX_SELF_CONTAINED_GLB_BYTES);
 
@@ -217,7 +214,7 @@ async fn read_web_resources(accept: &str, document: bool) -> Result<Option<Resou
     let Some(files) = crate::web_resource_file_dialog::select_files(
         "导入资源",
         accept,
-        "请选择资源包、特效、GLB、图片、声音或高斯模型。一次选择同类资源；资源包、特效和模型请单选。",
+        "请选择资源包、特效、glTF / GLB、图片、声音或高斯模型。一次选择同类资源；资源包、特效和模型请单选。",
     )
     .await?
     .filter(|files| !files.is_empty())
@@ -240,6 +237,7 @@ mod tests {
             ("effect.FX", Format::Effect),
             ("resources.cellpack", Format::Package),
             ("cube.GLB", Format::Model),
+            ("scene.gltf", Format::Model),
             ("click.ogg", Format::Audio),
             ("picture.svg", Format::Images),
             ("cloud.ply", Format::Gaussian),

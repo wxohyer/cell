@@ -408,3 +408,61 @@ fn terminal_glb_import_reopens_all_resources_without_publishing_other_author_cha
     assert!(!applied);
     assert_eq!(conflict["error"]["code"], "revision_conflict");
 }
+
+#[test]
+fn terminal_gltf_import_resolves_external_bin_and_reopens_cleanly() {
+    let root =
+        Workspace(std::env::temp_dir().join(format!("document-gltf-{}", uuid::Uuid::new_v4())));
+    std::fs::create_dir(&root.0).unwrap();
+    let path = root.0.join("GltfImport.cell");
+    let created = passed(&path, &["--name", "GltfImport", "project", "create"], None);
+
+    // Minimal valid glTF 2.0 referencing an external .bin buffer in the same directory.
+    let mut bin = Vec::new();
+    for value in [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
+        bin.extend_from_slice(&value.to_le_bytes());
+    }
+    let bin_len = bin.len();
+    std::fs::write(root.0.join("triangle.bin"), &bin).unwrap();
+    let gltf_path = root.0.join("triangle.gltf");
+    let gltf_json = json!({
+        "asset": { "version": "2.0" },
+        "scene": 0,
+        "scenes": [{ "name": "TriangleScene", "nodes": [0] }],
+        "nodes": [{ "name": "Triangle", "mesh": 0 }],
+        "meshes": [{
+            "name": "TriangleMesh",
+            "primitives": [{ "attributes": { "POSITION": 0 } }]
+        }],
+        "buffers": [{ "uri": "triangle.bin", "byteLength": bin_len }],
+        "bufferViews": [{ "buffer": 0, "byteOffset": 0, "byteLength": bin_len }],
+        "accessors": [{
+            "bufferView": 0,
+            "componentType": 5126,
+            "count": 3,
+            "type": "VEC3",
+            "min": [0.0, 0.0, 0.0],
+            "max": [1.0, 1.0, 0.0]
+        }]
+    });
+    std::fs::write(&gltf_path, serde_json::to_vec(&gltf_json).unwrap()).unwrap();
+
+    let request = json!({
+        "source_path": gltf_path,
+        "expected_revision": created["project_revision"],
+        "command_id": id(),
+        "destination": "Models",
+    });
+    let imported = passed(&path, &["--write", "import3d", "gltf"], Some(request));
+    assert_eq!(imported["command"]["status"], "applied");
+    let assets = imported["assets"].as_array().unwrap();
+    assert!(assets.iter().any(|asset| asset["kind"] == "model"));
+    assert!(assets.iter().any(|asset| asset["kind"] == "prefab"));
+    assert!(
+        assets
+            .iter()
+            .any(|asset| asset["path"].as_str().unwrap().ends_with(".cellimport"))
+    );
+    let saved = passed(&path, &["--source", "saved", "asset", "list"], None);
+    assert_eq!(saved["assets"].as_array().unwrap().len(), assets.len());
+}

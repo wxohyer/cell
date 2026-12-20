@@ -31,22 +31,32 @@ pub fn mount_selected_document_session_port(
     crate::document_port::mount_selected_document_port(session, snapshot, path)
 }
 
-/// Read the selected native source under the same limit as the GUI picker and
+/// Read the selected native glTF/GLB source under the same limit as the GUI picker and
 /// convert it into the shared document-project resource command.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn prepare_native_document_gltf_import(
+    path: &std::path::Path,
+    target: DocumentGltfImportTarget,
+) -> Result<PreparedDocumentGltfImport, GltfImportError> {
+    let mut source =
+        crate::gltf_source::GltfSource::read_native(path).map_err(GltfImportError::InvalidInput)?;
+    scene_editor::prepare_document_gltf_import(
+        &source.bytes,
+        &source.name,
+        &mut source.dependencies,
+        target,
+        Default::default(),
+    )
+    .await
+}
+
+/// Backward-compatible alias for native document glTF/GLB import.
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn prepare_native_document_glb_import(
     path: &std::path::Path,
     target: DocumentGltfImportTarget,
 ) -> Result<PreparedDocumentGltfImport, GltfImportError> {
-    let source =
-        crate::gltf_source::GltfSource::read_native(path).map_err(GltfImportError::InvalidInput)?;
-    scene_editor::prepare_document_glb_import(
-        &source.bytes,
-        &source.name,
-        target,
-        Default::default(),
-    )
-    .await
+    prepare_native_document_gltf_import(path, target).await
 }
 
 pub struct DocumentResourceCommandError {

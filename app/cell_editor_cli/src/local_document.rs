@@ -339,7 +339,7 @@ async fn prepare_glb(
     session: &ProjectDocumentProjectHandle,
     request: &GlbImportRequest,
 ) -> Result<cell_editor_host::session_api::PreparedDocumentGltfImport, BridgeError> {
-    cell_editor_host::session_api::prepare_native_document_glb_import(
+    cell_editor_host::session_api::prepare_native_document_gltf_import(
         &request.source_path,
         cell_editor_host::session_api::DocumentGltfImportTarget {
             project: session.manifest().project_id,

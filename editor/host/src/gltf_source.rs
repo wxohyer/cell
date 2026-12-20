@@ -122,15 +122,68 @@ fn open_at(
 
 #[cfg(unix)]
 fn open_directory(path: &std::path::Path) -> Result<std::fs::File, String> {
-    let mut directory = std::fs::File::open("/").map_err(|e| e.to_string())?;
-    for component in path.components() {
-        match component {
-            std::path::Component::RootDir => {}
-            std::path::Component::Normal(name) => directory = open_at(&directory, name, true)?,
-            _ => return Err("来源目录必须是规范绝对路径".into()),
+    use std::os::{fd::FromRawFd, unix::ffi::OsStrExt};
+    let walk = || -> Result<std::fs::File, std::io::Error> {
+        let mut directory = std::fs::File::open("/")?;
+        for component in path.components() {
+            match component {
+                std::path::Component::RootDir => {}
+                std::path::Component::Normal(name) => {
+                    let c_name = std::ffi::CString::new(name.as_bytes()).map_err(|_| {
+                        std::io::Error::new(std::io::ErrorKind::InvalidInput, "来源路径含空字符")
+                    })?;
+                    let flags = libc::O_RDONLY
+                        | libc::O_CLOEXEC
+                        | libc::O_NOFOLLOW
+                        | libc::O_NONBLOCK
+                        | libc::O_DIRECTORY;
+                    // SAFETY: directory is an owned open fd, c_name is NUL-terminated.
+                    let fd = unsafe {
+                        libc::openat(
+                            std::os::fd::AsRawFd::as_raw_fd(&directory),
+                            c_name.as_ptr(),
+                            flags,
+                        )
+                    };
+                    if fd < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    directory = unsafe { std::fs::File::from_raw_fd(fd) };
+                }
+                _ => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "来源目录必须是规范绝对路径",
+                    ));
+                }
+            }
         }
+        Ok(directory)
+    };
+    match walk() {
+        Ok(directory) => Ok(directory),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            // In macOS App Sandbox / TCC-restricted directories, ancestor directories
+            // may not be readable even when the canonicalized leaf directory is granted.
+            let c_path = std::ffi::CString::new(path.as_os_str().as_bytes())
+                .map_err(|_| "来源路径含空字符")?;
+            let flags = libc::O_RDONLY
+                | libc::O_CLOEXEC
+                | libc::O_NOFOLLOW
+                | libc::O_NONBLOCK
+                | libc::O_DIRECTORY;
+            // SAFETY: c_path is a canonicalized NUL-terminated path; returned fd is owned below.
+            let fd = unsafe { libc::open(c_path.as_ptr(), flags) };
+            if fd < 0 {
+                return Err(format!(
+                    "读取包内来源失败：{}",
+                    std::io::Error::last_os_error()
+                ));
+            }
+            Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+        }
+        Err(error) => Err(format!("读取包内来源失败：{error}")),
     }
-    Ok(directory)
 }
 
 #[cfg(any(unix, windows))]

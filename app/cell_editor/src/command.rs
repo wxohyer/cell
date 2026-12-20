@@ -155,7 +155,7 @@ impl CellEditorCommand {
             Self::NewProject => "创建项目",
             Self::OpenProject => "打开项目",
             Self::ImportProject => "导入项目…",
-            Self::ImportGlb => "导入 GLB…",
+            Self::ImportGlb => "导入 glTF / GLB…",
             Self::SaveProject => "保存项目",
             Self::SaveProjectAs => "另存为…",
             Self::ExportSavedNativeRun => "发布已保存项目（Native）…",

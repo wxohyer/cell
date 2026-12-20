@@ -432,7 +432,7 @@ impl CellEditor {
                     if matches!(execution, CellEditorCommandExecution::NeedsGlbSelection) {
                         if self.scene_gltf_picker.pick_into(project, Some(destination)) {
                             self.show_scene_import_message(
-                                "正在选择 GLB 模型…",
+                                "正在选择 glTF / GLB 模型…",
                                 eui::MessageKind::Info,
                                 true,
                             );

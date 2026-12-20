@@ -5,7 +5,7 @@ use eui::{BuildOutput, WidgetRef};
 use eui_components::{ViewSwitcher, ViewSwitcherLayer};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{cell::Cell, rc::Rc};
-use ui_editor_frontend::{UiAuthorViews, author_view::UiAuthorSurface, document::UiDocument};
+use ui_editor_frontend::{author_view::UiAuthorSurface, document::UiDocument};
 
 pub(crate) struct UiEditorDocument {
     pub layout: UiDocument,

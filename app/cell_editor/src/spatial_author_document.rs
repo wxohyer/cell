@@ -1,6 +1,6 @@
 //! App composition only: Scene/Prefab/Effect content and its owning author graph.
 use blueprint_editor_frontend::document::BlueprintDocument;
-use eui::{Renderer, Widget, WidgetId, WidgetRef, WidgetSurface, WidgetVisibility};
+use eui::{Renderer, Widget, WidgetId, WidgetRef, WidgetSurface};
 use eui_components::{ViewSwitcher, ViewSwitcherLayer};
 use math::{Rect, Vec2};
 use std::{cell::Cell, rc::Rc};

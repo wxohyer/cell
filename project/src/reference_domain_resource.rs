@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     ProjectCommandId, ProjectDocumentBytes, ProjectDocumentRootId,
-    ProjectDomainFullActionUpperBound, ProjectWorkingCopy, reference_format as refs,
+    ProjectDomainFullActionUpperBound, reference_format as refs,
 };
 
 pub(crate) fn supports(

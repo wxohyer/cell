@@ -5,12 +5,10 @@ use serde::{Serialize, de::DeserializeOwned};
 use std::{collections::BTreeMap, io::Write, sync::Arc};
 
 mod binary;
-mod projection_commitment;
 #[cfg(not(target_arch = "wasm32"))]
 mod resident_trace;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod visit_trace;
-pub(crate) use projection_commitment::{RegularEventProjectionCommitment, RegularWalShape};
 
 /// 原作业各轴的有限额度。它只是数值承诺，不创建新预算或重置累计费用。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

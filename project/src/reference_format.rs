@@ -15,14 +15,12 @@ mod flush;
 mod history;
 mod history_ledger;
 mod live_source;
-mod read_lineage;
-pub(crate) use flush::{FrozenFlush, PreparedFlush, notify_lane, read_mixed};
+pub(crate) use flush::read_mixed;
 pub(crate) use history_ledger::{HistoryLedger, reserve_reuse_tree_insert};
-pub(crate) use live_source::{LiveSource, ProjectionSource};
-pub(crate) use read_lineage::{PhysicalReadCapture, PhysicalReadObservation};
+pub(crate) use live_source::LiveSource;
 mod index;
 mod load;
-pub(crate) use load::{CleanSavedEntrypointSource, verify_resource_archive_context};
+pub(crate) use load::CleanSavedEntrypointSource;
 #[cfg(test)]
 pub(crate) use load::{
     cold_ready_final_reads_active, cold_ready_final_receipt, cold_ready_moved_reads_active,
@@ -35,8 +33,6 @@ pub(crate) use load::{
 };
 pub(crate) mod open_preview;
 mod pack_store;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use pack_store::collectible_path_digest;
 mod publication;
 mod quota_set;
 pub(crate) use quota_set::QuotaSet;
@@ -45,25 +41,16 @@ mod retained_reservation;
 pub(crate) mod retention;
 mod runtime;
 mod wal_budget;
-mod wal_projection;
-mod wal_reservation;
 pub(crate) mod warm_image_lookup;
 pub(crate) use load::open as load;
 pub(crate) use load::{Loaded as ReferenceLoaded, open_with_budget};
 pub(crate) use result_budget::{admit as admit_result_details, admit_facts as admit_result_facts};
 pub(crate) use wal_budget::admit as admit_wal_refs;
-pub(crate) use wal_projection::{
-    FrozenPrefixProjection, PrefixProjectionCarrier, ProjectionBudgets, ProjectionStep,
-    ReferenceProjectionCompletion, WalProjectionJob,
-};
-pub(crate) use wal_reservation::{PendingReservations, ProjectedEvent, WalReservation};
 mod resource_archive;
 mod save_replay;
 mod save_witness;
 pub(crate) use resource_archive::read_mixed_raw;
-pub(crate) use save_witness::{
-    VerifiedResourceSource, verify_full_source_publication, verify_resource_source,
-};
+pub(crate) use save_witness::VerifiedResourceSource;
 mod saved_anchor;
 pub(crate) use save_replay::{
     AssetPathsReplay, SaveReplayKind, interpret_effect as interpret_save_effect,
@@ -77,24 +64,20 @@ mod schema;
 #[cfg(test)]
 pub use codec::inspect_packed_object_for_test;
 pub(crate) use codec::{
-    Budget, BudgetAllowance, ObjectBatch, RegularEventProjectionCommitment, RegularWalShape,
-    VisitPhase, decode, encode, measure_payload_for_role, read_packed_resource,
+    Budget, BudgetAllowance, ObjectBatch, decode, encode, measure_payload_for_role,
+    read_packed_resource,
 };
 #[cfg(test)]
 pub(crate) use codec::{
     decode_object_for_test, encode_object, encode_object_for_test, inspect_object,
 };
-pub(crate) use flush::Lane as PublicationLane;
 pub(crate) use history::{HistoryProjection, StoredEntry};
-pub(crate) use index::{Index, IndexProjectionStepper};
+pub(crate) use index::Index;
 pub(crate) use publication::CreationPublicationPlan;
-pub(crate) use publication::{ConfirmedHead, PreparedPublication};
+pub(crate) use publication::ConfirmedHead;
 pub(crate) use crate::writer_guard::PublicationFence;
-pub use crate::writer_guard::{ProjectExclusiveBackendWriter, ProjectReferenceWriterGuard};
-pub(crate) use runtime::{
-    AcceptedEventFacts, DomainFullSource, DomainStage, HistoryAdmissionTask, PreparedEvent,
-    Runtime, adapter, descriptor, stage_domain_full,
-};
+pub use crate::writer_guard::ProjectExclusiveBackendWriter;
+pub(crate) use runtime::{Runtime, adapter, descriptor};
 pub(crate) use schema::*;
 
 use crate::{ProjectCommandError, ProjectErrorCode};

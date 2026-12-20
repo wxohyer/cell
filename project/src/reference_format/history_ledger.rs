@@ -5,12 +5,10 @@ use super::*;
 use std::{collections::BTreeSet, sync::Arc};
 mod map;
 mod reuse;
-mod stepper;
 use map::Map;
 pub(crate) use reuse::{
     AppendOnlyReuseMap, ReuseCauseScratch, reserve_reuse_tree_insert, reserve_reuse_vec_push,
 };
-pub(crate) use stepper::HistoryLedgerStepper;
 const FACTS: usize = 65_536;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum Key {

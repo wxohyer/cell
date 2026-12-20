@@ -300,7 +300,7 @@ impl CellEditor {
         let Some(definition) = snapshot.author_definition.as_ref() else {
             return;
         };
-        let Some((accepted_before, accepted_cursor)) = pending.accepted else {
+        let Some((accepted_before, _accepted_cursor)) = pending.accepted else {
             return;
         };
         let Some(after_context) = self.project_controller.blueprint_edit_context() else {

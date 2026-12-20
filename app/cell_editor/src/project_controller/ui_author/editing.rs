@@ -491,7 +491,7 @@ impl ProjectController {
         &mut self,
         source: UiResourceSubmitSource,
         result: UiResourceSubmitResult,
-        delivery: Option<Result<Arc<UiAuthorSnapshot>, ProjectSessionPortError>>,
+        _delivery: Option<Result<Arc<UiAuthorSnapshot>, ProjectSessionPortError>>,
         apply_started: bool,
     ) -> ProjectControllerOutcome {
         let own_pending = self

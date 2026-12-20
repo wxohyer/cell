@@ -240,23 +240,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     pub(crate) fn require_reference_configuration_idle(&self) -> Result<(), ProjectCommandError> {
         Ok(())
     }
-    pub(crate) fn require_reference_acceptance_available(
-        &self,
-        operation: &'static str,
-    ) -> Result<(), crate::ProjectSessionPortError> {
-        if self
-            .reference
-            .as_ref()
-            .is_some_and(|r| r.lane.lock().map(|lane| lane.sealed()).unwrap_or(true))
-        {
-            return Err(crate::ProjectSessionPortError::new(
-                crate::ProjectSessionErrorCode::Busy,
-                operation,
-                "publication lane is sealed; command has not been accepted",
-            ));
-        }
-        Ok(())
-    }
     pub(crate) fn reference_settings(&self) -> Option<db::ProjectSettings> {
         self.reference.as_ref()?;
         let metadata = self.state.catalog.project_metadata.as_ref()?;

@@ -230,7 +230,7 @@ impl ProjectController {
                         .is_ok_and(|r| r.status == ProjectCommandStatus::Applied)
                     && let Some(Ok(delivery)) = delivery.map(|delivery| *delivery)
                 {
-                    let (mut snapshot, model_changed) = match delivery {
+                    let (snapshot, model_changed) = match delivery {
                         BlueprintEditDelivery::Full {
                             snapshot,
                             model,

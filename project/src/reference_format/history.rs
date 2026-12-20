@@ -9,8 +9,6 @@ use db::{
 use std::collections::HashMap;
 use std::sync::Arc;
 
-mod stepper;
-pub(crate) use stepper::HistoryProjectionStepper;
 
 const CACHE_LIMIT: usize = 16_384;
 type NodeKey = WeakHistoryNode<ProjectChangeSet>;

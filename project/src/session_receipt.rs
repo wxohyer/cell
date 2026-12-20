@@ -1,5 +1,4 @@
 //! Bounded acceptance delivery, independent of author-view projection.
-use super::*;
 use serde::{Deserialize, Serialize};
 
 pub const PROJECT_SESSION_INLINE_RECEIPT_BYTES: usize = 16 * 1024;

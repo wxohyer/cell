@@ -968,7 +968,6 @@ impl eui::WidgetSurface for Palette {
         }
     }
 }
-type Rows = eui_components::PaletteList<Row>;
 
 /// 单条节点库条目的本地拖动状态，绑定原目录和画布代际。
 #[derive(Clone)]

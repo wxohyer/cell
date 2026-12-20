@@ -160,29 +160,6 @@ impl ProjectStoreProvider for WebProjectStoreProvider {
         })
     }
 
-    fn create_project(
-        &self,
-        _request: ProjectCreateRequest,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async {
-            Err(ProjectStoreError::Unsupported {
-                operation: "legacy v2 browser create_project is removed; use create_document_project",
-            })
-        })
-    }
-
-    fn open_project(
-        &self,
-        _locator: ProjectLocator,
-        _access_mode: ProjectAccessMode,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async {
-            Err(ProjectStoreError::Unsupported {
-                operation: "legacy v2 browser open_project is removed; use open_document_project",
-            })
-        })
-    }
-
     fn read_user_state(
         &self,
         project: ProjectId,

@@ -7,7 +7,7 @@ use std::{future::Future, path::PathBuf, pin::Pin};
 use db::ProjectId;
 use serde::{Deserialize, Serialize};
 
-use crate::{ProjectAccessMode, ProjectSessionHandle};
+use crate::ProjectAccessMode;
 
 pub const EXPLORER_VIEW_STATE_KEY: &str = "explorer-view";
 
@@ -216,11 +216,6 @@ pub trait ProjectStoreProvider {
         Box::pin(async { Ok(()) })
     }
 
-    fn create_project(
-        &self,
-        request: ProjectCreateRequest,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle>;
-
     fn register_domain_adapters(
         &self,
         _domains: Vec<std::sync::Arc<dyn crate::ProjectDomainAdapter>>,
@@ -237,52 +232,6 @@ pub trait ProjectStoreProvider {
             operation: "register creation template",
         })
     }
-    fn create_project_with_profile(
-        &self,
-        _request: ProjectCreateRequest,
-        _profile: String,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async {
-            Err(ProjectStoreError::Unsupported {
-                operation: "create project with profile",
-            })
-        })
-    }
-
-    fn import_project(
-        &self,
-        _request: crate::ProjectImportRequest,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async {
-            Err(ProjectStoreError::Unsupported {
-                operation: "import project",
-            })
-        })
-    }
-
-    fn open_project(
-        &self,
-        locator: ProjectLocator,
-        access_mode: ProjectAccessMode,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle>;
-
-    /// Optional known-layout admission. Unsupported providers must not silently
-    /// ignore a strict request. A synchronous refusal creates no boxed future.
-    fn open_project_with_read_admission(
-        &self,
-        locator: ProjectLocator,
-        access_mode: ProjectAccessMode,
-        admission: Option<crate::ProjectReadAdmissionHandle>,
-    ) -> Result<ProjectStoreFuture<'_, ProjectSessionHandle>, ProjectStoreError> {
-        if admission.is_some() {
-            Err(ProjectStoreError::Unsupported {
-                operation: "admitted project open",
-            })
-        } else {
-            Ok(self.open_project(locator, access_mode))
-        }
-    }
-
     fn delete_project(&self, _locator: ProjectLocator) -> ProjectStoreFuture<'_, ()> {
         Box::pin(async {
             Err(ProjectStoreError::Unsupported {

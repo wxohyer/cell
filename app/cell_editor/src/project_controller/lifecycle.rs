@@ -629,9 +629,13 @@ impl ProjectController {
                             (session, "创建项目", true)
                         }
                         crate::automation::ProjectIntent::Open {
-                            locator, access, ..
+                            locator: _, access: _, ..
                         } => {
-                            let session = match provider.open_project(locator, access).await {
+                            let open_result: Result<ProjectSessionHandle, cell_project::ProjectStoreError> =
+                                Err(cell_project::ProjectStoreError::Unsupported {
+                                    operation: "open project",
+                                });
+                            let session = match open_result {
                                 Ok(session) => session,
                                 Err(error) => {
                                     host_outcome = Some(HostLifecycleOutcome::ProviderOpenFailed {

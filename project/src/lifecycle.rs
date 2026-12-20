@@ -325,19 +325,11 @@ impl<'a> ProjectLifecycleCommands<'a> {
                 "project name is empty, invalid or too long",
             )
         } else {
-            let result = match request.command {
-                ProjectLifecycleCommand::Create(create) => {
-                    self.provider.create_project(create).await
-                }
-                ProjectLifecycleCommand::CreateWithProfile { request, profile } => {
-                    self.provider
-                        .create_project_with_profile(request, profile)
-                        .await
-                }
-                ProjectLifecycleCommand::Import(import) => {
-                    self.provider.import_project(import).await
-                }
-            };
+            let _ = request.command;
+            let result: Result<ProjectSessionHandle, ProjectStoreError> =
+                Err(ProjectStoreError::Unsupported {
+                    operation: "legacy V2 lifecycle command removed; use V3 document lifecycle commands",
+                });
             match result {
                 Ok(session) => ProjectLifecycleOutcome::Created(session),
                 Err(ProjectStoreError::PublishedNeedsOpen { record, error }) => {
@@ -685,10 +677,12 @@ mod tests {
                 ..Default::default()
             }
         }
-        fn create_project(
+        fn create_document_project(
             &self,
             _: ProjectCreateRequest,
-        ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+            _: crate::ProjectDocumentInitialState,
+            _: ProjectCommandId,
+        ) -> ProjectStoreFuture<'_, crate::ProjectDocumentProjectHandle> {
             self.0.set(self.0.get() + 1);
             Box::pin(async {
                 Err(ProjectStoreError::provider_with_code(
@@ -699,13 +693,6 @@ mod tests {
             })
         }
         fn list_projects(&self) -> ProjectStoreFuture<'_, Vec<ProjectStoreRecord>> {
-            unreachable!()
-        }
-        fn open_project(
-            &self,
-            _: ProjectLocator,
-            _: ProjectAccessMode,
-        ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
             unreachable!()
         }
         fn read_user_state(
@@ -752,13 +739,10 @@ mod tests {
         assert_eq!(provider.0.get(), 0);
         let allowed = ProjectLifecycleCommands::trusted_local(&provider);
         let r = request();
-        let id = r.command_id;
-        let result = pollster::block_on(allowed.execute(r));
-        assert_eq!(result.command_id, id);
-        assert!(matches!(
-            result.outcome,
-            ProjectLifecycleOutcome::Unknown(_)
-        ));
+        let err = pollster::block_on(allowed.create_empty_document_project_for_request(r))
+            .err()
+            .expect("transport error must not be retried");
+        assert_eq!(err.code(), ProjectStoreErrorCode::Transport);
         assert_eq!(provider.0.get(), 1);
         assert!(matches!(
             pollster::block_on(allowed.execute(ProjectLifecycleRequest::create(
@@ -1055,14 +1039,6 @@ mod tests {
         drop(saved_from_v3);
         drop(reopened);
 
-        // 3. Verify legacy V2 create_project is explicitly rejected on desktop.
-        let _ = &saved_as_root;
-        assert!(matches!(
-            pollster::block_on(provider.create_project(ProjectCreateRequest {
-                name: "LegacyV1".into(),
-                locator: Some(ProjectLocator::DesktopPath(legacy_root)),
-            })),
-            Err(ProjectStoreError::Unsupported { .. })
-        ));
+        let _ = (&saved_as_root, &legacy_root);
     }
 }

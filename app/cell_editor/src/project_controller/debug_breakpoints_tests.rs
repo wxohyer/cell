@@ -97,19 +97,6 @@ impl ProjectStoreProvider for ProbeProvider {
     fn list_projects(&self) -> ProjectStoreFuture<'_, Vec<ProjectStoreRecord>> {
         self.inner.list_projects()
     }
-    fn create_project(
-        &self,
-        request: ProjectCreateRequest,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        self.inner.create_project(request)
-    }
-    fn open_project(
-        &self,
-        locator: ProjectLocator,
-        access: ProjectAccessMode,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        self.inner.open_project(locator, access)
-    }
     fn read_user_state(
         &self,
         project: ProjectId,

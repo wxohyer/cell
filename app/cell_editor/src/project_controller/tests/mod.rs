@@ -109,29 +109,6 @@ impl ProjectStoreProvider for FailingUserStateProvider {
         Box::pin(async { Ok(Vec::new()) })
     }
 
-    fn create_project(
-        &self,
-        _request: ProjectCreateRequest,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async {
-            Err(ProjectStoreError::Unsupported {
-                operation: "create test project",
-            })
-        })
-    }
-
-    fn open_project(
-        &self,
-        _locator: ProjectLocator,
-        _access_mode: ProjectAccessMode,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async {
-            Err(ProjectStoreError::Unsupported {
-                operation: "open test project",
-            })
-        })
-    }
-
     fn read_user_state(
         &self,
         _project: db::ProjectId,

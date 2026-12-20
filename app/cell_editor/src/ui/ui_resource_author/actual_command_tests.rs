@@ -830,54 +830,6 @@ mod busy_qualification_tests {
         ) -> ProjectStoreFuture<'_, ()> {
             self.inner.remember_recent_project(record)
         }
-        fn create_project(
-            &self,
-            request: ProjectCreateRequest,
-        ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-            Box::pin(async move {
-                self.inner
-                    .create_project(request)
-                    .await
-                    .map(|session| self.wrap(session))
-            })
-        }
-        fn import_project(
-            &self,
-            request: ProjectImportRequest,
-        ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-            Box::pin(async move {
-                self.inner
-                    .import_project(request)
-                    .await
-                    .map(|session| self.wrap(session))
-            })
-        }
-        fn open_project(
-            &self,
-            locator: ProjectLocator,
-            mode: ProjectAccessMode,
-        ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-            Box::pin(async move {
-                self.inner
-                    .open_project(locator, mode)
-                    .await
-                    .map(|session| self.wrap(session))
-            })
-        }
-        fn open_project_with_read_admission(
-            &self,
-            locator: ProjectLocator,
-            mode: ProjectAccessMode,
-            admission: Option<ProjectReadAdmissionHandle>,
-        ) -> Result<ProjectStoreFuture<'_, ProjectSessionHandle>, ProjectStoreError>
-        {
-            let future = self
-                .inner
-                .open_project_with_read_admission(locator, mode, admission)?;
-            Ok(Box::pin(async move {
-                future.await.map(|session| self.wrap(session))
-            }))
-        }
         fn delete_project(&self, locator: ProjectLocator) -> ProjectStoreFuture<'_, ()> {
             self.inner.delete_project(locator)
         }

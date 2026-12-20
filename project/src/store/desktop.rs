@@ -251,52 +251,6 @@ impl ProjectStoreProvider for DesktopProjectStoreProvider {
         })
     }
 
-    fn create_project_with_profile(
-        &self,
-        _request: ProjectCreateRequest,
-        _profile: String,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async {
-            Err(ProjectStoreError::Unsupported {
-                operation: "legacy V2 create_project_with_profile removed",
-            })
-        })
-    }
-
-    fn create_project(
-        &self,
-        _request: ProjectCreateRequest,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async {
-            Err(ProjectStoreError::Unsupported {
-                operation: "legacy V2 create_project removed",
-            })
-        })
-    }
-
-    fn open_project(
-        &self,
-        _locator: ProjectLocator,
-        _access_mode: ProjectAccessMode,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async {
-            Err(ProjectStoreError::Unsupported {
-                operation: "legacy V2 open_project removed",
-            })
-        })
-    }
-
-    fn open_project_with_read_admission(
-        &self,
-        _locator: ProjectLocator,
-        _access_mode: ProjectAccessMode,
-        _admission: Option<crate::ProjectReadAdmissionHandle>,
-    ) -> Result<ProjectStoreFuture<'_, ProjectSessionHandle>, ProjectStoreError> {
-        Err(ProjectStoreError::Unsupported {
-            operation: "legacy V2 open_project_with_read_admission removed",
-        })
-    }
-
     fn read_user_state(
         &self,
         project: ProjectId,

@@ -45,17 +45,6 @@ pub enum CompletedProjectOutcome {
         to: cell_project::ProjectEditCursor,
         published_revision: cell_project::ProjectRevision,
     },
-    #[cfg(feature = "memory-authoring-test")]
-    SessionEdit(cell_project::ProjectSessionEditResult),
-    #[cfg(feature = "memory-authoring-test")]
-    SessionSave(cell_project::ProjectSessionSaveResult),
-    #[cfg(feature = "memory-authoring-test")]
-    SessionDiscard(cell_project::ProjectSessionDiscardResult),
-    #[cfg(feature = "memory-authoring-test")]
-    SessionRecovery {
-        report: cell_project::session_recovery::RecoveryRestoreReport,
-        expected_cursor: cell_project::ProjectEditCursor,
-    },
 }
 
 impl CompletedProjectOutcome {
@@ -96,20 +85,6 @@ impl CompletedProjectOutcome {
                     MAX_RESULT_BYTES - 4096,
                 )
             }
-            #[cfg(feature = "memory-authoring-test")]
-            Self::SessionEdit(result) => encode_bounded(result, MAX_RESULT_BYTES - 4096),
-            #[cfg(feature = "memory-authoring-test")]
-            Self::SessionSave(result) => encode_bounded(result, MAX_RESULT_BYTES - 4096),
-            #[cfg(feature = "memory-authoring-test")]
-            Self::SessionDiscard(result) => encode_bounded(result, MAX_RESULT_BYTES - 4096),
-            #[cfg(feature = "memory-authoring-test")]
-            Self::SessionRecovery {
-                report,
-                expected_cursor,
-            } => encode_bounded(
-                &session_engine::recovery_report_value(report, *expected_cursor),
-                MAX_RESULT_BYTES - 4096,
-            ),
         };
         Ok(value
             .and_then(|bytes| {
@@ -123,14 +98,6 @@ impl CompletedProjectOutcome {
         match self {
             Self::Command(result) => {
                 result.status == cell_project::ProjectCommandStatus::ResultDetailsExpired
-            }
-            #[cfg(feature = "memory-authoring-test")]
-            Self::SessionEdit(result) => {
-                result.status == cell_project::ProjectSessionEditStatus::ResultDetailsExpired
-            }
-            #[cfg(feature = "memory-authoring-test")]
-            Self::SessionSave(result) => {
-                result.command.status == cell_project::ProjectCommandStatus::ResultDetailsExpired
             }
             _ => false,
         }
@@ -165,33 +132,10 @@ impl CompletedProjectOutcome {
             } => {
                 json!({"status":command.status,"command_id":command.command_id,"published_revision":published_revision,"from":from,"to":to,"diagnostics":diagnostics(&command.diagnostics)})
             }
-            #[cfg(feature = "memory-authoring-test")]
-            Self::SessionEdit(result) => {
-                json!({"status":result.status,"command_id":result.command_id,"published_revision":result.published_revision,"from":result.from,"to":result.to,"diagnostics":diagnostics(&result.diagnostics)})
-            }
-            #[cfg(feature = "memory-authoring-test")]
-            Self::SessionSave(result) => {
-                json!({"command":command(&result.command),"saved_through":result.saved_through})
-            }
-            #[cfg(feature = "memory-authoring-test")]
-            Self::SessionDiscard(result) => {
-                json!({"command":command(&result.command),"from":result.from,"to":result.to})
-            }
-            #[cfg(feature = "memory-authoring-test")]
-            Self::SessionRecovery {
-                report,
-                expected_cursor,
-            } => session_engine::recovery_report_value(report, *expected_cursor),
         };
         if self.details_expired() {
             // Core's expired status preserves execution certainty, but carries no
             // complete historical Diff. Only typed variants choose the effect.
-            #[cfg(feature = "memory-authoring-test")]
-            if matches!(self, Self::SessionEdit(_)) {
-                proof["status"] = json!("accepted_in_session");
-            } else if matches!(self, Self::SessionSave(_)) {
-                proof["command"]["status"] = json!("applied");
-            }
             proof["result_details_expired"] = json!(true);
         }
         let certain = is_acknowledgeable(&OperationState::Completed {

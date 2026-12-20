@@ -551,41 +551,6 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
         }))
     }
 
-    #[cfg(feature = "memory-authoring-test")]
-    fn query_session_lifecycle(
-        &self,
-        project: ProjectId,
-        expected_revision: ProjectRevision,
-        expected_cursor: ProjectEditCursor,
-    ) -> Result<cell_project::ProjectSessionLifecycleStatus, ProjectSessionPortError> {
-        self.exact_project(project, ProjectRevision::new(expected_cursor.seq))?;
-        let state = self.session.state()?;
-        if self.session.edit_session_id() != expected_cursor.session
-            || state.author != expected_cursor.seq
-            || state.saved_through != expected_revision.value()
-        {
-            return Err(error(
-                ProjectSessionErrorCode::RevisionConflict,
-                "原文档会话已变化",
-            ));
-        }
-        let cursor = |seq| ProjectEditCursor {
-            session: self.session.edit_session_id(),
-            seq,
-        };
-        Ok(cell_project::ProjectSessionLifecycleStatus {
-            project,
-            published_revision: expected_revision,
-            cursor: cursor(state.author),
-            saved_through: cursor(state.saved_through),
-            recovery_synced: cursor(state.recovery_synced),
-            unpublished: state.dirty,
-            fully_published: !state.dirty && !state.publication_uncertain && !state.save_in_flight,
-            save_in_flight: state.save_in_flight,
-            publication_uncertain: state.publication_uncertain,
-            recovery_required: state.publication_uncertain,
-        })
-    }
 
     fn current_explorer_snapshot(
         &self,

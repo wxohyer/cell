@@ -24,8 +24,6 @@ use super::{
     RuntimeAccess, RuntimeIntent, native::Server, protocol::*, transport::AutomationTransport,
 };
 use capabilities::*;
-#[cfg(feature = "memory-authoring-test")]
-use cell_id::IdGeneratorExt;
 use cell_project::{AuthorizationRequirement, ProjectPreparedCommand, ProjectSessionHandle};
 pub use editor_ui_engine::FrozenEditorUiSource;
 use import_engine::ImportLease;
@@ -76,8 +74,6 @@ pub struct Automation {
     publication_delivery_held: bool,
     publication_active: Option<(SourceLease, cell_storage::OperationContext)>,
     tombstones: HashMap<String, Tombstone>,
-    #[cfg(feature = "memory-authoring-test")]
-    result_read_guards: HashMap<String, result_engine::ResultReadGuard>,
     prepared: HashMap<String, Prepared>,
     tx: SyncSender<Completion>,
     rx: Receiver<Completion>,
@@ -147,8 +143,6 @@ impl Automation {
             publication_delivery_held: false,
             publication_active: None,
             tombstones: HashMap::new(),
-            #[cfg(feature = "memory-authoring-test")]
-            result_read_guards: HashMap::new(),
             prepared: HashMap::new(),
             tx,
             rx,
@@ -357,11 +351,6 @@ impl Automation {
                 }
                 continue;
             }
-            #[cfg(feature = "memory-authoring-test")]
-            if matches!(completion.result, Finished::Reconciled { .. }) {
-                self.finish_session_reconciliation(completion);
-                continue;
-            }
             if matches!(completion.result, Finished::EditorUiReadback { .. }) {
                 self.finish_editor_ui_readback(completion, &ctx, view);
                 continue;
@@ -394,10 +383,6 @@ impl Automation {
                 }
                 Finished::Publication { .. } => {
                     unreachable!("publication uses retained original completion")
-                }
-                #[cfg(feature = "memory-authoring-test")]
-                Finished::Reconciled { .. } => {
-                    unreachable!("session reconciliation has its original receipt path")
                 }
                 Finished::EditorUi { .. } | Finished::EditorUiReadback { .. } => unreachable!(),
                 Finished::PrivateReadback { .. } => {
@@ -521,8 +506,6 @@ impl Automation {
                 Finished::Project { source, result } => {
                     let reply = match result {
                         Ok(result) => {
-                            #[cfg(feature = "memory-authoring-test")]
-                            self.retain_result_read_guard(&completion.id, &source, &result);
                             let reply = result.wire_value();
                             if reply.is_ok()
                                 && source.session.document_session().is_some()
@@ -862,24 +845,11 @@ impl Automation {
                     "Host is closing; author request was not admitted",
                 ));
             }
-            #[cfg(feature = "memory-authoring-test")]
-            let reconciliation = if let Request::RecoveryReconcile { operation } = request.as_ref()
-            {
-                Some(self.reconciliation_source(operation, ctx)?)
-            } else {
-                None
-            };
-            #[cfg(not(feature = "memory-authoring-test"))]
-            let reconciliation: Option<SourceLease> = None;
-            let current = if let Some(source) = reconciliation {
-                source
-            } else {
-                let session = ctx
-                    .session
-                    .clone()
-                    .ok_or_else(|| BridgeError::new("not_found", "editor has no open project"))?;
-                SourceLease::capture(session, ctx.session_generation)?
-            };
+            let session = ctx
+                .session
+                .clone()
+                .ok_or_else(|| BridgeError::new("not_found", "editor has no open project"))?;
+            let current = SourceLease::capture(session, ctx.session_generation)?;
             if expected_context.host_startup != self.instance().instance
                 || expected_context.session_generation != ctx.session_generation
                 || expected_context.project != current.project
@@ -1060,8 +1030,6 @@ impl Automation {
                 value["run_observation"] = json!({"supported":!headless || ctx.state["headless_runtime"].is_object(),"output_window_schema":"cell.run_output_window","output_window_version":1,"frozen_source":true,"diagnostics_total":true,"typed_library_codes":true,"post_stop_observe_supported":headless,"clock":"original Host schedule; reads add no normal simulation turn","authorization":"current full frozen closure, every read"});
                 Ok(value)
             }
-            #[cfg(feature = "memory-authoring-test")]
-            Request::SessionResult { query } => self.query_original_result(&query, ctx),
             Request::OperationAck { operation } => {
                 self.acknowledge(&canonical_operation_id(&operation), ctx.session_generation)
             }
@@ -1074,8 +1042,6 @@ impl Automation {
                 if self.private_debug_receipts.contains_key(&operation) {
                     return Err(BridgeError::new("busy","private receipt retrieval requires asynchronous authorization; use the live transport").with_operation(operation));
                 }
-                #[cfg(feature = "memory-authoring-test")]
-                self.authorize_cached_result(&operation, ctx)?;
                 Ok(match self.receipts.get(&operation) {
                     Some(receipt) if receipt.generation == ctx.session_generation => {
                         self.authorize_cached_archive_read(&operation, receipt, ctx)?;
@@ -1651,13 +1617,6 @@ impl Automation {
         let id = request_id;
         let generation = ctx.session_generation;
         let project = session.manifest().project_id;
-        #[cfg(feature = "memory-authoring-test")]
-        let reconcile_source = if let Request::RecoveryReconcile { operation } = &request {
-            Some(self.reconciliation_source(operation, ctx)?)
-        } else {
-            None
-        };
-        #[cfg(not(feature = "memory-authoring-test"))]
         let reconcile_source: Option<SourceLease> = None;
         #[allow(unused_mut)]
         let mut source = if let Some(source) = reconcile_source {
@@ -1667,14 +1626,6 @@ impl Automation {
         } else {
             Some(SourceLease::capture(session.clone(), generation)?)
         };
-        #[cfg(feature = "memory-authoring-test")]
-        session_engine::retain_new_request(source.as_mut().expect("captured source"), &request)?;
-        #[cfg(feature = "memory-authoring-test")]
-        session_engine::authorize_lifecycle_request(
-            source.as_ref().expect("captured source"),
-            &request,
-            ctx,
-        )?;
         if let Some(expected) = expected_context {
             if source
                 .as_ref()

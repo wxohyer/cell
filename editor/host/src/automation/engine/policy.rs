@@ -84,8 +84,6 @@ pub(super) fn operation_class(operation: &str) -> OperationClass {
 pub(super) fn headless_request_supported(request: &Request, runtime_enabled: bool) -> bool {
     match request {
         Request::Checked { request, .. } => headless_request_supported(request, runtime_enabled),
-        #[cfg(feature = "memory-authoring-test")]
-        Request::SessionResult { .. } => true,
         Request::Runtime { .. }
         | Request::FunctionPackageExecution { .. }
         | Request::HeadlessGraphTrial { .. } => runtime_enabled,

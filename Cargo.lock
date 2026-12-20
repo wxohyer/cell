@@ -905,7 +905,6 @@ dependencies = [
 name = "cell_editor_host"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "blueprint",
  "blueprint_definition",
  "blueprint_editor",

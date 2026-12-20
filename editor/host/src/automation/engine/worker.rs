@@ -63,12 +63,6 @@ pub(super) enum Finished {
         expected_revision: cell_project::ProjectRevision,
         check: Result<(), BridgeError>,
     },
-    #[cfg(feature = "memory-authoring-test")]
-    Reconciled {
-        original_operation: String,
-        source: SourceLease,
-        result: Result<CompletedProjectOutcome, BridgeError>,
-    },
     Publication {
         source: SourceLease,
         result: Result<publication_engine::BuiltPublication, BridgeError>,

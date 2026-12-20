@@ -1,29 +1,7 @@
 //! Original session/project source leases and worker-side source validation helpers.
 use super::{AuthorContext, BridgeError, HostContext, ProjectSessionHandle, Reply};
-#[cfg(feature = "memory-authoring-test")]
-use cell_project::AuthorizationRequirement;
 use std::time::Instant;
 
-#[cfg(feature = "memory-authoring-test")]
-#[derive(Clone)]
-pub(super) enum OriginalWrite {
-    Import {
-        ticket: cell_project::ProjectPreparedOutcomeTicket,
-        expected_edit: cell_project::ProjectEditCursor,
-        requirements: Vec<AuthorizationRequirement>,
-    },
-    Save {
-        command_id: cell_project::ProjectCommandId,
-        scope: cell_project::ProjectSessionSaveScope,
-        label: String,
-        requirements: Vec<AuthorizationRequirement>,
-    },
-    Discard {
-        command_id: cell_project::ProjectCommandId,
-        label: String,
-    },
-    Restore(cell_project::session_recovery::RecoveryReconciliationRequest),
-}
 
 #[derive(Clone)]
 pub(super) struct SourceLease {
@@ -32,8 +10,6 @@ pub(super) struct SourceLease {
     pub(super) generation: u64,
     pub(super) published_revision: cell_project::ProjectRevision,
     pub(super) author_cursor: Option<cell_project::ProjectEditCursor>,
-    #[cfg(feature = "memory-authoring-test")]
-    pub(super) original_write: Option<OriginalWrite>,
 }
 
 impl SourceLease {
@@ -74,8 +50,6 @@ impl SourceLease {
             published_revision: Self::published_revision(session.as_ref())
                 .map_err(BridgeError::from)?,
             author_cursor: session.author_cursor().map_err(BridgeError::from)?,
-            #[cfg(feature = "memory-authoring-test")]
-            original_write: None,
             session,
         };
         source.check_state()?;

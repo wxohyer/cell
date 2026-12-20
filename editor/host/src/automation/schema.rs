@@ -722,10 +722,6 @@ pub fn bundle() -> Value {
         "pagination":"Start at offset 0; pass the returned config_generation as expected_config_generation on every continuation page. Session generation and project are always required."
     });
     bundle["strict_author_context"] = json!({"enabled":true,"request":{"method":"checked","required":["expected_context","request"],"nested_checked":false},"writes":["prepare","apply","save_all","save_document","history"],"query_results":["query","discover","catalog","entrypoint"],"context":"AuthorContext from this exact authorized read; missing or stale contexts are rejected. The context is response metadata, never author document content."});
-    #[cfg(feature = "memory-authoring-test")]
-    {
-        bundle["session_result"] = session_result_input();
-    }
     bundle["m7_authoring"] = m7_inventory();
     bundle["blueprint_program"] = program_inventory();
     bundle["behavior_operation_schema"] =
@@ -740,48 +736,6 @@ pub fn author_context_input() -> Value {
 }
 /// Copy result_query from the original prepared review. Its PrincipalContext is
 /// evidence to compare, never authority chosen by the caller.
-#[cfg(feature = "memory-authoring-test")]
-pub fn session_result_input() -> Value {
-    let cursor = object(
-        json!({"session":typed_id::<cell_project::ProjectEditSessionId>(),"seq":{"type":"integer","minimum":0}}),
-        &["session", "seq"],
-    );
-    let request = object(
-        json!({
-            "command_id":typed_id::<cell_project::ProjectCommandId>(),
-            "expected_revision":{"type":"integer","minimum":0},
-            "principal":{"type":"object","description":"Exact original bound PrincipalContext copied from result_query; never grants caller authority"},
-            "label":{"type":"string"},"merge_key":{"type":["string","null"]},"dry_run":{"type":"boolean"},
-            "command":reference("ProjectCommand")
-        }),
-        &[
-            "command_id",
-            "expected_revision",
-            "principal",
-            "label",
-            "merge_key",
-            "dry_run",
-            "command",
-        ],
-    );
-    let binding = json!({"oneOf":[
-        variant("kind","author",json!({"request":object(json!({"command":request,"expected":cursor}),&["command","expected"])}),&["request"]),
-        variant("kind","save",json!({"request":request,"expected":cursor,"history":{"enum":["checkpoint","preserve"]}}),&["request","expected","history"])
-    ]});
-    let query = object(
-        json!({"project":typed_id::<db::ProjectId>(),"original":binding,"max_bytes":{"type":"integer","minimum":1,"maximum":8*1024*1024}}),
-        &["project", "original", "max_bytes"],
-    );
-    let mut input = object(
-        json!({"method":{"const":"session_result"},"query":query}),
-        &["method", "query"],
-    );
-    input["$defs"] = Value::Object(defs());
-    input["description"] = json!(
-        "Read the exact original Core result through the bound Session. Copy the original review.result_query; Unknown never means not executed, Expired retains a settled fact without a complete Diff. No Save, ACK or replay."
-    );
-    input
-}
 
 pub fn command_input() -> Value {
     let mut schema = object(

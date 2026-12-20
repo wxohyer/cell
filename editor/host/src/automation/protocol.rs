@@ -2,8 +2,6 @@
 use cell_project::{ProjectCommand, ProjectDomainQuery, ProjectRevision};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-#[cfg(feature = "memory-authoring-test")]
-use serde_json::json;
 
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const REQUEST_SCHEMA_ID: &str = "cell.automation_request";
@@ -167,10 +165,6 @@ pub enum Request {
         prepared: String,
     },
     /// Read the original Core result; correlation UUIDs do not select a CID.
-    #[cfg(feature = "memory-authoring-test")]
-    SessionResult {
-        query: cell_project::ProjectCommandResultQuery,
-    },
     Operation {
         operation: String,
     },
@@ -451,18 +445,6 @@ pub struct RecoveryCandidateRef {
     pub base_matches_current_head: bool,
 }
 impl RecoveryCandidateRef {
-    #[cfg(feature = "memory-authoring-test")]
-    pub fn from_candidate(candidate: &cell_project::session_recovery::RecoveryCandidate) -> Self {
-        Self {
-            session: candidate.session,
-            base_head: candidate.base_head,
-            paths: candidate.paths.iter().map(ToString::to_string).collect(),
-            first_seq: candidate.first_seq,
-            last_seq: candidate.last_seq,
-            trailing_bytes: candidate.trailing_bytes,
-            base_matches_current_head: candidate.base_matches_current_head,
-        }
-    }
     pub fn validate(&self) -> Result<Vec<cell_storage::VirtualPath>, BridgeError> {
         if self.paths.is_empty()
             || self.paths.len() > 2048
@@ -838,75 +820,7 @@ pub enum OperationState {
     Unknown,
 }
 /// Shared Native / opt-in Browser presentation; no query, execution or authority.
-#[cfg(feature = "memory-authoring-test")]
-pub fn command_result_wire(state: cell_project::ProjectCommandResultState) -> Reply {
-    use cell_project::{
-        ProjectCommandResultDetails as Details, ProjectCommandResultState as State,
-        ProjectSettledCommandOutcome as Outcome,
-    };
-    let proof = match &state {
-        State::Unknown => {
-            json!({"command":{"status":"unknown"},"retry_safe":false,"reconciliation_required":true})
-        }
-        State::Settled { fact, details } => {
-            let (status, saved_through) = match fact.outcome {
-                Outcome::AuthorAccepted => ("accepted_in_session", None),
-                Outcome::PublicationApplied { saved_through } => ("applied", Some(saved_through)),
-            };
-            let mut proof = json!({"command":{"command_id":fact.command_id,"status":status,"published_revision":fact.published_revision,"from":fact.from,"to":fact.to},"saved_through":saved_through,"retry_safe":false});
-            if matches!(details, Details::Expired) {
-                proof["known_core_outcome"] = json!(true);
-                proof["result_details_expired"] = json!(true);
-                proof["result_body_omitted"] = json!(true);
-                proof["complete_diff"] = json!(false);
-                proof["wire_error"] = json!("result_body_unavailable");
-            }
-            proof
-        }
-    };
-    // The fixed header and exact typed result cannot be replaced by proof fields.
-    // Proofs never synthesize an empty historical Diff.
-    let mut value = json!({
-        "schema_id": "cell.command_result",
-        "schema_version": 1,
-        "command_result": serde_json::to_value(state)
-            .map_err(|_| BridgeError::new("internal", "command result encoding failed"))?,
-    });
-    for key in [
-        "command",
-        "saved_through",
-        "retry_safe",
-        "reconciliation_required",
-        "known_core_outcome",
-        "result_details_expired",
-        "result_body_omitted",
-        "complete_diff",
-        "wire_error",
-    ] {
-        if let Some(field) = proof.get(key) {
-            value[key] = field.clone();
-        }
-    }
-    encode_bounded(&value, MAX_RESULT_BYTES)?;
-    Ok(value)
-}
 
-#[cfg(feature = "memory-authoring-test")]
-pub fn queried_command_result_wire(
-    query: &cell_project::ProjectCommandResultQuery,
-    state: cell_project::ProjectCommandResultState,
-) -> Reply {
-    let mut value = command_result_wire(state)?;
-    let command_id = match &query.original {
-        cell_project::ProjectCommandResultBinding::Author { request } => request.command.command_id,
-        cell_project::ProjectCommandResultBinding::Save { request, .. } => request.command_id,
-    };
-    value["queried_command_id"] = json!(command_id);
-    value["project"] = json!(query.project);
-    value["command"]["command_id"] = json!(command_id);
-    encode_bounded(&value, MAX_RESULT_BYTES)?;
-    Ok(value)
-}
 
 pub fn capabilities() -> Value {
     let mut value = serde_json::json!({"schema_id":"cell.automation_capabilities","protocol":PROTOCOL_VERSION,"transport":"same_user_unix_socket", "features":["resource.function_package.prepare","resource.function_package.cancel","function_package.execution.grant","function_package.execution.revoke","function_package.catalog","editor.state","editor.capabilities","project.catalog","document.query","capabilities.discover","command.prepare","command.apply","operation.get","operation.wait","operation.ack","project.entrypoint","project.save_all","document.save","history.undo","history.redo","editor.view_intent","preview.observe","preview.perform","resource.import3d.prepare","resource.import3d.cancel","project.create","project.create_with_profile","project.recover_creation","project.open","run.start","run.test_ui","run.cancel_start","run.pause","run.resume","run.stop","run.diagnostics.revoke","run.ui_value.revoke","run.scene_animator.revoke","run.public_number.revoke","run.observe","run.ui.observe","run.ui.perform","run.interfaces"],"limits":{"function_package_archive_bytes":16_u64*1024*1024,"function_package_catalog_libraries":32,"function_package_catalog_descriptor_bytes":16_u64*1024*1024,"import_staging_jobs":2,"import_staging_output_bytes":512_u64*1024*1024,"import3d_root_bytes":64_u64*1024*1024,"import3d_input_bytes":128_u64*1024*1024,"import3d_standard_output_bytes":128_u64*1024*1024,"request_bytes":MAX_MESSAGE_BYTES,"response_bytes":MAX_RESULT_BYTES,"operations":MAX_OPERATIONS,"tombstones":MAX_TOMBSTONES,"tombstone_ttl_seconds":null,"tombstone_summary_bytes":MAX_TOMBSTONE_SUMMARY_BYTES,"prepared":MAX_PREPARED,"receipt_bytes":MAX_RECEIPT_BYTES,"prepared_bytes":MAX_PREPARED_BYTES,"prepared_ttl_seconds":300,"receipt_ttl_seconds":600},"durable_deduplication":false,"binding_operations":true,"binding_operations_scope":"formal typed behavior commands; free author binding attributes are unavailable","typed_behavior_operations":"declared by the owner domain adapter; free behavior attributes remain unavailable"});
@@ -948,14 +862,6 @@ pub fn capabilities() -> Value {
         }
     }
     value["receipt_retention"] = serde_json::json!({"body_seconds":TOMBSTONE_TTL_SECONDS,"facts":"bounded for this Host startup; never TTL-deleted","fact_capacity":MAX_TOMBSTONES,"when_full":"reject new operations; existing queries and ACK remain available","durable_deduplication":false});
-    #[cfg(feature = "memory-authoring-test")]
-    {
-        value["features"]
-            .as_array_mut()
-            .unwrap()
-            .push(serde_json::json!("session.result"));
-        value["session_result"] = super::schema::session_result_input();
-    }
     value["limits"]["editor_ui"] = super::editor_ui_protocol::limits();
     value["limits"]["project_folders"] = super::schema::project_folders_limits();
     value["project_folder_authoring"] = super::schema::project_folder_authoring_profile();

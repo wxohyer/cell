@@ -12,13 +12,6 @@ pub(super) enum PreparedPlan {
         from: cell_project::ProjectEditCursor,
         published_revision: cell_project::ProjectRevision,
     },
-    #[cfg(feature = "memory-authoring-test")]
-    Author(Box<cell_project::ProjectPreparedSessionEdit>),
-    #[cfg(feature = "memory-authoring-test")]
-    Save {
-        plan: Box<cell_project::ProjectPreparedSessionSave>,
-        label: String,
-    },
 }
 
 impl PreparedPlan {
@@ -27,10 +20,6 @@ impl PreparedPlan {
             Self::Durable(plan) | Self::Import { plan, .. } | Self::Document { plan, .. } => {
                 plan.preview()
             }
-            #[cfg(feature = "memory-authoring-test")]
-            Self::Author(plan) => plan.preview(),
-            #[cfg(feature = "memory-authoring-test")]
-            Self::Save { plan, .. } => plan.preview(),
         }
     }
 
@@ -41,10 +30,6 @@ impl PreparedPlan {
             Self::Durable(plan) | Self::Import { plan, .. } | Self::Document { plan, .. } => {
                 plan.authorization_requirements().map_err(Into::into)
             }
-            #[cfg(feature = "memory-authoring-test")]
-            Self::Author(plan) => Ok(plan.authorization_requirements()),
-            #[cfg(feature = "memory-authoring-test")]
-            Self::Save { plan, .. } => Ok(plan.authorization_requirements()),
         }
     }
 
@@ -58,12 +43,8 @@ impl PreparedPlan {
             authorization_requirements: &'a [AuthorizationRequirement],
             asset: Option<db::AssetId>,
             is_reconciliation: bool,
-            #[cfg(feature = "memory-authoring-test")]
-            result_query: Option<cell_project::ProjectCommandResultQuery>,
         }
         let (asset, is_reconciliation) = match self {
-            #[cfg(feature = "memory-authoring-test")]
-            Self::Save { plan, .. } => (plan.asset(), plan.is_reconciliation()),
             _ => (None, false),
         };
         encode_bounded(
@@ -74,52 +55,18 @@ impl PreparedPlan {
                 authorization_requirements: self.authorization_requirements()?,
                 asset,
                 is_reconciliation,
-                #[cfg(feature = "memory-authoring-test")]
-                result_query: match self {
-                    Self::Author(plan) => plan.result_query(1024 * 1024),
-                    Self::Save { plan, .. } => plan.result_query(1024 * 1024),
-                    _ => None,
-                },
             },
             MAX_RESULT_BYTES / 2,
         )
     }
 
     pub(super) fn retain_original_write(&self, source: &mut SourceLease) {
-        #[cfg(not(feature = "memory-authoring-test"))]
         let _ = source;
-        #[cfg(feature = "memory-authoring-test")]
-        if let Self::Import {
-            plan,
-            expected_edit: Some(expected_edit),
-        } = self
-        {
-            if let (Ok(ticket), Ok(requirements)) =
-                (plan.outcome_ticket(), plan.authorization_requirements())
-            {
-                source.original_write = Some(OriginalWrite::Import {
-                    ticket,
-                    expected_edit: *expected_edit,
-                    requirements: requirements.to_vec(),
-                });
-            }
-        }
-        #[cfg(feature = "memory-authoring-test")]
-        if let Self::Save { plan, label } = self {
-            source.original_write = Some(OriginalWrite::Save {
-                command_id: plan.preview().command_id,
-                scope: plan.scope(),
-                label: label.clone(),
-                requirements: plan.authorization_requirements().to_vec(),
-            });
-        }
     }
 
     pub(super) fn is_ordinary_author_plan(&self) -> bool {
         match self {
             Self::Durable(_) | Self::Document { .. } => true,
-            #[cfg(feature = "memory-authoring-test")]
-            Self::Author(_) => true,
             _ => false,
         }
     }
@@ -133,12 +80,6 @@ impl PreparedPlan {
                 plan,
                 expected_edit,
             } => {
-                #[cfg(feature = "memory-authoring-test")]
-                if let Some(cursor) = expected_edit {
-                    return pollster::block_on(session.accept_prepared_session_edit(plan, cursor))
-                        .map(CompletedProjectOutcome::SessionEdit)
-                        .map_err(Into::into);
-                }
                 if expected_edit.is_some() {
                     return Err(BridgeError::unsupported(
                         "import author acceptance is unavailable in this build",
@@ -190,16 +131,6 @@ impl PreparedPlan {
                     published_revision,
                 })
             }
-            #[cfg(feature = "memory-authoring-test")]
-            Self::Author(plan) => pollster::block_on(session.apply_prepared_session_edit(*plan))
-                .map(CompletedProjectOutcome::SessionEdit)
-                .map_err(Into::into),
-            #[cfg(feature = "memory-authoring-test")]
-            Self::Save { plan, .. } => {
-                pollster::block_on(session.apply_prepared_session_save(*plan))
-                    .map(CompletedProjectOutcome::SessionSave)
-                    .map_err(Into::into)
-            }
         }
     }
 }
@@ -245,62 +176,6 @@ pub(super) fn prepare_plan(
             published_revision: expected_revision,
         })
         .map_err(Into::into);
-    }
-    #[cfg(feature = "memory-authoring-test")]
-    if let Some(expected_edit) = source.author_cursor {
-        let asset = match &command {
-            cell_project::ProjectCommand::SaveAll => Some(None),
-            cell_project::ProjectCommand::CommitWorkingCopy { asset, .. } => Some(Some(*asset)),
-            _ => None,
-        };
-        if let Some(asset) = asset {
-            let plan = pollster::block_on(session.prepare_session_save(
-                cell_id::SystemIdGenerator.generate(),
-                asset,
-                label.clone(),
-                expected_revision,
-                expected_edit,
-            ))
-            .map_err(BridgeError::from)?;
-            if plan.project() != source.project
-                || plan.expected_edit() != expected_edit
-                || plan.expected_published_revision() != expected_revision
-                || plan.asset() != asset
-            {
-                return Err(BridgeError::new(
-                    "instance_changed",
-                    "provider returned a foreign save plan",
-                ));
-            }
-            if plan.is_reconciliation() {
-                return Err(BridgeError::new(
-                    "recovery_required",
-                    "reconcile the original save; do not submit a new write",
-                ));
-            }
-            return Ok(PreparedPlan::Save {
-                plan: Box::new(plan),
-                label,
-            });
-        }
-        let plan = pollster::block_on(session.prepare_session_edit(
-            cell_id::SystemIdGenerator.generate(),
-            command,
-            label,
-            expected_revision,
-            expected_edit,
-        ))
-        .map_err(BridgeError::from)?;
-        if plan.project() != source.project
-            || plan.expected_edit() != expected_edit
-            || plan.expected_published_revision() != expected_revision
-        {
-            return Err(BridgeError::new(
-                "instance_changed",
-                "provider returned a foreign author plan",
-            ));
-        }
-        return Ok(PreparedPlan::Author(Box::new(plan)));
     }
     if source.author_cursor.is_some() {
         return Err(BridgeError::unsupported(

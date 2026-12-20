@@ -401,7 +401,7 @@ fn library_picker_flow(missing_initial_projection: bool) {
     drop(session);
     drop(app);
     let provider = cell_project::DesktopProjectStoreProvider::new();
-    let reopened = pollster::block_on(cell_project::ProjectStoreProvider::open_project(
+    let reopened = pollster::block_on(crate::project_controller::document_project::open_v3_session(
         &provider,
         cell_project::ProjectLocator::DesktopPath(temp.path().join("blueprint.cell")),
         cell_project::ProjectAccessMode::ReadOnly,
@@ -671,7 +671,7 @@ fn library_roundtrip(temp: tempfile::TempDir, mut app: CellEditor, asset: db::As
     assert!(!saved.document.dirty);
     drop(app);
     let provider = cell_project::DesktopProjectStoreProvider::new();
-    let session = pollster::block_on(cell_project::ProjectStoreProvider::open_project(
+    let session = pollster::block_on(crate::project_controller::document_project::open_v3_session(
         &provider,
         cell_project::ProjectLocator::DesktopPath(temp.path().join("blueprint.cell")),
         cell_project::ProjectAccessMode::ReadOnly,

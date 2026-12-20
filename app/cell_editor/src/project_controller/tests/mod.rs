@@ -397,12 +397,17 @@ fn browser_state_controller(
     let provider: ProjectStoreProviderHandle = Arc::new(
         DesktopProjectStoreProvider::with_user_state_root(user_state_root),
     );
-    let session = pollster::block_on(provider.create_project(ProjectCreateRequest {
-        name: name.into(),
-        locator: Some(ProjectLocator::DesktopPath(
-            temporary.path().join(format!("{name}.cell")),
-        )),
-    }))
+    let session = pollster::block_on(
+        crate::project_controller::document_project::create_v3_session(
+            provider.as_ref(),
+            ProjectCreateRequest {
+                name: name.into(),
+                locator: Some(ProjectLocator::DesktopPath(
+                    temporary.path().join(format!("{name}.cell")),
+                )),
+            },
+        ),
+    )
     .unwrap();
     register_session_adapters(session.as_ref()).unwrap();
     let project = session.manifest().project_id;
@@ -548,12 +553,17 @@ fn scene_tool_old_project_action_cannot_write_new_project_and_browser_stream_sur
             .is_none()
     );
     assert!(controller.save_browser_state(&browser_state(7.0)).is_none());
-    let next = pollster::block_on(provider.create_project(ProjectCreateRequest {
-        name: "ToolsNew".into(),
-        locator: Some(ProjectLocator::DesktopPath(
-            temporary.path().join("ToolsNew.cell"),
-        )),
-    }))
+    let next = pollster::block_on(
+        crate::project_controller::document_project::create_v3_session(
+            provider.as_ref(),
+            ProjectCreateRequest {
+                name: "ToolsNew".into(),
+                locator: Some(ProjectLocator::DesktopPath(
+                    temporary.path().join("ToolsNew.cell"),
+                )),
+            },
+        ),
+    )
     .unwrap();
     let new_project = next.manifest().project_id;
     controller.apply_task_event(ProjectTaskEvent::ProjectOpened {
@@ -1008,16 +1018,24 @@ fn managed_readonly_session_registers_query_adapters() {
     let root = temp.path().join("Readonly.cell");
     let provider = DesktopProjectStoreProvider::with_user_state_root(temp.path().join("user"));
     drop(
-        pollster::block_on(provider.create_project(ProjectCreateRequest {
-            name: "Readonly".into(),
-            locator: Some(ProjectLocator::DesktopPath(root.clone())),
-        }))
+        pollster::block_on(
+            crate::project_controller::document_project::create_v3_session(
+                &provider,
+                ProjectCreateRequest {
+                    name: "Readonly".into(),
+                    locator: Some(ProjectLocator::DesktopPath(root.clone())),
+                },
+            ),
+        )
         .unwrap(),
     );
-    let session = pollster::block_on(provider.open_project(
-        ProjectLocator::DesktopPath(root),
-        ProjectAccessMode::ReadOnly,
-    ))
+    let session = pollster::block_on(
+        crate::project_controller::document_project::open_v3_session(
+            &provider,
+            ProjectLocator::DesktopPath(root),
+            ProjectAccessMode::ReadOnly,
+        ),
+    )
     .unwrap();
     register_session_adapters(session.as_ref()).unwrap();
     register_session_adapters(session.as_ref()).unwrap();
@@ -1029,10 +1047,15 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path().join("Unified.cell");
     let provider: ProjectStoreProviderHandle = Arc::new(DesktopProjectStoreProvider::new());
-    let session = pollster::block_on(provider.create_project(ProjectCreateRequest {
-        name: "Unified".into(),
-        locator: Some(ProjectLocator::DesktopPath(root)),
-    }))
+    let session = pollster::block_on(
+        crate::project_controller::document_project::create_v3_session(
+            provider.as_ref(),
+            ProjectCreateRequest {
+                name: "Unified".into(),
+                locator: Some(ProjectLocator::DesktopPath(root)),
+            },
+        ),
+    )
     .unwrap();
     session
         .register_domain_adapter(Arc::new(blueprint_editor::BlueprintProjectAdapter::new()))

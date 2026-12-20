@@ -10,7 +10,7 @@ use crate::{
 };
 use cell_project::{
     DesktopProjectStoreProvider, ProjectAccessMode, ProjectDomainAdapter, ProjectLocator,
-    ProjectRevision, ProjectSessionPort, ProjectStoreProvider,
+    ProjectRevision, ProjectSessionPort,
 };
 use cell_storage::OperationContext;
 use serde_json::{Value, json};
@@ -160,12 +160,12 @@ async fn probe(project: &Path, output: &Path, log: &mut Evidence) -> Result<()> 
     let before = author_hashes(project)?;
     let provider =
         DesktopProjectStoreProvider::with_user_state_root(output.join("read-only-host-state"));
-    let session_handle = provider
-        .open_project(
-            ProjectLocator::DesktopPath(project.to_owned()),
-            ProjectAccessMode::ReadOnly,
-        )
-        .await?;
+    let session_handle = crate::project_controller::document_project::open_v3_session(
+        &provider,
+        ProjectLocator::DesktopPath(project.to_owned()),
+        ProjectAccessMode::ReadOnly,
+    )
+    .await?;
     let session = session_handle.as_ref();
     register(session)?;
     let revision_before = revision(session)?;

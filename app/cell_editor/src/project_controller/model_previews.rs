@@ -1321,7 +1321,7 @@ mod tests {
         let open = Instant::now();
         let provider = cell_project::DesktopProjectStoreProvider::new();
         let session: ProjectSessionHandle = pollster::block_on(
-            cell_project::ProjectStoreProvider::open_project(
+            crate::project_controller::document_project::open_v3_session(
                 &provider,
                 cell_project::ProjectLocator::DesktopPath(root),
                 ProjectAccessMode::ReadOnly,

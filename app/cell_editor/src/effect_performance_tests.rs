@@ -16,7 +16,7 @@ use cell_3d::{
 };
 use cell_project::{
     DesktopProjectStoreProvider, ProjectAccessMode, ProjectDomainAdapter, ProjectLocator,
-    ProjectRevision, ProjectSessionPort, ProjectStoreProvider,
+    ProjectRevision, ProjectSessionPort,
 };
 use cell_storage::OperationContext;
 use db::{AssetKind, AssetPath};
@@ -42,12 +42,12 @@ fn saved_main_scene_cache_probe() -> Result<()> {
         }
         let user_state = tempfile::tempdir()?;
         let provider = DesktopProjectStoreProvider::with_user_state_root(user_state.path());
-        let session = provider
-            .open_project(
-                ProjectLocator::DesktopPath(path),
-                ProjectAccessMode::ReadOnly,
-            )
-            .await?;
+        let session = crate::project_controller::document_project::open_v3_session(
+            &provider,
+            ProjectLocator::DesktopPath(path),
+            ProjectAccessMode::ReadOnly,
+        )
+        .await?;
         let port = session.as_ref();
         register(port)?;
         let catalog = port.current_catalog()?;
@@ -139,12 +139,12 @@ async fn run(allow_author_dirty: bool, demand: cell_3d::display::ResourceDemand)
     let provider = DesktopProjectStoreProvider::with_user_state_root(
         std::env::temp_dir().join(format!("cell-fx-performance-state-{}", std::process::id())),
     );
-    let session = provider
-        .open_project(
-            ProjectLocator::DesktopPath(path.clone()),
-            ProjectAccessMode::ReadOnly,
-        )
-        .await?;
+    let session = crate::project_controller::document_project::open_v3_session(
+        &provider,
+        ProjectLocator::DesktopPath(path.clone()),
+        ProjectAccessMode::ReadOnly,
+    )
+    .await?;
     let open_ms = started.elapsed().as_secs_f64() * 1000.;
     let port = session.as_ref();
     let started = Instant::now();
@@ -539,12 +539,12 @@ fn current_main_scene_shared_cpu_resources() -> Result<()> {
         let provider = DesktopProjectStoreProvider::with_user_state_root(
             std::env::temp_dir().join(format!("cell-r08-state-{}", std::process::id())),
         );
-        let port = provider
-            .open_project(
-                ProjectLocator::DesktopPath(path),
-                ProjectAccessMode::ReadOnly,
-            )
-            .await?;
+        let port = crate::project_controller::document_project::open_v3_session(
+            &provider,
+            ProjectLocator::DesktopPath(path),
+            ProjectAccessMode::ReadOnly,
+        )
+        .await?;
         register(port.as_ref())?;
         let catalog = port.current_catalog()?;
         let revision = ProjectRevision::new(port.current_explorer_snapshot()?.generation);
@@ -680,12 +680,12 @@ fn current_main_scene_animation_prepare_cache() -> Result<()> {
         let provider = DesktopProjectStoreProvider::with_user_state_root(
             std::env::temp_dir().join(format!("cell-prepare-proof-{}", std::process::id())),
         );
-        let port = provider
-            .open_project(
-                ProjectLocator::DesktopPath(path),
-                ProjectAccessMode::ReadOnly,
-            )
-            .await?;
+        let port = crate::project_controller::document_project::open_v3_session(
+            &provider,
+            ProjectLocator::DesktopPath(path),
+            ProjectAccessMode::ReadOnly,
+        )
+        .await?;
         register(port.as_ref())?;
         let catalog = port.current_catalog()?;
         let revision = ProjectRevision::new(port.current_explorer_snapshot()?.generation);

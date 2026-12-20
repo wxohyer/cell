@@ -21,7 +21,7 @@ use cell_project::{
     ImportCandidateGraph, ProjectAccessMode, ProjectAuthorDocumentRequest, ProjectCommand,
     ProjectCommandResult, ProjectCommandStatus, ProjectCreateRequest, ProjectDomainAdapter,
     ProjectEntryRef, ProjectLifecycleCommands, ProjectLifecycleRequest, ProjectLocator,
-    ProjectResourceBlobRequest, ProjectRevision, ProjectSessionPort, ProjectStoreProvider,
+    ProjectResourceBlobRequest, ProjectRevision, ProjectSessionPort,
 };
 use cell_semantics::{SemanticActionRequest, SemanticValue};
 use cell_storage::OperationContext;
@@ -279,12 +279,12 @@ async fn generate(
     drop(provider);
 
     let provider = cell_project::DesktopProjectStoreProvider::with_user_state_root(user_state);
-    let session = provider
-        .open_project(
-            ProjectLocator::DesktopPath(project_path.clone()),
-            ProjectAccessMode::ReadOnly,
-        )
-        .await?;
+    let session = crate::project_controller::document_project::open_v3_session(
+        &provider,
+        ProjectLocator::DesktopPath(project_path.clone()),
+        ProjectAccessMode::ReadOnly,
+    )
+    .await?;
     let port = session.as_ref();
     register(port)?;
     if port.manifest().project_id != project

@@ -11,22 +11,23 @@ pub(super) async fn initialize_new_editor_project(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use cell_project::ProjectStoreProvider;
     #[test]
     fn current_editor_registration_does_not_publish_a_format_transaction() {
         pollster::block_on(async {
             let temp = tempfile::tempdir().unwrap();
             let provider =
                 DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
-            let session = provider
-                .create_project(ProjectCreateRequest {
+            let session = crate::project_controller::document_project::create_v3_session(
+                &provider,
+                ProjectCreateRequest {
                     name: "Current".into(),
                     locator: Some(ProjectLocator::DesktopPath(
                         temp.path().join("Current.cell"),
                     )),
-                })
-                .await
-                .unwrap();
+                },
+            )
+            .await
+            .unwrap();
             let before = session.current_explorer_snapshot().unwrap().generation;
             let catalog = session.current_catalog().unwrap();
             let history = session.history_state().unwrap();

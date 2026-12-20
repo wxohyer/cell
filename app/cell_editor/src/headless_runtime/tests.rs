@@ -10,15 +10,17 @@ fn fixture(kind: db::AssetKind) -> (tempfile::TempDir, ProjectSessionHandle, Hea
         .prefix("runtime-")
         .tempdir_in(root)
         .unwrap();
-    let session = pollster::block_on(
-        DesktopProjectStoreProvider::with_user_state_root(directory.path().join("user"))
-            .create_project(ProjectCreateRequest {
-                name: "Headless runtime".into(),
-                locator: Some(ProjectLocator::DesktopPath(
-                    directory.path().join("Runtime.cell"),
-                )),
-            }),
-    )
+    let provider =
+        DesktopProjectStoreProvider::with_user_state_root(directory.path().join("user"));
+    let session = pollster::block_on(crate::project_controller::document_project::create_v3_session(
+        &provider,
+        ProjectCreateRequest {
+            name: "Headless runtime".into(),
+            locator: Some(ProjectLocator::DesktopPath(
+                directory.path().join("Runtime.cell"),
+            )),
+        },
+    ))
     .unwrap();
     crate::session_api::configure_product_session(session.as_ref()).unwrap();
     execute(

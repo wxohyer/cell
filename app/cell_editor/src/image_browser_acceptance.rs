@@ -177,12 +177,12 @@ pub async fn generate(project_path: &Path, source_directory: &Path) -> Result<Va
     drop(provider);
 
     let reopened_provider = DesktopProjectStoreProvider::with_user_state_root(user_state);
-    let reopened = reopened_provider
-        .open_project(
-            ProjectLocator::DesktopPath(project_path.clone()),
-            ProjectAccessMode::ReadOnly,
-        )
-        .await?;
+    let reopened = crate::project_controller::document_project::open_v3_session(
+        &reopened_provider,
+        ProjectLocator::DesktopPath(project_path.clone()),
+        ProjectAccessMode::ReadOnly,
+    )
+    .await?;
     reopened.register_domain_adapter(Arc::new(scene_editor::ThreeDResourceAdapter::new()))?;
     let reopened_port = reopened.as_ref();
     if reopened_port.manifest().project_id != project

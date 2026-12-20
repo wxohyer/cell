@@ -1190,18 +1190,20 @@ mod delegation_tests {
 
     #[test]
     fn actual_gltf_prepared_impact_is_authorized_for_import_and_same_opaque_apply() {
-        use cell_project::ProjectStoreProvider;
         let temp = tempfile::tempdir().unwrap();
+        let provider = cell_project::DesktopProjectStoreProvider::with_user_state_root(
+            temp.path().join("state"),
+        );
         let session = pollster::block_on(
-            cell_project::DesktopProjectStoreProvider::with_user_state_root(
-                temp.path().join("state"),
-            )
-            .create_project(cell_project::ProjectCreateRequest {
-                name: "Import delegation".into(),
-                locator: Some(cell_project::ProjectLocator::DesktopPath(
-                    temp.path().join("Import.cell"),
-                )),
-            }),
+            crate::project_controller::document_project::create_v3_session(
+                &provider,
+                cell_project::ProjectCreateRequest {
+                    name: "Import delegation".into(),
+                    locator: Some(cell_project::ProjectLocator::DesktopPath(
+                        temp.path().join("Import.cell"),
+                    )),
+                },
+            ),
         )
         .unwrap();
         for adapter in [

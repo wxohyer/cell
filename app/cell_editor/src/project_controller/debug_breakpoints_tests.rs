@@ -167,10 +167,15 @@ fn fixture() -> (
         writes: AtomicU64::new(0),
         read_gate: Mutex::new(None),
     });
-    let session = pollster::block_on(provider.create_project(ProjectCreateRequest {
-        name: "Breakpoints".into(),
-        locator: Some(ProjectLocator::DesktopPath(path.clone())),
-    }))
+    let session = pollster::block_on(
+        crate::project_controller::document_project::create_v3_session(
+            provider.as_ref(),
+            ProjectCreateRequest {
+                name: "Breakpoints".into(),
+                locator: Some(ProjectLocator::DesktopPath(path.clone())),
+            },
+        ),
+    )
     .unwrap();
     pollster::block_on(behavior_author::initialize_new_editor_project(
         session.as_ref(),
@@ -656,10 +661,15 @@ fn switching_projects_keeps_user_state_keys_isolated() {
     let first = record(&controller);
     controller.set_breakpoint(0, first).unwrap();
     // Switch while the write is queued; the normal bind requests the shared flush.
-    let session = pollster::block_on(provider.create_project(ProjectCreateRequest {
-        name: "Other".into(),
-        locator: Some(ProjectLocator::DesktopPath(root.path().join("Other.cell"))),
-    }))
+    let session = pollster::block_on(
+        crate::project_controller::document_project::create_v3_session(
+            provider.as_ref(),
+            ProjectCreateRequest {
+                name: "Other".into(),
+                locator: Some(ProjectLocator::DesktopPath(root.path().join("Other.cell"))),
+            },
+        ),
+    )
     .unwrap();
     install(&mut controller, session);
     pump(&mut controller, ready);

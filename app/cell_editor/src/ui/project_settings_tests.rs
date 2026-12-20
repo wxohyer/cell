@@ -968,10 +968,13 @@ fn recent_settings_navigation_case(save: bool) {
     let provider = DesktopProjectStoreProvider::with_user_state_root(&state);
     let old_path = temp.path().join("CleanOld.cell");
     drop(
-        pollster::block_on(provider.create_project(ProjectCreateRequest {
-            name: "CleanOld".into(),
-            locator: Some(ProjectLocator::DesktopPath(old_path.clone())),
-        }))
+        pollster::block_on(crate::project_controller::document_project::create_v3_session(
+            &provider,
+            ProjectCreateRequest {
+                name: "CleanOld".into(),
+                locator: Some(ProjectLocator::DesktopPath(old_path.clone())),
+            },
+        ))
         .unwrap(),
     );
     let picker = FixedProjectPicker::new([ProjectSelectionResult::Selected(
@@ -983,10 +986,13 @@ fn recent_settings_navigation_case(save: bool) {
     );
 
     let path = temp.path().join("RecentTarget.cell");
-    let target = pollster::block_on(provider.create_project(ProjectCreateRequest {
-        name: "RecentTarget".into(),
-        locator: Some(ProjectLocator::DesktopPath(path.clone())),
-    }))
+    let target = pollster::block_on(crate::project_controller::document_project::create_v3_session(
+        &provider,
+        ProjectCreateRequest {
+            name: "RecentTarget".into(),
+            locator: Some(ProjectLocator::DesktopPath(path.clone())),
+        },
+    ))
     .unwrap();
     let id = target.manifest().project_id;
     drop(target);

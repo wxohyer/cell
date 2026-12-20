@@ -602,7 +602,7 @@ fn partial_transform_picker_confirms_one_transaction_and_reopens_exact_author_no
     assert!(!author(&app, scene).document.dirty);
     drop(app);
     let provider = cell_project::DesktopProjectStoreProvider::new();
-    let session = pollster::block_on(cell_project::ProjectStoreProvider::open_project(
+    let session = pollster::block_on(crate::project_controller::document_project::open_v3_session(
         &provider,
         cell_project::ProjectLocator::DesktopPath(temp.path().join("blueprint.cell")),
         cell_project::ProjectAccessMode::ReadOnly,

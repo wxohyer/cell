@@ -28,10 +28,13 @@ fn file_manager_resolves_saved_asset_with_and_without_an_independent_file() {
     let provider = controller.provider.clone().unwrap();
     let source = controller.session.clone().unwrap();
     retire_controller_for_reopen(controller, source);
-    let reader = pollster::block_on(provider.open_project(
-        ProjectLocator::DesktopPath(root.clone()),
-        ProjectAccessMode::ReadOnly,
-    ))
+    let reader = pollster::block_on(
+        crate::project_controller::document_project::open_v3_session(
+            provider.as_ref(),
+            ProjectLocator::DesktopPath(root.clone()),
+            ProjectAccessMode::ReadOnly,
+        ),
+    )
     .unwrap();
     let reader = reader.as_ref();
     let snapshot = reader.current_explorer_snapshot().unwrap();

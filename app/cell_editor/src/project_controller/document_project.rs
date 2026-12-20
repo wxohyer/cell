@@ -660,3 +660,86 @@ impl ProjectController {
         None
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+async fn mount_hydrated_v3_session(
+    doc: cell_project::ProjectDocumentProjectHandle,
+    path: Option<std::path::PathBuf>,
+) -> Result<ProjectSessionHandle, cell_project::ProjectStoreError> {
+    let port = SelectedDocumentPort::mount(doc.clone(), None, path, std::time::Instant::now())
+        .map_err(|e| {
+            cell_project::ProjectStoreError::provider_with_code(
+                cell_project::ProjectStoreErrorCode::Internal,
+                "mount v3 project",
+                e,
+            )
+        })?;
+    let (session, directory) = port.into_handle();
+    let mut after = None;
+    loop {
+        let page = read_directory_page(
+            doc.as_ref(),
+            ProjectDocumentSource::Author,
+            after,
+            &directory,
+        )
+        .await
+        .map_err(|e| {
+            cell_project::ProjectStoreError::provider_with_code(
+                cell_project::ProjectStoreErrorCode::Internal,
+                "read v3 directory",
+                e,
+            )
+        })?;
+        after = page.list.next_after;
+        if let Ok(mut records) = directory.lock() {
+            records.merge(page);
+            if after.is_none() {
+                records.retain_current_revisions();
+                records.catalog_error = None;
+            }
+        }
+        if after.is_none() {
+            break;
+        }
+    }
+    Ok(session)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub(crate) async fn create_v3_session(
+    provider: &dyn cell_project::ProjectStoreProvider,
+    request: cell_project::ProjectCreateRequest,
+) -> Result<ProjectSessionHandle, cell_project::ProjectStoreError> {
+    let path = match &request.locator {
+        Some(cell_project::ProjectLocator::DesktopPath(path)) => Some(path.clone()),
+        _ => None,
+    };
+    let doc = cell_project::ProjectLifecycleCommands::trusted_local(provider)
+        .create_document_project(
+            request,
+            cell_project::ProjectDocumentInitialState {
+                main: None,
+                assets: Vec::new(),
+            },
+        )
+        .await?;
+    mount_hydrated_v3_session(doc, path).await
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub(crate) async fn open_v3_session(
+    provider: &dyn cell_project::ProjectStoreProvider,
+    locator: cell_project::ProjectLocator,
+    access: cell_project::ProjectAccessMode,
+) -> Result<ProjectSessionHandle, cell_project::ProjectStoreError> {
+    let path = match &locator {
+        cell_project::ProjectLocator::DesktopPath(path) => Some(path.clone()),
+        _ => None,
+    };
+    let doc = provider.open_document_project(locator, access).await?;
+    mount_hydrated_v3_session(doc, path).await
+}

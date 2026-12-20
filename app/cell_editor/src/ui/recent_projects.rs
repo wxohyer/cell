@@ -320,10 +320,15 @@ mod tests {
         let records: Vec<_> = (0..2)
             .map(|i| {
                 let path = temp.path().join(format!("项目 {i}.cell"));
-                let session = pollster::block_on(provider.create_project(ProjectCreateRequest {
-                    name: "同名课件".into(),
-                    locator: Some(ProjectLocator::DesktopPath(path.clone())),
-                }))
+                let session = pollster::block_on(
+                    crate::project_controller::document_project::create_v3_session(
+                        &provider,
+                        ProjectCreateRequest {
+                            name: "同名课件".into(),
+                            locator: Some(ProjectLocator::DesktopPath(path.clone())),
+                        },
+                    ),
+                )
                 .unwrap();
                 let record = cell_project::ProjectStoreRecord {
                     project_id: session.manifest().project_id,

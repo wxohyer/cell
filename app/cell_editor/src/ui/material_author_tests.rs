@@ -526,7 +526,7 @@ fn full_material_workbench_optics_alpha_and_double_sided_confirm_once_and_reopen
     drop(app);
     drop(session);
     let provider = cell_project::DesktopProjectStoreProvider::new();
-    let reopened = pollster::block_on(cell_project::ProjectStoreProvider::open_project(
+    let reopened = pollster::block_on(crate::project_controller::document_project::open_v3_session(
         &provider,
         cell_project::ProjectLocator::DesktopPath(
             dir.path().join("FullMaterialWorkbenchOptics.cell"),

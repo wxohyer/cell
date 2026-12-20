@@ -257,10 +257,13 @@ pub(crate) async fn create_fixture(config: &Config) -> Result<Fixture, String> {
     require_applied(&saved)?;
     drop(session);
     crate::session_api::configure_product_provider(provider.as_ref()).map_err(|e| e.to_string())?;
-    let session = provider
-        .open_project(locator.clone(), ProjectAccessMode::Writable)
-        .await
-        .map_err(|e| e.to_string())?;
+    let session = crate::project_controller::document_project::open_v3_session(
+        provider.as_ref(),
+        locator.clone(),
+        ProjectAccessMode::Writable,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
     crate::session_api::configure_product_session(session.as_ref()).map_err(|e| e.to_string())?;
     let initial_history = session.history_state().map_err(|e| e.to_string())?;
     let initial_lifecycle = lifecycle(session.as_ref())?;
@@ -530,10 +533,13 @@ pub async fn run_command(config: Config) -> Result<String, String> {
     let cold_start = Instant::now();
     let fixture = create_fixture(&config).await?;
     let provider = provider(&config).await?;
-    let session = provider
-        .open_project(fixture.locator.clone(), ProjectAccessMode::Writable)
-        .await
-        .map_err(|e| e.to_string())?;
+    let session = crate::project_controller::document_project::open_v3_session(
+        provider.as_ref(),
+        fixture.locator.clone(),
+        ProjectAccessMode::Writable,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
     crate::session_api::configure_product_session(session.as_ref()).map_err(|e| e.to_string())?;
     let mut recovery = crate::session_recovery_host::SessionRecoveryHost::default();
     recovery.activate(&session);

@@ -7,7 +7,7 @@ use cell_id::SystemIdGenerator;
 use cell_project::{
     ProjectCommand, ProjectCommandStatus, ProjectCreateRequest, ProjectDomainAdapter,
     ProjectEntryRef, ProjectLifecycleCommands, ProjectLifecycleRequest, ProjectLocator,
-    ProjectRevision, ProjectSessionPort, ProjectStoreProvider,
+    ProjectRevision, ProjectSessionPort,
 };
 use cell_storage::OperationContext;
 use db::{AssetId, AssetKind, AssetPath};
@@ -161,12 +161,12 @@ pub async fn generate_petrol_engine_courseware(output: &Path, glb_path: &Path) -
     drop(provider);
     let reopened_provider =
         cell_project::DesktopProjectStoreProvider::with_user_state_root(output.join("user-state"));
-    let reopened = reopened_provider
-        .open_project(
-            ProjectLocator::DesktopPath(project_path.clone()),
-            cell_project::ProjectAccessMode::Writable,
-        )
-        .await?;
+    let reopened = crate::project_controller::document_project::open_v3_session(
+        &reopened_provider,
+        ProjectLocator::DesktopPath(project_path.clone()),
+        cell_project::ProjectAccessMode::Writable,
+    )
+    .await?;
     register_adapters(reopened.as_ref())?;
     let restored = SceneResourceSnapshot::load(
         reopened.as_ref(),
@@ -334,12 +334,12 @@ pub async fn generate_s1(output: &Path) -> Result<PathBuf> {
     drop(provider);
     let reopened_provider =
         cell_project::DesktopProjectStoreProvider::with_user_state_root(output.join("user-state"));
-    let reopened = reopened_provider
-        .open_project(
-            ProjectLocator::DesktopPath(project_path.clone()),
-            cell_project::ProjectAccessMode::Writable,
-        )
-        .await?;
+    let reopened = crate::project_controller::document_project::open_v3_session(
+        &reopened_provider,
+        ProjectLocator::DesktopPath(project_path.clone()),
+        cell_project::ProjectAccessMode::Writable,
+    )
+    .await?;
     register_adapters(reopened.as_ref())?;
     let restored = SceneResourceSnapshot::load(
         reopened.as_ref(),
@@ -480,12 +480,12 @@ pub async fn generate_model_library(output: &Path, source_root: &Path) -> Result
     drop(provider);
     let reopened_provider =
         cell_project::DesktopProjectStoreProvider::with_user_state_root(output.join("user-state"));
-    let reopened = reopened_provider
-        .open_project(
-            ProjectLocator::DesktopPath(project_path.clone()),
-            cell_project::ProjectAccessMode::Writable,
-        )
-        .await?;
+    let reopened = crate::project_controller::document_project::open_v3_session(
+        &reopened_provider,
+        ProjectLocator::DesktopPath(project_path.clone()),
+        cell_project::ProjectAccessMode::Writable,
+    )
+    .await?;
     register_adapters(reopened.as_ref())?;
     let restored = SceneResourceSnapshot::load(
         reopened.as_ref(),
@@ -649,12 +649,12 @@ pub async fn generate_engine_mvp(output: &Path, source_root: &Path) -> Result<Pa
     drop(provider);
     let reopened_provider =
         cell_project::DesktopProjectStoreProvider::with_user_state_root(output.join("user-state"));
-    let reopened = reopened_provider
-        .open_project(
-            ProjectLocator::DesktopPath(project_path.clone()),
-            cell_project::ProjectAccessMode::Writable,
-        )
-        .await?;
+    let reopened = crate::project_controller::document_project::open_v3_session(
+        &reopened_provider,
+        ProjectLocator::DesktopPath(project_path.clone()),
+        cell_project::ProjectAccessMode::Writable,
+    )
+    .await?;
     register_adapters(reopened.as_ref())?;
     let restored = SceneResourceSnapshot::load(
         reopened.as_ref(),

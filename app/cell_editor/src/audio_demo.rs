@@ -274,12 +274,12 @@ pub async fn generate_audio_demo(output: &Path) -> Result<PathBuf> {
 
     let reopened_provider =
         DesktopProjectStoreProvider::with_user_state_root(output.join("user-state"));
-    let reopened = reopened_provider
-        .open_project(
-            ProjectLocator::DesktopPath(project_path.clone()),
-            ProjectAccessMode::Writable,
-        )
-        .await?;
+    let reopened = crate::project_controller::document_project::open_v3_session(
+        &reopened_provider,
+        ProjectLocator::DesktopPath(project_path.clone()),
+        ProjectAccessMode::Writable,
+    )
+    .await?;
     let reopened_port = reopened.as_ref();
     register_adapters(reopened_port)?;
     let restored = load(reopened_port, scene).await?;

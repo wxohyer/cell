@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use ahash::AHashMap;
 use anyhow::{Context, anyhow, ensure};
 use std::path::Path;
@@ -25,14 +23,6 @@ impl Rect {
 
     pub(crate) fn origin(&self) -> (u32, u32) {
         (self.x, self.y)
-    }
-
-    pub(crate) fn size(&self) -> (u32, u32) {
-        (self.w, self.h)
-    }
-
-    fn area(&self) -> u32 {
-        self.w * self.h
     }
 
     fn fits(&self, width: u32, height: u32) -> bool {
@@ -63,10 +53,6 @@ impl RectAllocator {
             height,
             free: vec![Rect::new(0, 0, width, height)],
         })
-    }
-
-    pub(crate) fn size(&self) -> (u32, u32) {
-        (self.width, self.height)
     }
 
     pub(crate) fn allocate(&mut self, width: u32, height: u32) -> Option<Rect> {

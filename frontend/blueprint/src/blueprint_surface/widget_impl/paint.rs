@@ -188,8 +188,6 @@ impl View {
             );
         }
         self.paint_focus_pulse(r, d, origin, scale);
-        self.vfx
-            .paint(r, d, self.bounds, origin, scale, |node| self.node_rect(node, origin, scale));
 
     }
 

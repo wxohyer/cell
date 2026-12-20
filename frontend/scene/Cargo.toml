@@ -18,7 +18,6 @@ cell_semantics = { workspace = true }
 cell_storage = { workspace = true }
 db = { path = "../../db" }
 editor_resources = { path = "../../editor/resources" }
-effect_render_shared = { path = "../effect_runtime" }
 eui = { path = "../../eui", default-features = false, features = ["color-picker"] }
 eui_components = { workspace = true }
 eui_winit = { workspace = true }

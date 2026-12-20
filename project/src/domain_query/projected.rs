@@ -120,6 +120,8 @@ pub struct ProjectDomainProjectedView {
 }
 
 impl ProjectDomainProjectedView {
+    #[allow(dead_code)]
+    #[allow(dead_code)]
     pub(crate) fn mark_read_only(&mut self) {
         self.read_only = true;
         for node in &mut self.nodes {
@@ -193,6 +195,7 @@ pub(super) fn validate_projected_size(
 }
 
 /// Field projection occurs only after complete scope traversal/filtering and before paging.
+#[allow(dead_code)]
 pub(super) fn projected_page(
     view: ProjectDomainProjectedView,
     schema: &ProjectDomainSchema,

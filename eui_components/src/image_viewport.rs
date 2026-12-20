@@ -317,6 +317,7 @@ pub struct ImageViewport {
     image_aspect_ratio: Option<f32>,
     theme: eui::Theme,
     theme_background: Option<fn(&eui::Theme) -> Color32>,
+    checkerboard: bool,
     image_fit_dirty: bool,
     guides: Vec<ViewportGuide>,
 }
@@ -336,6 +337,7 @@ impl ImageViewport {
             image_aspect_ratio: None,
             theme: eui::Theme::default(),
             theme_background: None,
+            checkerboard: false,
             image_fit_dirty: false,
             guides: Vec::new(),
         }
@@ -345,6 +347,18 @@ impl ImageViewport {
         let previous = self.background();
         self.theme_background = background;
         self.image_fit_dirty |= previous != self.background();
+    }
+
+    /// Optional checkerboard backing behind transparent viewport images.
+    pub fn set_checkerboard(&mut self, enabled: bool) {
+        if self.checkerboard != enabled {
+            self.checkerboard = enabled;
+            self.image_fit_dirty = true;
+        }
+    }
+
+    pub fn checkerboard(&self) -> bool {
+        self.checkerboard
     }
 
     pub fn background(&self) -> Option<Color32> {
@@ -607,7 +621,37 @@ impl Widget for ImageViewport {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        if let Some(background) = self.background() {
+        if self.checkerboard {
+            let bounds = self.bounds();
+            let dark = self.theme.palette.canvas.r() < 128;
+            let (c0, c1) = if dark {
+                (Color32::from_rgb(38, 40, 44), Color32::from_rgb(52, 55, 60))
+            } else {
+                (Color32::from_rgb(214, 218, 224), Color32::from_rgb(236, 239, 244))
+            };
+            renderer.draw_rect(bounds, Some(c0), None);
+            let tile = 16.0_f32;
+            let cols = ((bounds.width() / tile).ceil() as i32).max(0);
+            let rows = ((bounds.height() / tile).ceil() as i32).max(0);
+            renderer.push_clip(bounds);
+            for row in 0..rows {
+                let y0 = bounds.min.y + row as f32 * tile;
+                let y1 = (y0 + tile).min(bounds.max.y);
+                let start_col = if row % 2 == 0 { 1 } else { 0 };
+                let mut col = start_col;
+                while col < cols {
+                    let x0 = bounds.min.x + col as f32 * tile;
+                    let x1 = (x0 + tile).min(bounds.max.x);
+                    renderer.draw_rect(
+                        Rect::from_min_max(Vec2::new(x0, y0), Vec2::new(x1, y1)),
+                        Some(c1),
+                        None,
+                    );
+                    col += 2;
+                }
+            }
+            renderer.pop_clip();
+        } else if let Some(background) = self.background() {
             renderer.draw_rect(self.bounds(), Some(background), None);
         }
         if self.image_aspect_ratio.is_some() {

@@ -36,6 +36,10 @@ pub(super) struct ResolveParamsGpu {
     pub(super) sizes: [u32; 4],
     pub(super) modes: [u32; 4],
     pub(super) exposure: [f32; 4],
+    /// rgb: linear top/solid background color, w: shadow_opacity in [0, 1]
+    pub(super) bg_top: [f32; 4],
+    /// rgb: linear bottom background color, w: radial vignette strength in [0, 1]
+    pub(super) bg_bottom: [f32; 4],
 }
 
 #[repr(C)]

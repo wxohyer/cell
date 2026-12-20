@@ -5,11 +5,15 @@
 struct ResolveParams {
     // x: src_w, y: src_h, z: dst_w, w: dst_h
     sizes: vec4<u32>,
-    // x: display_profile, y: background_mode, z: debug_mode,
+    // x: display_profile, y: background_mode (5 = custom solid/gradient), z: debug_mode,
     // w: flags (bit 0 = has_catcher, bit 1 = encode_srgb_oetf, bit 2 = use_denoised_src)
     modes: vec4<u32>,
     // x: exposure_scale, y: native denoised detail strength, zw: unused
     exposure: vec4<f32>,
+    // rgb: top/solid background in linear sRGB, w: shadow catcher opacity in [0, 1]
+    bg_top: vec4<f32>,
+    // rgb: bottom background in linear sRGB, w: radial vignette strength in [0, 1]
+    bg_bottom: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> resolve_params: ResolveParams;
@@ -228,9 +232,10 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
 
     let composite = debug_mode == 0u && bg_mode != 0u;
     let coverage = select(1.0, clamp(mean.a, 0.0, 1.0), composite);
+    let shadow_opacity = clamp(resolve_params.bg_top.w, 0.0, 1.0);
     var shadow = 0.0;
     if composite && has_catcher && cat.x > 0.0 {
-        shadow = cat.z * clamp(cat.y / cat.x, 0.0, 1.0);
+        shadow = cat.z * clamp(cat.y / cat.x, 0.0, 1.0) * shadow_opacity;
     }
 
     var fg_linear = vec3<f32>(0.0);
@@ -252,6 +257,18 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
         if bg_mode == 4u {
             out_alpha = min(coverage + shadow, 1.0);
             out_rgb = coverage * mapped;
+        } else if bg_mode == 5u {
+            let dst_size = vec2<f32>(f32(max(resolve_params.sizes.z, 1u)), f32(max(resolve_params.sizes.w, 1u)));
+            let uv = clamp(position.xy / dst_size, vec2<f32>(0.0), vec2<f32>(1.0));
+            var bg_rgb = mix(resolve_params.bg_top.rgb, resolve_params.bg_bottom.rgb, uv.y);
+            let vig_strength = clamp(resolve_params.bg_bottom.w, 0.0, 1.0);
+            if vig_strength > 0.0 {
+                let d = uv - vec2<f32>(0.5, 0.45);
+                let vig = 1.0 - vig_strength * clamp(dot(d, d) * 1.6, 0.0, 1.0);
+                bg_rgb = bg_rgb * max(vig, 0.0);
+            }
+            out_rgb = coverage * mapped + max(1.0 - coverage - shadow, 0.0) * bg_rgb;
+            out_alpha = 1.0;
         } else {
             var bg_val = 0.0;
             if bg_mode == 1u {

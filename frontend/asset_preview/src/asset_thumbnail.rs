@@ -765,6 +765,7 @@ impl ThumbnailPathTrace {
             TraceResolveFilters {
                 denoise: GpuDenoiseMode::Standard,
                 sharpness: THUMBNAIL_SHARPNESS,
+                ..Default::default()
             },
         ) {
             Ok(()) => Ok(true),

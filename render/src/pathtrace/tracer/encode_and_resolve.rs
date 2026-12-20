@@ -567,7 +567,7 @@ impl PathTracer {
             profile,
             TraceResolveFilters {
                 denoise,
-                sharpness: 0.0,
+                ..Default::default()
             },
         )
     }
@@ -583,9 +583,17 @@ impl PathTracer {
         profile: impl Into<TraceDisplayProfile>,
         filters: TraceResolveFilters,
     ) -> Result<(), String> {
-        let TraceResolveFilters { denoise, sharpness } = filters;
+        let TraceResolveFilters {
+            denoise,
+            sharpness,
+            background,
+            shadow_opacity,
+        } = filters;
         if !(0.0..=1.0).contains(&sharpness) {
             return Err("Resolve sharpness must be in [0, 1]".into());
+        }
+        if !shadow_opacity.is_finite() || !(0.0..=1.0).contains(&shadow_opacity) {
+            return Err("Resolve shadow opacity must be in [0, 1]".into());
         }
         if target.size.0 == 0 || target.size.1 == 0 {
             return Err("Resolve target dimensions must be non-zero".into());
@@ -804,15 +812,58 @@ impl PathTracer {
         } else {
             0.0
         };
+        let can_override_bg =
+            presented.settings.debug_mode == 0 && presented.settings.background_mode != 0;
+        let (effective_bg_mode, bg_top, bg_bottom) = if can_override_bg {
+            match background {
+                TraceResolveBackground::Default => (
+                    presented.settings.background_mode,
+                    [0.0, 0.0, 0.0, shadow_opacity],
+                    [0.0; 4],
+                ),
+                TraceResolveBackground::Transparent => (
+                    4u32,
+                    [0.0, 0.0, 0.0, shadow_opacity],
+                    [0.0; 4],
+                ),
+                TraceResolveBackground::Solid(rgb) => (
+                    5u32,
+                    [rgb[0].max(0.0), rgb[1].max(0.0), rgb[2].max(0.0), shadow_opacity],
+                    [rgb[0].max(0.0), rgb[1].max(0.0), rgb[2].max(0.0), 0.0],
+                ),
+                TraceResolveBackground::StudioGradient {
+                    top,
+                    bottom,
+                    vignette,
+                } => (
+                    5u32,
+                    [top[0].max(0.0), top[1].max(0.0), top[2].max(0.0), shadow_opacity],
+                    [
+                        bottom[0].max(0.0),
+                        bottom[1].max(0.0),
+                        bottom[2].max(0.0),
+                        vignette.clamp(0.0, 1.0),
+                    ],
+                ),
+            }
+        } else {
+            (
+                presented.settings.background_mode,
+                [0.0, 0.0, 0.0, shadow_opacity],
+                [0.0; 4],
+            )
+        };
         let resolve_u = ResolveParamsGpu {
             sizes: [source_size.0, source_size.1, target.size.0, target.size.1],
             modes: [
                 profile_id,
-                presented.settings.background_mode,
+                effective_bg_mode,
                 presented.settings.debug_mode,
                 flags,
             ],
             exposure: [scale, detail, 0.0, 0.0],
+            bg_top,
+            bg_bottom,
         };
         let u_lease = lease(&self.domain, &self.consumer, ResourceClass::Upload, u_bytes)?;
         let u_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

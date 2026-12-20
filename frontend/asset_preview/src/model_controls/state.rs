@@ -1,5 +1,7 @@
 //! Session-local model preview controls. None of these values author project data.
-use crate::model_lighting::{SkyField, SkySettings, is_builtin_panorama};
+use crate::model_lighting::{
+    DEFAULT_SKY_TIME_HOURS, EnvResolution, SkyField, SkySettings, is_builtin_panorama,
+};
 use crate::model_stage::{self, STAGE_COUNT, StageField, StageParameters, StageSurface};
 use cell_3d::{
     asset::{ModelThumbnailView, TextureChannels, TextureUsage},
@@ -80,11 +82,17 @@ pub use crate::model_backdrop::{BackdropField, BackdropMode};
 pub enum ModelControlAction {
     BackdropMode(BackdropMode),
     BackdropField(BackdropField, f32),
+    BackdropColor(Color32),
+    GroundShadow(bool),
+    GroundShadowOpacity(f32),
+    ResetBackdropAuto(BackdropField),
     ResetBackdrop,
     Tab(ControlTab),
     Light(usize),
     StudioFill(f32),
     Sky(SkyField, f32),
+    SkyTime(f32),
+    EnvResolution(EnvResolution),
     ResetLighting,
     Stage(usize),
     StageParameter(StageField, f32),
@@ -163,6 +171,8 @@ pub struct ModelControlState {
     pub light: usize,
     pub studio_fill: f32,
     pub sky: SkySettings,
+    pub sky_time: f32,
+    pub env_resolution: EnvResolution,
     pub(crate) backdrop: BackdropSettings,
     pub hdr_name: Option<String>,
     pub stage: usize,
@@ -182,6 +192,8 @@ impl Default for ModelControlState {
             light: 0,
             studio_fill: 1.,
             sky: SkySettings::default(),
+            sky_time: DEFAULT_SKY_TIME_HOURS,
+            env_resolution: EnvResolution::default(),
             backdrop: BackdropSettings::default(),
             hdr_name: None,
             stage: 0,

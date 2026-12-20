@@ -135,13 +135,48 @@ impl From<RecipeDisplayProfile> for TraceDisplayProfile {
     }
 }
 
+/// Display-only background override applied during HDR resolve without resampling.
+/// Only takes effect when the traced view was rendered with a non-environment background
+/// (`TraceSettings::background_mode != 0`), so primary coverage is available in alpha.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum TraceResolveBackground {
+    /// Keep `TraceSettings::background_mode` unchanged.
+    #[default]
+    Default,
+    /// Force transparent premultiplied RGBA output.
+    Transparent,
+    /// Composite over a solid linear RGB color.
+    Solid([f32; 3]),
+    /// Composite over a vertical linear RGB gradient with optional subtle radial vignette.
+    StudioGradient {
+        top: [f32; 3],
+        bottom: [f32; 3],
+        vignette: f32,
+    },
+}
+
 /// Display-only filters. Sharpening applies to native-size GPU or CPU
 /// denoised output, leaving raw, diagnostic and resampled views untouched.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TraceResolveFilters {
     pub denoise: GpuDenoiseMode,
     /// Contrast-limited detail strength in [0, 1]. Zero disables it.
     pub sharpness: f32,
+    /// Optional zero-resample background override.
+    pub background: TraceResolveBackground,
+    /// Multiplier in [0, 1] applied to shadow-catcher attenuation at resolve time.
+    pub shadow_opacity: f32,
+}
+
+impl Default for TraceResolveFilters {
+    fn default() -> Self {
+        Self {
+            denoise: GpuDenoiseMode::Off,
+            sharpness: 0.0,
+            background: TraceResolveBackground::Default,
+            shadow_opacity: 1.0,
+        }
+    }
 }
 
 impl GpuDenoiseMode {

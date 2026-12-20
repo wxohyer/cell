@@ -171,7 +171,10 @@ impl CellEditor {
         {
             self.model_controls.environment.request(
                 model.image(),
-                EnvironmentSource::Sky(model.control_state().sky),
+                EnvironmentSource::Sky(
+                    model.control_state().sky,
+                    model.control_state().env_resolution,
+                ),
             );
         }
         let active = image.is_some();
@@ -233,6 +236,7 @@ impl CellEditor {
             return false;
         };
         let loader = &mut self.model_controls.environment;
+        let resolution = model.control_state().env_resolution;
         let handled = match intent {
             ModelControlAction::ImportHdr => {
                 #[cfg(not(target_arch = "wasm32"))]
@@ -244,10 +248,10 @@ impl CellEditor {
                     else {
                         return true;
                     };
-                    EnvironmentSource::File(path)
+                    EnvironmentSource::File(path, resolution)
                 };
                 #[cfg(target_arch = "wasm32")]
-                let source = EnvironmentSource::BrowserFile;
+                let source = EnvironmentSource::BrowserFile(resolution);
                 loader.request(model.image(), source);
                 true
             }
@@ -257,13 +261,13 @@ impl CellEditor {
                     if model.control_state().light != SKY_PRESET || model.sky_pending() {
                         loader.request(
                             model.image(),
-                            EnvironmentSource::Sky(model.control_state().sky),
+                            EnvironmentSource::Sky(model.control_state().sky, resolution),
                         );
                         if model.control_state().light != SKY_PRESET {
                             loader.status = "正在生成天空环境…".into();
                         }
                     }
-                } else if let Some(env) = loader.cached(i) {
+                } else if let Some(env) = loader.cached(i, resolution) {
                     if model.control_state().light != i {
                         model.apply_light_environment(
                             &mut self.declarative,
@@ -275,7 +279,7 @@ impl CellEditor {
                         );
                     }
                 } else {
-                    loader.request(model.image(), EnvironmentSource::Preset(i));
+                    loader.request(model.image(), EnvironmentSource::Preset(i, resolution));
                 }
                 true
             }
@@ -289,19 +293,45 @@ impl CellEditor {
                     &mut self.project_controller,
                     asset,
                 );
+                let new_res = model.control_state().env_resolution;
                 if handled
                     && model.control_state().light == SKY_PRESET
                     && matches!(
                         intent,
-                        ModelControlAction::Sky(..) | ModelControlAction::ResetLighting
+                        ModelControlAction::Sky(..)
+                            | ModelControlAction::SkyTime(_)
+                            | ModelControlAction::EnvResolution(_)
+                            | ModelControlAction::ResetLighting
                     )
                 {
                     loader.cancel();
                     if model.sky_pending() {
                         loader.request(
                             model.image(),
-                            EnvironmentSource::Sky(model.control_state().sky),
+                            EnvironmentSource::Sky(model.control_state().sky, new_res),
                         );
+                    }
+                } else if handled && matches!(intent, ModelControlAction::EnvResolution(_)) {
+                    let light = model.control_state().light;
+                    if matches!(light, 10..=12) {
+                        if let Some(env) = loader.cached(light, new_res) {
+                            model.apply_light_environment(
+                                &mut self.declarative,
+                                &mut self.project_controller,
+                                asset,
+                                light,
+                                None,
+                                env,
+                            );
+                        } else {
+                            loader.request(model.image(), EnvironmentSource::Preset(light, new_res));
+                        }
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if light == 6
+                        && let Some(path) = loader.last_file()
+                    {
+                        loader.request(model.image(), EnvironmentSource::File(path, new_res));
                     }
                 }
                 handled

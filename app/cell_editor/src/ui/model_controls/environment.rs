@@ -1,5 +1,5 @@
 //! One cancellable preparation lane for the model dock. GPU work stays in the viewport.
-use asset_preview::model_lighting::{ModelEnvironment, SKY_PRESET, SkySettings};
+use asset_preview::model_lighting::{EnvResolution, ModelEnvironment, SKY_PRESET, SkySettings};
 use cell_project::task_host::{ProjectTaskDispatch, ProjectTaskHost};
 use eui::ExternalImageId;
 use std::sync::{
@@ -8,16 +8,17 @@ use std::sync::{
 };
 
 pub(super) enum EnvironmentSource {
-    Preset(usize),
-    Sky(SkySettings),
+    Preset(usize, EnvResolution),
+    Sky(SkySettings, EnvResolution),
     #[cfg(not(target_arch = "wasm32"))]
-    File(std::path::PathBuf),
+    File(std::path::PathBuf, EnvResolution),
     #[cfg(target_arch = "wasm32")]
-    BrowserFile,
+    BrowserFile(EnvResolution),
 }
 
 pub(super) struct PreparedLight {
     pub index: usize,
+    pub resolution: EnvResolution,
     pub name: Option<String>,
     pub environment: Arc<ModelEnvironment>,
 }
@@ -31,8 +32,10 @@ pub(super) struct EnvironmentLoader {
     queued: Option<EnvironmentSource>,
     cancellation: Option<Arc<AtomicBool>>,
     presets: [Option<Arc<ModelEnvironment>>; 3],
-    // The three original small panoramas remain cached. Keep only one 1K photo.
-    photo: Option<(usize, Arc<ModelEnvironment>)>,
+    // The three original small panoramas remain cached. Keep only one photo at its resolution.
+    photo: Option<(usize, EnvResolution, Arc<ModelEnvironment>)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    last_file: Option<std::path::PathBuf>,
     pub status: String,
 }
 
@@ -55,15 +58,20 @@ impl EnvironmentLoader {
         }
     }
 
-    pub fn cached(&self, index: usize) -> Option<Arc<ModelEnvironment>> {
+    pub fn cached(&self, index: usize, resolution: EnvResolution) -> Option<Arc<ModelEnvironment>> {
         match index {
             3..=5 => self.presets[index - 3].clone(),
             _ => self
                 .photo
                 .as_ref()
-                .filter(|(i, _)| *i == index)
-                .map(|(_, map)| map.clone()),
+                .filter(|(i, res, _)| *i == index && *res == resolution)
+                .map(|(_, _, map)| map.clone()),
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn last_file(&self) -> Option<std::path::PathBuf> {
+        self.last_file.clone()
     }
 
     pub fn has_owner(&self) -> bool {
@@ -73,8 +81,12 @@ impl EnvironmentLoader {
     pub fn request(&mut self, owner: ExternalImageId, source: EnvironmentSource) {
         self.cancel();
         self.owner = Some(owner);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let EnvironmentSource::File(path, _) = &source {
+            self.last_file = Some(path.clone());
+        }
         // Keep the active slider under pointer capture while rebuilding a sky.
-        if !matches!(source, EnvironmentSource::Sky(_)) {
+        if !matches!(source, EnvironmentSource::Sky(..)) {
             self.status = "正在准备光照环境…".into();
         }
         self.queued = Some(source);
@@ -119,7 +131,9 @@ impl EnvironmentLoader {
         if let Ok(Some(light)) = &result {
             match light.index {
                 3..=5 => self.presets[light.index - 3] = Some(light.environment.clone()),
-                10..=12 => self.photo = Some((light.index, light.environment.clone())),
+                10..=12 => {
+                    self.photo = Some((light.index, light.resolution, light.environment.clone()))
+                }
                 _ => {}
             }
         }
@@ -129,22 +143,28 @@ impl EnvironmentLoader {
 
 async fn prepare(source: EnvironmentSource, flag: Arc<AtomicBool>) -> Reply {
     let cancelled = || flag.load(Ordering::Acquire);
-    let file = match source {
-        EnvironmentSource::Sky(settings) => {
+    let (file, resolution) = match source {
+        EnvironmentSource::Sky(settings, resolution) => {
             return Ok(Some(PreparedLight {
                 index: SKY_PRESET,
+                resolution,
                 name: None,
-                environment: ModelEnvironment::sky(settings, &cancelled)?,
+                environment: ModelEnvironment::sky_with_resolution(
+                    settings,
+                    resolution,
+                    &cancelled,
+                )?,
             }));
         }
-        EnvironmentSource::Preset(index @ 3..=5) => {
+        EnvironmentSource::Preset(index @ 3..=5, resolution) => {
             return Ok(Some(PreparedLight {
                 index,
+                resolution,
                 name: None,
                 environment: ModelEnvironment::procedural(index, &cancelled)?,
             }));
         }
-        EnvironmentSource::Preset(index) => {
+        EnvironmentSource::Preset(index, resolution) => {
             let bytes: &[u8] = match index {
                 10 => include_bytes!("hdr/forest_slope.hdr"),
                 11 => include_bytes!("hdr/venice_sunset.hdr"),
@@ -153,30 +173,39 @@ async fn prepare(source: EnvironmentSource, flag: Arc<AtomicBool>) -> Reply {
             };
             return Ok(Some(PreparedLight {
                 index,
+                resolution,
                 name: None,
-                environment: decode(bytes, &cancelled)?,
+                environment: decode(bytes, resolution, &cancelled)?,
             }));
         }
         #[cfg(not(target_arch = "wasm32"))]
-        EnvironmentSource::File(path) => crate::image_file_picker::read_model_environment(path)?,
+        EnvironmentSource::File(path, resolution) => (
+            crate::image_file_picker::read_model_environment(path)?,
+            resolution,
+        ),
         #[cfg(target_arch = "wasm32")]
-        EnvironmentSource::BrowserFile => {
+        EnvironmentSource::BrowserFile(resolution) => {
             match crate::image_file_picker::pick_model_environment().await? {
                 None => return Ok(None),
-                Some(file) => file,
+                Some(file) => (file, resolution),
             }
         }
     };
-    let environment = decode(&file.bytes, &cancelled)
+    let environment = decode(&file.bytes, resolution, &cancelled)
         .map_err(|error| format!("读取 {} 失败：{error}", file.name))?;
     Ok(Some(PreparedLight {
         index: 6,
+        resolution,
         name: Some(file.name),
         environment,
     }))
 }
 
-fn decode(bytes: &[u8], cancelled: &dyn Fn() -> bool) -> Result<Arc<ModelEnvironment>, String> {
+fn decode(
+    bytes: &[u8],
+    resolution: EnvResolution,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Arc<ModelEnvironment>, String> {
     use cell_3d_tools::{ImportControl, ImportLimits, decode_hdr_environment};
     let rgb = decode_hdr_environment(
         bytes,
@@ -184,9 +213,9 @@ fn decode(bytes: &[u8], cancelled: &dyn Fn() -> bool) -> Result<Arc<ModelEnviron
         &ImportControl::new(&cancelled),
     )
     .map_err(|error| error.to_string())?;
-    // Keep lighting/trace inputs unchanged; visible backgrounds retain up to 2K.
     let (width, height, pixels) = panorama_pixels(&rgb, 1024, cancelled)?;
-    if rgb.width().max(rgb.height()) <= 2048 {
+    let max_backdrop = resolution.backdrop_max_width() as usize;
+    if (rgb.width().max(rgb.height()) as usize) <= max_backdrop {
         ModelEnvironment::prepare_with_backdrop(
             width,
             height,
@@ -195,7 +224,7 @@ fn decode(bytes: &[u8], cancelled: &dyn Fn() -> bool) -> Result<Arc<ModelEnviron
             cancelled,
         )
     } else {
-        let (w, h, backdrop) = panorama_pixels(&rgb, 2048, cancelled)?;
+        let (w, h, backdrop) = panorama_pixels(&rgb, max_backdrop, cancelled)?;
         ModelEnvironment::prepare_with_backdrop(width, height, pixels, (w, h, &backdrop), cancelled)
     }
 }
@@ -272,7 +301,7 @@ mod tests {
         let mut settings = SkySettings::default();
         for elevation in [10., 35., 60.] {
             assert!(settings.set(SkyField::Elevation, elevation));
-            loader.request(owner, EnvironmentSource::Sky(settings));
+            loader.request(owner, EnvironmentSource::Sky(settings, EnvResolution::K1));
             assert!(loader.status.is_empty());
         }
         wait();
@@ -292,12 +321,15 @@ mod tests {
     fn switching_models_discards_ready_and_queued_environments() {
         let (mut loader, wait) = loader_with_completion_signal();
         let owner = ExternalImageId::new();
-        loader.request(owner, EnvironmentSource::Preset(3));
+        loader.request(owner, EnvironmentSource::Preset(3, EnvResolution::K1));
         wait();
-        loader.request(owner, EnvironmentSource::Sky(SkySettings::default()));
+        loader.request(
+            owner,
+            EnvironmentSource::Sky(SkySettings::default(), EnvResolution::K1),
+        );
         loader.set_active_model(Some(ExternalImageId::new()));
         assert!(loader.poll().is_none());
-        assert!(loader.cached(3).is_none());
+        assert!(loader.cached(3, EnvResolution::K1).is_none());
         assert!(!loader.has_owner());
         assert!(!loader.tasks.is_pending());
     }
@@ -308,7 +340,7 @@ mod tests {
         let mut digests = std::collections::HashSet::new();
         for index in 10..=12 {
             let light = pollster::block_on(prepare(
-                EnvironmentSource::Preset(index),
+                EnvironmentSource::Preset(index, EnvResolution::K1),
                 Arc::new(AtomicBool::new(false)),
             ))
             .unwrap()

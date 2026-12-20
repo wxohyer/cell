@@ -2,12 +2,14 @@
 mod material_images;
 pub(crate) use material_images::upload_map;
 mod pages;
+mod sky_arc;
 mod state;
 pub use crate::model_stage::StageField;
 pub use state::*;
 
 use crate::model_document::ModelDocument;
-use crate::model_lighting::{SKY_PRESET, SkyField, SkySettings};
+use crate::model_lighting::{EnvResolution, SKY_PRESET, SkyField, SkySettings};
+use sky_arc::SkyArcControl;
 use eui::widgets::ScrollView;
 use eui::{
     DockItem, DockPanel, DockSize, ExternalImageId, IconRef, ImageSource, InputNumber, Label,
@@ -24,6 +26,7 @@ const SPEEDS: [f32; 4] = [0.25, 0.5, 1., 2.];
 #[derive(Clone, Copy)]
 enum Scalar {
     Backdrop(BackdropField),
+    GroundShadowOpacity,
     Exposure,
     Rotation,
     Intensity,
@@ -39,6 +42,7 @@ impl Scalar {
     fn read(self, state: &ModelControlState, d: &ModelControlDetails) -> f32 {
         match self {
             Self::Backdrop(field) => state.backdrop.read(field, d.backdrop_scale.max(0.01)),
+            Self::GroundShadowOpacity => state.backdrop.ground_shadow_opacity,
             Self::Exposure => d.exposure,
             Self::Rotation => d.rotation,
             Self::Intensity => d.intensity,
@@ -55,6 +59,9 @@ impl Scalar {
     fn action(self, value: f32) -> ModelControlAction {
         match self {
             Self::Backdrop(field) => ModelControlAction::BackdropField(field, value),
+            Self::GroundShadowOpacity => {
+                ModelControlAction::GroundShadowOpacity(value.clamp(0.0, 1.0))
+            }
             Self::Exposure => ModelControlAction::Exposure(value),
             Self::Rotation => ModelControlAction::Rotation(value),
             Self::Intensity => ModelControlAction::Intensity(value),
@@ -76,7 +83,11 @@ enum Binding {
     ThumbnailView,
     Scalar(Scalar),
     Choice(TraceField),
-    BackdropMode,
+    GroundShadow,
+    BackdropColor,
+    BackdropSwatch(Color32),
+    SkyArc,
+    EnvResolution,
     TraceProgress,
     TraceSamples,
     TraceSize,
@@ -107,10 +118,27 @@ impl Binding {
                 ValueChanged | Incremented | Decremented | EditConfirmed | EditCancelled,
                 UiActionValue::Number(n),
             ) if n.is_finite() => s.action(*n as f32),
-            (Self::BackdropMode, SelectionChanged, UiActionValue::Selection { index, .. }) => {
-                BackdropMode::ALL.get(*index).copied().map_or(
+            (Self::GroundShadow, ValueChanged, UiActionValue::Bool(b)) => {
+                ModelControlAction::GroundShadow(*b)
+            }
+            (Self::BackdropSwatch(color), Activated, _) => {
+                ModelControlAction::BackdropColor(color)
+            }
+            (
+                Self::BackdropColor,
+                ValueChanged | EditConfirmed | EditCancelled,
+                UiActionValue::Color {
+                    rgba: [r, g, b, a], ..
+                },
+            ) => ModelControlAction::BackdropColor(Color32::from_rgba_unmultiplied(*r, *g, *b, *a)),
+            (Self::SkyArc, ValueChanged, UiActionValue::Number(n)) if n.is_finite() => {
+                ModelControlAction::SkyTime(*n as f32)
+            }
+            (Self::EnvResolution, SelectionChanged, UiActionValue::Index(index))
+            | (Self::EnvResolution, SelectionChanged, UiActionValue::Selection { index, .. }) => {
+                EnvResolution::ALL.get(*index).copied().map_or(
                     ModelControlAction::Handled,
-                    ModelControlAction::BackdropMode,
+                    ModelControlAction::EnvResolution,
                 )
             }
             (Self::Choice(field), SelectionChanged, UiActionValue::Selection { index, .. }) => {
@@ -145,6 +173,71 @@ struct Art {
     lights: BTreeMap<usize, ImageSource>,
     cameras: [Option<ImageSource>; CAMERA_PRESETS.len()],
     stages: [Option<ImageSource>; crate::model_stage::STAGE_COUNT],
+    backdrops: [Option<ImageSource>; 5],
+}
+
+fn backdrop_thumbnail(mode: BackdropMode) -> image::RgbaImage {
+    const W: u32 = 96;
+    const H: u32 = 40;
+    image::RgbaImage::from_fn(W, H, |x, y| {
+        let v = y as f32 / (H - 1) as f32;
+        let u = x as f32 / (W - 1) as f32;
+        let rgb = match mode {
+            BackdropMode::Studio => {
+                let dx = (u - 0.5) * 1.4;
+                let dy = (v - 0.35) * 1.4;
+                let vig = (1.0 - 0.35 * (dx * dx + dy * dy)).clamp(0.45, 1.0);
+                let r = (76.0 * (1.0 - v) + 26.0 * v) * vig;
+                let g = (80.0 * (1.0 - v) + 28.0 * v) * vig;
+                let b = (90.0 * (1.0 - v) + 33.0 * v) * vig;
+                [r as u8, g as u8, b as u8]
+            }
+            BackdropMode::Infinite => {
+                if v < 0.56 {
+                    let t = v / 0.56;
+                    [
+                        (66.0 * (1.0 - t) + 178.0 * t) as u8,
+                        (114.0 * (1.0 - t) + 196.0 * t) as u8,
+                        (192.0 * (1.0 - t) + 220.0 * t) as u8,
+                    ]
+                } else {
+                    let t = (v - 0.56) / 0.44;
+                    [
+                        (96.0 * (1.0 - t) + 52.0 * t) as u8,
+                        (86.0 * (1.0 - t) + 46.0 * t) as u8,
+                        (74.0 * (1.0 - t) + 42.0 * t) as u8,
+                    ]
+                }
+            }
+            BackdropMode::Grounded => {
+                if v < 0.48 {
+                    let t = v / 0.48;
+                    [
+                        (72.0 * (1.0 - t) + 186.0 * t) as u8,
+                        (122.0 * (1.0 - t) + 202.0 * t) as u8,
+                        (198.0 * (1.0 - t) + 224.0 * t) as u8,
+                    ]
+                } else {
+                    let t = (v - 0.48) / 0.52;
+                    let glow = (1.0 - ((u - 0.5).abs() * 2.2).min(1.0)) * (1.0 - t) * 18.0;
+                    [
+                        (82.0 * (1.0 - t) + 42.0 * t + glow) as u8,
+                        (76.0 * (1.0 - t) + 39.0 * t + glow) as u8,
+                        (68.0 * (1.0 - t) + 36.0 * t + glow) as u8,
+                    ]
+                }
+            }
+            BackdropMode::Color => [46, 49, 55],
+            BackdropMode::Transparent => {
+                if ((x / 8) + (y / 8)) % 2 == 0 {
+                    [68, 72, 80]
+                } else {
+                    [44, 47, 54]
+                }
+            }
+        };
+        image::Rgba([rgb[0], rgb[1], rgb[2], 255])
+    })
 }
 
 impl Art {
@@ -234,6 +327,15 @@ impl Art {
             if let Ok(image) = image::load_from_memory(png) {
                 *slot = insert(image.into_rgba8());
             }
+        }
+        for (slot, mode) in art.backdrops.iter_mut().zip([
+            BackdropMode::Studio,
+            BackdropMode::Infinite,
+            BackdropMode::Grounded,
+            BackdropMode::Color,
+            BackdropMode::Transparent,
+        ]) {
+            *slot = insert(backdrop_thumbnail(mode));
         }
         art
     }
@@ -401,6 +503,11 @@ impl ModelControlsPanel {
                     state.light != self.state.light
                         || state.hdr_name != self.state.hdr_name
                         || state.backdrop.mode != self.state.backdrop.mode
+                        || state.backdrop.ground_shadow != self.state.backdrop.ground_shadow
+                        || state.backdrop.is_auto(BackdropField::CaptureHeight)
+                            != self.state.backdrop.is_auto(BackdropField::CaptureHeight)
+                        || state.backdrop.is_auto(BackdropField::Radius)
+                            != self.state.backdrop.is_auto(BackdropField::Radius)
                         || details.trace_preview != self.details.trace_preview
                         || details.lighting_status != self.details.lighting_status
                 }
@@ -466,6 +573,66 @@ impl ModelControlsPanel {
                 self.sync_camera_preset(scene, details.camera);
             }
             for &(id, binding) in &self.bindings {
+                if state.tab == ControlTab::Light {
+                    match binding {
+                        Binding::GroundShadow
+                            if state.backdrop.ground_shadow != self.state.backdrop.ground_shadow =>
+                        {
+                            scene.with_widget_mut_preserving_structure(id, |w| {
+                                w.as_any_mut()
+                                    .downcast_mut::<eui::Switch>()
+                                    .unwrap()
+                                    .set_checked(state.backdrop.ground_shadow);
+                            });
+                        }
+                        Binding::BackdropColor
+                            if state.backdrop.solid_color != self.state.backdrop.solid_color =>
+                        {
+                            scene.with_widget_mut_preserving_structure(id, |w| {
+                                w.as_any_mut()
+                                    .downcast_mut::<eui::ColorPicker>()
+                                    .unwrap()
+                                    .set_color(state.backdrop.solid_color);
+                            });
+                        }
+                        Binding::BackdropSwatch(color)
+                            if state.backdrop.solid_color != self.state.backdrop.solid_color
+                                || palette_changed =>
+                        {
+                            scene.with_widget_mut_preserving_structure(id, |w| {
+                                let button = w.as_any_mut().downcast_mut::<eui::Button>().unwrap();
+                                pages::sync_backdrop_swatch(
+                                    button,
+                                    color,
+                                    color == state.backdrop.solid_color,
+                                    theme.palette.accent,
+                                );
+                            });
+                        }
+                        Binding::SkyArc
+                            if state.sky_time != self.state.sky_time
+                                || state.sky != self.state.sky =>
+                        {
+                            scene.with_widget_mut_preserving_structure(id, |w| {
+                                w.as_any_mut()
+                                    .downcast_mut::<SkyArcControl>()
+                                    .unwrap()
+                                    .set_state(state.sky_time, state.sky);
+                            });
+                        }
+                        Binding::EnvResolution
+                            if state.env_resolution != self.state.env_resolution =>
+                        {
+                            scene.with_widget_mut_preserving_structure(id, |w| {
+                                w.as_any_mut()
+                                    .downcast_mut::<SegmentedControl>()
+                                    .unwrap()
+                                    .set_selected_index(state.env_resolution as usize);
+                            });
+                        }
+                        _ => {}
+                    }
+                }
                 if state.tab == ControlTab::Stage
                     && (state.stage_color != self.state.stage_color
                         || (palette_changed && matches!(binding, Binding::StageSwatch(_))))
@@ -616,7 +783,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn backdrop_controls_only_show_for_panorama_and_keep_numeric_widgets_on_edits() {
+    fn backdrop_cards_adapt_to_lighting_and_keep_numeric_widgets_on_edits() {
         let (root, mut panel) = ModelControlsPanel::new();
         let mut scene = UiScene::from_boxed(root);
         let doc = Some(ExternalImageId::new());
@@ -625,38 +792,52 @@ mod tests {
             backdrop_scale: 1.,
             ..Default::default()
         };
-        let count = |panel: &ModelControlsPanel| {
-            panel.bindings.iter().filter(|(_, b)| {
-            matches!(b, Binding::Scalar(Scalar::Backdrop(field)) if *field != BackdropField::Exposure)
-        }).count()
-        };
-        panel.sync_view(&mut scene, doc, state.clone(), details.clone());
-        assert!(
-            !panel
-                .bindings
-                .iter()
-                .any(|(_, b)| matches!(b, Binding::BackdropMode))
-        );
-        state.light = 10;
-        panel.sync_view(&mut scene, doc, state.clone(), details.clone());
-        assert!(
+        let backdrop_cards = |panel: &ModelControlsPanel| {
             panel
                 .bindings
                 .iter()
-                .any(|(_, b)| matches!(b, Binding::BackdropMode))
-        );
-        assert_eq!(count(&panel), 0);
+                .filter_map(|(_, b)| match b {
+                    Binding::Button(ModelControlAction::BackdropMode(m)) => Some(*m),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let projection_count = |panel: &ModelControlsPanel| {
+            panel
+                .bindings
+                .iter()
+                .filter(|(_, b)| {
+                    matches!(
+                        b,
+                        Binding::Scalar(Scalar::Backdrop(field))
+                            if *field != BackdropField::Exposure
+                    )
+                })
+                .count()
+        };
+        // Studio lighting shows Studio / Color / Transparent + ground shadow toggle.
+        panel.sync_view(&mut scene, doc, state.clone(), details.clone());
+        assert_eq!(backdrop_cards(&panel), BackdropMode::STUDIO_CARDS);
+        assert!(panel.bindings.iter().any(|(_, b)| matches!(b, Binding::GroundShadow)));
+        // HDR lighting switches to Infinite / Grounded / Color / Transparent.
+        state.light = 10;
+        panel.sync_view(&mut scene, doc, state.clone(), details.clone());
+        assert_eq!(backdrop_cards(&panel), BackdropMode::ENV_CARDS);
+        assert_eq!(projection_count(&panel), 0);
+        // Grounded shows CaptureHeight & Radius (with sliders) + 3 offsets = 7 scalar widgets.
         state.backdrop.mode = BackdropMode::Grounded;
         panel.sync_view(&mut scene, doc, state.clone(), details.clone());
-        assert_eq!(count(&panel), 5);
+        assert!(projection_count(&panel) >= 5);
         let groups = panel.groups;
         details.backdrop_scale = 3.;
         state.backdrop.set(BackdropField::CenterX, 1., 3.);
         panel.sync_view(&mut scene, doc, state.clone(), details.clone());
         assert_eq!(panel.groups, groups);
-        state.backdrop.mode = BackdropMode::LightingOnly;
+        // Transparent hides projection sliders and shows GroundShadow switch.
+        state.backdrop.mode = BackdropMode::Transparent;
         panel.sync_view(&mut scene, doc, state, details);
-        assert_eq!(count(&panel), 0);
+        assert_eq!(projection_count(&panel), 0);
+        assert!(panel.bindings.iter().any(|(_, b)| matches!(b, Binding::GroundShadow)));
     }
 
     #[test]

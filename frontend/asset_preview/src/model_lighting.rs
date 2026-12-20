@@ -4,7 +4,46 @@ use cell_3d::render_recipe::{StudioLight, StudioPreset, StudioRecipe};
 use render::three_d::{EnvironmentPrepareLimits, PreparedEnvironment};
 use std::sync::Arc;
 mod sky;
-pub use sky::{SKY_PRESET, SkyField, SkySettings};
+pub use sky::{
+    DEFAULT_SKY_TIME_HOURS, SKY_PRESET, SKY_TIME_MAX_HOURS, SKY_TIME_MIN_HOURS, SkyField,
+    SkySettings, format_sky_time, sky_time_to_elevation_and_rotation_deg,
+};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum EnvResolution {
+    #[default]
+    K1,
+    K2,
+    K4,
+}
+
+impl EnvResolution {
+    pub const ALL: [Self; 3] = [Self::K1, Self::K2, Self::K4];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::K1 => "1K",
+            Self::K2 => "2K",
+            Self::K4 => "4K",
+        }
+    }
+
+    pub fn sky_width(self) -> u32 {
+        match self {
+            Self::K1 => 512,
+            Self::K2 => 1024,
+            Self::K4 => 2048,
+        }
+    }
+
+    pub fn backdrop_max_width(self) -> u32 {
+        match self {
+            Self::K1 => 1024,
+            Self::K2 => 2048,
+            Self::K4 => 4096,
+        }
+    }
+}
 
 pub fn is_builtin_panorama(index: usize) -> bool {
     matches!(index, 3..=5 | 10..=12 | SKY_PRESET)
@@ -91,11 +130,19 @@ impl ModelEnvironment {
     }
 
     pub fn sky(settings: SkySettings, cancelled: &dyn Fn() -> bool) -> Result<Arc<Self>, String> {
-        const WIDTH: u32 = 512;
+        Self::sky_with_resolution(settings, EnvResolution::K1, cancelled)
+    }
+
+    pub fn sky_with_resolution(
+        settings: SkySettings,
+        resolution: EnvResolution,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Arc<Self>, String> {
+        let width = resolution.sky_width();
         Self::panorama(
-            WIDTH,
+            width,
             Some(settings),
-            settings.sampler(std::f32::consts::TAU / WIDTH as f32),
+            settings.sampler(std::f32::consts::TAU / width as f32),
             cancelled,
         )
     }

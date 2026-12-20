@@ -971,7 +971,7 @@ fn model_hdr_backdrop_keeps_detail_and_projection_leaves_subject_unchanged() {
     preview.set_backdrop(settings);
     let (_, grounded) = pixels(&context, images, &mut preview, image, source, None);
     assert!(changed(&infinite, &grounded) > 500);
-    settings.mode = BackdropMode::LightingOnly;
+    settings.mode = BackdropMode::Color;
     preview.set_backdrop(settings);
     let (_, hidden) = pixels(&context, images, &mut preview, image, source, None);
     assert!(changed(&grounded, &hidden) > 500);

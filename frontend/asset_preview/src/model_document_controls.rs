@@ -5,7 +5,10 @@ use crate::model_controls::{
     AUTO_TRACE_BACKGROUND, ControlMaterialMap, ControlTextureBinding, MATERIAL_MAP_COUNT,
     ModelControlAction, ModelControlDetails, TraceField,
 };
-use crate::model_lighting::{SKY_PRESET, is_builtin_panorama};
+use crate::model_lighting::{
+    DEFAULT_SKY_TIME_HOURS, SKY_PRESET, SKY_TIME_MAX_HOURS, SKY_TIME_MIN_HOURS, SkyField,
+    is_builtin_panorama, sky_time_to_elevation_and_rotation_deg,
+};
 use crate::model_preview::ModelPreviewShading;
 use cell_3d::asset::{
     AssetRef, DecodedTextureMip, MaterialAsset, MaterialModel, PixelFormat, TextureChannels,
@@ -199,11 +202,10 @@ impl ModelDocument {
 
     pub fn sky_pending(&self) -> bool {
         self.controls.light == SKY_PRESET
-            && self
-                .builtin_environment
-                .as_ref()
-                .and_then(|e| e.sky_settings)
-                != Some(self.controls.sky)
+            && self.builtin_environment.as_ref().is_none_or(|e| {
+                e.sky_settings != Some(self.controls.sky)
+                    || e.width() != self.controls.env_resolution.sky_width()
+            })
     }
 
     pub(super) fn active_light_environment(
@@ -226,7 +228,10 @@ impl ModelDocument {
         name: Option<String>,
         environment: Arc<crate::model_lighting::ModelEnvironment>,
     ) {
-        if index == SKY_PRESET && environment.sky_settings != Some(self.controls.sky) {
+        if index == SKY_PRESET
+            && (environment.sky_settings != Some(self.controls.sky)
+                || environment.width() != self.controls.env_resolution.sky_width())
+        {
             return;
         }
         match (index, name) {
@@ -254,24 +259,26 @@ impl ModelDocument {
             self.builtin_environment = None;
         }
         self.render_error = None;
+        self.sync_viewport_background(ui);
         self.apply_settings();
         #[cfg(feature = "pathtrace")]
         if self.trace.view.enabled {
             self.sync_model_trace(ui, _port, _asset);
         }
-        #[cfg(not(feature = "pathtrace"))]
-        let _ = ui;
     }
 
     fn sync_viewport_background(&self, ui: &mut DeclarativeUi) {
-        // Automatic trace output uses coverage over the themed backing. Explicit
-        // backgrounds, including transparent, keep their original composition.
-        let themed = self.mode != DisplayMode::Trace
+        let studio = crate::model_lighting::studio_profile(self.controls.light).is_some();
+        let effective = self.controls.backdrop.effective_mode(studio);
+        let auto_bg = self.mode != DisplayMode::Trace
             || self.controls.trace_choice(TraceField::Background) == AUTO_TRACE_BACKGROUND;
+        let transparent = effective == crate::model_controls::BackdropMode::Transparent && auto_bg;
+        let themed = !transparent && auto_bg;
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut_preserving_structure(self.viewport, |widget| {
                 let viewport = widget.as_any_mut().downcast_mut::<ImageViewport>().unwrap();
+                viewport.set_checkerboard(transparent);
                 viewport.set_theme_background(themed.then_some(studio_background));
             });
     }
@@ -535,12 +542,53 @@ impl ModelDocument {
             A::Sky(field, value) => {
                 return self.controls.light == SKY_PRESET && self.controls.sky.set(field, value);
             }
+            A::SkyTime(hours) if hours.is_finite() => {
+                if self.controls.light != SKY_PRESET {
+                    return false;
+                }
+                let clamped = hours.clamp(SKY_TIME_MIN_HOURS, SKY_TIME_MAX_HOURS);
+                self.controls.sky_time = clamped;
+                let (elev, rot_deg) = sky_time_to_elevation_and_rotation_deg(clamped);
+                self.controls.sky.set(SkyField::Elevation, elev);
+                self.environment_rotation = rot_deg.to_radians();
+            }
+            A::SkyTime(_) => return false,
+            A::EnvResolution(resolution) => {
+                if self.controls.env_resolution == resolution {
+                    return true;
+                }
+                self.controls.env_resolution = resolution;
+                return true;
+            }
             A::BackdropMode(mode) => {
-                if self.active_light_environment().is_none() {
+                let studio = crate::model_lighting::studio_profile(self.controls.light).is_some();
+                if !crate::model_controls::BackdropMode::cards(studio).contains(&mode) {
                     return false;
                 }
                 self.controls.backdrop.mode = mode;
                 self.sync_viewport_background(ui);
+            }
+            A::BackdropColor(color) => {
+                self.controls.backdrop.solid_color = color;
+                self.preview.set_backdrop(self.controls.backdrop);
+                return true;
+            }
+            A::GroundShadow(enabled) => {
+                if self.controls.backdrop.ground_shadow == enabled {
+                    return true;
+                }
+                self.controls.backdrop.ground_shadow = enabled;
+            }
+            A::GroundShadowOpacity(opacity) if opacity.is_finite() => {
+                self.controls.backdrop.ground_shadow_opacity = opacity.clamp(0.0, 1.0);
+                self.preview.set_backdrop(self.controls.backdrop);
+                return true;
+            }
+            A::GroundShadowOpacity(_) => return false,
+            A::ResetBackdropAuto(field) => {
+                if !self.controls.backdrop.reset_auto(field) {
+                    return false;
+                }
             }
             A::BackdropField(field, value) => {
                 if self.active_light_environment().is_none()
@@ -567,6 +615,7 @@ impl ModelDocument {
             A::ResetLighting => {
                 if self.controls.light == SKY_PRESET {
                     self.controls.sky = Default::default();
+                    self.controls.sky_time = DEFAULT_SKY_TIME_HOURS;
                 }
                 self.exposure = 0.;
                 self.environment_rotation = 0.;

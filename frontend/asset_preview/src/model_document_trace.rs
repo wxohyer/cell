@@ -280,11 +280,22 @@ impl ModelDocument {
         p.trace.roulette_start = p.trace.max_bounces;
         p.output.samples_per_pixel = self.controls.trace_samples();
         p.output.batch_pixels = self.controls.trace_batch_pixels();
-        p.stage = RecipeStage::Parts {
-            recipe: self
-                .controls
-                .stage_surface()
-                .recipe(self.preview.rest_bounds()),
+        let studio = crate::model_lighting::studio_profile(self.controls.light).is_some();
+        let effective_backdrop = self.controls.backdrop.effective_mode(studio);
+        let uses_env_backdrop = self.active_light_environment().is_some()
+            && self.controls.backdrop.uses_environment_backdrop(studio);
+        let ground_shadow_active = self.controls.backdrop.ground_shadow && !uses_env_backdrop;
+        // When the shadow-catcher plane is active, suppress the solid stage mesh
+        // so the virtual catcher sits cleanly under the model.
+        p.stage = if ground_shadow_active {
+            RecipeStage::None
+        } else {
+            RecipeStage::Parts {
+                recipe: self
+                    .controls
+                    .stage_surface()
+                    .recipe(self.preview.rest_bounds()),
+            }
         };
         p.lighting = crate::model_lighting::studio_recipe_with_fill(
             self.controls.light,
@@ -318,11 +329,10 @@ impl ModelDocument {
             RecipeBackground::White,
             RecipeBackground::Gray,
             RecipeBackground::Transparent,
-            // Automatic studio backdrops are composited by the viewport.
-            // A theme change must not enter the trace request or reset SPP.
-            if self.active_light_environment().is_some()
-                && self.controls.backdrop.mode != crate::model_controls::BackdropMode::LightingOnly
-            {
+            // Non-environment backdrops (Studio / Color / Transparent) trace with
+            // transparent coverage and composite at resolve time so switching them
+            // never resets accumulated SPP.
+            if uses_env_backdrop {
                 RecipeBackground::Environment
             } else {
                 RecipeBackground::Transparent
@@ -330,11 +340,19 @@ impl ModelDocument {
         ][choice(TraceField::Background)];
         if p.trace.background == RecipeBackground::Environment
             && self.active_light_environment().is_some()
+            && effective_backdrop == crate::model_controls::BackdropMode::Grounded
         {
             p.trace.grounded_background = self
                 .controls
                 .backdrop
                 .dome(self.preview.backdrop_anchor(), [0.; 3]);
+        }
+        if ground_shadow_active && p.trace.background != RecipeBackground::Environment {
+            let ground_height = self
+                .controls
+                .backdrop
+                .ground_height_relative(self.preview.backdrop_anchor(), [0.; 3]);
+            p.trace.shadow_catcher = Some(ShadowCatcher { ground_height });
         }
         p.validate().map_err(str::to_owned)?;
         Ok(p)
@@ -677,6 +695,57 @@ impl ModelDocument {
             .producer
             .set_model_denoise(viewport_denoise(self.controls.trace_denoise_mode(), moving));
         self.trace.view.producer.set_model_sampling(&self.controls);
+        let resolve_background = if self.controls.trace_choice(TraceField::Background)
+            == crate::model_controls::AUTO_TRACE_BACKGROUND
+        {
+            let studio = crate::model_lighting::studio_profile(self.controls.light).is_some();
+            let dark_theme = scene_view::viewport_palette(&ui.runtime().scene().theme()).studio.r() < 128;
+            match self.controls.backdrop.effective_mode(studio) {
+                crate::model_controls::BackdropMode::Studio => {
+                    let (top, bottom, vignette) =
+                        crate::model_backdrop::BackdropSettings::studio_gradient_linear(dark_theme);
+                    render::pathtrace::tracer::TraceResolveBackground::StudioGradient {
+                        top,
+                        bottom,
+                        vignette,
+                    }
+                }
+                crate::model_controls::BackdropMode::Color => {
+                    render::pathtrace::tracer::TraceResolveBackground::Solid(
+                        self.controls.backdrop.solid_color_linear(),
+                    )
+                }
+                crate::model_controls::BackdropMode::Transparent => {
+                    render::pathtrace::tracer::TraceResolveBackground::Transparent
+                }
+                crate::model_controls::BackdropMode::Infinite
+                | crate::model_controls::BackdropMode::Grounded => {
+                    if self.active_light_environment().is_some() {
+                        render::pathtrace::tracer::TraceResolveBackground::Default
+                    } else {
+                        let (top, bottom, vignette) =
+                            crate::model_backdrop::BackdropSettings::studio_gradient_linear(
+                                dark_theme,
+                            );
+                        render::pathtrace::tracer::TraceResolveBackground::StudioGradient {
+                            top,
+                            bottom,
+                            vignette,
+                        }
+                    }
+                }
+            }
+        } else {
+            render::pathtrace::tracer::TraceResolveBackground::Default
+        };
+        self.trace
+            .view
+            .producer
+            .set_model_resolve_background(resolve_background);
+        self.trace
+            .view
+            .producer
+            .set_model_shadow_opacity(self.controls.backdrop.ground_shadow_opacity);
         #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
         let previous = {
             let previous = self.trace.view.producer.final_status();

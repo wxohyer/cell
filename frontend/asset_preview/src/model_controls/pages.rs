@@ -1,11 +1,12 @@
 //! Native EUI composition for each model control page.
 use super::*;
+use crate::model_backdrop::DEFAULT_SOLID_COLOR;
 use cell_3d::asset::TextureUsage;
 use eui::BoundedSemanticsWidget;
 use eui::{
     Align, Button, Collapse, CollapseItem, ColorPicker, ExternalImage, FontWeight, HBox, Image,
     ImageDrawType, ImageFit, LinearSlot, OverlayPanel, OverlaySlot, ProgressBar, Select, SizeBox,
-    VBox,
+    Switch, Tooltip, VBox,
     layout::LinearDistribution,
     widgets::{Typography, TypographyEllipsis},
 };
@@ -242,6 +243,38 @@ pub(super) fn trace_size_label(size: Option<[u32; 2]>) -> String {
     }
 }
 
+const BACKDROP_SWATCHES: [(&str, Color32); 6] = [
+    ("纯黑", Color32::from_rgb(16, 17, 20)),
+    ("炭灰", DEFAULT_SOLID_COLOR),
+    ("中灰", Color32::from_rgb(116, 120, 128)),
+    ("暖白", Color32::from_rgb(236, 234, 229)),
+    ("深蓝", Color32::from_rgb(28, 39, 58)),
+    ("墨绿", Color32::from_rgb(31, 48, 43)),
+];
+
+pub(super) fn sync_backdrop_swatch(
+    button: &mut Button,
+    color: Color32,
+    selected: bool,
+    highlight: Color32,
+) {
+    button.set_icon_ref(selected.then_some(IconRef::from_static("cell/status/check")));
+    let style = button.style_mut();
+    let ink = if eui::contrast_ratio(color, Color32::white()) >= 4.5 {
+        Color32::white()
+    } else {
+        Color32::black()
+    };
+    let border = if selected { highlight } else { ink.with_alpha(46) };
+    style.normal = eui::ButtonVisual::new(color, ink, Some(border));
+    style.hover = eui::ButtonVisual::new(color, ink, Some(highlight));
+    style.focus = style.hover;
+    style.pressed = eui::ButtonVisual::new(color, ink, Some(ink));
+    style.border_width = if selected { 2. } else { 1. };
+    style.corner_radii = math::CornerRadii::same(5.);
+    style.shadow = None;
+}
+
 fn inspector_groups() -> Collapse {
     let mut groups = Collapse::new();
     groups.set_bordered(false);
@@ -467,6 +500,8 @@ impl<'a> Page<'a> {
             page.light_row(names(0), 0);
             page.light_row(names(7), 7);
         });
+        let is_env = crate::model_lighting::is_builtin_panorama(self.state.light)
+            || self.state.light == 6;
         self.group("HDR 全景环境", true, |page| {
             page.light_row(names(10), 10);
             page.light_row(names(3), 3);
@@ -487,59 +522,21 @@ impl<'a> Page<'a> {
                 );
                 block(&mut page.body, custom, 28.);
             }
+            if is_env && page.state.light != SKY_PRESET {
+                page.env_resolution_row();
+            }
             if !page.data.lighting_status.is_empty() {
                 page.note(page.data.lighting_status.clone());
             }
         });
-        if crate::model_lighting::is_builtin_panorama(self.state.light) || self.state.light == 6 {
-            self.group("背景投影", true, |page| {
-                page.select(
-                    "模式",
-                    &["仅照明", "无限全景", "接地投影"],
-                    page.state.backdrop.mode as usize,
-                    Binding::BackdropMode,
-                );
-                if page.state.backdrop.mode == BackdropMode::Grounded {
-                    let scale = page.data.backdrop_scale.max(0.01);
-                    for field in BackdropField::PROJECTION {
-                        page.scalar(
-                            field.label(),
-                            Scalar::Backdrop(field),
-                            field.range(scale),
-                            0.01,
-                            "0.00",
-                            false,
-                        );
-                    }
-                    page.note("以展台底面和模型水平中心为基准，数值为场景单位。");
-                }
-                if page.state.backdrop.mode != BackdropMode::LightingOnly
-                    && !page.data.trace_preview
-                {
-                    let field = BackdropField::Exposure;
-                    page.scalar(
-                        field.label(),
-                        Scalar::Backdrop(field),
-                        field.range(1.),
-                        0.1,
-                        "0.0",
-                        true,
-                    );
-                }
-                if page.data.trace_preview {
-                    page.note("光追的显式输出背景可覆盖这里的模式；独立背景曝光仅用于光栅。");
-                }
-                let reset = page.command(
-                    "重置投影与偏移",
-                    Some("cell/actions/reset"),
-                    false,
-                    ModelControlAction::ResetBackdrop,
-                );
-                block(&mut page.body, reset, 27.);
-            });
-        }
         if self.state.light == SKY_PRESET {
             self.group("太阳与大气", true, |page| {
+                let arc = SkyArcControl::new(page.state.sky_time, page.state.sky);
+                page.bindings.push((arc.id(), Binding::SkyArc));
+                block(&mut page.body, arc, 112.);
+                page.env_resolution_row();
+            });
+            self.group("高级大气参数", false, |page| {
                 for field in SkyField::ALL {
                     let (label, step, format) = match field {
                         SkyField::Elevation => ("太阳高度（°）", 1., "0"),
@@ -554,6 +551,7 @@ impl<'a> Page<'a> {
                 }
             });
         }
+        self.backdrop_section();
         self.group("光照调整", true, |page| {
             let studio = crate::model_lighting::studio_profile(page.state.light).is_some();
             page.scalar("曝光（EV）", Scalar::Exposure, (-4., 4.), 0.1, "0.0", true);
@@ -584,6 +582,199 @@ impl<'a> Page<'a> {
                 "0",
                 true,
             );
+        });
+    }
+
+    fn env_resolution_row(&mut self) {
+        let mut seg = SegmentedControl::from_items(
+            EnvResolution::ALL
+                .into_iter()
+                .enumerate()
+                .map(|(i, r)| SegmentItem::new(r.label()).with_selection_value(UiActionValue::Index(i))),
+        );
+        seg.set_controlled(true);
+        seg.set_block(true);
+        seg.set_selected_index(self.state.env_resolution as usize);
+        seg.set_semantics_label(Some("环境分辨率".into()));
+        seg.set_theme_style(|_, style| {
+            style.min_size = Vec2::new(0., 26.);
+            style.min_segment_size = Vec2::new(0., 22.);
+            style.segment_padding = Vec2::new(2., 0.);
+            style.font_size = 11.;
+        });
+        self.bindings.push((seg.id(), Binding::EnvResolution));
+        let mut row = field_label("分辨率");
+        flexible(&mut row, seg, 26.);
+        block(&mut self.body, row, 28.);
+    }
+
+    fn backdrop_section(&mut self) {
+        let studio = crate::model_lighting::studio_profile(self.state.light).is_some();
+        let effective = self.state.backdrop.effective_mode(studio);
+        self.group("背景", true, |page| {
+            let mut cards_row = HBox::new();
+            cards_row.set_padding(Vec2::ZERO);
+            cards_row.set_spacing(5.);
+            for &mode in BackdropMode::cards(studio) {
+                let selected = effective == mode;
+                let mut card = VBox::new();
+                card.set_padding(Vec2::ZERO);
+                card.set_spacing(0.);
+                let mut image = Image::new(page.art.backdrops[mode as usize]);
+                image.style_mut().draw = ImageDrawType::Simple(ImageFit::Cover);
+                image.style_mut().background = Some(if mode == BackdropMode::Color {
+                    page.state.backdrop.solid_color
+                } else {
+                    Color32::from_rgb(36, 39, 46)
+                });
+                image.style_mut().desired_size = Some(Vec2::new(96., 38.));
+                block(&mut card, image, 38.);
+                let mut caption = Label::new(mode.label());
+                set_card_caption::<true>(&mut caption, selected);
+                block(&mut card, caption, 20.);
+                let overlay = page.preset_card(
+                    card,
+                    mode.label(),
+                    selected,
+                    ModelControlAction::BackdropMode(mode),
+                );
+                flexible(&mut cards_row, overlay, 58.);
+            }
+            block(&mut page.body, cards_row, 58.);
+
+            match effective {
+                BackdropMode::Grounded => {
+                    let scale = page.data.backdrop_scale.max(0.01);
+                    for field in BackdropField::PRIMARY_GROUNDED {
+                        let auto = page.state.backdrop.is_auto(field);
+                        let title = if auto {
+                            format!("{} · 自动", field.label())
+                        } else {
+                            field.label().to_owned()
+                        };
+                        page.scalar(&title, Scalar::Backdrop(field), field.range(scale), 0.01, "0.00", true);
+                        if !auto {
+                            let reset = page.command(
+                                "恢复自动",
+                                Some("cell/actions/reset"),
+                                false,
+                                ModelControlAction::ResetBackdropAuto(field),
+                            );
+                            block(&mut page.body, reset, 24.);
+                        }
+                    }
+                    for field in BackdropField::EXTRA_GROUNDED {
+                        page.scalar(
+                            field.label(),
+                            Scalar::Backdrop(field),
+                            field.range(scale),
+                            0.01,
+                            "0.00",
+                            false,
+                        );
+                    }
+                    let reset = page.command(
+                        "重置接地投影",
+                        Some("cell/actions/reset"),
+                        false,
+                        ModelControlAction::ResetBackdrop,
+                    );
+                    block(&mut page.body, reset, 26.);
+                }
+                BackdropMode::Color => {
+                    let mut row = HBox::new();
+                    row.set_padding(Vec2::ZERO);
+                    row.set_spacing(6.);
+                    let mut caption = padded_label("背景颜色");
+                    let mut picker = ColorPicker::new();
+                    picker.set_field_label(caption.field_label());
+                    picker.set_color(page.state.backdrop.solid_color);
+                    picker.set_show_alpha(false);
+                    picker.set_show_text(true);
+                    picker.set_theme_style(|_, style| {
+                        style.trigger_size.y = 28.;
+                        style.swatch_size = 18.;
+                        style.font_size = 12.;
+                        style.trigger_gap = 6.;
+                        style.action_width = 20.;
+                    });
+                    page.bindings.push((picker.id(), Binding::BackdropColor));
+                    row.push(sized(caption, Some(52.), 28.));
+                    flexible(&mut row, picker, 28.);
+                    let mut reset = page.command(
+                        "",
+                        Some("cell/actions/reset"),
+                        false,
+                        ModelControlAction::BackdropColor(DEFAULT_SOLID_COLOR),
+                    );
+                    reset.set_semantics_label(Some("重置背景颜色".into()));
+                    row.push(sized(
+                        Tooltip::new(Box::new(reset), "重置背景颜色"),
+                        Some(28.),
+                        28.,
+                    ));
+                    block(&mut page.body, row, 30.);
+
+                    let mut swatches = HBox::new();
+                    swatches.set_padding(Vec2::ZERO);
+                    swatches.set_spacing(5.);
+                    for (name, color) in BACKDROP_SWATCHES {
+                        let mut swatch = button("", false);
+                        let title = format!("{name}  {}", color.to_hex_rgb());
+                        swatch.set_semantics_label(Some(format!("背景颜色 {title}")));
+                        sync_backdrop_swatch(
+                            &mut swatch,
+                            color,
+                            color == page.state.backdrop.solid_color,
+                            page.theme.palette.accent,
+                        );
+                        page.bindings
+                            .push((swatch.id(), Binding::BackdropSwatch(color)));
+                        flexible(&mut swatches, Tooltip::new(Box::new(swatch), title), 24.);
+                    }
+                    block(&mut page.body, swatches, 24.);
+                }
+                _ => {}
+            }
+
+            if page.state.backdrop.uses_environment_backdrop(studio) && !page.data.trace_preview {
+                let field = BackdropField::Exposure;
+                page.scalar(
+                    field.label(),
+                    Scalar::Backdrop(field),
+                    field.range(1.),
+                    0.1,
+                    "0.0",
+                    true,
+                );
+            }
+
+            if !page.state.backdrop.uses_environment_backdrop(studio) {
+                let mut toggle = Switch::new();
+                toggle.set_checked(page.state.backdrop.ground_shadow);
+                toggle.set_semantics_label(Some("地面阴影".into()));
+                toggle.set_theme_style(|t, s| {
+                    if t.mode == eui::ThemeMode::Dark {
+                        s.knob_color_on = t.palette.on_accent;
+                    }
+                });
+                page.bindings.push((toggle.id(), Binding::GroundShadow));
+                let mut row = HBox::new();
+                row.set_padding(Vec2::new(0., 2.));
+                flexible(&mut row, label("地面阴影"), 18.);
+                row.push(sized(toggle, Some(44.), 22.));
+                block(&mut page.body, row, 26.);
+                if page.state.backdrop.ground_shadow {
+                    page.scalar(
+                        "不透明度",
+                        Scalar::GroundShadowOpacity,
+                        (0.0, 1.0),
+                        0.02,
+                        "0.00",
+                        true,
+                    );
+                }
+            }
         });
     }
 
@@ -809,7 +1000,6 @@ impl<'a> Page<'a> {
                 TraceField::Normal,
                 TraceField::Mask,
                 TraceField::Diagnostic,
-                TraceField::Background,
             ] {
                 page.trace_select(f);
             }

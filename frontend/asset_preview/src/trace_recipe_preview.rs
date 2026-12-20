@@ -7,7 +7,8 @@ use render::pathtrace::{
     TraceCapabilities,
     job::{RenderJob, Wake},
     tracer::{
-        PresentedView, TraceDisplayProfile, TraceImage, TraceResolveFilters, TraceResolveTarget,
+        PresentedView, TraceDisplayProfile, TraceImage, TraceResolveBackground,
+        TraceResolveFilters, TraceResolveTarget,
     },
 };
 use render::pathtrace::{TracePipelinePreparation, tracer::PathTracer};
@@ -155,6 +156,8 @@ struct ModelResolve {
     exposure: f32,
     profile: TraceDisplayProfile,
     denoise: render::pathtrace::GpuDenoiseMode,
+    background: TraceResolveBackground,
+    shadow_opacity: f32,
 }
 
 /// 活动或退役光追 job，保持输入、发布来源及尚待消费批次回执。
@@ -421,6 +424,8 @@ pub struct TraceRecipePreview {
     model_exposure: Option<f32>,
     model_display_profile: Option<TraceDisplayProfile>,
     model_denoise: render::pathtrace::GpuDenoiseMode,
+    model_resolve_background: TraceResolveBackground,
+    model_shadow_opacity: Option<f32>,
     model_sampling: Option<ModelSampling>,
     model_target: Option<u32>,
     #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
@@ -536,6 +541,14 @@ impl TraceRecipePreview {
 
     pub(crate) fn set_model_denoise(&mut self, mode: render::pathtrace::GpuDenoiseMode) {
         self.model_denoise = mode;
+    }
+
+    pub(crate) fn set_model_resolve_background(&mut self, background: TraceResolveBackground) {
+        self.model_resolve_background = background;
+    }
+
+    pub(crate) fn set_model_shadow_opacity(&mut self, opacity: f32) {
+        self.model_shadow_opacity = Some(opacity.clamp(0.0, 1.0));
     }
 
     pub(crate) fn set_model_target(&mut self, target: u32) {
@@ -1306,11 +1319,14 @@ impl TraceRecipePreview {
         );
         // Multiple tiles per physical frame must not trigger a full-resolution
         // denoise per tile. Display changes still resolve without new samples.
+        let shadow_opacity = self.model_shadow_opacity.unwrap_or(1.0);
         let resolve = ModelResolve {
             spp: active.job.completed_spp(),
             exposure,
             profile: display_profile,
             denoise: self.model_denoise,
+            background: self.model_resolve_background,
+            shadow_opacity,
         };
         if self.model_camera.is_some()
             && active
@@ -1355,6 +1371,8 @@ impl TraceRecipePreview {
                 sharpness: self
                     .model_viewport
                     .map_or(0.0, |v| v.detail_strength(resolve.spp)),
+                background: self.model_resolve_background,
+                shadow_opacity,
             },
         )?;
         if self.model_camera.is_some() {

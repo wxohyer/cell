@@ -1522,6 +1522,7 @@ fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
                     TraceResolveFilters {
                         denoise: mode,
                         sharpness,
+                        ..Default::default()
                     },
                 )
                 .expect("encode_resolve_filtered");

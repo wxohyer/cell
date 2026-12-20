@@ -253,18 +253,41 @@ impl ModelPreview {
                 PreparedSource::backdrop_anchor,
             )
     }
+    fn is_studio_lighting(&self) -> bool {
+        self.lighting_index
+            .is_none_or(|i| crate::model_lighting::studio_profile(i).is_some())
+            || self.lighting_image.is_none()
+    }
+
     fn raster_display(&self) -> (Option<ViewportPalette>, PreviewDisplay) {
         if let Some(recipe) = &self.recipe {
             return (None, recipe.display);
         }
-        // Only the built-in studio backdrop belongs to the editor. A selected
-        // panorama remains visible and the studio light still shades the model.
+        let studio = self.is_studio_lighting();
         let mut display = PreviewDisplay::default();
-        if let Some(palette) = self.viewport_palette
-            && (self.lighting_image.is_none() || self.backdrop.mode == BackdropMode::LightingOnly)
-        {
-            let [r, g, b, _] = ViewportPalette::linear(palette.studio);
-            display.background = Some(PreviewBackground::Opaque([r, g, b]));
+        match self.backdrop.effective_mode(studio) {
+            BackdropMode::Transparent => {
+                display.background = Some(PreviewBackground::Transparent);
+            }
+            BackdropMode::Color => {
+                display.background = Some(PreviewBackground::Opaque(
+                    self.backdrop.solid_color_linear(),
+                ));
+            }
+            BackdropMode::Studio => {
+                if let Some(palette) = self.viewport_palette {
+                    let [r, g, b, _] = ViewportPalette::linear(palette.studio);
+                    display.background = Some(PreviewBackground::Opaque([r, g, b]));
+                }
+            }
+            BackdropMode::Infinite | BackdropMode::Grounded => {
+                if self.lighting_image.is_none()
+                    && let Some(palette) = self.viewport_palette
+                {
+                    let [r, g, b, _] = ViewportPalette::linear(palette.studio);
+                    display.background = Some(PreviewBackground::Opaque([r, g, b]));
+                }
+            }
         }
         (self.viewport_palette, display)
     }
@@ -442,6 +465,7 @@ impl ModelPreview {
                 needs_resource_update: true,
             });
         }
+        let studio = self.is_studio_lighting();
         let (palette, display) = self.raster_display();
         let gpu = self.gpu.as_mut().unwrap();
         let source_changed = gpu.prepared.as_ref().is_none_or(|p| !p.matches(source));
@@ -474,8 +498,10 @@ impl ModelPreview {
             gpu.needs_resource_update = true;
             gpu.visibility_changed = false;
         }
-        let ground_changed = prepared.ground != self.ground;
-        prepared.ground = self.ground;
+        let effective_ground = self.ground
+            && !(self.backdrop.ground_shadow && !self.backdrop.uses_environment_backdrop(studio));
+        let ground_changed = prepared.ground != effective_ground;
+        prepared.ground = effective_ground;
         if let Some(stage) = self.stage
             && prepared.stage != Some(stage)
         {
@@ -632,7 +658,7 @@ impl ModelPreview {
                 .map_err(|e| e.to_string())?
         } else {
             let mut environment = self.environment;
-            if (display.background.is_some() || self.backdrop.mode == BackdropMode::LightingOnly)
+            if (display.background.is_some() || !self.backdrop.uses_environment_backdrop(studio))
                 && let Some(settings) = &mut environment
             {
                 settings.background = false;
@@ -693,9 +719,9 @@ impl ModelPreview {
         };
         if self.recipe.is_none() {
             let has_panorama =
-                self.lighting_image.is_some() && self.backdrop.mode != BackdropMode::LightingOnly;
+                self.lighting_image.is_some() && self.backdrop.uses_environment_backdrop(studio);
             let mut display = display;
-            if has_panorama {
+            if has_panorama && self.backdrop.effective_mode(studio) == BackdropMode::Grounded {
                 display.grounded_environment = self
                     .backdrop
                     .dome(prepared.backdrop_anchor(), camera.origin);

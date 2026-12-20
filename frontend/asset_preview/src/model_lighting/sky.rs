@@ -2,6 +2,24 @@
 use std::f32::consts::PI;
 
 pub const SKY_PRESET: usize = 13;
+pub const DEFAULT_SKY_TIME_HOURS: f32 = 14.5;
+pub const SKY_TIME_MIN_HOURS: f32 = 6.0;
+pub const SKY_TIME_MAX_HOURS: f32 = 18.0;
+
+/// Map daylight clock hours (`6.0..=18.0`) to `(elevation_deg, azimuth_rotation_deg)`.
+pub fn sky_time_to_elevation_and_rotation_deg(hours: f32) -> (f32, f32) {
+    let clamped = hours.clamp(SKY_TIME_MIN_HOURS, SKY_TIME_MAX_HOURS);
+    let t = (clamped - SKY_TIME_MIN_HOURS) / (SKY_TIME_MAX_HOURS - SKY_TIME_MIN_HOURS);
+    let elevation = (t * PI).sin().powf(0.85) * 68.0 + 2.0;
+    let rotation_deg = (t - 0.5) * 180.0;
+    (elevation, rotation_deg)
+}
+
+pub fn format_sky_time(hours: f32) -> String {
+    let clamped = hours.clamp(SKY_TIME_MIN_HOURS, SKY_TIME_MAX_HOURS);
+    let total_minutes = (clamped * 60.0).round() as u32;
+    format!("{:02}:{:02}", total_minutes / 60, total_minutes % 60)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SkyField {
@@ -61,8 +79,8 @@ impl SkySettings {
     }
 
     // The existing environment rotation controls azimuth. Reuse the same
-    // evaluator for the wide preset thumbnail and the illumination map.
-    pub(super) fn sampler(self, texel: f32) -> impl Fn([f32; 3]) -> [f32; 3] {
+    // evaluator for the wide preset thumbnail, sun-arc widget, and illumination map.
+    pub(crate) fn sampler(self, texel: f32) -> impl Fn([f32; 3]) -> [f32; 3] {
         let [elevation, size, sun, sky, haze, warmth, ground] = self.0;
         let (alt, horizontal) = elevation.to_radians().sin_cos();
         let radius = size.to_radians() * 0.5;

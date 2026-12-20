@@ -51,18 +51,3 @@ pub struct ProjectAssetPage {
 }
 
 
-#[allow(dead_code)]
-pub(crate) fn bounded_json<T: serde::Serialize>(
-    value: &T,
-    limit: usize,
-) -> Result<Vec<u8>, crate::ProjectCommandError> {
-    let bytes = serde_json::to_vec(value)
-        .map_err(|e| crate::ProjectCommandError::new(crate::ProjectErrorCode::InvalidRequest, e.to_string()))?;
-    if bytes.len() > limit {
-        return Err(crate::ProjectCommandError::new(
-            crate::ProjectErrorCode::BudgetExceeded,
-            "query response exceeds byte budget",
-        ));
-    }
-    Ok(bytes)
-}

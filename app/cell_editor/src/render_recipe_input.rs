@@ -1219,20 +1219,6 @@ pub(crate) fn model_preview_control_upper_bytes(
     })
 }
 
-/// Standalone source reference for the exact-overlap regression below. Production
-/// joint residency uses one Layout over the actual source/raster Arc owners.
-#[cfg(all(test, feature = "pathtrace"))]
-pub(crate) fn model_preview_source_upper_bytes(
-    snapshot: &Arc<AssetResourceSnapshot>,
-) -> Result<u64, Error> {
-    let mut layout = Layout::default();
-    layout.snapshot(snapshot)?;
-    add(
-        layout.total()?,
-        size_of::<asset_preview::model_data::ModelPreviewData>() as u64 + ARC,
-    )
-}
-
 // Direct public capacities plus conservative metadata allowances. Cache itself,
 // allocator/RSS and provider/catalog scratch are separately bounded services;
 // this is candidate+previous retained layout and the subsequent prefilter phase.

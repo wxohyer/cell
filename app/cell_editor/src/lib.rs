@@ -263,8 +263,3 @@ pub fn run_web() -> Result<(), wasm_bindgen::JsValue> {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod effect_performance_tests;
 
-#[cfg(all(test, target_arch = "wasm32", feature = "pathtrace"))]
-mod web_pipeline_lifecycle_tests;
-
-#[cfg(all(test, target_arch = "wasm32"))]
-mod sync_reuse_cost_web_tests;

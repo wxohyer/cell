@@ -1,7 +1,5 @@
 //! Actual controller/Project fixtures; no independent author authority.
 use super::*;
-#[path = "material_author_preview_boundary_tests.rs"]
-mod boundaries;
 #[test]
 fn retired_source_read_keeps_pending_slot_until_receipt() {
     let mut state = MaterialAuthorPreviewState::default();

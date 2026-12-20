@@ -21,7 +21,6 @@ Commands:
   project settings           Query formal author settings/manifest_hash (JSON input)
   project folders            Query the selected directory set only (JSON input)
   project create             GUI lifecycle JSON, or --project PATH --name NAME terminal create
-  project recover-creation   Original recovery context JSON; connected or closed --project PATH
   project open               GUI lifecycle JSON, or --project PATH terminal document open
   project compact            Compact unreferenced native document project segments
   project recovery-info      Verify the previous commit without modifying the project

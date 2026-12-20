@@ -62,11 +62,6 @@ fn store_error_evidence(error: &cell_project::ProjectStoreError) -> serde_json::
     use cell_project::ProjectStoreError;
     use serde_json::json;
     let detail = match error {
-        ProjectStoreError::CreationRecovery { context, error } => {
-            // Serialize the original Core-owned readonly coordinates intact.
-            // Its publication CID/plan are NOT the outer lifecycle correlation.
-            json!({"kind":"creation_recovery","context":context,"error":store_error_evidence(error)})
-        }
         ProjectStoreError::PublishedNeedsOpen { record, error } => {
             json!({"kind":"published_needs_open","record":record,"error":store_error_evidence(error)})
         }
@@ -127,10 +122,7 @@ impl LifecycleCoreReceipt {
                     error: store_error_evidence(error),
                 }
             }
-            Err(
-                error @ (ProjectStoreError::OutcomeUnknown(_)
-                | ProjectStoreError::CreationRecovery { .. }),
-            ) => LifecycleCoreOutcome::Unknown {
+            Err(error @ ProjectStoreError::OutcomeUnknown(_)) => LifecycleCoreOutcome::Unknown {
                 error: store_error_evidence(error),
             },
             Err(error) => LifecycleCoreOutcome::Rejected {
@@ -285,9 +277,6 @@ pub(super) fn returned_session_record(
         crate::automation::ProjectIntent::Create { locator, .. }
         | crate::automation::ProjectIntent::Open { locator, .. } => Some(locator.clone()),
         crate::automation::ProjectIntent::CreateWithProfile { locator, .. } => locator.clone(),
-        crate::automation::ProjectIntent::RecoverCreation { context, .. } => {
-            Some(context.target().locator.clone())
-        }
     };
     cell_project::ProjectStoreRecord {
         project_id: manifest.project_id,
@@ -542,13 +531,6 @@ impl ProjectController {
                 },
                 profile.clone(),
             )),
-            crate::automation::ProjectIntent::RecoverCreation { context, .. } => {
-                Some(cell_project::ProjectLifecycleRequest::recover_creation(
-                    cell_project::ProjectCreationRecoveryRequest {
-                        context: context.clone(),
-                    },
-                ))
-            }
             crate::automation::ProjectIntent::Open { .. } => None,
         };
         self.lifecycle.original_intent = Some(intent.clone());
@@ -645,22 +627,6 @@ impl ProjectController {
                             let session =
                                 result.into_session().map_err(ProjectTaskFailure::Store)?;
                             (session, "创建项目", true)
-                        }
-                        crate::automation::ProjectIntent::RecoverCreation { context, .. } => {
-                            let request =
-                                create_request.expect("original typed RecoverCreation request");
-                            let locator = context.target().locator.clone();
-                            let result =
-                                crate::project_lifecycle_service::execute_recover_creation(
-                                    provider.as_ref(),
-                                    request,
-                                )
-                                .await;
-                            core_receipt =
-                                Some(LifecycleCoreReceipt::from_result(&result, Some(locator)));
-                            let session =
-                                result.into_session().map_err(ProjectTaskFailure::Store)?;
-                            (session, "恢复创建项目", false)
                         }
                         crate::automation::ProjectIntent::Open {
                             locator, access, ..

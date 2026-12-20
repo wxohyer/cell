@@ -781,8 +781,6 @@ mod busy_qualification_tests {
     impl ProjectSessionExternalPort for ResourceGate {
         forward! {
             fn poll_external_changes(&self) -> Result<ProjectSessionExternalState, ProjectSessionPortError>;
-            fn prepare_external_changes(&self) -> ProjectSessionFuture<'_, ExternalChangePlan>;
-            fn apply_external_changes(&self, plan: ExternalChangePlan, resolutions: BTreeMap<String, ExternalChangeResolution>) -> ProjectSessionFuture<'_, ProjectCommandResult>;
             fn recover_failed_publication_and_reset_history(&self,revision:ProjectRevision)->ProjectSessionFuture<'_,()>;
             fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()>;
         }
@@ -879,18 +877,6 @@ mod busy_qualification_tests {
             Ok(Box::pin(async move {
                 future.await.map(|session| self.wrap(session))
             }))
-        }
-        fn open_project_readonly_recovery(
-            &self,
-            locator: ProjectLocator,
-            project: db::ProjectId,
-        ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-            Box::pin(async move {
-                self.inner
-                    .open_project_readonly_recovery(locator, project)
-                    .await
-                    .map(|session| self.wrap(session))
-            })
         }
         fn delete_project(&self, locator: ProjectLocator) -> ProjectStoreFuture<'_, ()> {
             self.inner.delete_project(locator)

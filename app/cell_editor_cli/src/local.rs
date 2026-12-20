@@ -282,34 +282,6 @@ impl Transport for LocalTransport {
         Ok(value)
     }
 
-    fn local_recover_creation(
-        &mut self,
-        request: cell_project::ProjectCreationRecoveryRequest,
-    ) -> Reply {
-        if self.binding.is_some() {
-            return Err(BridgeError::new(
-                "conflict",
-                "creation recovery requires a closed project binding",
-            ));
-        }
-        if request.context.target().locator
-            != cell_project::ProjectLocator::DesktopPath(self.path.clone())
-        {
-            return Err(BridgeError::new(
-                "invalid_request",
-                "recovery target differs from the selected project",
-            ));
-        }
-        let value = pollster::block_on(
-            cell_editor_host::project_lifecycle_service::recover_creation_closed(
-                &self.provider,
-                request,
-            ),
-        );
-        encode_bounded(&value, MAX_RESULT_BYTES)?;
-        Ok(value)
-    }
-
     fn local_create(&mut self, name: String) -> Reply {
         self.local_create_with_profile(name, None)
     }

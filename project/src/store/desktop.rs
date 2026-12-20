@@ -189,17 +189,6 @@ impl ProjectStoreProvider for DesktopProjectStoreProvider {
         })
     }
 
-    fn recover_project_creation(
-        &self,
-        _request: crate::ProjectCreationRecoveryRequest,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async {
-            Err(ProjectStoreError::Unsupported {
-                operation: "legacy V2 creation recovery removed",
-            })
-        })
-    }
-
     fn register_domain_adapters(
         &self,
         domains: Vec<std::sync::Arc<dyn crate::ProjectDomainAdapter>>,
@@ -212,18 +201,6 @@ impl ProjectStoreProvider for DesktopProjectStoreProvider {
         template: std::sync::Arc<dyn ProjectCreationTemplate>,
     ) -> Result<(), ProjectStoreError> {
         self.creation.register_template(template)
-    }
-
-    fn open_project_readonly_recovery(
-        &self,
-        _locator: ProjectLocator,
-        _expected_project: ProjectId,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async {
-            Err(ProjectStoreError::Unsupported {
-                operation: "legacy V2 read-only recovery view removed",
-            })
-        })
     }
 
     fn capabilities(&self) -> ProjectStoreCapabilities {

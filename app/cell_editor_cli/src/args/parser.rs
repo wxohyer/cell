@@ -345,14 +345,6 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
         .validate()
         .map_err(|error| ParseError::invalid(error.to_string()))?;
     }
-    if command == Command::ProjectRecoverCreation
-        && project.is_some()
-        && (source.is_some() || write || no_wait || timeout_ms.is_some())
-    {
-        return Err(ParseError::invalid(
-            "closed creation recovery is terminal, without source/write/wait controls",
-        ));
-    }
 
     if name.is_some()
         && !(matches!(command, Command::ProjectCreate) && project.is_some())
@@ -663,7 +655,6 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
         ["project", "settings"] => Command::ProjectSettings,
         ["project", "folders"] => Command::ProjectFolders,
         ["project", "create"] => Command::ProjectCreate,
-        ["project", "recover-creation"] => Command::ProjectRecoverCreation,
         ["project", "open"] => Command::ProjectOpen,
         ["project", "compact"] => Command::ProjectCompact,
         ["project", "recovery-info"] => Command::ProjectRecoveryInfo,

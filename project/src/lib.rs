@@ -9,11 +9,6 @@ mod access;
 mod budget;
 mod change_set;
 mod command;
-mod creation_recovery;
-pub use creation_recovery::{
-    ProjectCreationRecoveryContext, ProjectCreationRecoveryRequest, ProjectCreationRecoveryStage,
-    ProjectReferencePublicationRecovery,
-};
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop_startup;
 pub mod diagnostics;
@@ -50,7 +45,6 @@ mod domain_query;
 mod domain_relations;
 mod error;
 mod explorer_projection;
-mod external_plan;
 mod history;
 pub use history::{
     PROJECT_FOLDERS_MAX_COUNT, PROJECT_FOLDERS_MAX_CREATE_NAME_BYTES, PROJECT_FOLDERS_MAX_DEPTH,
@@ -241,9 +235,6 @@ pub use authorization::AuthorizationRequirement;
 
 pub use staging::ProjectPublicationReceipt;
 
-pub use external_plan::{
-    ExternalChangeEntry, ExternalChangeKind, ExternalChangePlan, ExternalChangeResolution,
-};
 
 pub use prepared::{ProjectCommandPreview, ProjectPreparedCommand};
 

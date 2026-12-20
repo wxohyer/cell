@@ -379,8 +379,7 @@ pub fn tool_request(name: &str, args: Value) -> Result<Request, BridgeError> {
         name,
         "project.create"
             | "project.create_with_profile"
-            | "project.recover_creation"
-            | "project.open"
+                | "project.open"
     ) {
         return super::lifecycle_protocol::tool_request(name, args);
     }

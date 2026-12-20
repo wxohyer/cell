@@ -75,11 +75,6 @@ pub type ProjectStoreFuture<'a, T> =
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectStoreError {
-    #[error("original project creation needs reconciliation: {error}")]
-    CreationRecovery {
-        context: crate::ProjectCreationRecoveryContext,
-        error: Box<ProjectStoreError>,
-    },
     /// Publication succeeded. The caller must retain this receipt and open, never retry Create.
     #[error("工程已创建但暂未打开：{record:?}；{error}")]
     PublishedNeedsOpen {
@@ -134,22 +129,10 @@ impl ProjectStoreError {
         }
     }
 
-    /// Original plan/target coordinates survive outer Unknown/NeedsOpen
-    /// wrappers. This data does not authorize a retry or prove publication.
-    pub fn creation_recovery(&self) -> Option<&crate::ProjectCreationRecoveryContext> {
-        match self {
-            Self::CreationRecovery { context, .. } => Some(context),
-            Self::PublishedNeedsOpen { error, .. } | Self::OutcomeUnknown(error) => {
-                error.creation_recovery()
-            }
-            _ => None,
-        }
-    }
     pub const fn code(&self) -> ProjectStoreErrorCode {
         match self {
             Self::PublishedNeedsOpen { error, .. }
-            | Self::OutcomeUnknown(error)
-            | Self::CreationRecovery { error, .. } => error.code(),
+            | Self::OutcomeUnknown(error) => error.code(),
             Self::Unsupported { .. } => ProjectStoreErrorCode::Unsupported,
             Self::ReadAdmission(
                 crate::ProjectReadAdmissionError::BudgetExceeded
@@ -217,19 +200,6 @@ pub trait ProjectStoreProvider {
         Box::pin(async {
             Err(ProjectStoreError::Unsupported {
                 operation: "import document project",
-            })
-        })
-    }
-
-    /// Reconcile only the original creation candidate. The request is a
-    /// locator hint; the provider must reacquire authority and verify it.
-    fn recover_project_creation(
-        &self,
-        _request: crate::ProjectCreationRecoveryRequest,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async {
-            Err(ProjectStoreError::Unsupported {
-                operation: "recover original project creation",
             })
         })
     }
@@ -311,21 +281,6 @@ pub trait ProjectStoreProvider {
         } else {
             Ok(self.open_project(locator, access_mode))
         }
-    }
-
-    /// Explicitly open a separate read-only recovery view of the selected project.
-    /// It does not replace, reload or release an existing writer, nor carry its
-    /// in-memory Undo history. The caller retains unknown-operation evidence.
-    fn open_project_readonly_recovery(
-        &self,
-        _locator: ProjectLocator,
-        _expected_project: ProjectId,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async {
-            Err(ProjectStoreError::Unsupported {
-                operation: "open read-only recovery view",
-            })
-        })
     }
 
     fn delete_project(&self, _locator: ProjectLocator) -> ProjectStoreFuture<'_, ()> {

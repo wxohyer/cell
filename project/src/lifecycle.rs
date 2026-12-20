@@ -14,7 +14,6 @@ use serde::{Deserialize, Serialize};
 
 const CREATE: &str = "project.lifecycle.create";
 const IMPORT: &str = "project.lifecycle.import";
-const RECOVER_CREATION: &str = "project.lifecycle.recover_creation";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ProjectLifecycleCommand {
@@ -24,7 +23,6 @@ pub enum ProjectLifecycleCommand {
         profile: String,
     },
     Import(crate::ProjectImportRequest),
-    RecoverCreation(crate::ProjectCreationRecoveryRequest),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -34,13 +32,6 @@ pub struct ProjectLifecycleRequest {
     pub command: ProjectLifecycleCommand,
 }
 impl ProjectLifecycleRequest {
-    /// 恢复绑定原durable publication CID；它不是旧Create仅作correlation的外层ID。
-    pub fn recover_creation(request: crate::ProjectCreationRecoveryRequest) -> Self {
-        Self {
-            command_id: request.context.publication().publication(),
-            command: ProjectLifecycleCommand::RecoverCreation(request),
-        }
-    }
     pub fn import(request: crate::ProjectImportRequest) -> Self {
         Self {
             command_id: SystemIdGenerator.generate(),
@@ -281,7 +272,7 @@ impl<'a> ProjectLifecycleCommands<'a> {
         let principal = PrincipalContext::new(ids.generate());
         let scope: ScopePath = "project-store/local".parse().expect("static scope");
         let mut policies = PolicySet::new();
-        for operation in [CREATE, IMPORT, RECOVER_CREATION] {
+        for operation in [CREATE, IMPORT] {
             policies
                 .insert(PolicyRule::new(
                     ids.generate(),
@@ -307,7 +298,6 @@ impl<'a> ProjectLifecycleCommands<'a> {
             ProjectLifecycleCommand::Create(_)
             | ProjectLifecycleCommand::CreateWithProfile { .. } => CREATE,
             ProjectLifecycleCommand::Import(_) => IMPORT,
-            ProjectLifecycleCommand::RecoverCreation(_) => RECOVER_CREATION,
         };
         let outcome = if !self.authorizes(capability) {
             reject(
@@ -334,16 +324,6 @@ impl<'a> ProjectLifecycleCommands<'a> {
                 ProjectStoreErrorCode::InvalidRequest,
                 "project name is empty, invalid or too long",
             )
-        } else if matches!(&request.command, ProjectLifecycleCommand::RecoverCreation(recover) if recover.context.publication().publication() != request.command_id)
-        {
-            reject(
-                ProjectStoreErrorCode::InvalidRequest,
-                "creation recovery identity differs from original publication",
-            )
-        } else if let ProjectLifecycleCommand::RecoverCreation(recover) = &request.command
-            && let Err(error) = recover.validate()
-        {
-            reject(ProjectStoreErrorCode::InvalidRequest, &error.message)
         } else {
             let result = match request.command {
                 ProjectLifecycleCommand::Create(create) => {
@@ -356,9 +336,6 @@ impl<'a> ProjectLifecycleCommands<'a> {
                 }
                 ProjectLifecycleCommand::Import(import) => {
                     self.provider.import_project(import).await
-                }
-                ProjectLifecycleCommand::RecoverCreation(recover) => {
-                    self.provider.recover_project_creation(recover).await
                 }
             };
             match result {

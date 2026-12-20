@@ -4253,8 +4253,6 @@ pub(crate) mod fixture_author_reads {
     impl ProjectSessionExternalPort for Probe {
         forward! {
             fn poll_external_changes(&self) -> Result<ProjectSessionExternalState, ProjectSessionPortError>;
-            fn prepare_external_changes(&self) -> ProjectSessionFuture<'_, ExternalChangePlan>;
-            fn apply_external_changes(&self, plan: ExternalChangePlan, resolutions: BTreeMap<String, ExternalChangeResolution>) -> ProjectSessionFuture<'_, ProjectCommandResult>;
             fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()>;
         }
     }

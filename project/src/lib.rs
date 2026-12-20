@@ -258,8 +258,7 @@ pub use web_external::WebProjectGenerationChannel;
 pub use web_lease::{WebProjectLeaseError, WebProjectWriteLease};
 #[cfg(target_arch = "wasm32")]
 pub use web_session::{
-    WebProjectError, WebProjectIndex, WebProjectRecord, WebProjectSession,
-    WebProjectSessionRegistry,
+    WebProjectError, WebProjectIndex, WebProjectRecord, WebProjectSessionRegistry,
 };
 
 /// Serialized protocol version for project command/snapshot/diff contracts.
@@ -278,7 +277,7 @@ pub use external_plan::{
     ExternalChangeEntry, ExternalChangeKind, ExternalChangePlan, ExternalChangeResolution,
 };
 
-pub use prepared::{PreparedProjectCommand, ProjectCommandPreview, ProjectPreparedCommand};
+pub use prepared::{ProjectCommandPreview, ProjectPreparedCommand};
 
 pub mod task_host;
 

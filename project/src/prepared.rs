@@ -1,60 +1,4 @@
-use crate::{
-    AuthorizationRequirement, ProjectChange, ProjectChangeSet, ProjectCommandRequest,
-    ProjectRevision,
-};
-
-/// A reviewed command with immutable inputs, allocated identities, and exact candidate operations.
-/// This value is consumed on apply; it cannot be deserialized or edited by a caller.
-pub struct PreparedProjectCommand<G = cell_id::SystemIdGenerator> {
-    pub(crate) request: ProjectCommandRequest,
-    pub(crate) outcome_ticket: crate::ProjectPreparedOutcomeTicket,
-    pub(crate) change: ProjectChangeSet,
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    pub(crate) next_ids: G,
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    pub(crate) head: crate::publication::ProjectHead,
-    /// Session-local generation of the in-memory author state. Every state replacement
-    /// advances it, including a reload that retains the same published revision.
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    pub(crate) state_epoch: u64,
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    pub(crate) adapter_count: usize,
-    pub(crate) import: Option<crate::import_graph::PreparedImport>,
-}
-impl<G> PreparedProjectCommand<G> {
-    pub fn outcome_ticket(&self) -> crate::ProjectPreparedOutcomeTicket {
-        self.outcome_ticket.clone()
-    }
-    pub fn command_id(&self) -> crate::ProjectCommandId {
-        self.request.command_id
-    }
-    pub fn expected_revision(&self) -> ProjectRevision {
-        self.request.expected_revision
-    }
-    pub fn changes(&self) -> &[ProjectChange] {
-        self.change.forward_changes()
-    }
-    pub fn is_verified_domain_noop(&self) -> bool {
-        self.change.is_verified_domain_noop()
-    }
-    pub fn authorization_requirements(&self) -> &[AuthorizationRequirement] {
-        self.change.authorization_requirements(false)
-    }
-    pub fn affected_assets(&self) -> &[db::AssetId] {
-        &self.change.affected_assets
-    }
-    pub fn imported_assets(
-        &self,
-    ) -> std::collections::BTreeMap<crate::CandidateAssetKey, crate::ImportAssetIdentity> {
-        self.import
-            .as_ref()
-            .map(|import| import.assets.clone())
-            .unwrap_or_default()
-    }
-    pub fn estimated_size_bytes(&self) -> usize {
-        db::ReversibleOperation::<crate::ProjectResourceState>::estimated_bytes(&self.change)
-    }
-}
+use crate::{AuthorizationRequirement, ProjectChange, ProjectRevision};
 
 /// Review material is serializable; the applicable plan is opaque and consumed exactly once.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -76,8 +20,6 @@ pub struct ProjectPreparedCommand {
     pub(crate) body: PreparedCommandBody,
 }
 pub(crate) enum PreparedCommandBody {
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    Local(Box<PreparedProjectCommand>),
     Document(Box<crate::ProjectDocumentPreparedCommand>),
     DocumentProject(Box<crate::document_session::PreparedProjectDocumentCommand>),
     Remote {
@@ -114,7 +56,6 @@ impl ProjectPreparedCommand {
         &self,
     ) -> Result<crate::ProjectPreparedOutcomeTicket, crate::ProjectSessionPortError> {
         match &self.body {
-            PreparedCommandBody::Local(plan) => Ok(plan.outcome_ticket()),
             PreparedCommandBody::Remote { .. }
             | PreparedCommandBody::Document(_)
             | PreparedCommandBody::DocumentProject(_) => Err(crate::ProjectSessionPortError::new(
@@ -131,7 +72,6 @@ impl ProjectPreparedCommand {
     /// 远程协议未携带同等证据时返回 None，不替远程空预览背书。
     pub fn is_verified_domain_noop(&self) -> Option<bool> {
         match &self.body {
-            PreparedCommandBody::Local(plan) => Some(plan.is_verified_domain_noop()),
             PreparedCommandBody::Document(plan) => Some(plan.is_verified_domain_noop()),
             PreparedCommandBody::DocumentProject(_) => Some(false),
             PreparedCommandBody::Remote { .. } => None,
@@ -144,7 +84,6 @@ impl ProjectPreparedCommand {
         &self,
     ) -> Result<&[AuthorizationRequirement], crate::ProjectSessionPortError> {
         match &self.body {
-            PreparedCommandBody::Local(plan) => Ok(plan.authorization_requirements()),
             PreparedCommandBody::Document(plan) => Ok(plan.authorization_requirements()),
             PreparedCommandBody::DocumentProject(plan) => Ok(&plan.requirements),
             PreparedCommandBody::Remote { .. } => Err(crate::ProjectSessionPortError::new(
@@ -157,33 +96,6 @@ impl ProjectPreparedCommand {
 
     pub fn affected_assets(&self) -> &[db::AssetId] {
         &self.preview.affected_assets
-    }
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fn local(plan: PreparedProjectCommand) -> Self {
-        Self {
-            preview: ProjectCommandPreview {
-                command_id: plan.command_id(),
-                expected_revision: plan.expected_revision(),
-                changes: plan.changes().to_vec(),
-                affected_assets: plan.affected_assets().to_vec(),
-                imported_assets: plan.imported_assets(),
-                semantic_mapping: plan.change.semantic_mapping().to_vec(),
-            },
-            body: PreparedCommandBody::Local(Box::new(plan)),
-        }
-    }
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fn into_local(
-        self,
-    ) -> Result<PreparedProjectCommand, crate::ProjectSessionPortError> {
-        match self.body {
-            PreparedCommandBody::Local(plan) => Ok(*plan),
-            _ => Err(crate::ProjectSessionPortError::new(
-                crate::ProjectSessionErrorCode::InvalidRequest,
-                "apply prepared command",
-                "plan belongs to another provider",
-            )),
-        }
     }
 }
 

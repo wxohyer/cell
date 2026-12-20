@@ -110,10 +110,3 @@ pub struct ImportDocumentContext<'a> {
     pub bindings: &'a BTreeMap<String, ImportAssetIdentity>,
 }
 
-pub(crate) struct PreparedImport {
-    #[allow(dead_code)]
-    pub(crate) seal: crate::SealedImport,
-    pub(crate) assets: BTreeMap<CandidateAssetKey, ImportAssetIdentity>,
-    #[allow(dead_code)]
-    pub(crate) context: cell_storage::OperationContext,
-}

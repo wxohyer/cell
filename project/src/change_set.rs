@@ -172,7 +172,6 @@ pub struct ProjectChangeSetData {
     pub(crate) external_inputs: Option<Arc<crate::staging::ExternalPublicationInputs>>,
     pub(crate) relation_evidence: crate::domain_relations::ProjectRelationEvidence,
     semantic_mapping: Vec<(cell_semantics::SemanticRef, cell_semantics::SemanticRef)>,
-    verified_domain_noop: bool,
 }
 
 impl std::ops::Deref for ProjectChangeSet {

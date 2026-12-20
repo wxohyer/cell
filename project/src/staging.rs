@@ -1,4 +1,9 @@
 
+#[cfg(target_arch = "wasm32")]
+use cell_storage::{
+    AsyncStorage, ByteRange, OperationContext, StorageCapabilities, StorageFuture, StorageMetadata,
+    StorageMutation, StorageScheme, VirtualPath,
+};
 use cell_storage::StorageError;
 use db::BlobId;
 

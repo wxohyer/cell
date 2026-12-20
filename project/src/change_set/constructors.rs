@@ -64,7 +64,6 @@ impl ProjectChangeSet {
             external_inputs: None,
             relation_evidence: Default::default(),
             semantic_mapping: Vec::new(),
-            verified_domain_noop: false,
         })
     }
 

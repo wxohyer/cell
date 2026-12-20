@@ -3,13 +3,6 @@
 use super::*;
 
 impl ProjectChangeSet {
-    pub(crate) fn is_verified_domain_noop(&self) -> bool {
-        self.verified_domain_noop
-            && self.operations().is_empty()
-            && self.forward_changes.is_empty()
-            && self.reverse_changes.is_empty()
-    }
-
     pub fn authorization_requirements(&self, reverse: bool) -> &[crate::AuthorizationRequirement] {
         if reverse {
             &self.reverse_requirements
@@ -17,13 +10,6 @@ impl ProjectChangeSet {
             &self.forward_requirements
         }
     }
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fn semantic_mapping(
-        &self,
-    ) -> &[(cell_semantics::SemanticRef, cell_semantics::SemanticRef)] {
-        &self.semantic_mapping
-    }
-
     /// 仅冷重放的原单领域constructor，尚未附加StoredEntry/外部来源的局部包装。
     /// 双Diff的深堆另行穷举；typed delta来自已收费codec输入，Full文档须另核共享Arc。
     #[cfg(test)]
@@ -56,7 +42,6 @@ impl ProjectChangeSet {
             external_inputs,
             relation_evidence,
             semantic_mapping,
-            verified_domain_noop: _,
         } = data.as_ref();
         if merge_key.is_some()
             || external_inputs.is_some()

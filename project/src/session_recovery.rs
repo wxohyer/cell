@@ -26,54 +26,6 @@ pub(crate) fn recovery_epoch_root(
 
 /// Best-effort pruning after a Head publication has already succeeded. A failed
 /// cleanup leaves stale-base sidecars visible for diagnosis, never replayable.
-#[cfg(feature = "memory-first-authoring")]
-pub(crate) async fn discard_published_segments<S: AsyncStorage>(
-    storage: &S,
-    session: ProjectEditSessionId,
-) -> Result<(), RecoveryLogError> {
-    let root = VirtualPath::new(
-        cell_storage::StorageScheme::Project,
-        format!(".cell/recovery/{}", session.as_raw()),
-    )?;
-    let entries = match storage.list_async(&root).await {
-        Ok(entries) => entries,
-        Err(StorageError::NotFound(_)) => return Ok(()),
-        Err(error) => return Err(error.into()),
-    };
-    if entries.len() > 2_048 {
-        return Err(RecoveryLogError::Budget);
-    }
-    let publisher =
-        crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(storage));
-    let current = publisher
-        .head()
-        .await
-        .map_err(|_| RecoveryLogError::Precondition)?
-        .ok_or(RecoveryLogError::Precondition)?;
-    let keep =
-        BlobId::for_bytes(&serde_json::to_vec(&current).map_err(|_| RecoveryLogError::Corrupt)?)
-            .hex();
-    for epoch in entries.into_iter().filter(|entry| entry.is_directory) {
-        if epoch.path.path().rsplit('/').next() == Some(keep.as_str()) {
-            continue;
-        }
-        let segments = storage.list_async(&epoch.path).await?;
-        if segments.len() > 2048 {
-            return Err(RecoveryLogError::Budget);
-        }
-        for entry in segments
-            .into_iter()
-            .filter(|entry| !entry.is_directory && entry.path.path().ends_with(".rec"))
-        {
-            match storage.remove_async(&entry.path).await {
-                Ok(()) | Err(StorageError::NotFound(_)) => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
-    }
-    storage.flush_async(root.scheme()).await?;
-    Ok(())
-}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RecoveryHeader {
@@ -289,121 +241,9 @@ pub(crate) struct PendingRecoveryFrame {
 
 /// Cheap immutable capture taken while the ProjectSession lock is held.
 /// `prepare` may run on a separate worker while later EditSeq values are accepted.
-#[cfg(feature = "memory-first-authoring")]
-#[derive(Clone, Debug)]
-pub(crate) struct RecoveryBatchSnapshot {
-    pub(crate) log: RecoveryLog,
-    pub(crate) pending: Vec<PendingRecoveryFrame>,
-    pub(crate) synced_seq: u64,
-}
 
-#[cfg(feature = "memory-first-authoring")]
-pub(crate) struct PreparedRecoveryBatch {
-    pub(crate) log: RecoveryLog,
-    pub(crate) path: VirtualPath,
-    pub(crate) bytes: Vec<u8>,
-    pub(crate) from_synced_seq: u64,
-    pub(crate) through_seq: u64,
-    pub(crate) pending_count: usize,
-    pub(crate) object_payloads: std::collections::BTreeMap<BlobId, Vec<u8>>,
-}
 
-#[cfg(feature = "memory-first-authoring")]
-impl RecoveryBatchSnapshot {
-    pub(crate) fn prepare(self) -> Result<PreparedRecoveryBatch, RecoveryLogError> {
-        let mut span = crate::diagnostics::ProjectPerformanceSpan::start(
-            crate::diagnostics::ProjectPerformanceStage::RecoveryPrepare,
-            None,
-        );
-        if let Some(frame) = self.pending.last() {
-            span.set_recovery_cursor(crate::ProjectEditCursor {
-                session: self.log.header.session,
-                seq: frame.seq(),
-            });
-        }
-        let pending_count = self.pending.len();
-        let mut log = self.log;
-        let mut object_payloads = std::collections::BTreeMap::new();
-        for pending in self.pending {
-            let (frame, payload) = pending.to_storage_frame()?;
-            if let Some((hash, bytes)) = payload {
-                object_payloads.insert(hash, bytes);
-            }
-            log.push(frame)?;
-        }
-        let (through_seq, path, bytes) = log
-            .segment_after(self.synced_seq)?
-            .ok_or(RecoveryLogError::Sequence)?;
-        span.set_work(crate::diagnostics::ProjectPerformanceWork {
-            items: pending_count as u64,
-            logical_bytes: bytes.len() as u64,
-            physical_bytes: 0,
-        });
-        Ok(PreparedRecoveryBatch {
-            log,
-            path,
-            bytes,
-            from_synced_seq: self.synced_seq,
-            through_seq,
-            pending_count,
-            object_payloads,
-        })
-    }
-}
 
-#[cfg(feature = "memory-first-authoring")]
-impl PreparedRecoveryBatch {
-    pub(crate) async fn persist<S: AsyncStorage>(
-        &self,
-        storage: &S,
-    ) -> Result<(), RecoveryLogError> {
-        let _performance = crate::diagnostics::ProjectPerformanceSpan::start(
-            crate::diagnostics::ProjectPerformanceStage::RecoveryPersist,
-            None,
-        )
-        .with_recovery_cursor(crate::ProjectEditCursor {
-            session: self.log.header.session,
-            seq: self.through_seq,
-        });
-        let publisher =
-            crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(storage));
-        for (hash, bytes) in &self.object_payloads {
-            let actual = publisher
-                .store_object_bounded(
-                    bytes,
-                    &OperationContext::default().with_budget(MAX_RECOVERY_OBJECT_BYTES as u64),
-                )
-                .await
-                .map_err(recovery_object_error)?;
-            if actual != *hash {
-                return Err(RecoveryLogError::Corrupt);
-            }
-        }
-        storage
-            .flush_async(cell_storage::StorageScheme::Project)
-            .await?;
-        storage
-            .write_atomic_async(&self.path, &self.bytes, &OperationContext::default())
-            .await?;
-        {
-            let mut written = crate::diagnostics::ProjectPerformanceSpan::point(
-                crate::diagnostics::ProjectPerformanceStage::PhysicalWrite,
-                None,
-            )
-            .with_recovery_cursor(crate::ProjectEditCursor {
-                session: self.log.header.session,
-                seq: self.through_seq,
-            });
-            written.set_work(crate::diagnostics::ProjectPerformanceWork {
-                items: 1,
-                logical_bytes: 0,
-                physical_bytes: self.bytes.len() as u64,
-            });
-        }
-        storage.flush_async(self.path.scheme()).await?;
-        Ok(())
-    }
-}
 
 type RecoveryStorageFrame = (RecoveryFrame, Option<(BlobId, Vec<u8>)>);
 
@@ -602,10 +442,6 @@ impl PendingRecoveryFrame {
         Ok((wrapper, Some((hash, bytes))))
     }
 
-    #[cfg(feature = "memory-first-authoring")]
-    pub(crate) fn seq(&self) -> u64 {
-        self.seq
-    }
 }
 
 impl RecoveryFrame {
@@ -751,18 +587,6 @@ pub struct RecoveryRestoreReport {
 
 /// Complete source identity for observing a restore whose reply was lost.
 /// This is not permission to restore again or evidence constructed from a cursor.
-#[cfg(feature = "memory-first-authoring")]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RecoveryReconciliationRequest {
-    pub project: ProjectId,
-    pub expected_published_revision: crate::ProjectRevision,
-    pub before_cursor: crate::ProjectEditCursor,
-    pub expected_cursor: crate::ProjectEditCursor,
-    pub base_head: BlobId,
-    pub first_seq: u64,
-    pub segment_count: usize,
-    pub trailing_bytes: usize,
-}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RecoveryCandidate {
@@ -1170,59 +994,4 @@ pub(crate) async fn preflight<S: AsyncStorage>(storage: &S) -> Result<(), Recove
         }
     }
     Ok(())
-}
-
-/// Production dispatch keeps the new reference protocol separate from the
-/// retained legacy codec fixtures; no new-format Session writes a legacy log.
-#[cfg(feature = "memory-first-authoring")]
-#[derive(Clone, Debug)]
-pub(crate) enum SessionRecoverySnapshot {
-    Reference(crate::reference_format::FrozenFlush),
-    Legacy(RecoveryBatchSnapshot),
-}
-/// One public flush request's fixed owning prefix. WAL ordinal is independent
-/// of author cursor: an accepted no-op must also be durably acknowledged.
-#[cfg(feature = "memory-first-authoring")]
-pub(crate) struct RecoveryFlushTarget {
-    pub(crate) binding: std::sync::Weak<()>,
-    pub(crate) cursor: crate::ProjectEditCursor,
-    pub(crate) reference: Option<(ProjectId, ProjectEditSessionId, u64)>,
-}
-#[cfg(feature = "memory-first-authoring")]
-pub(crate) enum SessionPreparedRecovery {
-    Reference(crate::reference_format::PreparedFlush),
-    Legacy(PreparedRecoveryBatch),
-}
-#[cfg(feature = "memory-first-authoring")]
-impl From<PreparedRecoveryBatch> for SessionPreparedRecovery {
-    fn from(value: PreparedRecoveryBatch) -> Self {
-        Self::Legacy(value)
-    }
-}
-#[cfg(feature = "memory-first-authoring")]
-impl SessionRecoverySnapshot {
-    pub(crate) fn prepare(self) -> Result<SessionPreparedRecovery, RecoveryLogError> {
-        match self {
-            Self::Reference(snapshot) => snapshot
-                .prepare()
-                .map(SessionPreparedRecovery::Reference)
-                .map_err(RecoveryLogError::Reference),
-            Self::Legacy(snapshot) => snapshot.prepare().map(SessionPreparedRecovery::Legacy),
-        }
-    }
-}
-#[cfg(feature = "memory-first-authoring")]
-impl SessionPreparedRecovery {
-    pub(crate) async fn persist<S: AsyncStorage>(
-        &self,
-        storage: &S,
-    ) -> Result<(), RecoveryLogError> {
-        match self {
-            Self::Reference(batch) => batch
-                .persist(storage)
-                .await
-                .map_err(RecoveryLogError::Reference),
-            Self::Legacy(batch) => batch.persist(storage).await,
-        }
-    }
 }

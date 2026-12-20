@@ -158,13 +158,6 @@ mod tests {
     use crate::{
         DesktopProjectStoreProvider, ProjectCreateRequest, ProjectLocator, ProjectStoreProvider,
     };
-    #[cfg(feature = "memory-first-authoring")]
-    use crate::{
-        ProjectCommand, ProjectEntryRef, ProjectRevision, ProjectSessionCommandPort,
-        ProjectSessionEditStatus, ProjectSessionQueryPort,
-    };
-    #[cfg(feature = "memory-first-authoring")]
-    use cell_id::IdGeneratorExt;
 
     fn fixture() -> (tempfile::TempDir, PathBuf, DesktopProjectSessionRegistry) {
         let temporary = tempfile::tempdir().unwrap();
@@ -237,51 +230,4 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "memory-first-authoring")]
-    #[test]
-    fn mismatched_request_keeps_unpublished_writable_authority() {
-        let (_temporary, root, registry) = fixture();
-        let original =
-            pollster::block_on(registry.open(&root, ProjectAccessMode::Writable)).unwrap();
-        let project = original.manifest().project_id;
-        let revision = ProjectRevision::new(original.current_explorer_snapshot().generation);
-        let accepted = pollster::block_on(original.accept_session_edit(
-            cell_id::SystemIdGenerator.generate(),
-            ProjectCommand::CreateFolder {
-                parent: ProjectEntryRef::Project { id: project },
-                name: "Unpublished".into(),
-            },
-            "Unpublished registry regression".into(),
-            revision,
-            original.edit_cursor().unwrap(),
-        ))
-        .unwrap();
-        assert_eq!(accepted.status, ProjectSessionEditStatus::AcceptedInSession);
-        let cursor = original.edit_cursor().unwrap();
-        let history = original.history_state();
-        assert!(
-            !original
-                .session_is_fully_published(project, cursor)
-                .unwrap()
-        );
-
-        assert!(matches!(
-            pollster::block_on(registry.open(&root, ProjectAccessMode::ReadOnly)),
-            Err(DesktopProjectOpenError::ExistingSessionReadOnly)
-        ));
-        assert!(Arc::ptr_eq(&registry.current(&root).unwrap(), &original));
-        assert_eq!(original.access_mode(), ProjectAccessMode::Writable);
-        assert_eq!(original.edit_cursor().unwrap(), cursor);
-        assert_eq!(
-            original.current_explorer_snapshot().generation,
-            revision.value()
-        );
-        assert_eq!(original.history_state().undo_len, history.undo_len);
-        assert_eq!(original.history_state().redo_len, history.redo_len);
-        assert!(
-            !original
-                .session_is_fully_published(project, cursor)
-                .unwrap()
-        );
-    }
 }

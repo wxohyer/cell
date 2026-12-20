@@ -384,11 +384,6 @@ impl FrozenPrefixProjection {
                 return Ok(ReferenceProjectionCompletion { task: self });
             }
             let project = self.source().project();
-            #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-            crate::open::reference_save_projection_port_tests::projection_turn_gate(project).await;
-            #[cfg(all(test, feature = "memory-first-authoring", target_arch = "wasm32"))]
-            crate::web_session::reference_save_projection_port_tests::projection_turn_gate(project)
-                .await;
             let _ = project;
             // More之前原材料和预算已归还carrier；Native也有可取消的真实Pending边界。
             let mut yielded = false;

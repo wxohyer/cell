@@ -468,15 +468,6 @@ pub(crate) enum SavePolicy {
     Checkpoint,
     Preserve,
 }
-#[cfg(feature = "memory-first-authoring")]
-impl From<crate::ProjectSessionSaveHistory> for SavePolicy {
-    fn from(value: crate::ProjectSessionSaveHistory) -> Self {
-        match value {
-            crate::ProjectSessionSaveHistory::Checkpoint => Self::Checkpoint,
-            crate::ProjectSessionSaveHistory::Preserve => Self::Preserve,
-        }
-    }
-}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind", deny_unknown_fields)]
 pub(crate) enum RequestData {

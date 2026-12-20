@@ -12,8 +12,6 @@ use std::sync::{Arc, Mutex, Weak};
 pub(crate) struct Lane {
     pub(crate) projections: Vec<Arc<PrefixProjectionCarrier>>,
     pub(crate) read_lineages: Vec<Weak<super::read_lineage::ReadLineage>>,
-    #[cfg(feature = "memory-first-authoring")]
-    pub(crate) save: Option<Arc<crate::history::reference_save::ReferenceSaveFlight>>,
     flight: Option<Arc<Flight>>,
     signal: Arc<ProgressSignal>,
 }
@@ -25,10 +23,6 @@ impl Lane {
         self.flight.as_ref().map(|f| f.source.through_sequence)
     }
     pub(crate) fn acceptance_gate(&self) -> Result<()> {
-        #[cfg(feature = "memory-first-authoring")]
-        if let Some(save) = &self.save {
-            return save.acceptance_gate();
-        }
         if let Some(flight) = &self.flight {
             let state = flight
                 .status
@@ -47,10 +41,6 @@ impl Lane {
         self.acceptance_gate().is_err()
     }
     pub(crate) fn uncertain(&self) -> bool {
-        #[cfg(feature = "memory-first-authoring")]
-        if let Some(save) = &self.save {
-            return save.uncertain();
-        }
         self.flight.as_ref().is_some_and(|f| {
             f.status
                 .lock()
@@ -294,22 +284,6 @@ impl std::future::Future for WaitSaveLane {
             Ok(l) => l,
             Err(_) => return std::task::Poll::Ready(Err(invalid("maintenance lane poisoned"))),
         };
-        #[cfg(feature = "memory-first-authoring")]
-        if let Some(save) = &lane.save {
-            if save.uncertain() {
-                return std::task::Poll::Ready(Err(crate::ProjectCommandError::new(
-                    crate::ProjectErrorCode::RecoveryRequired,
-                    "original Save remains Unknown",
-                )));
-            }
-            if !waiters.iter().any(|w| w.will_wake(cx.waker())) {
-                if waiters.len() >= 64 {
-                    return std::task::Poll::Ready(Err(invalid("maintenance observer bound")));
-                }
-                waiters.push(cx.waker().clone());
-            }
-            return std::task::Poll::Pending;
-        }
         std::task::Poll::Ready(Ok(()))
     }
 }
@@ -344,12 +318,6 @@ impl Runtime {
             .lane
             .lock()
             .map_err(|_| invalid("publication lane poisoned"))?;
-        #[cfg(feature = "memory-first-authoring")]
-        if lane.save.is_some() {
-            return Err(invalid(
-                "Save owns publication lane; recovery flush is paused",
-            ));
-        }
         if let Some(flight) = &lane.flight {
             return Ok(Some(FrozenFlush {
                 source: flight.source.clone(),
@@ -932,10 +900,6 @@ impl PreparedFlush {
 }
 impl Lane {
     pub(crate) fn owns_transition(&self, source: &[u8], actual: &[u8]) -> Result<bool> {
-        #[cfg(feature = "memory-first-authoring")]
-        if let Some(save) = &self.save {
-            return save.owns_transition(source, actual);
-        }
         let Some(flight) = &self.flight else {
             return Ok(false);
         };
@@ -951,20 +915,12 @@ impl Lane {
 
 impl Lane {
     pub(crate) fn occupied(&self) -> bool {
-        #[cfg(feature = "memory-first-authoring")]
-        if self.save.is_some() {
-            return true;
-        }
         self.flight.is_some()
     }
 }
 
 impl Lane {
     pub(crate) fn needs_reconciliation(&self) -> bool {
-        #[cfg(feature = "memory-first-authoring")]
-        if let Some(save) = &self.save {
-            return save.needs_reconcile();
-        }
         self.flight.as_ref().is_some_and(|flight| {
             flight
                 .status

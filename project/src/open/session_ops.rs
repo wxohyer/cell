@@ -3,94 +3,6 @@
 use super::*;
 
 impl DesktopProjectSession {
-    #[cfg(feature = "memory-first-authoring")]
-    pub(super) fn discard_session_edits_internal(
-        &self,
-        command_id: ProjectCommandId,
-        label: String,
-        project: db::ProjectId,
-        expected_revision: ProjectRevision,
-        expected_cursor: crate::ProjectEditCursor,
-        reconcile_only: bool,
-    ) -> ProjectSessionFuture<'_, crate::ProjectSessionDiscardResult> {
-        Box::pin(async move {
-            let reconcile = self
-                .import_resource("discard all session edits", false)?
-                .session_save_needs_reconciliation();
-            if !reconcile {
-                self.ensure_discovery_write_ready()
-                    .map_err(|e| desktop_port_error("discard all session edits", e))?;
-            }
-            let request = ProjectCommandRequest {
-                command_id,
-                label,
-                expected_revision,
-                principal: self.principal.clone(),
-                merge_key: None,
-                dry_run: false,
-                command: ProjectCommand::DiscardAllSessionEdits,
-            };
-            let frozen = {
-                let mut resource = self.import_resource("discard all session edits", false)?;
-                if resource.session_save_in_progress() {
-                    return Err(ProjectSessionPortError::new(
-                        ProjectSessionErrorCode::Busy,
-                        "discard all session edits",
-                        "another frozen publication is active",
-                    ));
-                }
-                let frozen = if reconcile_only {
-                    resource.freeze_session_discard_reconciliation(
-                        &request,
-                        project,
-                        expected_cursor,
-                    )
-                } else {
-                    resource.freeze_session_discard(&request, project, expected_cursor)
-                };
-                match frozen {
-                    Err(result) => {
-                        return Ok(crate::ProjectSessionDiscardResult {
-                            command: result.command,
-                            from: expected_cursor,
-                            to: resource.edit_cursor(),
-                        });
-                    }
-                    Ok(None) => unreachable!("discard always freezes or validates"),
-                    Ok(Some(frozen)) => frozen,
-                }
-            };
-            let storage = DesktopFsStorage::builder()
-                .mount(StorageScheme::Project, &self.root)
-                .build()
-                .map_err(|e| {
-                    ProjectSessionPortError::new(
-                        ProjectSessionErrorCode::StorageUnavailable,
-                        "discard all session edits",
-                        e.to_string(),
-                    )
-                })?;
-            let completed = frozen.publish(&storage).await;
-            let mut resource = self.import_resource("discard all session edits", false)?;
-            let result = resource.complete_session_discard(completed, expected_cursor);
-            if result.command.status == crate::ProjectCommandStatus::Applied {
-                self.external
-                    .lock()
-                    .map_err(|_| {
-                        desktop_port_error(
-                            "discard all session edits",
-                            DesktopProjectCommandError::Poisoned,
-                        )
-                    })?
-                    .acknowledge(
-                        resource
-                            .last_publication()
-                            .expect("discard publication receipt"),
-                    );
-            }
-            Ok(result)
-        })
-    }
 
     pub(super) fn import_resource(
         &self,
@@ -207,9 +119,6 @@ impl DesktopProjectSession {
                 .mount_read_only(StorageScheme::Project, workspace.layout().root())
                 .build(),
         };
-        #[cfg(feature = "memory-first-authoring")]
-        let storage = post_save_gc::open_mount(workspace.layout().root(), mount)?;
-        #[cfg(not(feature = "memory-first-authoring"))]
         let storage = mount()?;
         let before_manifest = read_open_image(
             &workspace.layout().manifest_path(),
@@ -297,10 +206,6 @@ impl DesktopProjectSession {
             manifest,
             access_mode,
             principal: local_principal(project, "desktop"),
-            #[cfg(feature = "memory-first-authoring")]
-            retry_collection_on_close: (access_mode == ProjectAccessMode::Writable
-                && authority.revision().value() > 1)
-                .into(),
             resource: Mutex::new(authority),
             command_ids: Mutex::new(SystemIdGenerator),
             external: Mutex::new(external),
@@ -370,8 +275,6 @@ impl DesktopProjectSession {
             command_ids: Mutex::new(SystemIdGenerator),
             external: Mutex::new(external),
             _lease: Some(lease),
-            #[cfg(feature = "memory-first-authoring")]
-            retry_collection_on_close: false.into(),
             read_admission: None,
         })
     }

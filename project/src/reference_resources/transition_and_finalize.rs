@@ -405,22 +405,6 @@ pub(super) fn into_resource_topology_endpoint(
     }
 }
 
-#[cfg(feature = "memory-first-authoring")]
-pub(in super::super) struct ResourceStage {
-    pub change: ProjectChangeSet,
-    pub catalog: refs::ObjectRef,
-    pub catalog_value: Arc<ResourceCatalog>,
-    pub settings: refs::ObjectRef,
-    pub settings_value: Arc<db::ProjectSettings>,
-    pub folders: refs::ObjectRef,
-    pub folders_value: Arc<refs::Folders>,
-    pub archive: refs::ObjectRef,
-    pub archive_value: Arc<refs::ResourceArchive>,
-    pub author: refs::Index,
-    pub images: refs::Index,
-    pub owners: BTreeMap<AssetId, refs::AuthorOwner>,
-    pub objects: refs::ObjectBatch,
-}
 
 pub(crate) fn is_topology_command(command: &ProjectCommand) -> bool {
     matches!(

@@ -157,23 +157,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         session.edit_session = loaded.cursor.session;
         session.edit_seq = loaded.cursor.seq;
         session.saved_through_seq = loaded.saved_through.seq;
-        #[cfg(feature = "memory-first-authoring")]
-        {
-            session.recovery_synced_seq = loaded.cursor.seq;
-        }
         session.published_state = Some(loaded.published);
         session.reference = Some(loaded.runtime);
-        #[cfg(feature = "memory-first-authoring")]
-        for (request, result) in loaded.receipts {
-            // A recovered historical receipt never captures today's body under
-            // its old cursor. Exact retained snapshots are loaded explicitly.
-            let command_id = request.command.command_id;
-            session.accepted_edit_ids.insert(command_id);
-            session
-                .edit_receipts
-                .insert(command_id, (request, result, None));
-            session.edit_receipt_order.push_back(command_id);
-        }
         session.last_publication = Some(session.reference_publication_receipt());
         Ok(session)
     }
@@ -253,21 +238,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         crate::resource_read::verify_head(storage, expected, context).await
     }
     pub(crate) fn require_reference_configuration_idle(&self) -> Result<(), ProjectCommandError> {
-        #[cfg(feature = "memory-first-authoring")]
-        if let Some(reference) = &self.reference {
-            if reference
-                .lane
-                .lock()
-                .map_err(|_| refs::invalid("publication lane poisoned"))?
-                .save
-                .is_some()
-            {
-                return Err(ProjectCommandError::new(
-                    ProjectErrorCode::OperationFailed,
-                    "Save Busy; configuration remains unchanged",
-                ));
-            }
-        }
         Ok(())
     }
     pub(crate) fn require_reference_acceptance_available(
@@ -593,35 +563,3 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     }
 }
 
-#[cfg(all(feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-impl ProjectResourceSession<cell_storage::DesktopFsStorage> {
-    pub(crate) fn queue_saved_object_collection(&self, root: &std::path::Path) {
-        let Some(runtime) = &self.reference else {
-            return;
-        };
-        if !runtime.head.head.supports_object_collection()
-            || self.access_mode != ProjectAccessMode::Writable
-        {
-            return;
-        }
-        let mount = match self.storage.project_mount_identity() {
-            Ok(Some(mount)) => mount,
-            Ok(None) => return,
-            Err(error) => {
-                eprintln!("Project object collection could not pin its mount: {error}");
-                return;
-            }
-        };
-        crate::open::post_save_gc::schedule(
-            root,
-            crate::open::post_save_gc::CollectionRequest {
-                project: runtime.project,
-                mount,
-                head: db::BlobId::for_bytes(&runtime.head.bytes),
-                generation: runtime.head.head.storage_generation,
-                limits: self.history.limits(),
-                adapters: self.domain_adapters.clone(),
-            },
-        );
-    }
-}

@@ -817,10 +817,10 @@ fn observed_copies(record: &RecoveryHistoryRecord) -> Vec<&ProjectWorkingCopy> {
     for op in &record.operations {
         match op {
             ProjectResourceOperation::SetWorkingCopy { before, after, .. } => {
-                out.extend(before.iter().chain(after).map(|v| v.as_ref()))
+                out.extend(before.iter().chain(after.iter()).map(|v| v.as_ref()))
             }
             ProjectResourceOperation::SetTombstone { before, after, .. } => {
-                for tomb in before.iter().chain(after) {
+                for tomb in before.iter().chain(after.iter()) {
                     out.extend(tomb.working_copies.values());
                 }
             }

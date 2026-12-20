@@ -353,10 +353,6 @@ where
         change: &ProjectChangeSet,
     ) -> Result<(), ProjectCommandError> {
         for operation in change.operations() {
-            #[cfg(feature = "memory-first-authoring")]
-            if let crate::ProjectResourceOperation::ApplyDomainDelta { asset, .. } = operation {
-                let _ = self.adapter_for(*asset)?;
-            }
             // Metadata-only creation has an implicit initial author document. Check
             // its format now, before publishing an asset the current Head cannot open.
             if let crate::ProjectResourceOperation::SetAsset {
@@ -409,13 +405,6 @@ where
     }
 
     pub(super) fn validate_request(&self, request: &ProjectCommandRequest) -> Result<(), ProjectCommandError> {
-        #[cfg(feature = "memory-first-authoring")]
-        if self.session_discard_pending() {
-            return Err(ProjectCommandError::new(
-                ProjectErrorCode::OperationFailed,
-                "explicit discard is active or needs original-request reconciliation",
-            ));
-        }
         if request.expected_revision != self.revision {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::RevisionConflict,

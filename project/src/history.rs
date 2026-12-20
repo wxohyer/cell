@@ -5,8 +5,6 @@ use cell_permission::{AuthorizationRequest, CapabilityId, PrincipalContext, Scop
 use cell_storage::{AsyncStorage, StorageCapabilities, StorageScheme};
 use db::{HistoryLimits, OperationHistory, OperationHistoryError};
 use serde::{Deserialize, Serialize};
-#[cfg(feature = "memory-first-authoring")]
-use std::collections::VecDeque;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -144,8 +142,6 @@ pub use author_read::{ProjectAuthorDocument, ProjectAuthorDocumentRequest};
 pub use import_staging::{
     ImportBudget, ImportRun, ImportRunId, ImportStats, SealedImport, StagedBlob,
 };
-#[cfg(feature = "memory-first-authoring")]
-pub use session_edit::PROJECT_SESSION_IMPORT_MAX_RECEIPT_BYTES;
 pub use session_edit::{
     ProjectAuthorRootLease, ProjectEditCursor, ProjectEditSessionId, ProjectSessionAuthorImage,
     ProjectSessionEditRequest, ProjectSessionEditResult, ProjectSessionEditStatus,
@@ -172,37 +168,12 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     revision: ProjectRevision,
     state_epoch: u64,
     author_lease_lifecycle: Arc<()>,
-    #[cfg(feature = "memory-first-authoring")]
-    review_allocation_epoch: u64,
     entrypoint_policy_generation: u64,
     entrypoint_policies: std::collections::BTreeMap<String, ProjectEntrypointPolicy>,
     edit_session: ProjectEditSessionId,
     edit_seq: u64,
     saved_through_seq: u64,
     published_state: Option<ProjectResourceState>,
-    #[cfg(feature = "memory-first-authoring")]
-    edit_receipts: BTreeMap<
-        crate::ProjectCommandId,
-        (
-            ProjectSessionEditRequest,
-            ProjectSessionEditResult,
-            Option<ProjectPreparedOutcomeTicket>,
-        ),
-    >,
-    #[cfg(feature = "memory-first-authoring")]
-    edit_receipt_order: VecDeque<crate::ProjectCommandId>,
-    #[cfg(feature = "memory-first-authoring")]
-    edit_delivery_refs: BTreeMap<crate::ProjectCommandId, session_receipt::AcceptedDelivery>,
-    #[cfg(feature = "memory-first-authoring")]
-    accepted_edit_ids: BTreeSet<crate::ProjectCommandId>,
-    #[cfg(feature = "memory-first-authoring")]
-    recovery_log: Option<crate::session_recovery::RecoveryLog>,
-    #[cfg(feature = "memory-first-authoring")]
-    recovery_pending: Vec<crate::session_recovery::PendingRecoveryFrame>,
-    #[cfg(feature = "memory-first-authoring")]
-    recovery_disabled: bool,
-    #[cfg(feature = "memory-first-authoring")]
-    recovery_synced_seq: u64,
     // Current consumer satisfies db's stable-charge/clone-isolation contract:
     // ProjectResourceOperation::transition borrows operation data with &self;
     // ProjectChangeSet's Arc::make_mut detaches semantic data on replay scratch.

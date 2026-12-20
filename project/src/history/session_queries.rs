@@ -22,32 +22,12 @@ where
             revision: ProjectRevision::INITIAL,
             author_lease_lifecycle: Arc::new(()),
             state_epoch: 0,
-            #[cfg(feature = "memory-first-authoring")]
-            review_allocation_epoch: 0,
             entrypoint_policy_generation: 0,
             entrypoint_policies: Default::default(),
             edit_session: SystemIdGenerator.generate(),
             edit_seq: 0,
             saved_through_seq: 0,
             published_state: None,
-            #[cfg(feature = "memory-first-authoring")]
-            edit_receipts: BTreeMap::new(),
-            #[cfg(feature = "memory-first-authoring")]
-            edit_receipt_order: VecDeque::new(),
-            #[cfg(feature = "memory-first-authoring")]
-            edit_delivery_refs: BTreeMap::new(),
-            #[cfg(feature = "memory-first-authoring")]
-            accepted_edit_ids: BTreeSet::new(),
-            #[cfg(feature = "memory-first-authoring")]
-            recovery_log: None,
-            #[cfg(feature = "memory-first-authoring")]
-            recovery_pending: Vec::new(),
-            #[cfg(feature = "memory-first-authoring")]
-            recovery_disabled: false,
-            #[cfg(feature = "memory-first-authoring")]
-            recovery_synced_seq: 0,
-            #[cfg(feature = "memory-first-authoring")]
-            recovery_restore_source: None,
             history: OperationHistory::new(limits),
             access_mode,
             recovery_required: false,
@@ -204,8 +184,6 @@ where
         if let Some(published) = &self.published_state {
             roots.push(serde_json::to_value(published)?);
         }
-        #[cfg(feature = "memory-first-authoring")]
-        roots.extend(self.save_flight_retention_roots()?);
         crate::retention::project_retention_report(&self.storage, &roots).await
     }
 
@@ -253,13 +231,6 @@ where
         adapter: Arc<dyn ProjectDomainAdapter>,
     ) -> Result<(), ProjectCommandError> {
         self.require_reference_configuration_idle()?;
-        #[cfg(feature = "memory-first-authoring")]
-        if self.session_discard_pending() {
-            return Err(ProjectCommandError::new(
-                ProjectErrorCode::OperationFailed,
-                "adapter change is blocked by the original discard flight",
-            ));
-        }
         if self
             .domain_adapters
             .iter()
@@ -279,13 +250,6 @@ where
         adapter: Arc<dyn ProjectDomainAdapter>,
     ) -> Result<(), ProjectCommandError> {
         self.require_reference_configuration_idle()?;
-        #[cfg(feature = "memory-first-authoring")]
-        if self.session_discard_pending() {
-            return Err(ProjectCommandError::new(
-                ProjectErrorCode::OperationFailed,
-                "adapter change is blocked by the original discard flight",
-            ));
-        }
         let Some(index) = self
             .domain_adapters
             .iter()
@@ -449,8 +413,6 @@ where
         // No await after this point: the Host disarms its write guard in the same poll.
         self.install_state(stored.state, stored.revision);
         self.author_lease_lifecycle = Arc::new(());
-        #[cfg(feature = "memory-first-authoring")]
-        self.edit_delivery_refs.clear();
         self.last_publication = Some(receipt);
         self.history.clear();
         self.recovery_required = false;

@@ -141,66 +141,7 @@ async fn persist_with_encoding<S: AsyncStorage>(
     }
 }
 
-#[cfg(feature = "memory-first-authoring")]
-pub(crate) struct RetainedAuthorInput<'a> {
-    pub(crate) published: &'a ProjectResourceState,
-    pub(crate) author: &'a ProjectResourceState,
-    pub(crate) revision: ProjectRevision,
-    pub(crate) cursor: crate::ProjectEditCursor,
-    pub(crate) saved_through: u64,
-    pub(crate) history: &'a db::OperationHistory<crate::ProjectChangeSet>,
-    pub(crate) accepted_ids: &'a BTreeSet<crate::ProjectCommandId>,
-}
 
-#[cfg(feature = "memory-first-authoring")]
-pub(crate) async fn persist_retained<S: AsyncStorage, F: FnOnce(BlobId)>(
-    storage: &S,
-    input: RetainedAuthorInput<'_>,
-    root_before_store: F,
-) -> Result<Vec<u8>, ProjectCommitError> {
-    let RetainedAuthorInput {
-        published,
-        author,
-        revision,
-        cursor: crate::ProjectEditCursor { session, seq },
-        saved_through,
-        history,
-        accepted_ids,
-    } = input;
-    persist_readable(storage, author, revision).await?;
-    let (undo, redo) = history.entries_for_backup();
-    let retained = RetainedAuthor {
-        catalog: author.catalog.clone(),
-        record: record(author, revision),
-        session,
-        seq,
-        saved_through,
-        undo: undo
-            .iter()
-            .map(crate::ProjectChangeSet::recovery_record)
-            .collect(),
-        redo: redo
-            .iter()
-            .map(crate::ProjectChangeSet::recovery_record)
-            .collect(),
-        accepted_ids: accepted_ids.clone(),
-    };
-    let bytes = crate::publication::readable_json_bytes(&retained)?;
-    if bytes.len() > 512 * 1024 * 1024 {
-        return Err(error("retained Settings author root exceeds budget"));
-    }
-    let publisher = ProjectPublisher::new(BorrowedStorage(storage));
-    root_before_store(BlobId::for_bytes(&bytes));
-    let hash = publisher.store_object(&bytes).await?;
-    let mut published_record = record(published, revision);
-    published_record.retained_author = Some(RetainedRootRef {
-        blob: hash,
-        len: bytes.len() as u64,
-        session,
-        seq,
-    });
-    crate::publication::readable_json_bytes(&published_record)
-}
 
 async fn resolve<S: AsyncStorage>(
     publisher: &ProjectPublisher<S>,

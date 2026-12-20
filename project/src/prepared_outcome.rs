@@ -276,41 +276,6 @@ impl PreparedOutcomes {
     }
 }
 impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
-    #[cfg(feature = "memory-first-authoring")]
-    pub fn prepared_session_edit_outcome(
-        &self,
-        principal: &PrincipalContext,
-        ticket: &ProjectPreparedOutcomeTicket,
-        expected: ProjectEditCursor,
-    ) -> Result<Option<ProjectSessionEditResult>, ProjectCommandError> {
-        self.authorize(principal, "project.view")?;
-        if ticket.0.principal != principal.principal() {
-            return Err(ProjectCommandError::new(
-                ProjectErrorCode::PermissionDenied,
-                "prepared author outcome belongs to another principal",
-            ));
-        }
-        if !self
-            .prepared_outcomes
-            .owns(ticket, self.state.catalog.project_id)
-        {
-            return Ok(None);
-        }
-        let Some((request, result, Some(binding))) = self.edit_receipts.get(&ticket.command_id())
-        else {
-            return Ok(None);
-        };
-        if !binding.same_preparation(ticket)
-            || request.expected != expected
-            || request.command.principal != *principal
-        {
-            return Ok(None);
-        }
-        // Author receipt is complete: authorize every affected asset before
-        // returning any body, dependency, name or path from its original Diff.
-        self.authorize_session_result_changes(principal, &result.changes)?;
-        Ok(Some(result.clone()))
-    }
     /// Metadata-only observation. No storage reads, recovery writes, body comparisons or replay.
     pub fn prepared_command_outcome(
         &self,

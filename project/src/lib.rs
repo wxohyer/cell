@@ -90,13 +90,6 @@ pub mod history_payloads;
 
 /// Automatic publication retains the author Undo/Redo branch; explicit Save
 /// keeps the existing reversible publication checkpoint.
-#[cfg(feature = "memory-first-authoring")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ProjectSessionSaveHistory {
-    Checkpoint,
-    Preserve,
-}
 mod host;
 mod identity;
 mod import_graph;
@@ -218,8 +211,6 @@ pub use explorer_projection::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use external::{DesktopProjectWatcher, ProjectExternalChangeError, ProjectExternalChangeState};
-#[cfg(feature = "memory-first-authoring")]
-pub use history::PROJECT_SESSION_IMPORT_MAX_RECEIPT_BYTES;
 pub use history::{
     ASSET_QUERY_MAX_BYTES, ASSET_QUERY_MAX_LIMIT, ASSET_QUERY_MAX_SCANNED,
     ASSET_QUERY_SCHEMA_VERSION, AuthorizedAssetEntry, ProjectAssetPage, ProjectAssetQuery,

@@ -23,8 +23,6 @@ pub(crate) use metadata_and_topology::{
 #[cfg(test)]
 use metadata_and_topology::{project_owned_resource_metadata, reserve_active_business_records};
 
-#[cfg(feature = "memory-first-authoring")]
-pub(super) use transition_and_finalize::ResourceStage;
 pub(crate) use transition_and_finalize::{
     allocation_eq, archive_from_state, copy_allocation, finalize_reference_resource_change,
     is_topology_command, normalize_copy_proposal, rebuild_and_finalize_owned_candidate,

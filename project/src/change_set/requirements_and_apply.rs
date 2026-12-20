@@ -177,39 +177,6 @@ impl ProjectChangeSet {
         self.operations.push(operation);
     }
 
-    #[cfg(feature = "memory-first-authoring")]
-    pub(crate) fn append_review_initial_copy(
-        &mut self,
-        catalog: &db::ResourceCatalog,
-        asset: AssetId,
-        copy: ProjectWorkingCopy,
-    ) {
-        self.operations
-            .push(ProjectResourceOperation::SetWorkingCopy {
-                asset,
-                before: None,
-                after: Some(Box::new(copy)),
-            });
-        Arc::make_mut(&mut self.forward_changes)
-            .push(ProjectChange::WorkingCopyChanged { asset, dirty: true });
-        Arc::make_mut(&mut self.reverse_changes).insert(
-            0,
-            ProjectChange::WorkingCopyChanged {
-                asset,
-                dirty: false,
-            },
-        );
-        let forward =
-            crate::authorization::requirements(catalog, self.operations(), &self.capability, false);
-        let reverse =
-            crate::authorization::requirements(catalog, self.operations(), &self.capability, true);
-        self.forward_requirements.extend(forward);
-        self.reverse_requirements.extend(reverse);
-        self.forward_requirements.sort();
-        self.forward_requirements.dedup();
-        self.reverse_requirements.sort();
-        self.reverse_requirements.dedup();
-    }
 
     /// 仅冷重放的原单领域constructor，尚未附加StoredEntry/外部来源的局部包装。
     /// 双Diff的深堆另行穷举；typed delta来自已收费codec输入，Full文档须另核共享Arc。

@@ -111,18 +111,6 @@ impl HistoryAdmissionTask {
                 if self.step()? == ProjectionStep::Ready {
                     return Ok(());
                 }
-                #[cfg(all(test, feature = "memory-first-authoring"))]
-                if turn == 0 {
-                    let project = self
-                        .0
-                        .lock()
-                        .map_err(|_| invalid("history admission poisoned"))?
-                        .project;
-                    #[cfg(not(target_arch = "wasm32"))]
-                    crate::open::reference_save_projection_port_tests::reference_history_admission_port_tests::history_turn_gate(project).await;
-                    #[cfg(target_arch = "wasm32")]
-                    crate::web_session::reference_save_projection_port_tests::reference_history_admission_port_tests::history_turn_gate(project).await;
-                }
                 let _ = turn;
             }
         }

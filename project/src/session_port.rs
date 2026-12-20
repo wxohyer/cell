@@ -154,43 +154,11 @@ pub trait ProjectSessionQueryPort {
     }
     /// Observe one original command under the bound Session principal and current
     /// permissions. This memory-only query never republishes or retries a write.
-    #[cfg(feature = "memory-first-authoring")]
-    fn query_command_result(
-        &self,
-        _query: &crate::ProjectCommandResultQuery,
-        _context: &cell_storage::OperationContext,
-    ) -> Result<crate::ProjectCommandResultState, ProjectSessionPortError> {
-        Err(ProjectSessionPortError::new(
-            ProjectSessionErrorCode::Unsupported,
-            "query original command result",
-            "provider has no original command result query",
-        ))
-    }
 
     /// Reauthorize a typed Core result before exposing an existing Host cache.
     /// It retains no original payload and never resurrects retired details.
-    #[cfg(feature = "memory-first-authoring")]
-    fn command_result_availability(
-        &self,
-        _command_id: crate::ProjectCommandId,
-        _context: &cell_storage::OperationContext,
-    ) -> Result<crate::ProjectCommandResultAvailability, ProjectSessionPortError> {
-        Err(ProjectSessionPortError::new(
-            ProjectSessionErrorCode::Unsupported,
-            "authorize original command result",
-            "provider has no original command result authorization",
-        ))
-    }
 
     /// Original accepted receipt, never a disk-only NotApplied inference. None is unknown.
-    #[cfg(feature = "memory-first-authoring")]
-    fn prepared_session_edit_outcome<'a>(
-        &'a self,
-        _ticket: &'a crate::ProjectPreparedOutcomeTicket,
-        _expected_edit: crate::ProjectEditCursor,
-    ) -> ProjectSessionFuture<'a, Option<crate::ProjectSessionEditResult>> {
-        unsupported_import("prepared session edit outcome")
-    }
     /// Presentation capability only; virtual and remote providers have no OS path.
     fn supports_local_paths(&self) -> bool {
         false
@@ -290,186 +258,17 @@ pub trait ProjectSessionQueryPort {
         ))
     }
 
-    #[cfg(feature = "memory-first-authoring")]
-    fn edit_cursor(&self) -> Result<crate::ProjectEditCursor, ProjectSessionPortError> {
-        Err(ProjectSessionPortError::new(
-            ProjectSessionErrorCode::Unsupported,
-            "edit cursor",
-            "provider has no memory-first author session",
-        ))
-    }
     /// Trusted host query; no body reads, codecs, storage, history or cursor changes.
     /// Unsupported/Busy is not permission to release an author authority.
-    #[cfg(feature = "memory-first-authoring")]
-    fn session_is_fully_published(
-        &self,
-        _project: db::ProjectId,
-        _expected: crate::ProjectEditCursor,
-    ) -> Result<bool, ProjectSessionPortError> {
-        Err(ProjectSessionPortError::new(
-            ProjectSessionErrorCode::Unsupported,
-            "session publication state",
-            "provider has no authoritative publication-state query",
-        ))
-    }
 
     /// Exact, current-policy memory observation, also valid while publication is uncertain.
-    #[cfg(feature = "memory-first-authoring")]
-    fn query_session_lifecycle(
-        &self,
-        _project: db::ProjectId,
-        _expected_revision: crate::ProjectRevision,
-        _expected_cursor: crate::ProjectEditCursor,
-    ) -> Result<crate::ProjectSessionLifecycleStatus, ProjectSessionPortError> {
-        Err(ProjectSessionPortError::new(
-            ProjectSessionErrorCode::Unsupported,
-            "query session lifecycle",
-            "provider has no authoritative lifecycle status",
-        ))
-    }
 
-    #[cfg(feature = "memory-first-authoring")]
-    fn session_edit_result_byte_page(
-        &self,
-        _reference: &crate::ProjectChangeSetRef,
-        _offset: usize,
-        _limit: usize,
-        _max_bytes: usize,
-    ) -> Result<crate::ProjectSessionResultBytePage, ProjectSessionPortError> {
-        Err(ProjectSessionPortError::new(
-            ProjectSessionErrorCode::Unsupported,
-            "read session result byte page",
-            "provider has no retained result byte delivery",
-        ))
-    }
 
-    #[cfg(feature = "memory-first-authoring")]
-    fn session_edit_change_page(
-        &self,
-        _reference: &crate::ProjectChangeSetRef,
-        _offset: usize,
-        _limit: usize,
-        _max_bytes: usize,
-    ) -> Result<crate::ProjectSessionChangePage, ProjectSessionPortError> {
-        Err(ProjectSessionPortError::new(
-            ProjectSessionErrorCode::Unsupported,
-            "read session change page",
-            "provider has no retained change delivery",
-        ))
-    }
 
-    #[cfg(feature = "memory-first-authoring")]
-    fn session_author_root_lease(
-        &self,
-        _project: db::ProjectId,
-        _asset: db::AssetId,
-        _expected_published: crate::ProjectRevision,
-        _expected_cursor: crate::ProjectEditCursor,
-        _max_retained_bytes: u64,
-    ) -> Result<crate::ProjectAuthorRootLease, ProjectSessionPortError> {
-        Err(ProjectSessionPortError::new(
-            ProjectSessionErrorCode::Unsupported,
-            "session author root lease",
-            "provider has no local author root lease",
-        ))
-    }
-    #[cfg(feature = "memory-first-authoring")]
-    fn validate_author_root_lease(
-        &self,
-        _lease: &crate::ProjectAuthorRootLease,
-    ) -> Result<(), ProjectSessionPortError> {
-        Err(ProjectSessionPortError::new(
-            ProjectSessionErrorCode::Unsupported,
-            "read author root lease",
-            "provider cannot reauthorize an author root lease",
-        ))
-    }
 
     /// 原 Session 的 exact-known-revision 凭证；不自动选择 logical/Published Saved。
-    #[cfg(feature = "memory-first-authoring")]
-    fn session_saved_root_lease(
-        &self,
-        _request: crate::ProjectFullSavedReadRequest,
-        _max_retained_bytes: u64,
-    ) -> Result<crate::ProjectSavedRootLease, ProjectSessionPortError> {
-        Err(ProjectSessionPortError::new(
-            ProjectSessionErrorCode::Unsupported,
-            "session saved root lease",
-            "provider has no exact Saved root lease",
-        ))
-    }
-    #[cfg(feature = "memory-first-authoring")]
-    fn validate_saved_root_lease<'a>(
-        &'a self,
-        _lease: &'a crate::ProjectSavedRootLease,
-        _context: &'a cell_storage::OperationContext,
-        _meter: &'a mut crate::ProjectSavedDocumentReadMeter,
-    ) -> ProjectSessionFuture<'a, ()> {
-        Box::pin(async {
-            Err(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::Unsupported,
-                "validate saved root lease",
-                "provider has no exact Saved root validator",
-            ))
-        })
-    }
-    #[cfg(feature = "memory-first-authoring")]
-    fn read_saved_root_full<'a>(
-        &'a self,
-        _lease: &'a crate::ProjectSavedRootLease,
-        _context: &'a cell_storage::OperationContext,
-        _meter: &'a mut crate::ProjectSavedDocumentReadMeter,
-    ) -> ProjectSessionFuture<'a, crate::ProjectResourceBlob> {
-        Box::pin(async {
-            Err(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::Unsupported,
-                "read saved root full",
-                "provider has no exact Saved Full reader",
-            ))
-        })
-    }
 
-    #[cfg(feature = "memory-first-authoring")]
-    fn session_author_image(
-        &self,
-        _project: db::ProjectId,
-        _asset: db::AssetId,
-        _expected_published: crate::ProjectRevision,
-        _expected_cursor: crate::ProjectEditCursor,
-        _max_bytes: u64,
-    ) -> Result<crate::ProjectSessionAuthorImage, ProjectSessionPortError> {
-        Err(ProjectSessionPortError::new(
-            ProjectSessionErrorCode::Unsupported,
-            "session author image",
-            "provider has no local author working set",
-        ))
-    }
-    #[cfg(feature = "memory-first-authoring")]
-    fn recovery_candidates(
-        &self,
-    ) -> ProjectSessionFuture<'_, Vec<crate::session_recovery::RecoveryCandidate>> {
-        Box::pin(async {
-            Err(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::Unsupported,
-                "recovery candidates",
-                "provider has no session recovery discovery",
-            ))
-        })
-    }
     /// Read-only authoritative reconciliation of a lost restore reply on this provider.
-    #[cfg(feature = "memory-first-authoring")]
-    fn reconcile_session_recovery(
-        &self,
-        _request: crate::session_recovery::RecoveryReconciliationRequest,
-    ) -> ProjectSessionFuture<'_, crate::session_recovery::RecoveryRestoreReport> {
-        Box::pin(async {
-            Err(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::Unsupported,
-                "reconcile session recovery",
-                "provider has no authoritative recovery reconciliation query",
-            ))
-        })
-    }
     /// Domain-declared ownership companions of a bounded resource selection at one revision.
     /// Exact inventory for portable closure queries. Paged providers may report
     /// Busy until the authorized directory is complete at the original source.
@@ -908,42 +707,8 @@ pub trait ProjectSessionAdapterPort {
 pub trait ProjectSessionCommandPort {
     /// Explicit project-wide discard. A real success clears author Undo/Redo;
     /// exact original request reconciliation is required after an unknown result.
-    #[cfg(feature = "memory-first-authoring")]
-    fn discard_all_session_edits(
-        &self,
-        _command_id: crate::ProjectCommandId,
-        _label: String,
-        _project: db::ProjectId,
-        _expected_revision: crate::ProjectRevision,
-        _expected_cursor: crate::ProjectEditCursor,
-    ) -> ProjectSessionFuture<'_, crate::ProjectSessionDiscardResult> {
-        Box::pin(async {
-            Err(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::Unsupported,
-                "discard all session edits",
-                "provider has no explicit project-wide discard",
-            ))
-        })
-    }
 
     /// Reconcile only an existing original discard flight; never create or publish a new one.
-    #[cfg(feature = "memory-first-authoring")]
-    fn reconcile_discard_all_session_edits(
-        &self,
-        _command_id: crate::ProjectCommandId,
-        _label: String,
-        _project: db::ProjectId,
-        _expected_revision: crate::ProjectRevision,
-        _expected_cursor: crate::ProjectEditCursor,
-    ) -> ProjectSessionFuture<'_, crate::ProjectSessionDiscardResult> {
-        Box::pin(async {
-            Err(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::Unsupported,
-                "reconcile discard all session edits",
-                "provider has no original discard reconciliation",
-            ))
-        })
-    }
 
     /// Execute a command (including history) against the caller's original published revision.
     /// Providers must not replace this baseline with the revision at dispatch time.
@@ -961,297 +726,27 @@ pub trait ProjectSessionCommandPort {
             ))
         })
     }
-    #[cfg(feature = "memory-first-authoring")]
-    fn accept_session_edit(
-        &self,
-        _command_id: crate::ProjectCommandId,
-        _command: ProjectCommand,
-        _label: String,
-        _expected_published_revision: crate::ProjectRevision,
-        _expected_edit: crate::ProjectEditCursor,
-    ) -> ProjectSessionFuture<'_, crate::ProjectSessionEditResult> {
-        Box::pin(async {
-            Err(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::Unsupported,
-                "accept session edit",
-                "provider has no memory-first author session",
-            ))
-        })
-    }
 
-    #[cfg(feature = "memory-first-authoring")]
-    fn accept_session_edit_receipt(
-        &self,
-        _command_id: crate::ProjectCommandId,
-        _command: ProjectCommand,
-        _label: String,
-        _expected_published_revision: crate::ProjectRevision,
-        _expected_edit: crate::ProjectEditCursor,
-    ) -> ProjectSessionFuture<'_, crate::ProjectSessionEditReceipt> {
-        Box::pin(async {
-            Err(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::Unsupported,
-                "accept session edit receipt",
-                "provider has no bounded acceptance delivery",
-            ))
-        })
-    }
-    #[cfg(feature = "memory-first-authoring")]
-    fn apply_prepared_session_edit_receipt(
-        &self,
-        _plan: crate::ProjectPreparedSessionEdit,
-    ) -> ProjectSessionFuture<'_, crate::ProjectSessionEditReceipt> {
-        Box::pin(async {
-            Err(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::Unsupported,
-                "apply prepared session edit receipt",
-                "provider has no bounded acceptance delivery",
-            ))
-        })
-    }
 
     /// Prepare an ordinary author edit at the original published/cursor baseline.
-    #[cfg(feature = "memory-first-authoring")]
-    fn prepare_session_edit(
-        &self,
-        _command_id: crate::ProjectCommandId,
-        _command: ProjectCommand,
-        _label: String,
-        _expected_published_revision: crate::ProjectRevision,
-        _expected_edit: crate::ProjectEditCursor,
-    ) -> ProjectSessionFuture<'_, crate::ProjectPreparedSessionEdit> {
-        Box::pin(async {
-            Err(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::Unsupported,
-                "prepare session edit",
-                "provider has no reviewed author protocol",
-            ))
-        })
-    }
 
     /// Consume the original ordinary review; never route it through durable/sealed apply.
-    #[cfg(feature = "memory-first-authoring")]
-    fn apply_prepared_session_edit(
-        &self,
-        _plan: crate::ProjectPreparedSessionEdit,
-    ) -> ProjectSessionFuture<'_, crate::ProjectSessionEditResult> {
-        Box::pin(async {
-            Err(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::Unsupported,
-                "apply prepared session edit",
-                "provider has no reviewed author protocol",
-            ))
-        })
-    }
 
     /// Consume an opaque, reviewed sealed import without publishing other author edits.
-    #[cfg(feature = "memory-first-authoring")]
-    fn prepare_session_save(
-        &self,
-        _command_id: crate::ProjectCommandId,
-        _asset: Option<db::AssetId>,
-        _label: String,
-        _expected_published_revision: crate::ProjectRevision,
-        _expected_edit: crate::ProjectEditCursor,
-    ) -> ProjectSessionFuture<'_, crate::ProjectPreparedSessionSave> {
-        Box::pin(async {
-            Err(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::Unsupported,
-                "prepare session save",
-                "provider has no reviewed save protocol",
-            ))
-        })
-    }
     /// Scope and history policy are one reviewed command binding. Providers
     /// without explicit Preserve support must reject it, never widen the scope.
-    #[cfg(feature = "memory-first-authoring")]
-    fn prepare_session_save_scoped_with_history(
-        &self,
-        command_id: crate::ProjectCommandId,
-        scope: crate::ProjectSessionSaveScope,
-        history: crate::ProjectSessionSaveHistory,
-        label: String,
-        revision: crate::ProjectRevision,
-        cursor: crate::ProjectEditCursor,
-    ) -> ProjectSessionFuture<'_, crate::ProjectPreparedSessionSave> {
-        if history == crate::ProjectSessionSaveHistory::Checkpoint {
-            self.prepare_session_save_scoped(command_id, scope, label, revision, cursor)
-        } else {
-            Box::pin(async {
-                Err(ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::Unsupported,
-                    "prepare scoped save with history",
-                    "provider has no scoped Preserve publication",
-                ))
-            })
-        }
-    }
     /// Explicit publication scope. Settings never aliases an absent document.
-    #[cfg(feature = "memory-first-authoring")]
-    fn prepare_session_save_scoped(
-        &self,
-        command_id: crate::ProjectCommandId,
-        scope: crate::ProjectSessionSaveScope,
-        label: String,
-        revision: crate::ProjectRevision,
-        cursor: crate::ProjectEditCursor,
-    ) -> ProjectSessionFuture<'_, crate::ProjectPreparedSessionSave> {
-        match scope {
-            crate::ProjectSessionSaveScope::Project => {
-                self.prepare_session_save(command_id, None, label, revision, cursor)
-            }
-            crate::ProjectSessionSaveScope::Document(asset) => {
-                self.prepare_session_save(command_id, Some(asset), label, revision, cursor)
-            }
-            crate::ProjectSessionSaveScope::Settings => Box::pin(async {
-                Err(ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::Unsupported,
-                    "prepare settings save",
-                    "provider has no Settings publication scope",
-                ))
-            }),
-        }
-    }
-    #[cfg(feature = "memory-first-authoring")]
-    fn save_settings_session_edits(
-        &self,
-        command_id: crate::ProjectCommandId,
-        label: String,
-        revision: crate::ProjectRevision,
-        cursor: crate::ProjectEditCursor,
-    ) -> ProjectSessionFuture<'_, crate::ProjectSessionSaveResult> {
-        Box::pin(async move {
-            let plan = self
-                .prepare_session_save_scoped(
-                    command_id,
-                    crate::ProjectSessionSaveScope::Settings,
-                    label,
-                    revision,
-                    cursor,
-                )
-                .await?;
-            self.apply_prepared_session_save(plan).await
-        })
-    }
 
-    #[cfg(feature = "memory-first-authoring")]
-    fn apply_prepared_session_save(
-        &self,
-        _plan: crate::ProjectPreparedSessionSave,
-    ) -> ProjectSessionFuture<'_, crate::ProjectSessionSaveResult> {
-        Box::pin(async {
-            Err(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::Unsupported,
-                "apply prepared session save",
-                "provider has no reviewed save protocol",
-            ))
-        })
-    }
 
     /// Consume an opaque, reviewed sealed import without publishing other author edits.
-    #[cfg(feature = "memory-first-authoring")]
-    fn accept_prepared_session_edit(
-        &self,
-        _plan: crate::ProjectPreparedCommand,
-        _expected_edit: crate::ProjectEditCursor,
-    ) -> ProjectSessionFuture<'_, crate::ProjectSessionEditResult> {
-        Box::pin(async {
-            Err(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::Unsupported,
-                "accept prepared session edit",
-                "provider has no memory-first sealed import protocol",
-            ))
-        })
-    }
 
     /// Publish with an explicit history policy. Providers must not silently
     /// turn automatic publication into a manual Save checkpoint.
-    #[cfg(feature = "memory-first-authoring")]
-    fn save_all_session_edits_with_history(
-        &self,
-        command_id: crate::ProjectCommandId,
-        label: String,
-        expected_published_revision: crate::ProjectRevision,
-        expected_edit: crate::ProjectEditCursor,
-        history: crate::ProjectSessionSaveHistory,
-    ) -> ProjectSessionFuture<'_, crate::ProjectSessionSaveResult> {
-        if history == crate::ProjectSessionSaveHistory::Checkpoint {
-            return self.save_all_session_edits(
-                command_id,
-                label,
-                expected_published_revision,
-                expected_edit,
-            );
-        }
-        Box::pin(async {
-            Err(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::Unsupported,
-                "automatic session publication",
-                "provider has no history-preserving publication protocol",
-            ))
-        })
-    }
 
-    #[cfg(feature = "memory-first-authoring")]
-    fn save_all_session_edits(
-        &self,
-        _command_id: crate::ProjectCommandId,
-        _label: String,
-        _expected_published_revision: crate::ProjectRevision,
-        _expected_edit: crate::ProjectEditCursor,
-    ) -> ProjectSessionFuture<'_, crate::ProjectSessionSaveResult> {
-        Box::pin(async {
-            Err(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::Unsupported,
-                "save all session edits",
-                "provider has no memory-first save protocol",
-            ))
-        })
-    }
 
     /// Save one document without committing other dirty document revisions.
-    #[cfg(feature = "memory-first-authoring")]
-    fn save_document_session_edits(
-        &self,
-        _command_id: crate::ProjectCommandId,
-        _asset: db::AssetId,
-        _label: String,
-        _expected_published_revision: crate::ProjectRevision,
-        _expected_edit: crate::ProjectEditCursor,
-    ) -> ProjectSessionFuture<'_, crate::ProjectSessionSaveResult> {
-        Box::pin(async {
-            Err(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::Unsupported,
-                "save document session edits",
-                "provider has no scoped memory-first save protocol",
-            ))
-        })
-    }
 
-    #[cfg(feature = "memory-first-authoring")]
-    fn flush_session_recovery(&self) -> ProjectSessionFuture<'_, u64> {
-        Box::pin(async {
-            Err(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::Unsupported,
-                "flush session recovery",
-                "provider has no session recovery protocol",
-            ))
-        })
-    }
 
-    #[cfg(feature = "memory-first-authoring")]
-    fn restore_session_recovery(
-        &self,
-        _paths: Vec<cell_storage::VirtualPath>,
-    ) -> ProjectSessionFuture<'_, crate::session_recovery::RecoveryRestoreReport> {
-        Box::pin(async {
-            Err(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::Unsupported,
-                "restore session recovery",
-                "provider has no session recovery restoration",
-            ))
-        })
-    }
     fn begin_import(
         &self,
         _budget: crate::ImportBudget,
@@ -1347,26 +842,6 @@ fn unsupported_import<T>(operation: &'static str) -> ProjectSessionFuture<'stati
     })
 }
 
-#[cfg(feature = "memory-first-authoring")]
-pub(crate) fn recovery_port_error(
-    operation: &'static str,
-    error: crate::session_recovery::RecoveryLogError,
-) -> ProjectSessionPortError {
-    use crate::session_recovery::RecoveryLogError;
-    let code = match &error {
-        RecoveryLogError::Reference(error) => project_error_code(error.code),
-        RecoveryLogError::Budget => ProjectSessionErrorCode::BudgetExceeded,
-        RecoveryLogError::Precondition | RecoveryLogError::Sequence => {
-            ProjectSessionErrorCode::RevisionConflict
-        }
-        RecoveryLogError::Unsupported => ProjectSessionErrorCode::Unsupported,
-        RecoveryLogError::Validation | RecoveryLogError::Corrupt => {
-            ProjectSessionErrorCode::RecoveryRequired
-        }
-        RecoveryLogError::Storage(_) => ProjectSessionErrorCode::StorageUnavailable,
-    };
-    ProjectSessionPortError::new(code, operation, error.to_string())
-}
 
 pub(crate) fn storage_port_error(
     operation: &'static str,

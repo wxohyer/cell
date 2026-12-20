@@ -35,34 +35,11 @@ pub struct DesktopProjectSession {
     command_ids: Mutex<SystemIdGenerator>,
     external: Mutex<DesktopProjectWatcher>,
     _lease: Option<std::sync::Arc<Mutex<ProjectWriteLease>>>,
-    #[cfg(feature = "memory-first-authoring")]
-    retry_collection_on_close: std::sync::atomic::AtomicBool,
     // Last: all native Session owners retire before this same read-scope handle.
     read_admission: Option<crate::ProjectReadAdmissionHandle>,
 }
 
-#[cfg(feature = "memory-first-authoring")]
-impl DesktopProjectSession {
-    fn queue_collection_after_save(&self, authority: &ProjectResourceSession<DesktopFsStorage>) {
-        authority.queue_saved_object_collection(&self.root);
-        self.retry_collection_on_close
-            .store(false, std::sync::atomic::Ordering::Relaxed);
-    }
-}
 
-#[cfg(feature = "memory-first-authoring")]
-impl Drop for DesktopProjectSession {
-    fn drop(&mut self) {
-        // A previous process may have exited mid-sweep. While this reopened
-        // Session is alive its mount prevents deletion, and the foreground
-        // opener has just performed the same cold recovery verification.
-        if *self.retry_collection_on_close.get_mut()
-            && let Ok(authority) = self.resource.get_mut()
-        {
-            authority.queue_saved_object_collection(&self.root);
-        }
-    }
-}
 
 
 #[derive(Debug, thiserror::Error)]

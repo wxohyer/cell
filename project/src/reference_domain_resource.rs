@@ -148,50 +148,6 @@ impl PreparedCanonical {
     pub(super) fn owner(&self) -> db::AssetId {
         self.owner
     }
-    #[cfg(feature = "memory-first-authoring")]
-    pub(super) fn validate<'a>(
-        &'a self,
-        input: &super::reference_resource_prepare::ResourcePreparationInput,
-        owner: db::AssetId,
-        copy: &ProjectWorkingCopy,
-        codec: &refs::CodecIdentity,
-    ) -> Result<&'a ProjectDocumentBytes, ProjectCommandError> {
-        let ProjectCommand::ApplySemanticAction { asset, .. } = &input.request.command.command
-        else {
-            return Err(refs::invalid(
-                "prepared canonical requires its original resource action",
-            ));
-        };
-        let before = input
-            .source
-            .working_copies
-            .get(&owner)
-            .ok_or_else(|| refs::invalid("prepared canonical source owner"))?;
-        refs::require(
-            self.project == input.source.catalog.project_id
-                && self.command_id == input.request.command.command_id
-                && self.source_cursor == input.request.expected
-                && self.change_id == input.change_id
-                && self.owner == owner
-                && *asset == owner
-                && before.bytes.root_identity() == self.before_root
-                && before.revision == self.before_revision
-                && self.before_revision.checked_add(1) == Some(self.after_revision)
-                && copy.revision == self.after_revision
-                && copy.domain.as_str() == self.codec.domain
-                && codec == &self.codec
-                && copy.bytes.root_identity() == self.bytes.root_identity()
-                && copy.bytes.ptr_eq(&self.bytes)
-                && self.bytes.is_materialized()
-                && self.bytes.size_upper_bound() as u64 == self.length
-                && self
-                    .bytes
-                    .working_state()
-                    .is_some_and(|root| root.schema() == self.codec.working_schema),
-            "prepared canonical original project/CID/source/change/owner/root/revision/codec/body binding",
-        )?;
-        Ok(&self.bytes)
-    }
     #[cfg(test)]
     pub(super) fn corrupt_for_test(&mut self, field: &str) {
         match field {

@@ -1,5 +1,9 @@
 
-#![allow(dead_code)]
+#[cfg(target_arch = "wasm32")]
+use cell_storage::{
+    AsyncStorage, ByteRange, OperationContext, StorageCapabilities, StorageFuture, StorageMetadata,
+    StorageMutation, StorageScheme, VirtualPath,
+};
 use cell_storage::StorageError;
 use db::BlobId;
 
@@ -13,12 +17,6 @@ pub struct ProjectPublicationReceipt {
     /// Exact Head storage image written by publication or observed while opening.
     /// `paths[HEAD]` remains the canonical semantic Head digest used by reads.
     pub head_storage_image: Option<BlobId>,
-}
-
-#[derive(Clone, Debug, Default)]
-pub(crate) struct ExternalPublicationInputs {
-    pub expected: std::collections::BTreeMap<String, Option<BlobId>>,
-    pub content: std::collections::BTreeMap<String, Option<Vec<u8>>>,
 }
 
 #[allow(clippy::too_many_arguments)]

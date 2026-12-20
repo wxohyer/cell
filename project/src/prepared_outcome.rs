@@ -1,5 +1,4 @@
 //! Bounded, session-local evidence of actual prepared apply attempts. Never author state.
-#![allow(dead_code)]
 use super::*;
 use cell_permission::PrincipalId;
 use std::sync::Weak;

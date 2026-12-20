@@ -145,7 +145,6 @@ pub enum Command {
     ResourcePackageCancel { prepared: Option<String> },
     ResourcePackageExport,
     ProjectCreate,
-    ProjectRecoverCreation,
     ProjectOpen,
     ProjectCompact,
     ProjectRecoveryInfo,
@@ -274,8 +273,7 @@ impl Command {
                 | Self::ResourcePackageCancel { .. }
                 | Self::ResourcePackageExport
                 | Self::ProjectCreate
-                | Self::ProjectRecoverCreation
-                | Self::ProjectOpen
+                    | Self::ProjectOpen
                 | Self::Validate
                 | Self::Publish
                 | Self::AssetList

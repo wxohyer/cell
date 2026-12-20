@@ -2,7 +2,6 @@
 //!
 //! The port owns no ledger, Project permission or author state. A successful
 //! call covers only the declared layout, not future/JSON/native private heaps.
-#![allow(dead_code)]
 use std::{fmt, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,13 +67,16 @@ impl fmt::Debug for ProjectReadAdmissionHandle {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
+    #[cfg(test)]
     use super::*;
+    #[cfg(test)]
     use std::{
         fs::{File, Metadata},
         io::{self, Read},
         path::Path,
     };
 
+    #[cfg(test)]
     #[derive(Debug)]
     pub(crate) enum FiniteFdReadError {
         Io(io::Error),
@@ -88,6 +90,7 @@ mod native {
         Capacity { requested: usize, actual: usize },
         NotRegularFile,
     }
+    #[cfg(test)]
     impl fmt::Display for FiniteFdReadError {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             match self {
@@ -121,6 +124,7 @@ mod native {
             }
         }
     }
+    #[cfg(test)]
     impl std::error::Error for FiniteFdReadError {
         fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
             match self {
@@ -130,12 +134,14 @@ mod native {
             }
         }
     }
+    #[cfg(test)]
     impl From<io::Error> for FiniteFdReadError {
         fn from(error: io::Error) -> Self {
             Self::Io(error)
         }
     }
     // Conservative known value layouts, not OS File/runtime/allocator internals.
+    #[cfg(test)]
     fn known_raw_layout(bytes: u64) -> Result<(usize, u64), FiniteFdReadError> {
         let controls = std::mem::size_of::<Vec<u8>>() as u64
             + std::mem::size_of::<File>() as u64
@@ -155,6 +161,7 @@ mod native {
     /// None preserves the former fs::read behavior, including its original cap
     /// placement in callers. Some uses one FD's metadata and never read_to_end.
     /// The optional input cap is only an existing caller policy (e.g. HEAD64KiB).
+    #[cfg(test)]
     pub(crate) fn finite_fd_read(
         path: &Path,
         phase: ProjectReadAdmissionPhase,
@@ -166,6 +173,7 @@ mod native {
         };
         read_impl(path, phase, admission, input_cap, || Ok(()))
     }
+    #[cfg(test)]
     fn read_impl(
         path: &Path,
         phase: ProjectReadAdmissionPhase,
@@ -241,7 +249,8 @@ mod native {
 
     #[cfg(test)]
     mod tests {
-        use super::*;
+        #[cfg(test)]
+    use super::*;
         use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
         struct Port {
             cap: u64,
@@ -501,6 +510,7 @@ mod native {
 }
 #[cfg(test)]
 mod tests {
+    #[cfg(test)]
     use super::*;
     struct Port;
     impl ProjectReadAdmission for Port {

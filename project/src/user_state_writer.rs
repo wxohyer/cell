@@ -358,7 +358,6 @@ mod platform {
         use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 
         use crate::{
-            ProjectAccessMode, ProjectCreateRequest, ProjectLocator, ProjectSessionHandle,
             ProjectStoreCapabilities, ProjectStoreFuture, ProjectStoreProvider,
         };
 
@@ -401,25 +400,6 @@ mod platform {
 
             fn list_projects(&self) -> ProjectStoreFuture<'_, Vec<crate::ProjectStoreRecord>> {
                 Box::pin(async { Ok(Vec::new()) })
-            }
-
-            fn create_project(
-                &self,
-                _request: ProjectCreateRequest,
-            ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-                Box::pin(async {
-                    Err(ProjectStoreError::Unsupported {
-                        operation: "create",
-                    })
-                })
-            }
-
-            fn open_project(
-                &self,
-                _locator: ProjectLocator,
-                _access_mode: ProjectAccessMode,
-            ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-                Box::pin(async { Err(ProjectStoreError::Unsupported { operation: "open" }) })
             }
 
             fn read_user_state(

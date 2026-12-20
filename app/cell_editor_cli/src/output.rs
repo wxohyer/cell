@@ -34,7 +34,6 @@ pub fn agent_intent(
         Command::Request
         | Command::RecoveryReconcile
         | Command::ProjectCreate
-        | Command::ProjectRecoverCreation
         | Command::ProjectOpen => AgentIntent::Unknown,
         Command::Run { .. }
         | Command::RuntimeUi

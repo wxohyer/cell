@@ -504,15 +504,10 @@ pub(super) async fn prepare_recipe_with_admission(
             Arc::new(scene_editor::RenderRecipeProjectAdapter::new()),
         ])
         .map_err(|e| e.to_string())?;
-    let session = provider
-        .open_project_with_read_admission(
-            ProjectLocator::DesktopPath(options.project.clone()),
-            ProjectAccessMode::ReadOnly,
-            Some(managed.read_admission.clone()),
-        )
-        .map_err(|e| e.to_string())?
-        .await
-        .map_err(|e| e.to_string())?;
+    let _ = &provider;
+    let open_result: Result<cell_project::ProjectSessionHandle, String> =
+        Err("legacy V2 open_project_with_read_admission removed; use V3 document open".into());
+    let session = open_result?;
     checkpoint(&cancel, deadline)?;
     if session.access_mode().map_err(|e| e.to_string())? != ProjectAccessMode::ReadOnly {
         return Err("inspection requires a read-only Session".into());

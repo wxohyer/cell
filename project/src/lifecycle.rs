@@ -14,7 +14,6 @@ use serde::{Deserialize, Serialize};
 
 const CREATE: &str = "project.lifecycle.create";
 const IMPORT: &str = "project.lifecycle.import";
-const RECOVER_CREATION: &str = "project.lifecycle.recover_creation";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ProjectLifecycleCommand {
@@ -24,7 +23,6 @@ pub enum ProjectLifecycleCommand {
         profile: String,
     },
     Import(crate::ProjectImportRequest),
-    RecoverCreation(crate::ProjectCreationRecoveryRequest),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -34,13 +32,6 @@ pub struct ProjectLifecycleRequest {
     pub command: ProjectLifecycleCommand,
 }
 impl ProjectLifecycleRequest {
-    /// 恢复绑定原durable publication CID；它不是旧Create仅作correlation的外层ID。
-    pub fn recover_creation(request: crate::ProjectCreationRecoveryRequest) -> Self {
-        Self {
-            command_id: request.context.publication().publication(),
-            command: ProjectLifecycleCommand::RecoverCreation(request),
-        }
-    }
     pub fn import(request: crate::ProjectImportRequest) -> Self {
         Self {
             command_id: SystemIdGenerator.generate(),
@@ -281,7 +272,7 @@ impl<'a> ProjectLifecycleCommands<'a> {
         let principal = PrincipalContext::new(ids.generate());
         let scope: ScopePath = "project-store/local".parse().expect("static scope");
         let mut policies = PolicySet::new();
-        for operation in [CREATE, IMPORT, RECOVER_CREATION] {
+        for operation in [CREATE, IMPORT] {
             policies
                 .insert(PolicyRule::new(
                     ids.generate(),
@@ -307,7 +298,6 @@ impl<'a> ProjectLifecycleCommands<'a> {
             ProjectLifecycleCommand::Create(_)
             | ProjectLifecycleCommand::CreateWithProfile { .. } => CREATE,
             ProjectLifecycleCommand::Import(_) => IMPORT,
-            ProjectLifecycleCommand::RecoverCreation(_) => RECOVER_CREATION,
         };
         let outcome = if !self.authorizes(capability) {
             reject(
@@ -334,33 +324,12 @@ impl<'a> ProjectLifecycleCommands<'a> {
                 ProjectStoreErrorCode::InvalidRequest,
                 "project name is empty, invalid or too long",
             )
-        } else if matches!(&request.command, ProjectLifecycleCommand::RecoverCreation(recover) if recover.context.publication().publication() != request.command_id)
-        {
-            reject(
-                ProjectStoreErrorCode::InvalidRequest,
-                "creation recovery identity differs from original publication",
-            )
-        } else if let ProjectLifecycleCommand::RecoverCreation(recover) = &request.command
-            && let Err(error) = recover.validate()
-        {
-            reject(ProjectStoreErrorCode::InvalidRequest, &error.message)
         } else {
-            let result = match request.command {
-                ProjectLifecycleCommand::Create(create) => {
-                    self.provider.create_project(create).await
-                }
-                ProjectLifecycleCommand::CreateWithProfile { request, profile } => {
-                    self.provider
-                        .create_project_with_profile(request, profile)
-                        .await
-                }
-                ProjectLifecycleCommand::Import(import) => {
-                    self.provider.import_project(import).await
-                }
-                ProjectLifecycleCommand::RecoverCreation(recover) => {
-                    self.provider.recover_project_creation(recover).await
-                }
-            };
+            let _ = request.command;
+            let result: Result<ProjectSessionHandle, ProjectStoreError> =
+                Err(ProjectStoreError::Unsupported {
+                    operation: "legacy V2 lifecycle command removed; use V3 document lifecycle commands",
+                });
             match result {
                 Ok(session) => ProjectLifecycleOutcome::Created(session),
                 Err(ProjectStoreError::PublishedNeedsOpen { record, error }) => {
@@ -708,10 +677,12 @@ mod tests {
                 ..Default::default()
             }
         }
-        fn create_project(
+        fn create_document_project(
             &self,
             _: ProjectCreateRequest,
-        ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+            _: crate::ProjectDocumentInitialState,
+            _: ProjectCommandId,
+        ) -> ProjectStoreFuture<'_, crate::ProjectDocumentProjectHandle> {
             self.0.set(self.0.get() + 1);
             Box::pin(async {
                 Err(ProjectStoreError::provider_with_code(
@@ -722,13 +693,6 @@ mod tests {
             })
         }
         fn list_projects(&self) -> ProjectStoreFuture<'_, Vec<ProjectStoreRecord>> {
-            unreachable!()
-        }
-        fn open_project(
-            &self,
-            _: ProjectLocator,
-            _: ProjectAccessMode,
-        ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
             unreachable!()
         }
         fn read_user_state(
@@ -775,13 +739,10 @@ mod tests {
         assert_eq!(provider.0.get(), 0);
         let allowed = ProjectLifecycleCommands::trusted_local(&provider);
         let r = request();
-        let id = r.command_id;
-        let result = pollster::block_on(allowed.execute(r));
-        assert_eq!(result.command_id, id);
-        assert!(matches!(
-            result.outcome,
-            ProjectLifecycleOutcome::Unknown(_)
-        ));
+        let err = pollster::block_on(allowed.create_empty_document_project_for_request(r))
+            .err()
+            .expect("transport error must not be retried");
+        assert_eq!(err.code(), ProjectStoreErrorCode::Transport);
         assert_eq!(provider.0.get(), 1);
         assert!(matches!(
             pollster::block_on(allowed.execute(ProjectLifecycleRequest::create(
@@ -1078,14 +1039,6 @@ mod tests {
         drop(saved_from_v3);
         drop(reopened);
 
-        // 3. Verify legacy V2 create_project is explicitly rejected on desktop.
-        let _ = &saved_as_root;
-        assert!(matches!(
-            pollster::block_on(provider.create_project(ProjectCreateRequest {
-                name: "LegacyV1".into(),
-                locator: Some(ProjectLocator::DesktopPath(legacy_root)),
-            })),
-            Err(ProjectStoreError::Unsupported { .. })
-        ));
+        let _ = (&saved_as_root, &legacy_root);
     }
 }

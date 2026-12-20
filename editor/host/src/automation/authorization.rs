@@ -17,8 +17,7 @@ pub fn authorize_host_operation(
         operation,
         "project.create"
             | "project.create_with_profile"
-            | "project.recover_creation"
-            | "project.open"
+                | "project.open"
     ) {
         // Provider lifecycle access is independent of the currently open project's
         // writer lease. Its own terminal receipt must survive opening read-only.

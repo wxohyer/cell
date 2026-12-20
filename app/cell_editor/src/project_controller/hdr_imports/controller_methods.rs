@@ -328,18 +328,17 @@ impl ProjectController {
                     "需要原项目本机路径",
                 );
             };
-            let Some(provider) = self.provider.clone() else {
+            let Some(_provider) = self.provider.clone() else {
                 return outcome("项目存储服务未就绪");
             };
             self.dispatch_task(
                 move || async move {
-                    match provider
-                        .open_project_readonly_recovery(
-                            ProjectLocator::DesktopPath(path.into()),
-                            owner.project,
-                        )
-                        .await
-                    {
+                    let _ = path;
+                    let result: Result<cell_project::ProjectSessionHandle, cell_project::ProjectStoreError> =
+                        Err(cell_project::ProjectStoreError::Unsupported {
+                            operation: "open read-only recovery view",
+                        });
+                    match result {
                         Ok(session) if session.manifest().project_id == owner.project => {
                             ProjectTaskEvent::ProjectOpened {
                                 label: "已显式只读重开HDR导入项目；新会话无原Undo历史，原owner仍保留，请核实结果"

@@ -291,7 +291,7 @@ impl BrowserLifecycleBridge {
             "busy":app.project_controller.has_pending_operation(),
                 "project":app.project_controller.current_project_id(),
                 "operation":"project.create_with_profile",
-                "operations":["project.create_with_profile","project.recover_creation","session.result"],
+                "operations":["project.create_with_profile","session.result"],
                 "profile":crate::session_api::BLUEPRINT_SCALAR_PAIR_PROFILE,
             })
             .to_string(),
@@ -349,7 +349,7 @@ impl BrowserLifecycleBridge {
                 .filter(|operation| {
                     matches!(
                         *operation,
-                        "project.create_with_profile" | "project.recover_creation"
+                        "project.create_with_profile"
                     )
                 })
                 .ok_or_else(|| {

@@ -189,17 +189,6 @@ impl ProjectStoreProvider for DesktopProjectStoreProvider {
         })
     }
 
-    fn recover_project_creation(
-        &self,
-        _request: crate::ProjectCreationRecoveryRequest,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async {
-            Err(ProjectStoreError::Unsupported {
-                operation: "legacy V2 creation recovery removed",
-            })
-        })
-    }
-
     fn register_domain_adapters(
         &self,
         domains: Vec<std::sync::Arc<dyn crate::ProjectDomainAdapter>>,
@@ -212,18 +201,6 @@ impl ProjectStoreProvider for DesktopProjectStoreProvider {
         template: std::sync::Arc<dyn ProjectCreationTemplate>,
     ) -> Result<(), ProjectStoreError> {
         self.creation.register_template(template)
-    }
-
-    fn open_project_readonly_recovery(
-        &self,
-        _locator: ProjectLocator,
-        _expected_project: ProjectId,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async {
-            Err(ProjectStoreError::Unsupported {
-                operation: "legacy V2 read-only recovery view removed",
-            })
-        })
     }
 
     fn capabilities(&self) -> ProjectStoreCapabilities {
@@ -271,52 +248,6 @@ impl ProjectStoreProvider for DesktopProjectStoreProvider {
             self.user_state_storage()?
                 .write_atomic(&recent_path()?, &bytes, &OperationContext::default())
                 .map_err(recent_error)
-        })
-    }
-
-    fn create_project_with_profile(
-        &self,
-        _request: ProjectCreateRequest,
-        _profile: String,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async {
-            Err(ProjectStoreError::Unsupported {
-                operation: "legacy V2 create_project_with_profile removed",
-            })
-        })
-    }
-
-    fn create_project(
-        &self,
-        _request: ProjectCreateRequest,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async {
-            Err(ProjectStoreError::Unsupported {
-                operation: "legacy V2 create_project removed",
-            })
-        })
-    }
-
-    fn open_project(
-        &self,
-        _locator: ProjectLocator,
-        _access_mode: ProjectAccessMode,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async {
-            Err(ProjectStoreError::Unsupported {
-                operation: "legacy V2 open_project removed",
-            })
-        })
-    }
-
-    fn open_project_with_read_admission(
-        &self,
-        _locator: ProjectLocator,
-        _access_mode: ProjectAccessMode,
-        _admission: Option<crate::ProjectReadAdmissionHandle>,
-    ) -> Result<ProjectStoreFuture<'_, ProjectSessionHandle>, ProjectStoreError> {
-        Err(ProjectStoreError::Unsupported {
-            operation: "legacy V2 open_project_with_read_admission removed",
         })
     }
 

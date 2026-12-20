@@ -160,84 +160,6 @@ impl ProjectStoreProvider for WebProjectStoreProvider {
         })
     }
 
-    fn recover_project_creation(
-        &self,
-        request: crate::ProjectCreationRecoveryRequest,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async move {
-            let session = self
-                .registry
-                .recover_project_creation(request.context, self.creation.domains()?)
-                .await
-                .map_err(|error| match error {
-                    WebProjectError::Command(error) => creation_command_store_error(error),
-                    other => web_store_error("recover original project creation", other),
-                })?;
-            let session: ProjectSessionHandle = session;
-            Ok(session)
-        })
-    }
-
-    fn create_project_with_profile(
-        &self,
-        request: ProjectCreateRequest,
-        profile: String,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async move {
-            if request.locator.is_some() {
-                return Err(ProjectStoreError::Unsupported {
-                    operation: "create browser project at explicit locator",
-                });
-            }
-            let template = self.creation.resolve(Some(&profile))?;
-            let session = self
-                .registry
-                .create_project_with_profile(&request.name, template, self.creation.domains()?)
-                .await
-                .map_err(|e| web_store_error("create project", e))?;
-            let session: ProjectSessionHandle = session;
-            Ok(session)
-        })
-    }
-    fn create_project(
-        &self,
-        request: ProjectCreateRequest,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async move {
-            if request.locator.is_some() {
-                return Err(ProjectStoreError::Unsupported {
-                    operation: "create browser project at an explicit locator",
-                });
-            }
-            let session = self
-                .registry
-                .create_project_with_profile(&request.name, None, self.creation.domains()?)
-                .await
-                .map_err(|error| web_store_error("create project", error))?;
-            let session: ProjectSessionHandle = session;
-            Ok(session)
-        })
-    }
-
-    fn open_project(
-        &self,
-        locator: ProjectLocator,
-        access_mode: ProjectAccessMode,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async move {
-            let ProjectLocator::BrowserProject(project) = locator else {
-                return Err(ProjectStoreError::InvalidLocator(locator));
-            };
-            let session = self
-                .registry
-                .open_project_with_domains(project, access_mode, self.creation.domains()?)
-                .await
-                .map_err(|error| web_store_error("open project", error))?;
-            let session: ProjectSessionHandle = session;
-            Ok(session)
-        })
-    }
-
     fn read_user_state(
         &self,
         project: ProjectId,
@@ -334,30 +256,7 @@ pub(crate) fn web_store_error(
     operation: &'static str,
     error: WebProjectError,
 ) -> ProjectStoreError {
-    let error = match error {
-        WebProjectError::CreationUnknown { context, error } => {
-            return ProjectStoreError::OutcomeUnknown(Box::new(
-                ProjectStoreError::CreationRecovery {
-                    context,
-                    error: Box::new(web_store_error(operation, *error)),
-                },
-            ));
-        }
-        WebProjectError::CreationNeedsOpen { context, error } => {
-            return ProjectStoreError::PublishedNeedsOpen {
-                record: context.target().clone(),
-                error: Box::new(ProjectStoreError::CreationRecovery {
-                    context,
-                    error: Box::new(web_store_error(operation, *error)),
-                }),
-            };
-        }
-        other => other,
-    };
     let code = match &error {
-        WebProjectError::CreationUnknown { .. } | WebProjectError::CreationNeedsOpen { .. } => {
-            ProjectStoreErrorCode::StorageUnavailable
-        }
         WebProjectError::Storage(_) => ProjectStoreErrorCode::StorageUnavailable,
         WebProjectError::Lease(WebProjectLeaseError::Busy(_))
         | WebProjectError::SessionBusy => ProjectStoreErrorCode::LeaseBusy,
@@ -372,15 +271,11 @@ pub(crate) fn web_store_error(
         WebProjectError::BrowserQuery(ProjectBrowserQueryError::InvalidLocation { .. }) => {
             ProjectStoreErrorCode::InvalidRequest
         }
-        WebProjectError::ProjectIdentityMismatch { .. }
-        | WebProjectError::ExistingSessionReadOnly
-        | WebProjectError::ExternalGeneration { .. } => ProjectStoreErrorCode::Conflict,
         WebProjectError::Browser(_) | WebProjectError::Lease(_) => {
             ProjectStoreErrorCode::Transport
         }
         WebProjectError::Json(_)
         | WebProjectError::Manifest(_)
-        | WebProjectError::ResourceSession(_)
         | WebProjectError::ResourceOperation(_)
         | WebProjectError::Permission(_)
         | WebProjectError::Command(_) => ProjectStoreErrorCode::Internal,

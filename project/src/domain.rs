@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 use cell_semantics::{SemanticActionRequest, SemanticDiff, SemanticName};
 use db::{AssetId, AssetKind};
 
@@ -301,18 +300,6 @@ impl ProjectDomainPrepareContext {
     }
 }
 
-pub(crate) fn verified_noop_action(
-    body: &dyn ProjectDomainWorkingState,
-    asset: AssetId,
-    revision: u64,
-    request: &SemanticActionRequest,
-    prepared: &ProjectDomainDeltaResult,
-) -> Result<bool, ProjectCommandError> {
-    Ok(prepared.diff.changes.is_empty()
-        && prepared.reverse_diff.changes.is_empty()
-        && body.is_noop_action(asset, revision, request, prepared)?)
-}
-
 /// Project-owned publication identity for a domain candidate. Author document
 /// revisions can move backwards during Undo; the commit revision cannot.
 /// This is supplied by Project after command authorization and never decoded
@@ -327,6 +314,7 @@ pub struct ProjectDomainActionContext<'a> {
     allocated_identity: Option<cell_id::CellId>,
 }
 impl<'a> ProjectDomainActionContext<'a> {
+    #[cfg(test)]
     pub(crate) fn new(
         project: db::ProjectId,
         asset: AssetId,
@@ -368,6 +356,7 @@ impl<'a> ProjectDomainActionContext<'a> {
     pub fn allocated_identity(self) -> Option<cell_id::CellId> {
         self.allocated_identity
     }
+    #[cfg(test)]
     pub(crate) fn with_allocated_identity(mut self, identity: cell_id::CellId) -> Self {
         self.allocated_identity = Some(identity);
         self

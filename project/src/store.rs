@@ -7,7 +7,7 @@ use std::{future::Future, path::PathBuf, pin::Pin};
 use db::ProjectId;
 use serde::{Deserialize, Serialize};
 
-use crate::{ProjectAccessMode, ProjectSessionHandle};
+use crate::ProjectAccessMode;
 
 pub const EXPLORER_VIEW_STATE_KEY: &str = "explorer-view";
 
@@ -75,11 +75,6 @@ pub type ProjectStoreFuture<'a, T> =
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectStoreError {
-    #[error("original project creation needs reconciliation: {error}")]
-    CreationRecovery {
-        context: crate::ProjectCreationRecoveryContext,
-        error: Box<ProjectStoreError>,
-    },
     /// Publication succeeded. The caller must retain this receipt and open, never retry Create.
     #[error("工程已创建但暂未打开：{record:?}；{error}")]
     PublishedNeedsOpen {
@@ -134,22 +129,10 @@ impl ProjectStoreError {
         }
     }
 
-    /// Original plan/target coordinates survive outer Unknown/NeedsOpen
-    /// wrappers. This data does not authorize a retry or prove publication.
-    pub fn creation_recovery(&self) -> Option<&crate::ProjectCreationRecoveryContext> {
-        match self {
-            Self::CreationRecovery { context, .. } => Some(context),
-            Self::PublishedNeedsOpen { error, .. } | Self::OutcomeUnknown(error) => {
-                error.creation_recovery()
-            }
-            _ => None,
-        }
-    }
     pub const fn code(&self) -> ProjectStoreErrorCode {
         match self {
             Self::PublishedNeedsOpen { error, .. }
-            | Self::OutcomeUnknown(error)
-            | Self::CreationRecovery { error, .. } => error.code(),
+            | Self::OutcomeUnknown(error) => error.code(),
             Self::Unsupported { .. } => ProjectStoreErrorCode::Unsupported,
             Self::ReadAdmission(
                 crate::ProjectReadAdmissionError::BudgetExceeded
@@ -221,19 +204,6 @@ pub trait ProjectStoreProvider {
         })
     }
 
-    /// Reconcile only the original creation candidate. The request is a
-    /// locator hint; the provider must reacquire authority and verify it.
-    fn recover_project_creation(
-        &self,
-        _request: crate::ProjectCreationRecoveryRequest,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async {
-            Err(ProjectStoreError::Unsupported {
-                operation: "recover original project creation",
-            })
-        })
-    }
-
     fn capabilities(&self) -> ProjectStoreCapabilities;
 
     fn list_projects(&self) -> ProjectStoreFuture<'_, Vec<ProjectStoreRecord>>;
@@ -245,11 +215,6 @@ pub trait ProjectStoreProvider {
     fn remember_recent_project(&self, _record: ProjectStoreRecord) -> ProjectStoreFuture<'_, ()> {
         Box::pin(async { Ok(()) })
     }
-
-    fn create_project(
-        &self,
-        request: ProjectCreateRequest,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle>;
 
     fn register_domain_adapters(
         &self,
@@ -267,67 +232,6 @@ pub trait ProjectStoreProvider {
             operation: "register creation template",
         })
     }
-    fn create_project_with_profile(
-        &self,
-        _request: ProjectCreateRequest,
-        _profile: String,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async {
-            Err(ProjectStoreError::Unsupported {
-                operation: "create project with profile",
-            })
-        })
-    }
-
-    fn import_project(
-        &self,
-        _request: crate::ProjectImportRequest,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async {
-            Err(ProjectStoreError::Unsupported {
-                operation: "import project",
-            })
-        })
-    }
-
-    fn open_project(
-        &self,
-        locator: ProjectLocator,
-        access_mode: ProjectAccessMode,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle>;
-
-    /// Optional known-layout admission. Unsupported providers must not silently
-    /// ignore a strict request. A synchronous refusal creates no boxed future.
-    fn open_project_with_read_admission(
-        &self,
-        locator: ProjectLocator,
-        access_mode: ProjectAccessMode,
-        admission: Option<crate::ProjectReadAdmissionHandle>,
-    ) -> Result<ProjectStoreFuture<'_, ProjectSessionHandle>, ProjectStoreError> {
-        if admission.is_some() {
-            Err(ProjectStoreError::Unsupported {
-                operation: "admitted project open",
-            })
-        } else {
-            Ok(self.open_project(locator, access_mode))
-        }
-    }
-
-    /// Explicitly open a separate read-only recovery view of the selected project.
-    /// It does not replace, reload or release an existing writer, nor carry its
-    /// in-memory Undo history. The caller retains unknown-operation evidence.
-    fn open_project_readonly_recovery(
-        &self,
-        _locator: ProjectLocator,
-        _expected_project: ProjectId,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        Box::pin(async {
-            Err(ProjectStoreError::Unsupported {
-                operation: "open read-only recovery view",
-            })
-        })
-    }
-
     fn delete_project(&self, _locator: ProjectLocator) -> ProjectStoreFuture<'_, ()> {
         Box::pin(async {
             Err(ProjectStoreError::Unsupported {
@@ -392,107 +296,6 @@ pub type ProjectStoreProviderHandle = std::sync::Arc<dyn ProjectStoreProvider + 
 
 #[cfg(target_arch = "wasm32")]
 pub type ProjectStoreProviderHandle = std::rc::Rc<dyn ProjectStoreProvider>;
-
-/// Transport-facing boundary implemented by an authenticated remote project service adapter.
-///
-/// The gateway returns the same high-level Session Handle as local providers; network protocol,
-/// DB/object-store layout and credential refresh remain outside editor business logic.
-pub trait RemoteProjectGateway {
-    fn capabilities(&self) -> ProjectStoreCapabilities;
-    fn list_projects(&self) -> ProjectStoreFuture<'_, Vec<ProjectStoreRecord>>;
-    fn create_project(
-        &self,
-        request: ProjectCreateRequest,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle>;
-    fn open_project(
-        &self,
-        remote_id: String,
-        access_mode: ProjectAccessMode,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle>;
-    fn delete_project(&self, remote_id: String) -> ProjectStoreFuture<'_, ()>;
-    fn read_user_state(
-        &self,
-        project: ProjectId,
-        key: &str,
-    ) -> ProjectStoreFuture<'_, Option<Vec<u8>>>;
-    fn write_user_state(
-        &self,
-        project: ProjectId,
-        key: &str,
-        bytes: Vec<u8>,
-    ) -> ProjectStoreFuture<'_, ()>;
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub type RemoteProjectGatewayHandle = std::sync::Arc<dyn RemoteProjectGateway + Send + Sync>;
-
-#[cfg(target_arch = "wasm32")]
-pub type RemoteProjectGatewayHandle = std::rc::Rc<dyn RemoteProjectGateway>;
-
-pub struct RemoteProjectStoreProvider {
-    gateway: RemoteProjectGatewayHandle,
-}
-
-impl RemoteProjectStoreProvider {
-    pub fn new(gateway: RemoteProjectGatewayHandle) -> Self {
-        Self { gateway }
-    }
-}
-
-impl ProjectStoreProvider for RemoteProjectStoreProvider {
-    fn capabilities(&self) -> ProjectStoreCapabilities {
-        self.gateway.capabilities()
-    }
-
-    fn list_projects(&self) -> ProjectStoreFuture<'_, Vec<ProjectStoreRecord>> {
-        self.gateway.list_projects()
-    }
-
-    fn create_project(
-        &self,
-        request: ProjectCreateRequest,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        self.gateway.create_project(request)
-    }
-
-    fn open_project(
-        &self,
-        locator: ProjectLocator,
-        access_mode: ProjectAccessMode,
-    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-        match locator {
-            ProjectLocator::RemoteProject(remote_id) => {
-                self.gateway.open_project(remote_id, access_mode)
-            }
-            locator => Box::pin(async move { Err(ProjectStoreError::InvalidLocator(locator)) }),
-        }
-    }
-
-    fn delete_project(&self, locator: ProjectLocator) -> ProjectStoreFuture<'_, ()> {
-        match locator {
-            ProjectLocator::RemoteProject(remote_id) => self.gateway.delete_project(remote_id),
-            locator => Box::pin(async move { Err(ProjectStoreError::InvalidLocator(locator)) }),
-        }
-    }
-
-    fn read_user_state(
-        &self,
-        project: ProjectId,
-        key: &str,
-    ) -> ProjectStoreFuture<'_, Option<Vec<u8>>> {
-        self.gateway.read_user_state(project, key)
-    }
-
-    fn write_user_state(
-        &self,
-        project: ProjectId,
-        key: &str,
-        bytes: Vec<u8>,
-    ) -> ProjectStoreFuture<'_, ()> {
-        self.gateway.write_user_state(project, key, bytes)
-    }
-}
-
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod desktop;

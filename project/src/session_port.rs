@@ -866,30 +866,6 @@ pub trait ProjectSessionExternalPort {
         Ok(ProjectSessionExternalState::Unchanged)
     }
 
-    fn prepare_external_changes(&self) -> ProjectSessionFuture<'_, crate::ExternalChangePlan> {
-        Box::pin(async {
-            Err(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::Unsupported,
-                "prepare external changes",
-                "this backend does not expose external author files",
-            ))
-        })
-    }
-
-    fn apply_external_changes(
-        &self,
-        _plan: crate::ExternalChangePlan,
-        _resolutions: std::collections::BTreeMap<String, crate::ExternalChangeResolution>,
-    ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
-        Box::pin(async {
-            Err(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::Unsupported,
-                "apply external changes",
-                "this backend does not expose external author files",
-            ))
-        })
-    }
-
     /// Explicit original-writer publication recovery, with a frozen baseline.
     /// Success resets saved Undo/Redo. Providers must reject dirty author data,
     /// healthy sessions and missing writer authority; no author command is replayed.

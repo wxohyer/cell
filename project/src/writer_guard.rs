@@ -1,6 +1,5 @@
 //! Exclusive writer lease guard shared by V3 document sessions and storage control.
 
-#![allow(dead_code)]
 use db::ProjectId;
 use std::sync::Arc;
 
@@ -27,8 +26,6 @@ pub struct ProjectReferenceWriterGuard(Arc<dyn Fn(ProjectId, bool) -> Result<()>
 #[cfg(target_arch = "wasm32")]
 #[derive(Clone)]
 pub struct ProjectReferenceWriterGuard(std::rc::Rc<dyn Fn(ProjectId, bool) -> Result<()>>);
-
-pub(crate) type PublicationFence = ProjectReferenceWriterGuard;
 
 impl ProjectReferenceWriterGuard {
     #[cfg(not(target_arch = "wasm32"))]
@@ -73,21 +70,6 @@ impl ProjectReferenceWriterGuard {
             owner.check_exclusive()
         });
         Self(check)
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn unpublished_workspace(
-        owner: Arc<std::sync::Mutex<db::StagedProjectWorkspace>>,
-    ) -> Self {
-        Self(Arc::new(move |project, _publication| {
-            let held = owner
-                .lock()
-                .map_err(|_| invalid("creation workspace owner poisoned"))?;
-            require(
-                held.manifest().project_id == project && held.layout().root().is_dir(),
-                "unpublished workspace ownership",
-            )
-        }))
     }
 
     pub(crate) fn check(&self, project: ProjectId) -> Result<()> {

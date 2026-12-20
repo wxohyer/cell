@@ -172,8 +172,6 @@ sha2 = "0.10"
 thiserror = "2.0.19"
 tempfile = "3.10"
 hex = "0.4"
-ureq = { version = "3.3", features = ["json"] }
-url = { version = "2.5", features = ["serde"] }
 uuid = "1.24.0"
 wasm-bindgen = "0.2"
 wasm-bindgen-test = "0.3"

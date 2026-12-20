@@ -100,7 +100,6 @@ pub use read_admission::{
 mod object_codec;
 mod package_source_read;
 pub mod publication;
-mod remote_http;
 mod resource_operation;
 mod resource_package;
 pub use package_source_read::{ProjectSavedAuthorDocument, ProjectSavedAuthorDocumentRequest};
@@ -201,16 +200,6 @@ pub use import_graph::{
 pub use lease::{ProjectLeaseError, ProjectLeaseId, ProjectWriteLease, ProjectWriteLeaseRecord};
 #[cfg(not(target_arch = "wasm32"))]
 pub fn finish_idle_project_object_collection() {}
-pub use remote_http::{
-    HttpRemoteProjectConfig, HttpRemoteProjectGateway, REMOTE_PROJECT_API_VERSION,
-    RemoteApplyPreparedRequest, RemoteCommandRequest, RemoteCommandResponse,
-    RemoteCreateProjectRequest, RemoteEmptyRequest, RemoteEmptyResponse, RemoteHttpMethod,
-    RemoteHttpRequest, RemoteHttpResponse, RemoteHttpTransport, RemoteHttpTransportHandle,
-    RemoteOpenSessionRequest, RemoteOpenSessionResponse, RemotePrepareCommandRequest,
-    RemotePrepareCommandResponse, RemoteProjectListResponse, RemoteProjectSummary,
-    RemoteSessionState, RemoteStateResponse, RemoteUserStateRequest, RemoteUserStateResponse,
-    http_remote_gateway_handle,
-};
 pub use resource_operation::{
     ProjectResourceOperationError, ProjectResourceState, ProjectResourceTombstone,
     ProjectWorkingCopy,
@@ -235,7 +224,6 @@ pub use store::{
     EXPLORER_VIEW_STATE_KEY, ProjectCreateRequest, ProjectCreationTemplate, ProjectLocator,
     ProjectStoreCapabilities, ProjectStoreError, ProjectStoreErrorCode, ProjectStoreFuture,
     ProjectStoreProvider, ProjectStoreProviderHandle, ProjectStoreRecord, ProjectTemplateAsset,
-    RemoteProjectGateway, RemoteProjectGatewayHandle, RemoteProjectStoreProvider,
 };
 #[cfg(target_arch = "wasm32")]
 pub use store::{WebProjectStoreProvider, web_provider_handle};

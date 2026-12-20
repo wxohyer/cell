@@ -22,11 +22,6 @@ pub struct ProjectPreparedCommand {
 pub(crate) enum PreparedCommandBody {
     Document(Box<crate::ProjectDocumentPreparedCommand>),
     DocumentProject(Box<crate::document_session::PreparedProjectDocumentCommand>),
-    Remote {
-        session: String,
-        token: String,
-        binding: db::BlobId,
-    },
 }
 impl ProjectPreparedCommand {
     pub fn document(plan: crate::ProjectDocumentPreparedCommand) -> Self {
@@ -38,7 +33,7 @@ impl ProjectPreparedCommand {
     pub fn into_document(self) -> Option<crate::ProjectDocumentPreparedCommand> {
         match self.body {
             PreparedCommandBody::Document(plan) => Some(*plan),
-            _ => None,
+            PreparedCommandBody::DocumentProject(_) => None,
         }
     }
     pub fn is_document_project_command(&self) -> bool {
@@ -48,7 +43,7 @@ impl ProjectPreparedCommand {
     pub fn document_project_result_ticket(&self) -> Option<crate::ProjectDocumentCommandTicket> {
         match &self.body {
             PreparedCommandBody::DocumentProject(plan) => Some(plan.ticket.clone()),
-            _ => None,
+            PreparedCommandBody::Document(_) => None,
         }
     }
     /// Keep this opaque ticket and the original session if an apply reply is lost.
@@ -56,25 +51,23 @@ impl ProjectPreparedCommand {
         &self,
     ) -> Result<crate::ProjectPreparedOutcomeTicket, crate::ProjectSessionPortError> {
         match &self.body {
-            PreparedCommandBody::Remote { .. }
-            | PreparedCommandBody::Document(_)
-            | PreparedCommandBody::DocumentProject(_) => Err(crate::ProjectSessionPortError::new(
-                crate::ProjectSessionErrorCode::Unsupported,
-                "prepared outcome ticket",
-                "remote provider has no local prepared outcome evidence",
-            )),
+            PreparedCommandBody::Document(_) | PreparedCommandBody::DocumentProject(_) => {
+                Err(crate::ProjectSessionPortError::new(
+                    crate::ProjectSessionErrorCode::Unsupported,
+                    "prepared outcome ticket",
+                    "document session uses explicit command tickets instead of legacy prepared outcome tickets",
+                ))
+            }
         }
     }
     pub fn preview(&self) -> &ProjectCommandPreview {
         &self.preview
     }
     /// 仅暴露原本地准备已核验的领域 no-op 事实；空 Diff 本身不是此事实。
-    /// 远程协议未携带同等证据时返回 None，不替远程空预览背书。
     pub fn is_verified_domain_noop(&self) -> Option<bool> {
         match &self.body {
             PreparedCommandBody::Document(plan) => Some(plan.is_verified_domain_noop()),
             PreparedCommandBody::DocumentProject(_) => Some(false),
-            PreparedCommandBody::Remote { .. } => None,
         }
     }
     /// Complete local preparation requirements, including dependency reads. A Host may
@@ -86,43 +79,10 @@ impl ProjectPreparedCommand {
         match &self.body {
             PreparedCommandBody::Document(plan) => Ok(plan.authorization_requirements()),
             PreparedCommandBody::DocumentProject(plan) => Ok(&plan.requirements),
-            PreparedCommandBody::Remote { .. } => Err(crate::ProjectSessionPortError::new(
-                crate::ProjectSessionErrorCode::Unsupported,
-                "prepared authorization requirements",
-                "remote protocol does not provide complete authorization requirements",
-            )),
         }
     }
 
     pub fn affected_assets(&self) -> &[db::AssetId] {
         &self.preview.affected_assets
-    }
-}
-
-#[cfg(test)]
-mod observation_tests {
-    use super::*;
-    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
-
-    #[test]
-    fn empty_remote_preview_does_not_imply_verified_domain_noop() {
-        let mut ids = SequenceIdGenerator::new(0x715eef);
-        let plan = ProjectPreparedCommand {
-            preview: ProjectCommandPreview {
-                command_id: ids.generate(),
-                expected_revision: ProjectRevision::INITIAL,
-                changes: Vec::new(),
-                affected_assets: Vec::new(),
-                semantic_mapping: Vec::new(),
-                imported_assets: Default::default(),
-            },
-            body: PreparedCommandBody::Remote {
-                session: "remote".into(),
-                token: "opaque".into(),
-                binding: db::BlobId::for_bytes(b"remote-no-local-proof"),
-            },
-        };
-        assert!(plan.preview().changes.is_empty());
-        assert_eq!(plan.is_verified_domain_noop(), None);
     }
 }

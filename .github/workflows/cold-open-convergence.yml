@@ -459,7 +459,7 @@ jobs:
               'project_adapter::borrowed_domain_identity_tests::') minimum_count=2 ;;
             esac
             if ! cargo test --locked --offline --release -j2 -p blueprint_editor \
-              --features memory-first-authoring --lib "$test_filter" -- --list \
+              --lib "$test_filter" -- --list \
               > "$CELL_COLD_EVIDENCE/$log_stem.list.log" 2> "$CELL_COLD_EVIDENCE/$log_stem.build.log"; then
               regression_status=1
               break
@@ -471,7 +471,7 @@ jobs:
               continue
             fi
             cargo test --locked --offline --release -j2 -p blueprint_editor \
-              --features memory-first-authoring --lib "$test_filter" -- --nocapture --test-threads=1 \
+              --lib "$test_filter" -- --nocapture --test-threads=1 \
               > "$CELL_COLD_EVIDENCE/$log_stem.stdout.log" 2> "$CELL_COLD_EVIDENCE/$log_stem.stderr.log" || regression_status=1
           done
           exit "$regression_status"
@@ -518,7 +518,7 @@ jobs:
             test_filter="${filters[$index]}"
             log_stem="cold-regression-$index"
             if ! cargo test --locked --offline --release -j2 -p cell_project \
-              --features memory-first-authoring --lib "$test_filter" -- --list \
+              --lib "$test_filter" -- --list \
               > "$CELL_COLD_EVIDENCE/$log_stem.list.log" 2> "$CELL_COLD_EVIDENCE/$log_stem.build.log"; then
               regression_status=1
               break
@@ -530,7 +530,7 @@ jobs:
               continue
             fi
             cargo test --locked --offline --release -j2 -p cell_project \
-              --features memory-first-authoring --lib "$test_filter" -- --nocapture --test-threads=1 \
+              --lib "$test_filter" -- --nocapture --test-threads=1 \
               > "$CELL_COLD_EVIDENCE/$log_stem.stdout.log" 2> "$CELL_COLD_EVIDENCE/$log_stem.stderr.log" || regression_status=1
           done
           exit "$regression_status"
@@ -561,47 +561,47 @@ jobs:
               ],
               [
                   "cell_project",
-                  "memory-first-authoring",
+                  "",
                   "reference_format::history_ledger::single_operation_allocation_tests::single_operation_container_reduces_real_allocation_with_identical_payload_and_charge"
               ],
               [
                   "cell_project",
-                  "memory-first-authoring",
+                  "",
                   "reference_format::load::shared_bytes_tests::shared_baseline_keeps_one_buffer_and_releases_last_owner"
               ],
               [
                   "cell_project",
-                  "memory-first-authoring",
+                  "",
                   "reference_format::load::shared_bytes_tests::default_shared_opener_delegates_original_borrowed_entry"
               ],
               [
                   "cell_project",
-                  "memory-first-authoring",
+                  "",
                   "reference_format::load::shared_bytes_tests::spare_capacity_preserves_original_entry_and_owned_baseline"
               ],
               [
                   "cell_project",
-                  "memory-first-authoring",
+                  "",
                   "reference_format::load::shared_bytes_tests::shared_open_preserves_missing_schema_and_domain_errors"
               ],
               [
                   "cell_project",
-                  "memory-first-authoring",
+                  "",
                   "reference_format::load::shared_bytes_tests::shared_metadata_is_prepaid_on_original_budget_before_open"
               ],
               [
                   "blueprint_editor",
-                  "memory-first-authoring",
+                  "",
                   "program_adapter::incremental::shared_original_tests::shared_original_preserves_exact_encode_edit_and_undo"
               ],
               [
                   "blueprint_editor",
-                  "memory-first-authoring",
+                  "",
                   "program_adapter::incremental::shared_original_tests::shared_original_spare_capacity_falls_back_to_owned_bytes"
               ],
               [
                   "blueprint_editor",
-                  "memory-first-authoring",
+                  "",
                   "program_adapter::incremental::shared_original_tests::shared_original_reports_same_invalid_document_errors"
               ]
           ]
@@ -642,7 +642,7 @@ jobs:
         timeout-minutes: 15
         run: |
           cargo check --locked --offline -j2 -p cell_project -p blueprint_editor \
-            --features memory-first-authoring --target wasm32-unknown-unknown \
+            --target wasm32-unknown-unknown \
             > "$CELL_COLD_EVIDENCE/wasm-check.stdout.log" 2> "$CELL_COLD_EVIDENCE/wasm-check.stderr.log"
 
       - name: Preserve diagnostic evidence even when the gate fails
@@ -840,8 +840,6 @@ jobs:
                   continue
               command = ["cargo", "test", "--locked", "--offline", "--release", "-j2",
                          "-p", package, "--target", "wasm32-unknown-unknown", "--test", target]
-              if package == "blueprint_editor":
-                  command += ["--features", "memory-first-authoring"]
               if exact:
                   command.append(exact)
               test_options = ["--exact"] if exact else []

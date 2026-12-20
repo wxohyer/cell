@@ -46,7 +46,7 @@ helper、同一真实SDK guest经正式pack封成cellfn后提供 `CELL_ANIMATOR_
 
 ```sh
 CELL_ANIMATOR_HOST_QA_PACKAGE=/Volumes/App/codex/cell/blueprint-function-library/m6/c3d/animator.cellfn \
-cargo test --locked --offline -p cell_editor --features memory-first-authoring --lib \
+cargo test --locked --offline -p cell_editor --lib \
   ui::library_external_animator_tests::external_animator_actual_two_targets_once_and_complete_author_authority \
   -- --ignored --exact --nocapture --test-threads=1
 ```

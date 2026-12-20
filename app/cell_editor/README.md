@@ -128,7 +128,7 @@ cargo run --locked -p cell_editor --example pin_effects
 成员通过同一暂停租约分页。
 
 ```sh
-cargo run --locked -p cell_editor --no-default-features --features memory-first-authoring --example variable_inspector
+cargo run --locked -p cell_editor --no-default-features --example variable_inspector
 ```
 
 [独立变量查看器示例](examples/variable_inspector.rs)
@@ -141,7 +141,7 @@ cargo run --locked -p cell_editor --no-default-features --features memory-first-
 `CELL_MEMBER_VARIABLES_QA_ROOT` 指定其他工作目录。
 
 ```sh
-cargo run --locked -p cell_editor --no-default-features --features memory-first-authoring --example member_variables
+cargo run --locked -p cell_editor --no-default-features --example member_variables
 ```
 
 [独立成员变量示例](examples/member_variables.rs)
@@ -152,7 +152,7 @@ cargo run --locked -p cell_editor --no-default-features --features memory-first-
 由真实 v3 工程处理。
 
 ```sh
-cargo run --locked -p cell_editor --no-default-features --features memory-first-authoring --example member_variables -- --functions
+cargo run --locked -p cell_editor --no-default-features --example member_variables -- --functions
 ```
 
 | 入口 | 职责 |
@@ -163,4 +163,4 @@ cargo run --locked -p cell_editor --no-default-features --features memory-first-
 | [蓝图读取](docs/blueprint-read-leases.md)、[UI 读取](docs/ui-read-leases.md)、[Scene 读取](docs/scene-read-leases.md) | 授权、版本、读取租约与迟到结果。 |
 | [自动化](docs/automation.md)、[CLI](../cell_editor_cli/README.md) | 连接、授权、操作回执与无窗口模式。 |
 
-默认 feature 为 `memory-first-authoring`、`pathtrace` 和 `model-preview-oidn`。`memory-authoring-test` 是 `memory-first-authoring` 的兼容别名。诊断及验收工具按 [Cargo feature](Cargo.toml) 显式启用，入口见[专题验证](docs/workbench-workflows.md#专题验证)。日常检查按[验证矩阵](../../docs/development/build-and-test.md#验证矩阵)执行。Native 窗口、Web 浏览器、GPU 图像与声音分别验收。
+默认 feature 为 `pathtrace` 和 `model-preview-oidn`。诊断及验收工具按 [Cargo feature](Cargo.toml) 显式启用，入口见[专题验证](docs/workbench-workflows.md#专题验证)。日常检查按[验证矩阵](../../docs/development/build-and-test.md#验证矩阵)执行。Native 窗口、Web 浏览器、GPU 图像与声音分别验收。

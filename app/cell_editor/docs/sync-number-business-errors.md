@@ -50,7 +50,7 @@ Core/Compiler/Inspector另有分支交叉读取、首次系统失败、旧值退
 可选导出在正式Save、recovery drain、关闭原Session/lease之后复制实际项目字节：
 
 ```bash
-CELL_SYNC_CAPTURE_QA_EXPORT=/Volumes/App/codex/cell/blueprint-function-library/m6/d4/NativeSyncCaptureQA.cell cargo test --locked --offline -p cell_editor --features memory-first-authoring --lib project_controller::blueprint_author::edit_tests::sync_number_business_tests::export_saved_sync_capture_qa_project_from_formal_commands -- --exact --nocapture --test-threads=1
+CELL_SYNC_CAPTURE_QA_EXPORT=/Volumes/App/codex/cell/blueprint-function-library/m6/d4/NativeSyncCaptureQA.cell cargo test --locked --offline -p cell_editor --lib project_controller::blueprint_author::edit_tests::sync_number_business_tests::export_saved_sync_capture_qa_project_from_formal_commands -- --exact --nocapture --test-threads=1
 ```
 
 必须使用新路径，旁写`.receipt.json`。打开/导入该目录后重新批准本项目会话的原包执行，

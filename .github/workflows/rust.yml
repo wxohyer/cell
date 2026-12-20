@@ -47,8 +47,6 @@ jobs:
         test_status=0
         cargo test --locked --workspace --all-targets --no-fail-fast || test_status=1
         cargo test --locked --workspace --doc --no-fail-fast || test_status=1
-        cargo test --locked -p cell_project --all-targets --features memory-first-authoring --no-fail-fast || test_status=1
-        cargo test --locked -p cell_editor --lib --features memory-authoring-test --no-fail-fast || test_status=1
         cargo test --locked -p render --all-targets --features pathtrace-denoise-oidn --no-fail-fast || test_status=1
         cargo test --locked -p render --doc --features pathtrace-denoise-oidn --no-fail-fast || test_status=1
         cargo test --locked -p input --no-default-features || test_status=1
@@ -146,7 +144,6 @@ jobs:
           project_args+=(--test "${target%.rs}")
         done
         cargo test --locked -p cell_project --target wasm32-unknown-unknown "${project_args[@]}" --no-fail-fast || test_status=1
-        cargo test --locked -p cell_project --target wasm32-unknown-unknown --features memory-first-authoring "${project_args[@]}" --no-fail-fast || test_status=1
         cargo test --locked -p scene_editor --target wasm32-unknown-unknown --test web_editing --no-fail-fast || test_status=1
         cargo test --locked -p cell_3d --target wasm32-unknown-unknown --test asset_contract --test decode --test import_record --test material_binding_projection --test material_bindings --test model_projection --test prefab_import --test projection --test provenance --no-fail-fast || test_status=1
         cargo test --locked -p cell_3d_tools --target wasm32-unknown-unknown --test material_import --test static_import --no-fail-fast || test_status=1

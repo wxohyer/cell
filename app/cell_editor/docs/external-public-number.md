@@ -56,7 +56,7 @@ manifest/lock/toolchain/cfg/helper均受保护；仅两条cfgtest模块声明排
 
 ```sh
 CELL_PUBLIC_NUMBER_HOST_QA_PACKAGE=/Volumes/App/codex/cell/blueprint-function-library/m6/c3c/public-number.cellfn \
-cargo test --locked --offline -p cell_editor --features memory-first-authoring --lib \
+cargo test --locked --offline -p cell_editor --lib \
   ui::library_external_number_tests::external_public_number_real_app_targets_fifo_and_author_authority \
   -- --ignored --exact --nocapture --test-threads=1
 ```

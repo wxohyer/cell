@@ -36,7 +36,7 @@ HARNESS = "editor/blueprint/tests/blueprint_storage_s0.rs"
 GATE = "scripts/run_blueprint_cold_gate.py"
 BUILD_COMMAND = [
     "cargo", "test", "--locked", "--release", "-j2", "-p", "blueprint_editor",
-    "--features", "memory-first-authoring", "--test", "blueprint_storage_s0",
+    "--test", "blueprint_storage_s0",
     "--no-run", "--message-format=json",
 ]
 ORDER = ("baseline", "candidate", "candidate", "baseline",

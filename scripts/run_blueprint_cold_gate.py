@@ -80,7 +80,7 @@ def execute(command, output, prefix, timeout, env=None):
 def build(output, timeout):
     command = [
         "cargo", "test", "--locked", "--release", "-j2", "-p",
-        "blueprint_editor", "--features", "memory-first-authoring", "--test",
+        "blueprint_editor", "--test",
         "blueprint_storage_s0", "--no-run", "--message-format=json",
     ]
     result = execute(command, output, "build", timeout)

@@ -48,7 +48,7 @@ String 用例自行正式创建隔离项目，导入本目录归档、保存精�
 它没有外部运行归档或 seed 依赖，可直接运行：
 
 ```sh
-cargo +1.100.1 test --locked -j1 -p cell_editor --features memory-first-authoring --lib \
+cargo +1.100.1 test --locked -j1 -p cell_editor --lib \
   sdk_string_input_reference_nonhot_ack_preserves_the_next_real_field_draft \
   -- --nocapture --test-threads=1
 ```
@@ -68,7 +68,7 @@ seed 账本；可额外提供原项目，要求其与 seed 相同并核对运行
 ```sh
 export CELL_S2_SDK_SEED=/Volumes/App/codex/cell-blueprint-storage-700-20261030/s2-20261101/sdk-parameter-reference/seed/sdk.cell
 export CELL_S2_SDK_ORIGINAL=/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-g3-20261102/gui/native-menu-repro/qa-private/sdk.cell
-cargo +1.100.1 test --locked -j1 -p cell_editor --features memory-first-authoring --lib \
+cargo +1.100.1 test --locked -j1 -p cell_editor --lib \
   sdk_gain_inline_nonhot_ack_preserves_the_next_real_field_draft \
   -- --ignored --nocapture --test-threads=1
 ```

@@ -67,7 +67,7 @@ def load_manifest():
             require(all(isinstance(n, str) and re.fullmatch(NAME, n) for n in names),
                     "Invalid fixed test name")
             require(group["package"] in ("cell_storage", "cell_project"), "Unknown package")
-            features = ["memory-first-authoring"] if group["package"] == "cell_project" else []
+            features = []
             require(group["features"] == features, "Reviewed feature selection changed")
             target = group["target"]
             require(target == {"kind": "lib"} or target in (

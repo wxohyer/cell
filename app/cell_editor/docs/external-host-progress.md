@@ -82,7 +82,7 @@ Web发布除runner/worker外必须复制host-task.js。
 ```sh
 CELL_HOST_TASK_QA_PACKAGE=/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/host-task.cellfn \
 CELL_HOST_TASK_QA_EXPORT=/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/NativeHostProgressQA.cell \
-cargo test --locked --offline -p cell_editor --features memory-first-authoring --lib \
+cargo test --locked --offline -p cell_editor --lib \
   ui::library_host_progress_tests::external_host_progress_real_app_and_optional_qa_export \
   -- --ignored --exact --nocapture --test-threads=1
 ```

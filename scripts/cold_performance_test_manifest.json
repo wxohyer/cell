@@ -72,9 +72,7 @@
           "target": {
             "kind": "lib"
           },
-          "features": [
-            "memory-first-authoring"
-          ],
+          "features": [],
           "filter": "reference_format::history_ledger::allocation_tests::",
           "tests": [
             "reference_format::history_ledger::allocation_tests::history_borrowed_plan_keeps_order_and_fees_without_vector_allocation",
@@ -95,9 +93,7 @@
           "target": {
             "kind": "lib"
           },
-          "features": [
-            "memory-first-authoring"
-          ],
+          "features": [],
           "filter": "reference_format::history_ledger::tests::",
           "tests": [
             "reference_format::history_ledger::tests::history_changed_path_work_stops_before_install_and_virtual_image_rebinds_exactly",
@@ -113,9 +109,7 @@
           "target": {
             "kind": "lib"
           },
-          "features": [
-            "memory-first-authoring"
-          ],
+          "features": [],
           "filter": "reference_format::history_ledger::stepper_tests::",
           "tests": [
             "reference_format::history_ledger::stepper_tests::stepper_diamond_full_shallow_duplicates_and_baseline_changes_have_exact_union",
@@ -130,9 +124,7 @@
           "target": {
             "kind": "lib"
           },
-          "features": [
-            "memory-first-authoring"
-          ],
+          "features": [],
           "filter": "reference_format::history_ledger::stepper::tests::",
           "tests": [
             "reference_format::history_ledger::stepper::tests::exhausted_job_is_sticky_and_cannot_repeat_partial_edge",
@@ -146,9 +138,7 @@
           "target": {
             "kind": "lib"
           },
-          "features": [
-            "memory-first-authoring"
-          ],
+          "features": [],
           "filter": "reference_format::codec::read_length_tests::",
           "tests": [
             "reference_format::codec::read_length_tests::combined_cas_read_checks_reference_and_every_charged_axis_before_io",

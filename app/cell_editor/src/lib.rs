@@ -89,6 +89,7 @@ mod titlebar_toolbar;
 pub mod trace_recipe_input;
 mod ui_editor_document;
 mod ui_test_layer;
+pub mod welcome_hub;
 use scene_editor_frontend::effect_binding_dialog;
 pub(crate) use cell_editor_host::gltf_source;
 use editor_ui_shared::hierarchy_tree as hierarchy_views;

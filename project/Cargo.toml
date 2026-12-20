@@ -27,6 +27,8 @@ sha2 = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pollster = { workspace = true }
+tempfile = { workspace = true }
+zip = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
@@ -45,6 +47,7 @@ wasm-bindgen-futures = "0.4"
 web-sys = { workspace = true, features = ["Window"] }
 
 [dev-dependencies]
+cell_content = { workspace = true }
 tempfile = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

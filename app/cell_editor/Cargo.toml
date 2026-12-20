@@ -58,6 +58,7 @@ log = { workspace = true }
 blueprint = { path = "../../blueprint" }
 eui_project = { workspace = true }
 anyhow = { workspace = true }
+thiserror = { workspace = true }
 crc32fast = { workspace = true }
 cell_icons = { workspace = true, features = ["builtin"] }
 cell_content = { workspace = true }

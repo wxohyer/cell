@@ -878,6 +878,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "thiserror 2.0.20",
  "ui_editor",
  "ui_editor_frontend",
  "uuid",
@@ -1151,6 +1152,7 @@ dependencies = [
 name = "cell_project"
 version = "0.1.0"
 dependencies = [
+ "cell_content",
  "cell_graphics",
  "cell_id",
  "cell_permission",
@@ -1174,6 +1176,7 @@ dependencies = [
  "web-sys",
  "web-time",
  "windows",
+ "zip",
 ]
 
 [[package]]

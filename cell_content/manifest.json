@@ -1,10 +1,10 @@
 {
-  "schema": 1,
-  "min_engine_version": "0.1.0",
-  "runtime_fonts": "runtime/fonts/manifest.json",
-  "runtime_environments": "runtime/environments/manifest.json",
   "engine_content": "engine_content/pack.json",
+  "min_engine_version": "0.1.0",
+  "runtime_environments": "runtime/environments/manifest.json",
+  "runtime_fonts": "runtime/fonts/manifest.json",
+  "samples_index": "samples/index.json",
+  "schema": 1,
   "starter_packs_dir": "starter_packs",
-  "templates_index": "templates/index.json",
-  "samples_index": "samples/index.json"
+  "templates_index": "templates/index.json"
 }

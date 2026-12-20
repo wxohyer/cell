@@ -1,0 +1,19 @@
+{
+  "availability": {
+    "bytes": 3071,
+    "mode": "bundled",
+    "project_file": "project.cell.zip",
+    "sha256": "2624c22795304374c6c3b392777bfd632a5ec43aa375f4ce68c77f4531270a65"
+  },
+  "category": "Blank",
+  "cover": "cover.png",
+  "id": "blank-empty",
+  "min_engine_version": "0.1.0",
+  "schema": 1,
+  "summary": "最小合法 V3 空白工程，适合从零开始搭建自定义结构。",
+  "tags": [
+    "blank",
+    "minimal"
+  ],
+  "title": "空白项目"
+}

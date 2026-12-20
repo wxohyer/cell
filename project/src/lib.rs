@@ -248,3 +248,12 @@ pub use history::{
 #[cfg(test)]
 mod object_codec_tests;
 
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod template_ops;
+#[cfg(not(target_arch = "wasm32"))]
+pub use template_ops::{
+    MAX_TEMPLATE_ARCHIVE_EXTRACTED_BYTES, MAX_TEMPLATE_ARCHIVE_FILES,
+    create_project_from_template_path, extract_project_archive_to_dir, open_sample_scratch_copy,
+    pack_project_dir_to_zip,
+};

@@ -1,0 +1,9 @@
+{
+  "items": [
+    "blank/empty/template.json",
+    "3d/material_stage/template.json",
+    "effects/fire_lab/template.json",
+    "ui_blueprint/interactive_ui/template.json"
+  ],
+  "schema": 1
+}

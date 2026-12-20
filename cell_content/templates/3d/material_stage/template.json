@@ -1,0 +1,20 @@
+{
+  "availability": {
+    "bytes": 4437,
+    "mode": "bundled",
+    "project_file": "project.cell.zip",
+    "sha256": "5181d6386bf5f10da91c55989516c17eaefda5d7e4f25aab4df3d7bd803afc24"
+  },
+  "category": "3D",
+  "cover": "cover.png",
+  "id": "3d-material-stage",
+  "min_engine_version": "0.1.0",
+  "schema": 1,
+  "summary": "内置标准参考棋盘格贴图，快速启动 PBR 材质与光影调试。",
+  "tags": [
+    "3d",
+    "pbr",
+    "material"
+  ],
+  "title": "3D 材质展示台"
+}

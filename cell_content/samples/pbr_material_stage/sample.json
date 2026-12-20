@@ -1,0 +1,20 @@
+{
+  "availability": {
+    "bytes": 7365,
+    "mode": "bundled",
+    "project_file": "project.cell.zip",
+    "sha256": "5ee77aee46cbd5de57b4cc1f0243d8e92de91768bf882c6c36ad96238745484b"
+  },
+  "category": "3D",
+  "cover": "cover.png",
+  "id": "sample-pbr-material-stage",
+  "min_engine_version": "0.1.0",
+  "schema": 1,
+  "summary": "交互试玩示例：包含 UV 校验贴图与金属高光参考图，支持一键另存为个人项目。",
+  "tags": [
+    "sample",
+    "3d",
+    "pbr"
+  ],
+  "title": "PBR 材质与光影展示台"
+}

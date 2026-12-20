@@ -2,7 +2,6 @@
 use super::*;
 use db::{AssetId, AssetRevisionId, ProjectId};
 
-const OPERATION: &str = "read author document";
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectAuthorDocumentRequest {
@@ -22,10 +21,4 @@ pub struct ProjectAuthorDocument {
     pub document: crate::ProjectWorkingCopy,
     /// Domain-validated references from the exact author bytes returned above.
     pub references: Vec<crate::ProjectDomainAssetReference>,
-}
-fn error(
-    code: crate::ProjectSessionErrorCode,
-    message: impl Into<String>,
-) -> crate::ProjectSessionPortError {
-    crate::ProjectSessionPortError::new(code, OPERATION, message)
 }

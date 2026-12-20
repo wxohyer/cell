@@ -1,4 +1,5 @@
 //! Explicit, hash-bound reception of external author files. No UI or filesystem assumptions.
+#![allow(dead_code)]
 use crate::*;
 use cell_permission::PrincipalContext;
 use db::{

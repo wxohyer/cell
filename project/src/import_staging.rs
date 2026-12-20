@@ -1,12 +1,10 @@
 //! Explicit, bounded import writes. Prepared commands remain free of persistent writes.
+#![allow(dead_code)]
 use super::*;
-use cell_permission::PrincipalId;
-use db::{BlobId, ProjectId};
-use std::collections::BTreeMap;
+use db::BlobId;
 
 const MAX_CHUNK_BYTES: u64 = crate::publication::MAX_IMPORTED_OBJECT_BYTES;
 const MAX_CHUNKS: u32 = 4096;
-const MAX_ACTIVE_RUNS: usize = 8;
 cell_id::define_id!(pub struct ImportRunId("importrun"));
 
 /// Per-run limits, charged for every submitted chunk, including deduplication hits.
@@ -88,33 +86,4 @@ impl SealedImport {
                 .iter()
                 .any(|b| b.blob == blob.blob && b.len == blob.len)
     }
-}
-/// 纯图planner只需完整成员关系，不取得run、writer或接受授权。
-pub(crate) trait ImportBlobSet {
-    fn contains(&self, blob: &StagedBlob) -> bool;
-}
-impl ImportBlobSet for SealedImport {
-    fn contains(&self, blob: &StagedBlob) -> bool {
-        SealedImport::contains(self, blob)
-    }
-}
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Phase {
-    Staging,
-    Sealed,
-    Cancelled,
-    Consumed,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct RunState {
-    schema_version: u32,
-    id: ImportRunId,
-    project: ProjectId,
-    principal: PrincipalId,
-    head: Option<crate::publication::ProjectHead>,
-    budget: ImportBudget,
-    stats: ImportStats,
-    phase: Phase,
-    blobs: BTreeMap<BlobId, u64>,
 }

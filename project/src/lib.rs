@@ -91,7 +91,6 @@ mod import_graph;
 #[cfg(not(target_arch = "wasm32"))]
 mod lease;
 mod lifecycle;
-mod managed;
 mod prepared;
 mod project_import;
 mod read_admission;
@@ -139,7 +138,6 @@ mod session_port;
 pub use resource_mutex_test_support::{
     ProjectResourceMutexTestBarrier, ProjectResourceMutexTestToken,
 };
-mod session_refs;
 mod snapshot;
 mod staging;
 mod store;

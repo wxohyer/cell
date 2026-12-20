@@ -7,11 +7,8 @@ use crate::{
     ProjectRevision,
 };
 
-const OPERATION: &str = "read resource blob";
-const MAX_ROLE_BYTES: usize = 128;
 // Head contains fixed-size identities and hashes. Metadata reads have their own small bound;
 // request.max_bytes and OperationContext.byte_budget bound the requested payload.
-const MAX_HEAD_BYTES: u64 = 4096;
 
 /// An exact immutable block identity. `revision` never falls back to the current revision.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

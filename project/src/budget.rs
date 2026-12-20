@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! Standalone domain preparation budget and native allocation upper-bound helpers
 //! for V3 document-addressed operations.
 

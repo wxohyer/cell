@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use cell_semantics::{SemanticActionRequest, SemanticDiff, SemanticName};
 use db::{AssetId, AssetKind};
 

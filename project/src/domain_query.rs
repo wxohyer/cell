@@ -1,4 +1,5 @@
 //! Authorized, revision-bound domain discovery. Internal diff snapshots never pass through paging.
+#![allow(dead_code)]
 use crate::*;
 use cell_permission::PrincipalContext;
 use cell_semantics::*;

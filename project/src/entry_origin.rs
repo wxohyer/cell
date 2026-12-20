@@ -1,6 +1,7 @@
 //! Process-local historical producer association. Not a payload hash/seal,
 //! accepted receipt, permission grant, semantic image or persistent entry ID.
 //! No serialization and no inference from a logical ChangeSetId.
+#![allow(dead_code)]
 use crate::history_objects::AuthorCursor;
 use crate::{ProjectCommandId, ProjectCommandRequest, ProjectRevision};
 use std::sync::Arc;

@@ -1,5 +1,6 @@
 //! In-process evidence for the actual resource-exchange closure. No package decoder,
 //! author bytes, execution grant or independent source authority lives here.
+#![allow(dead_code)]
 use super::*;
 use cell_storage::OperationContext;
 use db::{AssetId, AssetRecord, BlobId, ProjectId};

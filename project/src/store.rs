@@ -72,25 +72,6 @@ pub struct ProjectStoreCapabilities {
 pub type ProjectStoreFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, ProjectStoreError>> + 'a>>;
 
-fn creation_command_store_error(error: crate::ProjectCommandError) -> ProjectStoreError {
-    use crate::ProjectErrorCode as Code;
-    let code = match error.code {
-        Code::InvalidRequest | Code::InvalidTarget => ProjectStoreErrorCode::InvalidRequest,
-        Code::ResultDetailsExpired => ProjectStoreErrorCode::Conflict,
-        Code::BudgetExceeded => ProjectStoreErrorCode::BudgetExceeded,
-        Code::PermissionDenied => ProjectStoreErrorCode::PermissionDenied,
-        Code::TargetNotFound => ProjectStoreErrorCode::NotFound,
-        Code::RevisionConflict | Code::RevisionOverflow | Code::PathConflict => {
-            ProjectStoreErrorCode::Conflict
-        }
-        Code::Unsupported => ProjectStoreErrorCode::Unsupported,
-        Code::RecoveryRequired | Code::FaultedSession => ProjectStoreErrorCode::StorageUnavailable,
-        Code::Cancelled | Code::AdapterFailure | Code::OperationFailed => {
-            ProjectStoreErrorCode::Internal
-        }
-    };
-    ProjectStoreError::provider_with_code(code, "recover original project creation", error)
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectStoreError {

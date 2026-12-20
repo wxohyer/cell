@@ -2,6 +2,7 @@
 //!
 //! The port owns no ledger, Project permission or author state. A successful
 //! call covers only the declared layout, not future/JSON/native private heaps.
+#![allow(dead_code)]
 use std::{fmt, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

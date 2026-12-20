@@ -1,4 +1,5 @@
 //! Bounded recovery sidecar frames. Never a Project Head or an Applied receipt.
+#![allow(dead_code)]
 use cell_storage::{AsyncStorage, OperationContext, StorageError, VirtualPath};
 use db::{AssetId, BlobId, ProjectId, ReversibleOperation};
 use serde::{Deserialize, Serialize};

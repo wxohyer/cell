@@ -1,6 +1,5 @@
 //! Pure V3 session query/capability/folder/archive/asset-path contract DTOs.
 
-use std::collections::BTreeSet;
 
 use db::{AssetId, AssetPath, BlobId};
 use serde::{Deserialize, Serialize};
@@ -112,9 +111,6 @@ pub struct ProjectFolderTombstone {
     pub folders: Vec<AssetPath>,
 }
 
-pub(crate) struct DecodedFolderState {
-    pub folders: BTreeSet<AssetPath>,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

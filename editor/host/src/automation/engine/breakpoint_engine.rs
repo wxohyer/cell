@@ -83,21 +83,34 @@ mod tests {
     use super::*;
     use cell_id::IdGeneratorExt;
     use cell_project::{
-        DesktopProjectStoreProvider, ProjectCreateRequest, ProjectLocator, ProjectStoreProvider,
+        DesktopProjectStoreProvider, ProjectCreateRequest, ProjectLocator,
     };
 
     fn fixture() -> (tempfile::TempDir, ProjectSessionHandle, Automation) {
         let temp = tempfile::tempdir().unwrap();
-        let session = pollster::block_on(
-            DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"))
-                .create_project(ProjectCreateRequest {
-                    name: "Offline breakpoints".into(),
-                    locator: Some(ProjectLocator::DesktopPath(
-                        temp.path().join("Offline.cell"),
-                    )),
-                }),
-        )
-        .unwrap();
+        let session = {
+            let _path = temp.path().join("Offline.cell");
+            let _provider = DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
+            let _source = pollster::block_on(
+                cell_project::ProjectLifecycleCommands::trusted_local(&_provider)
+                    .create_document_project(
+                        ProjectCreateRequest {
+                            name: "Offline breakpoints".into(),
+                            locator: Some(ProjectLocator::DesktopPath(_path.clone())),
+                        },
+                        cell_project::ProjectDocumentInitialState { main: None, assets: Vec::new() },
+                    ),
+            )
+            .unwrap();
+            let _session: ProjectSessionHandle = std::sync::Arc::new(crate::document_port::SelectedDocumentPort::mount(
+                _source,
+                None,
+                Some(_path),
+                std::time::Instant::now(),
+            )
+            .unwrap());
+            _session
+        };
         (temp, session, Automation::start(Arc::new(|| {})).unwrap())
     }
 

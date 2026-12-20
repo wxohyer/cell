@@ -1,5 +1,6 @@
 //! Exclusive writer lease guard shared by V3 document sessions and storage control.
 
+#![allow(dead_code)]
 use db::ProjectId;
 use std::sync::Arc;
 

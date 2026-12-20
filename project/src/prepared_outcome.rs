@@ -1,19 +1,13 @@
 //! Bounded, session-local evidence of actual prepared apply attempts. Never author state.
+#![allow(dead_code)]
 use super::*;
 use cell_permission::PrincipalId;
 use std::sync::Weak;
 
-const MAX_RECEIPTS: usize = 32;
-const MAX_METADATA_BYTES: usize = 64 * 1024;
-const MAX_NOOP_RECEIPTS: usize = 256;
 
-struct NoopReceipt {
-    request: ProjectCommandRequest,
-    result: ProjectCommandResult,
-    cursor: ProjectEditCursor,
-}
 
 #[derive(Debug)]
+#[allow(dead_code)]
 struct PreparationIdentity {
     owner: Weak<()>,
     project: db::ProjectId,
@@ -25,14 +19,6 @@ struct PreparationIdentity {
 /// Clone before consuming the plan. It is not a persistent ID or a replay capability.
 #[derive(Clone, Debug)]
 pub struct ProjectPreparedOutcomeTicket(Arc<PreparationIdentity>);
-impl ProjectPreparedOutcomeTicket {
-    pub fn command_id(&self) -> crate::ProjectCommandId {
-        self.0.command
-    }
-    pub(super) fn same_preparation(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -61,3 +47,9 @@ pub enum ProjectPreparedCommandOutcome {
     },
 }
 
+
+impl ProjectPreparedOutcomeTicket {
+    pub fn command_id(&self) -> crate::ProjectCommandId {
+        self.0.command
+    }
+}

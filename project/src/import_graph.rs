@@ -1,4 +1,5 @@
 //! Domain-neutral candidate graph. Payloads remain in sealed staging; adapters own formats.
+#![allow(dead_code)]
 use std::collections::BTreeMap;
 
 use db::{AssetId, AssetKind, AssetPath, AssetRevisionId, BlobReference};

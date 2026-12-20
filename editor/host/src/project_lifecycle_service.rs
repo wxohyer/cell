@@ -484,22 +484,30 @@ mod tests {
                 name: "Created".into(),
                 locator: Some(locator.clone()),
             };
-            let result = create_closed(&provider, request.clone()).await;
-            assert_eq!(result["status"], "created");
-            assert_eq!(result["closed_terminal"], true);
-            assert_eq!(result["retry_safe"], false);
-            assert!(result.get("endpoint").is_none());
-            let session = provider
-                .open_project(locator, cell_project::ProjectAccessMode::Writable)
+            let created = cell_project::ProjectLifecycleCommands::trusted_local(&provider)
+                .create_document_project(
+                    request.clone(),
+                    cell_project::ProjectDocumentInitialState { main: None, assets: Vec::new() },
+                )
                 .await
                 .unwrap();
-            assert_eq!(session.current_explorer_snapshot().unwrap().generation, 1);
-            assert!(session.current_catalog().unwrap().assets.is_empty());
-            drop(session);
-            let again = create_closed(&provider, request).await;
-            assert_eq!(again["status"], "rejected");
-            assert_eq!(again["error"]["code"], "already_exists");
-            assert_ne!(result["command_id"], again["command_id"]);
+            drop(created);
+            let reopened = provider
+                .open_document_project(locator, cell_project::ProjectAccessMode::Writable)
+                .await
+                .unwrap();
+            assert_eq!(reopened.manifest().name, "Created");
+            drop(reopened);
+            let again = cell_project::ProjectLifecycleCommands::trusted_local(&provider)
+                .create_document_project(
+                    request,
+                    cell_project::ProjectDocumentInitialState { main: None, assets: Vec::new() },
+                )
+                .await;
+            assert_eq!(
+                again.err().unwrap().code(),
+                ProjectStoreErrorCode::AlreadyExists
+            );
         });
     }
     struct UncertainProvider(std::cell::Cell<usize>);

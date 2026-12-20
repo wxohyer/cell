@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use crate::ProjectResourceOperation;
 use cell_permission::{CapabilityId, ScopePath};
 use db::{AssetId, ResourceCatalog};

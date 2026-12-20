@@ -205,7 +205,7 @@ fn lifecycle_terminal_metadata(value: &Value) -> Value {
 mod tests {
     use super::*;
     use cell_project::{
-        DesktopProjectStoreProvider, ProjectCreateRequest, ProjectLocator, ProjectStoreProvider,
+        DesktopProjectStoreProvider, ProjectCreateRequest, ProjectLocator,
     };
     fn context(session: &ProjectSessionHandle, generation: u64) -> HostContext<'_> {
         HostContext {
@@ -222,16 +222,52 @@ mod tests {
     fn only_expected_provider_transition_rebinds_its_receipt_and_remains_single_consumption() {
         let temp = tempfile::tempdir().unwrap();
         let provider = DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
-        let old = pollster::block_on(provider.create_project(ProjectCreateRequest {
-            name: "Old".into(),
-            locator: Some(ProjectLocator::DesktopPath(temp.path().join("Old.cell"))),
-        }))
-        .unwrap();
-        let new = pollster::block_on(provider.create_project(ProjectCreateRequest {
-            name: "New".into(),
-            locator: Some(ProjectLocator::DesktopPath(temp.path().join("New.cell"))),
-        }))
-        .unwrap();
+        let old = {
+            let _path = temp.path().join("Old.cell");
+            let _provider = &provider;
+            let _source = pollster::block_on(
+                cell_project::ProjectLifecycleCommands::trusted_local(_provider)
+                    .create_document_project(
+                        ProjectCreateRequest {
+                            name: "Old".into(),
+                            locator: Some(ProjectLocator::DesktopPath(_path.clone())),
+                        },
+                        cell_project::ProjectDocumentInitialState { main: None, assets: Vec::new() },
+                    ),
+            )
+            .unwrap();
+            let _session: ProjectSessionHandle = std::sync::Arc::new(crate::document_port::SelectedDocumentPort::mount(
+                _source,
+                None,
+                Some(_path),
+                std::time::Instant::now(),
+            )
+            .unwrap());
+            _session
+        };
+        let new = {
+            let _path = temp.path().join("New.cell");
+            let _provider = &provider;
+            let _source = pollster::block_on(
+                cell_project::ProjectLifecycleCommands::trusted_local(_provider)
+                    .create_document_project(
+                        ProjectCreateRequest {
+                            name: "New".into(),
+                            locator: Some(ProjectLocator::DesktopPath(_path.clone())),
+                        },
+                        cell_project::ProjectDocumentInitialState { main: None, assets: Vec::new() },
+                    ),
+            )
+            .unwrap();
+            let _session: ProjectSessionHandle = std::sync::Arc::new(crate::document_port::SelectedDocumentPort::mount(
+                _source,
+                None,
+                Some(_path),
+                std::time::Instant::now(),
+            )
+            .unwrap());
+            _session
+        };
         let mut app = Automation::start(Arc::new(|| {})).unwrap();
         let id = uuid::Uuid::new_v4().to_string();
         let intent = super::super::super::ProjectIntent::Open {
@@ -292,14 +328,29 @@ mod tests {
     #[test]
     fn wrong_sequence_cannot_rebind_old_payload_to_an_unrelated_project() {
         let temp = tempfile::tempdir().unwrap();
-        let session = pollster::block_on(
-            DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"))
-                .create_project(ProjectCreateRequest {
-                    name: "P".into(),
-                    locator: Some(ProjectLocator::DesktopPath(temp.path().join("P.cell"))),
-                }),
-        )
-        .unwrap();
+        let session = {
+            let _path = temp.path().join("P.cell");
+            let _provider = DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
+            let _source = pollster::block_on(
+                cell_project::ProjectLifecycleCommands::trusted_local(&_provider)
+                    .create_document_project(
+                        ProjectCreateRequest {
+                            name: "P".into(),
+                            locator: Some(ProjectLocator::DesktopPath(_path.clone())),
+                        },
+                        cell_project::ProjectDocumentInitialState { main: None, assets: Vec::new() },
+                    ),
+            )
+            .unwrap();
+            let _session: ProjectSessionHandle = std::sync::Arc::new(crate::document_port::SelectedDocumentPort::mount(
+                _source,
+                None,
+                Some(_path),
+                std::time::Instant::now(),
+            )
+            .unwrap());
+            _session
+        };
         let mut app = Automation::start(Arc::new(|| {})).unwrap();
         let id = uuid::Uuid::new_v4().to_string();
         app.lifecycle_pending

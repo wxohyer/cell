@@ -2,8 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use cell_storage::AsyncStorage;
-use crate::{ProjectCommandError, ProjectCommandRequest, ProjectCommandResult, ProjectErrorCode, ProjectResourceState, ProjectRevision};
+use crate::{ProjectErrorCode, ProjectRevision};
 
 #[path = "prepared_outcome.rs"]
 mod prepared_outcome;
@@ -25,7 +24,7 @@ mod entrypoint;
 pub use entrypoint::{ProjectEntrypointPolicy, ProjectEntrypointQuery, ProjectEntrypointView};
 
 #[path = "settings.rs"]
-pub(crate) mod settings;
+mod settings;
 pub use settings::{
     ProjectSettingsQuery, ProjectSettingsSource, ProjectSettingsSourceQuery,
     ProjectSettingsSourceView, ProjectSettingsView,
@@ -33,6 +32,7 @@ pub use settings::{
 
 #[path = "asset_query.rs"]
 mod asset_query;
+#[allow(unused_imports)]
 pub(crate) use asset_query::bounded_json;
 pub use asset_query::{
     ASSET_QUERY_MAX_BYTES, ASSET_QUERY_MAX_LIMIT, ASSET_QUERY_MAX_SCANNED,
@@ -80,10 +80,3 @@ pub use contracts::{
     ProjectResourceArchiveSourceView,
 };
 
-#[allow(dead_code)]
-pub(crate) struct StoredProjectResourceState {
-    pub(crate) revision: ProjectRevision,
-    pub(crate) state: ProjectResourceState,
-    pub(crate) published_state: Option<ProjectResourceState>,
-    pub(crate) retained: Option<crate::session_refs::RetainedAuthor>,
-}

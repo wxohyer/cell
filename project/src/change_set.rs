@@ -1,5 +1,6 @@
 //! 项目变更集门面：定义 ProjectChangeSet 与上界估算结构，并拆分元数据共享、构造方法与权限执行子模块。
 
+#![allow(dead_code)]
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 

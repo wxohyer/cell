@@ -562,7 +562,7 @@ mod tests {
     use super::*;
     use cell_id::IdGeneratorExt;
     use cell_project::{
-        DesktopProjectStoreProvider, ProjectCreateRequest, ProjectLocator, ProjectStoreProvider,
+        DesktopProjectStoreProvider, ProjectCreateRequest, ProjectLocator,
     };
     fn fixture() -> (
         tempfile::TempDir,
@@ -571,14 +571,29 @@ mod tests {
         EditorUiContext,
     ) {
         let tmp = tempfile::tempdir().unwrap();
-        let session = pollster::block_on(
-            DesktopProjectStoreProvider::with_user_state_root(tmp.path().join("state"))
-                .create_project(ProjectCreateRequest {
-                    name: "Editor UI lease".into(),
-                    locator: Some(ProjectLocator::DesktopPath(tmp.path().join("Lease.cell"))),
-                }),
-        )
-        .unwrap();
+        let session = {
+            let _path = tmp.path().join("Lease.cell");
+            let _provider = DesktopProjectStoreProvider::with_user_state_root(tmp.path().join("state"));
+            let _source = pollster::block_on(
+                cell_project::ProjectLifecycleCommands::trusted_local(&_provider)
+                    .create_document_project(
+                        ProjectCreateRequest {
+                            name: "Editor UI lease".into(),
+                            locator: Some(ProjectLocator::DesktopPath(_path.clone())),
+                        },
+                        cell_project::ProjectDocumentInitialState { main: None, assets: Vec::new() },
+                    ),
+            )
+            .unwrap();
+            let _session: ProjectSessionHandle = std::sync::Arc::new(crate::document_port::SelectedDocumentPort::mount(
+                _source,
+                None,
+                Some(_path),
+                std::time::Instant::now(),
+            )
+            .unwrap());
+            _session
+        };
         let source = SourceLease::capture(session.clone(), 0).unwrap();
         let c = EditorUiContext {
             project: source.project,

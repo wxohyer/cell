@@ -209,7 +209,6 @@ mod tests {
         DesktopProjectStoreProvider, ProjectCommand, ProjectCreateRequest, ProjectLocator,
         ProjectSessionAdapterPort, ProjectSessionCommandPort, ProjectSessionExternalPort,
         ProjectSessionFuture, ProjectSessionPortError, ProjectSessionQueryPort,
-        ProjectStoreProvider,
     };
     struct AuthorizationGate {
         inner: ProjectSessionHandle,
@@ -536,14 +535,29 @@ mod tests {
     #[test]
     fn editor_ui_denied_readback_keeps_original_consumed_receipt_private_and_never_dispatches() {
         let tmp = tempfile::tempdir().unwrap();
-        let session = pollster::block_on(
-            DesktopProjectStoreProvider::with_user_state_root(tmp.path().join("state"))
-                .create_project(ProjectCreateRequest {
-                    name: "Readback".into(),
-                    locator: Some(ProjectLocator::DesktopPath(tmp.path().join("Read.cell"))),
-                }),
-        )
-        .unwrap();
+        let session = {
+            let _path = tmp.path().join("Read.cell");
+            let _provider = DesktopProjectStoreProvider::with_user_state_root(tmp.path().join("state"));
+            let _source = pollster::block_on(
+                cell_project::ProjectLifecycleCommands::trusted_local(&_provider)
+                    .create_document_project(
+                        ProjectCreateRequest {
+                            name: "Readback".into(),
+                            locator: Some(ProjectLocator::DesktopPath(_path.clone())),
+                        },
+                        cell_project::ProjectDocumentInitialState { main: None, assets: Vec::new() },
+                    ),
+            )
+            .unwrap();
+            let _session: ProjectSessionHandle = std::sync::Arc::new(crate::document_port::SelectedDocumentPort::mount(
+                _source,
+                None,
+                Some(_path),
+                std::time::Instant::now(),
+            )
+            .unwrap());
+            _session
+        };
         let lease = SourceLease::capture(session.clone(), 0).unwrap();
         let c = EditorUiContext {
             project: lease.project,

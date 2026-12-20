@@ -7,6 +7,7 @@
 //! the existing CAS object is intact; `verify_stored_objects` provides that separate
 //! guard, with its own bounded read budget for the recheck.
 
+#![allow(dead_code)]
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,

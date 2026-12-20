@@ -1,5 +1,6 @@
 //! The document body has exactly one representation owned by the working copy.
 //! Typed bodies are immutable; bytes are a memoized read/publication projection.
+#![allow(dead_code)]
 use crate::ProjectDomainWorkingState;
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 

@@ -2,7 +2,7 @@ use cell_id::NamespacedIdGenerator;
 use cell_permission::{
     Effect, PolicyId, PolicyRule, PrincipalContext, PrincipalId, SubjectSelector,
 };
-use db::{ProjectId, ResourceCatalog};
+use db::ProjectId;
 
 pub(crate) const LOCAL_RESOURCE_CAPABILITIES: &[&str] = &[
     "project.view",
@@ -32,13 +32,6 @@ pub(crate) fn local_principal(project: ProjectId, host: &str) -> PrincipalContex
     PrincipalContext::new(generator.derive::<PrincipalId>(format!("{host}-local-owner")))
 }
 
-pub(crate) fn bootstrap_local_permissions(
-    catalog: &mut ResourceCatalog,
-    principal: &PrincipalContext,
-    host: &str,
-) -> Result<(), cell_permission::PermissionError> {
-    bootstrap_local_policy(catalog.project_id, &mut catalog.policies, principal, host)
-}
 
 pub(crate) fn bootstrap_local_policy(
     project: ProjectId,

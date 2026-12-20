@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

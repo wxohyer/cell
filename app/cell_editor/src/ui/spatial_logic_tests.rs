@@ -93,8 +93,8 @@ fn run_toolbar(app: &mut CellEditor, action: crate::titlebar_toolbar::PrimaryAct
     );
 }
 
-pub(super) fn click_logic(app: &mut CellEditor) {
-    let button = toolbar_id(app, crate::titlebar_toolbar::PrimaryAction::SpatialLogic);
+fn click_toolbar(app: &mut CellEditor, action: crate::titlebar_toolbar::PrimaryAction) {
+    let button = toolbar_id(app, action);
     let bounds = app
         .declarative
         .runtime()
@@ -112,6 +112,10 @@ pub(super) fn click_logic(app: &mut CellEditor) {
     let frame = app.update(&input.next_frame_with_delta(None, 0.), size);
     app.process_frame(frame, size);
     settle(app, None);
+}
+
+pub(super) fn click_logic(app: &mut CellEditor) {
+    click_toolbar(app, crate::titlebar_toolbar::PrimaryAction::SpatialLogic);
 }
 
 #[test]
@@ -1277,4 +1281,31 @@ fn effect_system_hierarchy_drafts_cancel_and_apply_as_one_command() {
             .iter()
             .any(|object| matches!(object.kind, cell_3d::effects::FireObjectKind::Collider(_)))
     );
+}
+
+#[test]
+fn effect_logic_toolbar_returns_to_3d_layout_surface() {
+    use crate::titlebar_toolbar::PrimaryAction;
+    let (_temp, mut app, _) = fixture();
+    let effect = create_asset(&mut app, ProjectAssetTemplate::ParticleSystem);
+    open(&mut app, effect);
+    assert_eq!(
+        app.editor_documents.spatial_author_surface(),
+        Some(SceneAuthorSurface::Layout)
+    );
+    assert!(!app.author_surface_is_blueprint());
+
+    click_logic(&mut app);
+    assert_eq!(
+        app.editor_documents.spatial_author_surface(),
+        Some(SceneAuthorSurface::Logic)
+    );
+    assert!(app.author_surface_is_blueprint());
+
+    click_toolbar(&mut app, PrimaryAction::SpatialLayout);
+    assert_eq!(
+        app.editor_documents.spatial_author_surface(),
+        Some(SceneAuthorSurface::Layout)
+    );
+    assert!(!app.author_surface_is_blueprint());
 }

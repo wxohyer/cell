@@ -1594,40 +1594,45 @@ impl ParticleHierarchyPanel {
                     SystemTemplate::FireSimulation,
                 ));
             }
-            let writable = self.last_key.as_ref().is_none_or(|key| key.writable);
-            if !writable {
-                return Some(ParticleHierarchyAction::Handled);
-            }
-            let fire = self
-                .last_key
-                .as_ref()
-                .is_some_and(|key| match key.selected {
-                    ParticleSelection::System(i) | ParticleSelection::FireObject(i, _) => {
-                        asset.and_then(|a| a.systems.get(i)).map_or_else(
-                            || key.systems.get(i).is_some_and(|s| s.fire),
-                            |s| s.fire().is_some(),
-                        )
-                    }
-                    _ => false,
-                });
-            if fire {
-                for (id, kind) in [
-                    (self.add_emitter, FireObjectType::Emitter),
-                    (self.add_anchor, FireObjectType::Collider),
-                ] {
-                    if action.source == id {
-                        return Some(ParticleHierarchyAction::AddFireObject(kind));
+            if action.source == self.add_emitter
+                || action.source == self.add_path
+                || action.source == self.add_anchor
+            {
+                let writable = self.last_key.as_ref().is_none_or(|key| key.writable);
+                if !writable {
+                    return Some(ParticleHierarchyAction::Handled);
+                }
+                let fire = self
+                    .last_key
+                    .as_ref()
+                    .is_some_and(|key| match key.selected {
+                        ParticleSelection::System(i) | ParticleSelection::FireObject(i, _) => {
+                            asset.and_then(|a| a.systems.get(i)).map_or_else(
+                                || key.systems.get(i).is_some_and(|s| s.fire),
+                                |s| s.fire().is_some(),
+                            )
+                        }
+                        _ => false,
+                    });
+                if fire {
+                    for (id, kind) in [
+                        (self.add_emitter, FireObjectType::Emitter),
+                        (self.add_anchor, FireObjectType::Collider),
+                    ] {
+                        if action.source == id {
+                            return Some(ParticleHierarchyAction::AddFireObject(kind));
+                        }
                     }
                 }
-            }
-            if action.source == self.add_emitter {
-                return Some(ParticleHierarchyAction::AddEmitter);
-            }
-            if action.source == self.add_path {
-                return Some(ParticleHierarchyAction::AddPath);
-            }
-            if action.source == self.add_anchor {
-                return Some(ParticleHierarchyAction::AddAnchor);
+                if action.source == self.add_emitter {
+                    return Some(ParticleHierarchyAction::AddEmitter);
+                }
+                if action.source == self.add_path {
+                    return Some(ParticleHierarchyAction::AddPath);
+                }
+                if action.source == self.add_anchor {
+                    return Some(ParticleHierarchyAction::AddAnchor);
+                }
             }
         }
         if action.source == self.drag_host && action.kind == UiActionKind::Custom {

@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use cell_content::{
-    ContentError, ContentLayer, ContentRegistry, LoadedPack, MAX_PACK_BYTES, PackMount,
+    ContentError, ContentLayer, ContentRegistry, LoadedPack, MAX_PACK_BYTES, PackManifest,
+    PackMount, UserContentStore,
     read_verified_file, resolve_confined_path,
 };
 use cell_project::{
@@ -187,7 +188,33 @@ impl ContentLibraryBrowserState {
         .await?;
         Ok(result)
     }
+
+    /// 将新的只读扩展包原子安装到 User Content 层并立即刷新挂载列表。
+    pub fn install_user_pack(
+        &mut self,
+        store: &UserContentStore,
+        registry: &ContentRegistry,
+        manifest: &PackManifest,
+        package_bytes: &[u8],
+    ) -> Result<PathBuf, LibraryBrowserError> {
+        let installed = store.install_starter_pack(manifest, package_bytes)?;
+        self.refresh(registry);
+        Ok(installed)
+    }
+
+    /// 卸载 User Content 层中的指定扩展包并刷新挂载列表。
+    pub fn uninstall_user_pack(
+        &mut self,
+        store: &UserContentStore,
+        registry: &ContentRegistry,
+        pack_id: &str,
+    ) -> Result<bool, LibraryBrowserError> {
+        let removed = store.uninstall_starter_pack(pack_id)?;
+        self.refresh(registry);
+        Ok(removed)
+    }
 }
+
 
 fn map_pack(loaded: LoadedPack) -> MountedLibraryPack {
     let pack_id = loaded.manifest.pack_id.clone();

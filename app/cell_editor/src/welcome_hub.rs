@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cell_content::{
-    ContentAvailability, ContentError, ContentLayer, ContentRegistry, LoadedSample, LoadedTemplate,
+    ContentAvailability, ContentByteFetcher, ContentError, ContentLayer, ContentRegistry,
+    LoadedSample, LoadedTemplate, RemoteInstallStatus, SampleManifest, TemplateManifest,
+    UserContentStore,
     MAX_PACK_BYTES, read_verified_file, resolve_confined_path,
 };
 
@@ -256,7 +258,36 @@ impl WelcomeHubState {
         .await?;
         Ok(result)
     }
+
+    /// 通过 User Content 可写层按需下载并原子安装远程演示工程，安装成功后自动刷新 Hub 状态。
+    pub fn install_remote_sample(
+        &mut self,
+        store: &UserContentStore,
+        registry: &ContentRegistry,
+        manifest: &SampleManifest,
+        fetcher: &dyn ContentByteFetcher,
+        on_status: &mut dyn FnMut(RemoteInstallStatus),
+    ) -> Result<PathBuf, WelcomeHubError> {
+        let installed = store.install_remote_sample_with_fetcher(manifest, fetcher, on_status)?;
+        self.refresh(registry);
+        Ok(installed)
+    }
+
+    /// 通过 User Content 可写层按需下载并原子安装远程项目模板，安装成功后自动刷新 Hub 状态。
+    pub fn install_remote_template(
+        &mut self,
+        store: &UserContentStore,
+        registry: &ContentRegistry,
+        manifest: &TemplateManifest,
+        fetcher: &dyn ContentByteFetcher,
+        on_status: &mut dyn FnMut(RemoteInstallStatus),
+    ) -> Result<PathBuf, WelcomeHubError> {
+        let installed = store.install_remote_template_with_fetcher(manifest, fetcher, on_status)?;
+        self.refresh(registry);
+        Ok(installed)
+    }
 }
+
 
 fn verify_archive_file(project_file: &Path, expected_sha256: &str) -> Result<(), ContentError> {
     let parent = project_file

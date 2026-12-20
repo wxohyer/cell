@@ -205,7 +205,12 @@ impl ContentRegistry {
         if let Some(user_root) = self.roots.user.as_deref() {
             let user_packs_dir = user_root.join("starter_packs");
             if user_packs_dir.is_dir() {
-                scan_packs_dir(&user_packs_dir, ContentLayer::User, &mut packs)?;
+                let mut user_packs = Vec::new();
+                scan_packs_dir(&user_packs_dir, ContentLayer::User, &mut user_packs)?;
+                for up in user_packs {
+                    packs.retain(|existing| existing.manifest.pack_id != up.manifest.pack_id);
+                    packs.push(up);
+                }
             }
         }
         Ok(packs)
@@ -226,7 +231,12 @@ impl ContentRegistry {
         if let Some(user_root) = self.roots.user.as_deref() {
             let user_index = user_root.join("templates/index.json");
             if user_index.is_file() {
-                load_templates_from_index(&user_index, ContentLayer::User, &mut templates)?;
+                let mut user_templates = Vec::new();
+                load_templates_from_index(&user_index, ContentLayer::User, &mut user_templates)?;
+                for ut in user_templates {
+                    templates.retain(|existing| existing.manifest.id != ut.manifest.id);
+                    templates.push(ut);
+                }
             }
         }
         Ok(templates)
@@ -247,7 +257,12 @@ impl ContentRegistry {
         if let Some(user_root) = self.roots.user.as_deref() {
             let user_index = user_root.join("samples/index.json");
             if user_index.is_file() {
-                load_samples_from_index(&user_index, ContentLayer::User, &mut samples)?;
+                let mut user_samples = Vec::new();
+                load_samples_from_index(&user_index, ContentLayer::User, &mut user_samples)?;
+                for us in user_samples {
+                    samples.retain(|existing| existing.manifest.id != us.manifest.id);
+                    samples.push(us);
+                }
             }
         }
         Ok(samples)

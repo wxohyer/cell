@@ -105,12 +105,6 @@ mod resource_package;
 pub use package_source_read::{ProjectSavedAuthorDocument, ProjectSavedAuthorDocumentRequest};
 mod resource_read;
 pub use history::{
-    PROJECT_SESSION_CHANGE_PAGE_BYTES, PROJECT_SESSION_INLINE_RECEIPT_BYTES,
-    PROJECT_SESSION_RESULT_ROOT_CACHE_BYTES, ProjectAcceptedAuthorRoot, ProjectChangeSetRef,
-    ProjectSessionChangeDelivery, ProjectSessionChangePage, ProjectSessionEditReceipt,
-    ProjectSessionResultBytePage,
-};
-pub use history::{
     ResourcePackageSourceEvidence, ResourcePackageSourceHead, ResourcePackageSourcePolicy,
 };
 pub use resource_package::{
@@ -177,18 +171,16 @@ pub use domain_relations::{
 };
 pub use error::{ProjectCommandError, ProjectDiagnostic, ProjectErrorCode};
 pub use explorer_projection::{
-    ProjectBrowserQueryError, ProjectExplorerSnapshot, project_browser_snapshot,
-    project_browser_snapshot_from_explorer_snapshot, project_browser_snapshot_from_resource_state,
-    project_explorer_snapshot, project_explorer_snapshot_from_resource_state,
+    ProjectBrowserQueryError, ProjectExplorerSnapshot,
+    project_browser_snapshot_from_explorer_snapshot,
 };
 pub use history::{
     ASSET_QUERY_MAX_BYTES, ASSET_QUERY_MAX_LIMIT, ASSET_QUERY_MAX_SCANNED,
     ASSET_QUERY_SCHEMA_VERSION, AuthorizedAssetEntry, ProjectAssetPage, ProjectAssetQuery,
-    ProjectAuthorDocument, ProjectAuthorDocumentRequest, ProjectAuthorRootLease, ProjectEditCursor,
-    ProjectEditSessionId, ProjectPreparedCommandOutcome, ProjectPreparedOutcomeTicket,
-    ProjectPreparedOutcomeUnknownReason,
-    ProjectSessionAuthorImage, ProjectSessionEditRequest, ProjectSessionEditResult,
-    ProjectSessionEditStatus, ProjectSettingsQuery, ProjectSettingsView,
+    ProjectAuthorDocument, ProjectAuthorDocumentRequest, ProjectEditCursor, ProjectEditSessionId,
+    ProjectPreparedCommandOutcome, ProjectPreparedOutcomeTicket,
+    ProjectPreparedOutcomeUnknownReason, ProjectSessionEditResult, ProjectSessionEditStatus,
+    ProjectSettingsQuery, ProjectSettingsView,
 };
 pub use identity::ProjectEntryRef;
 pub use import_graph::{

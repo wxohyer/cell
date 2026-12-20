@@ -49,20 +49,10 @@ pub use import_staging::{
     ImportBudget, ImportRun, ImportRunId, ImportStats, SealedImport, StagedBlob,
 };
 
-#[path = "session_receipt.rs"]
-mod session_receipt;
-pub use session_receipt::{
-    PROJECT_SESSION_CHANGE_PAGE_BYTES, PROJECT_SESSION_INLINE_RECEIPT_BYTES,
-    PROJECT_SESSION_RESULT_ROOT_CACHE_BYTES, ProjectAcceptedAuthorRoot, ProjectChangeSetRef,
-    ProjectSessionChangeDelivery, ProjectSessionChangePage, ProjectSessionEditReceipt,
-    ProjectSessionResultBytePage,
-};
-
 #[path = "session_edit.rs"]
 mod session_edit;
 pub use session_edit::{
-    ProjectAuthorRootLease, ProjectEditCursor, ProjectEditSessionId, ProjectSessionAuthorImage,
-    ProjectSessionEditRequest, ProjectSessionEditResult, ProjectSessionEditStatus,
+    ProjectEditCursor, ProjectEditSessionId, ProjectSessionEditResult, ProjectSessionEditStatus,
 };
 
 mod contracts;

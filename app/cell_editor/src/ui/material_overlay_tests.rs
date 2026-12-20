@@ -294,15 +294,6 @@ fn material_overlay_gpu_range_failure_keeps_author_and_cancel_restores_qualified
         std::thread::yield_now();
     }
     let session = controller.application_run_source().unwrap().0;
-    #[cfg(feature = "memory-authoring-test")]
-    assert!(
-        session
-            .session_is_fully_published(
-                session.manifest().project_id,
-                session.edit_cursor().unwrap()
-            )
-            .unwrap()
-    );
     let before = session.history_state().unwrap();
     let mut app = CellEditor::new();
     app.project_controller = controller;
@@ -446,9 +437,6 @@ fn material_overlay_draft_source_label_updates_immediately_and_stays_correct_in_
     app.project_controller = controller;
     // This case holds one author source stable while checking disposable Draft
     // labels. An independent autosave may legitimately replace that source.
-    #[cfg(feature = "memory-authoring-test")]
-    app.project_controller
-        .hold_background_publication_for_test(true);
     app.inspector_owner = InspectorOwner::Editor;
     app.apply_project_outcome(crate::scene_ui::status("打开材质"));
     frames(&mut app, asset, Kind::Author);
@@ -600,9 +588,6 @@ fn scalar_mixed_and_cancel_keep_the_original_begin_owner_and_unknown_form_stays_
     app.inspector_owner = InspectorOwner::Editor;
     app.apply_project_outcome(crate::scene_ui::status("打开材质"));
     frames(&mut app, asset, Kind::Author);
-    #[cfg(feature = "memory-authoring-test")]
-    app.project_controller
-        .hold_background_publication_for_test(true);
     let original = app
         .project_controller
         .author_material_preview_input(asset)

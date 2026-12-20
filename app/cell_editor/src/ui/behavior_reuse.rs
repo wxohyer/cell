@@ -1225,8 +1225,7 @@ impl CellEditor {
 
 #[cfg(all(
     test,
-    not(target_arch = "wasm32"),
-    not(feature = "memory-authoring-test")
+    not(target_arch = "wasm32")
 ))]
 #[path = "behavior_reuse_tests.rs"]
 mod tests;

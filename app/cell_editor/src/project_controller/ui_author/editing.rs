@@ -374,10 +374,6 @@ impl ProjectController {
         request: SemanticActionRequest,
         label: &str,
     ) -> ProjectControllerOutcome {
-        #[cfg(feature = "memory-authoring-test")]
-        if let Err(error) = self.ensure_bound_authoring() {
-            return scene_port_outcome(error);
-        }
         if self.ui_resource_author_context() != Some(context)
             || request.expected_revision != Some(context.document_revision)
             || request.dry_run
@@ -425,9 +421,6 @@ impl ProjectController {
                 "UI resource view is absent",
             );
         };
-        #[cfg(feature = "memory-authoring-test")]
-        let memory = self.ui_author.session_edits;
-        #[cfg(not(feature = "memory-authoring-test"))]
         let memory = false;
         if memory && context.edit_cursor.is_none() {
             return scene_controller_error(
@@ -452,80 +445,6 @@ impl ProjectController {
         self.dispatch_task(
             move || async move {
                 let mut apply_started = false;
-                #[cfg(feature = "memory-authoring-test")]
-                let session_result = if memory {
-                    Some(
-                        async {
-                            source.validate()?;
-                            let prepared = source
-                                .session
-                                .prepare_session_edit(
-                                    source.command_id.expect("frozen Session command ID"),
-                                    ProjectCommand::ApplySemanticAction {
-                                        asset: context.asset,
-                                        request: source.request.clone(),
-                                    },
-                                    source.label.clone(),
-                                    context.project_revision,
-                                    context.edit_cursor.expect("validated full author cursor"),
-                                )
-                                .await?;
-                            source.validate()?;
-                            apply_started = true;
-                            source.session.apply_prepared_session_edit(prepared).await
-                        }
-                        .await,
-                    )
-                } else {
-                    None
-                };
-                #[cfg(feature = "memory-authoring-test")]
-                if let Some(result) = session_result {
-                    let delivery = match &result {
-                        Ok(accepted)
-                            if accepted.status
-                                == cell_project::ProjectSessionEditStatus::AcceptedInSession =>
-                        {
-                            Some(
-                                source
-                                    .session
-                                    .session_author_image(
-                                        key.project,
-                                        key.asset,
-                                        context.project_revision,
-                                        accepted.to,
-                                        LayoutBudget::default().max_bytes as u64,
-                                    )
-                                    .and_then(|image| {
-                                        if image.project != key.project
-                                            || image.asset != key.asset
-                                            || image.published_revision != context.project_revision
-                                            || image.cursor != accepted.to
-                                        {
-                                            return Err(failure(
-                                                ProjectSessionErrorCode::InvalidTarget,
-                                                "UI resource author image identity changed",
-                                            ));
-                                        }
-                                        decode_ui_author_snapshot(
-                                            key.project,
-                                            key.asset,
-                                            context.project_revision,
-                                            image.document,
-                                            Some(accepted.to),
-                                        )
-                                    }),
-                            )
-                        }
-                        _ => None,
-                    };
-                    return ProjectTaskEvent::Ui(UiTaskEvent::ResourceEdited {
-                        source: Box::new(source),
-                        result: UiResourceSubmitResult::Session(result),
-                        delivery,
-                        apply_started,
-                    });
-                }
                 let result = async {
                     source.validate()?;
                     let prepared = source
@@ -597,33 +516,10 @@ impl ProjectController {
                 .as_ref()
                 .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &source.session));
         let resolution = match &result {
-            #[cfg(feature = "memory-authoring-test")]
-            UiResourceSubmitResult::Session(Ok(accepted))
-                if accepted.status == cell_project::ProjectSessionEditStatus::AcceptedInSession =>
-            {
-                if source.command_id != Some(accepted.command_id)
-                    || Some(accepted.from) != source.context.edit_cursor
-                    || accepted.published_revision != source.context.project_revision
-                {
-                    Err("Accepted UI resource receipt does not match its frozen request".into())
-                } else {
-                    Ok(true)
-                }
-            }
             UiResourceSubmitResult::Published(Ok(result)) => {
                 Ok(result.status == cell_project::ProjectCommandStatus::Applied)
             }
-            #[cfg(feature = "memory-authoring-test")]
-            UiResourceSubmitResult::Session(Ok(_)) => Ok(false),
             UiResourceSubmitResult::Published(Err(error)) => {
-                if apply_started {
-                    Err(error.to_string())
-                } else {
-                    Ok(false)
-                }
-            }
-            #[cfg(feature = "memory-authoring-test")]
-            UiResourceSubmitResult::Session(Err(error)) => {
                 if apply_started {
                     Err(error.to_string())
                 } else {
@@ -636,31 +532,6 @@ impl ProjectController {
             resolution,
         });
         match result {
-            #[cfg(feature = "memory-authoring-test")]
-            UiResourceSubmitResult::Session(result) => {
-                if !same_binding {
-                    if let Ok(accepted) = &result
-                        && accepted.status
-                            == cell_project::ProjectSessionEditStatus::AcceptedInSession
-                    {
-                        self.record_session_accepted(
-                            source.context.project,
-                            source.session,
-                            accepted,
-                        );
-                    }
-                    return outcome(
-                        "Original UI resource result consumed; current source was not changed",
-                    );
-                }
-                self.apply_ui_event(UiTaskEvent::SessionEdited {
-                    key: source.key,
-                    session: source.session,
-                    label: source.label,
-                    result,
-                    delivery,
-                })
-            }
             UiResourceSubmitResult::Published(result) => {
                 if !same_binding {
                     return outcome(
@@ -1054,32 +925,6 @@ impl ProjectController {
         self.execute_ui_command(command, "编辑 UI")
     }
     pub fn ui_save(&mut self) -> ProjectControllerOutcome {
-        #[cfg(feature = "memory-authoring-test")]
-        if let Some(UiDeferredProjection::AwaitingActivation(key)) =
-            self.ui_author.deferred_projection
-            && Some(key) == self.ui_request_key()
-        {
-            if let Err(error) = self.ensure_bound_authoring() {
-                return scene_port_outcome(error);
-            }
-            let owner = self.ui_request_key();
-            if self.ui_author.session_edits
-                && owner.is_some_and(|key| {
-                    self.blueprint_snapshot().is_some_and(|snapshot| {
-                        snapshot.project == key.project && snapshot.asset == key.asset
-                    })
-                })
-            {
-                // The accepted graph receipt has the complete current owner lease.
-                // Its existing document-save lane publishes that UI asset once;
-                // the retained Layout body must not supply an old save cursor.
-                return self.save_blueprint_session_edits("保存 UI");
-            }
-            return scene_controller_error(
-                ProjectSessionErrorCode::RevisionConflict,
-                "请切回布局更新界面后保存",
-            );
-        }
         let s = match self.current_ui_snapshot() {
             Ok(s) => s,
             Err(e) => return e,

@@ -232,18 +232,6 @@ impl ProjectSessionQueryPort for GatePort {
     fn author_cursor(&self) -> Result<Option<ProjectEditCursor>, ProjectSessionPortError> {
         self.inner.author_cursor()
     }
-    #[cfg(feature = "memory-authoring-test")]
-    fn edit_cursor(&self) -> Result<ProjectEditCursor, ProjectSessionPortError> {
-        self.inner.edit_cursor()
-    }
-    #[cfg(feature = "memory-authoring-test")]
-    fn session_is_fully_published(
-        &self,
-        project: ProjectId,
-        expected: ProjectEditCursor,
-    ) -> Result<bool, ProjectSessionPortError> {
-        self.inner.session_is_fully_published(project, expected)
-    }
     fn has_unsaved_author_changes(&self) -> Result<bool, ProjectSessionPortError> {
         self.inner.has_unsaved_author_changes()
     }
@@ -318,41 +306,6 @@ impl ProjectSessionAdapterPort for GatePort {
     }
 }
 impl ProjectSessionCommandPort for GatePort {
-    #[cfg(feature = "memory-authoring-test")]
-    fn accept_session_edit(
-        &self,
-        command_id: ProjectCommandId,
-        command: ProjectCommand,
-        label: String,
-        published: ProjectRevision,
-        cursor: ProjectEditCursor,
-    ) -> ProjectSessionFuture<'_, ProjectSessionEditResult> {
-        self.inner
-            .accept_session_edit(command_id, command, label, published, cursor)
-    }
-    #[cfg(feature = "memory-authoring-test")]
-    fn prepare_session_edit(
-        &self,
-        command_id: ProjectCommandId,
-        command: ProjectCommand,
-        label: String,
-        published: ProjectRevision,
-        cursor: ProjectEditCursor,
-    ) -> ProjectSessionFuture<'_, ProjectPreparedSessionEdit> {
-        self.inner
-            .prepare_session_edit(command_id, command, label, published, cursor)
-    }
-    #[cfg(feature = "memory-authoring-test")]
-    fn apply_prepared_session_edit(
-        &self,
-        plan: ProjectPreparedSessionEdit,
-    ) -> ProjectSessionFuture<'_, ProjectSessionEditResult> {
-        self.inner.apply_prepared_session_edit(plan)
-    }
-    #[cfg(feature = "memory-authoring-test")]
-    fn flush_session_recovery(&self) -> ProjectSessionFuture<'_, u64> {
-        self.inner.flush_session_recovery()
-    }
     fn execute_command(
         &self,
         c: ProjectCommand,

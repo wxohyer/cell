@@ -2547,6 +2547,3 @@ impl CellEditor {
     }
 }
 
-#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
-#[path = "particle_roundtrip_tests.rs"]
-mod acceptance;

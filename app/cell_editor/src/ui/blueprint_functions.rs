@@ -303,10 +303,6 @@ impl CellEditor {
         let Some((accepted_before, accepted_cursor)) = pending.accepted else {
             return;
         };
-        #[cfg(feature = "memory-authoring-test")]
-        if accepted_cursor.is_some() && snapshot.edit_cursor != accepted_cursor {
-            return;
-        }
         let Some(after_context) = self.project_controller.blueprint_edit_context() else {
             return;
         };
@@ -337,17 +333,6 @@ impl CellEditor {
         {
             return;
         }
-        #[cfg(feature = "memory-authoring-test")]
-        if let Some(cursor) = pending.cursor {
-            if snapshot.edit_cursor.is_none_or(|after| {
-                after.session != cursor.session || after.seq != cursor.seq.saturating_add(1)
-            }) {
-                return;
-            }
-        } else if before.project_revision != pending.before.project_revision {
-            return;
-        }
-        #[cfg(not(feature = "memory-authoring-test"))]
         if before.project_revision != pending.before.project_revision {
             return;
         }

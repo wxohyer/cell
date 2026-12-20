@@ -136,16 +136,6 @@ fn fixture(shared_code: bool) -> (tempfile::TempDir, CellEditor, db::AssetId, Br
         // Publish the Library before importing a host that references it.
         let outcome = app.project_controller.save_project();
         settle(&mut app, Some(outcome));
-        #[cfg(feature = "memory-authoring-test")]
-        {
-            let cursor = session.edit_cursor().unwrap();
-            assert!(
-                session
-                    .session_is_fully_published(document.project, cursor)
-                    .unwrap(),
-                "Library import must be fully published before importing its host"
-            );
-        }
         let library_asset = session
             .current_catalog()
             .unwrap()

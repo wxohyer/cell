@@ -35,8 +35,6 @@ pub struct UiAuthorSnapshot {
     /// comes from the exact root lease. Save/export/compile use Project sources.
     pub document: Option<LayoutDocument>,
     pub dirty: bool,
-    #[cfg(feature = "memory-authoring-test")]
-    pub edit_cursor: Option<cell_project::ProjectEditCursor>,
 }
 /// Immutable lease for a resource-composition form over the real UI document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,8 +56,6 @@ pub(in crate::project_controller) struct UiControllerState {
     pub(super) error: Option<String>,
     pub(super) generation: Arc<AtomicU64>,
     pub(in crate::project_controller) refresh_requested: bool,
-    #[cfg(feature = "memory-authoring-test")]
-    pub(super) deferred_projection: Option<UiDeferredProjection>,
     // Read-projection demand only; ProjectSession remains the author authority.
     pub(super) layout_projection_active: bool,
     pub(super) layout_projection_deferred: bool,
@@ -67,35 +63,8 @@ pub(in crate::project_controller) struct UiControllerState {
     pub(super) snapshot_qualification: Option<UiSnapshotQualification>,
     pub(super) select_created: Option<UiCreatedSelection>,
     pub(super) font_receipt: Option<UiFontReceipt>,
-    #[cfg(feature = "memory-authoring-test")]
-    pub(super) property_receipt: Option<ui_editor_frontend::UiPropertyReceipt>,
-    #[cfg(feature = "memory-authoring-test")]
-    pub(super) embedded_content_receipt: Option<ui_editor_frontend::UiEmbeddedContentReceipt>,
-    #[cfg(feature = "memory-authoring-test")]
-    pub(super) root_lease: Option<cell_project::ProjectAuthorRootLease>,
-    #[cfg(feature = "memory-authoring-test")]
-    pub(super) accepted_projection: Option<(
-        UiRequestKey,
-        ProjectSessionHandle,
-        cell_project::ProjectSessionEditResult,
-    )>,
-    #[cfg(feature = "memory-authoring-test")]
-    pub(super) receipt_delivery: Option<UiPendingReceipt>,
-    #[cfg(feature = "memory-authoring-test")]
-    pub(in crate::project_controller) session_edits: bool,
     pub(super) resource_pending: Option<UiResourceSubmitSource>,
     pub(super) resource_receipt: Option<UiResourceSubmitReceipt>,
-    #[cfg(feature = "memory-authoring-test")]
-    pub(super) publication_read: Option<UiPublicationRead>,
-}
-#[cfg(feature = "memory-authoring-test")]
-#[derive(Clone)]
-pub(super) struct UiPublicationRead {
-    pub(super) session: ProjectSessionHandle,
-    pub(super) binding_generation: u64,
-    pub(super) key: UiRequestKey,
-    pub(super) command: cell_project::ProjectCommandId,
-    pub(super) saved_through: cell_project::ProjectEditCursor,
 }
 
 pub(super) struct UiCreatedSelection {
@@ -118,32 +87,8 @@ pub(super) struct UiSnapshotQualification {
     pub(super) due: web_time::Instant,
 }
 pub(super) const MAX_UI_SNAPSHOT_QUALIFICATION_ATTEMPTS: u8 = 8;
-#[cfg(feature = "memory-authoring-test")]
-pub(super) struct UiPendingReceipt {
-    pub(super) key: UiRequestKey,
-    pub(super) session: ProjectSessionHandle,
-    pub(super) label: String,
-    pub(super) receipt: cell_project::ProjectSessionEditReceipt,
-    pub(super) bytes: Vec<u8>,
-    pub(super) offset: usize,
-    pub(super) due: web_time::Instant,
-    pub(super) retries: u8,
-}
-#[cfg(feature = "memory-authoring-test")]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum UiDeferredProjection {
-    AwaitingActivation(UiRequestKey),
-    Reading(UiRequestKey),
-}
 
 pub(in crate::project_controller) enum UiTaskEvent {
-    #[cfg(feature = "memory-authoring-test")]
-    SessionReceipt {
-        key: UiRequestKey,
-        session: ProjectSessionHandle,
-        label: String,
-        result: Result<cell_project::ProjectSessionEditReceipt, ProjectSessionPortError>,
-    },
     ResourceEdited {
         source: Box<UiResourceSubmitSource>,
         result: UiResourceSubmitResult,
@@ -160,21 +105,6 @@ pub(in crate::project_controller) enum UiTaskEvent {
         label: String,
         result: Result<cell_project::ProjectCommandResult, ProjectSessionPortError>,
     },
-    #[cfg(feature = "memory-authoring-test")]
-    SessionEdited {
-        key: UiRequestKey,
-        session: ProjectSessionHandle,
-        label: String,
-        result: Result<cell_project::ProjectSessionEditResult, ProjectSessionPortError>,
-        delivery: Option<Result<Arc<UiAuthorSnapshot>, ProjectSessionPortError>>,
-    },
-    #[cfg(feature = "memory-authoring-test")]
-    SessionSaved {
-        key: UiRequestKey,
-        session: ProjectSessionHandle,
-        label: String,
-        result: Result<cell_project::ProjectSessionSaveResult, ProjectSessionPortError>,
-    },
 }
 #[derive(Clone)]
 pub(in crate::project_controller) struct UiResourceSubmitSource {
@@ -190,8 +120,6 @@ pub(in crate::project_controller) struct UiResourceSubmitSource {
 
 pub(in crate::project_controller) enum UiResourceSubmitResult {
     Published(Result<cell_project::ProjectCommandResult, ProjectSessionPortError>),
-    #[cfg(feature = "memory-authoring-test")]
-    Session(Result<cell_project::ProjectSessionEditResult, ProjectSessionPortError>),
 }
 
 pub(super) struct UiResourceSubmitReceipt {
@@ -238,50 +166,13 @@ pub(super) fn failure(code: ProjectSessionErrorCode, message: impl Into<String>)
     ProjectSessionPortError::new(code, "UI author", message)
 }
 
-#[cfg(feature = "memory-authoring-test")]
-pub(in crate::project_controller) fn ordinary_ui_target(asset: AssetId, target: &SemanticRef) -> bool {
-    let cell_semantics::SemanticIdentity::DocumentPath { path, .. } = &target.identity else {
-        return false;
-    };
-    path.as_str()
-        .strip_prefix("ui/widget/")
-        .and_then(|value| value.parse::<UiNodeId>().ok())
-        .is_some_and(|node| *target == ui_editor::widget_ref(asset, node))
-}
 
-#[cfg(feature = "memory-authoring-test")]
-pub(in crate::project_controller) fn ordinary_ui_node_update(
-    before: &cell_semantics::SemanticNode,
-    after: &cell_semantics::SemanticNode,
-) -> bool {
-    let mut before_state = before.state.clone();
-    before_state.enabled = after.state.enabled;
-    before.reference == after.reference
-        && before.kind == after.kind
-        && before.description == after.description
-        && before_state == after.state
-        && before.relations == after.relations
-        && before.affordances == after.affordances
-        && before.origin == after.origin
-        && before.properties.len() == after.properties.len()
-        && before.properties.iter().all(|(name, value)| {
-            after.properties.get(name).is_some_and(|next| {
-                value.mutable == next.mutable
-                    && value.sensitive == next.sensitive
-                    && (matches!(
-                        name.as_str(),
-                        "ui.text" | "ui.name" | "ui.visible" | "ui.attributes"
-                    ) || value.value == next.value)
-            })
-        })
-}
 
 pub(super) fn decode_ui_author_snapshot(
     project: ProjectId,
     asset: AssetId,
     project_revision: ProjectRevision,
     document: cell_project::ProjectWorkingCopy,
-    #[cfg(feature = "memory-authoring-test")] edit_cursor: Option<cell_project::ProjectEditCursor>,
 ) -> Result<Arc<UiAuthorSnapshot>, ProjectSessionPortError> {
     if document.domain != "cell.ui" {
         return Err(failure(
@@ -305,8 +196,6 @@ pub(super) fn decode_ui_author_snapshot(
         document_revision: document.revision,
         document: layout,
         dirty: document.dirty,
-        #[cfg(feature = "memory-authoring-test")]
-        edit_cursor,
     }))
 }
 

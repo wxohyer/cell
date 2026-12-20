@@ -123,19 +123,6 @@ impl ProjectController {
                 "正在校验并导入资源包…".into(),
             );
         }
-        #[cfg(feature = "memory-authoring-test")]
-        if let Err(error) = self.ensure_bound_authoring() {
-            return scene_port_outcome(error);
-        }
-        #[cfg(feature = "memory-authoring-test")]
-        let author_cursor = if self.scene.authoring_mode == ProjectAuthoringMode::Session {
-            match session.edit_cursor() {
-                Ok(cursor) => Some(cursor),
-                Err(error) => return scene_port_outcome(error),
-            }
-        } else {
-            None
-        };
         let context = OperationContext::default();
         let generation = self.session_binding_generation;
         self.dispatch_task(
@@ -193,47 +180,6 @@ impl ProjectController {
                         };
                     }
                 };
-                #[cfg(feature = "memory-authoring-test")]
-                if let Some(cursor) = author_cursor {
-                    return match session.accept_prepared_session_edit(prepared, cursor).await {
-                        Ok(accepted) => {
-                            if accepted.status
-                                != cell_project::ProjectSessionEditStatus::AcceptedInSession
-                                && let Err(cleanup) =
-                                    session.cancel_import(&run, context.clone()).await
-                            {
-                                return ProjectTaskEvent::PackageImportCleanupRequired {
-                                    session,
-                                    cleanup: Arc::new(OriginalImportCleanup::Run(run)),
-                                    context,
-                                    error: ProjectSessionPortError::new(
-                                        cleanup.code(),
-                                        "import resource package",
-                                        format!("资源包未被会话接受，暂存清理失败：{cleanup}"),
-                                    ),
-                                };
-                            }
-                            ProjectTaskEvent::SessionHistoryCompleted {
-                                project: selected.project,
-                                session,
-                                label: "导入资源包".into(),
-                                result: Ok(accepted),
-                                blueprint: None,
-                                scene_selection: None,
-                                effects: CommandCompletionEffects::default(),
-                            }
-                        }
-                        Err(error) => unknown_import_event(
-                            session,
-                            cleanup,
-                            ticket,
-                            Some(cursor),
-                            "导入资源包",
-                            None,
-                            error,
-                        ),
-                    };
-                }
                 let result = match session.apply_prepared(prepared).await {
                     Ok(result) => Ok(result),
                     Err(error) => {
@@ -290,7 +236,7 @@ pub(super) struct UnknownImport {
 }
 impl UnknownImport {
     pub(super) fn has_work(&self) -> bool {
-        cfg!(feature = "memory-authoring-test")
+        false
             && self.expected.is_some()
             && (self.in_flight || self.attempts < 4)
     }
@@ -351,95 +297,6 @@ impl ProjectController {
             error_code: Some(ProjectControllerErrorCode::Session(error.code())),
             discard_submitted_edit: false,
             ..Default::default()
-        }
-    }
-    #[cfg(feature = "memory-authoring-test")]
-    pub(super) fn service_import_unknown_observation(
-        &mut self,
-    ) -> Option<ProjectControllerOutcome> {
-        let unknown = self.import_unknown.as_mut()?;
-        let expected = unknown.expected?;
-        if unknown.in_flight
-            || unknown.attempts >= 4
-            || Instant::now() < unknown.next
-            || self.tasks.is_pending()
-        {
-            return None;
-        }
-        let session = unknown.session.clone();
-        let ticket = unknown.ticket.clone();
-        unknown.in_flight = true;
-        unknown.attempts += 1;
-        let dispatched = self.tasks.dispatch(move || async move {
-            let result = session
-                .prepared_session_edit_outcome(&ticket, expected)
-                .await;
-            ProjectTaskEvent::ImportUnknownObserved {
-                session,
-                command: ticket.command_id(),
-                result,
-            }
-        });
-        match dispatched {
-            Ok(ProjectTaskDispatch::Pending) => {
-                Some(outcome("正在观察原导入接受回执，未重试命令…"))
-            }
-            _ => {
-                if let Some(unknown) = self.import_unknown.as_mut() {
-                    unknown.in_flight = false;
-                    unknown.attempts = unknown.attempts.saturating_sub(1);
-                    unknown.next = Instant::now() + Duration::from_millis(250);
-                }
-                None
-            }
-        }
-    }
-    #[cfg(feature = "memory-authoring-test")]
-    pub(super) fn accept_import_unknown_observation(
-        &mut self,
-        session: ProjectSessionHandle,
-        command: cell_project::ProjectCommandId,
-        result: Result<Option<cell_project::ProjectSessionEditResult>, ProjectSessionPortError>,
-    ) -> ProjectControllerOutcome {
-        let Some(unknown) = self.import_unknown.as_mut().filter(|unknown| {
-            unknown.ticket.command_id() == command
-                && ProjectSessionHandle::ptr_eq(&unknown.session, &session)
-        }) else {
-            return outcome("原导入观察回执已消费");
-        };
-        unknown.in_flight = false;
-        match result {
-            Ok(Some(result))
-                if result.status == cell_project::ProjectSessionEditStatus::AcceptedInSession =>
-            {
-                let unknown = self.import_unknown.take().unwrap();
-                let project = session.manifest().project_id;
-                if let Some(prefab) = unknown.prefab {
-                    return self.apply_task_event(ProjectTaskEvent::SceneSessionImportCompleted {
-                        project,
-                        session,
-                        result: Ok((prefab, result)),
-                    });
-                }
-                self.apply_task_event(ProjectTaskEvent::SessionHistoryCompleted {
-                    project,
-                    session,
-                    label: unknown.label,
-                    result: Ok(result),
-                    blueprint: None,
-                    scene_selection: None,
-                    effects: CommandCompletionEffects::default(),
-                })
-            }
-            other => {
-                unknown.next =
-                    Instant::now() + Duration::from_millis(100u64 << unknown.attempts.min(4));
-                let message = match other {
-                    Err(e) => e.to_string(),
-                    _ => "原Core尚无完整接受回执，继续保留Unknown".into(),
-                };
-                outcome(message)
-            }
         }
     }
 }
@@ -974,132 +831,6 @@ mod tests {
         last
     }
 
-    #[cfg(feature = "memory-authoring-test")]
-    #[test]
-    fn unknown_import_consumes_only_original_core_receipt_without_reapplying_or_cleanup() {
-        let (_directory, mut controller) =
-            super::super::tests::controller_fixture("PackageUnknown");
-        let project = controller.current_project_id().unwrap();
-        let initial = controller.execute(
-            ProjectCommand::ImportFiles {
-                destination: ProjectEntryRef::Project { id: project },
-                files: vec![ProjectImportFile {
-                    name: "source.png".into(),
-                    bytes: include_bytes!("../../fixtures/import-checker.png").to_vec(),
-                }],
-            },
-            "fixture",
-            CommandCompletionEffects::default(),
-        );
-        finish(&mut controller, initial);
-        let asset = controller
-            .current_catalog()
-            .unwrap()
-            .assets
-            .values()
-            .find(|a| a.path.as_str().ends_with("source.png"))
-            .unwrap()
-            .id;
-        let initial = controller.export_resource_package(&[browser_entry(
-            PROJECT_BROWSER_SOURCE_ID,
-            asset.to_string(),
-        )]);
-        finish(&mut controller, initial);
-        let bytes = controller.take_package_export().unwrap();
-        let session = controller.session.clone().unwrap();
-        let revision = cell_project::ProjectRevision::new(
-            session.current_explorer_snapshot().unwrap().generation,
-        );
-        let cursor = session.edit_cursor().unwrap();
-        let (run, prepared) =
-            pollster::block_on(crate::resource_exchange_service::prepare_import_retained(
-                session.as_ref(),
-                &bytes,
-                ProjectEntryRef::Project { id: project },
-                revision,
-                OperationContext::default(),
-            ))
-            .unwrap();
-        let ticket = prepared.outcome_ticket().unwrap();
-        let event = unknown_import_event(
-            session.clone(),
-            Arc::new(OriginalImportCleanup::Run(run.clone())),
-            ticket,
-            Some(cursor),
-            "original lost reply",
-            None,
-            ProjectSessionPortError::new(
-                ProjectSessionErrorCode::StorageUnavailable,
-                "lost reply",
-                "accepted reply was lost",
-            ),
-        );
-        controller.apply_task_event(event);
-        assert!(controller.has_pending_operation());
-        assert!(
-            controller.package_import_cleanup.is_none(),
-            "unknown apply cannot enter automatic cleanup"
-        );
-        let deadline = Instant::now() + Duration::from_secs(15);
-        for attempt in 1..=4 {
-            controller.import_unknown.as_mut().unwrap().next = Instant::now();
-            loop {
-                controller.poll_async();
-                let unknown = controller
-                    .import_unknown
-                    .as_ref()
-                    .expect("None never means NotApplied");
-                if unknown.attempts == attempt && !unknown.in_flight {
-                    break;
-                }
-                assert!(Instant::now() < deadline);
-                std::thread::yield_now();
-            }
-        }
-        assert_eq!(controller.import_unknown.as_ref().unwrap().attempts, 4);
-        assert!(
-            controller.has_pending_operation(),
-            "four None results cannot drain close"
-        );
-        let accepted =
-            pollster::block_on(session.accept_prepared_session_edit(prepared, cursor)).unwrap();
-        assert_eq!(
-            accepted.status,
-            cell_project::ProjectSessionEditStatus::AcceptedInSession
-        );
-        let authoritative = (
-            session.edit_cursor().unwrap(),
-            session.history_state().unwrap(),
-            session.current_catalog().unwrap(),
-        );
-        controller.resume_retained_import_observation_for_close();
-        assert_eq!(
-            controller.import_unknown.as_ref().unwrap().attempts,
-            0,
-            "an explicit close rechecks the same opaque ticket"
-        );
-        controller.import_unknown.as_mut().unwrap().next = Instant::now();
-        let deadline = Instant::now() + Duration::from_secs(15);
-        while controller.import_unknown.is_some() {
-            controller.poll_async();
-            assert!(Instant::now() < deadline);
-            std::thread::yield_now();
-        }
-        assert!(controller.package_import_cleanup.is_none());
-        assert_eq!(
-            (
-                session.edit_cursor().unwrap(),
-                session.history_state().unwrap(),
-                session.current_catalog().unwrap()
-            ),
-            authoritative,
-            "receipt consumption must not execute another command"
-        );
-        assert!(
-            pollster::block_on(session.cancel_import(&run, OperationContext::default())).is_err(),
-            "actual accepted run stays consumed, never cancelled by Unknown observer"
-        );
-    }
 
     #[test]
     fn original_cleanup_failure_is_retained_then_drained_without_author_changes() {
@@ -1389,14 +1120,6 @@ mod tests {
                 .unwrap()
                 .generation,
         );
-        #[cfg(feature = "memory-authoring-test")]
-        let before_accept = {
-            let session = controller.session.as_ref().unwrap();
-            (
-                session.edit_cursor().unwrap(),
-                session.history_state().unwrap(),
-            )
-        };
         let mut corrupt = bytes.clone();
         *corrupt.last_mut().unwrap() ^= 0x80;
         let initial =
@@ -1430,20 +1153,6 @@ mod tests {
             controller.current_catalog().unwrap().assets.len(),
             before.assets.len() + 1
         );
-        #[cfg(feature = "memory-authoring-test")]
-        {
-            let session = controller.session.as_ref().unwrap();
-            assert_eq!(
-                session.current_explorer_snapshot().unwrap().generation,
-                selected_revision.value()
-            );
-            assert_eq!(session.edit_cursor().unwrap().seq, before_accept.0.seq + 1);
-            assert_eq!(
-                session.history_state().unwrap().undo_len,
-                before_accept.1.undo_len + 1
-            );
-            assert!(controller.model.can_undo);
-        }
         let initial = controller.execute(
             ProjectCommand::Undo,
             "undo package",
@@ -1453,29 +1162,6 @@ mod tests {
         assert_eq!(controller.current_catalog().unwrap().assets, before.assets);
         // Session Undo changes EditSeq, not PublishedRevision. Establish a real
         // newer publication before checking the old picker revision below.
-        #[cfg(feature = "memory-authoring-test")]
-        {
-            use cell_id::IdGeneratorExt;
-            let session = controller.session.as_ref().unwrap();
-            let cursor = session.edit_cursor().unwrap();
-            let saved = pollster::block_on(session.save_all_session_edits(
-                cell_id::SystemIdGenerator.generate(),
-                "Publish a newer picker baseline".into(),
-                selected_revision,
-                cursor,
-            ))
-            .unwrap();
-            assert_eq!(
-                saved.command.status,
-                ProjectCommandStatus::Applied,
-                "{:?}",
-                saved.command.diagnostics
-            );
-            assert_eq!(saved.saved_through, cursor);
-            assert!(
-                session.current_explorer_snapshot().unwrap().generation > selected_revision.value()
-            );
-        }
         let current = controller.current_catalog().unwrap();
         let initial =
             controller.import_resource_package(crate::resource_package_picker::SelectedPackage {

@@ -94,9 +94,6 @@ impl ProjectController {
                 ..outcome("当前项目有未保存的修改")
             },
             ProjectTaskEvent::InteractiveProjectOpenFinished(event) => {
-                #[cfg(feature = "memory-authoring-test")]
-                let mut completed = self.apply_authoring_task_event(*event);
-                #[cfg(not(feature = "memory-authoring-test"))]
                 let mut completed = self.apply_task_event(*event);
                 completed.project_open = Some(ProjectOpenFeedback::Finished);
                 completed
@@ -146,49 +143,6 @@ impl ProjectController {
                     Err(message) => controller_error(ProjectControllerErrorCode::Internal, message),
                 }
             }
-            #[cfg(feature = "memory-authoring-test")]
-            ProjectTaskEvent::SceneSessionStructureNoop { key, label } => {
-                if self.scene_request_is_current(key) {
-                    outcome(format!("{label} · 无变化"))
-                } else {
-                    outcome("Scene 结构操作目标已切换；无作品修改")
-                }
-            }
-            #[cfg(feature = "memory-authoring-test")]
-            ProjectTaskEvent::SessionHistoryCompleted {
-                project,
-                session,
-                label,
-                result,
-                blueprint,
-                scene_selection,
-                effects,
-            } => self.apply_session_history(
-                (project, session),
-                label,
-                result,
-                blueprint,
-                scene_selection,
-                effects,
-            ),
-            #[cfg(feature = "memory-authoring-test")]
-            ProjectTaskEvent::SessionAutosaved {
-                project,
-                session,
-                cursor,
-                result,
-            } => match result {
-                Ok(saved) if saved.command.status == ProjectCommandStatus::Applied => self
-                    .apply_session_publication(project, session, "自动保存项目".into(), Ok(saved)),
-                Ok(saved) => {
-                    self.session_recovery.save_failed(project, cursor);
-                    outcome(format!("自动保存未完成：{:?}", saved.command.status))
-                }
-                Err(error) => {
-                    self.session_recovery.save_failed(project, cursor);
-                    scene_port_outcome(error)
-                }
-            },
             ProjectTaskEvent::HdrImportCompleted(reply) => self.finish_hdr_import(*reply),
             ProjectTaskEvent::HdrImportVerified(reply) => self.finish_hdr_verification(*reply),
             ProjectTaskEvent::RecipeOutcomeVerified {
@@ -287,22 +241,7 @@ impl ProjectController {
                     self.lifecycle
                         .observe_returned_session(session, &original_intent);
                 }
-                #[cfg(feature = "memory-authoring-test")]
-                let result = self.apply_authoring_task_event(*event);
-                #[cfg(not(feature = "memory-authoring-test"))]
                 let result = self.apply_task_event(*event);
-                #[cfg(feature = "memory-authoring-test")]
-                if result.error_code
-                    == Some(ProjectControllerErrorCode::Session(
-                        ProjectSessionErrorCode::Busy,
-                    ))
-                    && self.defer_automation_lifecycle_activation(sequence)
-                {
-                    // The session is installed, but the original activation still
-                    // owns its completion. Do not turn a read-only Busy into a
-                    // terminal Open receipt or dispatch another Open.
-                    return outcome("项目会话已打开，正在等待作者状态就绪…");
-                }
                 if self.lifecycle.active == Some(sequence) {
                     self.complete_automation_lifecycle(
                         sequence,
@@ -336,12 +275,6 @@ impl ProjectController {
             ProjectTaskEvent::ImportUnknownRequired { unknown, error } => {
                 self.retain_import_unknown(unknown, error)
             }
-            #[cfg(feature = "memory-authoring-test")]
-            ProjectTaskEvent::ImportUnknownObserved {
-                session,
-                command,
-                result,
-            } => self.accept_import_unknown_observation(session, command, result),
             ProjectTaskEvent::PackageImportCleanupRequired {
                 session,
                 cleanup,
@@ -440,9 +373,6 @@ impl ProjectController {
             #[cfg(not(target_arch = "wasm32"))]
             ProjectTaskEvent::NativeOpenFinished { event, main } => {
                 self.saved_preview = None;
-                #[cfg(feature = "memory-authoring-test")]
-                let result = self.apply_native_open_activation(*event, main);
-                #[cfg(not(feature = "memory-authoring-test"))]
                 let result = self.apply_task_event(*event);
                 self.open_recovered_main(result, main)
             }
@@ -537,32 +467,12 @@ impl ProjectController {
                 self.refresh_recent_projects(Some(session.clone()));
                 self.reset_scene_state();
                 if let Some(previous) = self.session.replace(session) {
-                    #[cfg(feature = "memory-authoring-test")]
-                    if !self
-                        .session
-                        .as_ref()
-                        .is_some_and(|current| ProjectSessionHandle::ptr_eq(current, &previous))
-                    {
-                        self.session_recovery.retire(&previous);
-                        self.retire_authoring_activation_binding(
-                            &previous,
-                            self.session_binding_generation,
-                        );
-                    }
-                    #[cfg(not(feature = "memory-authoring-test"))]
                     let _ = previous;
                 }
-                #[cfg(feature = "memory-authoring-test")]
-                self.session_recovery
-                    .activate(self.session.as_ref().expect("installed session"));
                 self.session_binding_generation = self.session_binding_generation.wrapping_add(1);
                 self.blueprint_capabilities.retire();
                 self.asset_creation.retire();
                 self.bind_breakpoint_session();
-                #[cfg(feature = "memory-authoring-test")]
-                if let Err(error) = self.activate_production_authoring() {
-                    return scene_port_outcome(error);
-                }
                 #[cfg(target_arch = "wasm32")]
                 {
                     self.web.projects = projects;
@@ -662,34 +572,12 @@ impl ProjectController {
                             self.record_verified_author_edit(&result);
                             explorer_updated = self.update_blueprint_explorer_after_edit(&result);
                         } else {
-                            #[cfg(feature = "memory-authoring-test")]
-                            self.retire_blueprint_view(Some(&result.diff));
-                            #[cfg(not(feature = "memory-authoring-test"))]
                             self.retire_blueprint_projection();
                         }
                         self.invalidate_material_author_projection();
                         self.invalidate_render_recipe_author_projection();
                         self.invalidate_effect_author_projection();
                         self.invalidate_saved_material_preview_key();
-                        #[cfg(feature = "memory-authoring-test")]
-                        {
-                            // Old view leases and Draft baselines cannot be rebound
-                            // without the original from/to edge. Reacquire memory views.
-                            if !keep_inactive_scenes {
-                                self.scene.cached_snapshots.clear();
-                                self.scene.cached_load_plans.clear();
-                            }
-                            self.scene.session_author_cursors.clear();
-                            self.scene.session_cursor = cursor;
-                        }
-                    }
-                    #[cfg(feature = "memory-authoring-test")]
-                    if let Some(source) = session.as_ref()
-                        && source.document_session().is_none()
-                    {
-                        // Retain the actual authority for recovery; a current cursor
-                        // alone proves neither RecoverySynced nor Saved.
-                        self.session_recovery.activate(source);
                     }
                     if !explorer_updated {
                         self.refresh();
@@ -779,45 +667,6 @@ impl ProjectController {
                     model_changed: true,
                     ..ProjectControllerOutcome::default()
                 }
-            }
-            #[cfg(feature = "memory-authoring-test")]
-            ProjectTaskEvent::ProjectSessionSaved {
-                project,
-                session,
-                label,
-                result,
-            } => self.apply_project_session_save(project, session, label, result),
-            #[cfg(feature = "memory-authoring-test")]
-            ProjectTaskEvent::SceneSessionImportCompleted {
-                project,
-                session,
-                result,
-            } => {
-                self.scene_import_cancel = None;
-                let current = self
-                    .session
-                    .as_ref()
-                    .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &session));
-                let outcome = match result {
-                    Ok((prefab, accepted)) => {
-                        if current {
-                            self.scene.browser_selection = Some(prefab);
-                            self.scene.selected_prefab = Some(prefab);
-                        }
-                        self.apply_session_history(
-                            (project, session),
-                            "导入 glTF".into(),
-                            Ok(accepted),
-                            None,
-                            None,
-                            CommandCompletionEffects::default(),
-                        )
-                    }
-                    Err(error) => {
-                        controller_error(ProjectControllerErrorCode::Import, error.to_string())
-                    }
-                };
-                completed_scene_import(outcome)
             }
             ProjectTaskEvent::SceneImportCompleted {
                 project,
@@ -938,48 +787,6 @@ impl ProjectController {
                 }
                 match result {
                     Ok(snapshot) => {
-                        #[cfg(feature = "memory-authoring-test")]
-                        if let Some(scene_editor::SceneSourceProvenance::Author {
-                            author_cursor: Some(cursor),
-                            ..
-                        }) = snapshot.author_provenance()
-                        {
-                            match self.session.as_ref().unwrap().author_cursor() {
-                                Ok(Some(current)) if current == *cursor => {}
-                                Ok(_) => {
-                                    self.invalidate_scene_snapshot_only();
-                                    return outcome("场景作者读取游标已变化，正在重新读取…");
-                                }
-                                Err(error) if error.code() == ProjectSessionErrorCode::Busy => {
-                                    return self
-                                        .defer_scene_snapshot_validation(key, snapshot, error);
-                                }
-                                Err(error) => {
-                                    self.scene.error = Some(error.to_string());
-                                    return scene_port_outcome(error);
-                                }
-                            }
-                        }
-                        #[cfg(feature = "memory-authoring-test")]
-                        if self.scene.session_edits
-                            && !matches!(
-                                snapshot.author_provenance(),
-                                Some(scene_editor::SceneSourceProvenance::Author {
-                                    author_cursor: Some(_),
-                                    ..
-                                })
-                            )
-                            && self.scene.session_author_cursors.contains_key(&key.scene)
-                            && self
-                                .scene
-                                .cached_snapshots
-                                .get(&key.scene)
-                                .is_some_and(|retained| {
-                                    retained.project_revision == snapshot.project_revision
-                                })
-                        {
-                            return outcome("已忽略旧 Head 的 Scene 读取回执；会话作者视图仍保留");
-                        }
                         if snapshot.project != key.project || snapshot.scene_asset != key.scene {
                             self.scene.error = Some("场景快照身份与请求不一致".into());
                             return scene_controller_error(
@@ -990,11 +797,6 @@ impl ProjectController {
                         let current =
                             match self.session.as_ref().unwrap().current_explorer_snapshot() {
                                 Ok(current) => current,
-                                #[cfg(feature = "memory-authoring-test")]
-                                Err(error) if error.code() == ProjectSessionErrorCode::Busy => {
-                                    return self
-                                        .defer_scene_snapshot_validation(key, snapshot, error);
-                                }
                                 Err(error) => {
                                     self.scene.error = Some(error.to_string());
                                     return scene_port_outcome(error);
@@ -1012,34 +814,6 @@ impl ProjectController {
                         self.scene
                             .cached_snapshots
                             .insert(snapshot.scene_asset, snapshot.clone());
-                        #[cfg(feature = "memory-authoring-test")]
-                        {
-                            self.scene.snapshot_validation_retries = 0;
-                        }
-                        #[cfg(feature = "memory-authoring-test")]
-                        if self.scene.session_edits
-                            && let Some(scene_editor::SceneSourceProvenance::Author {
-                                author_cursor: Some(cursor),
-                                ..
-                            }) = snapshot.author_provenance()
-                        {
-                            self.scene
-                                .session_author_cursors
-                                .insert(snapshot.scene_asset, *cursor);
-                            self.scene.session_cursor = Some(*cursor);
-                        }
-                        #[cfg(feature = "memory-authoring-test")]
-                        if !matches!(
-                            snapshot.author_provenance(),
-                            Some(scene_editor::SceneSourceProvenance::Author {
-                                author_cursor: Some(_),
-                                ..
-                            })
-                        ) {
-                            self.scene
-                                .session_author_cursors
-                                .remove(&snapshot.scene_asset);
-                        }
                         self.scene.snapshot = Some(snapshot);
                         self.scene.error = None;
                         outcome(self.scene_status())
@@ -1053,123 +827,6 @@ impl ProjectController {
                     }
                 }
             }
-            #[cfg(feature = "memory-authoring-test")]
-            ProjectTaskEvent::SceneSessionEditCompleted {
-                key,
-                session,
-                label,
-                result,
-                delivery,
-            } => {
-                if self.scene.pending == Some(key) {
-                    self.scene.pending = None;
-                }
-                let current = self.scene_request_is_current(key);
-                let accepted = match result {
-                    Ok(Some(result))
-                        if result.status
-                            == cell_project::ProjectSessionEditStatus::AcceptedInSession =>
-                    {
-                        result
-                    }
-                    Ok(Some(result)) => {
-                        if current {
-                            if result.status == cell_project::ProjectSessionEditStatus::Conflict
-                                && self.resync_scene_session_scalar(key).is_ok()
-                            {
-                                return scene_controller_error(
-                                    ProjectSessionErrorCode::RevisionConflict,
-                                    "Scene 会话基线已变化，已重新同步作者视图；旧操作未提交",
-                                );
-                            }
-                            self.scene.error =
-                                Some(format!("Scene 会话编辑被拒绝：{:?}", result.status,));
-                        }
-                        return scene_controller_error(
-                            ProjectSessionErrorCode::RevisionConflict,
-                            format!("{label} 未被项目会话接受：{:?}", result.status),
-                        );
-                    }
-                    Ok(None) => {
-                        self.scene.error = None;
-                        return outcome(format!("{label}：没有需要提交的修改"));
-                    }
-                    Err(error) => {
-                        if current {
-                            if error.code() == ProjectSessionErrorCode::RevisionConflict
-                                && self.resync_scene_session_scalar(key).is_ok()
-                            {
-                                return scene_port_outcome(error);
-                            }
-                            self.scene.error = Some(error.to_string());
-                        }
-                        return scene_port_outcome(error);
-                    }
-                };
-                let same_binding = self
-                    .session
-                    .as_ref()
-                    .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &session));
-                self.record_session_accepted(key.project, session, &accepted);
-                if !same_binding || self.current_project_id() != Some(key.project) {
-                    return outcome("原项目 Scene 编辑已被会话接受");
-                }
-                self.retire_session_blueprint_for_changes(&accepted.changes);
-                self.scene.session_cursor = Some(accepted.to);
-                self.scene
-                    .session_author_cursors
-                    .insert(key.scene, accepted.to);
-                self.model.can_undo = accepted.history.can_undo;
-                self.model.can_redo = accepted.history.can_redo;
-                if let Some(item) = self
-                    .model
-                    .items
-                    .iter_mut()
-                    .find(|item| item.key == key.scene.to_string())
-                {
-                    item.state = eui_components::ProjectExplorerItemState::Dirty;
-                }
-                if !current {
-                    if let Some(Ok(snapshot)) = delivery.as_ref()
-                        && snapshot.project == key.project
-                        && snapshot.scene_asset == key.scene
-                    {
-                        self.scene.cached_load_plans.remove(&key.scene);
-                        self.scene
-                            .cached_snapshots
-                            .insert(key.scene, snapshot.clone());
-                    }
-                    return outcome("Scene 编辑已接受；切回时重新投影");
-                }
-                match delivery {
-                    Some(Ok(snapshot))
-                        if snapshot.project == key.project && snapshot.scene_asset == key.scene =>
-                    {
-                        self.scene.cached_load_plans.remove(&key.scene);
-                        self.scene
-                            .cached_snapshots
-                            .insert(key.scene, snapshot.clone());
-                        self.scene.snapshot = Some(snapshot);
-                        self.scene.error = None;
-                        ProjectControllerOutcome {
-                            status: format!("{label} · 会话编辑 {}", accepted.to.seq),
-                            model_changed: true,
-                            ..ProjectControllerOutcome::default()
-                        }
-                    }
-                    _ => {
-                        self.scene.error = Some("Scene 已接受，回显等待保存后重新读取".into());
-                        outcome("Scene 已接受，回显等待保存后重新读取")
-                    }
-                }
-            }
-            #[cfg(feature = "memory-authoring-test")]
-            ProjectTaskEvent::SceneSessionSaved {
-                key,
-                session,
-                label,
-                result,
-            } => self.apply_document_session_publication(key.project, session, label, result),
             ProjectTaskEvent::SceneEditCompleted {
                 key,
                 label,

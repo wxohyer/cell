@@ -20,14 +20,6 @@ impl ProjectController {
             return false;
         }
         self.blueprint_author.graph_targets.insert(key, graph);
-        #[cfg(feature = "memory-authoring-test")]
-        {
-            self.blueprint_author.declaration_projection = self
-                .blueprint_author
-                .snapshot
-                .take()
-                .or(self.blueprint_author.declaration_projection.take());
-        }
         self.blueprint_author.snapshot = None;
         self.blueprint_author.attempted = None;
         self.blueprint_author.selected = None;
@@ -38,12 +30,6 @@ impl ProjectController {
         // The complete key retires presentation. Do not bump the shared dispatch guard:
         // that would cancel a confirmed write still preparing on the worker.
         true
-    }
-    #[cfg(all(feature = "memory-authoring-test", test))]
-    pub fn enable_blueprint_session_edits_for_test(&mut self) {
-        self.blueprint_author.session_edits = true;
-        self.blueprint_author.snapshot = None;
-        self.blueprint_author.attempted = None;
     }
 
     pub(in crate::project_controller) fn blueprint_author_has_error(&self) -> bool {
@@ -105,52 +91,6 @@ impl ProjectController {
             && snapshot.project_revision == target_revision
         {
             let graph = snapshot.graph;
-            #[cfg(feature = "memory-authoring-test")]
-            if let Some(previous_cursor) = snapshot.edit_cursor {
-                let Some(session) = self.session.as_ref() else {
-                    return false;
-                };
-                let Ok(cursor) = session.edit_cursor() else {
-                    return false;
-                };
-                let metadata = session.session_author_image(
-                    current.project_id,
-                    asset,
-                    target_revision,
-                    cursor,
-                    32 * 1024 * 1024,
-                );
-                let dirty = match metadata {
-                    Ok(image) if image.document.revision == snapshot.document_revision => {
-                        image.document.dirty
-                    }
-                    Err(error)
-                        if error.code() == ProjectSessionErrorCode::Unsupported
-                            && previous_cursor == cursor =>
-                    {
-                        snapshot.dirty
-                    }
-                    _ => {
-                        self.blueprint_author.attempted = None;
-                        self.blueprint_author.read_retry_requested = false;
-                        return false;
-                    }
-                };
-                let retained = Arc::make_mut(
-                    self.blueprint_author
-                        .snapshot
-                        .as_mut()
-                        .expect("retained snapshot"),
-                );
-                retained.edit_cursor = Some(cursor);
-                retained.dirty = dirty;
-                if self.blueprint_author.read_lease
-                    == Some((self.session_binding_generation, Some(previous_cursor)))
-                {
-                    self.blueprint_author.read_lease =
-                        Some((self.session_binding_generation, Some(cursor)));
-                }
-            }
             self.blueprint_author.attempted =
                 Some((current.project_id, asset, current.generation, Some(graph)));
             return true;
@@ -215,20 +155,6 @@ impl ProjectController {
     pub fn blueprint_applied_receipt(
         &self,
     ) -> Option<crate::blueprint_actions::BlueprintAppliedReceipt> {
-        #[cfg(feature = "memory-authoring-test")]
-        if let Some(receipt) = self.blueprint_geometry_receipt() {
-            return Some(crate::blueprint_actions::BlueprintAppliedReceipt {
-                before: receipt.before,
-                after: receipt.after,
-            });
-        }
-        #[cfg(feature = "memory-authoring-test")]
-        if let Some(receipt) = self.blueprint_content_receipt() {
-            return Some(crate::blueprint_actions::BlueprintAppliedReceipt {
-                before: receipt.before,
-                after: receipt.after,
-            });
-        }
         let receipt = self.blueprint_author.applied_receipt?;
         self.blueprint_edit_context()
             .filter(|current| *current == receipt.after)
@@ -253,8 +179,6 @@ impl ProjectController {
         // Navigation retains the previous graph's declarations. They can prove the
         // owner revision of a submitted edit, but cannot supply the new graph's body.
         let baseline = self.blueprint_author.snapshot.as_deref();
-        #[cfg(feature = "memory-authoring-test")]
-        let baseline = baseline.or(self.blueprint_author.declaration_projection.as_deref());
         let Some(baseline) = baseline else {
             return false;
         };
@@ -411,10 +335,6 @@ impl ProjectController {
         snapshot.project_revision = result.revision;
         snapshot.document_revision = *after;
         snapshot.dirty = author.dirty;
-        #[cfg(feature = "memory-authoring-test")]
-        {
-            snapshot.edit_cursor = Some(to);
-        }
         self.blueprint_author.read_lease = Some((self.session_binding_generation, Some(to)));
         self.blueprint_author.applied_receipt =
             Some(crate::blueprint_actions::BlueprintAppliedReceipt {
@@ -492,10 +412,6 @@ impl ProjectController {
         let snapshot = Arc::make_mut(snapshot);
         snapshot.project_revision = result.revision;
         snapshot.dirty = false;
-        #[cfg(feature = "memory-authoring-test")]
-        {
-            snapshot.edit_cursor = Some(to);
-        }
         self.blueprint_author.read_lease = Some((self.session_binding_generation, Some(to)));
         self.blueprint_author.attempted =
             Some((project, asset, result.revision.value(), Some(graph)));
@@ -508,15 +424,6 @@ impl ProjectController {
         self.document_revision = Some(revision);
         self.blueprint_author.attempted = None;
         self.blueprint_author.applied_receipt = None;
-        #[cfg(feature = "memory-authoring-test")]
-        {
-            self.blueprint_author.declaration_projection = None;
-            self.blueprint_author.root_lease = None;
-            self.blueprint_author.geometry_receipt = None;
-            self.blueprint_author.content_receipt = None;
-            self.blueprint_author.accepted_presentation = None;
-            self.blueprint_author.full_declaration_read = true;
-        }
         true
     }
     pub fn blueprint_selected_node(&self) -> Option<NodeId> {

@@ -130,8 +130,6 @@ fn literal_alias_requires_one_exact_canonical_property_with_matching_mirror() {
         effect_targets: Arc::default(),
         spatial_local_choices: Vec::new(),
         dirty: false,
-        #[cfg(feature = "memory-authoring-test")]
-        edit_cursor: None,
     };
     let target = blueprint_editor::node_semantic_ref(asset.into_raw(), graph, node);
     let canonical = SemanticChange::PropertyChanged {
@@ -207,8 +205,6 @@ fn enabled_alias_requires_full_node_or_pin_identity_and_one_exact_author_record(
         effect_targets: Arc::default(),
         spatial_local_choices: Vec::new(),
         dirty: false,
-        #[cfg(feature = "memory-authoring-test")]
-        edit_cursor: None,
     };
     let target = blueprint_editor::node_semantic_ref(asset.into_raw(), graph, node);
     let canonical = SemanticChange::PropertyChanged {
@@ -342,8 +338,6 @@ fn completion_after_document_close_does_not_install_old_snapshot() {
             effect_targets: Arc::default(),
             spatial_local_choices: Vec::new(),
             dirty: false,
-            #[cfg(feature = "memory-authoring-test")]
-            edit_cursor: None,
         })),
     });
     assert!(controller.blueprint_author.snapshot.is_none());

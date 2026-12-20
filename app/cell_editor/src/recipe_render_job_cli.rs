@@ -1292,6 +1292,3 @@ mod test_hooks {
         });
     }
 }
-#[cfg(all(test, feature = "memory-authoring-test"))]
-#[path = "recipe_render_job_cli_tests.rs"]
-mod tests;

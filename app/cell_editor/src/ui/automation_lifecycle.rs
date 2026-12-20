@@ -321,9 +321,6 @@ impl CellEditor {
     }
 }
 
-#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
-#[path = "automation_lifecycle_tests.rs"]
-mod tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod missing_completion_tests {

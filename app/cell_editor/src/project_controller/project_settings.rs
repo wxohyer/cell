@@ -5,28 +5,19 @@ use std::sync::{Arc, Mutex};
 #[derive(Clone)]
 pub(crate) enum SettingsWriteReceipt {
     Durable(Arc<Mutex<Option<Result<cell_project::ProjectRevision, String>>>>),
-    #[cfg(feature = "memory-authoring-test")]
-    Scoped(Arc<super::project_save::settings_save::SettingsSave>),
 }
 impl SettingsWriteReceipt {
     pub(crate) fn needs_frame(&self) -> bool {
         match self {
             Self::Durable(receipt) => receipt.lock().unwrap().is_none(),
-            #[cfg(feature = "memory-authoring-test")]
-            Self::Scoped(op) => op.needs_frame(),
         }
     }
     pub(crate) fn is_unknown(&self) -> bool {
         match self {
-            #[cfg(feature = "memory-authoring-test")]
-            Self::Scoped(op) => op.is_unknown(),
             _ => false,
         }
     }
 }
-#[cfg(feature = "memory-authoring-test")]
-pub(crate) use super::project_save::settings_save::Progress as SettingsProgress;
-#[cfg(not(feature = "memory-authoring-test"))]
 pub(crate) enum SettingsProgress {
     Pending,
     Saved(cell_project::ProjectRevision),
@@ -91,37 +82,6 @@ impl ProjectController {
                 ),
                 receipt,
             );
-        }
-        #[cfg(feature = "memory-authoring-test")]
-        if source.document_session().is_none() && matches!(&write, SettingsWrite::Save { .. }) {
-            let Some(cursor) = edit else {
-                return (
-                    scene_controller_error(
-                        ProjectSessionErrorCode::RevisionConflict,
-                        "设置快照缺少原始作者游标",
-                    ),
-                    receipt,
-                );
-            };
-            let SettingsWrite::Save { settings, manifest } = write else {
-                unreachable!()
-            };
-            let command = ProjectCommand::UpdateProjectSettings {
-                settings,
-                expected_manifest: manifest,
-            };
-            return match self
-                .start_settings_scope_save(source, generation, revision, cursor, command)
-            {
-                Ok(op) => (
-                    outcome("正在确认并发布项目设置…"),
-                    SettingsWriteReceipt::Scoped(op),
-                ),
-                Err(error) => (
-                    scene_controller_error(ProjectSessionErrorCode::InvalidRequest, error),
-                    receipt,
-                ),
-            };
         }
         let session = source;
         let (command, label) = match write {
@@ -213,8 +173,6 @@ impl ProjectController {
                     None => SettingsProgress::Pending,
                 },
             ),
-            #[cfg(feature = "memory-authoring-test")]
-            SettingsWriteReceipt::Scoped(op) => self.poll_settings_scope_save(op),
         }
     }
     pub(crate) fn reconcile_project_settings_receipt(
@@ -222,8 +180,6 @@ impl ProjectController {
         receipt: &SettingsWriteReceipt,
     ) -> Result<(), String> {
         match receipt {
-            #[cfg(feature = "memory-authoring-test")]
-            SettingsWriteReceipt::Scoped(op) => self.reconcile_settings_scope_save(op),
             _ => Err("此请求没有待核实的 scoped publication".into()),
         }
     }

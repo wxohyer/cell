@@ -378,8 +378,6 @@ pub(crate) struct Trace {
     pub request: Option<cell_semantics::SemanticRequestId>,
     pub revision: Option<cell_project::ProjectRevision>,
     work_start: Option<AuthorWorkSnapshot>,
-    #[cfg(feature = "memory-authoring-test")]
-    pub cursor: Option<cell_project::ProjectEditCursor>,
 }
 impl Trace {
     pub fn new(
@@ -402,8 +400,6 @@ impl Trace {
             request: None,
             revision: None,
             work_start: capture_binding().map(|binding| binding.work_snapshot()),
-            #[cfg(feature = "memory-authoring-test")]
-            cursor: None,
         })
     }
     pub fn span(self, stage: Stage) -> Option<ProjectPerformanceSpan> {
@@ -468,26 +464,12 @@ impl Trace {
             Domain::Blueprint => controller.blueprint_snapshot().is_some_and(|s| {
                 let same =
                     matches(s.project, s.asset, s.project_revision) && self.graph == Some(s.graph);
-                #[cfg(feature = "memory-authoring-test")]
-                {
-                    same && self
-                        .cursor
-                        .is_none_or(|cursor| s.edit_cursor == Some(cursor))
-                }
-                #[cfg(not(feature = "memory-authoring-test"))]
                 {
                     same
                 }
             }),
             Domain::Ui => controller.ui_snapshot().is_some_and(|s| {
                 let same = matches(s.project, s.asset, s.project_revision) && s.document.is_some();
-                #[cfg(feature = "memory-authoring-test")]
-                {
-                    same && self
-                        .cursor
-                        .is_none_or(|cursor| s.edit_cursor == Some(cursor))
-                }
-                #[cfg(not(feature = "memory-authoring-test"))]
                 {
                     same
                 }

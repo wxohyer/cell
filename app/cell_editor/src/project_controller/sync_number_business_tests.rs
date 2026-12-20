@@ -197,46 +197,6 @@ fn build() -> (
 #[test]
 fn actual_sync_capture_success_business_success_never_waits_and_reopens_frozen_source() {
     fn drain_without_publication(controller: &mut ProjectController, phase: &str) {
-        #[cfg(feature = "memory-authoring-test")]
-        {
-            let deadline = std::time::Instant::now() + Duration::from_secs(20);
-            loop {
-                let completion = controller.poll_async_without_publication();
-                let consumed_receipt = completion.is_some();
-                if let Some(outcome) = completion {
-                    assert!(outcome.error_code.is_none(), "{phase}: {outcome:?}");
-                }
-                let author_task = controller.tasks.is_pending();
-                let save_task = controller.session_saves.is_pending();
-                let external = controller.external_command_pending;
-                let recovery_gate = controller.recovery_pending;
-                let author_read = controller.author_read_requested();
-                let queued_edit = controller.scene.queued_edit.is_some();
-                let recovery = controller.session_recovery.drain_observations_for_test();
-                let recovery_pending = recovery.iter().any(|state| {
-                    state.task_host_pending
-                        || state.pending_through.is_some()
-                        || state.observation_catchup_pending
-                });
-                if !consumed_receipt
-                    && !author_task
-                    && !save_task
-                    && !external
-                    && !recovery_gate
-                    && !author_read
-                    && !queued_edit
-                    && !recovery_pending
-                {
-                    return;
-                }
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "{phase}: original receipts did not drain: author={author_task} save={save_task} external={external} recovery_gate={recovery_gate} author_read={author_read} queued_edit={queued_edit} consumed={consumed_receipt} recovery={recovery:?}"
-                );
-                std::thread::yield_now();
-            }
-        }
-        #[cfg(not(feature = "memory-authoring-test"))]
         {
             let _ = phase;
             settle(controller);

@@ -1320,28 +1320,6 @@ fn replace_current_ui_author(app: &mut CellEditor, asset: db::AssetId, bytes: Ve
         role: "content".into(),
         bytes,
     };
-    #[cfg(feature = "memory-authoring-test")]
-    if let Some(cursor) = session.author_cursor().unwrap() {
-        let plan = pollster::block_on(session.prepare_session_edit(
-            SystemIdGenerator.generate(),
-            command,
-            "P6 current UI author fixture".into(),
-            revision,
-            cursor,
-        ))
-        .unwrap();
-        let receipt = pollster::block_on(session.apply_prepared_session_edit(plan)).unwrap();
-        assert_eq!(
-            receipt.status,
-            cell_project::ProjectSessionEditStatus::AcceptedInSession,
-            "{receipt:?}"
-        );
-        let outcome = app
-            .project_controller
-            .consume_automation_session_result(project, generation, session, receipt);
-        settle(app, Some(outcome));
-        return;
-    }
     let receipt = pollster::block_on(session.execute_command_at_revision(
         command,
         "P6 current UI author fixture".into(),

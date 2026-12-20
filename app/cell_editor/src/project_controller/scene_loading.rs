@@ -357,11 +357,6 @@ impl ProjectController {
                     key,
                     result: Ok(Arc::new(plan.snapshot().clone())),
                 });
-                #[cfg(feature = "memory-authoring-test")]
-                if let Some(deferred) = self.scene.deferred_snapshot.as_mut() {
-                    deferred.batch = Some((plan, progress, demand_error, residency_only));
-                    return result;
-                }
                 self.finish_scene_load_batch(
                     key,
                     plan,

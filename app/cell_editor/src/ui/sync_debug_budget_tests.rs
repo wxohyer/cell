@@ -106,9 +106,6 @@ fn budget(app: &CellEditor) -> (Option<u64>, usize, Option<web_time::Instant>) {
 }
 fn prepared(debug: bool) -> (tempfile::TempDir, CellEditor, db::AssetId, Authority) {
     let (directory, mut app, asset) = empty_project();
-    #[cfg(feature = "memory-authoring-test")]
-    app.project_controller
-        .hold_background_publication_for_test(true);
     let (session, revision, generation) = app.project_controller.application_run_source().unwrap();
     let imported = app.project_controller.import_function_package(
         crate::function_package_picker::SelectedFunctionPackage {

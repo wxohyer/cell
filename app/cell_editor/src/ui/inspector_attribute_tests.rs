@@ -7,19 +7,6 @@ fn save_fixture_before_headless_command(editor: &mut CellEditor) {
     settle(editor, Some(outcome));
     assert!(!editor.project_controller.has_pending_operation());
     assert!(!editor.project_controller.has_pending_publication());
-    #[cfg(feature = "memory-authoring-test")]
-    {
-        let session = editor.project_controller.automation_session().unwrap();
-        assert!(
-            session
-                .session_is_fully_published(
-                    session.manifest().project_id,
-                    session.edit_cursor().unwrap(),
-                )
-                .unwrap(),
-            "headless durable command requires the real fixture to be published"
-        );
-    }
 }
 
 fn attributes_open(editor: &mut CellEditor) {

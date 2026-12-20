@@ -33,9 +33,6 @@ fn enabled_model() -> (tempfile::TempDir, CellEditor, db::AssetId) {
                 .into_owned(),
         ));
     settle(&mut app, Some(created));
-    #[cfg(feature = "memory-authoring-test")]
-    app.project_controller
-        .hold_background_publication_for_test(true);
     let imported = app.project_controller.scene_import_glb(
         crate::model_preview_fixtures::animated_fixture(),
         "HostFitHandoff.glb".into(),

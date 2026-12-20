@@ -20,56 +20,6 @@ fn plan(c: &ProjectController) -> super::super::hdr_imports::HdrTextureImportReq
         .unwrap()
 }
 
-#[cfg(feature = "memory-authoring-test")]
-#[test]
-fn hdr_import_joins_unpublished_author_state_once_without_publishing_other_edits() {
-    let (dir, mut controller) = controller_fixture("HdrAuthorImport");
-    let project = controller.current_project_id().unwrap();
-    let outcome = controller.execute(
-        ProjectCommand::CreateFolder {
-            parent: ProjectEntryRef::Project { id: project },
-            name: "Unpublished".into(),
-        },
-        "尚未发布的目录",
-        Default::default(),
-    );
-    assert!(
-        drain_scene_tasks(&mut controller, outcome)
-            .iter()
-            .all(|r| r.error_code.is_none())
-    );
-    let session = controller.session.clone().unwrap();
-    let cursor = session.edit_cursor().unwrap();
-    assert!(!session.session_is_fully_published(project, cursor).unwrap());
-    let head_path = dir.path().join("HdrAuthorImport.cell/.cell/HEAD.json");
-    let head = std::fs::read(&head_path).unwrap();
-    let history = session.history_state().unwrap();
-    let request = plan(&controller);
-    assert_eq!(request.author_cursor, Some(cursor));
-    let published_revision = request.revision;
-    let outcome = controller.import_hdr_texture_request(request);
-    let replies = drain_scene_tasks(&mut controller, outcome);
-    assert!(
-        replies.iter().all(|r| r.error_code.is_none()),
-        "{replies:?}"
-    );
-    assert_eq!(session.edit_cursor().unwrap().seq, cursor.seq + 1);
-    assert_eq!(
-        session.history_state().unwrap().undo_len,
-        history.undo_len + 1
-    );
-    assert_eq!(
-        session.current_explorer_snapshot().unwrap().generation,
-        published_revision.value()
-    );
-    assert_eq!(session.current_catalog().unwrap().assets.len(), 2);
-    assert_eq!(std::fs::read(head_path).unwrap(), head);
-    assert!(
-        !session
-            .session_is_fully_published(project, session.edit_cursor().unwrap())
-            .unwrap()
-    );
-}
 #[test]
 fn hdr_import_controller_picker_and_headless_path_publish_source_pair_and_name_once() {
     let (_dir, mut controller) = controller_fixture("HdrImportApp");

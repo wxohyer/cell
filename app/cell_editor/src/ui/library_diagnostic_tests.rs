@@ -758,32 +758,8 @@ mod lost_wake_gate {
         fn author_cursor(&self) -> Result<Option<ProjectEditCursor>, ProjectSessionPortError> {
             self.inner.author_cursor()
         }
-        #[cfg(feature = "memory-authoring-test")]
-        fn edit_cursor(&self) -> Result<ProjectEditCursor, ProjectSessionPortError> {
-            self.inner.edit_cursor()
-        }
         fn has_unsaved_author_changes(&self) -> Result<bool, ProjectSessionPortError> {
             self.inner.has_unsaved_author_changes()
-        }
-        #[cfg(feature = "memory-authoring-test")]
-        fn session_is_fully_published(
-            &self,
-            project: ProjectId,
-            cursor: ProjectEditCursor,
-        ) -> Result<bool, ProjectSessionPortError> {
-            self.inner.session_is_fully_published(project, cursor)
-        }
-        #[cfg(feature = "memory-authoring-test")]
-        fn session_author_image(
-            &self,
-            project: ProjectId,
-            asset: AssetId,
-            published: ProjectRevision,
-            cursor: ProjectEditCursor,
-            max_bytes: u64,
-        ) -> Result<ProjectSessionAuthorImage, ProjectSessionPortError> {
-            self.inner
-                .session_author_image(project, asset, published, cursor, max_bytes)
         }
         fn authorize_asset_views(
             &self,
@@ -844,41 +820,6 @@ mod lost_wake_gate {
         }
     }
     impl ProjectSessionCommandPort for SnapshotThenReadLock {
-        #[cfg(feature = "memory-authoring-test")]
-        fn accept_session_edit(
-            &self,
-            command_id: ProjectCommandId,
-            command: ProjectCommand,
-            label: String,
-            published: ProjectRevision,
-            cursor: ProjectEditCursor,
-        ) -> ProjectSessionFuture<'_, ProjectSessionEditResult> {
-            self.inner
-                .accept_session_edit(command_id, command, label, published, cursor)
-        }
-        #[cfg(feature = "memory-authoring-test")]
-        fn prepare_session_edit(
-            &self,
-            command_id: ProjectCommandId,
-            command: ProjectCommand,
-            label: String,
-            published: ProjectRevision,
-            cursor: ProjectEditCursor,
-        ) -> ProjectSessionFuture<'_, ProjectPreparedSessionEdit> {
-            self.inner
-                .prepare_session_edit(command_id, command, label, published, cursor)
-        }
-        #[cfg(feature = "memory-authoring-test")]
-        fn apply_prepared_session_edit(
-            &self,
-            plan: ProjectPreparedSessionEdit,
-        ) -> ProjectSessionFuture<'_, ProjectSessionEditResult> {
-            self.inner.apply_prepared_session_edit(plan)
-        }
-        #[cfg(feature = "memory-authoring-test")]
-        fn flush_session_recovery(&self) -> ProjectSessionFuture<'_, u64> {
-            self.inner.flush_session_recovery()
-        }
         fn execute_command<'a>(
             &'a self,
             c: ProjectCommand,

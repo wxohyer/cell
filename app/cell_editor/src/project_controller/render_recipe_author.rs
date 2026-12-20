@@ -681,45 +681,6 @@ impl ProjectController {
             return outcome("正在结束预览读取，然后应用已确认的渲染配方参数…");
         }
         let session = self.session.clone().expect("validated session");
-        #[cfg(feature = "memory-authoring-test")]
-        if self.scene.authoring_mode == ProjectAuthoringMode::Session {
-            let Some(cursor) = self
-                .render_recipe_author
-                .key
-                .as_ref()
-                .and_then(|key| key.cursor)
-            else {
-                return scene_controller_error(
-                    ProjectSessionErrorCode::RevisionConflict,
-                    "配方作者投影缺少确认时的会话游标，请重新读取",
-                );
-            };
-            return self.dispatch_task(
-                move || async move {
-                    let command = cell_id::SystemIdGenerator.generate();
-                    let context = OperationContext::default();
-                    let prepared = crate::run_input::read_with_backoff(&context, || {
-                        prepare_recipe_session_request(session.as_ref(), &request, cursor, command)
-                    })
-                    .await;
-                    let result = match prepared {
-                        Err(error) => RecipeWriteResult::KnownFailure(error),
-                        Ok(None) => RecipeWriteResult::NoChange,
-                        Ok(Some(prepared)) => RecipeWriteResult::SessionAttempted {
-                            command,
-                            result: session.apply_prepared_session_edit(prepared).await,
-                        },
-                    };
-                    ProjectTaskEvent::RecipeAuthorApplied {
-                        version,
-                        lease: request.lease,
-                        session,
-                        result,
-                    }
-                },
-                "正在确认渲染配方会话修改…".into(),
-            );
-        }
         self.dispatch_task(
             move || async move {
                 let result = match request
@@ -766,69 +727,6 @@ impl ProjectController {
             .is_some_and(|current| std::ptr::addr_eq(current.as_ref(), session.as_ref()));
         let mut published = false;
         let (feedback, outcome) = match result {
-            #[cfg(feature = "memory-authoring-test")]
-            RecipeWriteResult::SessionAttempted { command, result } => match result {
-                Err(error) => {
-                    self.render_recipe_author.unknown = Some(Arc::new(UnknownRecipeWrite {
-                        session,
-                        version,
-                        lease,
-                        command,
-                        ticket: None,
-                        session_edit: true,
-                        recovery_completed: std::sync::atomic::AtomicBool::new(false),
-                    }));
-                    (
-                        RecipeSubmissionResult::Unknown(error.to_string()),
-                        scene_port_outcome(error),
-                    )
-                }
-                Ok(result)
-                    if result.status
-                        != cell_project::ProjectSessionEditStatus::AcceptedInSession
-                        && result.diagnostics.iter().any(|diagnostic| {
-                            matches!(
-                                diagnostic.code,
-                                ProjectErrorCode::RecoveryRequired
-                                    | ProjectErrorCode::FaultedSession
-                            )
-                        }) =>
-                {
-                    self.render_recipe_author.unknown = Some(Arc::new(UnknownRecipeWrite {
-                        session,
-                        version,
-                        lease,
-                        command,
-                        ticket: None,
-                        session_edit: true,
-                        recovery_completed: std::sync::atomic::AtomicBool::new(false),
-                    }));
-                    let message =
-                        "配方会话确认需要恢复核实，保留原命令与会话，不盲目重试".to_owned();
-                    (
-                        RecipeSubmissionResult::Unknown(message.clone()),
-                        scene_controller_error(ProjectSessionErrorCode::RecoveryRequired, message),
-                    )
-                }
-                Ok(result) => {
-                    published =
-                        result.status == cell_project::ProjectSessionEditStatus::AcceptedInSession;
-                    let outcome = self.apply_session_history(
-                        (version.project, session),
-                        "确认渲染配方修改".into(),
-                        Ok(result),
-                        None,
-                        None,
-                        Default::default(),
-                    );
-                    let feedback = if published {
-                        RecipeSubmissionResult::Applied
-                    } else {
-                        RecipeSubmissionResult::Rejected(outcome.status.clone())
-                    };
-                    (feedback, outcome)
-                }
-            },
             RecipeWriteResult::KnownFailure(error) => (
                 RecipeSubmissionResult::Rejected(error.to_string()),
                 scene_port_outcome(error),
@@ -935,85 +833,11 @@ pub(super) struct RecipeAuthorProjection {
 pub(super) enum RecipeWriteResult {
     KnownFailure(ProjectSessionPortError),
     NoChange,
-    #[cfg(feature = "memory-authoring-test")]
-    SessionAttempted {
-        command: cell_project::ProjectCommandId,
-        result: Result<cell_project::ProjectSessionEditResult, ProjectSessionPortError>,
-    },
     Attempted {
         command: cell_project::ProjectCommandId,
         ticket: Option<cell_project::ProjectPreparedOutcomeTicket>,
         result: Result<cell_project::ProjectCommandResult, ProjectSessionPortError>,
     },
-}
-#[cfg(feature = "memory-authoring-test")]
-pub(super) async fn prepare_recipe_session_request(
-    session: &dyn ProjectSessionPort,
-    request: &RecipeApplyRequest,
-    cursor: cell_project::ProjectEditCursor,
-    command: cell_project::ProjectCommandId,
-) -> Result<Option<cell_project::ProjectPreparedSessionEdit>, ProjectSessionPortError> {
-    let version = request.version;
-    let changed = || {
-        recipe_error(
-            ProjectSessionErrorCode::RevisionConflict,
-            "配方确认时的项目、作者版本或会话游标已变化",
-        )
-    };
-    let check = || async {
-        if session.manifest().project_id != version.project
-            || session.author_cursor()? != Some(cursor)
-        {
-            return Err(changed());
-        }
-        let author = session
-            .read_author_document(
-                cell_project::ProjectAuthorDocumentRequest {
-                    project: version.project,
-                    asset: version.asset,
-                    expected_project_revision: version.project_revision,
-                    max_bytes: cell_3d::render_recipe::MAX_RENDER_RECIPE_BYTES as u64,
-                },
-                OperationContext::default(),
-            )
-            .await?;
-        if author.project != version.project
-            || author.asset != version.asset
-            || author.project_revision != version.project_revision
-            || author.document.revision != version.author_revision
-            || author.document.domain != cell_3d::render_recipe::RENDER_RECIPE_SCHEMA
-            || session.author_cursor()? != Some(cursor)
-        {
-            return Err(changed());
-        }
-        Ok(())
-    };
-    check().await?;
-    let prepared = session
-        .prepare_session_edit(
-            command,
-            ProjectCommand::ApplySemanticAction {
-                asset: version.asset,
-                request: request.semantic_request(cell_semantics::SemanticRequestId::from_raw(
-                    command.into_raw(),
-                ))?,
-            },
-            "编辑渲染配方完整定义".into(),
-            version.project_revision,
-            cursor,
-        )
-        .await;
-    check().await?;
-    match prepared {
-        Err(error)
-            if error.code() == ProjectSessionErrorCode::InvalidRequest
-                && error.provider_message()
-                    == scene_editor::RenderRecipeProjectAdapter::NO_CHANGE_MESSAGE =>
-        {
-            Ok(None)
-        }
-        other => other.map(Some),
-    }
 }
 async fn recipe_options(
     session: &ProjectSessionHandle,
@@ -1119,68 +943,8 @@ async fn recipe_options(
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod recovery_tests {
-    #[cfg(feature = "memory-authoring-test")]
-    use super::super::tests::render_recipe_author_tests::{fixture, request};
     use super::*;
     #[test]
-    #[cfg(feature = "memory-authoring-test")]
-    fn recipe_session_nonaccepted_recovery_diagnostics_preserve_unknown_owner_without_ticket() {
-        for code in [
-            ProjectErrorCode::RecoveryRequired,
-            ProjectErrorCode::FaultedSession,
-        ] {
-            let (_dir, mut controller, asset) = fixture(&format!("RecipeUnknown{code:?}"));
-            let session = controller.session.clone().unwrap();
-            let request = request(&controller, asset, 0.5);
-            let cursor = session.author_cursor().unwrap().unwrap();
-            let command = cell_id::SystemIdGenerator.generate();
-            let history = session.history_state().unwrap();
-            let outcome = controller.finish_render_recipe_author_apply(
-                request.version,
-                request.lease,
-                session.clone(),
-                RecipeWriteResult::SessionAttempted {
-                    command,
-                    result: Ok(cell_project::ProjectSessionEditResult {
-                        command_id: command,
-                        status: cell_project::ProjectSessionEditStatus::Rejected,
-                        published_revision: request.version.project_revision,
-                        from: cursor,
-                        to: cursor,
-                        changes: vec![],
-                        history,
-                        diagnostics: vec![cell_project::ProjectDiagnostic::new(
-                            code,
-                            "uncertain result",
-                        )],
-                    }),
-                },
-            );
-            assert_eq!(
-                outcome.error_code,
-                Some(ProjectControllerErrorCode::Session(
-                    ProjectSessionErrorCode::RecoveryRequired
-                ))
-            );
-            let unknown = controller.render_recipe_author.unknown.as_ref().unwrap();
-            assert!(ProjectSessionHandle::ptr_eq(&unknown.session, &session));
-            assert_eq!(unknown.command, command);
-            assert!(unknown.ticket.is_none());
-            assert!(unknown.session_edit);
-            assert!(!controller.can_recover_render_recipe_write());
-            assert!(matches!(
-                controller.take_render_recipe_author_receipt().unwrap().2,
-                RecipeSubmissionResult::Unknown(_)
-            ));
-            assert_eq!(
-                controller.apply_render_recipe_author(request).error_code,
-                Some(ProjectControllerErrorCode::Session(
-                    ProjectSessionErrorCode::RecoveryRequired
-                ))
-            );
-            assert_eq!(session.history_state().unwrap(), history);
-        }
-    }
     #[test]
     fn recipe_recovery_explicit_healthy_rejection_and_known_reset_unknown_callback_are_distinct() {
         pollster::block_on(async {

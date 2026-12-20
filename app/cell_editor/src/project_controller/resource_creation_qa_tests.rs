@@ -29,9 +29,6 @@ fn complete(controller: &mut ProjectController, initial: ProjectControllerOutcom
                 .is_some_and(|s| s.scene_asset == asset),
             _ => true,
         };
-        #[cfg(feature = "memory-authoring-test")]
-        let recovery_idle = !controller.session_recovery.has_pending_io();
-        #[cfg(not(feature = "memory-authoring-test"))]
         let recovery_idle = true;
         if loaded
             && recovery_idle
@@ -458,38 +455,6 @@ fn resource_creation_qa_headless_same_command_duplicate_and_stale_parent_preserv
         name: "Command Scene.scene".into(),
         kind: AssetKind::Scene,
     };
-    #[cfg(feature = "memory-authoring-test")]
-    {
-        use cell_id::IdGeneratorExt;
-        let prepared = pollster::block_on(session.prepare_session_edit(
-            cell_id::SystemIdGenerator.generate(),
-            command.clone(),
-            "无窗口资源创建".into(),
-            cell_project::ProjectRevision::new(
-                session.current_explorer_snapshot().unwrap().generation,
-            ),
-            session.author_cursor().unwrap().unwrap(),
-        ))
-        .unwrap();
-        let accepted = pollster::block_on(session.apply_prepared_session_edit(prepared)).unwrap();
-        assert_eq!(
-            accepted.status,
-            cell_project::ProjectSessionEditStatus::AcceptedInSession
-        );
-        assert!(
-            pollster::block_on(session.prepare_session_edit(
-                cell_id::SystemIdGenerator.generate(),
-                command,
-                "重名拒绝".into(),
-                cell_project::ProjectRevision::new(
-                    session.current_explorer_snapshot().unwrap().generation
-                ),
-                session.author_cursor().unwrap().unwrap(),
-            ))
-            .is_err()
-        );
-    }
-    #[cfg(not(feature = "memory-authoring-test"))]
     {
         let result =
             pollster::block_on(session.execute_command(command.clone(), "无窗口资源创建".into()));
@@ -886,63 +851,3 @@ fn resource_creation_qa_empty_project_capabilities_are_readonly_typed_and_capaci
     }
 }
 
-#[cfg(feature = "memory-authoring-test")]
-#[test]
-fn resource_creation_qa_new_owner_isolated_save_rejects_without_losing_accepted_edits() {
-    let (temporary, mut controller) = fixture();
-    let initial = controller.create_asset(None, ProjectAssetTemplate::Ui);
-    complete(&mut controller, initial);
-    let asset = *controller
-        .current_catalog()
-        .unwrap()
-        .assets
-        .keys()
-        .next()
-        .unwrap();
-    basic_edit(&mut controller, asset, 1);
-    let session = controller.session.as_ref().unwrap().clone();
-    let cursor = session.author_cursor().unwrap();
-    let body = author_bytes(&controller, asset);
-    let head_path = temporary
-        .path()
-        .join("Resources.cell")
-        .join(cell_project::publication::PROJECT_HEAD_PATH);
-    let head = std::fs::read(&head_path).unwrap();
-    let mut outcomes = vec![controller.ui_save()];
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        if let Some(result) = controller.poll_async() {
-            outcomes.push(result);
-        }
-        if !controller.has_pending_operation()
-            && !controller.has_pending_publication()
-            && !controller.session_recovery.has_pending_io()
-            && !controller.asset_creation.worker_pending()
-        {
-            break;
-        }
-        assert!(Instant::now() < deadline);
-        std::thread::yield_now();
-    }
-    assert!(
-        outcomes.iter().any(|o| o.error_code
-            == Some(ProjectControllerErrorCode::Session(
-                ProjectSessionErrorCode::Unsupported
-            ))),
-        "{outcomes:?}"
-    );
-    assert!(
-        outcomes
-            .iter()
-            .any(|o| o.status.contains("新建资源") && o.status.contains("保存项目")),
-        "{outcomes:?}"
-    );
-    assert_eq!(session.author_cursor().unwrap(), cursor);
-    assert_eq!(author_bytes(&controller, asset), body);
-    assert_eq!(std::fs::read(&head_path).unwrap(), head);
-    assert!(controller.ui_snapshot().unwrap().dirty);
-    let initial = controller.save_project();
-    complete(&mut controller, initial);
-    assert!(!controller.ui_snapshot().unwrap().dirty);
-    assert_eq!(author_bytes(&controller, asset), body);
-}

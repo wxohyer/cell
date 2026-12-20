@@ -46,22 +46,6 @@ impl ProjectSessionQueryPort for Probe {
     ) -> Result<(), ProjectSessionPortError> {
         self.inner.authorize_asset_views(project, assets, revision)
     }
-    #[cfg(feature = "memory-authoring-test")]
-    fn edit_cursor(&self) -> Result<cell_project::ProjectEditCursor, ProjectSessionPortError> {
-        self.inner.edit_cursor()
-    }
-    #[cfg(feature = "memory-authoring-test")]
-    fn session_author_image(
-        &self,
-        project: ProjectId,
-        asset: AssetId,
-        revision: cell_project::ProjectRevision,
-        cursor: cell_project::ProjectEditCursor,
-        max_bytes: u64,
-    ) -> Result<cell_project::ProjectSessionAuthorImage, ProjectSessionPortError> {
-        self.inner
-            .session_author_image(project, asset, revision, cursor, max_bytes)
-    }
     fn manifest(&self) -> &db::ProjectManifest {
         self.inner.manifest()
     }
@@ -121,34 +105,6 @@ impl ProjectSessionAdapterPort for Probe {
     }
 }
 impl ProjectSessionCommandPort for Probe {
-    #[cfg(feature = "memory-authoring-test")]
-    fn accept_session_edit(
-        &self,
-        id: cell_project::ProjectCommandId,
-        command: ProjectCommand,
-        label: String,
-        revision: cell_project::ProjectRevision,
-        cursor: cell_project::ProjectEditCursor,
-    ) -> ProjectSessionFuture<'_, cell_project::ProjectSessionEditResult> {
-        self.writes.fetch_add(1, Ordering::SeqCst);
-        self.inner
-            .accept_session_edit(id, command, label, revision, cursor)
-    }
-    #[cfg(feature = "memory-authoring-test")]
-    fn save_all_session_edits(
-        &self,
-        id: cell_project::ProjectCommandId,
-        label: String,
-        revision: cell_project::ProjectRevision,
-        cursor: cell_project::ProjectEditCursor,
-    ) -> ProjectSessionFuture<'_, cell_project::ProjectSessionSaveResult> {
-        self.inner
-            .save_all_session_edits(id, label, revision, cursor)
-    }
-    #[cfg(feature = "memory-authoring-test")]
-    fn flush_session_recovery(&self) -> ProjectSessionFuture<'_, u64> {
-        self.inner.flush_session_recovery()
-    }
     fn prepare_command(
         &self,
         command: ProjectCommand,

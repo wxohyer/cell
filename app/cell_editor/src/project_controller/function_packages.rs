@@ -16,10 +16,6 @@ impl ProjectController {
             Ok(value) => value,
             Err(message) => return outcome(message),
         };
-        #[cfg(feature = "memory-authoring-test")]
-        if let Err(error) = self.ensure_bound_authoring() {
-            return scene_port_outcome(error);
-        }
         let target = ProjectBrowserEntryRef {
             source_id: PROJECT_BROWSER_SOURCE_ID.into(),
             entry_key: entry_key(&selected.destination),
@@ -29,15 +25,6 @@ impl ProjectController {
         }
         let session = self.session.as_ref().unwrap().clone();
         let generation = self.session_binding_generation;
-        #[cfg(feature = "memory-authoring-test")]
-        let author_cursor = if self.scene.authoring_mode == ProjectAuthoringMode::Session {
-            match session.edit_cursor() {
-                Ok(cursor) => Some(cursor),
-                Err(error) => return scene_port_outcome(error),
-            }
-        } else {
-            None
-        };
         let context = OperationContext::default();
         let prior = self.document_recovery.prior_publication(&session);
         self.dispatch_task(
@@ -108,49 +95,6 @@ impl ProjectController {
                         };
                     }
                 };
-                #[cfg(feature = "memory-authoring-test")]
-                if let Some(cursor) = author_cursor {
-                    return match session.accept_prepared_session_edit(prepared, cursor).await {
-                        Ok(accepted) => {
-                            if accepted.status
-                                != cell_project::ProjectSessionEditStatus::AcceptedInSession
-                                && let Err(cleanup) =
-                                    session.cancel_import(&run, context.clone()).await
-                            {
-                                return ProjectTaskEvent::PackageImportCleanupRequired {
-                                    session,
-                                    cleanup: Arc::new(
-                                        resource_packages::OriginalImportCleanup::Run(run),
-                                    ),
-                                    context,
-                                    error: ProjectSessionPortError::new(
-                                        cleanup.code(),
-                                        "import function package",
-                                        format!("函数包未被会话接受，暂存清理失败：{cleanup}"),
-                                    ),
-                                };
-                            }
-                            ProjectTaskEvent::SessionHistoryCompleted {
-                                project: selected.project,
-                                session,
-                                label: "导入外部函数包".into(),
-                                result: Ok(accepted),
-                                blueprint: None,
-                                scene_selection: None,
-                                effects: CommandCompletionEffects::default(),
-                            }
-                        }
-                        Err(error) => resource_packages::unknown_import_event(
-                            session,
-                            cleanup,
-                            ticket,
-                            Some(cursor),
-                            "导入外部函数包",
-                            None,
-                            error,
-                        ),
-                    };
-                }
                 // Unknown apply results keep their staging witness; never cancel or retry blindly.
                 let result = match session.apply_prepared(prepared).await {
                     Ok(result) => Ok(result),

@@ -1,66 +1,6 @@
 //! HDR 导入异常恢复与所有权一致性单元测试。
 
 use super::*;
-#[cfg(feature = "memory-authoring-test")]
-#[test]
-fn hdr_unknown_session_acceptance_cannot_use_durable_absence_to_retire_its_owner() {
-    pollster::block_on(async {
-        let (_dir, mut controller) =
-            super::super::tests::controller_fixture("HdrUnknownAuthor");
-        let project = controller.current_project_id().unwrap();
-        let request = controller
-            .plan_hdr_texture_import(
-                project,
-                ProjectEntryRef::Project { id: project },
-                cell_project::ProjectImportFile {
-                    name: "Unknown.hdr".into(),
-                    bytes: bytes(),
-                },
-            )
-            .unwrap();
-        let session = controller.session.clone().unwrap();
-        let cursor = session.edit_cursor().unwrap();
-        let job = ProjectHdrTextureImport::begin(
-            session.as_ref(),
-            request.options,
-            request.target,
-            request.revision,
-            OperationContext::default(),
-        )
-        .await
-        .unwrap();
-        let plan = job.prepare(session.as_ref(), &request.bytes).await.unwrap();
-        let accepted = session
-            .accept_prepared_session_edit(plan, cursor)
-            .await
-            .unwrap();
-        assert_eq!(
-            accepted.status,
-            cell_project::ProjectSessionEditStatus::AcceptedInSession
-        );
-        let owner = Arc::new(RetainedHdrImport {
-            project,
-            session,
-            generation: controller.session_binding_generation,
-            job,
-            command: Some(accepted.command_id),
-            unknown_write: true,
-            author_cursor: Some(cursor),
-            author_query: None,
-            message: "injected lost acceptance notification".into(),
-            witness: None,
-        });
-        controller.hdr_imports.retained = Some(owner.clone());
-        let history = owner.session.history_state().unwrap();
-        let outcome = controller.verify_hdr_import_result();
-        let replies = super::super::tests::drain_scene_tasks(&mut controller, outcome);
-        assert!(replies.iter().any(|r| r.error_code.is_some()));
-        assert!(controller.has_hdr_import_recovery());
-        assert_eq!(owner.session.history_state().unwrap(), history);
-        assert_eq!(owner.session.edit_cursor().unwrap(), accepted.to);
-        assert_eq!(owner.session.current_catalog().unwrap().assets.len(), 2);
-    });
-}
 struct RecoveryCallback {
     completed: std::sync::atomic::AtomicBool,
     calls: std::sync::atomic::AtomicUsize,
@@ -76,24 +16,6 @@ struct RecoveryReadPort {
 impl cell_project::ProjectSessionQueryPort for RecoveryReadPort {
     fn access_mode(&self) -> Result<ProjectAccessMode, ProjectSessionPortError> {
         self.inner.access_mode()
-    }
-    #[cfg(feature = "memory-authoring-test")]
-    fn edit_cursor(&self) -> Result<cell_project::ProjectEditCursor, ProjectSessionPortError> {
-        self.inner.edit_cursor()
-    }
-    #[cfg(feature = "memory-authoring-test")]
-    fn author_cursor(
-        &self,
-    ) -> Result<Option<cell_project::ProjectEditCursor>, ProjectSessionPortError> {
-        self.inner.author_cursor()
-    }
-    #[cfg(feature = "memory-authoring-test")]
-    fn session_is_fully_published(
-        &self,
-        project: ProjectId,
-        cursor: cell_project::ProjectEditCursor,
-    ) -> Result<bool, ProjectSessionPortError> {
-        self.inner.session_is_fully_published(project, cursor)
     }
     fn has_unsaved_author_changes(&self) -> Result<bool, ProjectSessionPortError> {
         self.inner.has_unsaved_author_changes()
@@ -275,33 +197,6 @@ async fn retained_source(
     );
     if publish {
         let imported = session.apply_prepared(plan).await.unwrap();
-        #[cfg(feature = "memory-authoring-test")]
-        {
-            assert_eq!(imported.status, ProjectCommandStatus::AcceptedInSession);
-            let cursor = session.edit_cursor().unwrap();
-            let saved = session
-                .save_all_session_edits(
-                    cell_id::SystemIdGenerator.generate(),
-                    "Explicit Saved HDR recovery fixture".into(),
-                    imported.revision,
-                    cursor,
-                )
-                .await
-                .unwrap();
-            assert_eq!(saved.command.status, ProjectCommandStatus::Applied);
-            assert_eq!(saved.saved_through, cursor);
-            assert!(session.session_is_fully_published(project, cursor).unwrap());
-            // Saved chooses its real immutable versions. The import preview
-            // alone cannot establish those versions or saved membership.
-            let catalog = session.current_catalog().unwrap();
-            if let Some(witness) = witness.as_mut() {
-                witness.texture.revision =
-                    catalog.assets[&witness.texture.asset].current_revision;
-                witness.record.revision =
-                    catalog.assets[&witness.record.asset].current_revision;
-            }
-        }
-        #[cfg(not(feature = "memory-authoring-test"))]
         assert_eq!(imported.status, ProjectCommandStatus::Applied);
     }
     let owner = Arc::new(RetainedHdrImport {
@@ -314,8 +209,6 @@ async fn retained_source(
         unknown_write: publish,
         witness,
         author_cursor: None,
-        #[cfg(feature = "memory-authoring-test")]
-        author_query: None,
     });
     controller.hdr_imports.retained = Some(owner.clone());
     owner
@@ -885,8 +778,6 @@ fn hdr_rejected_recovery_required_is_never_classified_as_definite_failure() {
             owner.command.unwrap(),
             owner.witness,
             Ok(result),
-            #[cfg(feature = "memory-authoring-test")]
-            None,
         )
         .await;
         let HdrReply::Retained {

@@ -89,9 +89,6 @@ fn pending(
 impl ProjectController {
     fn blueprint_capability_key(&self) -> Option<CapabilityKey> {
         let context = self.blueprint_edit_context()?;
-        #[cfg(feature = "memory-authoring-test")]
-        let cursor = self.blueprint_snapshot()?.edit_cursor?;
-        #[cfg(not(feature = "memory-authoring-test"))]
         let cursor = self.session.as_ref()?.author_cursor().ok().flatten()?;
         Some(CapabilityKey {
             context,

@@ -137,10 +137,6 @@ impl ProjectController {
         aliases: BTreeMap<String, ImportAssetTarget>,
         expected: Option<ProjectRevision>,
     ) -> ProjectControllerOutcome {
-        #[cfg(feature = "memory-authoring-test")]
-        if let Err(error) = self.ensure_bound_authoring() {
-            return scene_port_outcome(error);
-        }
         if self.has_pending_operation() {
             return scene_controller_error(
                 ProjectSessionErrorCode::Busy,

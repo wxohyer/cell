@@ -762,11 +762,6 @@ fn material_inspector_rejects_invalidated_pointer_release_then_accepts_fresh_key
     let mut fixture = fixture("MaterialInspectorGestureEnds");
     // Selection invalidation is the source transition under test. Independent
     // autosave can also replace the material options/lease during a slow suite.
-    #[cfg(feature = "memory-authoring-test")]
-    fixture
-        .app
-        .project_controller
-        .hold_background_publication_for_test(true);
     settle(&mut fixture.app, None);
     assert_current_material_format(&fixture.app);
     let material = fixture

@@ -280,9 +280,6 @@ impl CellEditor {
         // This frame has not produced its author actions/Drafts yet. Consume
         // receipts and recovery here, but decide new publication only after
         // process_frame has handled the current device-independent actions.
-        #[cfg(feature = "memory-authoring-test")]
-        let polled_outcome = self.project_controller.poll_async_without_publication();
-        #[cfg(not(feature = "memory-authoring-test"))]
         let polled_outcome = self.project_controller.poll_async();
         if let Some(outcome) = polled_outcome {
             self.apply_project_outcome(outcome);
@@ -942,13 +939,6 @@ impl CellEditor {
                 changed = true;
             }
             if self.handle_ui_resource_author_action(action) {
-                changed = true;
-                continue;
-            }
-            #[cfg(feature = "memory-first-authoring")]
-            if self.recovery_prompt.handle_action(action) {
-                self.project_controller
-                    .set_recovery_pending(self.recovery_prompt.blocks_authoring());
                 changed = true;
                 continue;
             }

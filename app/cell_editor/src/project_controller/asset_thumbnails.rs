@@ -1499,15 +1499,6 @@ mod tests {
             let state = documents.state().unwrap();
             assert!(!state.dirty && !state.save_in_flight && !state.publication_uncertain);
         } else {
-            #[cfg(feature = "memory-authoring-test")]
-            assert!(
-                session
-                    .session_is_fully_published(
-                        session.manifest().project_id,
-                        session.edit_cursor().unwrap()
-                    )
-                    .unwrap()
-            );
         }
         let models = controller.material_preview_models();
         let visible = [models[0].0, models[1].0];

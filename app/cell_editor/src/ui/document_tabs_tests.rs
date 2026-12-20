@@ -31,13 +31,6 @@ impl Fixture {
     }
 
     // Project-wide resource edits have a distinct history from v3 documents.
-    #[cfg(feature = "memory-authoring-test")]
-    fn resource_session() -> Self {
-        Self::with_create(
-            ProjectController::create_session_project_for_test,
-            [ProjectAssetTemplate::Scene],
-        )
-    }
 
     fn with_create(
         create: fn(&mut ProjectController, ProjectSelection) -> ProjectControllerOutcome,
@@ -1963,62 +1956,6 @@ fn browser_delete_menu(app: &mut CellEditor, asset: db::AssetId, enabled: bool) 
     settle(app, None);
 }
 
-#[cfg(feature = "memory-authoring-test")]
-#[test]
-fn browser_delete_menu_once_undo_redo_and_saved_reopen() {
-    let mut fixture = Fixture::resource_session();
-    let (asset, _) = fixture.document(EditorKind::Scene);
-    // Start with a published asset. Otherwise an empty cold-open directory
-    // could also mean the scene never made it into the Saved selection.
-    let baseline = fixture.app.project_controller.save_project();
-    settle(&mut fixture.app, Some(baseline));
-    let has_asset = |app: &CellEditor| {
-        app.project_controller
-            .document_catalog()
-            .unwrap()
-            .iter()
-            .any(|(id, _, _)| *id == asset)
-    };
-    browser_delete_menu(&mut fixture.app, asset, true);
-    assert!(
-        !has_asset(&fixture.app),
-        "one menu click must delete immediately"
-    );
-    fixture
-        .app
-        .handle_explorer_action("project", ProjectExplorerAction::Undo);
-    settle(&mut fixture.app, None);
-    assert!(
-        has_asset(&fixture.app),
-        "one undo restores the same resource identity"
-    );
-    fixture
-        .app
-        .handle_explorer_action("project", ProjectExplorerAction::Redo);
-    settle(&mut fixture.app, None);
-    assert!(!has_asset(&fixture.app));
-    let outcome = fixture.app.project_controller.save_project();
-    settle(&mut fixture.app, Some(outcome));
-    // A fresh read-only session checks publication independently of retained UI readers.
-    use cell_project::ProjectStoreProvider;
-    let provider = cell_project::DesktopProjectStoreProvider::with_user_state_root(
-        fixture.temporary.path().join("reopen-state"),
-    );
-    crate::session_api::configure_product_provider(&provider).unwrap();
-    let reopened = pollster::block_on(provider.open_project(
-        cell_project::ProjectLocator::DesktopPath(fixture.temporary.path().join("documents.cell")),
-        cell_project::ProjectAccessMode::ReadOnly,
-    ))
-    .unwrap();
-    let snapshot = reopened.current_explorer_snapshot().unwrap();
-    assert!(
-        !snapshot
-            .entries
-            .iter()
-            .any(|entry| entry.key == cell_project::ProjectEntryRef::Asset { id: asset }),
-        "saved deletion must survive reopening"
-    );
-}
 
 #[test]
 fn document_browser_project_edits_cannot_consume_document_history() {

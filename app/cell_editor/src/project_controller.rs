@@ -44,10 +44,6 @@ mod scene_read_retry;
 pub(crate) use scene_loading::step_scene_plan_while_busy;
 pub(crate) use scene_read_retry::RetryingSceneReadPort;
 mod scoped_invalidation;
-#[cfg(feature = "memory-authoring-test")]
-use crate::session_recovery_host::SessionRecoveryHost;
-#[cfg(feature = "memory-authoring-test")]
-use cell_id::IdGeneratorExt;
 use read_tasks::ReadTaskControl;
 mod asset_creation;
 mod author_graph;
@@ -175,8 +171,6 @@ pub struct ProjectController {
     /// Disposable directory invalidation projection, derived from an already
     /// read Explorer snapshot. It never authorizes or resolves an implementation.
     function_package_stamp: Vec<(AssetId, String)>,
-    #[cfg(feature = "memory-authoring-test")]
-    authoring_activation_retry: production_authoring::AuthoringActivationRetry,
     external_command_pending: bool,
     recovery_pending: bool,
     author_interaction_active: bool,
@@ -184,10 +178,6 @@ pub struct ProjectController {
     provider: Option<ProjectStoreProviderHandle>,
     recent_projects: recent_projects::RecentProjects,
     tasks: ProjectTaskHost<ProjectTaskEvent>,
-    #[cfg(feature = "memory-authoring-test")]
-    session_saves: ProjectTaskHost<ProjectTaskEvent>,
-    #[cfg(feature = "memory-authoring-test")]
-    session_recovery: SessionRecoveryHost,
     images: ImageControllerState,
     asset_thumbnails: AssetThumbnailState,
     material_previews: MaterialPreviewState,
@@ -237,28 +227,6 @@ pub struct ProjectController {
 /// Transient editor selection and immutable display input. The project port owns all author data.
 #[derive(Default)]
 struct SceneControllerState {
-    #[cfg(feature = "memory-authoring-test")]
-    authoring_binding: Option<ProjectSessionHandle>,
-    #[cfg(feature = "memory-authoring-test")]
-    authoring_mode: ProjectAuthoringMode,
-    #[cfg(feature = "memory-authoring-test")]
-    authoring_error: Option<ProjectSessionPortError>,
-    #[cfg(feature = "memory-authoring-test")]
-    publication_edges: VecDeque<(
-        cell_project::ProjectRevision,
-        cell_project::ProjectRevision,
-        cell_project::ProjectEditSessionId,
-    )>,
-    #[cfg(feature = "memory-authoring-test")]
-    session_edits: bool,
-    #[cfg(feature = "memory-authoring-test")]
-    session_cursor: Option<cell_project::ProjectEditCursor>,
-    #[cfg(feature = "memory-authoring-test")]
-    session_author_cursors: BTreeMap<AssetId, cell_project::ProjectEditCursor>,
-    #[cfg(feature = "memory-authoring-test")]
-    deferred_snapshot: Option<production_authoring::DeferredSceneSnapshot>,
-    #[cfg(feature = "memory-authoring-test")]
-    snapshot_validation_retries: u8,
     display_demand: Option<cell_3d::display::ResourceDemand>,
     asset: Option<AssetId>,
     browser_selection: Option<AssetId>,
@@ -292,10 +260,6 @@ struct SceneRequestKey {
     generation: u64,
 }
 
-#[cfg(feature = "memory-authoring-test")]
-enum SceneSessionPlan {
-    Scalar(SceneEditRequest),
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProjectAssetTemplate {
@@ -388,13 +352,6 @@ pub struct ProjectControllerOutcome {
     pub(crate) ui_projection_rejected: Option<(ProjectId, AssetId)>,
     /// Command acknowledgement, independent of presentation/read success.
     pub blueprint_submission: Option<Box<BlueprintSubmissionReceipt>>,
-    /// Exact result-read completion; only merges progress into its original accepted ACK.
-    /// This is presentation causality, not author state or a second result queue.
-    #[cfg(feature = "memory-authoring-test")]
-    pub(crate) blueprint_receipt_progress: Option<(
-        cell_project::ProjectCommandId,
-        cell_project::ProjectEditCursor,
-    )>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -476,29 +433,6 @@ enum ProjectTaskEvent {
         host_generation: u64,
         result: Result<String, String>,
     },
-    #[cfg(feature = "memory-authoring-test")]
-    SceneSessionStructureNoop {
-        key: SceneRequestKey,
-        label: String,
-    },
-    #[cfg(feature = "memory-authoring-test")]
-    SessionHistoryCompleted {
-        project: ProjectId,
-        session: ProjectSessionHandle,
-        label: String,
-        result: Result<cell_project::ProjectSessionEditResult, ProjectSessionPortError>,
-        blueprint:
-            Option<Result<blueprint_author::SessionBlueprintDelivery, ProjectSessionPortError>>,
-        scene_selection: Option<SceneRequestKey>,
-        effects: CommandCompletionEffects,
-    },
-    #[cfg(feature = "memory-authoring-test")]
-    SessionAutosaved {
-        project: ProjectId,
-        session: ProjectSessionHandle,
-        cursor: cell_project::ProjectEditCursor,
-        result: Result<cell_project::ProjectSessionSaveResult, ProjectSessionPortError>,
-    },
     #[cfg(any(not(target_arch = "wasm32"), feature = "read-scale-benchmark"))]
     LifecycleCompleted {
         sequence: u64,
@@ -542,12 +476,6 @@ enum ProjectTaskEvent {
     ImportUnknownRequired {
         unknown: resource_packages::UnknownImport,
         error: ProjectSessionPortError,
-    },
-    #[cfg(feature = "memory-authoring-test")]
-    ImportUnknownObserved {
-        session: ProjectSessionHandle,
-        command: cell_project::ProjectCommandId,
-        result: Result<Option<cell_project::ProjectSessionEditResult>, ProjectSessionPortError>,
     },
     PackageImportCleanupRequired {
         session: ProjectSessionHandle,
@@ -663,13 +591,6 @@ enum ProjectTaskEvent {
         label: String,
         effects: CommandCompletionEffects,
     },
-    #[cfg(feature = "memory-authoring-test")]
-    ProjectSessionSaved {
-        project: ProjectId,
-        session: ProjectSessionHandle,
-        label: String,
-        result: Result<cell_project::ProjectSessionSaveResult, ProjectSessionPortError>,
-    },
     ExternalReloaded {
         changed_paths: usize,
     },
@@ -693,35 +614,11 @@ enum ProjectTaskEvent {
         generation: u64,
         result: Result<scene_editor::ImportedScenePrefab, scene_editor::GltfImportError>,
     },
-    #[cfg(feature = "memory-authoring-test")]
-    SceneSessionImportCompleted {
-        project: ProjectId,
-        session: ProjectSessionHandle,
-        result: Result<
-            (AssetId, cell_project::ProjectSessionEditResult),
-            scene_editor::GltfImportError,
-        >,
-    },
     SceneEditCompleted {
         key: SceneRequestKey,
         label: String,
         select_created: bool,
         result: Result<Option<cell_project::ProjectCommandResult>, ProjectSessionPortError>,
-    },
-    #[cfg(feature = "memory-authoring-test")]
-    SceneSessionEditCompleted {
-        key: SceneRequestKey,
-        session: ProjectSessionHandle,
-        label: String,
-        result: Result<Option<cell_project::ProjectSessionEditResult>, ProjectSessionPortError>,
-        delivery: Option<Result<Arc<SceneResourceSnapshot>, ProjectSessionPortError>>,
-    },
-    #[cfg(feature = "memory-authoring-test")]
-    SceneSessionSaved {
-        key: SceneRequestKey,
-        session: ProjectSessionHandle,
-        label: String,
-        result: Result<cell_project::ProjectSessionSaveResult, ProjectSessionPortError>,
     },
     Failed(ProjectTaskFailure),
 }
@@ -764,30 +661,6 @@ pub(crate) mod tests;
 #[path = "project_controller/author_surface_tests.rs"]
 mod author_surface_tests;
 
-#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
-mod cli_author_admission_tests {
-    use super::*;
-
-    #[test]
-    fn automation_classification_ignores_only_its_own_pending_flag() {
-        let mut controller = ProjectController::new();
-        assert!(!controller.has_pending_author_operation_without_external());
-        controller.external_command_pending = true;
-        assert!(controller.has_pending_author_operation());
-        assert!(!controller.has_pending_author_operation_without_external());
-        assert!(controller.external_command_pending);
-        controller.recovery_pending = true;
-        assert!(controller.has_pending_author_operation_without_external());
-        controller.recovery_pending = false;
-        controller.scene.authoring_error = Some(ProjectSessionPortError::new(
-            ProjectSessionErrorCode::Busy,
-            "author admission test",
-            "original recovery authority still owns its gate",
-        ));
-        assert!(controller.has_pending_author_operation_without_external());
-        assert!(controller.external_command_pending);
-    }
-}
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "project_controller/authoring_observation_tests.rs"]

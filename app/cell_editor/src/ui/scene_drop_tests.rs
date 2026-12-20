@@ -494,11 +494,6 @@ fn assert_success(mode: ProjectBrowserViewMode) {
     let mut fixture = Fixture::new("ScenePointerDrop", mode);
     // Gesture/Undo assertions compare the complete author mark; publication is
     // independent of those edits and is exercised by explicit Save below.
-    #[cfg(feature = "memory-authoring-test")]
-    fixture
-        .app
-        .project_controller
-        .hold_background_publication_for_test(true);
     let first_directory = prefab_directory(&fixture.app, fixture.first_prefab);
     show_directory(&mut fixture.app, &first_directory, mode);
     let settled_target = settle_drop_source(&mut fixture.app);
@@ -733,11 +728,6 @@ fn list_pointer_drop_places_dragged_prefab_with_one_undo_and_survives_reopen() {
 #[test]
 fn prefab_drop_on_docked_scene_controls_does_not_create_an_instance() {
     let mut fixture = Fixture::new("SceneToolRegionDrop", ProjectBrowserViewMode::Tiles);
-    #[cfg(feature = "memory-authoring-test")]
-    fixture
-        .app
-        .project_controller
-        .hold_background_publication_for_test(true);
     settle(&mut fixture.app, None);
     for command in [
         "scene-menu-scene",

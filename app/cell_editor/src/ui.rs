@@ -15,9 +15,6 @@ mod scene_and_inspector;
 mod appearance_card;
 #[path = "ui/application_run.rs"]
 mod application_run;
-#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
-#[path = "ui/application_run_gate_tests.rs"]
-mod application_run_gate_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/application_run_preparation_tests.rs"]
 mod application_run_preparation_tests;
@@ -55,9 +52,6 @@ mod blueprint_breakpoints;
 mod blueprint_timeline;
 #[path = "ui/blueprint_functions.rs"]
 mod blueprint_functions;
-#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
-#[path = "ui/blueprint_library_inspector_tests.rs"]
-mod blueprint_library_inspector_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod blueprint_maximize_tests;
 mod blueprint_navigation;
@@ -76,9 +70,6 @@ mod blueprint_sidebar_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/blueprint_tests.rs"]
 mod blueprint_tests;
-#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
-#[path = "ui/blueprint_ui_v3_tests.rs"]
-mod blueprint_ui_v3_tests;
 #[path = "ui/blueprint_variables.rs"]
 mod blueprint_variables;
 #[path = "ui/breakpoint_binding.rs"]
@@ -197,9 +188,6 @@ mod scene_create;
 mod scene_logic;
 #[path = "ui/scene_parameters.rs"]
 mod scene_parameters;
-#[cfg(feature = "memory-first-authoring")]
-#[path = "ui/session_recovery.rs"]
-mod session_recovery;
 #[path = "ui/shared_event_navigation.rs"]
 mod shared_event_navigation;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -309,8 +297,6 @@ struct CellEditorIds {
     variable_declarations_panel: WidgetId,
     function_declarations_panel: WidgetId,
     function_library_panel: WidgetId,
-    #[cfg(feature = "memory-first-authoring")]
-    session_recovery_panel: WidgetId,
     ui_test_layer: WidgetId,
     ui_resource_author_panel: WidgetId,
     project_name_input: WidgetId,
@@ -419,12 +405,6 @@ pub struct CellEditor {
     blueprint_functions: Option<blueprint_editor_frontend::author_members::BlueprintAuthorForm>,
     detached_declarations: Vec<eui_components::SideBarPage>,
     blueprint_member_submission: Option<blueprint_functions::MemberSubmission>,
-    #[cfg(feature = "memory-first-authoring")]
-    recovery_prompt: session_recovery::RecoveryPrompt,
-    #[cfg(feature = "memory-first-authoring")]
-    recovery_scope: Option<(db::ProjectId, u64)>,
-    #[cfg(feature = "memory-first-authoring")]
-    recovery_reconciliation: recovery_integration::RecoveryReconciliation,
     ui_resource_author: ui_resource_author::UiResourceAuthorUi,
     plot_author: plot_author::PlotAuthorUi,
     model_titlebar_owner: Option<eui::ExternalImageId>,
@@ -509,21 +489,12 @@ pub struct CellEditor {
 #[path = "ui/scene_tests.rs"]
 mod scene_tests;
 
-#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
-#[path = "ui/font_failure_tests.rs"]
-mod font_failure_tests;
 
-#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
-#[path = "ui/publish_handoff_tests.rs"]
-mod publish_handoff_tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/document_tabs_tests.rs"]
 mod document_tabs_tests;
 
-#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
-#[path = "ui/scene_drop_tests.rs"]
-mod scene_drop_tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/blueprint_execution_convergence_p6_tests.rs"]

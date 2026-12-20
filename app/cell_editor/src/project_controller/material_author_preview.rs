@@ -146,16 +146,6 @@ impl ProjectController {
     #[cfg(test)]
     pub(crate) fn material_author_preview_state_for_test(&self, asset: AssetId) -> String {
         let state = &self.author_material_previews;
-        #[cfg(feature = "memory-authoring-test")]
-        let recovery = format!(
-            "held={} source_io={} owners={:?}",
-            self.session_recovery.background_publication_held_for_test(),
-            self.session
-                .as_ref()
-                .is_some_and(|source| self.session_recovery.source_operation_in_flight(source)),
-            self.session_recovery.drain_observations_for_test()
-        );
-        #[cfg(not(feature = "memory-authoring-test"))]
         let recovery = "memory authoring disabled";
         format!(
             "wanted={:?} key={} read={} worker={} cancelled={} pending={} parameters={} full={} validating={} retries={} error={:?} active={:?} pending_op={} author_requested={} lane={} model_pending={} recipe_pending={} draft_pending={} qualify={:?} recovery={}",

@@ -73,11 +73,6 @@ pub(super) struct MaterialProjection {
 pub(super) enum MaterialWriteResult {
     KnownFailure(ProjectSessionPortError),
     NoChange,
-    #[cfg(feature = "memory-authoring-test")]
-    SessionAttempted {
-        command: cell_project::ProjectCommandId,
-        result: Result<cell_project::ProjectSessionEditResult, ProjectSessionPortError>,
-    },
     Attempted {
         ticket: Option<cell_project::ProjectPreparedOutcomeTicket>,
         command: cell_project::ProjectCommandId,
@@ -794,49 +789,6 @@ impl ProjectController {
             return outcome("正在结束预览读取，然后应用已确认的材质参数…");
         }
         let session = self.session.clone().expect("validated session");
-        #[cfg(feature = "memory-authoring-test")]
-        if self.scene.authoring_mode == ProjectAuthoringMode::Session {
-            let Some(cursor) = self.material_author.key.as_ref().and_then(|key| key.cursor) else {
-                return scene_controller_error(
-                    ProjectSessionErrorCode::RevisionConflict,
-                    "材质作者投影缺少确认时的会话游标，请重新读取",
-                );
-            };
-            let author = self
-                .material_author
-                .snapshot
-                .clone()
-                .expect("validated author");
-            return self.dispatch_task(
-                move || async move {
-                    let command = cell_id::SystemIdGenerator.generate();
-                    let prepared = wait_material_preparation(|| {
-                        prepare_material_session_request(
-                            session.as_ref(),
-                            &request,
-                            &author,
-                            cursor,
-                            command,
-                        )
-                    })
-                    .await;
-                    let result = match prepared {
-                        Err(error) => MaterialWriteResult::KnownFailure(error),
-                        Ok(None) => MaterialWriteResult::NoChange,
-                        Ok(Some(plan)) => MaterialWriteResult::SessionAttempted {
-                            command,
-                            result: session.apply_prepared_session_edit(plan).await,
-                        },
-                    };
-                    ProjectTaskEvent::MaterialAuthorApplied {
-                        request: Box::new(request),
-                        session,
-                        result,
-                    }
-                },
-                "正在确认材质会话修改…".into(),
-            );
-        }
         self.dispatch_task(
             move || async move {
                 let prepared = wait_material_preparation(|| async {
@@ -945,69 +897,6 @@ impl ProjectController {
             .is_some_and(|current| std::ptr::addr_eq(current.as_ref(), session.as_ref()));
         let mut applied = false;
         let (feedback, outcome) = match result {
-            #[cfg(feature = "memory-authoring-test")]
-            MaterialWriteResult::SessionAttempted { command, result } => match result {
-                Err(error) => {
-                    self.material_author.unknown = Some(Arc::new(UnknownMaterialWrite {
-                        session,
-                        request: request.clone(),
-                        command,
-                        ticket: None,
-                        session_edit: true,
-                        recovered: std::sync::atomic::AtomicBool::new(false),
-                    }));
-                    (
-                        MaterialSubmissionResult::Unknown(error.to_string()),
-                        scene_port_outcome(error),
-                    )
-                }
-                Ok(result) => {
-                    if result.status != cell_project::ProjectSessionEditStatus::AcceptedInSession
-                        && result.diagnostics.iter().any(|diagnostic| {
-                            matches!(
-                                diagnostic.code,
-                                ProjectErrorCode::RecoveryRequired
-                                    | ProjectErrorCode::FaultedSession
-                            )
-                        })
-                    {
-                        self.material_author.unknown = Some(Arc::new(UnknownMaterialWrite {
-                            session,
-                            request: request.clone(),
-                            command,
-                            ticket: None,
-                            session_edit: true,
-                            recovered: std::sync::atomic::AtomicBool::new(false),
-                        }));
-                        let message =
-                            "材质会话确认需要恢复核实，保留原命令与会话，不盲目重试".to_owned();
-                        self.material_feedback(
-                            &request,
-                            MaterialSubmissionResult::Unknown(message.clone()),
-                        );
-                        return scene_controller_error(
-                            ProjectSessionErrorCode::RecoveryRequired,
-                            message,
-                        );
-                    }
-                    applied =
-                        result.status == cell_project::ProjectSessionEditStatus::AcceptedInSession;
-                    let outcome = self.apply_session_history(
-                        (request.version().project, session),
-                        "确认材质修改".into(),
-                        Ok(result),
-                        None,
-                        None,
-                        Default::default(),
-                    );
-                    let feedback = if applied {
-                        MaterialSubmissionResult::Applied
-                    } else {
-                        MaterialSubmissionResult::Rejected(outcome.status.clone())
-                    };
-                    (feedback, outcome)
-                }
-            },
             MaterialWriteResult::KnownFailure(error) => (
                 MaterialSubmissionResult::Rejected(error.to_string()),
                 scene_port_outcome(error),
@@ -1102,101 +991,6 @@ impl ProjectController {
     }
 }
 
-/// Only a known preparation Busy may wait. No apply is attempted inside this loop;
-/// every attempt uses the same frozen request and full baseline checks.
-#[cfg(feature = "memory-authoring-test")]
-async fn prepare_material_session_request(
-    session: &dyn ProjectSessionPort,
-    request: &MaterialWriteRequest,
-    expected: &cell_project::ProjectAuthorDocument,
-    cursor: cell_project::ProjectEditCursor,
-    command: cell_project::ProjectCommandId,
-) -> Result<Option<cell_project::ProjectPreparedSessionEdit>, ProjectSessionPortError> {
-    let version = request.version();
-    let invalid = || {
-        ProjectSessionPortError::new(
-            ProjectSessionErrorCode::RevisionConflict,
-            "prepare material session edit",
-            "材质确认时的项目、作者正文或会话游标已变化",
-        )
-    };
-    let expected_hash = db::BlobId::for_bytes(&expected.document.bytes);
-    if expected.project != version.project
-        || expected.asset != version.asset
-        || expected.project_revision != version.project_revision
-        || expected.document.revision != version.author_revision
-        || expected.document.domain != "cell.resource3d"
-    {
-        return Err(invalid());
-    }
-    if let Some(full) = request.definition()
-        && (full.baseline.author_cursor != Some(cursor)
-            || full.baseline.saved_revision != expected.saved_revision
-            || full.baseline.dirty != expected.document.dirty
-            || full.baseline.author_fingerprint != expected_hash)
-    {
-        return Err(invalid());
-    }
-    let check = || async {
-        if session.author_cursor()? != Some(cursor) {
-            return Err(invalid());
-        }
-        let author = session
-            .read_author_document(
-                cell_project::ProjectAuthorDocumentRequest {
-                    project: version.project,
-                    asset: version.asset,
-                    expected_project_revision: version.project_revision,
-                    max_bytes: cell_3d::asset::MAX_DESCRIPTOR_BYTES as u64,
-                },
-                OperationContext::default(),
-            )
-            .await?;
-        if author.project != expected.project
-            || author.asset != expected.asset
-            || author.project_revision != expected.project_revision
-            || author.document.revision != expected.document.revision
-            || author.document.domain != expected.document.domain
-            || author.saved_revision != expected.saved_revision
-            || author.document.dirty != expected.document.dirty
-            || db::BlobId::for_bytes(&author.document.bytes) != expected_hash
-            || session.author_cursor()? != Some(cursor)
-        {
-            return Err(invalid());
-        }
-        Ok(())
-    };
-    check().await?;
-    let semantic_id = cell_semantics::SemanticRequestId::from_raw(command.into_raw());
-    let semantic = match request {
-        #[cfg(test)]
-        MaterialWriteRequest::Base(base) => base.semantic_request(semantic_id)?,
-        MaterialWriteRequest::Definition(full) => full.semantic_request(semantic_id)?,
-    };
-    let result = session
-        .prepare_session_edit(
-            command,
-            ProjectCommand::ApplySemanticAction {
-                asset: version.asset,
-                request: semantic,
-            },
-            "编辑材质".into(),
-            version.project_revision,
-            cursor,
-        )
-        .await;
-    check().await?;
-    match result {
-        Err(error)
-            if error.code() == ProjectSessionErrorCode::InvalidRequest
-                && error.provider_message()
-                    == scene_editor::ThreeDResourceAdapter::MATERIAL_NO_CHANGE_MESSAGE =>
-        {
-            Ok(None)
-        }
-        other => other.map(Some),
-    }
-}
 
 async fn wait_material_preparation<T, F, Fut>(mut prepare: F) -> Result<T, ProjectSessionPortError>
 where

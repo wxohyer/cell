@@ -580,21 +580,8 @@ impl EditorDocuments {
                                     && receipt.asset == record.asset
                                     && snapshot.project_revision == receipt.project_revision
                             });
-                            #[cfg(feature = "memory-authoring-test")]
-                            let property_patched = controller
-                                .ui_embedded_content_receipt()
-                                .is_some_and(|receipt| {
-                                    document.sync_embedded_content_receipt(receipt)
-                                })
-                                || controller
-                                    .ui_property_receipt()
-                                    .is_some_and(|receipt| document.sync_property_receipt(receipt));
-                            #[cfg(not(feature = "memory-authoring-test"))]
                             let property_patched = false;
                             if !property_patched {
-                                #[cfg(feature = "memory-authoring-test")]
-                                let cursor = snapshot.edit_cursor;
-                                #[cfg(not(feature = "memory-authoring-test"))]
                                 let cursor = None;
                                 document.sync_author_with_cursor(
                                     snapshot.document.as_ref(),
@@ -704,23 +691,12 @@ impl EditorDocuments {
                             project_revision: snapshot.project_revision,
                             document_revision: snapshot.document_revision,
                         };
-                        #[cfg(feature = "memory-authoring-test")]
-                        if let Some(receipt) = controller.blueprint_geometry_receipt() {
-                            logic.apply_author_geometry_receipt(receipt, &snapshot.document);
-                        }
-                        #[cfg(feature = "memory-authoring-test")]
-                        if let Some(receipt) = controller.blueprint_content_receipt() {
-                            logic.apply_author_content_receipt(receipt, &snapshot.document);
-                        }
                         logic.sync_author_snapshot(
                             snapshot.document.clone(),
                             context,
                             controller.blueprint_selected_node(),
                             controller.blueprint_status(),
                         );
-                        #[cfg(feature = "memory-authoring-test")]
-                        logic
-                            .bind_author_root_source(controller.blueprint_projection_root_source());
                         if record.blueprint_metadata_context != Some(context)
                             || !same_metadata_definition(
                                 &record.blueprint_metadata_definition,
@@ -806,14 +782,6 @@ impl EditorDocuments {
                             && s.project == project
                             && s.asset == record.asset
                     }) {
-                        #[cfg(feature = "memory-authoring-test")]
-                        if let Some(receipt) = controller.blueprint_geometry_receipt() {
-                            views.apply_author_geometry_receipt(receipt, &snapshot.document);
-                        }
-                        #[cfg(feature = "memory-authoring-test")]
-                        if let Some(receipt) = controller.blueprint_content_receipt() {
-                            views.apply_author_content_receipt(receipt, &snapshot.document);
-                        }
                         views.sync_author_snapshot(
                             snapshot.document.clone(),
                             crate::blueprint_actions::BlueprintEditContext {
@@ -833,9 +801,6 @@ impl EditorDocuments {
                             project_revision: snapshot.project_revision,
                             document_revision: snapshot.document_revision,
                         };
-                        #[cfg(feature = "memory-authoring-test")]
-                        views
-                            .bind_author_root_source(controller.blueprint_projection_root_source());
                         if record.blueprint_metadata_context != Some(context)
                             || !same_metadata_definition(
                                 &record.blueprint_metadata_definition,
@@ -939,22 +904,12 @@ impl EditorDocuments {
                         project_revision: snapshot.project_revision,
                         document_revision: snapshot.document_revision,
                     };
-                    #[cfg(feature = "memory-authoring-test")]
-                    if let Some(receipt) = controller.blueprint_geometry_receipt() {
-                        views.apply_author_geometry_receipt(receipt, &snapshot.document);
-                    }
-                    #[cfg(feature = "memory-authoring-test")]
-                    if let Some(receipt) = controller.blueprint_content_receipt() {
-                        views.apply_author_content_receipt(receipt, &snapshot.document);
-                    }
                     views.sync_author_snapshot(
                         snapshot.document.clone(),
                         context,
                         controller.blueprint_selected_node(),
                         controller.blueprint_status(),
                     );
-                    #[cfg(feature = "memory-authoring-test")]
-                    views.bind_author_root_source(controller.blueprint_projection_root_source());
                     if record.blueprint_metadata_context != Some(context)
                         || !same_metadata_definition(
                             &record.blueprint_metadata_definition,

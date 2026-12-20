@@ -20,8 +20,6 @@ pub(super) fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutc
             assert!(result.error_code.is_none(), "{result:?}");
             app.apply_project_outcome(result);
         }
-        #[cfg(feature = "memory-first-authoring")]
-        app.poll_recovery_prompt();
         if !app.project_controller.has_pending_operation()
             && !app.project_controller.has_pending_author_operation()
             && !app.project_controller.has_pending_publication()

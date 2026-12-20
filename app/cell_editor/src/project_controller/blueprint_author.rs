@@ -33,31 +33,13 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
-#[path = "p1_busy_projection_qa_tests.rs"]
-mod p1_busy_projection_independent_qa;
-#[cfg(all(test, feature = "memory-authoring-test"))]
-#[path = "p1_delivery_qa_tests.rs"]
-mod p1_independent_qa;
-#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
-#[path = "blueprint_read_lease_tests.rs"]
-mod read_lease_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "blueprint_edit_tests.rs"]
 mod edit_tests;
-#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
-#[path = "spatial_session_scope_tests.rs"]
-mod spatial_session_scope_tests;
 
 pub use state::BlueprintAuthorSnapshot;
 pub(crate) use state::{BehaviorSourceContext, behavior_source_edit_cursor};
 pub(super) use patch_projection::BlueprintEditDelivery;
-#[cfg(feature = "memory-authoring-test")]
-pub(super) use scalar_delivery::{SessionBlueprintDelivery, session_blueprint_field_delivery};
-#[cfg(feature = "memory-authoring-test")]
-pub(super) use state::{
-    SpatialReadyCompletion, SpatialReadySource, read_accepted_result_page,
-};
 pub(super) use state::{BlueprintControllerState, BlueprintTaskEvent};
 
 // 子模块内部共享辅助与状态类型，仅对 `blueprint_author::*` 可见。

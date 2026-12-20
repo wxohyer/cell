@@ -31,8 +31,6 @@ impl CellEditor {
         mounted_rows.push(self.run_output.output_mut());
         self.editor_documents
             .set_theme(&mut self.declarative, theme, &mut mounted_rows)?;
-        #[cfg(feature = "memory-first-authoring")]
-        self.recovery_prompt.invalidate_view();
         #[cfg(not(target_arch = "wasm32"))]
         self.saved_scene_gpu.set_theme(&theme);
         if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
@@ -399,12 +397,6 @@ impl CellEditor {
             blueprint_functions: None,
             detached_declarations: Vec::new(),
             blueprint_member_submission: None,
-            #[cfg(feature = "memory-first-authoring")]
-            recovery_prompt: session_recovery::RecoveryPrompt::new(),
-            #[cfg(feature = "memory-first-authoring")]
-            recovery_scope: None,
-            #[cfg(feature = "memory-first-authoring")]
-            recovery_reconciliation: Default::default(),
             ui_resource_author: Default::default(),
             plot_author: Default::default(),
             model_titlebar_owner: None,
@@ -663,8 +655,6 @@ impl CellEditorIds {
             variable_declarations_panel: id("variable-declarations-panel")?,
             function_declarations_panel: id("function-declarations-panel")?,
             function_library_panel: id("function-library-panel")?,
-            #[cfg(feature = "memory-first-authoring")]
-            session_recovery_panel: id("session-recovery-panel")?,
             ui_test_layer: id("ui-test-layer")?,
             ui_resource_author_panel: id("ui-resource-author-panel")?,
             project_name_input: id("project-name-input")?,

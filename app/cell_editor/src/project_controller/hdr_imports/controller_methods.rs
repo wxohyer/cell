@@ -142,26 +142,6 @@ impl ProjectController {
             project,
             revision,
             author_cursor: {
-                #[cfg(feature = "memory-authoring-test")]
-                {
-                    if self.scene.authoring_mode == ProjectAuthoringMode::Session {
-                        Some(
-                            self.session
-                                .as_ref()
-                                .ok_or_else(|| {
-                                    scene_controller_error(
-                                        ProjectSessionErrorCode::NotFound,
-                                        "未打开项目",
-                                    )
-                                })?
-                                .edit_cursor()
-                                .map_err(scene_port_outcome)?,
-                        )
-                    } else {
-                        None
-                    }
-                }
-                #[cfg(not(feature = "memory-authoring-test"))]
                 {
                     None
                 }
@@ -252,14 +232,6 @@ impl ProjectController {
         if current {
             self.hdr_imports.active_cancel = None;
         }
-        #[cfg(feature = "memory-authoring-test")]
-        if !current && let HdrReply::SessionCompleted(accepted) = &result.reply {
-            if accepted.status == cell_project::ProjectSessionEditStatus::AcceptedInSession {
-                self.session_recovery
-                    .accepted(result.project, result.session, accepted);
-            }
-            return outcome("原项目HDR作者操作已结束，当前视图保持不变");
-        }
         if !current && let HdrReply::Completed(receipt) = &result.reply {
             let state = if receipt.status == ProjectCommandStatus::AcceptedInSession {
                 "已被原会话接受"
@@ -272,18 +244,6 @@ impl ProjectController {
             ));
         }
         match result.reply {
-            #[cfg(feature = "memory-authoring-test")]
-            HdrReply::SessionCompleted(accepted) => {
-                self.apply_task_event(ProjectTaskEvent::SessionHistoryCompleted {
-                    project: result.project,
-                    session: result.session,
-                    label: "导入HDR纹理与来源记录".into(),
-                    result: Ok(accepted),
-                    blueprint: None,
-                    scene_selection: None,
-                    effects: Default::default(),
-                })
-            }
             HdrReply::Completed(applied) => {
                 self.apply_task_event(ProjectTaskEvent::CommandCompleted {
                     result: applied,
@@ -309,8 +269,6 @@ impl ProjectController {
                 unknown_write,
                 witness,
                 author_cursor,
-                #[cfg(feature = "memory-authoring-test")]
-                author_query,
             } => {
                 self.hdr_imports.retained = Some(Arc::new(RetainedHdrImport {
                     project: result.project,
@@ -322,8 +280,6 @@ impl ProjectController {
                     unknown_write,
                     witness,
                     author_cursor,
-                    #[cfg(feature = "memory-authoring-test")]
-                    author_query,
                 }));
                 scene_controller_error(
                     ProjectSessionErrorCode::RecoveryRequired,
@@ -496,74 +452,6 @@ impl ProjectController {
         let Some(owner) = self.hdr_imports.retained.clone() else {
             return outcome("没有需要核实的HDR导入结果");
         };
-        #[cfg(feature = "memory-authoring-test")]
-        if owner.unknown_write
-            && let Some(query) = owner.author_query.as_ref()
-        {
-            // Query the original CID and complete request binding on its original
-            // authority. Neither the current cursor nor catalog absence can stand
-            // in for an acceptance receipt, and Unknown never permits cancellation.
-            let observed = owner
-                .session
-                .query_command_result(query, &OperationContext::default());
-            let accepted = match observed {
-                Ok(cell_project::ProjectCommandResultState::Settled {
-                    fact,
-                    details:
-                        cell_project::ProjectCommandResultDetails::Available {
-                            result: cell_project::ProjectSettledCommandDetails::Author { result },
-                        },
-                }) if Some(fact.command_id) == owner.command
-                    && fact.project == owner.project
-                    && fact.outcome
-                        == cell_project::ProjectSettledCommandOutcome::AuthorAccepted
-                    && fact.command_id == result.command_id
-                    && fact.from == result.from
-                    && fact.to == result.to
-                    && result.status
-                        == cell_project::ProjectSessionEditStatus::AcceptedInSession =>
-                {
-                    result
-                }
-                Err(error) => return scene_port_outcome(error),
-                _ => {
-                    return scene_controller_error(
-                        ProjectSessionErrorCode::RecoveryRequired,
-                        "原HDR命令尚无完整作者接受回执；保留原owner与请求，未取消或重试",
-                    );
-                }
-            };
-            self.hdr_imports.retained = None;
-            self.session_recovery
-                .accepted(owner.project, owner.session.clone(), &accepted);
-            if self.current_project_id() != Some(owner.project)
-                || self.session_binding_generation != owner.generation
-                || self
-                    .session
-                    .as_ref()
-                    .is_none_or(|bound| !ProjectSessionHandle::ptr_eq(bound, &owner.session))
-            {
-                return outcome("原HDR命令已确认被原会话接受；当前视图保持不变");
-            }
-            let revision = accepted.published_revision;
-            return self.apply_task_event(ProjectTaskEvent::CommandCompleted {
-                result: cell_project::ProjectCommandResult {
-                    command_id: accepted.command_id,
-                    status: ProjectCommandStatus::AcceptedInSession,
-                    revision,
-                    diff: cell_project::ProjectDiff {
-                        from_revision: revision,
-                        to_revision: revision,
-                        changes: accepted.changes,
-                        history: accepted.history,
-                    },
-                    history: accepted.history,
-                    diagnostics: accepted.diagnostics,
-                },
-                label: "核实原HDR作者接受".into(),
-                effects: Default::default(),
-            });
-        }
         if self.current_project_id() != Some(owner.project) {
             return scene_controller_error(
                 ProjectSessionErrorCode::InvalidTarget,

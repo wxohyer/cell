@@ -188,44 +188,6 @@ impl CellEditor {
                             result.source,
                             command,
                         ),
-                    #[cfg(feature = "memory-authoring-test")]
-                    crate::automation::CompletedProjectOutcome::SessionEdit(edit) => {
-                        self.project_controller.consume_automation_session_result(
-                            result.project,
-                            result.session_generation,
-                            result.source,
-                            edit,
-                        )
-                    }
-                    #[cfg(feature = "memory-authoring-test")]
-                    crate::automation::CompletedProjectOutcome::SessionDiscard(discard) => {
-                        self.project_controller.consume_automation_session_discard(
-                            result.project,
-                            result.session_generation,
-                            result.source,
-                            discard,
-                        )
-                    }
-                    #[cfg(feature = "memory-authoring-test")]
-                    crate::automation::CompletedProjectOutcome::SessionRecovery {
-                        report,
-                        expected_cursor,
-                    } => self.project_controller.consume_automation_session_recovery(
-                        result.project,
-                        result.session_generation,
-                        result.source,
-                        report,
-                        expected_cursor,
-                    ),
-                    #[cfg(feature = "memory-authoring-test")]
-                    crate::automation::CompletedProjectOutcome::SessionSave(save) => {
-                        self.project_controller.consume_automation_session_save(
-                            result.project,
-                            result.session_generation,
-                            result.source,
-                            save,
-                        )
-                    }
                 };
                 self.apply_project_outcome(outcome);
                 changed = true;

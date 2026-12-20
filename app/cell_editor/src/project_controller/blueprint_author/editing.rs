@@ -7,10 +7,6 @@ impl ProjectController {
     /// an unavailable author baseline, not evidence of persistence backpressure.
     /// Unrelated disposable UI/Scene/material reads do not own this confirmation slot.
     pub(crate) fn blueprint_author_admission_pending(&self) -> bool {
-        #[cfg(feature = "memory-authoring-test")]
-        if self.scene.authoring_error.is_some() || self.scene.deferred_snapshot.is_some() {
-            return true;
-        }
         self.external_command_pending
             || self.recovery_pending
             || self.package_import_cleanup.is_some()
@@ -37,10 +33,6 @@ impl ProjectController {
     }
 
     fn blueprint_blocking_operation(&self) -> bool {
-        #[cfg(feature = "memory-authoring-test")]
-        if self.scene.authoring_error.is_some() || self.scene.deferred_snapshot.is_some() {
-            return true;
-        }
         self.external_command_pending
             || self.recovery_pending
             || self.package_import_cleanup.is_some()
@@ -165,44 +157,6 @@ impl ProjectController {
             .map(|(request, _, view, binding)| (request, binding, view))
     }
 
-    /// Freeze only the pending reader that belongs to this original accepted command.
-    #[cfg(feature = "memory-authoring-test")]
-    pub(in crate::project_controller) fn blueprint_receipt_for_submission(
-        &self,
-        submission: &BlueprintSubmissionReceipt,
-    ) -> Option<(
-        cell_project::ProjectCommandId,
-        cell_project::ProjectEditCursor,
-    )> {
-        let BlueprintSubmissionResult::Accepted {
-            before,
-            cursor: Some(to),
-        } = submission.result
-        else {
-            return None;
-        };
-        let pending = self.blueprint_author.receipt_delivery.as_ref()?;
-        let (request, context, view, binding) = self.blueprint_author.feedback_submission?;
-        (request == submission.request
-            && context == before
-            && view == pending.generation
-            && binding == self.session_binding_generation
-            && pending.receipt.project == before.project
-            && pending.receipt.to == to
-            && pending.key
-                == (
-                    before.project,
-                    before.asset,
-                    before.project_revision.value(),
-                    Some(before.graph),
-                )
-            && self.blueprint_author.generation.load(Ordering::Acquire) == pending.generation
-            && self
-                .session
-                .as_ref()
-                .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &pending.session)))
-        .then_some((pending.receipt.command_id, to))
-    }
 
     /// Qualification does not authorize a command. Busy carries no context and
     /// can preserve only the exact already displayed source's UI/Draft.
@@ -213,16 +167,6 @@ impl ProjectController {
         if let Some(context) = self.blueprint_edit_context() {
             return P::Qualified(context);
         }
-        #[cfg(feature = "memory-authoring-test")]
-        {
-            if let Some(state) = self.accepted_blueprint_presentation_state() {
-                return state;
-            }
-            return self
-                .pending_blueprint_presentation_state()
-                .unwrap_or(P::Invalid);
-        }
-        #[cfg(not(feature = "memory-authoring-test"))]
         P::Invalid
     }
     #[cfg(test)]
@@ -230,211 +174,10 @@ impl ProjectController {
         self.blueprint_presentation_state().context()
     }
 
-    #[cfg(feature = "memory-authoring-test")]
-    pub(super) fn classify_blueprint_presentation(
-        session: &ProjectSessionHandle,
-        lease: &cell_project::ProjectAuthorRootLease,
-        context: BlueprintEditContext,
-        expected_cursor: Option<cell_project::ProjectEditCursor>,
-    ) -> crate::blueprint_actions::BlueprintPresentationState {
-        use crate::blueprint_actions::BlueprintPresentationState as P;
-        if session.access_mode().ok() != Some(cell_project::ProjectAccessMode::Writable) {
-            return P::Invalid;
-        }
-        let validation = session.validate_author_root_lease(lease);
-        let cursor = session.author_cursor();
-        // Known denial/conflict/source change wins even if another read is Busy.
-        if validation
-            .as_ref()
-            .is_err_and(|e| e.code() != ProjectSessionErrorCode::Busy)
-            || cursor
-                .as_ref()
-                .is_err_and(|e| e.code() != ProjectSessionErrorCode::Busy)
-            || cursor.as_ref().is_ok_and(|c| {
-                c.is_none() || expected_cursor.is_some_and(|expected| *c != Some(expected))
-            })
-        {
-            return P::Invalid;
-        }
-        if validation.is_err() || cursor.is_err() {
-            P::BusySuspended
-        } else {
-            P::Qualified(context)
-        }
-    }
 
-    #[cfg(feature = "memory-authoring-test")]
-    pub(super) fn pending_blueprint_presentation_state(
-        &self,
-    ) -> Option<crate::blueprint_actions::BlueprintPresentationState> {
-        use crate::blueprint_actions::BlueprintPresentationState as P;
-        let pending = self.blueprint_author.receipt_delivery.as_ref()?;
-        let session = self.session.as_ref()?;
-        let snapshot = self.blueprint_snapshot()?;
-        let cursor = snapshot.edit_cursor?;
-        let lease = self.blueprint_author.root_lease.as_ref()?;
-        let (_, context, view, binding) = self.blueprint_author.feedback_submission?;
-        let expected = BlueprintEditContext {
-            project: snapshot.project,
-            asset: snapshot.asset,
-            graph: snapshot.graph,
-            project_revision: snapshot.project_revision,
-            document_revision: snapshot.document_revision,
-        };
-        if !(context == expected
-            && binding == self.session_binding_generation
-            && view == pending.generation
-            && self.blueprint_author.generation.load(Ordering::Acquire) == pending.generation
-            && ProjectSessionHandle::ptr_eq(session, &pending.session)
-            && self.current_project_id() == Some(snapshot.project)
-            && self.blueprint_key() == Some(pending.key)
-            && pending.key
-                == (
-                    snapshot.project,
-                    snapshot.asset,
-                    snapshot.project_revision.value(),
-                    Some(snapshot.graph),
-                )
-            && pending.receipt.project == snapshot.project
-            && pending.receipt.from == cursor
-            && pending.receipt.to.session == cursor.session
-            && pending.receipt.to.seq > cursor.seq
-            && self.blueprint_author.read_lease == Some((binding, Some(cursor)))
-            && lease.project() == snapshot.project
-            && lease.asset() == snapshot.asset
-            && lease.published_revision() == snapshot.project_revision
-            && lease.author_revision() == snapshot.document_revision
-            && lease.cursor() == cursor
-            && std::sync::Weak::ptr_eq(&pending.source, &Arc::downgrade(&snapshot.document)))
-        {
-            return Some(P::Invalid);
-        }
-        Some(Self::classify_blueprint_presentation(
-            session,
-            lease,
-            expected,
-            Some(pending.receipt.to),
-        ))
-    }
 
-    #[cfg(feature = "memory-authoring-test")]
-    pub(super) fn accepted_blueprint_presentation_context(&self) -> Option<BlueprintEditContext> {
-        self.accepted_blueprint_presentation_state()?.context()
-    }
 
-    #[cfg(feature = "memory-authoring-test")]
-    pub(super) fn accepted_blueprint_presentation_state(
-        &self,
-    ) -> Option<crate::blueprint_actions::BlueprintPresentationState> {
-        use crate::blueprint_actions::BlueprintPresentationState as P;
-        let accepted = self.blueprint_author.accepted_presentation.as_ref()?;
-        let session = self.session.as_ref()?;
-        let snapshot = self.blueprint_snapshot()?;
-        let (request, before, view, binding) = self.blueprint_author.feedback_submission?;
-        let context = BlueprintEditContext {
-            project: snapshot.project,
-            asset: snapshot.asset,
-            graph: snapshot.graph,
-            project_revision: snapshot.project_revision,
-            document_revision: snapshot.document_revision,
-        };
-        if !(ProjectSessionHandle::ptr_eq(session, &accepted.session)
-            && accepted.binding == binding
-            && binding == self.session_binding_generation
-            && accepted.view == view
-            && view == self.blueprint_author.generation.load(Ordering::Acquire)
-            && accepted.request == request
-            && accepted.before == before
-            && before == context
-            && self.current_project_id() == Some(context.project)
-            && self.blueprint_key()
-                == Some((
-                    context.project,
-                    context.asset,
-                    context.project_revision.value(),
-                    Some(context.graph),
-                ))
-            && snapshot.edit_cursor == Some(accepted.from)
-            && self.blueprint_author.read_lease == Some((binding, Some(accepted.from)))
-            && std::sync::Weak::ptr_eq(&accepted.source, &Arc::downgrade(&snapshot.document))
-            && accepted.to.session == accepted.from.session
-            && accepted.to.seq > accepted.from.seq
-            && accepted.lease.project() == context.project
-            && accepted.lease.asset() == context.asset
-            && accepted.lease.published_revision() == context.project_revision
-            && accepted.lease.author_revision() == context.document_revision
-            && accepted.lease.cursor() == accepted.from)
-        {
-            return Some(P::Invalid);
-        }
-        Some(Self::classify_blueprint_presentation(
-            session,
-            &accepted.lease,
-            context,
-            Some(accepted.to),
-        ))
-    }
 
-    #[cfg(feature = "memory-authoring-test")]
-    pub(super) fn retain_accepted_blueprint_presentation(
-        &mut self,
-        session: &ProjectSessionHandle,
-        accepted: &cell_project::ProjectSessionEditResult,
-        view: u64,
-    ) {
-        if accepted.from == accepted.to {
-            return;
-        }
-        let Some((request, before, original_view, binding)) =
-            self.blueprint_author.feedback_submission
-        else {
-            return;
-        };
-        let Some(snapshot) = self.blueprint_snapshot() else {
-            return;
-        };
-        let Some(lease) = self.blueprint_author.root_lease.as_ref() else {
-            return;
-        };
-        if view != original_view
-            || binding != self.session_binding_generation
-            || self.blueprint_author.generation.load(Ordering::Acquire) != view
-            || !self
-                .session
-                .as_ref()
-                .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, session))
-            || session.manifest().project_id != before.project
-            || snapshot.edit_cursor != Some(accepted.from)
-            || before
-                != (BlueprintEditContext {
-                    project: snapshot.project,
-                    asset: snapshot.asset,
-                    graph: snapshot.graph,
-                    project_revision: snapshot.project_revision,
-                    document_revision: snapshot.document_revision,
-                })
-            || self.blueprint_author.read_lease != Some((binding, Some(accepted.from)))
-            || lease.project() != before.project
-            || lease.asset() != before.asset
-            || lease.published_revision() != before.project_revision
-            || lease.author_revision() != before.document_revision
-            || lease.cursor() != accepted.from
-        {
-            return;
-        }
-        self.blueprint_author.accepted_presentation = Some(BlueprintAcceptedPresentation {
-            command: accepted.command_id,
-            request,
-            before,
-            from: accepted.from,
-            to: accepted.to,
-            session: session.clone(),
-            binding,
-            view,
-            source: Arc::downgrade(&snapshot.document),
-            lease: lease.clone(),
-        });
-    }
 
     pub fn blueprint_edit_context(&self) -> Option<BlueprintEditContext> {
         if self.blueprint_author.error.is_some() {
@@ -882,10 +625,6 @@ impl ProjectController {
         }
         // 先核对原图租约。文档工程沿用工具栏的保存计划校验，不能连带发布其它资源。
         if matches!(action.kind, BlueprintEditKind::Save) {
-            #[cfg(feature = "memory-authoring-test")]
-            if let Err(error) = self.ensure_bound_authoring() {
-                return scene_port_outcome(error);
-            }
             if let Some(session) = self.session.as_ref()
                 && session.document_session().is_some()
             {
@@ -957,10 +696,6 @@ impl ProjectController {
         self.blueprint_author.feedback_submission = None;
         self.clear_blueprint_snapshot_qualification();
         self.blueprint_author.applied_receipt = None;
-        #[cfg(feature = "memory-authoring-test")]
-        {
-            self.blueprint_author.accepted_presentation = None;
-        }
         self.blueprint_author
             .generation
             .fetch_add(1, Ordering::AcqRel);
@@ -1004,25 +739,6 @@ impl ProjectController {
         command: ProjectCommand,
         label: &str,
     ) -> ProjectControllerOutcome {
-        #[cfg(feature = "memory-authoring-test")]
-        if let Err(error) = self.ensure_bound_authoring() {
-            return scene_port_outcome(error);
-        }
-        #[cfg(feature = "memory-authoring-test")]
-        if self.blueprint_author.session_edits {
-            return match command {
-                ProjectCommand::ApplySemanticAction { .. } => {
-                    self.execute_blueprint_session_edit(command, label)
-                }
-                ProjectCommand::CommitWorkingCopy { .. } => {
-                    self.save_blueprint_session_edits(label)
-                }
-                _ => scene_controller_error(
-                    ProjectSessionErrorCode::Unsupported,
-                    "会话模式暂不支持此蓝图命令",
-                ),
-            };
-        }
         let snapshot = match self.current_blueprint_author() {
             Ok(s) => s,
             Err(e) => return e,
@@ -1056,10 +772,6 @@ impl ProjectController {
         let generation = self.blueprint_author.generation.load(Ordering::Acquire);
         let guard = self.blueprint_author.generation.clone();
         let session = self.session.as_ref().unwrap().clone();
-        #[cfg(feature = "memory-authoring-test")]
-        {
-            self.blueprint_author.accepted_presentation = None;
-        }
         self.blueprint_author.feedback_submission = submission_request.map(|request| {
             (
                 request,
@@ -1258,206 +970,6 @@ impl ProjectController {
         outcome
     }
 
-    #[cfg(feature = "memory-authoring-test")]
-    pub(in crate::project_controller) fn execute_blueprint_session_edit(
-        &mut self,
-        command: ProjectCommand,
-        label: &str,
-    ) -> ProjectControllerOutcome {
-        let snapshot = match self.current_blueprint_author() {
-            Ok(snapshot) => snapshot,
-            Err(outcome) => return outcome,
-        };
-        let Some(cursor) = snapshot.edit_cursor else {
-            return scene_controller_error(
-                ProjectSessionErrorCode::RevisionConflict,
-                "蓝图会话快照缺少冻结编辑序列，请重读",
-            );
-        };
-        let key = (
-            snapshot.project,
-            snapshot.asset,
-            snapshot.project_revision.value(),
-            Some(snapshot.graph),
-        );
-        let generation = self.blueprint_author.generation.load(Ordering::Acquire);
-        let submission_before = BlueprintEditContext {
-            project: snapshot.project,
-            asset: snapshot.asset,
-            graph: snapshot.graph,
-            project_revision: snapshot.project_revision,
-            document_revision: snapshot.document_revision,
-        };
-        let submission_binding = self.session_binding_generation;
-        let submission_request = match &command {
-            ProjectCommand::ApplySemanticAction { request, .. } => Some(request.request_id),
-            _ => None,
-        };
-        let guard = self.blueprint_author.generation.clone();
-        let session = self.session.as_ref().unwrap().clone();
-        self.blueprint_author.accepted_presentation = None;
-        self.blueprint_author.feedback_submission = submission_request.map(|request| {
-            (
-                request,
-                submission_before,
-                generation,
-                self.session_binding_generation,
-            )
-        });
-        let label = label.to_owned();
-        self.blueprint_author.pending_edit = true;
-        let mut trace = crate::authoring_diagnostics::Trace::new(
-            crate::authoring_diagnostics::Domain::Blueprint,
-            key.0,
-            key.1,
-            self.application_session_generation(),
-            key.3,
-        )
-        .map(|trace| trace.command_metadata(&command));
-        let busy = trace.and_then(|trace| {
-            trace.span(cell_project::diagnostics::ProjectPerformanceStage::UiBusyInterval)
-        });
-        if let Some(trace) = trace {
-            drop(
-                trace.point(cell_project::diagnostics::ProjectPerformanceStage::UiCommandDispatch),
-            );
-        }
-        let command_id = cell_id::SystemIdGenerator.generate();
-        if let Some(trace) = &mut trace {
-            trace.link(command_id);
-        }
-        let outcome = self.dispatch_task(
-            move || async move {
-                if let Some(trace) = trace { drop(trace.point(cell_project::diagnostics::ProjectPerformanceStage::UiWorkerAccept)); }
-                let _round_trip = trace.and_then(|trace| trace.span(cell_project::diagnostics::ProjectPerformanceStage::UiCommandRoundTrip));
-                let result = if guard.load(Ordering::Acquire) != generation {
-                    Err(blueprint_failure(
-                        ProjectSessionErrorCode::Cancelled,
-                        "蓝图文档已切换，未发出的编辑已取消",
-                    ))
-                } else {
-                    session
-                        .accept_session_edit_receipt(
-                            command_id,
-                            command,
-                            label.clone(),
-                            ProjectRevision::new(key.2),
-                            cursor,
-                        )
-                        .await
-                };
-                if let (Some(trace), Ok(result)) = (&mut trace, &result) {
-                    trace.command = Some(result.command_id);
-                    if result.status == cell_project::ProjectSessionEditStatus::AcceptedInSession {
-                        trace.revision = Some(ProjectRevision::new(key.2));
-                        trace.cursor = Some(result.to);
-                    }
-                }
-                // Consume the acceptance before requesting a graph/field lease.
-                ProjectTaskEvent::Blueprint(BlueprintTaskEvent::SessionReceipt {
-                    key,
-                    session: session.clone(),
-                    generation,
-                    label,
-                    submission: submission_request.and_then(|request| {
-                        let terminal = match &result {
-                            Ok(result) if result.status == cell_project::ProjectSessionEditStatus::AcceptedInSession => BlueprintSubmissionResult::Accepted { before: submission_before, cursor: Some(result.to) },
-                            Ok(_) => BlueprintSubmissionResult::Rejected,
-                            Err(error) if definite_blueprint_rejection(error.code()) => BlueprintSubmissionResult::Rejected,
-                            _ => return None,
-                        };
-                        Some(BlueprintSubmissionReceipt {
-                            request, binding_generation: submission_binding,
-                            view_generation: generation, result: terminal,
-                        })
-                    }),
-                    result,
-                }).observed(trace, busy)
-            },
-            "正在接受 Blueprint 编辑…".into(),
-        );
-        if outcome.error_code.is_some() {
-            self.blueprint_author.pending_edit = false;
-        }
-        outcome
-    }
 
-    #[cfg(feature = "memory-authoring-test")]
-    pub(in crate::project_controller) fn apply_document_session_publication(
-        &mut self,
-        project: db::ProjectId,
-        session: cell_project::ProjectSessionHandle,
-        label: String,
-        result: Result<
-            cell_project::ProjectSessionSaveResult,
-            cell_project::ProjectSessionPortError,
-        >,
-    ) -> ProjectControllerOutcome {
-        if result.as_ref().is_ok_and(|saved| {
-            saved.command.status == ProjectCommandStatus::Validated
-                && saved.command.diff.changes.is_empty()
-        }) {
-            let current = self.current_project_id() == Some(project)
-                && self
-                    .session
-                    .as_ref()
-                    .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &session));
-            // A clean owner publishes nothing. Its receipt retains the previous
-            // saved prefix and must not acknowledge unrelated confirmed edits.
-            return if current {
-                if let Ok(saved) = &result {
-                    self.rebase_session_ui_publication(saved);
-                }
-                outcome(format!("{label}: no changes to save"))
-            } else {
-                outcome("Original project document save completed")
-            };
-        }
-        self.apply_session_publication(project, session, label, result)
-    }
 
-    #[cfg(feature = "memory-authoring-test")]
-    pub(in crate::project_controller) fn save_blueprint_session_edits(
-        &mut self,
-        label: &str,
-    ) -> ProjectControllerOutcome {
-        let snapshot = match self.current_blueprint_author() {
-            Ok(snapshot) => snapshot,
-            Err(outcome) => return outcome,
-        };
-        let Some(cursor) = snapshot.edit_cursor else {
-            return scene_controller_error(
-                ProjectSessionErrorCode::RevisionConflict,
-                "蓝图会话快照缺少冻结编辑序列，请重读",
-            );
-        };
-        let key = (
-            snapshot.project,
-            snapshot.asset,
-            snapshot.project_revision.value(),
-            Some(snapshot.graph),
-        );
-        let session = self.session.as_ref().unwrap().clone();
-        let label = label.to_owned();
-        self.dispatch_session_save(
-            move || async move {
-                let result = session
-                    .save_document_session_edits(
-                        cell_id::SystemIdGenerator.generate(),
-                        key.1,
-                        label.clone(),
-                        ProjectRevision::new(key.2),
-                        cursor,
-                    )
-                    .await;
-                ProjectTaskEvent::Blueprint(BlueprintTaskEvent::SessionSaved {
-                    key,
-                    session: session.clone(),
-                    label,
-                    result,
-                })
-            },
-            "正在保存 Blueprint 会话…".into(),
-        )
-    }
 }

@@ -35,12 +35,8 @@ pub(super) struct RetainedHdrImport {
     unknown_write: bool,
     witness: Option<HdrWitness>,
     author_cursor: Option<cell_project::ProjectEditCursor>,
-    #[cfg(feature = "memory-authoring-test")]
-    author_query: Option<cell_project::ProjectCommandResultQuery>,
 }
 pub(super) enum HdrReply {
-    #[cfg(feature = "memory-authoring-test")]
-    SessionCompleted(cell_project::ProjectSessionEditResult),
     Completed(cell_project::ProjectCommandResult),
     NotApplied(cell_project::ProjectCommandResult),
     Failed(HdrImportError),
@@ -51,8 +47,6 @@ pub(super) enum HdrReply {
         unknown_write: bool,
         witness: Option<HdrWitness>,
         author_cursor: Option<cell_project::ProjectEditCursor>,
-        #[cfg(feature = "memory-authoring-test")]
-        author_query: Option<cell_project::ProjectCommandResultQuery>,
     },
 }
 pub(super) struct HdrTaskReply {

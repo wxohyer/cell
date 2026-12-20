@@ -509,10 +509,6 @@ impl ProjectController {
         entry: &ProjectBrowserEntryRef,
         pinned: bool,
     ) -> ProjectControllerOutcome {
-        #[cfg(feature = "memory-authoring-test")]
-        if let Err(error) = self.ensure_bound_authoring() {
-            return scene_port_outcome(error);
-        }
         let target =
             match self.resolve_entry_snapshot(entry, ProjectControllerErrorCode::StaleEntry) {
                 Ok(target) => target,
@@ -705,10 +701,6 @@ impl ProjectController {
         label: &str,
         effects: CommandCompletionEffects,
     ) -> ProjectControllerOutcome {
-        #[cfg(feature = "memory-authoring-test")]
-        if let Err(error) = self.ensure_bound_authoring() {
-            return scene_port_outcome(error);
-        }
         if self.has_pending_operation() {
             return outcome("项目操作正在进行，请稍候");
         }
@@ -734,42 +726,6 @@ impl ProjectController {
                 .is_some_and(|s| s.document_session().is_some())
         {
             return self.execute_active_document_history(command, label, effects);
-        }
-        #[cfg(feature = "memory-authoring-test")]
-        if self.scene.authoring_mode == ProjectAuthoringMode::Session
-            && matches!(
-                command,
-                ProjectCommand::SaveAll | ProjectCommand::CommitWorkingCopy { .. }
-            )
-        {
-            return self.save_project();
-        }
-        #[cfg(feature = "memory-authoring-test")]
-        if self.scene.authoring_mode == ProjectAuthoringMode::Session
-            && matches!(
-                command,
-                ProjectCommand::ApplySemanticAction { .. }
-                    | ProjectCommand::Undo
-                    | ProjectCommand::Redo
-                    | ProjectCommand::CreateCheckpoint { .. }
-                    | ProjectCommand::CreateFolder { .. }
-                    | ProjectCommand::CreateAsset { .. }
-                    | ProjectCommand::RenameEntry { .. }
-                    | ProjectCommand::MoveEntries { .. }
-                    | ProjectCommand::DeleteEntries { .. }
-                    | ProjectCommand::RestoreEntries { .. }
-                    | ProjectCommand::SetEntrypoint { .. }
-                    | ProjectCommand::UpdateProjectSettings { .. }
-                    | ProjectCommand::DuplicateAssets { .. }
-                    | ProjectCommand::ImportFiles { .. }
-                    | ProjectCommand::ReplaceAssetContent { .. }
-                    | ProjectCommand::ExtractDomainArtifact { .. }
-            )
-        {
-            // Core owns the supported command set, reducers, authorization and
-            // exact recovery/history effects. Never force Save or retry a
-            // rejected session command through the durable path.
-            return self.execute_session_command(command, label, effects);
         }
         let Some(session) = self.session.clone() else {
             return outcome("未打开可写项目");
@@ -1177,21 +1133,11 @@ impl ProjectController {
 
     #[cfg(test)]
     pub(crate) fn has_pending_recovery_for_test(&self) -> bool {
-        #[cfg(feature = "memory-authoring-test")]
-        {
-            self.session_recovery.has_work()
-        }
-        #[cfg(not(feature = "memory-authoring-test"))]
         {
             false
         }
     }
 
-    #[cfg(all(test, feature = "memory-authoring-test"))]
-    pub(crate) fn hold_background_publication_for_test(&mut self, hold: bool) {
-        self.session_recovery
-            .hold_background_publication_for_test(hold);
-    }
 
     /// Observe only the exact in-flight controller task queue in CPU regressions.
     #[cfg(all(test, not(target_arch = "wasm32")))]

@@ -50,8 +50,6 @@ impl ProjectController {
                 pending_document_history: None,
                 document_recovery: Default::default(),
                 function_package_stamp: Vec::new(),
-                #[cfg(feature = "memory-authoring-test")]
-                authoring_activation_retry: Default::default(),
                 external_command_pending: false,
                 recovery_pending: false,
                 author_interaction_active: false,
@@ -59,10 +57,6 @@ impl ProjectController {
                 provider: Some(provider),
                 recent_projects: Default::default(),
                 tasks: ProjectTaskHost::new(),
-                #[cfg(feature = "memory-authoring-test")]
-                session_saves: ProjectTaskHost::new(),
-                #[cfg(feature = "memory-authoring-test")]
-                session_recovery: SessionRecoveryHost::default(),
                 images: ImageControllerState::default(),
                 asset_thumbnails: AssetThumbnailState::default(),
                 material_previews: MaterialPreviewState::default(),
@@ -128,8 +122,6 @@ impl ProjectController {
                 pending_document_history: None,
                 document_recovery: Default::default(),
                 function_package_stamp: Vec::new(),
-                #[cfg(feature = "memory-authoring-test")]
-                authoring_activation_retry: Default::default(),
                 external_command_pending: false,
                 recovery_pending: false,
                 author_interaction_active: false,
@@ -137,10 +129,6 @@ impl ProjectController {
                 provider: None,
                 recent_projects: Default::default(),
                 tasks: ProjectTaskHost::new(),
-                #[cfg(feature = "memory-authoring-test")]
-                session_saves: ProjectTaskHost::new(),
-                #[cfg(feature = "memory-authoring-test")]
-                session_recovery: SessionRecoveryHost::default(),
                 images: ImageControllerState::default(),
                 asset_thumbnails: AssetThumbnailState::default(),
                 material_previews: MaterialPreviewState::default(),
@@ -298,73 +286,16 @@ impl ProjectController {
         self.application_run_install_source()
             .map_err(|error| error.to_string())
     }
-    #[cfg(feature = "memory-authoring-test")]
-    pub(crate) fn recovery_ui_source(
-        &self,
-    ) -> Option<(ProjectId, ProjectSessionHandle, bool, u64)> {
-        let session = self.session.clone()?;
-        let readonly = session.access_mode().ok() != Some(ProjectAccessMode::Writable);
-        Some((
-            session.manifest().project_id,
-            session,
-            readonly,
-            self.session_binding_generation,
-        ))
-    }
-    #[cfg(not(feature = "memory-authoring-test"))]
     pub(crate) fn poll_async_without_publication(&mut self) -> Option<ProjectControllerOutcome> {
         self.poll_async()
     }
-    #[cfg(all(test, not(feature = "memory-authoring-test")))]
+    #[cfg(test)]
     pub(crate) fn hold_background_publication_for_test(&mut self, _hold: bool) {}
     pub(crate) fn set_author_interaction_active(&mut self, active: bool) {
         self.author_interaction_active = active;
     }
     pub(crate) fn set_recovery_pending(&mut self, pending: bool) {
         self.recovery_pending = pending;
-    }
-    #[cfg(feature = "memory-authoring-test")]
-    pub(crate) fn register_restored_session(
-        &mut self,
-        project: ProjectId,
-        session: ProjectSessionHandle,
-        report: &cell_project::session_recovery::RecoveryRestoreReport,
-    ) -> Result<(), String> {
-        let current = self
-            .session
-            .as_ref()
-            .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &session));
-        self.session_recovery.restored(project, session, report)?;
-        if current {
-            self.activate_production_authoring()
-                .map_err(|error| error.to_string())?;
-        }
-        Ok(())
-    }
-    #[cfg(feature = "memory-authoring-test")]
-    pub(crate) fn install_recovered_projection(
-        &mut self,
-        project: ProjectId,
-        session: &ProjectSessionHandle,
-        generation: u64,
-    ) -> ProjectControllerOutcome {
-        if self.current_project_id() != Some(project)
-            || self.session_binding_generation != generation
-            || self
-                .session
-                .as_ref()
-                .is_none_or(|current| !ProjectSessionHandle::ptr_eq(current, session))
-        {
-            return outcome("原项目的未保存修改已恢复");
-        }
-        self.recovery_pending = false;
-        self.retire_session_lifecycle_projections();
-        self.refresh();
-        ProjectControllerOutcome {
-            status: "未保存修改已恢复；请检查并保存项目".into(),
-            model_changed: true,
-            ..Default::default()
-        }
     }
     /// QA observation only: every original source worker/receipt is drained before capture export.
     #[cfg(feature = "read-scale-benchmark")]
@@ -434,11 +365,6 @@ impl ProjectController {
         Ok((session, revision, self.session_binding_generation))
     }
     pub(super) fn session_save_pending(&self) -> bool {
-        #[cfg(feature = "memory-authoring-test")]
-        {
-            self.session_saves.is_pending()
-        }
-        #[cfg(not(feature = "memory-authoring-test"))]
         {
             false
         }
@@ -448,49 +374,7 @@ impl ProjectController {
     pub(crate) fn has_pending_publication(&self) -> bool {
         self.session_save_pending()
     }
-    #[cfg(all(feature = "memory-authoring-test", not(target_arch = "wasm32")))]
-    pub(super) fn dispatch_session_save<Factory, F>(
-        &mut self,
-        factory: Factory,
-        status: String,
-    ) -> ProjectControllerOutcome
-    where
-        Factory: FnOnce() -> F + Send + 'static,
-        F: std::future::Future<Output = ProjectTaskEvent> + 'static,
-    {
-        if let Some(outcome) = self.queued_effect_save_denial() {
-            return outcome;
-        }
-        match self.session_saves.dispatch(factory) {
-            Ok(ProjectTaskDispatch::Pending) => outcome(status),
-            Ok(ProjectTaskDispatch::Busy) => outcome("保存正在进行；后续修改仍可编辑"),
-            Err(error) => self.apply_task_failure(ProjectTaskFailure::Internal(error.to_string())),
-        }
-    }
-    #[cfg(all(feature = "memory-authoring-test", target_arch = "wasm32"))]
-    pub(super) fn dispatch_session_save<Factory, F>(
-        &mut self,
-        factory: Factory,
-        status: String,
-    ) -> ProjectControllerOutcome
-    where
-        Factory: FnOnce() -> F + 'static,
-        F: std::future::Future<Output = ProjectTaskEvent> + 'static,
-    {
-        if let Some(outcome) = self.queued_effect_save_denial() {
-            return outcome;
-        }
-        match self.session_saves.dispatch(factory) {
-            Ok(ProjectTaskDispatch::Pending) => outcome(status),
-            Ok(ProjectTaskDispatch::Busy) => outcome("保存正在进行；后续修改仍可编辑"),
-            Err(error) => self.apply_task_failure(ProjectTaskFailure::Internal(error.to_string())),
-        }
-    }
     pub fn has_pending_operation(&self) -> bool {
-        #[cfg(feature = "memory-authoring-test")]
-        if self.scene.authoring_error.is_some() || self.scene.deferred_snapshot.is_some() {
-            return true;
-        }
         self.project_transaction_pending() || self.local_pending_operation()
     }
 
@@ -514,10 +398,6 @@ impl ProjectController {
     /// outstanding receipt flag. Classification must not temporarily mutate the
     /// Controller to ignore that flag; every other author gate remains intact.
     pub fn has_pending_author_operation_without_external(&self) -> bool {
-        #[cfg(feature = "memory-authoring-test")]
-        if self.scene.authoring_error.is_some() || self.scene.deferred_snapshot.is_some() {
-            return true;
-        }
         self.pending_document_history.is_some()
             || self.recovery_pending
             || self.package_import_cleanup.is_some()
@@ -549,14 +429,7 @@ impl ProjectController {
         if self.recipe_traces.is_pending() || self.model_traces.is_pending() {
             return true;
         }
-        #[cfg(feature = "memory-authoring-test")]
-        let recovery_pending = self.session_recovery.has_work();
-        #[cfg(not(feature = "memory-authoring-test"))]
         let recovery_pending = false;
-        #[cfg(feature = "memory-authoring-test")]
-        let activation_retry =
-            self.authoring_activation_retry_pending() || self.scene.deferred_snapshot.is_some();
-        #[cfg(not(feature = "memory-authoring-test"))]
         let activation_retry = false;
         self.tasks.is_pending()
             || self

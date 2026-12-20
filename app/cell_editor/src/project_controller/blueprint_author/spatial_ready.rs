@@ -164,186 +164,8 @@ impl ProjectController {
         outcome
     }
 
-    #[cfg(feature = "memory-authoring-test")]
-    pub(super) fn freeze_spatial_ready_source(
-        &self,
-        asset: AssetId,
-        kind: EditorKind,
-    ) -> Result<SpatialReadySource, ProjectSessionPortError> {
-        let session = self.session.as_ref().ok_or_else(|| {
-            blueprint_failure(
-                ProjectSessionErrorCode::NotFound,
-                "Spatial project is closed",
-            )
-        })?;
-        let published = self.document_revision.ok_or_else(|| {
-            blueprint_failure(
-                ProjectSessionErrorCode::RevisionConflict,
-                "Spatial revision is absent",
-            )
-        })?;
-        let project = session.manifest().project_id;
-        let catalog = session.current_catalog()?;
-        let expected_kind = match kind {
-            EditorKind::Scene => db::AssetKind::Scene,
-            EditorKind::Prefab => db::AssetKind::Prefab,
-            EditorKind::Ui => db::AssetKind::Custom("ui".into()),
-            EditorKind::Effect => db::AssetKind::Effect,
-            _ => {
-                return Err(blueprint_failure(
-                    ProjectSessionErrorCode::InvalidTarget,
-                    "资源没有所属蓝图",
-                ));
-            }
-        };
-        if self.active_document() != Some((asset, kind))
-            || catalog.project_id != project
-            || catalog
-                .assets
-                .get(&asset)
-                .is_none_or(|record| record.kind != expected_kind)
-        {
-            return Err(blueprint_failure(
-                ProjectSessionErrorCode::InvalidTarget,
-                "Spatial owner identity or kind changed",
-            ));
-        }
-        let source = SpatialReadySource {
-            session: session.clone(),
-            binding_generation: self.session_binding_generation,
-            view_generation: self.blueprint_author.generation.load(Ordering::Acquire),
-            view_guard: self.blueprint_author.generation.clone(),
-            project,
-            asset,
-            kind,
-            graph: self.blueprint_graph_target(),
-            published,
-            cursor: session.edit_cursor()?,
-            command_id: cell_id::SystemIdGenerator.generate(),
-            initialize_empty: false,
-        };
-        source.validate_before_apply()?;
-        Ok(source)
-    }
 
-    #[cfg(feature = "memory-authoring-test")]
-    pub(super) fn spatial_ready_source_is_current(&self, source: &SpatialReadySource) -> bool {
-        self.session_binding_generation == source.binding_generation
-            && self
-                .session
-                .as_ref()
-                .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &source.session))
-            && Arc::ptr_eq(&self.blueprint_author.generation, &source.view_guard)
-            && source.view_guard.load(Ordering::Acquire) == source.view_generation
-            && self.current_project_id() == Some(source.project)
-            && self.active_document() == Some((source.asset, source.kind))
-            && self.blueprint_key() == Some(source.key())
-    }
 
-    #[cfg(feature = "memory-authoring-test")]
-    pub(super) fn apply_spatial_ready_completion(
-        &mut self,
-        completion: SpatialReadyCompletion,
-    ) -> ProjectControllerOutcome {
-        let SpatialReadyCompletion {
-            source,
-            result,
-            delivery,
-        } = completion;
-        if self.blueprint_author.spatial_pending == Some(source.command_id) {
-            self.blueprint_author.spatial_pending = None;
-            self.blueprint_author.pending_edit = false;
-        }
-        let accepted = match result {
-            Ok(accepted)
-                if accepted.status == cell_project::ProjectSessionEditStatus::AcceptedInSession =>
-            {
-                accepted
-            }
-            Ok(result) => {
-                if !self.spatial_ready_source_is_current(&source) {
-                    return outcome("Original spatial command was not accepted");
-                }
-                return scene_controller_error(
-                    ProjectSessionErrorCode::RevisionConflict,
-                    format!(
-                        "Spatial command was not accepted: {:?}: {:?}",
-                        result.status, result.diagnostics
-                    ),
-                );
-            }
-            Err(error) => {
-                if !self.spatial_ready_source_is_current(&source) {
-                    return outcome("Original spatial source retired; no current view was changed");
-                }
-                return scene_port_outcome(error);
-            }
-        };
-        // Recovery owns the original accepted result even if its display lease retired.
-        self.record_session_accepted(source.project, source.session.clone(), &accepted);
-        if !self.spatial_ready_source_is_current(&source)
-            || accepted.command_id != source.command_id
-            || accepted.from != source.cursor
-            || accepted.published_revision != source.published
-            || source.session.author_cursor().ok().flatten() != Some(accepted.to)
-        {
-            return outcome("Original spatial command accepted; current display was not changed");
-        }
-        self.model.can_undo = accepted.history.can_undo;
-        self.model.can_redo = accepted.history.can_redo;
-        if let Some(item) = self
-            .model
-            .items
-            .iter_mut()
-            .find(|item| item.key == source.asset.to_string())
-        {
-            item.state = eui_components::ProjectExplorerItemState::Dirty;
-        }
-        if source.kind == EditorKind::Ui {
-            self.invalidate_ui_snapshot();
-        } else if source.kind == EditorKind::Effect {
-            self.invalidate_effect_author_projection();
-        } else {
-            self.invalidate_scene_snapshot();
-        }
-        match delivery {
-            Some(Ok(snapshot))
-                if snapshot.project == source.project
-                    && snapshot.asset == source.asset
-                    && snapshot.project_revision == source.published
-                    && snapshot.edit_cursor == Some(accepted.to) =>
-            {
-                self.blueprint_author
-                    .graph_targets
-                    .insert((source.project, source.asset), snapshot.graph);
-                let key = (
-                    source.project,
-                    source.asset,
-                    source.published.value(),
-                    Some(snapshot.graph),
-                );
-                let loaded = self.apply_blueprint_event(BlueprintTaskEvent::Loaded {
-                    key,
-                    session: Some(source.session),
-                    cursor: Some(accepted.to),
-                    result: Ok(snapshot),
-                });
-                ProjectControllerOutcome {
-                    model_changed: true,
-                    ..loaded
-                }
-            }
-            _ => {
-                self.blueprint_author.attempted = None;
-                self.blueprint_author.error =
-                    Some("Spatial command accepted; projection needs an authorized refresh".into());
-                ProjectControllerOutcome {
-                    model_changed: true,
-                    ..outcome("Spatial command accepted; projection needs an authorized refresh")
-                }
-            }
-        }
-    }
 
     pub(super) fn initialize_empty_owner_graph(
         &mut self,
@@ -381,32 +203,6 @@ impl ProjectController {
             return Ok(outcome(message));
         }
 
-        #[cfg(feature = "memory-authoring-test")]
-        if self.blueprint_author.session_edits {
-            let mut source = self.freeze_spatial_ready_source(asset, _kind)?;
-            if Some(source.cursor) != cursor {
-                return Err(blueprint_failure(
-                    ProjectSessionErrorCode::RevisionConflict,
-                    "蓝图读取来源已变化，等待当前作者映像",
-                ));
-            }
-            source.initialize_empty = true;
-            self.blueprint_author.initialize_owner_graph = None;
-            let command_id = source.command_id;
-            let dispatched = self.dispatch_task(
-                move || async move {
-                    ProjectTaskEvent::Blueprint(BlueprintTaskEvent::SpatialReady(
-                        prepare_spatial_ready_completion(source).await,
-                    ))
-                },
-                "正在创建所属资源蓝图…".into(),
-            );
-            if dispatched.error_code.is_none() {
-                self.blueprint_author.pending_edit = true;
-                self.blueprint_author.spatial_pending = Some(command_id);
-            }
-            return Ok(dispatched);
-        }
 
         let project = session.manifest().project_id;
         let revision = self.document_revision.ok_or_else(|| {
@@ -469,10 +265,6 @@ impl ProjectController {
     }
 
     pub fn ensure_spatial_ready_handler(&mut self) -> ProjectControllerOutcome {
-        #[cfg(feature = "memory-authoring-test")]
-        if let Err(error) = self.ensure_bound_authoring() {
-            return scene_port_outcome(error);
-        }
         let Some((asset, kind @ (EditorKind::Scene | EditorKind::Prefab | EditorKind::Effect))) =
             self.active_document()
         else {
@@ -541,23 +333,6 @@ impl ProjectController {
                     })
                 },
                 "正在创建所属资源就绪逻辑…".into(),
-            );
-        }
-        #[cfg(feature = "memory-authoring-test")]
-        if self.blueprint_author.session_edits {
-            let source = match self.freeze_spatial_ready_source(asset, kind) {
-                Ok(source) => source,
-                Err(error) => return scene_port_outcome(error),
-            };
-            self.blueprint_author.pending_edit = true;
-            self.blueprint_author.spatial_pending = Some(source.command_id);
-            return self.dispatch_task(
-                move || async move {
-                    ProjectTaskEvent::Blueprint(BlueprintTaskEvent::SpatialReady(
-                        prepare_spatial_ready_completion(source).await,
-                    ))
-                },
-                "Preparing owned spatial ready logic".into(),
             );
         }
         self.dispatch_task(

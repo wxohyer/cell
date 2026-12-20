@@ -192,44 +192,6 @@ fn render_recipe_formal_app_import_registration_prepare_and_saved_reopen() {
             semantic(serde_json::to_value(&candidate.settings).unwrap()),
         )]),
     };
-    #[cfg(feature = "memory-authoring-test")]
-    let outcome = {
-        // Sealed import may already have published its own bytes. Ordinary edits
-        // still use the selected session-authoring contract before any explicit save.
-        assert_eq!(
-            controller.scene.authoring_mode,
-            ProjectAuthoringMode::Session
-        );
-        let cursor = session.author_cursor().unwrap().unwrap();
-        let plan = pollster::block_on(session.prepare_session_edit(
-            cell_id::SystemIdGenerator.generate(),
-            ProjectCommand::ApplySemanticAction { asset: id, request },
-            "Confirm recipe settings".into(),
-            before.project_revision,
-            cursor,
-        ))
-        .unwrap();
-        assert_eq!(session.history_state().unwrap(), history);
-        assert_eq!(author(&controller, id), before);
-        let result = pollster::block_on(session.apply_prepared_session_edit(plan)).unwrap();
-        assert_eq!(
-            result.status,
-            cell_project::ProjectSessionEditStatus::AcceptedInSession,
-            "{result:?}"
-        );
-        assert_eq!(result.from, cursor);
-        assert_eq!(result.to.seq, cursor.seq + 1);
-        assert_eq!(result.published_revision, before.project_revision);
-        controller.apply_session_history(
-            (project, session.clone()),
-            "Recipe settings confirmed".into(),
-            Ok(result),
-            None,
-            None,
-            Default::default(),
-        )
-    };
-    #[cfg(not(feature = "memory-authoring-test"))]
     let outcome = {
         let plan = pollster::block_on(
             scene_editor::RenderRecipeProjectAdapter::prepare_render_recipe_action(

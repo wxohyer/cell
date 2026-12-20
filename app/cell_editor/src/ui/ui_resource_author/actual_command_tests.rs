@@ -15,9 +15,6 @@ fn author_snapshot_mark(
     Option<cell_project::ProjectEditCursor>,
 )> {
     app.project_controller.ui_snapshot().map(|snapshot| {
-        #[cfg(feature = "memory-authoring-test")]
-        let cursor = snapshot.edit_cursor;
-        #[cfg(not(feature = "memory-authoring-test"))]
         let cursor = None;
         (
             snapshot.project_revision,
@@ -206,34 +203,6 @@ fn author_command(
             dry_run: false,
         },
     };
-    #[cfg(feature = "memory-authoring-test")]
-    {
-        let generation = app.project_controller.automation_generation();
-        let cursor = session.edit_cursor().unwrap();
-        let prepared = pollster::block_on(session.prepare_session_edit(
-            cell_id::SystemIdGenerator.generate(),
-            command,
-            "正式 Session Command 构造资源 GUI 验证夹具".into(),
-            document.project_revision,
-            cursor,
-        ))
-        .unwrap();
-        let accepted =
-            pollster::block_on(session.apply_prepared_session_edit(prepared)).unwrap();
-        assert_eq!(
-            accepted.status,
-            cell_project::ProjectSessionEditStatus::AcceptedInSession,
-            "{accepted:?}"
-        );
-        let outcome = app.project_controller.consume_automation_session_result(
-            session.manifest().project_id,
-            generation,
-            session.clone(),
-            accepted,
-        );
-        settle(app, Some(outcome));
-    }
-    #[cfg(not(feature = "memory-authoring-test"))]
     {
         let prepared = pollster::block_on(session.prepare_command(
             command,
@@ -322,8 +291,6 @@ fn real_resource_form_stages_slot_name_and_inserts_one_instance_through_project_
     let session = app.project_controller.automation_session().unwrap();
     let before = author(&app, child);
     let history = session.history_state().unwrap();
-    #[cfg(feature = "memory-authoring-test")]
-    let cursor_before_declare = session.edit_cursor().unwrap();
     let published_before_declare = before.project_revision;
     let name = app.ui_resource_author.id("resource-slot-name").unwrap();
     semantic(
@@ -351,14 +318,6 @@ fn real_resource_form_stages_slot_name_and_inserts_one_instance_through_project_
     activate_checked(&mut app, declare);
     wait(&mut app);
     let declared = author(&app, child);
-    #[cfg(feature = "memory-authoring-test")]
-    {
-        assert_eq!(declared.project_revision, published_before_declare);
-        assert_eq!(declared.document.revision, before.document.revision + 1);
-        let cursor = session.edit_cursor().unwrap();
-        assert_eq!(cursor.session, cursor_before_declare.session);
-        assert_eq!(cursor.seq, cursor_before_declare.seq + 1);
-    }
     let doc = UiProjectAdapter::new()
         .decode_layout(&declared.document.bytes)
         .unwrap();
@@ -450,8 +409,6 @@ fn real_resource_form_stages_slot_name_and_inserts_one_instance_through_project_
     show(&mut app);
     let original = author(&app, owner);
     let history = session.history_state().unwrap();
-    #[cfg(feature = "memory-authoring-test")]
-    let cursor_before_create = session.edit_cursor().unwrap();
     let index = app
         .ui_resource_author
         .resources
@@ -465,14 +422,6 @@ fn real_resource_form_stages_slot_name_and_inserts_one_instance_through_project_
     activate_checked(&mut app, create);
     wait(&mut app);
     let after = author(&app, owner);
-    #[cfg(feature = "memory-authoring-test")]
-    {
-        assert_eq!(after.project_revision, original.project_revision);
-        assert_eq!(after.document.revision, original.document.revision + 1);
-        let cursor = session.edit_cursor().unwrap();
-        assert_eq!(cursor.session, cursor_before_create.session);
-        assert_eq!(cursor.seq, cursor_before_create.seq + 1);
-    }
     let doc = UiProjectAdapter::new()
         .decode_layout(&after.document.bytes)
         .unwrap();
@@ -729,14 +678,6 @@ mod busy_qualification_tests {
             fn has_unsaved_author_changes(&self)->Result<bool,ProjectSessionPortError>;
             fn read_asset_metadata_batch(&self,project:db::ProjectId,assets:Vec<db::AssetId>,revision:ProjectRevision)->ProjectSessionFuture<'_,Vec<AuthorizedAssetEntry>>;
             fn author_cursor(&self) -> Result<Option<ProjectEditCursor>, ProjectSessionPortError>;
-            #[cfg(feature = "memory-authoring-test")]
-            fn edit_cursor(&self) -> Result<ProjectEditCursor, ProjectSessionPortError>;
-            #[cfg(feature = "memory-authoring-test")]
-            fn session_is_fully_published(&self, project: db::ProjectId, cursor: ProjectEditCursor) -> Result<bool, ProjectSessionPortError>;
-            #[cfg(feature = "memory-authoring-test")]
-            fn recovery_candidates(&self) -> ProjectSessionFuture<'_, Vec<cell_project::session_recovery::RecoveryCandidate>>;
-            #[cfg(feature = "memory-authoring-test")]
-            fn reconcile_session_recovery(&self, request: cell_project::session_recovery::RecoveryReconciliationRequest) -> ProjectSessionFuture<'_, cell_project::session_recovery::RecoveryRestoreReport>;
             fn resource_package_companions(&self, assets: &[db::AssetId], revision: ProjectRevision) -> Result<Vec<db::AssetId>, ProjectSessionPortError>;
             fn read_saved_author_document(&self, request: ProjectSavedAuthorDocumentRequest, context: OperationContext) -> ProjectSessionFuture<'_, ProjectSavedAuthorDocument>;
             fn saved_publication_snapshot(&self, project: db::ProjectId, expected: ProjectRevision) -> ProjectSessionFuture<'_, cell_project::ProjectSavedPublicationSnapshot>;
@@ -803,18 +744,6 @@ mod busy_qualification_tests {
                 reply
             })
         }
-        #[cfg(feature = "memory-authoring-test")]
-        fn session_author_image(
-            &self,
-            project: db::ProjectId,
-            asset: db::AssetId,
-            revision: ProjectRevision,
-            cursor: ProjectEditCursor,
-            max_bytes: u64,
-        ) -> Result<ProjectSessionAuthorImage, ProjectSessionPortError> {
-            self.inner
-                .session_author_image(project, asset, revision, cursor, max_bytes)
-        }
         fn read_author_document(
             &self,
             request: ProjectAuthorDocumentRequest,
@@ -835,46 +764,9 @@ mod busy_qualification_tests {
     }
 
     impl ProjectSessionCommandPort for ResourceGate {
-        #[cfg(feature = "memory-authoring-test")]
-        fn save_document_session_edits(
-            &self,
-            id: ProjectCommandId,
-            asset: db::AssetId,
-            label: String,
-            revision: ProjectRevision,
-            cursor: ProjectEditCursor,
-        ) -> ProjectSessionFuture<'_, ProjectSessionSaveResult> {
-            self.note_call("save_document_session_edits");
-            self.inner
-                .save_document_session_edits(id, asset, label, revision, cursor)
-        }
         forward! {
-            #[cfg(feature="memory-authoring-test")]
-            fn prepare_session_edit(&self,id:ProjectCommandId,command:ProjectCommand,label:String,revision:ProjectRevision,cursor:ProjectEditCursor)->ProjectSessionFuture<'_,ProjectPreparedSessionEdit>;
-            #[cfg(feature="memory-authoring-test")]
-            fn apply_prepared_session_edit(&self,plan:ProjectPreparedSessionEdit)->ProjectSessionFuture<'_,ProjectSessionEditResult>;
-            #[cfg(feature="memory-authoring-test")]
-            fn prepare_session_save(&self,id:ProjectCommandId,asset:Option<db::AssetId>,label:String,revision:ProjectRevision,cursor:ProjectEditCursor)->ProjectSessionFuture<'_,ProjectPreparedSessionSave>;
-            #[cfg(feature="memory-authoring-test")]
-            fn prepare_session_save_scoped(&self,id:ProjectCommandId,scope:ProjectSessionSaveScope,label:String,revision:ProjectRevision,cursor:ProjectEditCursor)->ProjectSessionFuture<'_,ProjectPreparedSessionSave>;
-            #[cfg(feature="memory-authoring-test")]
-            fn save_settings_session_edits(&self,id:ProjectCommandId,label:String,revision:ProjectRevision,cursor:ProjectEditCursor)->ProjectSessionFuture<'_,ProjectSessionSaveResult>;
-            #[cfg(feature="memory-authoring-test")]
-            fn apply_prepared_session_save(&self,plan:ProjectPreparedSessionSave)->ProjectSessionFuture<'_,ProjectSessionSaveResult>;
-            #[cfg(feature="memory-authoring-test")]
-            fn save_all_session_edits_with_history(&self,id:ProjectCommandId,label:String,revision:ProjectRevision,cursor:ProjectEditCursor,history:ProjectSessionSaveHistory)->ProjectSessionFuture<'_,ProjectSessionSaveResult>;
             fn retire_import_if_not_published<'a>(&'a self,run:&'a ImportRun,context:OperationContext)->ProjectSessionFuture<'a,bool>;
             fn execute_command_at_revision(&self, command: ProjectCommand, label: String, revision: ProjectRevision) -> ProjectSessionFuture<'_, ProjectCommandResult>;
-            #[cfg(feature = "memory-authoring-test")]
-            fn accept_session_edit(&self, id: ProjectCommandId, command: ProjectCommand, label: String, revision: ProjectRevision, cursor: ProjectEditCursor) -> ProjectSessionFuture<'_, ProjectSessionEditResult>;
-            #[cfg(feature = "memory-authoring-test")]
-            fn accept_prepared_session_edit(&self, plan: ProjectPreparedCommand, cursor: ProjectEditCursor) -> ProjectSessionFuture<'_, ProjectSessionEditResult>;
-            #[cfg(feature = "memory-authoring-test")]
-            fn save_all_session_edits(&self, id: ProjectCommandId, label: String, revision: ProjectRevision, cursor: ProjectEditCursor) -> ProjectSessionFuture<'_, ProjectSessionSaveResult>;
-            #[cfg(feature = "memory-authoring-test")]
-            fn flush_session_recovery(&self) -> ProjectSessionFuture<'_, u64>;
-            #[cfg(feature = "memory-authoring-test")]
-            fn restore_session_recovery(&self, paths: Vec<cell_storage::VirtualPath>) -> ProjectSessionFuture<'_, cell_project::session_recovery::RecoveryRestoreReport>;
             fn begin_import(&self, budget: ImportBudget, revision: ProjectRevision, context: OperationContext) -> ProjectSessionFuture<'_, ImportRun>;
             fn stage_import_blob<'a>(&'a self, run: &'a ImportRun, bytes: &'a [u8], context: OperationContext) -> ProjectSessionFuture<'a, StagedBlob>;
             fn seal_import<'a>(&'a self, run: &'a ImportRun, context: OperationContext) -> ProjectSessionFuture<'a, SealedImport>;

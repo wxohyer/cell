@@ -10,23 +10,6 @@ fn gui_main_entrypoint_uses_current_project_state_and_shared_history() {
     let registry = CellEditorCommandRegistry::new();
     let session = controller.session.as_ref().unwrap().clone();
     let project = session.manifest().project_id;
-    #[cfg(feature = "memory-authoring-test")]
-    let published = session.current_explorer_snapshot().unwrap().generation;
-    #[cfg(feature = "memory-authoring-test")]
-    let assert_accepted = |before: cell_project::ProjectEditCursor| {
-        assert_eq!(
-            session.edit_cursor().unwrap(),
-            cell_project::ProjectEditCursor {
-                session: before.session,
-                seq: before.seq + 1,
-            }
-        );
-        assert_eq!(
-            session.current_explorer_snapshot().unwrap().generation,
-            published,
-            "Accepted commands must not publish Head"
-        );
-    };
     let assert_history = |undo_len: usize, redo_len: usize| {
         assert_eq!(
             session.history_state().unwrap(),
@@ -49,23 +32,16 @@ fn gui_main_entrypoint_uses_current_project_state_and_shared_history() {
         ProjectAssetTemplate::Scene,
     ] {
         let before_create_history = session.history_state().unwrap();
-        #[cfg(feature = "memory-authoring-test")]
-        let before_create_cursor = session.edit_cursor().unwrap();
         let asset: AssetId = create_asset_for_test(&mut controller, None, kind)
             .parse()
             .unwrap();
         assert_history(before_create_history.undo_len + 1, 0);
-        #[cfg(feature = "memory-authoring-test")]
-        assert_accepted(before_create_cursor);
         let context = CellEditorCommandContext {
             selected_entries: vec![browser_entry(PROJECT_BROWSER_SOURCE_ID, asset.to_string())],
             ..Default::default()
         };
         assert!(registry.is_enabled(CellEditorCommand::SetMainEntrypoint, &context, &controller));
         let before_history = session.history_state().unwrap();
-        #[cfg(feature = "memory-authoring-test")]
-        let before_cursor = session.edit_cursor().unwrap();
-        #[cfg(not(feature = "memory-authoring-test"))]
         let before = session.current_explorer_snapshot().unwrap().generation;
         let CellEditorCommandExecution::Completed(started) = registry.execute(
             CellEditorCommand::SetMainEntrypoint,
@@ -77,10 +53,7 @@ fn gui_main_entrypoint_uses_current_project_state_and_shared_history() {
         let completed = complete_task(&mut controller, started);
         assert!(completed.error_code.is_none(), "{completed:?}");
         let current = session.current_explorer_snapshot().unwrap().generation;
-        #[cfg(not(feature = "memory-authoring-test"))]
         assert_eq!(current, before + 1);
-        #[cfg(feature = "memory-authoring-test")]
-        assert_accepted(before_cursor);
         assert_history(before_history.undo_len + 1, 0);
         let view = pollster::block_on(session.query_entrypoint(
             cell_project::ProjectEntrypointQuery {
@@ -96,14 +69,10 @@ fn gui_main_entrypoint_uses_current_project_state_and_shared_history() {
         last_entrypoint = Some(asset);
     }
     let before_clear_history = session.history_state().unwrap();
-    #[cfg(feature = "memory-authoring-test")]
-    let before_clear_cursor = session.edit_cursor().unwrap();
     let initial = controller.clear_main_entrypoint();
     let completed = complete_task(&mut controller, initial);
     assert!(completed.error_code.is_none(), "{completed:?}");
     assert_history(before_clear_history.undo_len + 1, 0);
-    #[cfg(feature = "memory-authoring-test")]
-    assert_accepted(before_clear_cursor);
     let query = || cell_project::ProjectEntrypointQuery {
         project: session.manifest().project_id,
         role: "main".into(),
@@ -118,8 +87,6 @@ fn gui_main_entrypoint_uses_current_project_state_and_shared_history() {
             .is_none()
     );
     let before_undo_history = session.history_state().unwrap();
-    #[cfg(feature = "memory-authoring-test")]
-    let before_undo_cursor = session.edit_cursor().unwrap();
     let initial = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Undo);
     let completed = complete_task(&mut controller, initial);
     assert!(completed.error_code.is_none());
@@ -127,8 +94,6 @@ fn gui_main_entrypoint_uses_current_project_state_and_shared_history() {
         before_undo_history.undo_len - 1,
         before_undo_history.redo_len + 1,
     );
-    #[cfg(feature = "memory-authoring-test")]
-    assert_accepted(before_undo_cursor);
     assert!(
         pollster::block_on(session.query_entrypoint(query()))
             .unwrap()
@@ -144,8 +109,6 @@ fn gui_main_entrypoint_uses_current_project_state_and_shared_history() {
     );
 
     let before_redo_history = session.history_state().unwrap();
-    #[cfg(feature = "memory-authoring-test")]
-    let before_redo_cursor = session.edit_cursor().unwrap();
     let initial = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Redo);
     let completed = complete_task(&mut controller, initial);
     assert!(completed.error_code.is_none(), "{completed:?}");
@@ -153,8 +116,6 @@ fn gui_main_entrypoint_uses_current_project_state_and_shared_history() {
         before_redo_history.undo_len + 1,
         before_redo_history.redo_len - 1,
     );
-    #[cfg(feature = "memory-authoring-test")]
-    assert_accepted(before_redo_cursor);
     assert!(
         pollster::block_on(session.query_entrypoint(query()))
             .unwrap()
@@ -163,8 +124,6 @@ fn gui_main_entrypoint_uses_current_project_state_and_shared_history() {
     );
 
     let before_final_undo_history = session.history_state().unwrap();
-    #[cfg(feature = "memory-authoring-test")]
-    let before_final_undo_cursor = session.edit_cursor().unwrap();
     let initial = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Undo);
     let completed = complete_task(&mut controller, initial);
     assert!(completed.error_code.is_none(), "{completed:?}");
@@ -172,8 +131,6 @@ fn gui_main_entrypoint_uses_current_project_state_and_shared_history() {
         before_final_undo_history.undo_len - 1,
         before_final_undo_history.redo_len + 1,
     );
-    #[cfg(feature = "memory-authoring-test")]
-    assert_accepted(before_final_undo_cursor);
     assert_eq!(
         pollster::block_on(session.query_entrypoint(query()))
             .unwrap()
@@ -186,8 +143,6 @@ fn gui_main_entrypoint_uses_current_project_state_and_shared_history() {
     let saved = complete_task(&mut controller, started);
     assert!(saved.error_code.is_none(), "{saved:?}");
     let saved_revision = session.current_explorer_snapshot().unwrap().generation;
-    #[cfg(feature = "memory-authoring-test")]
-    assert_eq!(saved_revision, published + 1);
     assert_eq!(
         pollster::block_on(session.query_entrypoint(query()))
             .unwrap()
@@ -496,8 +451,6 @@ mod menu_projection_tests {
         assert!(deleted.error_code.is_none(), "{deleted:?}");
         let source = controller.session.as_ref().unwrap().clone();
         let history = source.history_state().unwrap();
-        #[cfg(feature = "memory-first-authoring")]
-        let cursor = source.edit_cursor().unwrap();
         controller.model = stale_model;
         let probe = install_probe(&mut controller, false);
         let selected = [browser_entry(PROJECT_BROWSER_SOURCE_ID, &asset)];
@@ -514,7 +467,5 @@ mod menu_projection_tests {
         );
         assert!(probe.explorer_reads.load(Ordering::SeqCst) > 0);
         assert_eq!(source.history_state().unwrap(), history);
-        #[cfg(feature = "memory-first-authoring")]
-        assert_eq!(source.edit_cursor().unwrap(), cursor);
     }
 }

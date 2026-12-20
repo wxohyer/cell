@@ -714,10 +714,6 @@ impl ProjectController {
             name: source_name,
             mut dependencies,
         } = source;
-        #[cfg(feature = "memory-authoring-test")]
-        if let Err(error) = self.ensure_bound_authoring() {
-            return scene_port_outcome(error);
-        }
         if self.has_pending_operation() {
             return scene_controller_error(
                 ProjectSessionErrorCode::Busy,
@@ -783,119 +779,6 @@ impl ProjectController {
                     dependencies,
                 },
                 context,
-            );
-        }
-        #[cfg(feature = "memory-authoring-test")]
-        if self.scene.authoring_mode == ProjectAuthoringMode::Session {
-            let cursor = match session.edit_cursor() {
-                Ok(cursor) => cursor,
-                Err(error) => {
-                    self.scene_import_cancel = None;
-                    return scene_port_outcome(error);
-                }
-            };
-            return self.dispatch_task(
-                move || async move {
-                    let prepared = match scene_editor::prepare_gltf_source_auto_into_retained(
-                        session.as_ref(),
-                        project,
-                        revision,
-                        &bytes,
-                        &source_name,
-                        &mut dependencies,
-                        &mut cell_id::SystemIdGenerator,
-                        context.clone(),
-                        destination,
-                        if cfg!(target_arch = "wasm32") {
-                            scene_editor::GltfImportProfile::Standard
-                        } else {
-                            scene_editor::GltfImportProfile::Extended
-                        },
-                    )
-                    .await
-                    {
-                        Ok(prepared) => prepared,
-                        Err(failure) => {
-                            return match failure.cleanup {
-                                Some(cleanup) => ProjectTaskEvent::PackageImportCleanupRequired {
-                                    session,
-                                    cleanup: Arc::new(
-                                        resource_packages::OriginalImportCleanup::Gltf(cleanup),
-                                    ),
-                                    context,
-                                    error: ProjectSessionPortError::new(
-                                        ProjectSessionErrorCode::StorageUnavailable,
-                                        "prepare glTF import",
-                                        failure.error.to_string(),
-                                    ),
-                                },
-                                None => ProjectTaskEvent::SceneSessionImportCompleted {
-                                    project,
-                                    session,
-                                    result: Err(failure.error),
-                                },
-                            };
-                        }
-                    };
-                    let (plan, cleanup, prefab) = prepared.into_parts();
-                    let cleanup = Arc::new(resource_packages::OriginalImportCleanup::Gltf(cleanup));
-                    let ticket = match plan.outcome_ticket() {
-                        Ok(ticket) => ticket,
-                        Err(error) => {
-                            return ProjectTaskEvent::PackageImportCleanupRequired {
-                                session,
-                                cleanup,
-                                context,
-                                error,
-                            };
-                        }
-                    };
-                    let accepted = match session.accept_prepared_session_edit(plan, cursor).await {
-                        Ok(accepted) => accepted,
-                        Err(error) => {
-                            return resource_packages::unknown_import_event(
-                                session,
-                                cleanup,
-                                ticket,
-                                Some(cursor),
-                                "导入glTF",
-                                Some(prefab),
-                                error,
-                            );
-                        }
-                    };
-                    if accepted.status != cell_project::ProjectSessionEditStatus::AcceptedInSession
-                    {
-                        let error = ProjectSessionPortError::new(
-                            if accepted.status == cell_project::ProjectSessionEditStatus::Conflict {
-                                ProjectSessionErrorCode::RevisionConflict
-                            } else {
-                                ProjectSessionErrorCode::InvalidRequest
-                            },
-                            "accept glTF import",
-                            format!("import was not accepted: {:?}", accepted.status),
-                        );
-                        return match cleanup.cancel(session.as_ref(), context.clone()).await {
-                            Ok(()) => ProjectTaskEvent::SceneSessionImportCompleted {
-                                project,
-                                session,
-                                result: Err(scene_editor::GltfImportError::Session(error)),
-                            },
-                            Err(cleanup_error) => ProjectTaskEvent::PackageImportCleanupRequired {
-                                session,
-                                cleanup,
-                                context,
-                                error: cleanup_error,
-                            },
-                        };
-                    }
-                    ProjectTaskEvent::SceneSessionImportCompleted {
-                        project,
-                        session,
-                        result: Ok((prefab, accepted)),
-                    }
-                },
-                "正在导入 glTF 到项目会话…".into(),
             );
         }
         let dispatched = self.dispatch_task(
@@ -1086,12 +969,6 @@ impl ProjectController {
         self.browser_state_writer.request_flush();
         self.reset_scene_state();
         if let Some(session) = self.session.take() {
-            #[cfg(feature = "memory-authoring-test")]
-            {
-                self.session_recovery.retire(&session);
-                self.retire_authoring_activation_binding(&session, self.session_binding_generation);
-            }
-            #[cfg(not(feature = "memory-authoring-test"))]
             let _ = session;
         }
         self.session_binding_generation = self.session_binding_generation.wrapping_add(1);

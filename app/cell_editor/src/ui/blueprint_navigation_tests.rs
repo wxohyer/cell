@@ -1,16 +1,12 @@
 //! Reference navigation exercises formal authorship and stable breadcrumb identity.
 use super::super::blueprint_tests::{create_asset, fixture, open, settle};
 use super::*;
-#[cfg(feature = "memory-authoring-test")]
-use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
 use crate::project_controller::ProjectAssetTemplate;
 use blueprint_editor::{BindingDeclaration, BindingKind, NodeData, NodeId, NodeTemplate};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_project::{
     ProjectSessionErrorCode, ProjectSessionFuture, ProjectSessionPortError, ProjectSessionQueryPort,
 };
-#[cfg(feature = "memory-authoring-test")]
-use cell_semantics::SemanticValue as V;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
@@ -167,12 +163,6 @@ fn author(app: &CellEditor) -> (BlueprintDefinition, u64, bool) {
     )
 }
 
-#[cfg(feature = "memory-authoring-test")]
-fn edit(app: &mut CellEditor, kind: BlueprintEditKind) {
-    let context = app.project_controller.blueprint_edit_context().unwrap();
-    app.apply_blueprint_action(BlueprintEditAction { context, kind });
-    settle(app, None);
-}
 
 // Both project ports reject standalone binding_create. Import a complete
 // owner through the document command, keeping the reference and all reads real.
@@ -588,77 +578,6 @@ fn blueprint_reference_navigation_repeated_request_preserves_the_first_read_leas
     assert_eq!(author(&app), before);
 }
 
-#[cfg(feature = "memory-authoring-test")]
-#[test]
-fn navigation_late_result_rejects_new_author_revision_without_publishing_or_navigating() {
-    let (_temporary, mut app, target) = fixture();
-    let (parent, selected) = import_reference(&mut app, target, "Parent.bp", EditorKind::Blueprint);
-    open(&mut app, target);
-    let target_snapshot = app.project_controller.blueprint_snapshot().unwrap().clone();
-    open(&mut app, parent);
-    let saved_through = app
-        .project_controller
-        .document_state_for_test()
-        .saved_through;
-    select(&mut app, selected);
-    let original = app.project_controller.blueprint_snapshot().unwrap().clone();
-    let (source, published, generation) = app.project_controller.application_run_source().unwrap();
-    edit(
-        &mut app,
-        BlueprintEditKind::SetProperty {
-            node: selected,
-            name: "blueprint.title".into(),
-            value: V::Text("Changed while navigation was reading".into()),
-        },
-    );
-    let updated = app.project_controller.blueprint_snapshot().unwrap();
-    assert_eq!(updated.project_revision.value(), published.value() + 1);
-    assert_eq!(
-        app.project_controller
-            .document_state_for_test()
-            .saved_through,
-        saved_through
-    );
-    assert_eq!(updated.graph, original.graph);
-    assert_eq!(updated.document_revision, original.document_revision + 1);
-    let before = author(&app);
-    let history = app.project_controller.document_history_for_test();
-    let serial = app.blueprint_navigation.serial;
-    app.blueprint_navigation.origin = Some((
-        original.project,
-        parent,
-        original.document_revision,
-        selected,
-    ));
-    app.blueprint_navigation.read_source = Some((source, published, original.graph));
-    let loaded = Loaded {
-        level: Level {
-            project: original.project,
-            asset: target,
-            graph: target_snapshot.graph,
-            label: "Target".into(),
-        },
-        pin: None,
-        definition: target_snapshot
-            .author_definition
-            .as_ref()
-            .unwrap()
-            .as_ref()
-            .clone(),
-    };
-    app.blueprint_navigation
-        .tasks
-        .dispatch(move || async move { (serial, generation, Ok(loaded)) })
-        .unwrap();
-    wait_navigation(&mut app);
-    assert_eq!(
-        app.project_controller.active_document(),
-        Some((parent, EditorKind::Blueprint))
-    );
-    assert_eq!(author(&app), before);
-    assert_eq!(app.project_controller.document_history_for_test(), history);
-    assert!(app.blueprint_navigation.read_source.is_none());
-}
 
 #[test]
 fn blueprint_reference_navigation_late_busy_retries_only_the_original_read_stage() {

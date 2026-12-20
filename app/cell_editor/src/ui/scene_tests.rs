@@ -300,27 +300,9 @@ fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
             );
             app.apply_project_outcome(outcome);
         }
-        #[cfg(feature = "memory-first-authoring")]
-        app.poll_recovery_prompt();
 
         let mut session_busy = false;
         let mut fully_published = false;
-        #[cfg(feature = "memory-authoring-test")]
-        if let Some((project, source, readonly, _)) = app.project_controller.recovery_ui_source() {
-            let published = source.author_cursor().and_then(|cursor| match cursor {
-                Some(cursor) if !readonly => source.session_is_fully_published(project, cursor),
-                _ => Ok(false),
-            });
-            match published {
-                Ok(published) => fully_published = published,
-                Err(error) if error.code() == cell_project::ProjectSessionErrorCode::Busy => {
-                    session_busy = true;
-                }
-                Err(error)
-                    if error.code() == cell_project::ProjectSessionErrorCode::Unsupported => {}
-                Err(error) => panic!("Scene fixture Session probe failed: {error:?}"),
-            }
-        }
         // Browser thumbnails may await a GPU presentation which this author
         // boundary does not supply. Keep every other reason and all actual
         // thumbnail/source reads and queued writes in the existing drain gate.
@@ -1293,34 +1275,6 @@ fn scene_toolbar_save_does_not_publish_other_pending_assets() {
     assert_eq!(translation(app, fixture.first), [4., 0., 0.]);
 }
 
-#[cfg(feature = "memory-authoring-test")]
-#[test]
-fn gui_scene_coordinate_uses_session_acceptance_before_save() {
-    let mut fixture = Fixture::new("SceneMemoryInput");
-    let before = fixture.app.project_controller.document_state_for_test();
-    assert_eq!(before.author, before.saved_through);
-    let snapshot = fixture.app.project_controller.scene_snapshot().unwrap();
-    let author_before = snapshot.author_revision;
-    type_transform(&mut fixture.app, "scene-position-x", 3.5);
-    settle(&mut fixture.app, None);
-    assert_eq!(translation(&fixture.app, fixture.first), [3.5, 0., 0.]);
-    let accepted = fixture.app.project_controller.scene_snapshot().unwrap();
-    assert_eq!(accepted.author_revision, author_before + 1);
-    let edited = fixture.app.project_controller.document_state_for_test();
-    assert_eq!(edited.author, before.author + 1);
-    assert_eq!(edited.saved_through, before.saved_through);
-    assert!(edited.dirty);
-    let saved = fixture.app.project_controller.save_project();
-    settle(&mut fixture.app, Some(saved));
-    assert_eq!(translation(&fixture.app, fixture.first), [3.5, 0., 0.]);
-    let published = fixture.app.project_controller.scene_snapshot().unwrap();
-    let saved = fixture.app.project_controller.document_state_for_test();
-    // SaveAll publishes its own project sequence, without another Scene edit.
-    assert_eq!(saved.saved_through, edited.author + 1);
-    assert_eq!(saved.author, saved.saved_through);
-    assert!(!saved.dirty);
-    assert_eq!(published.author_revision, author_before + 1);
-}
 
 fn undo(app: &mut CellEditor) {
     let outcome = app

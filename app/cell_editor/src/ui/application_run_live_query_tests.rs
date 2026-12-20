@@ -261,34 +261,6 @@ fn live_cursor_busy_retires_input_and_diagnostic_without_staling_or_reauthorizin
     app.stop_application_run();
 }
 
-#[cfg(feature = "memory-authoring-test")]
-#[test]
-fn live_successful_real_cursor_change_marks_frozen_source_stale_without_replacing_run() {
-    let (_temporary, mut app, asset, gate) = live_fixture(ProjectAssetTemplate::Ui);
-    let (run_id, fingerprint, cursor) = {
-        let shared = app.application_run_ui.shared.borrow();
-        let live = shared.as_ref().unwrap();
-        (
-            live.run.observe().run,
-            live.run.frozen_input().fingerprint,
-            gate.inner.author_cursor().unwrap(),
-        )
-    };
-    super::super::blueprint_tests::open(&mut app, asset);
-    let outcome = app.project_controller.ui_create_widget("Label", None);
-    super::super::blueprint_tests::settle(&mut app, Some(outcome));
-    assert_ne!(gate.inner.author_cursor().unwrap(), cursor);
-    app.update_application_run(0.);
-    {
-        let shared = app.application_run_ui.shared.borrow();
-        let live = shared.as_ref().unwrap();
-        assert!(live.authorized);
-        assert!(live.run.observe().source_stale);
-        assert_eq!(live.run.observe().run, run_id);
-        assert_eq!(live.run.frozen_input().fingerprint, fingerprint);
-    }
-    app.stop_application_run();
-}
 
 #[test]
 fn live_source_busy_retains_original_scene_request_and_later_completes_authorized_read() {

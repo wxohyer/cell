@@ -125,18 +125,6 @@ pub(super) async fn has_unsaved_author_state(
         // Its clean initial document is not itself an unsaved author edit, but
         // only the original session can prove that the complete accepted root
         // is published. A clean body alone cannot prove a new catalog entry safe.
-        #[cfg(feature = "memory-first-authoring")]
-        let initial_documents_are_published = match cursor {
-            Some(cursor) => cell_project::retry_immutable_session_read(
-                &context,
-                "project switch preflight",
-                || std::future::ready(session.session_is_fully_published(project, cursor)),
-            )
-            .await
-            .map_err(ProjectTaskFailure::Session)?,
-            None => false,
-        };
-        #[cfg(not(feature = "memory-first-authoring"))]
         let initial_documents_are_published = false;
         if !initial_documents_are_published {
             return Ok(true);

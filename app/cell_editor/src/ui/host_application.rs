@@ -44,10 +44,6 @@ impl EuiApplication for CellEditor {
             .tasks
             .set_completion_waker(Some(wake.clone()));
         self.behavior_reuse.set_completion_waker(wake.clone());
-        #[cfg(feature = "memory-first-authoring")]
-        self.recovery_prompt.set_waker(wake.clone());
-        #[cfg(feature = "memory-first-authoring")]
-        self.set_recovery_reconciliation_waker(wake.clone());
         self.run_output.set_waker(wake.clone());
         self.function_libraries.set_waker(wake.clone());
         self.ui_resource_author.set_completion_waker(wake.clone());

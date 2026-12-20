@@ -526,8 +526,6 @@ fn host_resize_updates_mask_and_window_before_the_same_input_batch() {
     let source = session(&app);
     let history = source.history_state().unwrap();
     let cursor = source.author_cursor().unwrap();
-    #[cfg(feature = "memory-authoring-test")]
-    assert!(cursor.is_some());
     start_current_ui(&mut app);
     for size in [Vec2::new(1750., 1150.), Vec2::new(600., 400.)] {
         let position = size - Vec2::new(5., 5.);

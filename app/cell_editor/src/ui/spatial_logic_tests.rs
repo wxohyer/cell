@@ -545,17 +545,6 @@ fn partial_transform_picker_confirms_one_transaction_and_reopens_exact_author_no
         .unwrap();
     settle(&mut app, Some(result));
     let after = app.project_controller.blueprint_snapshot().unwrap();
-    #[cfg(feature = "memory-authoring-test")]
-    {
-        let before_cursor = snapshot
-            .edit_cursor
-            .expect("real memory-first author cursor");
-        let after_cursor = after.edit_cursor.expect("real accepted author cursor");
-        assert_eq!(after.project_revision, snapshot.project_revision);
-        assert_eq!(after_cursor.session, before_cursor.session);
-        assert_eq!(after_cursor.seq, before_cursor.seq + 1);
-    }
-    #[cfg(not(feature = "memory-authoring-test"))]
     assert_eq!(
         after.project_revision.value(),
         snapshot.project_revision.value() + 1
@@ -686,17 +675,6 @@ fn local_target_picker_creates_one_owned_binding_and_node_and_rejects_old_form()
             .unwrap();
         settle(&mut app, Some(result));
         let after = app.project_controller.blueprint_snapshot().unwrap();
-        #[cfg(feature = "memory-authoring-test")]
-        {
-            let before_cursor = snapshot
-                .edit_cursor
-                .expect("real memory-first author cursor");
-            let after_cursor = after.edit_cursor.expect("real accepted author cursor");
-            assert_eq!(after.project_revision, snapshot.project_revision);
-            assert_eq!(after_cursor.session, before_cursor.session);
-            assert_eq!(after_cursor.seq, before_cursor.seq + 1);
-        }
-        #[cfg(not(feature = "memory-authoring-test"))]
         assert_eq!(
             after.project_revision.value(),
             snapshot.project_revision.value() + 1

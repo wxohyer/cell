@@ -14,13 +14,6 @@ pub(crate) fn read(controller: &mut ProjectController, asset: AssetId) {
         let lease = lease(controller);
         controller.request_render_recipe_author(Some(asset), lease);
         if let Some(result) = controller.poll_async() {
-            #[cfg(feature = "memory-authoring-test")]
-            let bounded_activation_retry = result.error_code
-                == Some(ProjectControllerErrorCode::Session(
-                    ProjectSessionErrorCode::Busy,
-                ))
-                && controller.authoring_activation_retry_scheduled();
-            #[cfg(not(feature = "memory-authoring-test"))]
             let bounded_activation_retry = false;
             // A real recovery/read mutex can defer a newly rebound port's capability
             // probe. Let only its already scheduled bounded retry run; terminal Busy,
@@ -119,30 +112,6 @@ async fn apply_request(
 ) -> super::super::render_recipe_author::RecipeWriteResult {
     use super::super::render_recipe_author::RecipeWriteResult;
     let session = controller.session.as_ref().unwrap();
-    #[cfg(feature = "memory-authoring-test")]
-    if controller.scene.authoring_mode == ProjectAuthoringMode::Session {
-        let command = cell_id::SystemIdGenerator.generate();
-        let cursor = controller
-            .render_recipe_author
-            .key
-            .as_ref()
-            .unwrap()
-            .cursor
-            .unwrap();
-        let plan = super::super::render_recipe_author::prepare_recipe_session_request(
-            session.as_ref(),
-            request,
-            cursor,
-            command,
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        return RecipeWriteResult::SessionAttempted {
-            command,
-            result: session.apply_prepared_session_edit(plan).await,
-        };
-    }
     let plan = request
         .prepare(
             session.as_ref(),
@@ -195,10 +164,6 @@ fn recipe_author_controller_full_definition_once_save_and_reopen() {
     let (dir, mut controller, asset) = fixture("RecipeAuthorRoundtrip");
     let session = controller.session.clone().unwrap();
     let before = session.history_state().unwrap();
-    #[cfg(feature = "memory-authoring-test")]
-    let original_cursor = session.author_cursor().unwrap().unwrap();
-    #[cfg(feature = "memory-authoring-test")]
-    let published_revision = session.current_explorer_snapshot().unwrap().generation;
     let requested = request(&controller, asset, 1.25);
     let definition = requested.definition.clone();
     let initial = controller.apply_render_recipe_author(requested);
@@ -211,17 +176,6 @@ fn recipe_author_controller_full_definition_once_save_and_reopen() {
         session.history_state().unwrap().undo_len,
         before.undo_len + 1
     );
-    #[cfg(feature = "memory-authoring-test")]
-    {
-        assert_eq!(
-            session.author_cursor().unwrap().unwrap().seq,
-            original_cursor.seq + 1
-        );
-        assert_eq!(
-            session.current_explorer_snapshot().unwrap().generation,
-            published_revision
-        );
-    }
     read(&mut controller, asset);
     let author = controller.cached_render_recipe_author(asset).unwrap();
     assert!(author.document.dirty);
@@ -300,77 +254,6 @@ fn recipe_author_rejects_stale_view_options_and_author_without_transactions() {
 }
 
 #[test]
-#[cfg(feature = "memory-authoring-test")]
-fn recipe_author_frozen_cursor_rejects_an_unrelated_unsaved_edit_without_rebase() {
-    pollster::block_on(async {
-        let (_dir, mut controller, asset) = fixture("RecipeFrozenCursor");
-        let session = controller.session.clone().unwrap();
-        let request = request(&controller, asset, 1.);
-        let cursor = controller
-            .render_recipe_author
-            .key
-            .as_ref()
-            .unwrap()
-            .cursor
-            .unwrap();
-        let before = controller
-            .cached_render_recipe_author(asset)
-            .unwrap()
-            .document
-            .clone();
-        let plan = session
-            .prepare_session_edit(
-                cell_id::SystemIdGenerator.generate(),
-                ProjectCommand::CreateFolder {
-                    parent: ProjectEntryRef::Project {
-                        id: request.version.project,
-                    },
-                    name: "Concurrent unsaved".into(),
-                },
-                "Advance author cursor only".into(),
-                request.version.project_revision,
-                cursor,
-            )
-            .await
-            .unwrap();
-        let accepted = session.apply_prepared_session_edit(plan).await.unwrap();
-        assert_eq!(
-            accepted.status,
-            cell_project::ProjectSessionEditStatus::AcceptedInSession
-        );
-        assert_eq!(
-            accepted.published_revision,
-            request.version.project_revision
-        );
-        let history = session.history_state().unwrap();
-        let error = super::super::render_recipe_author::prepare_recipe_session_request(
-            session.as_ref(),
-            &request,
-            cursor,
-            cell_id::SystemIdGenerator.generate(),
-        )
-        .await
-        .err()
-        .expect("the original cursor must remain binding");
-        assert_eq!(error.code(), ProjectSessionErrorCode::RevisionConflict);
-        assert_eq!(
-            controller.apply_render_recipe_author(request).error_code,
-            Some(ProjectControllerErrorCode::Session(
-                ProjectSessionErrorCode::RevisionConflict
-            )),
-        );
-        assert_eq!(session.history_state().unwrap(), history);
-        assert_eq!(
-            controller
-                .cached_render_recipe_author(asset)
-                .unwrap()
-                .document,
-            before
-        );
-    });
-}
-
-#[test]
 fn recipe_author_late_applied_is_consumed_and_unknown_apply_is_not_rejected_or_retried() {
     pollster::block_on(async {
         let (_dir, mut controller, asset) = fixture("RecipeLateAndUnknown");
@@ -379,21 +262,7 @@ fn recipe_author_late_applied_is_consumed_and_unknown_apply_is_not_rejected_or_r
         let request = request(&controller, asset, 1.5);
         let version = request.version;
         let lease = request.lease;
-        let mut applied = apply_request(&controller, &request).await;
-        #[cfg(feature = "memory-authoring-test")]
-        if let super::super::render_recipe_author::RecipeWriteResult::SessionAttempted {
-            result: Ok(accepted),
-            ..
-        } = &mut applied
-        {
-            // An accepted author edit stays successful even if recovery persistence warns.
-            accepted
-                .diagnostics
-                .push(cell_project::ProjectDiagnostic::new(
-                    ProjectErrorCode::RecoveryRequired,
-                    "accepted; recovery checkpoint needs attention",
-                ));
-        }
+        let applied = apply_request(&controller, &request).await;
         controller.active_document = None;
         let result =
             controller.finish_render_recipe_author_apply(version, lease, session.clone(), applied);
@@ -417,12 +286,6 @@ fn recipe_author_late_applied_is_consumed_and_unknown_apply_is_not_rejected_or_r
             "injected lost reply",
             "unknown",
         );
-        #[cfg(feature = "memory-authoring-test")]
-        let unknown = super::super::render_recipe_author::RecipeWriteResult::SessionAttempted {
-            command: cell_id::SystemIdGenerator.generate(),
-            result: Err(lost),
-        };
-        #[cfg(not(feature = "memory-authoring-test"))]
         let unknown = super::super::render_recipe_author::RecipeWriteResult::Attempted {
             command: cell_id::SystemIdGenerator.generate(),
             ticket: None,
@@ -437,18 +300,6 @@ fn recipe_author_late_applied_is_consumed_and_unknown_apply_is_not_rejected_or_r
             RecipeSubmissionResult::Unknown(_)
         ));
         let history = session.history_state().unwrap();
-        #[cfg(feature = "memory-authoring-test")]
-        {
-            assert!(!controller.can_recover_render_recipe_write());
-            assert_eq!(
-                controller
-                    .recover_render_recipe_write_and_reset_history()
-                    .error_code,
-                Some(ProjectControllerErrorCode::Session(
-                    ProjectSessionErrorCode::RecoveryRequired
-                ))
-            );
-        }
         assert_eq!(
             controller.apply_render_recipe_author(request).error_code,
             Some(ProjectControllerErrorCode::Session(

@@ -29,19 +29,11 @@ mod state;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui_clipboard_tests.rs"]
 mod clipboard_tests;
-#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
-#[path = "ui_publication_handoff_tests.rs"]
-mod publication_handoff_tests;
-#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
-#[path = "ui_snapshot_qualification_tests.rs"]
-mod snapshot_qualification_tests;
 pub use state::UiAuthorSnapshot;
 pub(crate) use state::UiResourceAuthorContext;
 pub(super) use state::{
     UiControllerState, UiRequestKey, UiResourceSubmitResult, UiResourceSubmitSource, UiTaskEvent,
 };
-#[cfg(feature = "memory-authoring-test")]
-pub(super) use state::{ordinary_ui_node_update, ordinary_ui_target};
 
 // 子模块内部共享状态与辅助函数，仅对 `ui_author::*` 可见。
 use state::*;

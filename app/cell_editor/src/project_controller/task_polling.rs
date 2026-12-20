@@ -54,33 +54,7 @@ impl ProjectController {
         }
     }
 
-    #[cfg(feature = "memory-authoring-test")]
-    pub(super) fn record_session_accepted(
-        &mut self,
-        project: ProjectId,
-        session: ProjectSessionHandle,
-        result: &cell_project::ProjectSessionEditResult,
-    ) {
-        if self
-            .session
-            .as_ref()
-            .is_some_and(|current| ProjectSessionHandle::ptr_eq(current, &session))
-        {
-            self.observe_accepted_publication(result);
-            self.advance_session_projection_cursors(result);
-        }
-        self.session_recovery.accepted(project, session, result);
-    }
 
-    #[cfg(feature = "memory-authoring-test")]
-    pub(super) fn record_session_published(
-        &mut self,
-        project: ProjectId,
-        session: ProjectSessionHandle,
-        through: cell_project::ProjectEditCursor,
-    ) {
-        self.session_recovery.published(project, &session, through);
-    }
 
     pub fn poll_async(&mut self) -> Option<ProjectControllerOutcome> {
         self.poll_async_impl(true)
@@ -106,10 +80,6 @@ impl ProjectController {
         if let Some(outcome) = self.service_package_import_cleanup() {
             return Some(outcome);
         }
-        #[cfg(feature = "memory-authoring-test")]
-        if let Some(outcome) = self.service_import_unknown_observation() {
-            return Some(outcome);
-        }
         if let Some(outcome) = self.poll_recent_projects() {
             return Some(outcome);
         }
@@ -117,60 +87,7 @@ impl ProjectController {
         // Personal-state readiness is observed through its status and Host wake,
         // never through the project/author command completion channel.
         self.poll_breakpoint_configuration();
-        #[cfg(feature = "memory-authoring-test")]
-        if let Some(outcome) = self.poll_scene_snapshot_validation() {
-            return Some(outcome);
-        }
-        #[cfg(feature = "memory-authoring-test")]
-        if let Some(outcome) = self.poll_authoring_activation_retry() {
-            return Some(outcome);
-        }
-        #[cfg(not(feature = "memory-authoring-test"))]
         let _ = allow_publication;
-        #[cfg(feature = "memory-authoring-test")]
-        if allow_publication
-            && !self.has_pending_operation()
-            && !self.session_save_pending()
-            && let Some(project) = self.current_project_id()
-            && let Some((session, cursor)) = self
-                .session_recovery
-                .take_save_due(project, self.author_interaction_active)
-        {
-            let revision = self
-                .document_revision
-                .unwrap_or(cell_project::ProjectRevision::INITIAL);
-            let source = session.clone();
-            let command_id = cell_id::SystemIdGenerator.generate();
-            let observation = crate::authoring_diagnostics::bind_capture();
-            return Some(self.dispatch_session_save(
-                move || async move {
-                    let _autosave_observation = observation.map(|capture| {
-                        capture
-                            .span(
-                                cell_project::diagnostics::ProjectPerformanceStage::UiAutosave,
-                                Some(command_id),
-                            )
-                            .with_recovery_cursor(cursor)
-                    });
-                    let result = source
-                        .save_all_session_edits_with_history(
-                            command_id,
-                            "自动保存项目".into(),
-                            revision,
-                            cursor,
-                            cell_project::ProjectSessionSaveHistory::Preserve,
-                        )
-                        .await;
-                    ProjectTaskEvent::SessionAutosaved {
-                        project,
-                        session: source,
-                        cursor,
-                        result,
-                    }
-                },
-                "正在后台保存项目…".into(),
-            ));
-        }
         #[cfg(feature = "pathtrace")]
         if let Some(outcome) = self.service_trace_recipe_preview() {
             return Some(outcome);
@@ -178,21 +95,6 @@ impl ProjectController {
         #[cfg(feature = "pathtrace")]
         if let Some(outcome) = self.service_model_trace_preview() {
             return Some(outcome);
-        }
-        #[cfg(feature = "memory-authoring-test")]
-        let recovery_project = self.current_project_id();
-        #[cfg(feature = "memory-authoring-test")]
-        let recovery_publication_pending =
-            self.session_save_pending() || self.external_command_pending;
-        #[cfg(feature = "memory-authoring-test")]
-        if let Some(error) = self
-            .session_recovery
-            .tick_with_publication(recovery_project, recovery_publication_pending)
-        {
-            self.browser_state_warnings.push_back(controller_error(
-                ProjectControllerErrorCode::Internal,
-                format!("恢复日志同步失败：{error}"),
-            ));
         }
         self.resource_cache.wake_cancelled_waiters();
         // Cancellation only retires disposable work. Keep its already qualified
@@ -206,23 +108,9 @@ impl ProjectController {
         let drained_thumbnails = self.asset_thumbnails.qualified_scope();
         let cancelled_reads_drained = self.schedule_read_priority();
         self.collect_browser_state_completions();
-        #[cfg(feature = "memory-authoring-test")]
-        if let Some(event) = self.session_saves.poll() {
-            return Some(match event {
-                Ok(event) => self.apply_task_event(event),
-                Err(error) => {
-                    self.apply_task_failure(ProjectTaskFailure::Internal(error.to_string()))
-                }
-            });
-        }
         if let Some(event) = self.tasks.poll() {
             let mut result = match event {
                 Ok(event) => {
-                    #[cfg(feature = "memory-authoring-test")]
-                    {
-                        self.apply_authoring_task_event(event)
-                    }
-                    #[cfg(not(feature = "memory-authoring-test"))]
                     {
                         self.apply_task_event(event)
                     }
@@ -248,12 +136,6 @@ impl ProjectController {
             } else if let Some(queued) = self.start_queued_blueprint_edit() {
                 result = queued;
             }
-            #[cfg(feature = "memory-authoring-test")]
-            let original_blueprint_receipt = result
-                .blueprint_submission
-                .as_deref()
-                .filter(|_| result.error_code.is_none())
-                .and_then(|submission| self.blueprint_receipt_for_submission(submission));
             // 目录回执已移除当前页时，先交付删除结果，让标签同步统一关闭旧页并选择相邻页。
             // 否则会在关闭前重读刚删掉的资源，把已接受的命令覆写成 NotFound。
             if self.author_read_requested()
@@ -268,16 +150,6 @@ impl ProjectController {
                     result.error_code = refresh.error_code;
                     result.discard_submitted_edit = true;
                 } else {
-                    #[cfg(feature = "memory-authoring-test")]
-                    if original_blueprint_receipt.is_some()
-                        && original_blueprint_receipt == refresh.blueprint_receipt_progress
-                    {
-                        // Keep the original command ACK/trace and unrelated effects. Only
-                        // its fully validated result delivery may supersede its wait status.
-                        result.status = refresh.status;
-                        result.model_changed |= refresh.model_changed;
-                        result.blueprint_receipt_progress = refresh.blueprint_receipt_progress;
-                    }
                 }
             }
             return Some(result);
@@ -286,12 +158,6 @@ impl ProjectController {
             return Some(result);
         }
         if self.effect_author_queued() {
-            return self.browser_state_warnings.pop_front();
-        }
-        #[cfg(feature = "memory-authoring-test")]
-        if self.scene.authoring_error.is_some() {
-            // Receipts above still drain. A capability latch is not another
-            // reader and cannot bypass its retry deadline/budget through refresh.
             return self.browser_state_warnings.pop_front();
         }
         if let Some(result) = self.start_queued_scene_edit(&ProjectControllerOutcome::default()) {

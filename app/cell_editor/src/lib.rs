@@ -45,8 +45,6 @@ pub mod frozen_sync_input;
 pub(crate) use cell_editor_host::function_library_catalog;
 pub use cell_editor_host::function_package_execution;
 mod function_package_picker;
-#[cfg(all(unix, not(target_arch = "wasm32"), feature = "memory-authoring-test"))]
-pub use cell_editor_host::headless;
 #[cfg(all(unix, not(target_arch = "wasm32"), feature = "headless-runtime"))]
 pub mod headless_runtime;
 mod library_diagnostics;

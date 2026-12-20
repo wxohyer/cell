@@ -169,14 +169,6 @@ impl super::ProjectController {
         // Recovery freezes/acks the same resource Session as author observations.
         // Wait for actual exact-source work, not a dirty state or future timer,
         // before spending the existing cursor-read retry budget.
-        #[cfg(feature = "memory-authoring-test")]
-        if self
-            .session
-            .as_ref()
-            .is_some_and(|source| self.session_recovery.source_operation_in_flight(source))
-        {
-            return true;
-        }
         #[cfg(feature = "pathtrace")]
         if self.model_traces.read_in_flight() {
             return true;
@@ -208,14 +200,6 @@ impl super::ProjectController {
     /// remains held against duplicate dispatch (notably Image). Other lanes remain excluded.
     pub(super) fn read_metadata_admitted(&self, lane: ReadLane) -> bool {
         if self.blueprint_capabilities.worker_pending() || self.asset_creation.worker_pending() {
-            return false;
-        }
-        #[cfg(feature = "memory-authoring-test")]
-        if self
-            .session
-            .as_ref()
-            .is_some_and(|source| self.session_recovery.source_operation_in_flight(source))
-        {
             return false;
         }
         if self.has_pending_operation()

@@ -18,11 +18,6 @@ fn ui_observation_rejects_late_revision_session_cursor_and_identity() {
             ui_editor::layout_document::UiLayoutNode::new("Label"),
         )),
         dirty: false,
-        #[cfg(feature = "memory-authoring-test")]
-        edit_cursor: Some(cell_project::ProjectEditCursor {
-            session: ids.generate(),
-            seq: 3,
-        }),
     };
     controller.active_editor = EditorKind::Ui;
     controller.ui_author.asset = Some(snapshot.asset);
@@ -36,10 +31,6 @@ fn ui_observation_rejects_late_revision_session_cursor_and_identity() {
     )
     .unwrap();
     trace.revision = Some(snapshot.project_revision);
-    #[cfg(feature = "memory-authoring-test")]
-    {
-        trace.cursor = snapshot.edit_cursor;
-    }
     assert!(trace.ready(&controller));
     let mut late = snapshot.clone();
     late.project_revision = cell_project::ProjectRevision::new(8);
@@ -59,16 +50,5 @@ fn ui_observation_rejects_late_revision_session_cursor_and_identity() {
     empty.document = None;
     controller.ui_author.set_test_snapshot(empty);
     assert!(!trace.ready(&controller));
-    #[cfg(feature = "memory-authoring-test")]
-    {
-        let mut newer = snapshot.clone();
-        newer.edit_cursor.as_mut().unwrap().seq += 1;
-        controller.ui_author.set_test_snapshot(newer);
-        assert!(!trace.ready(&controller));
-        let mut foreign = snapshot.clone();
-        foreign.edit_cursor.as_mut().unwrap().session = ids.generate();
-        controller.ui_author.set_test_snapshot(foreign);
-        assert!(!trace.ready(&controller));
-    }
     crate::authoring_diagnostics::stop_capture(&capture);
 }

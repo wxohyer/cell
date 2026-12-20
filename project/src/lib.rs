@@ -8,7 +8,6 @@ extern crate self as cell_project;
 mod access;
 mod budget;
 mod change_set;
-mod entry_origin;
 mod command;
 mod creation_recovery;
 pub use creation_recovery::{
@@ -51,8 +50,6 @@ mod domain_query;
 mod domain_relations;
 mod error;
 mod explorer_projection;
-#[cfg(not(target_arch = "wasm32"))]
-mod external;
 mod external_plan;
 mod history;
 pub use history::{
@@ -105,7 +102,6 @@ mod package_source_read;
 pub mod publication;
 mod remote_http;
 mod resource_operation;
-pub use resource_operation::{ProjectResourceBodyTransition, ProjectResourceTopologyState};
 mod resource_package;
 pub use package_source_read::{ProjectSavedAuthorDocument, ProjectSavedAuthorDocumentRequest};
 mod resource_read;
@@ -144,16 +140,12 @@ pub use lifecycle::{
 mod transaction;
 mod user_state_writer;
 #[cfg(target_arch = "wasm32")]
-mod web_external;
-#[cfg(target_arch = "wasm32")]
 mod web_lease;
 #[cfg(target_arch = "wasm32")]
 mod web_session;
 
 pub use access::ProjectAccessMode;
-pub use change_set::{
-    ProjectChangeSet, ProjectDependencyImpact, project_domain_delta_shell_upper_bound,
-};
+pub use change_set::project_domain_delta_shell_upper_bound;
 pub use command::{
     ProjectCommand, ProjectCommandId, ProjectCommandRequest, ProjectCommandResult,
     ProjectCommandStatus, ProjectImportFile,
@@ -190,8 +182,6 @@ pub use explorer_projection::{
     project_browser_snapshot_from_explorer_snapshot, project_browser_snapshot_from_resource_state,
     project_explorer_snapshot, project_explorer_snapshot_from_resource_state,
 };
-#[cfg(not(target_arch = "wasm32"))]
-pub use external::{DesktopProjectWatcher, ProjectExternalChangeError, ProjectExternalChangeState};
 pub use history::{
     ASSET_QUERY_MAX_BYTES, ASSET_QUERY_MAX_LIMIT, ASSET_QUERY_MAX_SCANNED,
     ASSET_QUERY_SCHEMA_VERSION, AuthorizedAssetEntry, ProjectAssetPage, ProjectAssetQuery,
@@ -222,8 +212,8 @@ pub use remote_http::{
     http_remote_gateway_handle,
 };
 pub use resource_operation::{
-    ProjectResourceOperation, ProjectResourceOperationError, ProjectResourceState,
-    ProjectResourceTombstone, ProjectWorkingCopy,
+    ProjectResourceOperationError, ProjectResourceState, ProjectResourceTombstone,
+    ProjectWorkingCopy,
 };
 pub use resource_read::{
     ProjectResourceBlob, ProjectResourceBlobRequest, ProjectSavedPublicationSnapshot,
@@ -252,8 +242,6 @@ pub use store::{WebProjectStoreProvider, web_provider_handle};
 pub use user_state_writer::{
     ProjectUserStateKey, ProjectUserStateWriteCompletion, ProjectUserStateWriter,
 };
-#[cfg(target_arch = "wasm32")]
-pub use web_external::WebProjectGenerationChannel;
 #[cfg(target_arch = "wasm32")]
 pub use web_lease::{WebProjectLeaseError, WebProjectWriteLease};
 #[cfg(target_arch = "wasm32")]

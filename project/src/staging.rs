@@ -19,11 +19,6 @@ pub struct ProjectPublicationReceipt {
     pub head_storage_image: Option<BlobId>,
 }
 
-#[derive(Clone, Debug, Default)]
-pub(crate) struct ExternalPublicationInputs {
-    pub content: std::collections::BTreeMap<String, Option<Vec<u8>>>,
-}
-
 #[allow(clippy::too_many_arguments)]
 #[cfg(target_arch = "wasm32")]
 pub(crate) struct BorrowedStorage<'a, S: ?Sized>(pub(crate) &'a S);

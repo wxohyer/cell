@@ -177,12 +177,6 @@ pub enum ProjectDomainRelationCheck {
     RequireAuthor(Vec<ProjectDomainAssetReference>),
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) struct ProjectRelationEvidence {
-    pub(crate) objects: BTreeMap<BlobId, u64>,
-    pub(crate) assets: BTreeSet<AssetId>,
-}
-
 fn error(code: ProjectErrorCode, message: &str) -> ProjectCommandError {
     ProjectCommandError::new(code, message)
 }

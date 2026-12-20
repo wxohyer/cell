@@ -70,11 +70,6 @@ impl Native {
         Some(())
     }
 
-    #[cfg(test)]
-    pub(crate) fn text(&mut self, text: &str) -> Option<()> {
-        self.add(u64::try_from(text.len()).ok()?.checked_add(32)?)
-    }
-
     pub(crate) fn vector<T>(&mut self, count: usize) -> Option<()> {
         self.add(
             u64::try_from(count)

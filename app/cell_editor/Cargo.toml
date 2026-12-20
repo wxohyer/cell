@@ -20,7 +20,7 @@ audio-demo = []
 three-d-acceptance = []
 image-browser-acceptance = []
 # Compatibility alias for existing integration callers and cfgs, not a runtime switch.
-memory-authoring-test = ["memory-first-authoring", "cell_editor_host/memory-authoring-test", "cell_project/memory-first-authoring", "blueprint_editor/memory-first-authoring", "ui_editor/memory-first-authoring", "scene_editor/memory-first-authoring"]
+memory-authoring-test = ["memory-first-authoring", "cell_editor_host/memory-authoring-test", "cell_project/memory-first-authoring"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]

@@ -6,7 +6,6 @@ description = "Project and semantic editing adapters for Cell 3D documents"
 readme = "README.md"
 
 [features]
-memory-first-authoring = ["blueprint_editor/memory-first-authoring", "cell_project/memory-first-authoring"]
 
 [dependencies]
 blueprint_definition = { workspace = true }

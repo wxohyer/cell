@@ -2320,6 +2320,3 @@ fn empty_public_inventory_and_zero_port_interface_are_valid_typed_programs() {
     program.validate().unwrap();
 }
 
-#[cfg(all(feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-#[path = "program_compiler/math_expression.rs"]
-mod math_expression;

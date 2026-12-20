@@ -4,7 +4,6 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-memory-first-authoring = ["cell_project/memory-first-authoring"]
 
 [dependencies]
 blueprint_compiler = { workspace = true }
@@ -22,7 +21,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
-cell_project = { workspace = true, features = ["packed-object-test-support"] }
+cell_project = { workspace = true }
 cell_blueprint_function = { workspace = true, features = ["macros"] }
 wasm-encoder = { workspace = true }
 serde_json_canonicalizer = { workspace = true }

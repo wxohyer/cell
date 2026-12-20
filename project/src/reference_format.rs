@@ -37,8 +37,6 @@ pub(crate) mod open_preview;
 mod pack_store;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use pack_store::collectible_path_digest;
-#[cfg(feature = "packed-object-test-support")]
-pub use pack_store::stage_packed_records_for_test;
 mod publication;
 mod quota_set;
 pub(crate) use quota_set::QuotaSet;
@@ -76,7 +74,7 @@ pub(crate) use saved_anchor::{
 };
 mod schema;
 
-#[cfg(any(test, feature = "packed-object-test-support"))]
+#[cfg(test)]
 pub use codec::inspect_packed_object_for_test;
 pub(crate) use codec::{
     Budget, BudgetAllowance, ObjectBatch, RegularEventProjectionCommitment, RegularWalShape,

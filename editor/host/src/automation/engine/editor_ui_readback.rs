@@ -204,6 +204,7 @@ impl Automation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cell_id::IdGeneratorExt;
     use cell_project::{
         DesktopProjectStoreProvider, ProjectCommand, ProjectCreateRequest, ProjectLocator,
         ProjectSessionAdapterPort, ProjectSessionCommandPort, ProjectSessionExternalPort,

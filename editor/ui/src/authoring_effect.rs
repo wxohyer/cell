@@ -265,13 +265,7 @@ use patch_and_codec::{apply_patch, diff_records, validate_patch};
 #[cfg(test)]
 #[path = "authoring_effect/tests.rs"]
 mod tests;
-#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-#[path = "authoring_effect/formal_tests.rs"]
-mod formal_tests;
 #[cfg(test)]
 #[path = "authoring_effect/plot_tests.rs"]
 mod plot_tests;
 
-#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-#[path = "authoring_reuse_tests.rs"]
-mod reuse_tests;

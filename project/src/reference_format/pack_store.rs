@@ -443,44 +443,6 @@ pub(super) struct PreparedPack {
 
 /// Stage extra immutable records in a disposable negative test fixture. The
 /// test must explicitly select the returned root in its own candidate HEAD.
-#[cfg(feature = "packed-object-test-support")]
-#[doc(hidden)]
-pub async fn stage_packed_records_for_test<S: AsyncStorage>(
-    storage: &S,
-    expected_head: &[u8],
-    records: &BTreeMap<BlobId, Arc<[u8]>>,
-) -> std::result::Result<BlobId, crate::ProjectCommandError> {
-    use super::{Head, Phase, codec};
-    require(
-        !records.is_empty() && records.len() <= 4096,
-        "packed fixture record count",
-    )?;
-    require(
-        codec::head_bytes(storage).await?.as_deref() == Some(expected_head),
-        "packed fixture source HEAD changed",
-    )?;
-    let mut allowance = Budget::cold();
-    let head: Head = codec::decode(expected_head, Role::PublicationPlan, &mut allowance)?;
-    head.validate()?;
-    require(
-        head.phase == Phase::Ready,
-        "packed fixture source requires Ready HEAD",
-    )?;
-    let pack = PreparedPack::build(
-        storage,
-        head.pack_index,
-        records,
-        &BTreeMap::new(),
-        &mut allowance,
-    )
-    .await?;
-    pack.persist(storage, &mut allowance).await?;
-    require(
-        codec::head_bytes(storage).await?.as_deref() == Some(expected_head),
-        "packed fixture source HEAD changed while staging",
-    )?;
-    Ok(pack.root)
-}
 
 impl PreparedPack {
     /// Rewrite the selected index from prevalidated live entries. Copy sparse

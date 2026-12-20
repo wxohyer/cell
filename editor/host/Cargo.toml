@@ -11,9 +11,6 @@ default = []
 all-widgets = ["ui_editor/all-widgets", "cell_publish/all-widgets"]
 memory-first-authoring = [
     "cell_project/memory-first-authoring",
-    "blueprint_editor/memory-first-authoring",
-    "ui_editor/memory-first-authoring",
-    "scene_editor/memory-first-authoring",
 ]
 memory-authoring-test = ["memory-first-authoring"]
 

@@ -10,8 +10,6 @@ readme = "README.md"
 memory-first-authoring = []
 # Native QA handshake only; holds the real mutex without exposing resource data.
 resource-mutex-test-support = []
-# Read-only envelope inspection for cross-crate format fixtures.
-packed-object-test-support = []
 
 [dependencies]
 cell_graphics = { workspace = true }

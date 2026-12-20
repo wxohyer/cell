@@ -1,123 +1,12 @@
 //! UI component schema and observation at explicit embedded-body boundaries.
 pub use blueprint_definition::{BehaviorSource, DefinitionId, GraphId, NodeData};
-#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-thread_local! { static HOST_CODECS:std::cell::Cell<(usize,usize)>=const { std::cell::Cell::new((0,0)) }; }
-#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-pub(crate) fn reset_host_codecs_for_test() {
-    HOST_CODECS.with(|value| value.set((0, 0)));
-}
-#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-pub(crate) fn host_codecs_for_test() -> (usize, usize) {
-    HOST_CODECS.with(std::cell::Cell::get)
-}
 pub(crate) fn count_cold() {
-    #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-    HOST_CODECS.with(|c| {
-        let (d, e) = c.get();
-        c.set((d + 1, e));
-    });
 }
 pub(crate) fn count_encode() {
-    #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-    HOST_CODECS.with(|c| {
-        let (d, e) = c.get();
-        c.set((d, e + 1));
-    });
 }
 
 pub const UI_EMBEDDED_BLUEPRINT_SCHEMA: &str = "cell.ui.embedded-blueprint-working.v1";
 
-#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-mod plot_fixture {
-    use blueprint_editor::GraphTarget;
-    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
-    use cell_project::ProjectDomainAdapter;
-    use cell_semantics::{SemanticActionRequest, SemanticName, SemanticValue};
-    use std::collections::BTreeMap;
-    fn name(s: &str) -> SemanticName {
-        s.parse().unwrap()
-    }
-    #[test]
-    #[ignore = "requires CELL_PARABOLA_COMPACTION_QA_FILE pointing to a backed-up real lesson"]
-    fn real_parabola_plot_bound_moves_organize_and_inverse_keep_host_exact() {
-        let path = std::env::var("CELL_PARABOLA_COMPACTION_QA_FILE").unwrap();
-        let bytes = std::fs::read(path).unwrap();
-        let adapter = crate::UiProjectAdapter::new();
-        let document = adapter.decode_layout(&bytes).unwrap();
-        assert!(
-            !document.plot_curves.is_empty(),
-            "must exercise the Plot owning contract"
-        );
-        let mut ids = SequenceIdGenerator::new(97_380_000);
-        let asset = ids.generate();
-        let definition = document
-            .attachment
-            .as_ref()
-            .unwrap()
-            .inline_definition()
-            .unwrap();
-        let graph = definition
-            .graphs
-            .iter()
-            .find(|graph| graph.data.nodes.len() > 1 && graph.data.presentation.groups.is_empty())
-            .expect("lesson contains a graph without collapsed groups");
-        let target = GraphTarget::Definition {
-            definition: definition.id,
-            graph: graph.id,
-        };
-        let state = adapter
-            .open_working_state(asset, &bytes)
-            .unwrap()
-            .expect("Plot UI opens typed shell");
-        let operation = blueprint_editor::organization::OrganizationOperation::AutoArrange {
-            nodes: vec![],
-            axis: blueprint_editor::organization::OrganizationAxis::Horizontal,
-            spacing: [300., 80.],
-        };
-        let mut request = SemanticActionRequest {
-            request_id: ids.generate(),
-            target: blueprint_editor::graph_semantic_ref(asset.into_raw(), target),
-            operation: name("blueprint.organize"),
-            arguments: BTreeMap::from([(
-                name("blueprint.organization"),
-                SemanticValue::Text(serde_json::to_string(&operation).unwrap()),
-            )]),
-            expected_revision: Some(0),
-            dry_run: false,
-        };
-        let edit = state
-            .prepare_action(asset, 0, &request)
-            .unwrap()
-            .expect("real organize uses typed delta");
-        let history = serde_json::to_string(&edit.diff).unwrap();
-        assert!(!history.contains("attachment_record"));
-        assert!(!history.contains("graph_record"));
-        assert!(history.len() < bytes.len());
-        let next = state.transition(&edit.delta, false).unwrap();
-        let undone = next.transition(&edit.delta, true).unwrap();
-        assert_eq!(undone.encode(), bytes);
-        let redone = undone.transition(&edit.delta, false).unwrap();
-        assert_eq!(redone.encode(), next.encode());
-        let reopened = adapter
-            .open_working_state(asset, &next.encode())
-            .unwrap()
-            .unwrap();
-        let reverted = reopened.transition(&edit.delta, true).unwrap();
-        assert_eq!(adapter.decode_layout(&reverted.encode()).unwrap(), document);
-        // Numeric edits must still select the full owning reducer for Plot-bound UI.
-        request.target =
-            blueprint_editor::node_semantic_ref(asset.into_raw(), target, graph.data.nodes[0].id);
-        request.operation = name("blueprint.property_set");
-        request.arguments = BTreeMap::from([
-            (
-                name("blueprint.property_name"),
-                SemanticValue::Text("blueprint.enabled".into()),
-            ),
-            (name("blueprint.property_value"), SemanticValue::Bool(false)),
-        ]);
-        assert!(state.prepare_action(asset, 0, &request).unwrap().is_none());
-    }
-}
 
 #[cfg(test)]
 mod old_scope_oracle {

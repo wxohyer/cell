@@ -50,14 +50,6 @@ pub(super) fn current_rules(adapter: &UiProjectAdapter) -> Option<RuleKey> {
         environment: _,
         ready_environment: _,
         seed_open: _,
-        #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-            transition_reuse_for_test: _,
-        #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-            frozen_save_reuse_for_test: _,
-        #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-            checkpoint_save_reuse_for_test: _,
-        #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-            saved_image_reuse_for_test: _,
         #[cfg(test)]
             body_limit_for_test: _,
     } = adapter;

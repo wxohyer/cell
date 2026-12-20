@@ -818,7 +818,7 @@ pub(crate) fn encode_object_for_test<T: Serialize>(envelope: &Envelope<T>) -> Re
 
 /// Read a bounded structural projection for fixture assertions. Production
 /// consumers must verify references and decode the requested role's DTO.
-#[cfg(any(test, feature = "packed-object-test-support"))]
+#[cfg(test)]
 #[doc(hidden)]
 pub fn inspect_packed_object_for_test(bytes: &[u8]) -> Result<serde_json::Value> {
     require(bytes.len() <= 4 * 1024 * 1024, "QA object byte limit")?;

@@ -560,6 +560,7 @@ mod readback;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cell_id::IdGeneratorExt;
     use cell_project::{
         DesktopProjectStoreProvider, ProjectCreateRequest, ProjectLocator, ProjectStoreProvider,
     };

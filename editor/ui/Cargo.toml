@@ -16,7 +16,6 @@ inspector = ["eui/inspector", "cell_ui_eui/inspector"]
 floating-window = ["eui/floating-window", "cell_ui_eui/floating-window"]
 retainer = ["eui/retainer", "cell_ui_eui/retainer"]
 descriptions = ["eui/descriptions", "cell_ui_eui/descriptions"]
-memory-first-authoring = ["blueprint_editor/memory-first-authoring", "cell_project/memory-first-authoring"]
 
 [dependencies]
 cell_ui_eui = { workspace = true }

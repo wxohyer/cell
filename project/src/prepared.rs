@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 use crate::{
     AuthorizationRequirement, ProjectChange, ProjectChangeSet, ProjectCommandRequest,
     ProjectRevision,
@@ -10,11 +9,15 @@ pub struct PreparedProjectCommand<G = cell_id::SystemIdGenerator> {
     pub(crate) request: ProjectCommandRequest,
     pub(crate) outcome_ticket: crate::ProjectPreparedOutcomeTicket,
     pub(crate) change: ProjectChangeSet,
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     pub(crate) next_ids: G,
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     pub(crate) head: crate::publication::ProjectHead,
     /// Session-local generation of the in-memory author state. Every state replacement
     /// advances it, including a reload that retains the same published revision.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     pub(crate) state_epoch: u64,
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     pub(crate) adapter_count: usize,
     pub(crate) import: Option<crate::import_graph::PreparedImport>,
 }
@@ -73,6 +76,7 @@ pub struct ProjectPreparedCommand {
     pub(crate) body: PreparedCommandBody,
 }
 pub(crate) enum PreparedCommandBody {
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     Local(Box<PreparedProjectCommand>),
     Document(Box<crate::ProjectDocumentPreparedCommand>),
     DocumentProject(Box<crate::document_session::PreparedProjectDocumentCommand>),
@@ -154,6 +158,7 @@ impl ProjectPreparedCommand {
     pub fn affected_assets(&self) -> &[db::AssetId] {
         &self.preview.affected_assets
     }
+    #[cfg(target_arch = "wasm32")]
     pub(crate) fn local(plan: PreparedProjectCommand) -> Self {
         Self {
             preview: ProjectCommandPreview {
@@ -167,6 +172,7 @@ impl ProjectPreparedCommand {
             body: PreparedCommandBody::Local(Box::new(plan)),
         }
     }
+    #[cfg(target_arch = "wasm32")]
     pub(crate) fn into_local(
         self,
     ) -> Result<PreparedProjectCommand, crate::ProjectSessionPortError> {

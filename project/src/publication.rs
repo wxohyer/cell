@@ -1,6 +1,5 @@
 //! Generation publication kernel. Callers own the write lease and domain validation.
 
-#![allow(dead_code)]
 use crate::{ProjectCommitError, ProjectCommitId};
 use cell_storage::{
     AsyncStorage, OperationContext, StorageError, StorageMutation, StorageScheme, VirtualPath,
@@ -91,15 +90,6 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         Self {
             storage,
             head_read_admission: None,
-        }
-    }
-    pub(crate) fn with_head_read_admission(
-        storage: S,
-        admission: Option<crate::ProjectReadAdmissionHandle>,
-    ) -> Self {
-        Self {
-            storage,
-            head_read_admission: admission,
         }
     }
     pub fn storage(&self) -> &S {
@@ -340,48 +330,6 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         .await
     }
 
-    /// Project-owned metadata publication. Generic domain targets remain Content/CAS only.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn prepare_checked_with_project_manifest(
-        &self,
-        id: ProjectCommitId,
-        expected: &ProjectHead,
-        generation: u64,
-        catalog: &[u8],
-        session: &[u8],
-        mutations: &[StorageMutation],
-        expectations: &BTreeMap<VirtualPath, Option<BlobId>>,
-        objects: &BTreeMap<BlobId, u64>,
-        retained: &BTreeMap<BlobId, u64>,
-        manifest: Option<(Vec<u8>, BlobId)>,
-    ) -> Result<PreparedPublication, ProjectCommitError> {
-        let mut targets = mutations.to_vec();
-        let mut expectations = expectations.clone();
-        let has_manifest = manifest.is_some();
-        if let Some((bytes, before)) = manifest {
-            validate_manifest_image(catalog, session, &bytes, expected)?;
-            let target = path("project.json")?;
-            expectations.insert(target.clone(), Some(before));
-            targets.push(StorageMutation::Write {
-                path: target,
-                bytes,
-            });
-        }
-        self.prepare_checked_current(
-            id,
-            Some(expected),
-            generation,
-            catalog,
-            session,
-            &targets,
-            &expectations,
-            objects,
-            retained,
-            has_manifest,
-        )
-        .await
-    }
-
     #[allow(clippy::too_many_arguments)]
     async fn prepare_checked_current(
         &self,
@@ -604,62 +552,6 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         Ok(journals)
     }
 
-    /// Reject invalid current headers and journals before acquiring a writer lease.
-    pub(crate) async fn preflight(&self) -> Result<(), ProjectCommitError> {
-        let head = self
-            .head()
-            .await?
-            .ok_or_else(|| conflict("current project Head missing"))?;
-        self.validate_current_state_headers(&head).await?;
-        // A current header cannot wrap an old ancestor chain.
-        let mut ancestor = head.clone();
-        let mut seen = BTreeSet::new();
-        while let Some(hash) = ancestor.parent_hash {
-            if seen.len() >= 100_000 || !seen.insert(hash) {
-                return Err(conflict("Head ancestry budget/cycle"));
-            }
-            let previous: ProjectHead = serde_json::from_slice(&self.object(hash).await?)?;
-            self.validate_head(&previous)?;
-            if previous.generation.checked_add(1) != Some(ancestor.generation) {
-                return Err(conflict("non-contiguous Head ancestry"));
-            }
-            ancestor = previous;
-        }
-        for journal in self.journals().await? {
-            self.validate_current_state_headers(&journal.after).await?;
-            if let Some(before) = journal.before {
-                self.validate_current_state_headers(&before).await?;
-            }
-        }
-        Ok(())
-    }
-    async fn validate_current_state_headers(
-        &self,
-        head: &ProjectHead,
-    ) -> Result<(), ProjectCommitError> {
-        let catalog: db::ResourceCatalog =
-            serde_json::from_slice(&self.header_object(head.catalog_hash).await?)?;
-        db::validate_catalog(&catalog).map_err(|e| conflict(&e.to_string()))?;
-        #[derive(Deserialize)]
-        struct SessionHeader {
-            schema_version: u32,
-            revision: u64,
-        }
-        let session: SessionHeader =
-            serde_json::from_slice(&self.header_object(head.session_hash).await?)?;
-        if session.schema_version != 1 || session.revision != head.generation {
-            return Err(conflict("unsupported Session or generation mismatch"));
-        }
-        Ok(())
-    }
-    async fn header_object(&self, hash: BlobId) -> Result<Vec<u8>, ProjectCommitError> {
-        let metadata = self.storage.metadata_async(&object_path(hash)?).await?;
-        if metadata.is_directory || metadata.len > 64 * 1024 * 1024 {
-            return Err(conflict("project metadata byte budget exceeded"));
-        }
-        self.read_object_with_limit(hash, 64 * 1024 * 1024, &OperationContext::default())
-            .await
-    }
     pub async fn recover(&self) -> Result<(), ProjectCommitError> {
         if let Some(head) = self.head().await? {
             self.verify_state_objects(&head).await?;

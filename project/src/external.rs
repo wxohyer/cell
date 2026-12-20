@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -81,20 +80,6 @@ impl DesktopProjectWatcher {
                 },
             );
         }
-    }
-
-    pub(crate) fn initialize_from_publication(
-        &mut self,
-        receipt: &crate::ProjectPublicationReceipt,
-    ) {
-        // `new` already captured the complete on-disk image.  A publication receipt
-        // may legitimately contain only the paths written by the last transaction;
-        // dropping every other Content entry would turn a partial receipt into a
-        // false ReloadAvailable report on the first poll.  Reconcile only the exact
-        // images present in the receipt, leaving unlisted paths at their scanned
-        // baseline.  A listed path that changed after publication remains detectable
-        // because acknowledge replaces its baseline with the published image.
-        self.acknowledge(receipt);
     }
 
     #[cfg(test)]
@@ -344,7 +329,7 @@ mod tests {
         fs::write(content.join("written.cell"), b"written").unwrap();
 
         let mut watcher = DesktopProjectWatcher::new(temporary.path()).unwrap();
-        watcher.initialize_from_publication(&crate::ProjectPublicationReceipt {
+        watcher.acknowledge(&crate::ProjectPublicationReceipt {
             paths: BTreeMap::from([(
                 "Content/written.cell".into(),
                 Some(db::BlobId::for_bytes(b"written")),

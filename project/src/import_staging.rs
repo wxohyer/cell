@@ -1,5 +1,4 @@
 //! Explicit, bounded import writes. Prepared commands remain free of persistent writes.
-#![allow(dead_code)]
 use super::*;
 use db::BlobId;
 
@@ -36,6 +35,7 @@ pub struct ImportStats {
 /// Host-owned handle. It cannot be constructed from client IDs or serialized for remote upload.
 #[derive(Clone, Debug)]
 pub struct ImportRun {
+    #[allow(dead_code)]
     binding: Arc<()>,
     id: ImportRunId,
 }

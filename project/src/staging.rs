@@ -1,5 +1,4 @@
 
-#![allow(dead_code)]
 use cell_storage::StorageError;
 use db::BlobId;
 
@@ -17,7 +16,6 @@ pub struct ProjectPublicationReceipt {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ExternalPublicationInputs {
-    pub expected: std::collections::BTreeMap<String, Option<BlobId>>,
     pub content: std::collections::BTreeMap<String, Option<Vec<u8>>>,
 }
 

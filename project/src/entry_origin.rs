@@ -1,7 +1,7 @@
 //! Process-local historical producer association. Not a payload hash/seal,
 //! accepted receipt, permission grant, semantic image or persistent entry ID.
-#![allow(dead_code)]
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum UnprovenReason {
     Constructed,
@@ -9,6 +9,7 @@ pub(crate) enum UnprovenReason {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum EntryOrigin {
+    #[cfg(test)]
     Unproven(UnprovenReason),
     MergedUnproven,
 }

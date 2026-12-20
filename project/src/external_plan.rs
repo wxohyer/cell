@@ -1,5 +1,4 @@
 //! Explicit, hash-bound reception of external author files. No UI or filesystem assumptions.
-#![allow(dead_code)]
 use crate::*;
 use cell_permission::PrincipalContext;
 use db::{
@@ -30,11 +29,15 @@ pub struct ExternalChangeEntry {
 /// Bytes and expected generation are private; callers cannot change a reviewed plan in place.
 #[derive(Debug)]
 pub struct ExternalChangePlan {
+    #[allow(dead_code)]
     pub(crate) command: ProjectCommandId,
     pub(crate) revision: ProjectRevision,
+    #[allow(dead_code)]
     pub(crate) principal: PrincipalContext,
+    #[allow(dead_code)]
     pub(crate) head: publication::ProjectHead,
     entries: Vec<ExternalChangeEntry>,
+    #[allow(dead_code)]
     bytes: BTreeMap<String, Option<Vec<u8>>>,
 }
 impl ExternalChangePlan {
@@ -55,48 +58,5 @@ pub enum ExternalChangeResolution {
     SaveLocalCopy {
         destination: ProjectEntryRef,
     },
-}
-
-fn invalid(message: impl Into<String>) -> ProjectCommandError {
-    ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message)
-}
-fn io(error: impl std::fmt::Display) -> ProjectCommandError {
-    ProjectCommandError::new(ProjectErrorCode::OperationFailed, error.to_string())
-}
-pub(crate) fn authorize(
-    state: &ProjectResourceState,
-    principal: &PrincipalContext,
-    capability: &str,
-    asset: Option<AssetId>,
-) -> Result<(), ProjectCommandError> {
-    authorize_catalog(&state.catalog, principal, capability, asset)
-}
-
-pub(crate) fn authorize_catalog(
-    catalog: &db::ResourceCatalog,
-    principal: &PrincipalContext,
-    capability: &str,
-    asset: Option<AssetId>,
-) -> Result<(), ProjectCommandError> {
-    let required = match asset {
-        Some(asset) => AuthorizationRequirement::asset(catalog, capability, asset),
-        None => AuthorizationRequirement::project(catalog, capability),
-    };
-    if catalog
-        .policies
-        .authorize(cell_permission::AuthorizationRequest {
-            principal,
-            capability: &required.capability,
-            scope: &required.scope,
-        })
-        .is_allowed()
-    {
-        Ok(())
-    } else {
-        Err(ProjectCommandError::new(
-            ProjectErrorCode::PermissionDenied,
-            format!("{} at {} is denied", required.capability, required.scope),
-        ))
-    }
 }
 

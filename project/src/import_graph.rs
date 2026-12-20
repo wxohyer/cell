@@ -1,5 +1,4 @@
 //! Domain-neutral candidate graph. Payloads remain in sealed staging; adapters own formats.
-#![allow(dead_code)]
 use std::collections::BTreeMap;
 
 use db::{AssetId, AssetKind, AssetPath, AssetRevisionId, BlobReference};
@@ -112,7 +111,9 @@ pub struct ImportDocumentContext<'a> {
 }
 
 pub(crate) struct PreparedImport {
+    #[allow(dead_code)]
     pub(crate) seal: crate::SealedImport,
     pub(crate) assets: BTreeMap<CandidateAssetKey, ImportAssetIdentity>,
+    #[allow(dead_code)]
     pub(crate) context: cell_storage::OperationContext,
 }

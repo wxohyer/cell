@@ -1,14 +1,14 @@
 //! 项目变更集门面：定义 ProjectChangeSet 与上界估算结构，并拆分元数据共享、构造方法与权限执行子模块。
 
-#![allow(dead_code)]
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use db::{AssetId, ChangeSet, ChangeSetError, ChangeSetId, ReversibleOperation};
 
+#[cfg(test)]
+use crate::ProjectWorkingCopy;
 use crate::{
     ProjectChange, ProjectResourceOperation, ProjectResourceOperationError, ProjectResourceState,
-    ProjectWorkingCopy,
 };
 
 // History admission uses canonical JSON lengths as part of the existing
@@ -188,7 +188,9 @@ impl std::ops::DerefMut for ProjectChangeSet {
 }
 
 
+#[cfg(test)]
 mod constructors;
+#[cfg(test)]
 impl ProjectChangeSet {
     pub(super) fn constructed(data: ProjectChangeSetData) -> Self {
         Self {

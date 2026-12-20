@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
@@ -88,6 +87,7 @@ fn seed_folder_paths(
 }
 
 impl ProjectResourceState {
+    #[cfg(target_arch = "wasm32")]
     pub(crate) fn has_dirty_author_copies(&self) -> bool {
         self.working_copies
             .values()
@@ -220,45 +220,6 @@ impl ProjectResourceState {
         Ok(())
     }
 
-    /// A successful history move changes current pointers, never erases published history.
-    pub(crate) fn retain_published_history(
-        &mut self,
-        published: &Self,
-    ) -> Result<(), ProjectResourceOperationError> {
-        for (id, revision) in &published.catalog.revisions {
-            if self
-                .catalog
-                .revisions
-                .get(id)
-                .is_some_and(|record| record != revision)
-            {
-                return Err(ProjectResourceOperationError::Invariant(format!(
-                    "immutable revision {id} was changed"
-                )));
-            }
-            self.catalog
-                .revisions
-                .entry(*id)
-                .or_insert_with(|| revision.clone());
-        }
-        for (id, record) in published
-            .catalog
-            .assets
-            .iter()
-            .chain(&published.catalog.retired_assets)
-        {
-            if !self.catalog.assets.contains_key(id) {
-                self.catalog
-                    .retired_assets
-                    .entry(*id)
-                    .or_insert_with(|| record.clone());
-            }
-        }
-        self.catalog
-            .retired_assets
-            .retain(|id, _| !self.catalog.assets.contains_key(id));
-        Ok(())
-    }
 
     pub fn tombstone(&self, target: &ProjectEntryRef) -> Option<&ProjectResourceTombstone> {
         self.tombstones

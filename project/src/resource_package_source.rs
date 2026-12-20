@@ -1,6 +1,5 @@
 //! In-process evidence for the actual resource-exchange closure. No package decoder,
 //! author bytes, execution grant or independent source authority lives here.
-#![allow(dead_code)]
 use super::*;
 use cell_storage::OperationContext;
 use db::{AssetId, AssetRecord, BlobId, ProjectId};
@@ -69,14 +68,12 @@ pub(crate) struct ResourcePackageAssetSource {
 #[derive(Clone, Debug)]
 pub(crate) struct ResourcePackageVersionSource {
     pub id: db::AssetRevisionId,
-    pub asset: AssetId,
     pub blobs: Vec<db::BlobReference>,
 }
 impl ResourcePackageVersionSource {
     pub(crate) fn new(revision: &db::AssetRevision) -> Self {
         Self {
             id: revision.id,
-            asset: revision.asset_id,
             blobs: revision.blobs.clone(),
         }
     }

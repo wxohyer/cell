@@ -3,6 +3,13 @@
 use super::*;
 
 impl ProjectChangeSet {
+    pub(crate) fn is_verified_domain_noop(&self) -> bool {
+        self.verified_domain_noop
+            && self.operations().is_empty()
+            && self.forward_changes.is_empty()
+            && self.reverse_changes.is_empty()
+    }
+
     pub fn authorization_requirements(&self, reverse: bool) -> &[crate::AuthorizationRequirement] {
         if reverse {
             &self.reverse_requirements
@@ -10,179 +17,20 @@ impl ProjectChangeSet {
             &self.forward_requirements
         }
     }
-    pub(crate) fn requirements_for_history(
-        &self,
-        catalog: &db::ResourceCatalog,
-        reverse: bool,
-    ) -> Vec<crate::AuthorizationRequirement> {
-        let capability = if !reverse
-            && matches!(
-                self.capability.as_str(),
-                "project.resource.create"
-                    | "project.resource.import"
-                    | "project.resource.duplicate"
-            ) {
-            "project.resource.restore"
-        } else {
-            &self.capability
-        };
-        let mut requirements = crate::authorization::requirements(
-            catalog,
-            self.operations.operations(),
-            capability,
-            reverse,
-        );
-        requirements.extend(self.settings_read_requirements(catalog));
-        requirements.extend(crate::authorization::history_minimum_requirements(
-            catalog,
-            self.operations(),
-            reverse,
-        ));
-        requirements.extend(
-            if reverse {
-                self.reverse_requirements.iter()
-            } else {
-                self.forward_requirements.iter()
-            }
-            .filter(|requirement| {
-                requirement.capability.as_str() == "asset.view"
-                    || requirement.capability.as_str() == "project.view"
-            })
-            .cloned(),
-        );
-        requirements.sort();
-        requirements.dedup();
-        requirements
-    }
-
-    pub(super) fn settings_read_requirements(
-        &self,
-        catalog: &db::ResourceCatalog,
-    ) -> Vec<crate::AuthorizationRequirement> {
-        self.forward_changes
-            .iter()
-            .filter_map(|change| match change {
-                ProjectChange::ProjectSettingsChanged { before, after } => {
-                    Some((before.main, after.main))
-                }
-                _ => None,
-            })
-            .flat_map(|(before, after)| before.into_iter().chain(after))
-            .map(|asset| crate::AuthorizationRequirement::asset(catalog, "asset.view", asset))
-            .collect()
-    }
-
-    pub(crate) fn with_project_view_requirement(mut self, catalog: &db::ResourceCatalog) -> Self {
-        let required = crate::AuthorizationRequirement::project(catalog, "project.view");
-        self.forward_requirements.push(required.clone());
-        self.reverse_requirements.push(required);
-        self.forward_requirements.sort();
-        self.forward_requirements.dedup();
-        self.reverse_requirements.sort();
-        self.reverse_requirements.dedup();
-        self
-    }
-
-    /// Settings carry the complete main reference even when only an informational field
-    /// changes. Retain that read obligation in prepare/apply and both history directions.
-    pub(crate) fn with_settings_read_requirements(mut self, catalog: &db::ResourceCatalog) -> Self {
-        let requirements = self.settings_read_requirements(catalog);
-        self.forward_requirements
-            .extend(requirements.iter().cloned());
-        self.reverse_requirements.extend(requirements);
-        self.forward_requirements.sort();
-        self.forward_requirements.dedup();
-        self.reverse_requirements.sort();
-        self.reverse_requirements.dedup();
-        self
-    }
-    pub(crate) fn with_semantic_mapping(
-        mut self,
-        mapping: std::collections::BTreeMap<
-            cell_semantics::SemanticRef,
-            cell_semantics::SemanticRef,
-        >,
-    ) -> Self {
-        self.semantic_mapping = mapping.into_iter().collect();
-        self
-    }
+    #[cfg(target_arch = "wasm32")]
     pub(crate) fn semantic_mapping(
         &self,
     ) -> &[(cell_semantics::SemanticRef, cell_semantics::SemanticRef)] {
         &self.semantic_mapping
     }
 
-    pub(crate) fn with_source_reads(
-        mut self,
-        catalog: &db::ResourceCatalog,
-        sources: impl IntoIterator<Item = AssetId>,
-    ) -> Self {
-        self.forward_requirements.extend(
-            sources
-                .into_iter()
-                .map(|asset| crate::AuthorizationRequirement::asset(catalog, "asset.view", asset)),
-        );
-        self.forward_requirements.sort();
-        self.forward_requirements.dedup();
-        self
-    }
-
-    pub(crate) fn with_bidirectional_source_reads(
-        mut self,
-        catalog: &db::ResourceCatalog,
-        sources: impl IntoIterator<Item = AssetId>,
-    ) -> Self {
-        for asset in sources {
-            let requirement = crate::AuthorizationRequirement::asset(catalog, "asset.view", asset);
-            self.forward_requirements.push(requirement.clone());
-            self.reverse_requirements.push(requirement);
-        }
-        self.forward_requirements.sort();
-        self.forward_requirements.dedup();
-        self.reverse_requirements.sort();
-        self.reverse_requirements.dedup();
-        self
-    }
-
-    pub(crate) fn with_additional_requirements(
-        mut self,
-        requirements: Vec<crate::AuthorizationRequirement>,
-    ) -> Self {
-        self.forward_requirements.extend(requirements);
-        self.forward_requirements.sort();
-        self.forward_requirements.dedup();
-        self
-    }
-
-    pub(crate) fn with_new_objects(mut self, objects: BTreeMap<db::BlobId, Vec<u8>>) -> Self {
-        self.new_objects = Arc::new(objects);
-        self
-    }
-    pub(crate) fn new_objects(&self) -> Arc<BTreeMap<db::BlobId, Vec<u8>>> {
-        self.new_objects.clone()
-    }
-
-    pub(crate) fn backup_record(&self) -> serde_json::Value {
-        serde_json::json!({"id": self.id, "label": self.label, "merge_key": self.merge_key,
-            "operations": self.operations(), "forward": self.forward_changes, "reverse": self.reverse_changes,
-            "capability": self.capability, "objects": self.new_objects.keys().collect::<Vec<_>>(),
-            "staged_objects": self.staged_objects.as_ref(),
-            "relation_objects": self.relation_evidence.objects})
-    }
-
-    pub(crate) fn append_operation(&mut self, operation: ProjectResourceOperation) {
-        self.operations.push(operation);
-    }
-
-
     /// 仅冷重放的原单领域constructor，尚未附加StoredEntry/外部来源的局部包装。
     /// 双Diff的深堆另行穷举；typed delta来自已收费codec输入，Full文档须另核共享Arc。
+    #[cfg(test)]
     pub(crate) fn domain_replay_shell_allocation(&self) -> Option<u64> {
         self.domain_replay_shell_allocation_in(true)
     }
-    pub(crate) fn shared_domain_replay_shell_allocation(&self) -> Option<u64> {
-        self.domain_replay_shell_allocation_in(false)
-    }
+    #[cfg(test)]
     pub(super) fn domain_replay_shell_allocation_in(&self, include_diff_owners: bool) -> Option<u64> {
         use crate::budget::Native;
         use std::mem::size_of;

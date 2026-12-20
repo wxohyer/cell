@@ -584,26 +584,46 @@ async fn freeze_recipe_input_impl(
         floating_clean(session, &request, root, &mut budget, &context).await?;
         floating.insert(root.asset, root);
     }
-    let model = Arc::new(
-        AssetResourceSnapshot::load_with_cache(
-            session.as_ref(),
-            root,
-            AssetKind::Model,
-            SceneSnapshotRequest {
-                project: request.project,
-                revision: request.project_revision,
-                limits: budget.limits(),
-                context: context.clone(),
-            },
-            prior
-                .filter(|p| p.model.root == root)
-                .map(|p| p.model.as_ref())
-                .or_else(|| raster_keepalive.as_deref()),
-            cell_3d::display::ResourceDemand::FULL,
-            Some(cache.clone()),
+    let model_request = SceneSnapshotRequest {
+        project: request.project,
+        revision: request.project_revision,
+        limits: budget.limits(),
+        context: context.clone(),
+    };
+    let previous_model = prior
+        .filter(|p| p.model.root == root)
+        .map(|p| p.model.as_ref())
+        .or_else(|| raster_keepalive.as_deref());
+    let (model, frozen_hashes) = if session.document_session().is_some() {
+        let (snapshot, hashes) =
+            crate::project_controller::document_project::saved_asset_snapshot_with_hashes(
+                session.as_ref(),
+                root,
+                AssetKind::Model,
+                model_request,
+                previous_model,
+                cell_3d::display::ResourceDemand::FULL,
+                Some(cache.clone()),
+            )
+            .await?;
+        (Arc::new(snapshot), Some(hashes))
+    } else {
+        (
+            Arc::new(
+                AssetResourceSnapshot::load_with_cache(
+                    session.as_ref(),
+                    root,
+                    AssetKind::Model,
+                    model_request,
+                    previous_model,
+                    cell_3d::display::ResourceDemand::FULL,
+                    Some(cache.clone()),
+                )
+                .await?,
+            ),
+            None,
         )
-        .await?,
-    );
+    };
     budget.snapshot(&model)?;
     floating.extend(model.current_versions.iter().map(|(a, v)| (*a, *v)));
     let mut env = None;
@@ -672,7 +692,12 @@ async fn freeze_recipe_input_impl(
             .chain(s.materials.keys())
             .chain(s.textures.keys())
         {
-            sources.insert(*v, content(&initial, *v)?);
+            let hash = frozen_hashes
+                .as_ref()
+                .and_then(|hashes| hashes.get(v).copied())
+                .map(Ok)
+                .unwrap_or_else(|| content(&initial, *v))?;
+            sources.insert(*v, hash);
         }
     }
     let assets: Vec<_> = std::iter::once(request.asset)
@@ -844,18 +869,42 @@ async fn freeze_recipe_input_impl(
     }
     let final_catalog = current(session, &request, &context, model_preview)?;
     for (v, hash) in &sources {
-        if content(&final_catalog, *v)? != *hash {
+        if frozen_hashes
+            .as_ref()
+            .is_some_and(|hashes| hashes.contains_key(v))
+            && !final_catalog.revisions.contains_key(&v.revision)
+        {
+            if final_catalog
+                .assets
+                .get(&v.asset)
+                .and_then(|a| a.current_revision)
+                != Some(v.revision)
+            {
+                return Err(error(Code::RevisionConflict, "依赖完整保存版已改变"));
+            }
+        } else if content(&final_catalog, *v)? != *hash {
             return Err(error(Code::RevisionConflict, "依赖完整保存版content已改变"));
         }
     }
     for v in floating.values() {
-        if resolve(
+        let Some(asset_entry) = final_catalog.assets.get(&v.asset) else {
+            return Err(error(Code::RevisionConflict, "浮动依赖资产已不存在"));
+        };
+        if frozen_hashes
+            .as_ref()
+            .is_some_and(|hashes| hashes.contains_key(v))
+            && !final_catalog.revisions.contains_key(&v.revision)
+        {
+            if asset_entry.current_revision != Some(v.revision) {
+                return Err(error(Code::RevisionConflict, "浮动依赖current保存版已改变"));
+            }
+        } else if resolve(
             &final_catalog,
             AssetRef {
                 asset: v.asset,
                 revision: None,
             },
-            final_catalog.assets[&v.asset].kind.clone(),
+            asset_entry.kind.clone(),
         )? != *v
         {
             return Err(error(Code::RevisionConflict, "浮动依赖current保存版已改变"));

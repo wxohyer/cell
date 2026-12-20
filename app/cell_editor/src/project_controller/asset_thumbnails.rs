@@ -353,10 +353,19 @@ impl ProjectController {
         self.asset_thumbnails
             .coordinator
             .set_projected_resources(resources);
+        let is_document_project = session.document_session().is_some();
         let visible = self.asset_thumbnails.coordinator.projected_visible();
         self.asset_thumbnails.coordinator.set_visible(visible);
         self.asset_thumbnails
-            .reauthorize_cache(scope, |dependency| dependency.matches(&catalog));
+            .reauthorize_cache(scope, |dependency| {
+                dependency.matches(&catalog)
+                    || (is_document_project
+                        && catalog.assets.get(&dependency.asset).is_some_and(|entry| {
+                            entry.id == dependency.asset
+                                && entry.kind == AssetKind::Material
+                                && entry.current_revision == Some(dependency.revision)
+                        }))
+            });
         let cached = self
             .asset_thumbnails
             .coordinator
@@ -560,24 +569,39 @@ impl ProjectController {
                     result: Ok(ThumbnailReadResult::DiskMiss(None)),
                 };
             }
-            let result = AssetResourceSnapshot::load_with_cache(
-                session.as_ref(),
-                ResourceVersion {
-                    asset: worker_key.asset,
-                    revision: worker_key.revision,
-                },
-                kind,
-                scene_editor::SceneSnapshotRequest {
-                    project: worker_key.project,
-                    revision: worker_key.project_revision,
-                    limits: thumbnail_limits(),
-                    context: context.with_budget(DESCRIPTOR_BYTES + SOURCE_BYTES),
-                },
-                None,
-                cell_3d::display::ResourceDemand::FULL,
-                Some(cache),
-            )
-            .await
+            let version = ResourceVersion {
+                asset: worker_key.asset,
+                revision: worker_key.revision,
+            };
+            let request = scene_editor::SceneSnapshotRequest {
+                project: worker_key.project,
+                revision: worker_key.project_revision,
+                limits: thumbnail_limits(),
+                context: context.with_budget(DESCRIPTOR_BYTES + SOURCE_BYTES),
+            };
+            let result = if session.document_session().is_some() {
+                document_project::saved_asset_snapshot(
+                    session.as_ref(),
+                    version,
+                    kind,
+                    request,
+                    None,
+                    cell_3d::display::ResourceDemand::FULL,
+                    Some(cache),
+                )
+                .await
+            } else {
+                AssetResourceSnapshot::load_with_cache(
+                    session.as_ref(),
+                    version,
+                    kind,
+                    request,
+                    None,
+                    cell_3d::display::ResourceDemand::FULL,
+                    Some(cache),
+                )
+                .await
+            }
             .map(Arc::new)
             .map(|snapshot| ThumbnailReadResult::Snapshot(snapshot, cache_fault));
             ThumbnailReadEvent {

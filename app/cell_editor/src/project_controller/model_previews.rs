@@ -664,34 +664,49 @@ async fn load_preview_with_cache(
         })
     };
     let data = if asset.kind == AssetKind::Model {
-        let snapshot = AssetResourceSnapshot::load_with_cache(
-            session.as_ref(),
-            saved()?,
-            AssetKind::Model,
-            scene_editor::SceneSnapshotRequest {
-                project: key.project,
-                revision: key.project_revision,
-                limits: SceneSnapshotLimits {
-                    max_author_bytes: 0,
-                    max_descriptor_bytes: DESCRIPTOR_BYTES,
-                    max_resource_bytes: MESH_SOURCE_BYTES,
-                    max_resources: 256,
-                    max_blocks: 512,
-                    projection: ProjectionLimits {
-                        max_draws: 1024,
-                        ..Default::default()
-                    },
+        let request = scene_editor::SceneSnapshotRequest {
+            project: key.project,
+            revision: key.project_revision,
+            limits: SceneSnapshotLimits {
+                max_author_bytes: 0,
+                max_descriptor_bytes: DESCRIPTOR_BYTES,
+                max_resource_bytes: MESH_SOURCE_BYTES,
+                max_resources: 256,
+                max_blocks: 512,
+                projection: ProjectionLimits {
+                    max_draws: 1024,
+                    ..Default::default()
                 },
-                context: context
-                    .clone()
-                    .with_budget(DESCRIPTOR_BYTES + MESH_SOURCE_BYTES),
             },
-            None,
-            cell_3d::display::ResourceDemand::FULL,
-            cache.clone(),
-        )
-        .await
-        .map_err(PreviewReadError::from)?;
+            context: context
+                .clone()
+                .with_budget(DESCRIPTOR_BYTES + MESH_SOURCE_BYTES),
+        };
+        let snapshot = if session.document_session().is_some() {
+            document_project::saved_asset_snapshot(
+                session.as_ref(),
+                saved()?,
+                AssetKind::Model,
+                request,
+                None,
+                cell_3d::display::ResourceDemand::FULL,
+                cache.clone(),
+            )
+            .await
+            .map_err(PreviewReadError::from)?
+        } else {
+            AssetResourceSnapshot::load_with_cache(
+                session.as_ref(),
+                saved()?,
+                AssetKind::Model,
+                request,
+                None,
+                cell_3d::display::ResourceDemand::FULL,
+                cache.clone(),
+            )
+            .await
+            .map_err(PreviewReadError::from)?
+        };
         let animations = load_animations(&session, key, &catalog, &context).await?;
         ModelPreviewData::Mesh {
             snapshot: Arc::new(snapshot),
@@ -1860,5 +1875,118 @@ mod tests {
             assert_eq!(reads.load(Ordering::SeqCst), 1);
         }
         assert_eq!(controller.image_authority_for_test(), before);
+    }
+
+    #[test]
+    fn model_preview_and_thumbnail_load_imported_gltf_with_paged_materials_in_document_project() {
+        let (_dir, mut controller) = controller_fixture("ModelPreviewGltfV3");
+        let gltf_dir = tempfile::tempdir().unwrap();
+        let bin: Vec<u8> = [0_f32, 0., 0., 1., 0., 0., 0., 1., 0.]
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        std::fs::write(gltf_dir.path().join("tri.bin"), &bin).unwrap();
+        let gltf_json = serde_json::json!({
+            "asset": { "version": "2.0" },
+            "scene": 0,
+            "scenes": [{ "nodes": [0] }],
+            "nodes": [{ "mesh": 0 }],
+            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "material": 0 }] }],
+            "materials": [{ "pbrMetallicRoughness": { "baseColorFactor": [0.8, 0.4, 0.2, 1.0] } }],
+            "buffers": [{ "uri": "tri.bin", "byteLength": bin.len() }],
+            "bufferViews": [{ "buffer": 0, "byteLength": bin.len() }],
+            "accessors": [{
+                "bufferView": 0,
+                "componentType": 5126,
+                "count": 3,
+                "type": "VEC3",
+                "min": [0.0, 0.0, 0.0],
+                "max": [1.0, 1.0, 0.0]
+            }]
+        });
+        let gltf_path = gltf_dir.path().join("tri.gltf");
+        std::fs::write(&gltf_path, serde_json::to_vec(&gltf_json).unwrap()).unwrap();
+        let source = crate::gltf_source::GltfSource::read_native(&gltf_path).unwrap();
+        let project = controller.current_project_id().unwrap();
+        let imported = controller.scene_import_source_into(
+            source,
+            Some(ProjectEntryRef::Project { id: project }),
+        );
+        assert!(
+            drain_scene_tasks(&mut controller, imported)
+                .iter()
+                .all(|r| r.error_code.is_none())
+        );
+        let asset = controller.material_preview_models()[0].0;
+        controller.request_model_preview(asset);
+        let data = wait_preview(&mut controller, asset);
+        let ModelPreviewData::Mesh { snapshot, .. } = data.as_ref() else {
+            panic!("mesh expected")
+        };
+        assert_eq!(snapshot.root.asset, asset);
+        assert_eq!(snapshot.models.len(), 1);
+        assert_eq!(snapshot.materials.len(), 1);
+
+        // Model thumbnails in V3 must also resolve paged materials cleanly.
+        controller.clear_model_preview();
+        controller.set_visible_asset_thumbnails(&[asset]);
+        assert!(controller.request_idle_asset_thumbnail());
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let ready = loop {
+            controller.poll_async();
+            if let Some((key, thumb_snapshot)) = controller.take_ready_asset_thumbnail() {
+                break (key, thumb_snapshot);
+            }
+            assert!(
+                Instant::now() < deadline,
+                "V3 model thumbnail snapshot did not become ready"
+            );
+            std::thread::yield_now();
+        };
+        assert_eq!(ready.0.asset, asset);
+        assert_eq!(ready.1.materials.len(), 1);
+    }
+
+    #[test]
+    #[ignore = "reads an explicit local .gltf path via CELL_MODEL_PREVIEW_GLTF_PATH"]
+    fn model_preview_external_gltf_path_end_to_end() {
+        let gltf_path = std::path::PathBuf::from(
+            std::env::var_os("CELL_MODEL_PREVIEW_GLTF_PATH")
+                .expect("set CELL_MODEL_PREVIEW_GLTF_PATH"),
+        );
+        let (_dir, mut controller) = controller_fixture("ModelPreviewExternalGltf");
+        let source = crate::gltf_source::GltfSource::read_native(&gltf_path).unwrap();
+        let project = controller.current_project_id().unwrap();
+        let imported = controller.scene_import_source_into(
+            source,
+            Some(ProjectEntryRef::Project { id: project }),
+        );
+        let outcomes = drain_scene_tasks(&mut controller, imported);
+        assert!(
+            outcomes.iter().all(|r| r.error_code.is_none()),
+            "{outcomes:?}"
+        );
+        let asset = controller.material_preview_models()[0].0;
+        controller.request_model_preview(asset);
+        let data = wait_preview(&mut controller, asset);
+        let ModelPreviewData::Mesh {
+            snapshot,
+            animations,
+        } = data.as_ref()
+        else {
+            panic!("mesh expected")
+        };
+        assert_eq!(snapshot.root.asset, asset);
+        assert!(!snapshot.models.is_empty());
+        assert!(!snapshot.materials.is_empty());
+        eprintln!(
+            "external glTF preview OK: models={} materials={} textures={} blocks={} bytes={} clips={}",
+            snapshot.models.len(),
+            snapshot.materials.len(),
+            snapshot.textures.len(),
+            snapshot.blocks.len(),
+            snapshot.stats.unique_resource_bytes,
+            animations.len()
+        );
     }
 }

@@ -353,6 +353,100 @@ pub(super) async fn saved_scene_projection(
     plan.into_complete_snapshot()
 }
 
+/// Saved asset snapshots (e.g. Model, Material) use the same versioned closure as
+/// a published run. In document sessions, paged documents (such as Material) have
+/// no raw-blob entry in the browser directory's `revisions` table, so direct
+/// `AssetResourceSnapshot::load_with_cache` fails when resolving their owners.
+pub(crate) async fn saved_asset_snapshot_with_hashes(
+    session: &dyn ProjectSessionPort,
+    root: cell_3d::projection::ResourceVersion,
+    kind: AssetKind,
+    request: scene_editor::SceneSnapshotRequest,
+    previous: Option<&scene_editor::AssetResourceSnapshot>,
+    demand: cell_3d::display::ResourceDemand,
+    cache: Option<Arc<editor_resources::resource_cache::ResourceCache>>,
+) -> Result<
+    (
+        scene_editor::AssetResourceSnapshot,
+        BTreeMap<cell_3d::projection::ResourceVersion, db::BlobId>,
+    ),
+    ProjectSessionPortError,
+> {
+    use crate::run_input::{RunInputLimits, RunReadPolicy, read_with_backoff, resolve_asset};
+
+    let run_limits = RunInputLimits {
+        assets: request.limits.max_resources.clamp(1, 4096),
+        document_bytes: request.limits.max_descriptor_bytes.clamp(1, 32 * 1024 * 1024),
+        opaque_bytes: request.limits.max_resource_bytes.clamp(1, 128 * 1024 * 1024),
+        total_bytes: request
+            .limits
+            .max_descriptor_bytes
+            .saturating_add(request.limits.max_resource_bytes)
+            .clamp(1, 128 * 1024 * 1024),
+        ..Default::default()
+    };
+    let mut input = resolve_asset(
+        session,
+        root.asset,
+        request.revision,
+        RunReadPolicy::SavedPublished,
+        run_limits,
+        request.context.clone(),
+    )
+    .await?;
+    if input.project != request.project
+        || input.project_revision != request.revision
+        || input.root.asset != root.asset
+        || input.root.pinned != Some(root.revision)
+        || input
+            .assets
+            .get(&input.root)
+            .is_none_or(|source| source.kind != kind || source.saved_revision != input.root.pinned)
+    {
+        return Err(error(
+            ProjectSessionErrorCode::RevisionConflict,
+            "资源的已保存版本已变化",
+        ));
+    }
+    // SelectedDocumentPort rechecks view permissions against its directory. Seed
+    // only these IDs. All content and floating resolutions remain pinned to Saved.
+    for key in input.assets.keys() {
+        read_with_backoff(&request.context, || {
+            session.read_asset_metadata(request.project, key.asset, request.revision)
+        })
+        .await?;
+    }
+    input.payload_bytes_limit = request.limits.max_resource_bytes;
+    let reader = crate::frozen_resource_input::FrozenResourceReader::build(
+        &input, session, input.root, true,
+    )?;
+    let hashes = reader
+        .versions
+        .iter()
+        .map(|(&version, key)| (version, input.assets[key].fingerprint))
+        .collect();
+    let reader = RetryingSceneReadPort::new(&reader);
+    let snapshot = scene_editor::AssetResourceSnapshot::load_with_reader(
+        &reader, root, kind, request, previous, demand, cache,
+    )
+    .await?;
+    Ok((snapshot, hashes))
+}
+
+pub(super) async fn saved_asset_snapshot(
+    session: &dyn ProjectSessionPort,
+    root: cell_3d::projection::ResourceVersion,
+    kind: AssetKind,
+    request: scene_editor::SceneSnapshotRequest,
+    previous: Option<&scene_editor::AssetResourceSnapshot>,
+    demand: cell_3d::display::ResourceDemand,
+    cache: Option<Arc<editor_resources::resource_cache::ResourceCache>>,
+) -> Result<scene_editor::AssetResourceSnapshot, ProjectSessionPortError> {
+    saved_asset_snapshot_with_hashes(session, root, kind, request, previous, demand, cache)
+        .await
+        .map(|(snapshot, _)| snapshot)
+}
+
 pub(super) fn preview_projection_limits() -> cell_3d::projection::ProjectionLimits {
     cell_3d::projection::ProjectionLimits {
         max_document_entities: 1024,

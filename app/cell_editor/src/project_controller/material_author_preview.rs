@@ -800,32 +800,45 @@ async fn load_author_material_preview(
                 "所选Model尚未发布，材质预览不可用",
             )
         })?;
-        Some(Arc::new(
-            scene_editor::AssetResourceSnapshot::load_with_cache(
+        let request = scene_editor::SceneSnapshotRequest {
+            project: key.project,
+            revision: key.revision,
+            limits: scene_editor::SceneSnapshotLimits {
+                max_author_bytes: 8 * 1024 * 1024,
+                max_descriptor_bytes: (8u64 * 1024 * 1024)
+                    .saturating_sub(source.resources().stats.descriptor_bytes_read),
+                max_resource_bytes: (64u64 * 1024 * 1024)
+                    .saturating_sub(source.resources().stats.unique_resource_bytes),
+                max_resources: 128,
+                max_blocks: 256,
+                ..Default::default()
+            },
+            context: context.clone(),
+        };
+        let snapshot = if session.document_session().is_some() {
+            document_project::saved_asset_snapshot(
                 session.as_ref(),
                 ResourceVersion { asset, revision },
                 AssetKind::Model,
-                scene_editor::SceneSnapshotRequest {
-                    project: key.project,
-                    revision: key.revision,
-                    limits: scene_editor::SceneSnapshotLimits {
-                        max_author_bytes: 8 * 1024 * 1024,
-                        max_descriptor_bytes: (8u64 * 1024 * 1024)
-                            .saturating_sub(source.resources().stats.descriptor_bytes_read),
-                        max_resource_bytes: (64u64 * 1024 * 1024)
-                            .saturating_sub(source.resources().stats.unique_resource_bytes),
-                        max_resources: 128,
-                        max_blocks: 256,
-                        ..Default::default()
-                    },
-                    context: context.clone(),
-                },
+                request,
                 None,
                 cell_3d::display::ResourceDemand::GEOMETRY_ONLY,
                 Some(cache),
             )
-            .await?,
-        ))
+            .await?
+        } else {
+            scene_editor::AssetResourceSnapshot::load_with_cache(
+                session.as_ref(),
+                ResourceVersion { asset, revision },
+                AssetKind::Model,
+                request,
+                None,
+                cell_3d::display::ResourceDemand::GEOMETRY_ONLY,
+                Some(cache),
+            )
+            .await?
+        };
+        Some(Arc::new(snapshot))
     } else {
         None
     };

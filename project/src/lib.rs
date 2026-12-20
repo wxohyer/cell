@@ -78,8 +78,6 @@ pub use history::{
 };
 pub use history::{ProjectSettingsSource, ProjectSettingsSourceQuery, ProjectSettingsSourceView};
 /// Unwired P3.0a immutable history codecs; not a supported persistence path.
-pub mod history_objects;
-pub mod history_payloads;
 
 /// Automatic publication retains the author Undo/Redo branch; explicit Save
 /// keeps the existing reversible publication checkpoint.

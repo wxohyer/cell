@@ -24,6 +24,7 @@ pub(super) struct Tombstone {
     pub(super) generation: u64,
     pub(super) acknowledged: bool,
     #[cfg(test)]
+    #[allow(dead_code)]
     pub(super) terminal_at: Instant,
     pub(super) summary: Value,
 }

@@ -23,15 +23,24 @@ fn desktop_provider_owns_workspace_creation_opening_and_user_state() {
     let provider =
         DesktopProjectStoreProvider::with_user_state_root(temporary.path().join("user-state"));
     let root = temporary.path().join("Provider.cell");
-    let session = pollster::block_on(provider.create_project(ProjectCreateRequest {
-        name: "Provider".into(),
-        locator: Some(ProjectLocator::DesktopPath(root.clone())),
-    }))
+    let command: crate::ProjectCommandId =
+        cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator);
+    let session = pollster::block_on(provider.create_document_project(
+        ProjectCreateRequest {
+            name: "Provider".into(),
+            locator: Some(ProjectLocator::DesktopPath(root.clone())),
+        },
+        crate::ProjectDocumentInitialState { main: None, assets: Vec::new() },
+        command,
+    ))
     .unwrap();
-    assert_eq!(session.manifest().name, "Provider");
+    let manifest = session
+        .project_manifest(crate::ProjectDocumentSource::Author)
+        .unwrap();
+    assert_eq!(manifest.name, "Provider");
     assert!(provider.capabilities().persistent_user_state);
 
-    let project = session.manifest().project_id;
+    let project = manifest.project_id;
     pollster::block_on(provider.write_user_state(
         project,
         EXPLORER_VIEW_STATE_KEY,
@@ -44,12 +53,18 @@ fn desktop_provider_owns_workspace_creation_opening_and_user_state() {
     );
 
     drop(session);
-    let reopened = pollster::block_on(provider.open_project(
+    let reopened = pollster::block_on(provider.open_document_project(
         ProjectLocator::DesktopPath(root),
         ProjectAccessMode::Writable,
     ))
     .unwrap();
-    assert_eq!(reopened.manifest().project_id, project);
+    assert_eq!(
+        reopened
+            .project_manifest(crate::ProjectDocumentSource::Author)
+            .unwrap()
+            .project_id,
+        project
+    );
 }
 
 #[cfg(not(target_arch = "wasm32"))]

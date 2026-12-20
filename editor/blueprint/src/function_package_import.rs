@@ -214,60 +214,70 @@ pub async fn prepare_function_package_import_retained(
 mod retained_tests {
     use super::*;
     use std::sync::Arc;
-    struct TestDirectory(std::path::PathBuf);
-    impl Drop for TestDirectory {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+
     struct FailStageAndCleanup {
-        inner: ProjectSessionHandle,
+        manifest: db::ProjectManifest,
+        run_id: cell_project::ImportRunId,
+        execute_calls: std::sync::atomic::AtomicUsize,
     }
     impl ProjectSessionQueryPort for FailStageAndCleanup {
         fn manifest(&self) -> &db::ProjectManifest {
-            self.inner.manifest()
+            &self.manifest
         }
         fn current_explorer_snapshot(
             &self,
         ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
-            self.inner.current_explorer_snapshot()
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "snapshot",
+                "unused in mock",
+            ))
         }
         fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError> {
-            self.inner.history_state()
+            Ok(ProjectHistoryState::default())
         }
         fn current_catalog(&self) -> Result<db::ResourceCatalog, ProjectSessionPortError> {
-            self.inner.current_catalog()
+            Ok(db::ResourceCatalog::new(self.manifest.project_id, self.manifest.name.clone()))
         }
     }
     impl ProjectSessionAdapterPort for FailStageAndCleanup {
         fn register_domain_adapter(
             &self,
-            adapter: Arc<dyn ProjectDomainAdapter>,
+            _adapter: Arc<dyn ProjectDomainAdapter>,
         ) -> Result<(), ProjectSessionPortError> {
-            self.inner.register_domain_adapter(adapter)
+            Ok(())
         }
         fn registered_domain_adapter_count(&self) -> Result<usize, ProjectSessionPortError> {
-            self.inner.registered_domain_adapter_count()
+            Ok(0)
         }
         fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError> {
-            self.inner.registered_domain_names()
+            Ok(Vec::new())
         }
     }
     impl ProjectSessionCommandPort for FailStageAndCleanup {
         fn execute_command(
             &self,
-            command: ProjectCommand,
-            label: String,
+            _command: ProjectCommand,
+            _label: String,
         ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
-            self.inner.execute_command(command, label)
+            self.execute_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async {
+                Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Unsupported,
+                    "execute",
+                    "preparation failure must not execute commands",
+                ))
+            })
         }
         fn begin_import(
             &self,
-            budget: ImportBudget,
-            revision: ProjectRevision,
-            context: OperationContext,
+            _budget: ImportBudget,
+            _revision: ProjectRevision,
+            _context: OperationContext,
         ) -> ProjectSessionFuture<'_, ImportRun> {
-            self.inner.begin_import(budget, revision, context)
+            let run = ImportRun::test_handle(self.run_id);
+            Box::pin(async move { Ok(run) })
         }
         fn stage_import_blob<'a>(
             &'a self,
@@ -299,49 +309,29 @@ mod retained_tests {
     }
     impl ProjectSessionExternalPort for FailStageAndCleanup {
         fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()> {
-            self.inner.reload_external_changes()
+            Box::pin(async { Ok(()) })
         }
     }
     #[test]
     fn retained_function_preparation_failure_returns_original_run_without_accepting_author_state() {
         pollster::block_on(async {
-            let id: db::ProjectId =
-                cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator);
-            let temporary = TestDirectory(std::env::temp_dir().join(format!(
-                "function-retained-{}",
-                id.as_raw().as_uuid().simple()
-            )));
-            std::fs::create_dir_all(&temporary.0).unwrap();
-            let provider =
-                DesktopProjectStoreProvider::with_user_state_root(temporary.0.join("state"));
-            let inner = provider
-                .create_project(ProjectCreateRequest {
-                    name: "retained function".into(),
-                    locator: Some(ProjectLocator::DesktopPath(
-                        temporary.0.join("Function.cell"),
-                    )),
-                })
-                .await
-                .unwrap();
-            let before = (
-                inner.current_catalog().unwrap(),
-                inner.current_explorer_snapshot().unwrap().generation,
-                inner.history_state().unwrap(),
-            );
+            let mut ids = cell_id::SystemIdGenerator;
+            let project_id: db::ProjectId = cell_id::IdGeneratorExt::generate(&mut ids);
+            let run_id: cell_project::ImportRunId = cell_id::IdGeneratorExt::generate(&mut ids);
             let probe = FailStageAndCleanup {
-                inner: inner.clone(),
+                manifest: db::ProjectManifest::new(project_id, "retained function"),
+                run_id,
+                execute_calls: std::sync::atomic::AtomicUsize::new(0),
             };
             let failure = prepare_function_package_import_retained(
                 &probe,
                 include_bytes!(
                     "../../../blueprint_function_wasm/fixtures/function-library-probe.cellfn"
                 ),
-                ProjectEntryRef::Project {
-                    id: inner.manifest().project_id,
-                },
+                ProjectEntryRef::Project { id: project_id },
                 AssetPath::new("Probe.cellfunclib").unwrap(),
                 "Probe".into(),
-                ProjectRevision::new(before.1),
+                ProjectRevision::new(1),
                 OperationContext::default(),
             )
             .await
@@ -354,18 +344,13 @@ mod retained_tests {
             let run = failure
                 .run
                 .expect("cleanup failure must return its original opaque run");
+            assert_eq!(run.id(), run_id);
             assert_eq!(
-                (
-                    inner.current_catalog().unwrap(),
-                    inner.current_explorer_snapshot().unwrap().generation,
-                    inner.history_state().unwrap()
-                ),
-                before
+                probe
+                    .execute_calls
+                    .load(std::sync::atomic::Ordering::SeqCst),
+                0
             );
-            inner
-                .cancel_import(&run, OperationContext::default())
-                .await
-                .unwrap();
         });
     }
 }

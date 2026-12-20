@@ -43,6 +43,14 @@ impl ImportRun {
     pub fn id(&self) -> ImportRunId {
         self.id
     }
+
+    #[doc(hidden)]
+    pub fn test_handle(id: ImportRunId) -> Self {
+        Self {
+            binding: Arc::new(()),
+            id,
+        }
+    }
 }
 /// A reference to a verified chunk in a particular run. It contains no payload bytes.
 #[derive(Clone, Debug)]

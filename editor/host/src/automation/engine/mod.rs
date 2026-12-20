@@ -1765,31 +1765,7 @@ impl Automation {
     }
 }
 
-#[cfg(test)]
-fn test_author_context(app: &Automation, session: &ProjectSessionHandle) -> AuthorContext {
-    SourceLease::capture(session.clone(), 0)
-        .unwrap()
-        .context(&app.instance().instance)
-}
 
-#[cfg(test)]
-fn checked_test_request(
-    app: &Automation,
-    session: &ProjectSessionHandle,
-    generation: u64,
-    request: Request,
-) -> Request {
-    if requires_author_context(&request) {
-        Request::Checked {
-            expected_context: SourceLease::capture(session.clone(), generation)
-                .unwrap()
-                .context(&app.instance().instance),
-            request: Box::new(request),
-        }
-    } else {
-        request
-    }
-}
 
 #[cfg(test)]
 #[path = "tests/result_lifecycle_tests.rs"]

@@ -93,24 +93,6 @@ impl Automation {
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(super) fn start_import(
-        &mut self,
-        path: String,
-        destination: cell_project::ProjectEntryRef,
-        label: String,
-        revision: cell_project::ProjectRevision,
-        id: String,
-        ctx: &HostContext<'_>,
-    ) -> Reply {
-        let source = SourceLease::capture(
-            ctx.session
-                .clone()
-                .ok_or_else(|| BridgeError::new("not_found", "no project session"))?,
-            ctx.session_generation,
-        )?;
-        self.start_import_with_source(path, destination, label, revision, id, ctx, source)
-    }
     pub(super) fn start_import_with_source(
         &mut self,
         path: String,

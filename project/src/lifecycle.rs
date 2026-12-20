@@ -1078,47 +1078,14 @@ mod tests {
         drop(saved_from_v3);
         drop(reopened);
 
-        // 3. Verify ProjectLifecycleCommands::save_project_as_document_project upgrades an open
-        //    v1 project session into a brand-new v3 document project.
-        let v1_session = pollster::block_on(provider.create_project(ProjectCreateRequest {
-            name: "LegacyV1".into(),
-            locator: Some(ProjectLocator::DesktopPath(legacy_root)),
-        }))
-        .expect("create v1 project");
-        let v1_id = v1_session.manifest().project_id;
-        let commands = ProjectLifecycleCommands::trusted_local(&provider);
-        let saved_v3 = pollster::block_on(commands.save_project_as_document_project(
-            v1_session.as_ref(),
-            ProjectCreateRequest {
-                name: "SavedCopy".into(),
-                locator: Some(ProjectLocator::DesktopPath(saved_as_root.clone())),
-            },
-        ))
-        .expect("save v1 project as v3");
-        let saved_v3_manifest = saved_v3
-            .project_manifest(crate::ProjectDocumentSource::Author)
-            .expect("saved v3 manifest");
-        assert_ne!(saved_v3_manifest.project_id, v1_id);
-        assert_eq!(saved_v3_manifest.format, db::DOCUMENT_STORAGE_FORMAT);
-        assert_eq!(
-            saved_v3_manifest.format_version,
-            db::DOCUMENT_STORAGE_VERSION
-        );
-        assert_eq!(saved_v3_manifest.name, "SavedCopy");
-        drop(saved_v3);
-        drop(v1_session);
-
-        let v3_descriptor: serde_json::Value = serde_json::from_slice(
-            &std::fs::read(saved_as_root.join("project.json")).expect("read v3 project.json"),
-        )
-        .expect("parse v3 project.json");
-        assert_eq!(
-            v3_descriptor.get("format").and_then(|v| v.as_str()),
-            Some(db::DOCUMENT_STORAGE_FORMAT)
-        );
-        assert_eq!(
-            v3_descriptor.get("version").and_then(|v| v.as_u64()),
-            Some(u64::from(db::DOCUMENT_STORAGE_VERSION))
-        );
+        // 3. Verify legacy V2 create_project is explicitly rejected on desktop.
+        let _ = &saved_as_root;
+        assert!(matches!(
+            pollster::block_on(provider.create_project(ProjectCreateRequest {
+                name: "LegacyV1".into(),
+                locator: Some(ProjectLocator::DesktopPath(legacy_root)),
+            })),
+            Err(ProjectStoreError::Unsupported { .. })
+        ));
     }
 }

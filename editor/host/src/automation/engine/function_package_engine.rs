@@ -58,29 +58,6 @@ impl Automation {
         self.in_flight = true;
         self.mutating = mutating;
     }
-    #[cfg(test)]
-    pub(super) fn start_function_import(
-        &mut self,
-        path: String,
-        destination: ProjectEntryRef,
-        resource_path: db::AssetPath,
-        display_name: String,
-        revision: ProjectRevision,
-        id: String,
-        ctx: &HostContext<'_>,
-    ) -> Reply {
-        let source = self.function_request_source(PREPARE, &id, ctx, None, revision)?;
-        self.start_function_import_with_source(
-            path,
-            destination,
-            resource_path,
-            display_name,
-            revision,
-            id,
-            ctx,
-            source,
-        )
-    }
     pub(super) fn start_function_import_with_source(
         &mut self,
         path: String,

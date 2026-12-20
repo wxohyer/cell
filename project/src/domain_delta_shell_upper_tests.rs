@@ -7,7 +7,7 @@ fn owning_change(domain: &str, schema: &str, label: &str) -> ProjectChangeSet {
     let mut ids = SequenceIdGenerator::new(0x3dc907);
     let catalog = db::ResourceCatalog::new(ids.generate(), "shell golden");
     let asset = ids.generate();
-    let meta = |revision, dirty| crate::session_recovery::RecoveryCopyMeta {
+    let meta = |revision, dirty| crate::resource_operation::RecoveryCopyMeta {
         domain: domain.into(),
         revision,
         dirty,

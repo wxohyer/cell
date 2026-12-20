@@ -11,8 +11,8 @@ impl ProjectChangeSet {
         catalog: &db::ResourceCatalog,
         asset: AssetId,
         schema: &str,
-        before: crate::session_recovery::RecoveryCopyMeta,
-        after: crate::session_recovery::RecoveryCopyMeta,
+        before: crate::resource_operation::RecoveryCopyMeta,
+        after: crate::resource_operation::RecoveryCopyMeta,
         mut applied: crate::ProjectDomainDeltaResult,
     ) -> Self {
         let operation = ProjectResourceOperation::ApplyDomainDelta {

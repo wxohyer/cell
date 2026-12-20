@@ -8,6 +8,7 @@ extern crate self as cell_project;
 mod access;
 mod budget;
 mod change_set;
+mod entry_origin;
 mod command;
 mod creation_recovery;
 pub use creation_recovery::{
@@ -43,14 +44,11 @@ pub use document_session::{
     ProjectDocumentSessionState, ProjectDocumentSnapshot, ProjectDocumentSource,
     ProjectResourceHistory, ProjectTrashItem,
 };
-mod writer_guard;
-pub use writer_guard::{ProjectExclusiveBackendWriter, ProjectReferenceWriterGuard};
 mod working_document;
 pub use working_document::{ProjectDocumentBytes, ProjectDocumentRootId, WeakProjectDocumentBytes};
 mod domain_extraction;
 mod domain_query;
 mod domain_relations;
-mod entry_origin;
 mod error;
 mod explorer_projection;
 #[cfg(not(target_arch = "wasm32"))]
@@ -90,6 +88,8 @@ mod identity;
 mod import_graph;
 #[cfg(not(target_arch = "wasm32"))]
 mod lease;
+mod writer_guard;
+pub use writer_guard::{ProjectExclusiveBackendWriter, ProjectReferenceWriterGuard};
 mod lifecycle;
 mod prepared;
 mod project_import;
@@ -105,14 +105,12 @@ pub use read_admission::{
 mod object_codec;
 mod package_source_read;
 pub mod publication;
-mod recovery_record_transport;
 mod remote_http;
 mod resource_operation;
 pub use resource_operation::{ProjectResourceBodyTransition, ProjectResourceTopologyState};
 mod resource_package;
 pub use package_source_read::{ProjectSavedAuthorDocument, ProjectSavedAuthorDocumentRequest};
 mod resource_read;
-pub mod session_recovery;
 pub use history::{
     PROJECT_SESSION_CHANGE_PAGE_BYTES, PROJECT_SESSION_INLINE_RECEIPT_BYTES,
     PROJECT_SESSION_RESULT_ROOT_CACHE_BYTES, ProjectAcceptedAuthorRoot, ProjectChangeSetRef,

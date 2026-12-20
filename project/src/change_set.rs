@@ -189,7 +189,14 @@ impl std::ops::DerefMut for ProjectChangeSet {
 
 
 mod constructors;
-mod metadata_and_sharing;
+impl ProjectChangeSet {
+    pub(super) fn constructed(data: ProjectChangeSetData) -> Self {
+        Self {
+            data: Arc::new(data),
+            origin: crate::entry_origin::EntryOrigin::Unproven(crate::entry_origin::UnprovenReason::Constructed),
+        }
+    }
+}
 mod requirements_and_apply;
 
 

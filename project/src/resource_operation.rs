@@ -49,6 +49,23 @@ pub struct ProjectResourceState {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RecoveryCopyMeta {
+    pub domain: String,
+    pub revision: u64,
+    pub dirty: bool,
+}
+
+impl From<&ProjectWorkingCopy> for RecoveryCopyMeta {
+    fn from(copy: &ProjectWorkingCopy) -> Self {
+        Self {
+            domain: copy.domain.clone(),
+            revision: copy.revision,
+            dirty: copy.dirty,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectWorkingCopy {
     pub domain: String,
     pub revision: u64,
@@ -347,8 +364,8 @@ pub enum ProjectResourceOperation {
     ApplyDomainDelta {
         asset: AssetId,
         schema: String,
-        before: crate::session_recovery::RecoveryCopyMeta,
-        after: crate::session_recovery::RecoveryCopyMeta,
+        before: RecoveryCopyMeta,
+        after: RecoveryCopyMeta,
         delta: serde_json::Value,
         reversed: bool,
     },
@@ -942,7 +959,7 @@ impl ProjectResourceOperation {
                         "incremental working copy missing".into(),
                     )
                 })?;
-                if crate::session_recovery::RecoveryCopyMeta::from(&*copy) != *expected {
+                if RecoveryCopyMeta::from(&*copy) != *expected {
                     return Err(ProjectResourceOperationError::StateMismatch(
                         "incremental author metadata changed".into(),
                     ));

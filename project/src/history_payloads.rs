@@ -88,63 +88,6 @@ impl PayloadCodecLimitsV1 {
     }
 }
 
-/// Crate-private shared lexical preflight; no shape/admission or byte identity proof.
-/// Keeps one reviewed scanner for standalone payloads and sequence WAL frames.
-pub(crate) fn preflight_payload_lexical_work(
-    bytes: &[u8],
-    limits: PayloadCodecLimitsV1,
-) -> Result<u64, PayloadError> {
-    bounded::lexical_preflight(bytes, limits).map(|stats| stats.work)
-}
-
-/// Independent archive-data limits. These do not widen any payload/WAL profile.
-pub(crate) struct TransportJsonLimits {
-    pub(crate) bytes: u64,
-    pub(crate) depth: u16,
-    pub(crate) items: u64,
-    pub(crate) work: u64,
-    pub(crate) string_bytes: usize,
-}
-pub(crate) fn preflight_transport_lexical_work(
-    bytes: &[u8],
-    limits: TransportJsonLimits,
-) -> Result<u64, PayloadError> {
-    const MAX_BYTES: u64 = 512 * 1024 * 1024;
-    const MAX_ITEMS: u64 = 16_000_000;
-    require(
-        limits.bytes > 0 && limits.bytes <= MAX_BYTES,
-        "transport bytes profile",
-    )?;
-    require(
-        limits.depth > 0 && limits.depth <= 127,
-        "transport depth profile",
-    )?;
-    require(
-        limits.items > 0 && limits.items <= MAX_ITEMS,
-        "transport items profile",
-    )?;
-    require(
-        limits.work > 0 && limits.work <= MAX_BYTES + MAX_ITEMS,
-        "transport work profile",
-    )?;
-    let strings = u64::try_from(limits.string_bytes).map_err(|_| PayloadError::Overflow)?;
-    require(
-        strings > 0 && strings <= limits.bytes,
-        "transport string profile",
-    )?;
-    bounded::scan_json_lexically(
-        bytes,
-        bounded::LexicalBounds {
-            bytes: limits.bytes,
-            depth: limits.depth,
-            items: limits.items,
-            work: limits.work,
-            string_bytes: limits.string_bytes,
-        },
-    )
-    .map(|stats| stats.work)
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum PayloadError {
     #[error("invalid payload: {0}")]

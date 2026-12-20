@@ -43,9 +43,6 @@ pub use document_session::{
     ProjectDocumentSessionState, ProjectDocumentSnapshot, ProjectDocumentSource,
     ProjectResourceHistory, ProjectTrashItem,
 };
-mod domain_preparation;
-mod reference_format;
-/// Read a bounded immutable record from a disposable fixture's selected packed HEAD.
 mod writer_guard;
 pub use writer_guard::{ProjectExclusiveBackendWriter, ProjectReferenceWriterGuard};
 mod working_document;
@@ -60,8 +57,6 @@ mod explorer_projection;
 mod external;
 mod external_plan;
 mod history;
-mod project_storage_host;
-pub(crate) use history::settings;
 pub use history::{
     PROJECT_FOLDERS_MAX_COUNT, PROJECT_FOLDERS_MAX_CREATE_NAME_BYTES, PROJECT_FOLDERS_MAX_DEPTH,
     PROJECT_FOLDERS_MAX_PATH_BYTES, PROJECT_FOLDERS_MAX_TOTAL_PATH_BYTES,
@@ -97,8 +92,6 @@ mod import_graph;
 mod lease;
 mod lifecycle;
 mod managed;
-#[cfg(not(target_arch = "wasm32"))]
-mod open;
 mod prepared;
 mod project_import;
 mod read_admission;
@@ -114,8 +107,6 @@ mod object_codec;
 mod package_source_read;
 pub mod publication;
 mod recovery_record_transport;
-#[cfg(not(target_arch = "wasm32"))]
-mod registry;
 mod remote_http;
 mod resource_operation;
 pub use resource_operation::{ProjectResourceBodyTransition, ProjectResourceTopologyState};
@@ -139,7 +130,6 @@ pub use resource_package::{
     prepare_resource_package_import_retained, validate_resource_package,
 };
 mod read_retry;
-pub mod retention;
 mod revision;
 pub use read_retry::retry_immutable_session_read;
 #[cfg(all(feature = "resource-mutex-test-support", not(target_arch = "wasm32")))]
@@ -163,8 +153,6 @@ mod user_state_writer;
 mod web_external;
 #[cfg(target_arch = "wasm32")]
 mod web_lease;
-#[cfg(target_arch = "wasm32")]
-mod web_resource_cell;
 #[cfg(target_arch = "wasm32")]
 mod web_session;
 
@@ -215,7 +203,7 @@ pub use history::{
     ASSET_QUERY_SCHEMA_VERSION, AuthorizedAssetEntry, ProjectAssetPage, ProjectAssetQuery,
     ProjectAuthorDocument, ProjectAuthorDocumentRequest, ProjectAuthorRootLease, ProjectEditCursor,
     ProjectEditSessionId, ProjectPreparedCommandOutcome, ProjectPreparedOutcomeTicket,
-    ProjectPreparedOutcomeUnknownReason, ProjectResourceSession, ProjectResourceSessionError,
+    ProjectPreparedOutcomeUnknownReason,
     ProjectSessionAuthorImage, ProjectSessionEditRequest, ProjectSessionEditResult,
     ProjectSessionEditStatus, ProjectSettingsQuery, ProjectSettingsView,
 };
@@ -228,12 +216,7 @@ pub use import_graph::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use lease::{ProjectLeaseError, ProjectLeaseId, ProjectWriteLease, ProjectWriteLeaseRecord};
 #[cfg(not(target_arch = "wasm32"))]
-pub use open::{
-    DesktopProjectCommandError, DesktopProjectOpenError, DesktopProjectSession,
-    finish_idle_project_object_collection,
-};
-#[cfg(not(target_arch = "wasm32"))]
-pub use registry::DesktopProjectSessionRegistry;
+pub fn finish_idle_project_object_collection() {}
 pub use remote_http::{
     HttpRemoteProjectConfig, HttpRemoteProjectGateway, REMOTE_PROJECT_API_VERSION,
     RemoteApplyPreparedRequest, RemoteCommandRequest, RemoteCommandResponse,
@@ -262,7 +245,6 @@ pub use snapshot::{
     ProjectSessionState, ProjectSnapshot,
 };
 pub use staging::{ProjectCommitError, ProjectCommitId};
-pub(crate) use staging::{commit_resource_state, recover_resource_state};
 #[cfg(not(target_arch = "wasm32"))]
 pub use store::DesktopProjectStoreProvider;
 pub use store::{
@@ -273,7 +255,6 @@ pub use store::{
 };
 #[cfg(target_arch = "wasm32")]
 pub use store::{WebProjectStoreProvider, web_provider_handle};
-pub(crate) use transaction::{prepare_commit_working_copy, prepare_resource_change_set};
 pub use user_state_writer::{
     ProjectUserStateKey, ProjectUserStateWriteCompletion, ProjectUserStateWriter,
 };
@@ -290,12 +271,9 @@ pub use web_session::{
 /// Serialized protocol version for project command/snapshot/diff contracts.
 pub const PROJECT_SESSION_SCHEMA_VERSION: u32 = 1;
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod domain_action_source_tests;
 #[cfg(test)]
 mod test_support;
 
-mod copy;
 
 mod authorization;
 pub use authorization::AuthorizationRequirement;

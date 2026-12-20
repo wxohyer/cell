@@ -532,3 +532,78 @@ mod tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod recent_project_tests;
+
+#[derive(Default)]
+pub(crate) struct CreationRegistry(std::sync::Mutex<CreationRegistryInner>);
+
+#[derive(Default)]
+struct CreationRegistryInner {
+    domains: Vec<std::sync::Arc<dyn crate::ProjectDomainAdapter>>,
+    templates: std::collections::BTreeMap<String, std::sync::Arc<dyn ProjectCreationTemplate>>,
+}
+
+impl CreationRegistry {
+    fn store_error(error: impl std::fmt::Display) -> ProjectStoreError {
+        ProjectStoreError::provider_with_code(
+            ProjectStoreErrorCode::InvalidRequest,
+            "configure project provider",
+            error,
+        )
+    }
+
+    pub(crate) fn register_domains(
+        &self,
+        domains: Vec<std::sync::Arc<dyn crate::ProjectDomainAdapter>>,
+    ) -> Result<(), ProjectStoreError> {
+        let mut seen = std::collections::BTreeSet::new();
+        for domain in &domains {
+            if !seen.insert(domain.domain()) {
+                return Err(Self::store_error("duplicate domain adapter"));
+            }
+        }
+        let mut registry = self.0.lock().map_err(Self::store_error)?;
+        registry.domains = domains;
+        Ok(())
+    }
+
+    pub(crate) fn register_template(
+        &self,
+        factory: std::sync::Arc<dyn ProjectCreationTemplate>,
+    ) -> Result<(), ProjectStoreError> {
+        let profile = factory.profile_id();
+        if profile.is_empty()
+            || profile.len() > 128
+            || !profile
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        {
+            return Err(Self::store_error("invalid trusted template profile ID"));
+        }
+        let domains = factory.domain_adapters();
+        let mut registry = self.0.lock().map_err(Self::store_error)?;
+        if registry.templates.contains_key(profile) {
+            return Err(Self::store_error("template profile already registered"));
+        }
+        for domain in domains {
+            if let Some(existing) = registry
+                .domains
+                .iter()
+                .find(|d| d.domain() == domain.domain())
+            {
+                if existing.persistence_descriptor() != domain.persistence_descriptor() {
+                    return Err(Self::store_error("template/provider domain profile mismatch"));
+                }
+            } else {
+                registry.domains.push(domain);
+            }
+        }
+        registry.templates.insert(profile.into(), factory);
+        Ok(())
+    }
+
+    pub(crate) fn domains(
+        &self,
+    ) -> Result<Vec<std::sync::Arc<dyn crate::ProjectDomainAdapter>>, ProjectStoreError> {
+        Ok(self.0.lock().map_err(Self::store_error)?.domains.clone())
+    }
+}

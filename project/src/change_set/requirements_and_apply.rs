@@ -47,9 +47,6 @@ impl ProjectChangeSet {
             .filter(|requirement| {
                 requirement.capability.as_str() == "asset.view"
                     || requirement.capability.as_str() == "project.view"
-                    || self.reference_entry.as_ref().is_some_and(|e| {
-                        matches!(e.effect, crate::reference_format::Effect::AssetPaths { .. })
-                    })
             })
             .cloned(),
         );
@@ -187,23 +184,10 @@ impl ProjectChangeSet {
         self.domain_replay_shell_allocation_in(false)
     }
     pub(super) fn domain_replay_shell_allocation_in(&self, include_diff_owners: bool) -> Option<u64> {
-        use crate::reference_format::native_allocation::Native;
+        use crate::budget::Native;
         use std::mem::size_of;
-        let Self {
-            data,
-            origin,
-            reference_entry,
-            asset_path_catalogs,
-            resource_archives,
-            resource_settings,
-            resource_folders,
-        } = self;
-        if reference_entry.is_some()
-            || asset_path_catalogs.is_some()
-            || resource_archives.is_some()
-            || resource_settings.is_some()
-            || resource_folders.is_some()
-            || !matches!(origin, crate::entry_origin::EntryOrigin::Unproven(_))
+        let Self { data, origin } = self;
+        if !matches!(origin, crate::entry_origin::EntryOrigin::Unproven(_))
         {
             return None;
         }
@@ -373,36 +357,10 @@ impl ReversibleOperation<ProjectResourceState> for ProjectChangeSet {
     type Error = ChangeSetError<ProjectResourceOperationError>;
 
     fn apply(&mut self, target: &mut ProjectResourceState) -> Result<(), Self::Error> {
-        if self.reference_entry.as_ref().is_some_and(|e| {
-            matches!(
-                e.effect,
-                crate::reference_format::Effect::SavedSelection { .. }
-            )
-        }) {
-            return Err(ChangeSetError::Apply {
-                error: ProjectResourceOperationError::StateMismatch(
-                    "Saved selection requires the source-bound reference interpreter".into(),
-                ),
-                rollback_error: None,
-            });
-        }
         self.operations.apply(target)
     }
 
     fn revert(&mut self, target: &mut ProjectResourceState) -> Result<(), Self::Error> {
-        if self.reference_entry.as_ref().is_some_and(|e| {
-            matches!(
-                e.effect,
-                crate::reference_format::Effect::SavedSelection { .. }
-            )
-        }) {
-            return Err(ChangeSetError::Revert {
-                error: ProjectResourceOperationError::StateMismatch(
-                    "Saved selection requires the source-bound reference interpreter".into(),
-                ),
-                restore_error: None,
-            });
-        }
         self.operations.revert(target)
     }
 

@@ -1,12 +1,9 @@
-//! 项目资源会话与操作历史门面：聚合各参考/会话子模块与会话核心状态，并拆分查询、命令准备与提交授权子模块。
+//! 项目会话契约门面：汇总 V3 会话查询、导入、设置、编辑游标与只读视图协议类型。
 
-use cell_id::{IdGenerator, IdGeneratorExt, SystemIdGenerator};
-use cell_permission::{AuthorizationRequest, CapabilityId, PrincipalContext, ScopePath};
-use cell_storage::{AsyncStorage, StorageCapabilities, StorageScheme};
-use db::{HistoryLimits, OperationHistory, OperationHistoryError};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use cell_storage::AsyncStorage;
+use crate::{ProjectCommandError, ProjectCommandRequest, ProjectCommandResult, ProjectErrorCode, ProjectResourceState, ProjectRevision};
 
 #[path = "prepared_outcome.rs"]
 mod prepared_outcome;
@@ -23,59 +20,35 @@ pub use resource_package_source::{
     ResourcePackageSourceEvidence, ResourcePackageSourceHead, ResourcePackageSourcePolicy,
 };
 
-use crate::{
-    ProjectAccessMode, ProjectChange, ProjectChangeSet, ProjectCommand, ProjectCommandError,
-    ProjectCommandRequest, ProjectCommandResult, ProjectCommandStatus, ProjectDiagnostic,
-    ProjectDomainAdapter, ProjectErrorCode, ProjectHistoryState, ProjectResourceState,
-    ProjectRevision, commit_resource_state, prepare_commit_working_copy,
-    prepare_resource_change_set, recover_resource_state,
-};
-
-#[cfg(test)]
-#[path = "session_history_root_tests.rs"]
-mod session_history_root_tests;
-
-
 #[path = "entrypoint.rs"]
 mod entrypoint;
 pub use entrypoint::{ProjectEntrypointPolicy, ProjectEntrypointQuery, ProjectEntrypointView};
+
 #[path = "settings.rs"]
 pub(crate) mod settings;
 pub use settings::{
     ProjectSettingsQuery, ProjectSettingsSource, ProjectSettingsSourceQuery,
     ProjectSettingsSourceView, ProjectSettingsView,
 };
+
 #[path = "asset_query.rs"]
 mod asset_query;
-#[path = "author_read.rs"]
-mod author_read;
-#[path = "extraction_prepare.rs"]
-mod extraction_prepare;
-#[path = "import_prepare.rs"]
-mod import_prepare;
-#[path = "import_staging.rs"]
-mod import_staging;
-#[path = "reference_dependencies.rs"]
-pub(crate) mod reference_dependencies;
-#[path = "reference_import_plan.rs"]
-pub(crate) mod reference_import_plan;
-#[path = "reference_import_proof.rs"]
-pub(crate) mod reference_import_proof;
-#[path = "reference_pin_closure.rs"]
-pub(crate) mod reference_pin_closure;
-#[path = "relation_validation.rs"]
-mod relation_validation;
 pub(crate) use asset_query::bounded_json;
 pub use asset_query::{
     ASSET_QUERY_MAX_BYTES, ASSET_QUERY_MAX_LIMIT, ASSET_QUERY_MAX_SCANNED,
     ASSET_QUERY_SCHEMA_VERSION, AuthorizedAssetEntry, ProjectAssetPage, ProjectAssetQuery,
 };
-#[path = "content_replace.rs"]
-mod content_replace;
-#[path = "save_all.rs"]
-mod save_all;
-#[path = "session_catalog.rs"]
-mod session_catalog;
+
+#[path = "author_read.rs"]
+mod author_read;
+pub use author_read::{ProjectAuthorDocument, ProjectAuthorDocumentRequest};
+
+#[path = "import_staging.rs"]
+mod import_staging;
+pub use import_staging::{
+    ImportBudget, ImportRun, ImportRunId, ImportStats, SealedImport, StagedBlob,
+};
+
 #[path = "session_receipt.rs"]
 mod session_receipt;
 pub use session_receipt::{
@@ -84,67 +57,27 @@ pub use session_receipt::{
     ProjectSessionChangeDelivery, ProjectSessionChangePage, ProjectSessionEditReceipt,
     ProjectSessionResultBytePage,
 };
-#[path = "reference_asset_copy.rs"]
-pub(crate) mod reference_asset_copy;
-#[path = "reference_asset_creation.rs"]
-pub(crate) mod reference_asset_creation;
-#[path = "reference_asset_lifecycle.rs"]
-pub(crate) mod reference_asset_lifecycle;
-#[path = "reference_asset_paths.rs"]
-pub(crate) mod reference_asset_paths;
-#[path = "reference_capabilities.rs"]
-mod reference_capabilities;
-#[path = "reference_resource_archive.rs"]
-pub(crate) mod reference_resource_archive;
-#[path = "reference_resource_paths.rs"]
-pub(crate) mod reference_resource_paths;
-pub use reference_resource_archive::{
-    ProjectResourceArchiveCoverage, ProjectResourceArchiveEntrySummary,
-    ProjectResourceArchiveSource, ProjectResourceArchiveSourceQuery,
-    ProjectResourceArchiveSourceView,
-};
-#[path = "reference_domain_full.rs"]
-pub(crate) mod reference_domain_full;
-#[path = "reference_domain_resource.rs"]
-pub(crate) mod reference_domain_resource;
-#[path = "reference_resource_save.rs"]
-pub(crate) mod reference_resource_save;
-#[path = "reference_resources.rs"]
-pub(crate) mod reference_resources;
-pub use reference_asset_paths::{
-    ProjectAssetPathRecord, ProjectAssetPathsCoverage, ProjectAssetPathsSource,
-    ProjectAssetPathsSourceQuery, ProjectAssetPathsSourceView,
-};
-#[path = "reference_folders.rs"]
-pub(crate) mod reference_folders;
-pub use reference_folders::{
-    PROJECT_FOLDERS_MAX_COUNT, PROJECT_FOLDERS_MAX_CREATE_NAME_BYTES, PROJECT_FOLDERS_MAX_DEPTH,
-    PROJECT_FOLDERS_MAX_PATH_BYTES, PROJECT_FOLDERS_MAX_TOTAL_PATH_BYTES,
-    PROJECT_FOLDERS_OBJECT_BYTES, PROJECT_FOLDERS_QUERY_MAX_BYTES, ProjectFolderTombstone,
-    ProjectFoldersCoverage, ProjectFoldersSource, ProjectFoldersSourceQuery,
-    ProjectFoldersSourceView,
-};
 
-#[path = "reference_settings.rs"]
-pub(crate) mod reference_settings;
-pub use reference_capabilities::{
-    ProjectEffectiveAssetCreationCapability, ProjectEffectiveCapabilities,
-    ProjectEffectiveCapabilitiesQuery, ProjectEffectiveCommandCapability,
-    ProjectEffectiveOperationCapability,
-};
-
-#[path = "reference_lifecycle.rs"]
-mod reference_lifecycle;
-pub(crate) use reference_lifecycle::ReferenceReadAuthority;
 #[path = "session_edit.rs"]
 mod session_edit;
-pub use author_read::{ProjectAuthorDocument, ProjectAuthorDocumentRequest};
-pub use import_staging::{
-    ImportBudget, ImportRun, ImportRunId, ImportStats, SealedImport, StagedBlob,
-};
 pub use session_edit::{
     ProjectAuthorRootLease, ProjectEditCursor, ProjectEditSessionId, ProjectSessionAuthorImage,
     ProjectSessionEditRequest, ProjectSessionEditResult, ProjectSessionEditStatus,
+};
+
+mod contracts;
+pub use contracts::{
+    PROJECT_FOLDERS_MAX_COUNT, PROJECT_FOLDERS_MAX_CREATE_NAME_BYTES, PROJECT_FOLDERS_MAX_DEPTH,
+    PROJECT_FOLDERS_MAX_PATH_BYTES, PROJECT_FOLDERS_MAX_TOTAL_PATH_BYTES,
+    PROJECT_FOLDERS_OBJECT_BYTES, PROJECT_FOLDERS_QUERY_MAX_BYTES, ProjectAssetPathRecord,
+    ProjectAssetPathsCoverage, ProjectAssetPathsSource, ProjectAssetPathsSourceQuery,
+    ProjectAssetPathsSourceView, ProjectEffectiveAssetCreationCapability,
+    ProjectEffectiveCapabilities, ProjectEffectiveCapabilitiesQuery,
+    ProjectEffectiveCommandCapability, ProjectEffectiveOperationCapability, ProjectFolderTombstone,
+    ProjectFoldersCoverage, ProjectFoldersSource, ProjectFoldersSourceQuery,
+    ProjectFoldersSourceView, ProjectResourceArchiveCoverage, ProjectResourceArchiveEntrySummary,
+    ProjectResourceArchiveSource, ProjectResourceArchiveSourceQuery,
+    ProjectResourceArchiveSourceView,
 };
 
 #[allow(dead_code)]
@@ -153,78 +86,4 @@ pub(crate) struct StoredProjectResourceState {
     pub(crate) state: ProjectResourceState,
     pub(crate) published_state: Option<ProjectResourceState>,
     pub(crate) retained: Option<crate::session_refs::RetainedAuthor>,
-}
-
-struct DomainReferenceChange {
-    source: db::AssetId,
-    role: String,
-    targets: std::collections::BTreeSet<(db::AssetId, Option<db::AssetRevisionId>)>,
-}
-
-pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
-    reference: Option<crate::reference_format::Runtime>,
-    storage: crate::project_storage_host::ProjectStorageHost<S>,
-    ids: G,
-    state: ProjectResourceState,
-    revision: ProjectRevision,
-    state_epoch: u64,
-    author_lease_lifecycle: Arc<()>,
-    entrypoint_policy_generation: u64,
-    entrypoint_policies: std::collections::BTreeMap<String, ProjectEntrypointPolicy>,
-    edit_session: ProjectEditSessionId,
-    edit_seq: u64,
-    saved_through_seq: u64,
-    published_state: Option<ProjectResourceState>,
-    // Current consumer satisfies db's stable-charge/clone-isolation contract:
-    // ProjectResourceOperation::transition borrows operation data with &self;
-    // ProjectChangeSet's Arc::make_mut detaches semantic data on replay scratch.
-    // These roots are in-memory ownership, not ChangeSetId/codec EntryId aliases.
-    history: OperationHistory<ProjectChangeSet>,
-    access_mode: ProjectAccessMode,
-    recovery_required: bool,
-    domain_adapters: Vec<Arc<dyn ProjectDomainAdapter>>,
-    last_publication: Option<crate::ProjectPublicationReceipt>,
-    imports: import_staging::ImportRegistry,
-    prepared_outcomes: prepared_outcome::PreparedOutcomes,
-    prepared_publication_fault: Option<prepared_outcome::PreparedPublicationFault>,
-}
-
-
-mod session_commands;
-mod session_commit_and_auth;
-mod session_queries;
-
-use session_commit_and_auth::{
-    history_state, operation_error, persistence_error,
-    require_atomic_replace,
-};
-#[cfg(test)]
-use session_commit_and_auth::require_history_source;
-
-#[cfg(test)]
-mod read_admission_error_tests;
-
-#[derive(Debug, thiserror::Error)]
-pub enum ProjectResourceSessionError {
-    #[error("creation publication result is unknown: {error}")]
-    CreationPublication {
-        error: ProjectCommandError,
-        recovery: crate::ProjectReferencePublicationRecovery,
-    },
-    #[error(transparent)]
-    Command(#[from] ProjectCommandError),
-    #[error(transparent)]
-    Storage(#[from] cell_storage::StorageError),
-    #[error(transparent)]
-    Json(#[from] serde_json::Error),
-    #[error(transparent)]
-    Operation(#[from] crate::ProjectResourceOperationError),
-    #[error(transparent)]
-    Commit(#[from] crate::ProjectCommitError),
-    #[error("resource transaction state schema {actual} is unsupported; expected {expected}")]
-    UnsupportedSchema { expected: u32, actual: u32 },
-    #[error("resource transaction storage must provide writable atomic replacement")]
-    AtomicReplaceRequired,
-    #[error("dirty project session cannot reload external changes")]
-    DirtyExternalReload,
 }

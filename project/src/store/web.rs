@@ -15,7 +15,7 @@ const USER_STATE_DATABASE: &str = "cell-baseline-1-user-state";
 
 pub struct WebProjectStoreProvider {
     registry: WebProjectSessionRegistry,
-    creation: crate::reference_format::CreationRegistry,
+    creation: super::CreationRegistry,
 }
 
 impl WebProjectStoreProvider {

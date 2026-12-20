@@ -765,7 +765,7 @@ pub trait ProjectDomainAdapter: Send + Sync {
         _bytes: &[u8],
         _kind: ProjectDomainFullImageOpenKind,
     ) -> Result<ProjectDomainFullImageOpening, ProjectCommandError> {
-        Err(crate::reference_format::invalid(
+        Err(ProjectCommandError::new(crate::ProjectErrorCode::InvalidRequest, 
             "combined Full opener missing",
         ))
     }
@@ -949,7 +949,7 @@ pub trait ProjectDomainAdapter: Send + Sync {
         _cause: &ProjectDomainVerifiedForwardCause<'_>,
         _budget: &mut dyn ProjectDomainPreparationBudget,
     ) -> Result<ProjectDomainTypedActionUpperBound, ProjectCommandError> {
-        Err(crate::reference_format::invalid(
+        Err(ProjectCommandError::new(crate::ProjectErrorCode::InvalidRequest, 
             "verified forward cause upper missing",
         ))
     }
@@ -966,7 +966,7 @@ pub trait ProjectDomainAdapter: Send + Sync {
         &self,
         _cause: &ProjectDomainVerifiedForwardCause<'_>,
     ) -> Result<ProjectDomainVerifiedForwardDiffs, ProjectCommandError> {
-        Err(crate::reference_format::invalid(
+        Err(ProjectCommandError::new(crate::ProjectErrorCode::InvalidRequest, 
             "verified forward cause hook missing",
         ))
     }

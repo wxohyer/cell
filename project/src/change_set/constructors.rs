@@ -265,86 +265,6 @@ impl ProjectChangeSet {
         Ok(self)
     }
 
-    pub(crate) fn narrow_resource_paths(
-        mut self,
-        catalog: &db::ResourceCatalog,
-        roots: &[(db::AssetPath, db::AssetPath)],
-    ) -> Result<Self, crate::ProjectCommandError> {
-        use crate::reference_format as refs;
-        let mut result = ChangeSet::new(self.id, self.label.clone());
-        for operation in self.operations() {
-            match operation {
-                ProjectResourceOperation::SetFolder { .. } => result.push(operation.clone()),
-                ProjectResourceOperation::SetAsset {
-                    id,
-                    before: Some(old),
-                    after: Some(new),
-                } => {
-                    let mut expected = (**old).clone();
-                    expected.path = new.path.clone();
-                    expected.display_name = new.display_name.clone();
-                    refs::require(expected == **new, "path proposal changed non-path fields")?;
-                    if let Some((before_root, after_root)) = roots.iter().find(|(before, _)| {
-                        old.path
-                            .as_str()
-                            .strip_prefix(before.as_str())
-                            .is_some_and(|s| s.starts_with('/'))
-                    }) {
-                        refs::require(
-                            old.display_name == new.display_name,
-                            "folder rewrite renamed asset leaf",
-                        )?;
-                        let suffix = old
-                            .path
-                            .as_str()
-                            .strip_prefix(before_root.as_str())
-                            .ok_or_else(|| refs::invalid("folder path source"))?;
-                        refs::require(
-                            new.path.as_str().strip_prefix(after_root.as_str()) == Some(suffix),
-                            "folder path target suffix",
-                        )?;
-                        result.push(ProjectResourceOperation::SetFolderAssetPath {
-                            id: *id,
-                            before_root: before_root.clone(),
-                            after_root: after_root.clone(),
-                            before_path: old.path.clone(),
-                            after_path: new.path.clone(),
-                        });
-                    } else {
-                        refs::require(
-                            roots.is_empty(),
-                            "asset path not owned by original Folder root",
-                        )?;
-                        result.push(ProjectResourceOperation::SetAssetPath {
-                            id: *id,
-                            before_path: old.path.clone(),
-                            after_path: new.path.clone(),
-                            before_display_name: old.display_name.clone(),
-                            after_display_name: new.display_name.clone(),
-                        });
-                    }
-                }
-                _ => return Err(refs::invalid("path proposal changed non-path state")),
-            }
-        }
-        self.operations = result;
-        let forward = crate::authorization::requirements(
-            catalog,
-            self.operations(),
-            self.capability(),
-            false,
-        );
-        let reverse =
-            crate::authorization::requirements(catalog, self.operations(), self.capability(), true);
-        self.forward_requirements.extend(forward);
-        self.reverse_requirements.extend(reverse);
-        self.forward_requirements.sort();
-        self.forward_requirements.dedup();
-        self.reverse_requirements.sort();
-        self.reverse_requirements.dedup();
-        Ok(self)
-    }
-
     /// 仅reference资产路径producer使用；不把全Record放进可逆历史覆盖后续发布pin。
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_asset_path_states(
@@ -375,7 +295,7 @@ impl ProjectChangeSet {
                 after: Some(new),
             } = operation
             else {
-                return Err(crate::reference_format::invalid(
+                return Err(crate::ProjectCommandError::new(crate::ProjectErrorCode::InvalidRequest, 
                     "asset path candidate changed non-path state",
                 ));
             };
@@ -383,7 +303,7 @@ impl ProjectChangeSet {
             expected.path.clone_from(&new.path);
             expected.display_name.clone_from(&new.display_name);
             if expected != **new {
-                return Err(crate::reference_format::invalid(
+                return Err(crate::ProjectCommandError::new(crate::ProjectErrorCode::InvalidRequest, 
                     "asset path candidate changed static/publication fields",
                 ));
             }

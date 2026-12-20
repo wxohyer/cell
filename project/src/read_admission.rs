@@ -66,8 +66,6 @@ impl fmt::Debug for ProjectReadAdmissionHandle {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use native::{FiniteFdReadError, finite_fd_read};
-#[cfg(not(target_arch = "wasm32"))]
 mod native {
     use super::*;
     use std::{

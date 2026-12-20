@@ -3,7 +3,7 @@
 use super::*;
 use cell_storage::OperationContext;
 use db::{AssetId, AssetRecord, BlobId, ProjectId};
-use std::{collections::BTreeSet, sync::Weak};
+use std::collections::BTreeSet;
 
 const OPERATION: &str = "verify resource package source";
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -24,10 +24,6 @@ pub struct ResourcePackageSourceHead {
 
 #[derive(Clone, Debug)]
 enum SourceOrigin {
-    Reference {
-        binding: Weak<()>,
-        authority: crate::history::ReferenceReadAuthority,
-    },
     Document {
         session: crate::ProjectEditSessionId,
         head: crate::document_storage::control::DocumentStorageHead,
@@ -53,13 +49,10 @@ impl ResourcePackageSourceHead {
             return false;
         }
         match (&self.origin, &other.origin) {
-            (SourceOrigin::Reference { binding: a, authority: x },
-             SourceOrigin::Reference { binding: b, authority: y }) => {
-                a.ptr_eq(b) && x.same_source(y)
-            }
-            (SourceOrigin::Document { session: a, head: x },
-             SourceOrigin::Document { session: b, head: y }) => a == b && x == y,
-            _ => false,
+            (
+                SourceOrigin::Document { session: a, head: x },
+                SourceOrigin::Document { session: b, head: y },
+            ) => a == b && x == y,
         }
     }
 }
@@ -305,129 +298,5 @@ impl ResourcePackageSourceEvidence {
             ));
         }
         self.verify_current(session)
-    }
-}
-impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
-    pub async fn capture_resource_package_source(
-        &self,
-        principal: &PrincipalContext,
-        project: ProjectId,
-        revision: ProjectRevision,
-        cursor: Option<ProjectEditCursor>,
-        context: &OperationContext,
-    ) -> Result<ResourcePackageSourceHead, crate::ProjectSessionPortError> {
-        use crate::ProjectSessionErrorCode as Code;
-        check(context, 0)?;
-        crate::external_plan::authorize(&self.state, principal, "project.view", None).map_err(
-            |e| crate::ProjectSessionPortError::from_command(OPERATION, e.code, e.message),
-        )?;
-        if project != self.state.catalog.project_id {
-            return Err(error(
-                Code::InvalidTarget,
-                "package project identity differs",
-            ));
-        }
-        if revision != self.revision || cursor.is_some_and(|cursor| cursor != self.edit_cursor()) {
-            return Err(error(Code::RevisionConflict, "package baseline differs"));
-        }
-        if self.recovery_required {
-            return Err(error(
-                Code::RecoveryRequired,
-                "recover before package export",
-            ));
-        }
-        let authority = self
-            .read_authority_receipt()
-            .await
-            .map_err(|_| error(Code::RevisionConflict, "package Head changed"))?;
-        check(context, 0)?;
-        Ok(ResourcePackageSourceHead {
-            project,
-            revision,
-            cursor,
-            image: authority
-                .receipt
-                .head_storage_image
-                .ok_or_else(|| error(Code::RevisionConflict, "package Head image absent"))?,
-            origin: SourceOrigin::Reference {
-                binding: self.prepared_outcomes.source_binding(),
-                authority,
-            },
-        })
-    }
-    pub fn verify_resource_package_source(
-        &self,
-        principal: &PrincipalContext,
-        source: &ResourcePackageSourceEvidence,
-    ) -> Result<(), crate::ProjectSessionPortError> {
-        use crate::ProjectSessionErrorCode as Code;
-        if !matches!(&source.head.origin, SourceOrigin::Reference { binding, .. }
-            if binding.ptr_eq(&self.prepared_outcomes.source_binding()))
-        {
-            return Err(error(
-                Code::InvalidTarget,
-                "resource package belongs to another Session",
-            ));
-        }
-        if source.project() != self.state.catalog.project_id {
-            return Err(error(
-                Code::InvalidTarget,
-                "resource package belongs to another Project",
-            ));
-        }
-        if source.project_revision() != self.revision
-            || source
-                .author_cursor()
-                .is_some_and(|c| c != self.edit_cursor())
-        {
-            return Err(error(
-                Code::RevisionConflict,
-                "original package source baseline changed",
-            ));
-        }
-        if self.recovery_required {
-            return Err(error(
-                Code::RecoveryRequired,
-                "recover before package delivery",
-            ));
-        }
-        // Current catalog is intentional for Saved exchange too: paths/names/tags
-        // and selection were read from that same current metadata authority.
-        self.authorize_resource_package_asset_views(
-            principal,
-            source.project(),
-            source.assets(),
-            source.project_revision(),
-        )?;
-        if self
-            .last_publication
-            .as_ref()
-            .and_then(|r| r.head_storage_image)
-            != Some(source.head.image)
-        {
-            return Err(error(
-                Code::RevisionConflict,
-                "original confirmed package Head differs",
-            ));
-        }
-        for asset in &source.sources {
-            if self.state.catalog.assets.get(&asset.record.id) != Some(&asset.record)
-                || asset.versions.iter().any(|version| {
-                    self.state
-                        .catalog
-                        .revisions
-                        .get(&version.id)
-                        .is_none_or(|current| {
-                            current.asset_id != version.asset || current.blobs != version.blobs
-                        })
-                })
-            {
-                return Err(error(
-                    Code::RevisionConflict,
-                    "original package metadata or exact revision changed",
-                ));
-            }
-        }
-        Ok(())
     }
 }

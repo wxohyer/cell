@@ -1,7 +1,6 @@
 //! Generation publication kernel. Callers own the write lease and domain validation.
 #[path = "prepared_publication_outcome.rs"]
 mod prepared_outcome;
-pub(crate) use prepared_outcome::PreparedPublicationOutcome;
 
 use crate::{ProjectCommitError, ProjectCommitId};
 use cell_storage::{

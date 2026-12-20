@@ -48,7 +48,7 @@ pub fn project_domain_delta_shell_upper_bound(
     working_schema: &str,
     label_bytes_upper: usize,
 ) -> Result<u64, crate::ProjectCommandError> {
-    use crate::reference_format::native_allocation::Native;
+    use crate::budget::Native;
     use std::mem::{align_of, size_of};
 
     // A new explicit string/Arc allocation gets a 64-byte header/alignment guard.
@@ -141,52 +141,13 @@ pub fn project_domain_delta_shell_upper_bound(
         text(&mut n, domain.len())?; // operation.after.domain
         Some(n.0)
     };
-    calculate().ok_or_else(|| crate::reference_format::budget("domain delta shell upper overflow"))
+    calculate().ok_or_else(|| crate::ProjectCommandError::new(crate::ProjectErrorCode::BudgetExceeded, "domain delta shell upper overflow"))
 }
 
 #[derive(Clone, Debug)]
 pub struct ProjectChangeSet {
     data: Arc<ProjectChangeSetData>,
     origin: crate::entry_origin::EntryOrigin,
-    reference_entry: Option<Arc<crate::reference_format::StoredEntry>>,
-    asset_path_catalogs: Option<Arc<AssetPathCatalogProof>>,
-    resource_archives: Option<
-        Arc<(
-            (
-                crate::reference_format::ObjectRef,
-                Arc<crate::reference_format::ResourceArchive>,
-            ),
-            (
-                crate::reference_format::ObjectRef,
-                Arc<crate::reference_format::ResourceArchive>,
-            ),
-        )>,
-    >,
-    resource_settings: Option<
-        Arc<(
-            (crate::reference_format::ObjectRef, Arc<db::ProjectSettings>),
-            (crate::reference_format::ObjectRef, Arc<db::ProjectSettings>),
-        )>,
-    >,
-    resource_folders: Option<
-        Arc<(
-            (
-                crate::reference_format::ObjectRef,
-                Arc<crate::reference_format::Folders>,
-            ),
-            (
-                crate::reference_format::ObjectRef,
-                Arc<crate::reference_format::Folders>,
-            ),
-        )>,
-    >,
-}
-
-#[derive(Clone, Debug)]
-#[allow(dead_code)]
-struct AssetPathCatalogProof {
-    before: (crate::reference_format::ObjectRef, Arc<db::ResourceCatalog>),
-    after: (crate::reference_format::ObjectRef, Arc<db::ResourceCatalog>),
 }
 
 /// Immutable per-entry payload, shared by Session history snapshots. Only a

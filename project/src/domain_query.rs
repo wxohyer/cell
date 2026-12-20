@@ -69,17 +69,15 @@ impl ProjectDomainView {
 /// Bind a current page to the persistent author image when available. A local
 /// non-reference session uses its immutable body identity instead.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct QueryReadHead<'a> {
+pub(crate) struct QueryReadHead {
     pub published: Option<BlobId>,
     pub author_image: Option<cell_id::CellId>,
-    pub pack_head: Option<&'a crate::reference_format::Head>,
 }
-impl From<Option<BlobId>> for QueryReadHead<'_> {
+impl From<Option<BlobId>> for QueryReadHead {
     fn from(published: Option<BlobId>) -> Self {
         Self {
             published,
             author_image: None,
-            pack_head: None,
         }
     }
 }
@@ -159,7 +157,6 @@ pub(crate) async fn read_document<S: AsyncStorage>(
         adapters,
         asset_id,
         &OperationContext::default(),
-        None,
     )
     .await
 }
@@ -175,7 +172,7 @@ pub(crate) async fn read_document_image_with_context<S: AsyncStorage>(
     asset_id: AssetId,
     context: &OperationContext,
 ) -> Result<ProjectWorkingCopy, ProjectCommandError> {
-    let mut job = crate::reference_format::Budget::cold();
+    let mut job = crate::budget::ColdDomainBudget::new();
     read_document_image_with_budget(
         storage, state, principal, adapters, asset_id, context, &mut job,
     )
@@ -189,7 +186,7 @@ pub(crate) async fn read_document_image_with_budget<S: AsyncStorage>(
     adapters: &[Arc<dyn ProjectDomainAdapter>],
     asset_id: AssetId,
     context: &OperationContext,
-    job: &mut crate::reference_format::Budget,
+    job: &mut crate::budget::ColdDomainBudget,
 ) -> Result<ProjectWorkingCopy, ProjectCommandError> {
     fn storage_error(e: cell_storage::StorageError) -> ProjectCommandError {
         let code = match e {
@@ -225,7 +222,7 @@ pub(crate) async fn read_document_image_with_budget<S: AsyncStorage>(
                 "asset has no domain query adapter",
             )
         })?;
-    crate::domain_preparation::prepare_environment(adapter.as_ref(), job)?;
+    job.prepare_environment(adapter.as_ref())?;
     let (bytes, document_revision, dirty) = if let Some(copy) = state.working_copies.get(&asset.id)
     {
         let bound = copy.bytes.size_upper_bound() as u64;
@@ -264,9 +261,7 @@ pub(crate) async fn read_document_image_with_budget<S: AsyncStorage>(
         job.work(upper)?;
         job.stage(upper)?;
         job.resident(upper)?;
-        if !job.pack_is_bound() {
-            job.io(blob.len)?;
-        }
+        job.io(blob.len)?;
         let bytes = crate::domain_relations::read_object_in(
             storage,
             state.catalog.project_id,
@@ -321,12 +316,8 @@ pub(crate) async fn read_document_with_context<S: AsyncStorage>(
     adapters: &[Arc<dyn ProjectDomainAdapter>],
     asset_id: AssetId,
     context: &OperationContext,
-    pack_head: Option<&crate::reference_format::Head>,
 ) -> Result<ProjectWorkingCopy, ProjectCommandError> {
-    let mut job = crate::reference_format::Budget::cold();
-    if let Some(head) = pack_head {
-        job.bind_pack(head)?;
-    }
+    let mut job = crate::budget::ColdDomainBudget::new();
     read_document_in_job(
         storage, state, principal, adapters, asset_id, context, &mut job,
     )
@@ -340,7 +331,7 @@ pub(crate) async fn read_document_in_job<S: AsyncStorage>(
     adapters: &[Arc<dyn ProjectDomainAdapter>],
     asset_id: AssetId,
     context: &OperationContext,
-    job: &mut crate::reference_format::Budget,
+    job: &mut crate::budget::ColdDomainBudget,
 ) -> Result<ProjectWorkingCopy, ProjectCommandError> {
     if let Some((adapter, copy, _)) = working_query_source(state, principal, adapters, asset_id)? {
         context
@@ -358,7 +349,7 @@ pub(crate) async fn read_document_in_job<S: AsyncStorage>(
                     e.to_string(),
                 )
             })?;
-        crate::domain_preparation::prepare_environment(adapter, job)?;
+        job.prepare_environment(adapter)?;
         // The explicit document caller may request the complete byte projection.
         // Preserve the original encoding allowance even if a typed GUI caller
         // only borrows the shared body.
@@ -378,7 +369,7 @@ pub(crate) async fn read_document_with_budget<S: AsyncStorage>(
     adapters: &[Arc<dyn ProjectDomainAdapter>],
     asset_id: AssetId,
     context: &OperationContext,
-    job: &mut crate::reference_format::Budget,
+    job: &mut crate::budget::ColdDomainBudget,
 ) -> Result<ProjectWorkingCopy, ProjectCommandError> {
     let image = read_document_image_with_budget(
         storage, state, principal, adapters, asset_id, context, job,
@@ -455,7 +446,7 @@ pub(crate) async fn query_at_head<S: AsyncStorage>(
     principal: &PrincipalContext,
     adapters: &[Arc<dyn ProjectDomainAdapter>],
     request: &ProjectDomainQuery,
-    source_head: QueryReadHead<'_>,
+    source_head: QueryReadHead,
 ) -> Result<ProjectDomainView, ProjectCommandError> {
     query_in(
         storage,
@@ -479,7 +470,7 @@ pub(crate) async fn query_saved<S: AsyncStorage>(
     principal: &PrincipalContext,
     adapters: &[Arc<dyn ProjectDomainAdapter>],
     request: &ProjectDomainQuery,
-    source_head: QueryReadHead<'_>,
+    source_head: QueryReadHead,
 ) -> Result<ProjectDomainView, ProjectCommandError> {
     query_in(
         storage,
@@ -505,7 +496,7 @@ async fn query_in<S: AsyncStorage>(
     adapters: &[Arc<dyn ProjectDomainAdapter>],
     request: &ProjectDomainQuery,
     saved: bool,
-    source_head: QueryReadHead<'_>,
+    source_head: QueryReadHead,
 ) -> Result<ProjectDomainView, ProjectCommandError> {
     match query_in_mode(
         storage,
@@ -540,7 +531,7 @@ pub(crate) async fn query_projected_at_head<'a, S: AsyncStorage>(
     principal: &PrincipalContext,
     adapters: &[Arc<dyn ProjectDomainAdapter>],
     request: &ProjectDomainQuery,
-    source_head: impl Into<QueryReadHead<'a>>,
+    source_head: impl Into<QueryReadHead>,
     saved: bool,
     projection: &ProjectDomainProjection,
 ) -> Result<ProjectDomainProjectedView, ProjectCommandError> {
@@ -573,7 +564,7 @@ async fn query_in_mode<S: AsyncStorage>(
     adapters: &[Arc<dyn ProjectDomainAdapter>],
     request: &ProjectDomainQuery,
     saved: bool,
-    source_head: QueryReadHead<'_>,
+    source_head: QueryReadHead,
     projection: Option<&ProjectDomainProjection>,
 ) -> Result<DomainQueryResult, ProjectCommandError> {
     if let Some(projection) = projection {
@@ -585,10 +576,7 @@ async fn query_in_mode<S: AsyncStorage>(
             "unsupported semantic protocol version",
         ));
     }
-    let mut job = crate::reference_format::Budget::cold();
-    if let Some(head) = source_head.pack_head {
-        job.bind_pack(head)?;
-    }
+    let mut job = crate::budget::ColdDomainBudget::new();
     let context = OperationContext::default().with_budget(MAX_DOCUMENT);
     if !saved
         && let Some(view) = current_page(
@@ -1120,9 +1108,9 @@ fn current_page(
     principal: &PrincipalContext,
     adapters: &[Arc<dyn ProjectDomainAdapter>],
     request: &ProjectDomainQuery,
-    head: QueryReadHead<'_>,
+    head: QueryReadHead,
     projection: Option<&ProjectDomainProjection>,
-    job: &mut crate::reference_format::Budget,
+    job: &mut crate::budget::ColdDomainBudget,
 ) -> Result<Option<DomainQueryResult>, ProjectCommandError> {
     let Some((adapter, copy, root)) =
         working_query_source(state, principal, adapters, request.asset)?
@@ -1219,10 +1207,7 @@ pub(crate) fn query_selected_document(
     // The operation schema belongs to the adapter. No document rows or
     // referenced assets are read for a validated schema-only projection.
     if let Some(projection) = projection.filter(|p| p.schema_only) {
-        crate::domain_preparation::prepare_environment(
-            adapter,
-            &mut crate::reference_format::Budget::cold(),
-        )?;
+        crate::budget::ColdDomainBudget::new().prepare_environment(adapter)?;
         let schema = adapter.document_operation_schema()?;
         let view = projected::projected_view(metadata, schema, None, projection)?;
         projected::validate_projected_size(&view)?;
@@ -1240,7 +1225,7 @@ pub(crate) fn query_selected_document(
         metadata,
         request,
         projection,
-        &mut crate::reference_format::Budget::cold(),
+        &mut crate::budget::ColdDomainBudget::new(),
         || adapter.document_operation_schema(),
         |schema, filter| {
             serde_json::to_vec(&(
@@ -1276,11 +1261,11 @@ fn render_working_page(
     metadata: projected::ProjectedMetadata,
     request: &ProjectDomainQuery,
     projection: Option<&ProjectDomainProjection>,
-    job: &mut crate::reference_format::Budget,
+    job: &mut crate::budget::ColdDomainBudget,
     schema: impl FnOnce() -> Result<ProjectDomainSchema, ProjectCommandError>,
     bind: impl FnOnce(&ProjectDomainSchema, &SemanticQuery) -> Result<BlobId, ProjectCommandError>,
 ) -> Result<Option<DomainQueryResult>, ProjectCommandError> {
-    crate::domain_preparation::prepare_environment(adapter, job)?;
+    job.prepare_environment(adapter)?;
     let query = &request.query;
     let limit = query.limit.unwrap_or(256);
     if !(1..=4096).contains(&limit) {
@@ -1308,7 +1293,7 @@ fn render_working_page(
         offset,
         limit as usize,
         projection,
-        &mut crate::domain_preparation::Sink(job),
+        job,
     )?
     else {
         return Ok(None);

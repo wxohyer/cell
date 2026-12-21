@@ -341,3 +341,126 @@ fn scene_focus_loss_cancels_composition_without_accepting_typed_date() {
         (Some(date(24)), false, "2026-10-24".into())
     );
 }
+
+#[test]
+fn context_menu_select_all_copy_cut_paste_and_read_only_in_runtime() {
+    let p = picker();
+    let id = p.id();
+    let mut runtime = UiRuntime::new(UiScene::new(p));
+    runtime.update(SIZE);
+
+    let menu_item_center = |runtime: &UiRuntime, key: &str| {
+        runtime
+            .scene()
+            .with_widget(id, |w| {
+                let p = w.as_any().downcast_ref::<DatePicker>().unwrap();
+                let menu = p.context_menu().expect("context menu created");
+                assert!(menu.is_visible());
+                let idx = menu
+                    .items()
+                    .iter()
+                    .position(|item| item.key.as_deref() == Some(key))
+                    .expect("menu item exists");
+                let rect = menu.item_bounds(idx).expect("menu item bounds");
+                (rect.min + rect.max) * 0.5
+            })
+            .unwrap()
+    };
+
+    // 右键 -> 全选（不应同时打开日历弹层）
+    let mut input = UiInputCollector::default();
+    input.pointer_moved(Vec2::new(40.0, 16.0));
+    input.secondary_pressed();
+    input.secondary_released();
+    frame(&mut runtime, &mut input);
+    assert!(!state(&runtime, id).1);
+    let pos = menu_item_center(&runtime, "select_all");
+    input.pointer_moved(pos);
+    input.primary_pressed();
+    input.primary_released();
+    frame(&mut runtime, &mut input);
+
+    // 右键 -> 复制
+    input.pointer_moved(Vec2::new(40.0, 16.0));
+    input.secondary_pressed();
+    input.secondary_released();
+    frame(&mut runtime, &mut input);
+    let pos = menu_item_center(&runtime, "copy");
+    input.pointer_moved(pos);
+    input.primary_pressed();
+    input.primary_released();
+    let out = frame(&mut runtime, &mut input);
+    assert_eq!(out.clipboard_requests.len(), 1);
+    assert_eq!(
+        out.clipboard_requests[0].operation,
+        crate::ClipboardOperation::Copy
+    );
+    assert_eq!(out.clipboard_requests[0].text.as_deref(), Some("2026-10-24"));
+
+    // 右键 -> 剪切 -> 确认
+    input.pointer_moved(Vec2::new(40.0, 16.0));
+    input.secondary_pressed();
+    input.secondary_released();
+    frame(&mut runtime, &mut input);
+    let pos = menu_item_center(&runtime, "cut");
+    input.pointer_moved(pos);
+    input.primary_pressed();
+    input.primary_released();
+    let out = frame(&mut runtime, &mut input);
+    assert_eq!(
+        out.clipboard_requests[0].operation,
+        crate::ClipboardOperation::Cut
+    );
+    runtime
+        .scene_mut()
+        .complete_clipboard(out.clipboard_requests[0].completion(Ok(None)));
+    runtime.update(SIZE);
+    assert_eq!(state(&runtime, id).2, "");
+
+    // 右键 -> 粘贴新日期 -> Enter 提交
+    input.pointer_moved(Vec2::new(40.0, 16.0));
+    input.secondary_pressed();
+    input.secondary_released();
+    frame(&mut runtime, &mut input);
+    let pos = menu_item_center(&runtime, "paste");
+    input.pointer_moved(pos);
+    input.primary_pressed();
+    input.primary_released();
+    let out = frame(&mut runtime, &mut input);
+    assert_eq!(
+        out.clipboard_requests[0].operation,
+        crate::ClipboardOperation::Paste
+    );
+    runtime
+        .scene_mut()
+        .complete_clipboard(out.clipboard_requests[0].completion(Ok(Some("2026-10-28".into()))));
+    runtime.update(SIZE);
+    key(&mut runtime, &mut input, UiInputKey::Enter);
+    assert_eq!(state(&runtime, id).0, Some(date(28)));
+
+    // 只读模式：禁用剪切与粘贴
+    runtime.scene_mut().with_widget_mut(id, |w| {
+        let p = w.as_any_mut().downcast_mut::<DatePicker>().unwrap();
+        p.set_input_read_only(true);
+        p.input.select_all();
+    });
+    input.pointer_moved(Vec2::new(40.0, 16.0));
+    input.secondary_pressed();
+    input.secondary_released();
+    frame(&mut runtime, &mut input);
+    runtime.scene().with_widget(id, |w| {
+        let p = w.as_any().downcast_ref::<DatePicker>().unwrap();
+        let menu = p.context_menu().unwrap();
+        let enabled_of = |key: &str| {
+            menu.items()
+                .iter()
+                .find(|i| i.key.as_deref() == Some(key))
+                .unwrap()
+                .enabled
+        };
+        assert!(!enabled_of("cut"));
+        assert!(enabled_of("copy"));
+        assert!(!enabled_of("paste"));
+        assert!(enabled_of("select_all"));
+    });
+}

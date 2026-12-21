@@ -199,3 +199,70 @@ fn retained_color_drag_emits_one_ordered_edit_lifecycle() {
     assert!(actions.iter().any(|a| a.kind == UiActionKind::Completed));
     assert!(actions.iter().all(|a| a.source == id));
 }
+
+#[test]
+fn color_field_bubbles_context_menu_commands_to_inner_hex_input() {
+    let mut picker = ColorPicker::new();
+    picker.set_inline_palette(true);
+    picker.set_color(Color32::from_rgb(0x12, 0x34, 0x56));
+    let id = picker.id();
+    let mut runtime = crate::UiRuntime::new(crate::UiScene::new(picker));
+    let size = Vec2::new(400., 400.);
+    runtime.update(size);
+
+    let hex_center = runtime
+        .scene()
+        .with_widget(id, |w| {
+            let p = w.as_any().downcast_ref::<ColorPicker>().unwrap();
+            let b = p.children.hex_field.bounds();
+            (b.min + b.max) * 0.5
+        })
+        .unwrap();
+
+    // 右键 Hex 输入框 -> 打开右键菜单
+    let mut input = input::UiInputCollector::default();
+    input.pointer_moved(hex_center);
+    input.secondary_pressed();
+    input.secondary_released();
+    runtime.update_with_input(size, &input.next_frame_with_delta(None, 0.016));
+
+    // 点击“全选”菜单项 -> Bubble 事件必须穿透 ColorField 到达内部 TextInput
+    let select_all_pos = runtime
+        .scene()
+        .with_widget(id, |w| {
+            let p = w.as_any().downcast_ref::<ColorPicker>().unwrap();
+            let menu = p
+                .children
+                .hex_field
+                .as_any()
+                .downcast_ref::<TextInput>()
+                .and_then(TextInput::context_menu)
+                .expect("hex input context menu created");
+            assert!(menu.is_visible());
+            let idx = menu
+                .items()
+                .iter()
+                .position(|i| i.key.as_deref() == Some("select_all"))
+                .unwrap();
+            let rect = menu.item_bounds(idx).unwrap();
+            (rect.min + rect.max) * 0.5
+        })
+        .unwrap();
+
+    input.pointer_moved(select_all_pos);
+    input.primary_pressed();
+    input.primary_released();
+    runtime.update_with_input(size, &input.next_frame_with_delta(None, 0.016));
+
+    runtime.scene().with_widget(id, |w| {
+        let p = w.as_any().downcast_ref::<ColorPicker>().unwrap();
+        let hex = p
+            .children
+            .hex_field
+            .as_any()
+            .downcast_ref::<TextInput>()
+            .unwrap();
+        assert!(hex.selection_range().is_some());
+        assert!(!hex.context_menu().unwrap().is_visible());
+    });
+}

@@ -954,3 +954,325 @@ mod measurement_context_tests {
         });
     }
 }
+
+#[cfg(test)]
+mod clipboard_and_context_menu_tests {
+    use super::super::*;
+    use crate::{ClipboardOperation, UiRuntime, UiScene};
+    use input::{UiInputCollector, UiInputCommand};
+
+    fn scene_size() -> Vec2 {
+        Vec2::new(480.0, 320.0)
+    }
+
+    fn right_click(collector: &mut UiInputCollector, pos: Vec2) {
+        collector.pointer_moved(pos);
+        collector.secondary_pressed();
+        collector.secondary_released();
+    }
+
+    fn left_click(collector: &mut UiInputCollector, pos: Vec2) {
+        collector.pointer_moved(pos);
+        collector.primary_pressed();
+        collector.primary_released();
+    }
+
+    fn menu_item_center(runtime: &UiRuntime, input_id: WidgetId, key: &str) -> Vec2 {
+        runtime
+            .scene()
+            .with_widget(input_id, |w| {
+                let input = w.as_any().downcast_ref::<TextInput>().unwrap();
+                let menu = input.context_menu().expect("context menu created");
+                assert!(menu.is_visible(), "context menu should be visible");
+                let idx = menu
+                    .items()
+                    .iter()
+                    .position(|item| item.key.as_deref() == Some(key))
+                    .expect("menu item exists");
+                let rect = menu.item_bounds(idx).expect("menu item bounds");
+                (rect.min + rect.max) * 0.5
+            })
+            .expect("input widget exists")
+    }
+
+    #[test]
+    fn right_click_opens_context_menu_with_accurate_item_states_and_preserves_selection() {
+        let mut input = TextInput::new();
+        input.set_text("hello world");
+        let id = input.id();
+        let mut runtime = UiRuntime::new(UiScene::new(input));
+        runtime.update(scene_size());
+
+        // 无选区右键：剪切/复制禁用，粘贴/全选启用
+        let mut collector = UiInputCollector::default();
+        right_click(&mut collector, Vec2::new(40.0, 16.0));
+        runtime.update_with_input(scene_size(), &collector.next_frame_with_delta(None, 0.016));
+
+        runtime.scene().with_widget(id, |w| {
+            let input = w.as_any().downcast_ref::<TextInput>().unwrap();
+            let menu = input.context_menu().expect("context menu opened");
+            assert!(menu.is_visible());
+            let enabled_of = |key: &str| {
+                menu.items()
+                    .iter()
+                    .find(|i| i.key.as_deref() == Some(key))
+                    .unwrap()
+                    .enabled
+            };
+            assert!(!enabled_of("cut"));
+            assert!(!enabled_of("copy"));
+            assert!(enabled_of("paste"));
+            assert!(enabled_of("select_all"));
+        });
+
+        // 选中文本后右键：保留选区，且剪切/复制均启用
+        runtime.scene_mut().with_widget_mut(id, |w| {
+            w.as_any_mut()
+                .downcast_mut::<TextInput>()
+                .unwrap()
+                .select_all();
+        });
+        let mut collector = UiInputCollector::default();
+        right_click(&mut collector, Vec2::new(40.0, 16.0));
+        runtime.update_with_input(scene_size(), &collector.next_frame_with_delta(None, 0.016));
+
+        runtime.scene().with_widget(id, |w| {
+            let input = w.as_any().downcast_ref::<TextInput>().unwrap();
+            assert_eq!(input.selection_range(), Some(0..11));
+            let menu = input.context_menu().unwrap();
+            assert!(menu.is_visible());
+            let enabled_of = |key: &str| {
+                menu.items()
+                    .iter()
+                    .find(|i| i.key.as_deref() == Some(key))
+                    .unwrap()
+                    .enabled
+            };
+            assert!(enabled_of("cut"));
+            assert!(enabled_of("copy"));
+            assert!(enabled_of("paste"));
+            assert!(enabled_of("select_all"));
+        });
+
+        // 只读模式：禁止剪切和粘贴，保留复制与全选
+        runtime.scene_mut().with_widget_mut(id, |w| {
+            let input = w.as_any_mut().downcast_mut::<TextInput>().unwrap();
+            input.set_read_only(true);
+            input.select_all();
+        });
+        let mut collector = UiInputCollector::default();
+        right_click(&mut collector, Vec2::new(40.0, 16.0));
+        runtime.update_with_input(scene_size(), &collector.next_frame_with_delta(None, 0.016));
+
+        runtime.scene().with_widget(id, |w| {
+            let input = w.as_any().downcast_ref::<TextInput>().unwrap();
+            let menu = input.context_menu().unwrap();
+            let enabled_of = |key: &str| {
+                menu.items()
+                    .iter()
+                    .find(|i| i.key.as_deref() == Some(key))
+                    .unwrap()
+                    .enabled
+            };
+            assert!(!enabled_of("cut"));
+            assert!(enabled_of("copy"));
+            assert!(!enabled_of("paste"));
+            assert!(enabled_of("select_all"));
+        });
+
+        // 密码模式：禁止剪切和复制，保留粘贴与全选
+        runtime.scene_mut().with_widget_mut(id, |w| {
+            let input = w.as_any_mut().downcast_mut::<TextInput>().unwrap();
+            input.set_read_only(false);
+            input.set_password(true);
+            input.select_all();
+        });
+        let mut collector = UiInputCollector::default();
+        right_click(&mut collector, Vec2::new(40.0, 16.0));
+        runtime.update_with_input(scene_size(), &collector.next_frame_with_delta(None, 0.016));
+
+        runtime.scene().with_widget(id, |w| {
+            let input = w.as_any().downcast_ref::<TextInput>().unwrap();
+            let menu = input.context_menu().unwrap();
+            let enabled_of = |key: &str| {
+                menu.items()
+                    .iter()
+                    .find(|i| i.key.as_deref() == Some(key))
+                    .unwrap()
+                    .enabled
+            };
+            assert!(!enabled_of("cut"));
+            assert!(!enabled_of("copy"));
+            assert!(enabled_of("paste"));
+            assert!(enabled_of("select_all"));
+        });
+    }
+
+    #[test]
+    fn context_menu_select_all_copy_cut_and_paste_roundtrip_in_runtime() {
+        let mut input = TextInput::new();
+        input.set_text("hello cell");
+        let id = input.id();
+        let mut runtime = UiRuntime::new(UiScene::new(input));
+        runtime.update(scene_size());
+
+        // 1. 右键 -> 全选
+        let mut collector = UiInputCollector::default();
+        right_click(&mut collector, Vec2::new(40.0, 16.0));
+        runtime.update_with_input(scene_size(), &collector.next_frame_with_delta(None, 0.016));
+
+        let select_all_pos = menu_item_center(&runtime, id, "select_all");
+        let mut collector = UiInputCollector::default();
+        left_click(&mut collector, select_all_pos);
+        runtime.update_with_input(scene_size(), &collector.next_frame_with_delta(None, 0.016));
+
+        runtime.scene().with_widget(id, |w| {
+            let input = w.as_any().downcast_ref::<TextInput>().unwrap();
+            assert_eq!(input.selection_range(), Some(0..10));
+            assert!(!input.context_menu().unwrap().is_visible());
+            assert!(input.is_focused());
+        });
+
+        // 2. 右键 -> 复制
+        let mut collector = UiInputCollector::default();
+        right_click(&mut collector, Vec2::new(40.0, 16.0));
+        runtime.update_with_input(scene_size(), &collector.next_frame_with_delta(None, 0.016));
+
+        let copy_pos = menu_item_center(&runtime, id, "copy");
+        let mut collector = UiInputCollector::default();
+        left_click(&mut collector, copy_pos);
+        let frame =
+            runtime.update_with_input(scene_size(), &collector.next_frame_with_delta(None, 0.016));
+        assert_eq!(frame.clipboard_requests.len(), 1);
+        assert_eq!(
+            frame.clipboard_requests[0].operation,
+            ClipboardOperation::Copy
+        );
+        assert_eq!(
+            frame.clipboard_requests[0].text.as_deref(),
+            Some("hello cell")
+        );
+
+        // 3. 右键 -> 剪切 -> 平台确认写入后删除选区
+        let mut collector = UiInputCollector::default();
+        right_click(&mut collector, Vec2::new(40.0, 16.0));
+        runtime.update_with_input(scene_size(), &collector.next_frame_with_delta(None, 0.016));
+
+        let cut_pos = menu_item_center(&runtime, id, "cut");
+        let mut collector = UiInputCollector::default();
+        left_click(&mut collector, cut_pos);
+        let frame =
+            runtime.update_with_input(scene_size(), &collector.next_frame_with_delta(None, 0.016));
+        assert_eq!(frame.clipboard_requests.len(), 1);
+        assert_eq!(
+            frame.clipboard_requests[0].operation,
+            ClipboardOperation::Cut
+        );
+        assert_eq!(
+            frame.clipboard_requests[0].text.as_deref(),
+            Some("hello cell")
+        );
+        runtime
+            .scene_mut()
+            .complete_clipboard(frame.clipboard_requests[0].completion(Ok(None)));
+        runtime.update(scene_size());
+        runtime.scene().with_widget(id, |w| {
+            let input = w.as_any().downcast_ref::<TextInput>().unwrap();
+            assert_eq!(input.text(), "");
+            assert!(input.is_focused());
+        });
+
+        // 4. 右键 -> 粘贴 -> 平台返回剪贴板文本后写入输入框
+        let mut collector = UiInputCollector::default();
+        right_click(&mut collector, Vec2::new(40.0, 16.0));
+        runtime.update_with_input(scene_size(), &collector.next_frame_with_delta(None, 0.016));
+
+        let paste_pos = menu_item_center(&runtime, id, "paste");
+        let mut collector = UiInputCollector::default();
+        left_click(&mut collector, paste_pos);
+        let frame =
+            runtime.update_with_input(scene_size(), &collector.next_frame_with_delta(None, 0.016));
+        assert_eq!(frame.clipboard_requests.len(), 1);
+        assert_eq!(
+            frame.clipboard_requests[0].operation,
+            ClipboardOperation::Paste
+        );
+        runtime.scene_mut().complete_clipboard(
+            frame.clipboard_requests[0].completion(Ok(Some("pasted text".into()))),
+        );
+        runtime.update(scene_size());
+        runtime.scene().with_widget(id, |w| {
+            let input = w.as_any().downcast_ref::<TextInput>().unwrap();
+            assert_eq!(input.text(), "pasted text");
+        });
+    }
+
+    #[test]
+    fn keyboard_shortcuts_select_all_copy_cut_and_paste_roundtrip_in_runtime() {
+        let mut input = TextInput::new();
+        input.set_text("keyboard edit");
+        let id = input.id();
+        let mut runtime = UiRuntime::new(UiScene::new(input));
+        runtime.update(scene_size());
+
+        // 点击聚焦输入框
+        let mut collector = UiInputCollector::default();
+        left_click(&mut collector, Vec2::new(40.0, 16.0));
+        runtime.update_with_input(scene_size(), &collector.next_frame_with_delta(None, 0.016));
+
+        // Cmd/Ctrl+A -> Cmd/Ctrl+C
+        let mut collector = UiInputCollector::default();
+        collector.command(UiInputCommand::SelectAll);
+        collector.command(UiInputCommand::Copy);
+        let frame =
+            runtime.update_with_input(scene_size(), &collector.next_frame_with_delta(None, 0.016));
+        assert_eq!(frame.clipboard_requests.len(), 1);
+        assert_eq!(
+            frame.clipboard_requests[0].operation,
+            ClipboardOperation::Copy
+        );
+        assert_eq!(
+            frame.clipboard_requests[0].text.as_deref(),
+            Some("keyboard edit")
+        );
+
+        // Cmd/Ctrl+X -> 确认剪切
+        let mut collector = UiInputCollector::default();
+        collector.command(UiInputCommand::Cut);
+        let frame =
+            runtime.update_with_input(scene_size(), &collector.next_frame_with_delta(None, 0.016));
+        assert_eq!(frame.clipboard_requests.len(), 1);
+        assert_eq!(
+            frame.clipboard_requests[0].operation,
+            ClipboardOperation::Cut
+        );
+        runtime
+            .scene_mut()
+            .complete_clipboard(frame.clipboard_requests[0].completion(Ok(None)));
+        runtime.update(scene_size());
+        runtime.scene().with_widget(id, |w| {
+            assert_eq!(w.as_any().downcast_ref::<TextInput>().unwrap().text(), "");
+        });
+
+        // Cmd/Ctrl+V -> 确认粘贴
+        let mut collector = UiInputCollector::default();
+        collector.command(UiInputCommand::Paste);
+        let frame =
+            runtime.update_with_input(scene_size(), &collector.next_frame_with_delta(None, 0.016));
+        assert_eq!(frame.clipboard_requests.len(), 1);
+        assert_eq!(
+            frame.clipboard_requests[0].operation,
+            ClipboardOperation::Paste
+        );
+        runtime.scene_mut().complete_clipboard(
+            frame.clipboard_requests[0].completion(Ok(Some("keyboard edit".into()))),
+        );
+        runtime.update(scene_size());
+        runtime.scene().with_widget(id, |w| {
+            assert_eq!(
+                w.as_any().downcast_ref::<TextInput>().unwrap().text(),
+                "keyboard edit"
+            );
+        });
+    }
+}

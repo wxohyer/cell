@@ -76,11 +76,19 @@ pub struct InputNumber {
     hovered: Option<InputRegion>,
     gesture: GestureState,
     scrub_fine: bool,
+    context_menu: super::edit_context_menu::EditContextMenu,
 }
 
 impl Default for InputNumber {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl InputNumber {
+    /// 返回内置右键编辑菜单（打开后按需创建）。
+    pub fn context_menu(&self) -> Option<&crate::ContextMenu> {
+        self.context_menu.as_context_menu()
     }
 }
 
@@ -92,6 +100,14 @@ impl Widget for InputNumber {
 
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        self.context_menu.visit_visible(visitor);
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        self.context_menu.visit_visible_mut(visitor);
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -134,6 +150,7 @@ impl Widget for InputNumber {
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
+        self.model.theme = *theme;
         if self.model.theme_managed {
             let mut style = InputNumberStyle::from_theme(theme);
             if let Some(customize) = self.model.theme_style {
@@ -141,6 +158,7 @@ impl Widget for InputNumber {
             }
             self.apply_resolved_style(style);
         }
+        self.context_menu.apply_theme(theme);
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
@@ -232,11 +250,30 @@ impl crate::widgets::widget::BoundedSemanticsWidget for InputNumber {
     }
 
     fn bounded_semantics_child_count(&self) -> Option<usize> {
-        Some(0)
+        Some(usize::from(self.context_menu.is_visible()))
+    }
+
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        (index == 0)
+            .then(|| self.context_menu.visible_widget())
+            .flatten()
+    }
+
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        (index == 0)
+            .then(|| self.context_menu.visible_widget_mut())
+            .flatten()
     }
 }
 
 impl crate::widgets::widget::WidgetSurface for InputNumber {
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        self.context_menu.visit_all(visitor);
+    }
+
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        self.context_menu.visit_all_mut(visitor);
+    }
 
     fn preserves_pointer_focus_at(&self, position: Vec2) -> bool {
         self.field_drag_enabled() && self.hit_test(position) == Some(InputRegion::Field)

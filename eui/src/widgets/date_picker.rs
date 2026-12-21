@@ -136,6 +136,8 @@ pub struct DatePicker {
     open: bool,
     hovered: Option<DateValue>,
     pointer_down: bool,
+    theme: Theme,
+    context_menu: super::edit_context_menu::EditContextMenu,
     theme_managed: bool,
     declarative_managed: bool,
     dirty: bool,
@@ -201,11 +203,18 @@ impl DatePicker {
             open: false,
             hovered: None,
             pointer_down: false,
+            theme: Theme::default(),
+            context_menu: super::edit_context_menu::EditContextMenu::default(),
             theme_managed,
             declarative_managed: false,
             dirty: true,
             layout_dirty: true,
         }
+    }
+
+    /// 返回内置右键编辑菜单（打开后按需创建）。
+    pub fn context_menu(&self) -> Option<&crate::ContextMenu> {
+        self.context_menu.as_context_menu()
     }
 
     /// 返回当前已确认日期，不包含待确认草稿。
@@ -288,6 +297,7 @@ impl DatePicker {
             self.input.set_enabled(enabled);
             if !enabled {
                 self.set_open(false);
+                self.context_menu.close();
                 self.sync_input();
                 self.pointer_down = false;
                 self.pressed_cell = None;
@@ -660,6 +670,12 @@ impl Widget for DatePicker {
     fn id(&self) -> WidgetId {
         self.id
     }
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        self.context_menu.visit_visible(visitor);
+    }
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        self.context_menu.visit_visible_mut(visitor);
+    }
     fn preferred_size(&self) -> Vec2 {
         self.style.size
     }
@@ -773,9 +789,11 @@ impl Widget for DatePicker {
         self.input.mark_clean();
     }
     fn apply_theme(&mut self, theme: &Theme) {
+        self.theme = *theme;
         if self.theme_managed {
             self.apply_resolved_style(DatePickerStyle::from_theme(theme));
         }
+        self.context_menu.apply_theme(theme);
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
@@ -801,6 +819,12 @@ impl Widget for DatePicker {
         Some(self)
     }
     fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
         Some(self)
     }
 }
@@ -841,6 +865,7 @@ impl crate::widgets::widget::ClipboardWidget for DatePicker {
         self.input.clipboard_snapshot()
     }
     fn retire_text_edit_session(&mut self, suppress: bool) {
+        self.context_menu.close();
         self.input.retire_text_edit_session(suppress);
         self.sync_input();
     }
@@ -890,7 +915,17 @@ impl crate::widgets::widget::BoundedSemanticsWidget for DatePicker {
         })
     }
     fn bounded_semantics_child_count(&self) -> Option<usize> {
-        Some(0)
+        Some(usize::from(self.context_menu.is_visible()))
+    }
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        (index == 0)
+            .then(|| self.context_menu.visible_widget())
+            .flatten()
+    }
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        (index == 0)
+            .then(|| self.context_menu.visible_widget_mut())
+            .flatten()
     }
     fn perform_semantics_action(
         &mut self,
@@ -940,6 +975,15 @@ impl crate::widgets::widget::BoundedSemanticsWidget for DatePicker {
             actions: self.action(result).into_iter().collect(),
             ..Default::default()
         })
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for DatePicker {
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        self.context_menu.visit_all(visitor);
+    }
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        self.context_menu.visit_all_mut(visitor);
     }
 }
 

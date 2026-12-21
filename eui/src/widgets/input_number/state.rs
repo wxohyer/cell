@@ -161,6 +161,7 @@ pub(super) struct InputNumberModel {
     pub(super) enabled: bool,
     pub(super) read_only: bool,
     pub(super) error: Option<String>,
+    pub(super) theme: Theme,
     pub(super) theme_style: Option<fn(&crate::Theme, &mut InputNumberStyle)>,
     pub(super) theme_managed: bool,
     pub(super) declarative_managed: bool,
@@ -326,6 +327,7 @@ impl InputNumber {
                 enabled: true,
                 read_only: false,
                 error: None,
+                theme: Theme::default(),
                 theme_managed,
                 theme_style: None,
                 declarative_managed: false,
@@ -339,6 +341,7 @@ impl InputNumber {
             hovered: None,
             gesture: GestureState::Idle,
             scrub_fine: false,
+            context_menu: crate::widgets::edit_context_menu::EditContextMenu::default(),
         };
         input.sync_buffer_with_value();
         input
@@ -532,6 +535,7 @@ impl InputNumber {
             self.edit.edit_session = false;
             self.edit.focused = false;
             self.edit.focus_visible = false;
+            self.context_menu.close();
             self.sync_buffer_with_value();
             self.motion.field.snap_to(false, false, false);
         }
@@ -544,6 +548,7 @@ impl InputNumber {
         self.edit.edit_session = false;
         self.edit.field_text_mode = false;
         self.gesture = GestureState::Idle;
+        self.context_menu.close();
         self.sync_buffer_with_value();
     }
 

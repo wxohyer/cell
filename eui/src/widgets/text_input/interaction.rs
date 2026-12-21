@@ -851,7 +851,62 @@ impl TextInput {
         }
     }
 
+    pub(super) fn close_context_menu(&mut self) {
+        if self.context_menu.close() {
+            self.model.dirty = true;
+        }
+    }
+
+    fn open_context_menu(&mut self, scene_position: Vec2) {
+        let has_selection = self.selection_range().is_some();
+        let capabilities = crate::widgets::edit_context_menu::EditMenuCapabilities::full(
+            !self.model.read_only && !self.model.password && has_selection,
+            !self.model.password && has_selection,
+            !self.model.read_only,
+            !self.model.text.is_empty(),
+        );
+        self.context_menu.open(
+            self.id,
+            "text-input-context-menu",
+            &self.model.theme,
+            scene_position,
+            capabilities,
+        );
+        self.model.dirty = true;
+    }
+
     pub(super) fn handle_event_impl(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() == UiEventPhase::Bubble {
+            if let Some(command) = self.context_menu.take_command() {
+                self.model.dirty = true;
+                ctx.request_layout();
+                ctx.request_paint();
+                ctx.stop_propagation();
+                let output = self.apply_event_state_impl(
+                    EventState {
+                        focus: true,
+                        focus_visible: ctx.is_focus_visible(),
+                        text_edit: Some(command.into_text_edit()),
+                        ..Default::default()
+                    },
+                    0.0,
+                    ctx.motion_theme(),
+                );
+                ctx.apply_widget_update(output);
+            } else if let UiEventKind::Pointer(pointer) = &event.kind
+                && pointer.button == super::super::PointerButton::Secondary
+                && pointer.kind == PointerEventKind::Down
+                && self.model.enabled
+                && rect_contains(self.geometry.field_bounds, pointer.position)
+            {
+                self.open_context_menu(ctx.scene_position(pointer.position));
+                ctx.request_focus();
+                ctx.request_layout();
+                ctx.request_paint();
+                ctx.stop_propagation();
+            }
+            return;
+        }
         if ctx.phase() != UiEventPhase::Target {
             return;
         }
@@ -879,18 +934,34 @@ impl TextInput {
         if matches!(&event.kind, UiEventKind::Focus(focus) if focus.kind == crate::UiFocusEventKind::Out)
         {
             self.edit.enter_pressed = false;
+            self.close_context_menu();
         }
         if let UiEventKind::Pointer(pointer) = &event.kind {
-            match pointer.kind {
-                PointerEventKind::Down => ctx.capture_pointer(),
-                PointerEventKind::Up => ctx.release_pointer(),
-                PointerEventKind::Cancel => {
-                    self.gesture = GestureState::Idle;
-                    self.edit.hovered = false;
-                    self.model.dirty = true;
-                    ctx.release_pointer();
+            if pointer.button == super::super::PointerButton::Secondary {
+                if pointer.kind == PointerEventKind::Down
+                    && self.model.enabled
+                    && rect_contains(self.geometry.field_bounds, pointer.position)
+                {
+                    self.open_context_menu(ctx.scene_position(pointer.position));
+                    ctx.request_focus();
+                    ctx.request_layout();
+                    ctx.request_paint();
+                    ctx.stop_propagation();
                 }
-                _ => {}
+                return;
+            }
+            if pointer.button == super::super::PointerButton::Primary {
+                match pointer.kind {
+                    PointerEventKind::Down => ctx.capture_pointer(),
+                    PointerEventKind::Up => ctx.release_pointer(),
+                    PointerEventKind::Cancel => {
+                        self.gesture = GestureState::Idle;
+                        self.edit.hovered = false;
+                        self.model.dirty = true;
+                        ctx.release_pointer();
+                    }
+                    _ => {}
+                }
             }
         }
         if let Some(interaction) =
@@ -898,6 +969,22 @@ impl TextInput {
         {
             let output = self.apply_event_state_impl(interaction, 0.0, ctx.motion_theme());
             ctx.apply_widget_update(output);
+            if self.model.enabled
+                && ctx.is_focused()
+                && matches!(
+                    &event.kind,
+                    UiEventKind::Command(command)
+                        if matches!(
+                            command.command,
+                            crate::UiCommand::SelectAll
+                                | crate::UiCommand::Copy
+                                | crate::UiCommand::Cut
+                                | crate::UiCommand::Paste
+                        )
+                )
+            {
+                ctx.stop_propagation();
+            }
         }
     }
 

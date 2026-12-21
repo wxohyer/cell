@@ -158,6 +158,7 @@ impl Widget for ColorField {
     fn apply_theme(&mut self, theme: &Theme) {
         match &mut self.control {
             FieldControl::Text(v) => {
+                v.apply_theme(theme);
                 let mut style = super::super::TextInputStyle::from_theme(theme);
                 style.font_size = 12.;
                 style.padding = Vec2::new(3., 2.);
@@ -166,6 +167,7 @@ impl Widget for ColorField {
                 *v.style_mut() = style;
             }
             FieldControl::Number(v) => {
+                v.apply_theme(theme);
                 let mut style = InputNumberStyle::from_theme(theme);
                 style.size.y = 24.;
                 style.padding = Vec2::new(3., 2.);
@@ -184,7 +186,10 @@ impl Widget for ColorField {
         self.inner_mut().as_any_mut()
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &crate::UiEvent) {
-        if ctx.phase() != crate::UiEventPhase::Target {
+        if !matches!(
+            ctx.phase(),
+            crate::UiEventPhase::Target | crate::UiEventPhase::Bubble
+        ) {
             return;
         }
         self.receipts.clear();

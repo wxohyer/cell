@@ -565,6 +565,7 @@ impl Widget for AutoComplete {
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
+        self.input.apply_theme(theme);
         if self.theme_managed {
             self.apply_resolved_style(AutoCompleteStyle::from_theme(theme));
             self.input.set_declarative_style(self.style.input);
@@ -724,6 +725,8 @@ impl Widget for AutoComplete {
                         | PointerEventKind::Move => {}
                     }
                 } else if child_bubble
+                    && event.target == self.input.id()
+                    && pointer.button == super::PointerButton::Primary
                     && pointer.kind == PointerEventKind::Down
                     && self.set_open(true)
                 {

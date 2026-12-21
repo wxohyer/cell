@@ -553,11 +553,77 @@ impl InputNumber {
         result
     }
 
+    fn prepare_field_for_context_menu(&mut self) {
+        if !self.edit.focused {
+            self.edit.focused = true;
+            self.sync_buffer_with_value();
+            if self.model.drag_to_adjust && !self.model.read_only {
+                self.edit.field_text_mode = true;
+                self.edit.selection_anchor = Some(0);
+                self.edit.cursor = self.edit.edit_buffer.len();
+            }
+        } else if self.model.drag_to_adjust && !self.edit.field_text_mode && !self.model.read_only {
+            self.edit.field_text_mode = true;
+            self.edit.selection_anchor = Some(0);
+            self.edit.cursor = self.edit.edit_buffer.len();
+        }
+    }
+
+    fn open_context_menu(&mut self, scene_position: Vec2) {
+        let has_selection = self.selection_range().is_some();
+        let capabilities = crate::widgets::edit_context_menu::EditMenuCapabilities::full(
+            !self.model.read_only && !self.gesture.is_dragging() && has_selection,
+            !self.gesture.is_dragging() && has_selection,
+            !self.model.read_only && !self.gesture.is_dragging(),
+            !self.edit.edit_buffer.is_empty(),
+        );
+        self.context_menu.open(
+            self.id,
+            "input-number-context-menu",
+            &self.model.theme,
+            scene_position,
+            capabilities,
+        );
+        self.model.dirty = true;
+    }
+
     pub(super) fn handle_event_impl(
         &mut self,
         ctx: &mut crate::EventContext<'_>,
         event: &crate::UiEvent,
     ) {
+        if ctx.phase() == crate::UiEventPhase::Bubble {
+            if let Some(command) = self.context_menu.take_command() {
+                self.model.dirty = true;
+                ctx.request_layout();
+                ctx.request_paint();
+                ctx.stop_propagation();
+                let update = self.apply_event_state_impl(
+                    EventState {
+                        focus: true,
+                        focus_visible: ctx.is_focus_visible(),
+                        text_edit: Some(command.into_text_edit()),
+                        ..Default::default()
+                    },
+                    0.0,
+                    ctx.motion_theme(),
+                );
+                ctx.apply_widget_update(update);
+            } else if let crate::UiEventKind::Pointer(p) = &event.kind
+                && p.button == crate::PointerButton::Secondary
+                && p.kind == crate::PointerEventKind::Down
+                && self.model.enabled
+                && self.hit_test(p.position) == Some(InputRegion::Field)
+            {
+                self.prepare_field_for_context_menu();
+                self.open_context_menu(ctx.scene_position(p.position));
+                ctx.request_focus();
+                ctx.request_layout();
+                ctx.request_paint();
+                ctx.stop_propagation();
+            }
+            return;
+        }
         if ctx.phase() != crate::UiEventPhase::Target {
             return;
         }
@@ -588,8 +654,27 @@ impl InputNumber {
             }
             return;
         }
+        if matches!(&event.kind, crate::UiEventKind::Focus(f) if f.kind == crate::UiFocusEventKind::Out)
+            && self.context_menu.close()
+        {
+            self.model.dirty = true;
+        }
         if let crate::UiEventKind::Pointer(p) = &event.kind {
             self.scrub_fine = p.modifiers.shift;
+            if p.button == crate::PointerButton::Secondary {
+                if p.kind == crate::PointerEventKind::Down
+                    && self.model.enabled
+                    && self.hit_test(p.position) == Some(InputRegion::Field)
+                {
+                    self.prepare_field_for_context_menu();
+                    self.open_context_menu(ctx.scene_position(p.position));
+                    ctx.request_focus();
+                    ctx.request_layout();
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                }
+                return;
+            }
             if p.kind == crate::PointerEventKind::Leave {
                 if !self.gesture.is_dragging() {
                     ctx.set_cursor_icon(crate::CursorIcon::Default);
@@ -603,10 +688,12 @@ impl InputNumber {
             {
                 ctx.set_cursor_icon(crate::CursorIcon::HorizontalScrub);
             }
-            if p.kind == crate::PointerEventKind::Down {
-                ctx.capture_pointer();
-            } else if p.kind == crate::PointerEventKind::Up {
-                ctx.release_pointer();
+            if p.button == crate::PointerButton::Primary {
+                if p.kind == crate::PointerEventKind::Down {
+                    ctx.capture_pointer();
+                } else if p.kind == crate::PointerEventKind::Up {
+                    ctx.release_pointer();
+                }
             }
         }
         if let Some(mut interaction) =
@@ -624,6 +711,22 @@ impl InputNumber {
             let was_dragging = self.gesture.is_dragging();
             let update = self.apply_event_state_impl(interaction, 0., ctx.motion_theme());
             ctx.apply_widget_update(update);
+            if self.model.enabled
+                && ctx.is_focused()
+                && matches!(
+                    &event.kind,
+                    crate::UiEventKind::Command(command)
+                        if matches!(
+                            command.command,
+                            crate::UiCommand::SelectAll
+                                | crate::UiCommand::Copy
+                                | crate::UiCommand::Cut
+                                | crate::UiCommand::Paste
+                        )
+                )
+            {
+                ctx.stop_propagation();
+            }
             if (!was_text_mode && self.edit.field_text_mode)
                 || (!was_dragging && self.gesture.is_field_scrubbing())
             {

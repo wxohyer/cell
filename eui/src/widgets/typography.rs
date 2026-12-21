@@ -5,16 +5,17 @@ use std::cell::Cell;
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
+use super::edit_context_menu::{EditContextMenu, EditMenuCapabilities, EditMenuCommand};
 use super::widget::{
-    EventContext, FocusPolicy, LayoutConstraints, PointerEventKind, SemanticsRole, UiCommand,
-    UiEvent, UiEventKind, UiEventPhase, UiFocusEventKind, UiKey, Widget, WidgetId,
+    EventContext, FocusPolicy, LayoutConstraints, PointerButton, PointerEventKind, SemanticsRole,
+    UiCommand, UiEvent, UiEventKind, UiEventPhase, UiFocusEventKind, UiKey, Widget, WidgetId,
     WidgetInvalidation, WidgetSemantics, WidgetUpdate, estimate_text_size_with_options,
 };
 use crate::{
     font::{FontFamilyList, FontRequest, FontRole, FontStyle, FontWeight, TextLayoutOptions},
     renderer::{Renderer, StrokeStyle},
     style::Theme,
-    widgets::{UiActionKind, UiActionValue},
+    widgets::{ContextMenu, UiActionKind, UiActionValue},
 };
 
 /// 文本、段落或标题的排版角色，用于选择主题字阶及块级布局。
@@ -202,6 +203,7 @@ pub struct Typography {
     declarative_managed: bool,
     bounds: Rect,
     content_bounds: Rect,
+    context_menu: EditContextMenu,
     dirty: bool,
     layout_dirty: bool,
 }
@@ -255,9 +257,22 @@ impl Typography {
             declarative_managed: false,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             content_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            context_menu: EditContextMenu::default(),
             dirty: true,
             layout_dirty: true,
         }
+    }
+
+    /// 返回内置右键菜单（仅在触发右键菜单后懒创建）。
+    pub fn context_menu(&self) -> Option<&ContextMenu> {
+        self.context_menu.as_context_menu()
+    }
+
+    fn copyable_text(&self) -> String {
+        self.copyable
+            .as_ref()
+            .and_then(|copyable| copyable.text.clone())
+            .unwrap_or_else(|| self.text.clone())
     }
 
     /// 返回已保存的展示正文，不读取当前编辑草稿。
@@ -337,6 +352,7 @@ impl Typography {
                 self.caret_rect.set(None);
                 self.pressed_action = None;
                 self.copy_feedback_remaining = 0.0;
+                self.context_menu.close();
             }
             self.dirty = true;
         }
@@ -348,6 +364,9 @@ impl Typography {
             self.copyable = copyable;
             if self.copyable.is_none() {
                 self.copy_feedback_remaining = 0.0;
+                if !self.editing {
+                    self.context_menu.close();
+                }
             }
             self.dirty = true;
             self.layout_dirty = true;
@@ -367,6 +386,7 @@ impl Typography {
             if self.editable.is_none() {
                 self.editing = false;
                 self.preedit.clear();
+                self.context_menu.close();
             }
             self.dirty = true;
             self.layout_dirty = true;
@@ -396,6 +416,7 @@ impl Typography {
         } else {
             self.preedit.clear();
             self.caret_rect.set(None);
+            self.context_menu.close();
         }
         self.editing = editing;
         self.dirty = true;
@@ -645,10 +666,15 @@ impl Typography {
             &display_text,
             (wraps && text_width.is_finite()).then_some(text_width),
         );
+        let measured_width = if self.editing {
+            measured.x.max(24.0)
+        } else {
+            measured.x
+        };
         let width = if (self.variant.is_block() || exact_width) && finite_width {
             max_size.x
         } else {
-            (measured.x + padding.x * 2.0 + total_action_width).min(max_size.x)
+            (measured_width + padding.x * 2.0 + total_action_width).min(max_size.x)
         };
         let height =
             measured.y + padding.y * 2.0 + self.style.margin_top + self.style.margin_bottom;
@@ -861,8 +887,9 @@ impl Widget for Typography {
             let mut prefix = self.edit_buffer[..cursor].to_owned();
             prefix.push_str(&self.preedit);
             let committed = self.measure_text(&prefix, None);
+            let max_caret_x = (self.content_bounds.max.x - 1.0).max(self.content_bounds.min.x);
             let caret_x = (self.content_bounds.min.x + committed.x)
-                .clamp(self.content_bounds.min.x, self.content_bounds.max.x - 1.0);
+                .clamp(self.content_bounds.min.x, max_caret_x);
             let caret = Rect::from_min_max(
                 Vec2::new(caret_x, self.content_bounds.min.y + 2.0),
                 Vec2::new(
@@ -999,13 +1026,68 @@ impl Widget for Typography {
     }
 
 
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        self.context_menu.visit_visible(visitor);
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        self.context_menu.visit_visible_mut(visitor);
+    }
+
     fn apply_theme(&mut self, theme: &Theme) {
         self.theme = *theme;
         self.refresh_managed_style();
+        self.context_menu.apply_theme(theme);
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
-        if ctx.current_target() != self.id || ctx.phase() != UiEventPhase::Target {
+        if ctx.current_target() != self.id {
+            return;
+        }
+        if ctx.phase() == UiEventPhase::Bubble {
+            if !self.disabled
+                && let Some(command) = self.context_menu.take_command()
+            {
+                if self.editing {
+                    match command {
+                        EditMenuCommand::Cut => {
+                            if !self.edit_buffer.is_empty() {
+                                ctx.request_clipboard(crate::ClipboardIntent {
+                                    source: self.id,
+                                    edit_revision: self.edit_revision,
+                                    operation: crate::ClipboardOperation::Cut,
+                                    text: Some(self.edit_buffer.clone()),
+                                });
+                            }
+                        }
+                        EditMenuCommand::Copy => {
+                            if !self.edit_buffer.is_empty() {
+                                ctx.set_clipboard_text(self.edit_buffer.clone());
+                            }
+                        }
+                        EditMenuCommand::Paste => {
+                            ctx.request_clipboard(crate::ClipboardIntent {
+                                source: self.id,
+                                edit_revision: self.edit_revision,
+                                operation: crate::ClipboardOperation::Paste,
+                                text: None,
+                            });
+                        }
+                        EditMenuCommand::SelectAll => {}
+                    }
+                } else if self.copyable.is_some() && matches!(command, EditMenuCommand::Copy) {
+                    let text = self.copyable_text();
+                    if !text.is_empty() {
+                        ctx.set_clipboard_text(text);
+                    }
+                }
+                self.dirty = true;
+                ctx.request_paint();
+                ctx.stop_propagation();
+            }
+            return;
+        }
+        if ctx.phase() != UiEventPhase::Target {
             return;
         }
         if let UiEventKind::Frame { delta_seconds } = &event.kind {
@@ -1031,13 +1113,52 @@ impl Widget for Typography {
                 | UiEventKind::Ime(_)
                 | UiEventKind::Key(_)
                 | UiEventKind::Focus(_)
-        ) || matches!(&event.kind, UiEventKind::Pointer(pointer) if pointer.kind == PointerEventKind::Down)
+        ) || matches!(&event.kind, UiEventKind::Pointer(pointer)
+            if pointer.kind == PointerEventKind::Down && pointer.button == PointerButton::Primary)
         {
             self.edit_revision = self.edit_revision.wrapping_add(1);
         }
         match &event.kind {
             UiEventKind::Pointer(pointer) => match pointer.kind {
                 PointerEventKind::Down => {
+                    if pointer.button == PointerButton::Secondary {
+                        if self.editing && rect_contains(self.content_bounds, pointer.position) {
+                            let has_text = !self.edit_buffer.is_empty();
+                            self.context_menu.open(
+                                self.id,
+                                "typography_edit_context_menu",
+                                &self.theme,
+                                pointer.position,
+                                EditMenuCapabilities::inline_edit(has_text, has_text, true),
+                            );
+                            self.dirty = true;
+                            ctx.request_focus();
+                            ctx.request_paint();
+                            ctx.stop_propagation();
+                        } else if !self.editing
+                            && self.copyable.is_some()
+                            && rect_contains(self.content_bounds, pointer.position)
+                        {
+                            let can_copy = !self.copyable_text().is_empty();
+                            self.context_menu.open(
+                                self.id,
+                                "typography_edit_context_menu",
+                                &self.theme,
+                                pointer.position,
+                                EditMenuCapabilities::copy_only(can_copy),
+                            );
+                            self.dirty = true;
+                            ctx.request_paint();
+                            ctx.stop_propagation();
+                        }
+                        return;
+                    }
+                    if pointer.button != PointerButton::Primary {
+                        return;
+                    }
+                    if self.context_menu.close() {
+                        self.dirty = true;
+                    }
                     self.pressed_action = self.action_at(pointer.position);
                     if self.pressed_action.is_some() {
                         self.dirty = true;
@@ -1056,6 +1177,9 @@ impl Widget for Typography {
                     }
                 }
                 PointerEventKind::Up => {
+                    if pointer.button != PointerButton::Primary {
+                        return;
+                    }
                     let action = self.action_at(pointer.position);
                     let activated = action.filter(|action| Some(*action) == self.pressed_action);
                     self.pressed_action = None;
@@ -1064,12 +1188,8 @@ impl Widget for Typography {
                     ctx.request_paint();
                     match activated {
                         Some(TypographyAction::Copy) => {
-                            let text = self
-                                .copyable
-                                .as_ref()
-                                .and_then(|copyable| copyable.text.clone())
-                                .unwrap_or_else(|| self.text.clone());
-                            ctx.set_clipboard_text(text.clone());
+                            let text = self.copyable_text();
+                            ctx.set_clipboard_text(text);
                         }
                         Some(TypographyAction::Edit) => {
                             self.set_editing(true);
@@ -1121,6 +1241,7 @@ impl Widget for Typography {
                     self.text = self.edit_buffer.clone();
                     self.editing = false;
                     self.preedit.clear();
+                    self.context_menu.close();
                     self.dirty = true;
                     self.layout_dirty = true;
                     ctx.emit_action_value(
@@ -1133,6 +1254,7 @@ impl Widget for Typography {
                     self.edit_buffer = self.edit_original.clone();
                     self.editing = false;
                     self.preedit.clear();
+                    self.context_menu.close();
                     self.dirty = true;
                     self.layout_dirty = true;
                     ctx.emit_action_value(
@@ -1190,22 +1312,51 @@ impl Widget for Typography {
                 }
                 _ => {}
             },
-            UiEventKind::Command(command) if self.editing => match command.command {
-                UiCommand::Paste => {
-                    ctx.request_clipboard(crate::ClipboardIntent {
-                        source: self.id,
-                        edit_revision: self.edit_revision,
-                        operation: crate::ClipboardOperation::Paste,
-                        text: command.text.clone(),
-                    });
+            UiEventKind::Command(command) if self.editing => {
+                match command.command {
+                    UiCommand::Paste => {
+                        ctx.request_clipboard(crate::ClipboardIntent {
+                            source: self.id,
+                            edit_revision: self.edit_revision,
+                            operation: crate::ClipboardOperation::Paste,
+                            text: command.text.clone(),
+                        });
+                    }
+                    UiCommand::Copy => {
+                        if !self.edit_buffer.is_empty() {
+                            ctx.set_clipboard_text(self.edit_buffer.clone());
+                        }
+                    }
+                    UiCommand::Cut => {
+                        if !self.edit_buffer.is_empty() {
+                            ctx.request_clipboard(crate::ClipboardIntent {
+                                source: self.id,
+                                edit_revision: self.edit_revision,
+                                operation: crate::ClipboardOperation::Cut,
+                                text: Some(self.edit_buffer.clone()),
+                            });
+                        }
+                    }
+                    UiCommand::SelectAll => {}
                 }
-                UiCommand::Copy => ctx.set_clipboard_text(self.edit_buffer.clone()),
-                UiCommand::Cut | UiCommand::SelectAll => {}
-            },
+                ctx.stop_propagation();
+            }
+            UiEventKind::Command(command)
+                if !self.editing
+                    && self.copyable.is_some()
+                    && command.command == UiCommand::Copy =>
+            {
+                let text = self.copyable_text();
+                if !text.is_empty() {
+                    ctx.set_clipboard_text(text);
+                    ctx.stop_propagation();
+                }
+            }
             UiEventKind::Focus(focus) if self.editing && focus.kind == UiFocusEventKind::Out => {
                 self.text = self.edit_buffer.clone();
                 self.editing = false;
                 self.preedit.clear();
+                self.context_menu.close();
                 self.dirty = true;
                 self.layout_dirty = true;
                 ctx.emit_action_value(
@@ -1267,33 +1418,67 @@ impl Widget for Typography {
 
 impl crate::widgets::widget::ClipboardWidget for Typography {
     fn clipboard_snapshot(&self) -> Option<crate::ClipboardSnapshot> {
-        self.editing.then(|| crate::ClipboardSnapshot {
-            edit_revision: self.edit_revision,
-            selected_text: Some(self.edit_buffer.clone()),
-            can_cut: false,
-            can_paste: !self.disabled,
-        })
+        if self.editing {
+            let has_text = !self.edit_buffer.is_empty();
+            Some(crate::ClipboardSnapshot {
+                edit_revision: self.edit_revision,
+                selected_text: has_text.then(|| self.edit_buffer.clone()),
+                can_cut: !self.disabled && has_text,
+                can_paste: !self.disabled,
+            })
+        } else if self.copyable.is_some() && !self.disabled {
+            let text = self.copyable_text();
+            Some(crate::ClipboardSnapshot {
+                edit_revision: self.edit_revision,
+                selected_text: (!text.is_empty()).then_some(text),
+                can_cut: false,
+                can_paste: false,
+            })
+        } else {
+            None
+        }
     }
     fn apply_clipboard_edit(&mut self, edit: &crate::ClipboardEdit) -> Option<WidgetUpdate> {
         if edit.target.widget != self.id
             || edit.target.edit_revision != self.edit_revision
             || !self.editing
             || self.disabled
-            || edit.operation != crate::ClipboardOperation::Paste
         {
             return None;
         }
-        let text = edit.text.as_deref()?;
-        let mut update = WidgetUpdate::default();
-        if self.append_edit_text(text) {
-            self.edit_revision = self.edit_revision.wrapping_add(1);
-            update.layout_requested = true;
-            update.actions.push(
-                super::UiAction::new(self.id, UiActionKind::ValueChanged)
-                    .with_value(UiActionValue::Text(self.edit_buffer.clone())),
-            );
+        match edit.operation {
+            crate::ClipboardOperation::Paste => {
+                let text = edit.text.as_deref()?;
+                let mut update = WidgetUpdate::default();
+                if self.append_edit_text(text) {
+                    self.edit_revision = self.edit_revision.wrapping_add(1);
+                    update.layout_requested = true;
+                    update.actions.push(
+                        super::UiAction::new(self.id, UiActionKind::ValueChanged)
+                            .with_value(UiActionValue::Text(self.edit_buffer.clone())),
+                    );
+                }
+                Some(update)
+            }
+            crate::ClipboardOperation::Cut => {
+                let mut update = WidgetUpdate::default();
+                if !self.edit_buffer.is_empty() {
+                    self.edit_buffer.clear();
+                    self.cursor = 0;
+                    self.preedit.clear();
+                    self.edit_revision = self.edit_revision.wrapping_add(1);
+                    self.dirty = true;
+                    self.layout_dirty = true;
+                    update.layout_requested = true;
+                    update.actions.push(
+                        super::UiAction::new(self.id, UiActionKind::ValueChanged)
+                            .with_value(UiActionValue::Text(String::new())),
+                    );
+                }
+                Some(update)
+            }
+            crate::ClipboardOperation::Copy => None,
         }
-        Some(update)
     }
     fn clipboard_copy_completed(&mut self, text: &str) -> WidgetUpdate {
         let expected = self
@@ -1318,7 +1503,6 @@ impl crate::widgets::widget::ClipboardWidget for Typography {
 }
 
 impl crate::widgets::widget::BoundedSemanticsWidget for Typography {
-
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics::with_role(if self.editing {
             SemanticsRole::TextInput
@@ -1327,9 +1511,32 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Typography {
         })
         .with_label(self.text.clone())
     }
+
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(usize::from(self.context_menu.is_visible()))
+    }
+
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        (index == 0)
+            .then(|| self.context_menu.visible_widget())
+            .flatten()
+    }
+
+    fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
+        (index == 0)
+            .then(|| self.context_menu.visible_widget_mut())
+            .flatten()
+    }
 }
 
 impl crate::widgets::widget::WidgetSurface for Typography {
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        self.context_menu.visit_all(visitor);
+    }
+
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        self.context_menu.visit_all_mut(visitor);
+    }
 
     fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
         let available = Vec2::new(
@@ -1818,5 +2025,125 @@ mod tests {
         assert!(!paragraph.is_ellipsized());
         assert!(paragraph.bounds().height() > collapsed_height);
         assert_eq!(paragraph.display_text, paragraph.text_content());
+    }
+
+    #[test]
+    fn inline_edit_and_copyable_context_menu_cut_copy_paste_in_runtime() {
+        let mut text = Typography::text("inline note");
+        text.set_editable(Some(TypographyEditable::default()));
+        text.set_copyable(Some(TypographyCopyable::default()));
+        let id = text.id();
+        let mut runtime = crate::UiRuntime::new(UiScene::new(text));
+        let size = Vec2::new(360.0, 200.0);
+        runtime.update(size);
+
+        let content_center = |runtime: &crate::UiRuntime| {
+            runtime
+                .scene()
+                .with_widget(id, |w| {
+                    let t = w.as_any().downcast_ref::<Typography>().unwrap();
+                    (t.content_bounds.min + t.content_bounds.max) * 0.5
+                })
+                .unwrap()
+        };
+        let menu_item_center = |runtime: &crate::UiRuntime, key: &str| {
+            runtime
+                .scene()
+                .with_widget(id, |w| {
+                    let t = w.as_any().downcast_ref::<Typography>().unwrap();
+                    let menu = t.context_menu().expect("context menu created");
+                    assert!(menu.is_visible());
+                    let idx = menu
+                        .items()
+                        .iter()
+                        .position(|item| item.key.as_deref() == Some(key))
+                        .expect("menu item exists");
+                    let rect = menu.item_bounds(idx).expect("menu item bounds");
+                    (rect.min + rect.max) * 0.5
+                })
+                .unwrap()
+        };
+
+        // 1. 非编辑态 copyable 右键 -> 仅展示“复制”并触发复制
+        let mut collector = input::UiInputCollector::default();
+        let center = content_center(&runtime);
+        collector.pointer_moved(center);
+        collector.secondary_pressed();
+        collector.secondary_released();
+        runtime.update_with_input(size, &collector.next_frame_with_delta(None, 0.016));
+        runtime.scene().with_widget(id, |w| {
+            let t = w.as_any().downcast_ref::<Typography>().unwrap();
+            let menu = t.context_menu().unwrap();
+            assert_eq!(menu.items().len(), 1);
+            assert_eq!(menu.items()[0].key.as_deref(), Some("copy"));
+        });
+        let copy_pos = menu_item_center(&runtime, "copy");
+        collector.pointer_moved(copy_pos);
+        collector.primary_pressed();
+        collector.primary_released();
+        let frame = runtime.update_with_input(size, &collector.next_frame_with_delta(None, 0.016));
+        assert_eq!(frame.clipboard_text.as_deref(), Some("inline note"));
+
+        // 2. 进入行内编辑 -> 右键剪切 -> 平台确认清空 -> 右键粘贴
+        runtime.scene_mut().with_widget_mut(id, |w| {
+            w.as_any_mut()
+                .downcast_mut::<Typography>()
+                .unwrap()
+                .set_editing(true);
+        });
+        runtime.focus_widget(id);
+        runtime.update(size);
+
+        let center = content_center(&runtime);
+        collector.pointer_moved(center);
+        collector.secondary_pressed();
+        collector.secondary_released();
+        runtime.update_with_input(size, &collector.next_frame_with_delta(None, 0.016));
+        let cut_pos = menu_item_center(&runtime, "cut");
+        collector.pointer_moved(cut_pos);
+        collector.primary_pressed();
+        collector.primary_released();
+        let frame = runtime.update_with_input(size, &collector.next_frame_with_delta(None, 0.016));
+        assert_eq!(frame.clipboard_requests.len(), 1);
+        assert_eq!(
+            frame.clipboard_requests[0].operation,
+            crate::ClipboardOperation::Cut
+        );
+        assert_eq!(
+            frame.clipboard_requests[0].text.as_deref(),
+            Some("inline note")
+        );
+        runtime
+            .scene_mut()
+            .complete_clipboard(frame.clipboard_requests[0].completion(Ok(None)));
+        runtime.update(size);
+        runtime.scene().with_widget(id, |w| {
+            let t = w.as_any().downcast_ref::<Typography>().unwrap();
+            assert_eq!(t.edit_buffer, "");
+        });
+
+        let center = content_center(&runtime);
+        collector.pointer_moved(center);
+        collector.secondary_pressed();
+        collector.secondary_released();
+        runtime.update_with_input(size, &collector.next_frame_with_delta(None, 0.016));
+        let paste_pos = menu_item_center(&runtime, "paste");
+        collector.pointer_moved(paste_pos);
+        collector.primary_pressed();
+        collector.primary_released();
+        let frame = runtime.update_with_input(size, &collector.next_frame_with_delta(None, 0.016));
+        assert_eq!(frame.clipboard_requests.len(), 1);
+        assert_eq!(
+            frame.clipboard_requests[0].operation,
+            crate::ClipboardOperation::Paste
+        );
+        runtime.scene_mut().complete_clipboard(
+            frame.clipboard_requests[0].completion(Ok(Some("pasted note".into()))),
+        );
+        runtime.update(size);
+        runtime.scene().with_widget(id, |w| {
+            let t = w.as_any().downcast_ref::<Typography>().unwrap();
+            assert_eq!(t.edit_buffer, "pasted note");
+        });
     }
 }

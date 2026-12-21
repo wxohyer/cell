@@ -49,6 +49,7 @@ pub struct TextInput {
     edit: TextInputEditState,
     gesture: GestureState,
     reveal_button: Option<Box<reveal::RevealButton>>,
+    context_menu: super::edit_context_menu::EditContextMenu,
     motion: InteractionMotion,
 }
 
@@ -70,6 +71,7 @@ impl Clone for TextInput {
             edit: self.edit.clone(),
             gesture: self.gesture,
             reveal_button: button,
+            context_menu: self.context_menu.clone(),
             motion: self.motion.clone(),
         }
     }
@@ -82,6 +84,11 @@ impl Default for TextInput {
 }
 
 impl TextInput {
+    /// 返回内置右键编辑菜单（打开后按需创建）。
+    pub fn context_menu(&self) -> Option<&crate::ContextMenu> {
+        self.context_menu.as_context_menu()
+    }
+
     #[allow(dead_code)]
     pub(crate) fn update_frame(
         &mut self,
@@ -116,6 +123,7 @@ impl Widget for TextInput {
         {
             visitor(button.as_ref());
         }
+        self.context_menu.visit_visible(visitor);
     }
 
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
@@ -125,6 +133,7 @@ impl Widget for TextInput {
         {
             visitor(button.as_mut());
         }
+        self.context_menu.visit_visible_mut(visitor);
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
@@ -173,6 +182,7 @@ impl Widget for TextInput {
     fn apply_theme(&mut self, theme: &Theme) {
         self.model.theme = *theme;
         self.refresh_theme_style();
+        self.context_menu.apply_theme(theme);
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
@@ -273,27 +283,43 @@ impl crate::widgets::widget::BoundedSemanticsWidget for TextInput {
     }
 
     fn bounded_semantics_child_count(&self) -> Option<usize> {
-        Some(usize::from(self.reveal_button.is_some()))
+        let reveal = usize::from(
+            self.model.password && self.model.password_reveal && self.reveal_button.is_some(),
+        );
+        let menu = usize::from(self.context_menu.is_visible());
+        Some(reveal + menu)
     }
 
     fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
-        if index == 0 && self.model.password && self.model.password_reveal {
-            self.reveal_button
+        let reveal_visible =
+            self.model.password && self.model.password_reveal && self.reveal_button.is_some();
+        if reveal_visible && index == 0 {
+            return self
+                .reveal_button
                 .as_deref()
-                .map(|button| button as &dyn Widget)
-        } else {
-            None
+                .map(|button| button as &dyn Widget);
         }
+        let menu_index = usize::from(reveal_visible);
+        if index == menu_index {
+            return self.context_menu.visible_widget();
+        }
+        None
     }
 
     fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
-        if index == 0 && self.model.password && self.model.password_reveal {
-            self.reveal_button
+        let reveal_visible =
+            self.model.password && self.model.password_reveal && self.reveal_button.is_some();
+        if reveal_visible && index == 0 {
+            return self
+                .reveal_button
                 .as_deref_mut()
-                .map(|button| button as &mut dyn Widget)
-        } else {
-            None
+                .map(|button| button as &mut dyn Widget);
         }
+        let menu_index = usize::from(reveal_visible);
+        if index == menu_index {
+            return self.context_menu.visible_widget_mut();
+        }
+        None
     }
 
     fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
@@ -307,12 +333,14 @@ impl crate::widgets::widget::WidgetSurface for TextInput {
         if let Some(button) = &self.reveal_button {
             visitor(button.as_ref());
         }
+        self.context_menu.visit_all(visitor);
     }
 
     fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         if let Some(button) = &mut self.reveal_button {
             visitor(button.as_mut());
         }
+        self.context_menu.visit_all_mut(visitor);
     }
 
     fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {

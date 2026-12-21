@@ -141,7 +141,11 @@ impl Widget for TimePicker {
                 UiEventKind::Focus(focus) if focus.kind == super::super::widget::UiFocusEventKind::Out => {
                     self.blur_had_composition = self.input.has_pending_composition();
                 }
-                UiEventKind::Pointer(pointer) if pointer.kind == PointerEventKind::Down => {
+                UiEventKind::Pointer(pointer)
+                    if event.target == self.input.id()
+                        && pointer.button == super::super::PointerButton::Primary
+                        && pointer.kind == PointerEventKind::Down =>
+                {
                     self.panel_navigation = false;
                     let clear_down = self
                         .input
@@ -165,7 +169,9 @@ impl Widget for TimePicker {
                 self.hovered = self.hit_item(pointer.position);
                 self.dirty = true;
                 match pointer.kind {
-                    PointerEventKind::Down => {
+                    PointerEventKind::Down
+                        if pointer.button == super::super::PointerButton::Primary =>
+                    {
                         if rect_contains(self.input.bounds(), pointer.position) {
                             if self.open {
                                 ctx.apply_widget_update(self.close_with(!self.need_confirm));
@@ -207,7 +213,10 @@ impl Widget for TimePicker {
                 }
             }
             UiEventKind::Pointer(pointer) if bubble => match pointer.kind {
-                PointerEventKind::Down => {
+                PointerEventKind::Down
+                    if event.target == self.input.id()
+                        && pointer.button == super::super::PointerButton::Primary =>
+                {
                     if !self.open && !self.child_clear_down {
                         self.set_open(true);
                         ctx.emit_action(UiActionKind::Opened);

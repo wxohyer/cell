@@ -368,6 +368,7 @@ impl TextInput {
             edit: TextInputEditState::default(),
             gesture: GestureState::Idle,
             reveal_button: None,
+            context_menu: crate::widgets::edit_context_menu::EditContextMenu::default(),
             motion: InteractionMotion::default(),
         }
     }
@@ -417,6 +418,7 @@ impl TextInput {
         self.edit.enter_pressed = false;
         self.edit.selection_anchor = None;
         self.gesture = GestureState::Idle;
+        self.close_context_menu();
         self.geometry.preferred_column = None;
         self.geometry.caret_rect.set(None);
         *self.geometry.editing_geometry.borrow_mut() = None;
@@ -477,6 +479,7 @@ impl TextInput {
             self.edit.focused = false;
             self.edit.focus_visible = false;
             self.gesture = GestureState::Idle;
+            self.close_context_menu();
             self.edit.selection_anchor = None;
             self.cancel_composition();
             self.motion.snap_to(false, false, false);

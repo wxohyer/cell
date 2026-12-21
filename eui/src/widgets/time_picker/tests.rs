@@ -1049,3 +1049,31 @@ fn theme_application_installs_only_the_final_parent_resolved_input_style() {
     assert_eq!(p.input.style().placeholder_color, p.style.placeholder_color);
     assert_eq!(p.input.style().min_size, p.style.size);
 }
+
+#[test]
+fn right_click_opens_input_context_menu_without_opening_time_popup() {
+    let mut f = Fixture::new(TimePicker::new());
+    let point = Vec2::new(25., 15.);
+    f.collector.pointer_moved(point);
+    f.collector.secondary_pressed();
+    f.collector.secondary_released();
+    let out = f.frame();
+    assert!(!f.read(|p| p.is_open()));
+    assert!(!f.own_kinds(&out).contains(&UiActionKind::Opened));
+    assert!(f.read(|p| p.input.context_menu().is_some_and(|m| m.is_visible())));
+
+    // 点击“全选”后应选中时间文本且仍不展开时间弹层
+    let select_all_pos = f.read(|p| {
+        let menu = p.input.context_menu().unwrap();
+        let idx = menu
+            .items()
+            .iter()
+            .position(|i| i.key.as_deref() == Some("select_all"))
+            .unwrap();
+        let rect = menu.item_bounds(idx).unwrap();
+        (rect.min + rect.max) * 0.5
+    });
+    f.click(select_all_pos);
+    assert!(!f.read(|p| p.is_open()));
+    assert_eq!(f.read(|p| p.input.selection_range()), Some(0..8));
+}

@@ -230,11 +230,91 @@ pub(super) fn quickstart_recipes_value() -> Value {
         }
     });
 
+    let ui_apply_tree = json!({
+        "notes": "Declaratively build an entire nested UI widget hierarchy + plain-value properties + optional CSS stylesheet in ONE MCP call. Single-child containers like Frame automatically use ui.widget_replace_content when given 1 child. Returns aliases map {id -> {id, ref}}.",
+        "tool": "ui.apply_tree",
+        "arguments": {
+            "asset": "asset:<uuid>",
+            "expected_revision": 1,
+            "tree": {
+                "id": "main_split",
+                "widget": "HBox",
+                "children": [
+                    {
+                        "id": "controls_card",
+                        "widget": "Frame",
+                        "children": [
+                            {
+                                "id": "controls",
+                                "widget": "VBox",
+                                "children": [
+                                    {
+                                        "id": "title",
+                                        "widget": "Typography",
+                                        "text": "Quadratic Explorer"
+                                    },
+                                    {
+                                        "id": "formula",
+                                        "widget": "MathFormula",
+                                        "properties": {
+                                            "attribute.latex": "y = ax^2 + bx + c"
+                                        }
+                                    },
+                                    {
+                                        "id": "slider_a",
+                                        "widget": "Slider",
+                                        "properties": {
+                                            "attribute.min": -3,
+                                            "attribute.max": 3,
+                                            "attribute.step": 0.1,
+                                            "attribute.value": 1
+                                        }
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                    {
+                        "id": "curve_plot",
+                        "widget": "Plot"
+                    }
+                ]
+            }
+        }
+    });
+
+    let command_batch = json!({
+        "notes": "Execute 1..=64 commands in one session with automatic project_revision/document_revision chaining and auto-generated command_id/request_id. Reference earlier step outputs via {\"$ref\": \"<step_id>\", \"$path\": \"/created_by_kind/<kind>/0/ref\"} or string interpolation \"${<step_id>:/created_asset}\".",
+        "tool": "command.batch",
+        "arguments": {
+            "expected_revision": 0,
+            "steps": [
+                {
+                    "id": "ui",
+                    "command": {
+                        "command": "create_asset",
+                        "parent": {"entry": "project", "id": "project:<uuid>"},
+                        "name": "CoursewareUI",
+                        "kind": {"custom": "ui"}
+                    }
+                },
+                {
+                    "id": "save",
+                    "command": {
+                        "command": "save_all"
+                    }
+                }
+            ]
+        }
+    });
+
     json!({
         "schema_version": 1,
-        "summary": "Minimal runnable JSON recipes for common Cell local/session MCP authoring tasks. All SemanticActionRequest values use internally-tagged SemanticValue wrappers (kind: text|number|bool|null|list|object|reference, value: ...).",
+        "summary": "Minimal runnable JSON recipes for common Cell local/session MCP authoring tasks. Prefer ui.apply_tree for building UI trees and command.batch for chaining multiple commands. All SemanticActionRequest values use internally-tagged SemanticValue wrappers (kind: text|number|bool|null|list|object|reference, value: ...).",
         "recipes": {
             "create_ui_asset": create_ui_asset,
+            "ui_apply_tree": ui_apply_tree,
+            "command_batch": command_batch,
             "lightweight_query": lightweight_query,
             "slider_attributes": slider_attributes,
             "variable_initial_value": variable_initial_value,

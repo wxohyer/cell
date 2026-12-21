@@ -6,6 +6,8 @@ pub mod args;
 pub mod backend;
 pub mod batch;
 pub mod local;
+#[cfg(feature = "mcp")]
+mod local_batch;
 mod local_document;
 #[cfg(feature = "mcp")]
 pub mod mcp;

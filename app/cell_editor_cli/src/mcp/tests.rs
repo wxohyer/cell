@@ -801,3 +801,765 @@ fn connected_backend_allows_agent_query_on_gui_and_headless_sessions() {
     assert!(connected::tool_allowed_by_capabilities("agent.capabilities", &instance, &caps));
     assert!(!connected::tool_allowed_by_capabilities("editor.screenshot", &instance, &caps));
 }
+
+#[test]
+fn local_mcp_compact_and_frame_invalid_request_error_code() {
+    let project_path = unique_temp_project("compact-and-frame-err");
+    let mut rw = LocalProjectMcpBackend::new(project_path.clone(), ProjectSource::Author, true);
+
+    // 1. Create project + UI asset.
+    let created = handle_message(
+        &mut rw,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "project.create", "arguments": {"name": "Compact & Frame Test"}}
+        }),
+    )
+    .unwrap();
+    assert_eq!(created["result"]["isError"], false, "{created}");
+    let info: Value = serde_json::from_str(
+        created["result"]["content"][0]["text"].as_str().unwrap(),
+    )
+    .unwrap();
+    let project_id = info["project"].as_str().unwrap().to_string();
+    let mut project_rev = info["project_revision"].as_u64().unwrap();
+
+    let ui_create = handle_message(
+        &mut rw,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "command.execute",
+                "arguments": {
+                    "expected_revision": project_rev,
+                    "command_id": format!("projectcmd:{}", uuid::Uuid::new_v4()),
+                    "command": {
+                        "command": "create_asset",
+                        "parent": {"entry": "project", "id": project_id},
+                        "name": "MainUI",
+                        "kind": {"custom": "ui"}
+                    }
+                }
+            }
+        }),
+    )
+    .unwrap();
+    assert_eq!(ui_create["result"]["isError"], false, "{ui_create}");
+    let ui_create_body: Value = serde_json::from_str(
+        ui_create["result"]["content"][0]["text"].as_str().unwrap(),
+    )
+    .unwrap();
+    project_rev = ui_create_body["project_revision"].as_u64().unwrap();
+
+    let listed = handle_message(
+        &mut rw,
+        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "asset.list", "arguments": {}}}),
+    )
+    .unwrap();
+    let list_body: Value = serde_json::from_str(
+        listed["result"]["content"][0]["text"].as_str().unwrap(),
+    )
+    .unwrap();
+    let ui_asset = list_body["assets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["kind"] == json!({"custom": "ui"}))
+        .and_then(|a| a["id"].as_str().or_else(|| a["asset"].as_str()))
+        .expect("created UI asset")
+        .to_string();
+
+    // 2. Query root widget, create a Frame and a Label.
+    let queried = handle_message(
+        &mut rw,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "agent.query",
+                "arguments": {
+                    "asset": ui_asset,
+                    "query": {
+                        "scope": null,
+                        "kinds": [],
+                        "include_descendants": true,
+                        "cursor": null,
+                        "limit": 32
+                    }
+                }
+            }
+        }),
+    )
+    .unwrap();
+    let queried_body: Value = serde_json::from_str(
+        queried["result"]["content"][0]["text"].as_str().unwrap(),
+    )
+    .unwrap();
+    let mut doc_rev = queried_body["document_revision"].as_u64().unwrap();
+    let root_ref = queried_body["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["reference"]["kind"] == "ui.widget")
+        .unwrap()["reference"]
+        .clone();
+
+    for (idx, (kind, name)) in [("Frame", "card_frame"), ("Label", "leaf_label")]
+        .into_iter()
+        .enumerate()
+    {
+        let add = handle_message(
+            &mut rw,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 10 + idx,
+                "method": "tools/call",
+                "params": {
+                    "name": "command.execute",
+                    "arguments": {
+                        "expected_revision": project_rev,
+                        "command_id": format!("projectcmd:{}", uuid::Uuid::new_v4()),
+                        "command": {
+                            "command": "apply_semantic_action",
+                            "asset": ui_asset,
+                            "request": {
+                                "request_id": format!("semreq:{}", uuid::Uuid::new_v4()),
+                                "target": root_ref,
+                                "operation": "ui.widget_create",
+                                "arguments": {
+                                    "ui.widget_kind": {"kind": "text", "value": kind},
+                                    "ui.name": {"kind": "text", "value": name}
+                                },
+                                "expected_revision": doc_rev,
+                                "dry_run": false
+                            }
+                        }
+                    }
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(add["result"]["isError"], false, "{kind}: {add}");
+        let body: Value = serde_json::from_str(
+            add["result"]["content"][0]["text"].as_str().unwrap(),
+        )
+        .unwrap();
+        project_rev = body["project_revision"].as_u64().unwrap();
+        doc_rev = body["document_revision"].as_u64().unwrap();
+    }
+
+    // Re-query to find Frame and Label references.
+    let queried2 = handle_message(
+        &mut rw,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 15,
+            "method": "tools/call",
+            "params": {
+                "name": "agent.query",
+                "arguments": {
+                    "asset": ui_asset,
+                    "query": {
+                        "scope": null,
+                        "kinds": [],
+                        "include_descendants": true,
+                        "cursor": null,
+                        "limit": 32
+                    }
+                }
+            }
+        }),
+    )
+    .unwrap();
+    let q2_body: Value = serde_json::from_str(
+        queried2["result"]["content"][0]["text"].as_str().unwrap(),
+    )
+    .unwrap();
+    let nodes = q2_body["nodes"].as_array().unwrap();
+    let frame_ref = nodes
+        .iter()
+        .find(|n| n.to_string().contains("card_frame"))
+        .unwrap_or_else(|| panic!("card_frame widget not found in {q2_body}"))["reference"]
+        .clone();
+    let label_ref = nodes
+        .iter()
+        .find(|n| n.to_string().contains("leaf_label"))
+        .unwrap_or_else(|| panic!("leaf_label widget not found in {q2_body}"))["reference"]
+        .clone();
+
+    // 3. ui.widget_create on Frame (already has default AnchorPanel child) must return invalid_request + hint.
+    let frame_err = handle_message(
+        &mut rw,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 20,
+            "method": "tools/call",
+            "params": {
+                "name": "command.execute",
+                "arguments": {
+                    "expected_revision": project_rev,
+                    "command_id": format!("projectcmd:{}", uuid::Uuid::new_v4()),
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": ui_asset,
+                        "request": {
+                            "request_id": format!("semreq:{}", uuid::Uuid::new_v4()),
+                            "target": frame_ref,
+                            "operation": "ui.widget_create",
+                            "arguments": {
+                                "ui.widget_kind": {"kind": "text", "value": "Label"},
+                                "ui.name": {"kind": "text", "value": "should_fail"}
+                            },
+                            "expected_revision": doc_rev,
+                            "dry_run": false
+                        }
+                    }
+                }
+            }
+        }),
+    )
+    .unwrap();
+    assert_eq!(frame_err["result"]["isError"], true, "{frame_err}");
+    assert_eq!(
+        frame_err["result"]["structuredContent"]["error"]["code"],
+        "invalid_request",
+        "Frame child limit error must be invalid_request, not internal: {frame_err}"
+    );
+    let frame_msg = frame_err["result"]["structuredContent"]["error"]["message"]
+        .as_str()
+        .unwrap_or("");
+    assert!(
+        frame_msg.contains("ui.widget_replace_content"),
+        "Frame error should suggest ui.widget_replace_content: {frame_msg}"
+    );
+
+    // 4. ui.widget_create on Label (leaf widget) must return invalid_request.
+    let leaf_err = handle_message(
+        &mut rw,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 21,
+            "method": "tools/call",
+            "params": {
+                "name": "command.execute",
+                "arguments": {
+                    "expected_revision": project_rev,
+                    "command_id": format!("projectcmd:{}", uuid::Uuid::new_v4()),
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": ui_asset,
+                        "request": {
+                            "request_id": format!("semreq:{}", uuid::Uuid::new_v4()),
+                            "target": label_ref,
+                            "operation": "ui.widget_create",
+                            "arguments": {
+                                "ui.widget_kind": {"kind": "text", "value": "Label"},
+                                "ui.name": {"kind": "text", "value": "leaf_child"}
+                            },
+                            "expected_revision": doc_rev,
+                            "dry_run": false
+                        }
+                    }
+                }
+            }
+        }),
+    )
+    .unwrap();
+    assert_eq!(leaf_err["result"]["isError"], true, "{leaf_err}");
+    assert_eq!(
+        leaf_err["result"]["structuredContent"]["error"]["code"],
+        "invalid_request",
+        "Leaf widget child error must be invalid_request: {leaf_err}"
+    );
+
+    // 5. Save and run project.compact via MCP.
+    let saved = handle_message(
+        &mut rw,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 30,
+            "method": "tools/call",
+            "params": {
+                "name": "project.save",
+                "arguments": {
+                    "expected_revision": project_rev,
+                    "command_id": format!("projectcmd:{}", uuid::Uuid::new_v4())
+                }
+            }
+        }),
+    )
+    .unwrap();
+    assert_eq!(saved["result"]["isError"], false, "{saved}");
+
+    let compacted = handle_message(
+        &mut rw,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 31,
+            "method": "tools/call",
+            "params": {"name": "project.compact", "arguments": {}}
+        }),
+    )
+    .unwrap();
+    assert_eq!(compacted["result"]["isError"], false, "{compacted}");
+
+    let _ = std::fs::remove_dir_all(&project_path);
+}
+
+#[test]
+fn local_mcp_ui_apply_tree_builds_nested_frame_tree_properties_stylesheet_and_renders() {
+    let project_path = unique_temp_project("ui-apply-tree");
+    let mut rw = LocalProjectMcpBackend::new(project_path.clone(), ProjectSource::Author, true);
+
+    // 1. Verify tools/list exposes ui.apply_tree & command.batch when writable, and hides them when read-only.
+    let tools = handle_message(
+        &mut rw,
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+    )
+    .unwrap();
+    let names: Vec<&str> = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert!(names.contains(&"ui.apply_tree"), "{names:?}");
+    assert!(names.contains(&"command.batch"), "{names:?}");
+
+    let mut ro = LocalProjectMcpBackend::new(project_path.clone(), ProjectSource::Author, false);
+    let ro_tools = handle_message(
+        &mut ro,
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+    )
+    .unwrap();
+    let ro_names: Vec<&str> = ro_tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert!(!ro_names.contains(&"ui.apply_tree"));
+    assert!(!ro_names.contains(&"command.batch"));
+
+    // 2. Create project + UI asset.
+    let created = handle_message(
+        &mut rw,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "project.create", "arguments": {"name": "Declarative UI Tree"}}
+        }),
+    )
+    .unwrap();
+    assert_eq!(created["result"]["isError"], false, "{created}");
+    let info: Value = serde_json::from_str(
+        created["result"]["content"][0]["text"].as_str().unwrap(),
+    )
+    .unwrap();
+    let project_id = info["project"].as_str().unwrap().to_string();
+    let mut project_rev = info["project_revision"].as_u64().unwrap();
+
+    let ui_create = handle_message(
+        &mut rw,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "command.execute",
+                "arguments": {
+                    "expected_revision": project_rev,
+                    "command_id": format!("projectcmd:{}", uuid::Uuid::new_v4()),
+                    "command": {
+                        "command": "create_asset",
+                        "parent": {"entry": "project", "id": project_id},
+                        "name": "CoursewareUI",
+                        "kind": {"custom": "ui"}
+                    }
+                }
+            }
+        }),
+    )
+    .unwrap();
+    assert_eq!(ui_create["result"]["isError"], false, "{ui_create}");
+    let ui_create_body: Value = serde_json::from_str(
+        ui_create["result"]["content"][0]["text"].as_str().unwrap(),
+    )
+    .unwrap();
+    project_rev = ui_create_body["project_revision"].as_u64().unwrap();
+
+    let listed = handle_message(
+        &mut rw,
+        json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "asset.list", "arguments": {}}}),
+    )
+    .unwrap();
+    let list_body: Value = serde_json::from_str(
+        listed["result"]["content"][0]["text"].as_str().unwrap(),
+    )
+    .unwrap();
+    let ui_asset = list_body["assets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["kind"] == json!({"custom": "ui"}))
+        .and_then(|a| a["id"].as_str().or_else(|| a["asset"].as_str()))
+        .expect("created UI asset")
+        .to_string();
+
+    // 3. Build an entire nested UI layout (including Frame -> VBox auto replace_content, plain-value properties, and stylesheet) in ONE call!
+    let applied = handle_message(
+        &mut rw,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+                "name": "ui.apply_tree",
+                "arguments": {
+                    "asset": ui_asset,
+                    "expected_revision": project_rev,
+                    "stylesheet": "Frame { background-color: #111827; }",
+                    "tree": {
+                        "id": "main_split",
+                        "widget": "HBox",
+                        "children": [
+                            {
+                                "id": "controls_card",
+                                "widget": "Frame",
+                                "children": [
+                                    {
+                                        "id": "controls_col",
+                                        "widget": "VBox",
+                                        "children": [
+                                            {
+                                                "id": "title",
+                                                "widget": "Typography",
+                                                "text": "Quadratic Explorer"
+                                            },
+                                            {
+                                                "id": "slider_a",
+                                                "widget": "Slider",
+                                                "properties": {
+                                                    "attribute.min": -3,
+                                                    "attribute.max": 3,
+                                                    "attribute.step": 0.1,
+                                                    "attribute.value": 1
+                                                }
+                                            },
+                                            {
+                                                "id": "hidden_note",
+                                                "widget": "Label",
+                                                "text": "Note",
+                                                "visible": false
+                                            }
+                                        ]
+                                    }
+                                ]
+                            },
+                            {
+                                "id": "curve_plot",
+                                "widget": "Plot"
+                            }
+                        ]
+                    }
+                }
+            }
+        }),
+    )
+    .unwrap();
+    assert_eq!(applied["result"]["isError"], false, "{applied}");
+    let body: Value = serde_json::from_str(
+        applied["result"]["content"][0]["text"].as_str().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(body["created_widgets"], 7, "{body}");
+    assert_eq!(body["applied_property_edits"], 7, "{body}");
+    assert_eq!(body["stylesheet_applied"], true, "{body}");
+    let aliases = body["aliases"].as_object().unwrap();
+    for key in [
+        "main_split",
+        "controls_card",
+        "controls_col",
+        "title",
+        "slider_a",
+        "hidden_note",
+        "curve_plot",
+    ] {
+        assert!(aliases.contains_key(key), "missing alias `{key}` in {aliases:?}");
+        assert_eq!(aliases[key]["ref"]["kind"], "ui.widget");
+    }
+
+    // 4. Verify preview.screenshot renders all widgets cleanly.
+    let shot = handle_message(
+        &mut rw,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {
+                "name": "preview.screenshot",
+                "arguments": {
+                    "asset": ui_asset,
+                    "width": 800,
+                    "height": 480,
+                    "theme": "dark",
+                    "include_widgets": true
+                }
+            }
+        }),
+    )
+    .unwrap();
+    assert_eq!(shot["result"]["isError"], false, "{shot}");
+    let widgets = shot["result"]["structuredContent"]["widgets"]
+        .as_array()
+        .unwrap();
+    for tag in ["HBox", "Frame", "VBox", "Typography", "Slider", "Plot"] {
+        assert!(
+            widgets.iter().any(|w| w["tag"] == tag),
+            "missing rendered tag {tag} in {widgets:?}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&project_path);
+}
+
+#[test]
+fn local_mcp_command_batch_chains_revisions_symbolic_refs_and_rejects_forward_refs() {
+    let project_path = unique_temp_project("command-batch");
+    let mut rw = LocalProjectMcpBackend::new(project_path.clone(), ProjectSource::Author, true);
+
+    let created = handle_message(
+        &mut rw,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "project.create", "arguments": {"name": "Command Batch Test"}}
+        }),
+    )
+    .unwrap();
+    assert_eq!(created["result"]["isError"], false, "{created}");
+    let info: Value = serde_json::from_str(
+        created["result"]["content"][0]["text"].as_str().unwrap(),
+    )
+    .unwrap();
+    let project_id = info["project"].as_str().unwrap().to_string();
+    let project_rev = info["project_revision"].as_u64().unwrap();
+
+    // 1. Forward reference must be rejected BEFORE any write executes.
+    let bad_batch = handle_message(
+        &mut rw,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "command.batch",
+                "arguments": {
+                    "expected_revision": project_rev,
+                    "steps": [
+                        {
+                            "id": "first",
+                            "command": {
+                                "command": "rename_entry",
+                                "target": {"entry": "asset", "id": "${second:/created_asset}"},
+                                "name": "Bad"
+                            }
+                        },
+                        {
+                            "id": "second",
+                            "command": {
+                                "command": "create_asset",
+                                "parent": {"entry": "project", "id": project_id},
+                                "name": "NeverCreated",
+                                "kind": {"custom": "ui"}
+                            }
+                        }
+                    ]
+                }
+            }
+        }),
+    )
+    .unwrap();
+    assert_eq!(bad_batch["result"]["isError"], true, "{bad_batch}");
+    assert_eq!(
+        bad_batch["result"]["structuredContent"]["error"]["code"],
+        "invalid_request"
+    );
+
+    // 2. Execute a multi-step batch: create UI asset -> rename it via ${ui:/created_asset} -> set entrypoint via $ref -> save_all!
+    let batch = handle_message(
+        &mut rw,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "command.batch",
+                "arguments": {
+                    "expected_revision": project_rev,
+                    "steps": [
+                        {
+                            "id": "ui",
+                            "command": {
+                                "command": "create_asset",
+                                "parent": {"entry": "project", "id": project_id},
+                                "name": "DraftUI",
+                                "kind": {"custom": "ui"}
+                            }
+                        },
+                        {
+                            "id": "rename",
+                            "command": {
+                                "command": "rename_entry",
+                                "target": {"entry": "asset", "id": "${ui:/created_asset}"},
+                                "name": "CoursewareUI"
+                            }
+                        },
+                        {
+                            "id": "entry",
+                            "command": {
+                                "command": "set_entrypoint",
+                                "role": "main",
+                                "asset": {"$ref": "ui", "$path": "/created_asset"}
+                            }
+                        },
+                        {
+                            "id": "save",
+                            "command": {
+                                "command": "save_all"
+                            }
+                        }
+                    ]
+                }
+            }
+        }),
+    )
+    .unwrap();
+    assert_eq!(batch["result"]["isError"], false, "{batch}");
+    let body: Value = serde_json::from_str(
+        batch["result"]["content"][0]["text"].as_str().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(body["completed_steps"], 4, "{body}");
+    assert_eq!(body["dirty"], false, "{body}");
+    let ui_asset = body["outputs"]["ui"]["created_asset"]
+        .as_str()
+        .expect("created_asset in outputs.ui")
+        .to_string();
+    let next_rev = body["project_revision"].as_u64().unwrap();
+    assert!(next_rev > project_rev);
+
+    // 3. Chain semantic actions inside command.batch with auto request_id & document_revision + $ref!
+    let queried = handle_message(
+        &mut rw,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "agent.query",
+                "arguments": {
+                    "asset": ui_asset,
+                    "query": {
+                        "scope": null,
+                        "kinds": [],
+                        "include_descendants": true,
+                        "cursor": null,
+                        "limit": 16
+                    }
+                }
+            }
+        }),
+    )
+    .unwrap();
+    let q_body: Value = serde_json::from_str(
+        queried["result"]["content"][0]["text"].as_str().unwrap(),
+    )
+    .unwrap();
+    let root_ref = q_body["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["reference"]["kind"] == "ui.widget")
+        .unwrap()["reference"]
+        .clone();
+
+    let sem_batch = handle_message(
+        &mut rw,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "command.batch",
+                "arguments": {
+                    "expected_revision": next_rev,
+                    "steps": [
+                        {
+                            "id": "vbox",
+                            "command": {
+                                "command": "apply_semantic_action",
+                                "asset": ui_asset,
+                                "request": {
+                                    "target": root_ref,
+                                    "operation": "ui.widget_create",
+                                    "arguments": {
+                                        "ui.widget_kind": {"kind": "text", "value": "VBox"},
+                                        "ui.name": {"kind": "text", "value": "BatchBox"}
+                                    }
+                                }
+                            }
+                        },
+                        {
+                            "id": "child_label",
+                            "command": {
+                                "command": "apply_semantic_action",
+                                "asset": ui_asset,
+                                "request": {
+                                    "target": {"$ref": "vbox", "$path": "/created_by_kind/ui.widget/0/ref"},
+                                    "operation": "ui.widget_create",
+                                    "arguments": {
+                                        "ui.widget_kind": {"kind": "text", "value": "Label"},
+                                        "ui.name": {"kind": "text", "value": "BatchLabel"}
+                                    }
+                                }
+                            }
+                        },
+                        {
+                            "id": "set_text",
+                            "command": {
+                                "command": "apply_semantic_action",
+                                "asset": ui_asset,
+                                "request": {
+                                    "target": {"$ref": "child_label", "$path": "/created_by_kind/ui.widget/0/ref"},
+                                    "operation": "ui.property_set",
+                                    "arguments": {
+                                        "ui.property_name": {"kind": "text", "value": "text"},
+                                        "ui.property_value": {"kind": "text", "value": "Created via command.batch"}
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        }),
+    )
+    .unwrap();
+    assert_eq!(sem_batch["result"]["isError"], false, "{sem_batch}");
+    let sem_body: Value = serde_json::from_str(
+        sem_batch["result"]["content"][0]["text"].as_str().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(sem_body["completed_steps"], 3, "{sem_body}");
+    assert!(sem_body["outputs"]["child_label"]["created_by_kind"]["ui.widget"][0]["id"].is_string());
+
+    let _ = std::fs::remove_dir_all(&project_path);
+}

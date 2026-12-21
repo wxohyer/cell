@@ -17,7 +17,7 @@ use cell_editor_protocol::mcp::{
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
-const LOCAL_INSTRUCTIONS: &str = "Read cell://recipes/quickstart for verified JSON shapes. Prefer agent.query over document.query/capabilities.discover for node inspection, chain project_revision/document_revision from command.execute replies, and use preview.screenshot to visually inspect UI layouts offscreen.";
+const LOCAL_INSTRUCTIONS: &str = "Read cell://recipes/quickstart for verified JSON shapes. Prefer agent.query for node inspection, ui.apply_tree for building nested UI layouts in one call, command.batch for chaining blueprint/project edits with symbolic $ref/${...} outputs, and preview.screenshot to visually inspect UI layouts offscreen.";
 
 const LOCAL_WRITABLE_COMMANDS: &[&str] = &[
     "create_asset",
@@ -142,6 +142,8 @@ impl LocalProjectMcpBackend {
             supported_tools.extend([
                 "project.create",
                 "command.execute",
+                "command.batch",
+                "ui.apply_tree",
                 "project.save",
                 "command.result.get",
                 "command.result.ack",
@@ -199,6 +201,18 @@ impl LocalProjectMcpBackend {
             }
             "command.execute" => {
                 self.run_document_command(Command::DocumentExecute, None, Some(arguments))
+            }
+            "command.batch" => {
+                let request = crate::local_batch::CommandBatchRequest::from_value(arguments.clone())
+                    .map_err(bridge_to_mcp_error)?;
+                crate::local_batch::run_command_batch(&self.path, request)
+                    .map_err(bridge_to_mcp_error)
+            }
+            "ui.apply_tree" => {
+                let request = crate::local_batch::UiApplyTreeRequest::from_value(arguments.clone())
+                    .map_err(bridge_to_mcp_error)?;
+                crate::local_batch::run_ui_apply_tree(&self.path, request)
+                    .map_err(bridge_to_mcp_error)
             }
             "project.save" => {
                 self.run_document_command(Command::ProjectSave, None, Some(arguments))
@@ -498,6 +512,32 @@ impl McpBackend for LocalProjectMcpBackend {
                         cell_editor_host::automation::schema::local_command_execute_input();
                     execute
                 },
+                {
+                    let mut batch = tool_spec(
+                        "command.batch",
+                        "Execute 1..=64 local project commands in one session with automatic project/document revision chaining and symbolic $ref / ${step_id:/path} output references.",
+                        json!({}),
+                        &[],
+                        false,
+                        true,
+                        false,
+                    );
+                    batch["inputSchema"] = crate::local_batch::command_batch_input_schema();
+                    batch
+                },
+                {
+                    let mut ui_tree = tool_spec(
+                        "ui.apply_tree",
+                        "Declaratively create a nested UI widget tree (containers, leaves, plain-value properties, auto Frame replace_content, optional CSS stylesheet) in a single MCP call and return local alias-to-ref mappings.",
+                        json!({}),
+                        &[],
+                        false,
+                        true,
+                        false,
+                    );
+                    ui_tree["inputSchema"] = crate::local_batch::ui_apply_tree_input_schema();
+                    ui_tree
+                },
                 tool_spec(
                     "project.save",
                     "Explicitly save author changes through ProjectDocumentSession.",
@@ -628,8 +668,9 @@ impl McpBackend for LocalProjectMcpBackend {
                     .map_err(|err| McpToolCallError::new("invalid_request", err.to_string()))?;
                 self.run_local_read(Request::Entrypoint { query: parsed })
             }
-            "project.create" | "command.execute" | "project.save" | "command.result.get"
-            | "command.result.ack" | "project.compact" => self.call_write_tool(name, &arguments, obj),
+            "project.create" | "command.execute" | "command.batch" | "ui.apply_tree"
+            | "project.save" | "command.result.get" | "command.result.ack"
+            | "project.compact" => self.call_write_tool(name, &arguments, obj),
             _ => Err(McpToolCallError::new(
                 "unsupported",
                 format!("unknown or unavailable MCP tool `{name}`"),

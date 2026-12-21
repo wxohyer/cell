@@ -144,7 +144,7 @@ fn hdr_import_controller_late_applied_updates_project_after_view_retirement() {
     let request = plan(&controller);
     let release = controller.pause_writer_for_test();
     let result = controller.import_hdr_texture_request(request);
-    controller.active_document = None;
+    controller.workbench.active_document = None;
     release.send(()).unwrap();
     let results = drain_scene_tasks(&mut controller, result);
     assert!(results.iter().all(|r| r.error_code.is_none()));

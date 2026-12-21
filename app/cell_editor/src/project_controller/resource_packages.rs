@@ -55,7 +55,7 @@ impl ProjectController {
         let Some(session) = self.session.clone() else {
             return outcome("请先打开项目");
         };
-        if self.package_export.is_some() || self.runtime_export_work_pending() {
+        if self.exchange.package_export.is_some() || self.runtime_export_work_pending() {
             return outcome("已有导出等待交付");
         }
         let project = session.manifest().project_id;
@@ -269,13 +269,13 @@ impl ProjectController {
     /// An explicit close is a new request to observe retained original work,
     /// never permission to replay the import or replace its opaque ticket.
     pub(crate) fn resume_retained_import_observation_for_close(&mut self) {
-        if let Some(unknown) = self.import_unknown.as_mut() {
+        if let Some(unknown) = self.exchange.import_unknown.as_mut() {
             if !unknown.in_flight && unknown.attempts >= 4 && unknown.expected.is_some() {
                 unknown.attempts = 0;
                 unknown.next = Instant::now();
             }
         }
-        if let Some(cleanup) = self.package_import_cleanup.as_mut() {
+        if let Some(cleanup) = self.exchange.package_import_cleanup.as_mut() {
             if !cleanup.in_flight && cleanup.attempts >= 4 {
                 cleanup.attempts = 0;
                 cleanup.next = Instant::now();
@@ -288,10 +288,10 @@ impl ProjectController {
         error: ProjectSessionPortError,
     ) -> ProjectControllerOutcome {
         debug_assert!(
-            self.import_unknown.is_none(),
+            self.exchange.import_unknown.is_none(),
             "one original import per Controller lane"
         );
-        self.import_unknown = Some(unknown);
+        self.exchange.import_unknown = Some(unknown);
         ProjectControllerOutcome {
             status: format!("{error}；保留原导入结果票据，未重试应用或自动清理"),
             error_code: Some(ProjectControllerErrorCode::Session(error.code())),
@@ -356,7 +356,7 @@ impl ProjectController {
         error: ProjectSessionPortError,
     ) -> ProjectControllerOutcome {
         debug_assert!(
-            self.package_import_cleanup.is_none(),
+            self.exchange.package_import_cleanup.is_none(),
             "one original import cleanup per Controller lane"
         );
         if self
@@ -366,7 +366,7 @@ impl ProjectController {
         {
             self.scene_import_cancel = None;
         }
-        self.package_import_cleanup = Some(PackageImportCleanup {
+        self.exchange.package_import_cleanup = Some(PackageImportCleanup {
             session,
             cleanup,
             context,
@@ -383,7 +383,7 @@ impl ProjectController {
         ))
     }
     pub(super) fn service_package_import_cleanup(&mut self) -> Option<ProjectControllerOutcome> {
-        let cleanup = self.package_import_cleanup.as_mut()?;
+        let cleanup = self.exchange.package_import_cleanup.as_mut()?;
         if cleanup.in_flight
             || cleanup.attempts >= 4
             || Instant::now() < cleanup.next
@@ -421,7 +421,7 @@ impl ProjectController {
         match dispatched {
             Ok(ProjectTaskDispatch::Pending) => Some(outcome("正在清理原资源包导入暂存…")),
             _ => {
-                if let Some(cleanup) = self.package_import_cleanup.as_mut() {
+                if let Some(cleanup) = self.exchange.package_import_cleanup.as_mut() {
                     cleanup.in_flight = false;
                     cleanup.attempts = cleanup.attempts.saturating_sub(1);
                     cleanup.next = Instant::now() + Duration::from_millis(250);
@@ -436,7 +436,7 @@ impl ProjectController {
         original: Arc<OriginalImportCleanup>,
         result: Result<(), ProjectSessionPortError>,
     ) -> ProjectControllerOutcome {
-        let Some(cleanup) = self.package_import_cleanup.as_mut().filter(|cleanup| {
+        let Some(cleanup) = self.exchange.package_import_cleanup.as_mut().filter(|cleanup| {
             Arc::ptr_eq(&cleanup.cleanup, &original)
                 && ProjectSessionHandle::ptr_eq(&cleanup.session, &session)
         }) else {
@@ -445,7 +445,7 @@ impl ProjectController {
         cleanup.in_flight = false;
         match result {
             Ok(()) => {
-                self.package_import_cleanup = None;
+                self.exchange.package_import_cleanup = None;
                 outcome("原资源包导入暂存已清理，未修改作品")
             }
             Err(error) => {
@@ -527,7 +527,7 @@ impl ProjectController {
                     candidate.report.project_revision.value(),
                     candidate.report.asset_count,
                 );
-                self.package_export = Some(PackageExport {
+                self.exchange.package_export = Some(PackageExport {
                     project,
                     session,
                     generation,
@@ -548,7 +548,7 @@ impl ProjectController {
     /// Readiness never consumes the original bounded artifact. Busy retries the
     /// same source; invalidated authority retires it without opening a chooser.
     pub(crate) fn package_export_needs_selection(&mut self) -> Result<bool, String> {
-        let Some(export) = self.package_export.as_ref() else {
+        let Some(export) = self.exchange.package_export.as_ref() else {
             return Ok(false);
         };
         if export.selecting {
@@ -562,29 +562,29 @@ impl ProjectController {
             Ok(()) => Ok(true),
             Err(error) if error.code() == ProjectSessionErrorCode::Busy => Ok(false),
             Err(error) => {
-                self.package_export = None;
+                self.exchange.package_export = None;
                 Err(error.to_string())
             }
         }
     }
     pub(crate) fn package_export_selection_started(&mut self) {
-        if let Some(export) = &mut self.package_export {
+        if let Some(export) = &mut self.exchange.package_export {
             export.selecting = true;
         }
     }
     pub(crate) fn cancel_package_export_selection(&mut self) {
         if self
-            .package_export
+            .exchange.package_export
             .as_ref()
             .is_some_and(|export| export.selecting)
         {
-            if let Some(export) = self.package_export.take() {
+            if let Some(export) = self.exchange.package_export.take() {
                 export.context.cancellation.cancel();
             }
         }
     }
     pub(crate) fn cancel_package_export_for_close(&mut self) {
-        if let Some(export) = self.package_export.take() {
+        if let Some(export) = self.exchange.package_export.take() {
             export.context.cancellation.cancel();
         }
     }
@@ -597,7 +597,7 @@ impl ProjectController {
             self.cancel_package_export_selection();
             return outcome("已取消保存资源包");
         };
-        let Some(export) = self.package_export.as_mut() else {
+        let Some(export) = self.exchange.package_export.as_mut() else {
             return outcome("原项目资源包结果已退休，未写入文件");
         };
         // A queued choice can outlive a source switch. A replacement build has
@@ -611,7 +611,7 @@ impl ProjectController {
             return outcome("发布交付正在进行");
         }
         if let Err(error) = output.validate() {
-            self.package_export = None;
+            self.exchange.package_export = None;
             return outcome(format!("已构建资源包；输出位置无效：{error}"));
         }
         export.stage = PackageDeliveryStage::Ready(output);
@@ -628,7 +628,7 @@ impl ProjectController {
         >,
     ) -> ProjectControllerOutcome {
         let Some(export) = self
-            .package_export
+            .exchange.package_export
             .as_mut()
             .filter(|export| Arc::ptr_eq(&export.candidate, &candidate))
         else {
@@ -647,7 +647,7 @@ impl ProjectController {
                 outcome("原来源暂时忙碌，保留已构建资源包等待交付")
             }
             Err(error) => {
-                self.package_export = None;
+                self.exchange.package_export = None;
                 outcome(format!("资源包已构建；文件尚未交付：{error}"))
             }
         }
@@ -657,7 +657,7 @@ impl ProjectController {
     /// atomic installation occurs here; all payload writes have already settled.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn service_package_export_delivery(&mut self) -> Option<ProjectControllerOutcome> {
-        let mut export = self.package_export.take()?;
+        let mut export = self.exchange.package_export.take()?;
         if matches!(export.stage, PackageDeliveryStage::Writing(_)) {
             // The original worker owns payload IO and post-stage Head checks.
             // Repeated Core reads on every idle turn only contend with that
@@ -675,13 +675,13 @@ impl ProjectController {
                     "资源包已构建；原文件任务未返回确定暂存回执，未安装目标",
                 ));
             }
-            self.package_export = Some(export);
+            self.exchange.package_export = Some(export);
             return None;
         }
         match export.verify(self) {
             Ok(()) => {}
             Err(error) if error.code() == ProjectSessionErrorCode::Busy => {
-                self.package_export = Some(export);
+                self.exchange.package_export = Some(export);
                 return None;
             }
             Err(error) => {
@@ -693,7 +693,7 @@ impl ProjectController {
         }
         if let PackageDeliveryStage::Ready(output) = &export.stage {
             if self.tasks.is_pending() {
-                self.package_export = Some(export);
+                self.exchange.package_export = Some(export);
                 return None;
             }
             let output = output.clone();
@@ -701,7 +701,7 @@ impl ProjectController {
             let session = export.session.clone();
             let context = export.context.clone();
             export.stage = PackageDeliveryStage::Writing(output.clone());
-            self.package_export = Some(export);
+            self.exchange.package_export = Some(export);
             let dispatched = self.tasks.dispatch(move || async move {
                 let result = async {
                     let staged = crate::resource_exchange_delivery::stage_with_context(
@@ -725,7 +725,7 @@ impl ProjectController {
                     Some(outcome("资源包已构建，正在准备外部文件…"))
                 }
                 Ok(ProjectTaskDispatch::Busy) => {
-                    if let Some(export) = &mut self.package_export
+                    if let Some(export) = &mut self.exchange.package_export
                         && let PackageDeliveryStage::Writing(output) = &export.stage
                     {
                         export.stage = PackageDeliveryStage::Ready(output.clone());
@@ -733,13 +733,13 @@ impl ProjectController {
                     None
                 }
                 Err(error) => {
-                    self.package_export = None;
+                    self.exchange.package_export = None;
                     Some(outcome(format!("资源包已构建；无法准备外部文件：{error}")))
                 }
             };
         }
         let PackageDeliveryStage::Prepared(staged) = &mut export.stage else {
-            self.package_export = Some(export);
+            self.exchange.package_export = Some(export);
             return None;
         };
         let session = export.session.clone();
@@ -762,7 +762,7 @@ impl ProjectController {
         match result {
             Ok(_) => Some(outcome("资源包已保存到项目外")),
             Err(error) if error.is_busy() => {
-                self.package_export = Some(export);
+                self.exchange.package_export = Some(export);
                 None
             }
             Err(error) if error.delivered => Some(outcome(format!(
@@ -774,12 +774,12 @@ impl ProjectController {
 
     #[cfg(any(test, target_arch = "wasm32"))]
     fn take_verified_package_export_bytes(&mut self) -> Option<Vec<u8>> {
-        let mut export = self.package_export.take()?;
+        let mut export = self.exchange.package_export.take()?;
         match export.verify(self) {
             Ok(()) => {}
             Err(error) if error.code() == ProjectSessionErrorCode::Busy => {
                 export.selecting = false;
-                self.package_export = Some(export);
+                self.exchange.package_export = Some(export);
                 return None;
             }
             Err(_) => return None,
@@ -789,7 +789,7 @@ impl ProjectController {
             Err(candidate) => {
                 export.candidate = candidate;
                 export.selecting = false;
-                self.package_export = Some(export);
+                self.exchange.package_export = Some(export);
                 None
             }
         }
@@ -864,7 +864,7 @@ mod tests {
             ),
         );
         {
-            let cleanup = controller.package_import_cleanup.as_mut().unwrap();
+            let cleanup = controller.exchange.package_import_cleanup.as_mut().unwrap();
             cleanup.fail_once = true;
             cleanup.next = Instant::now();
         }
@@ -872,7 +872,7 @@ mod tests {
         loop {
             controller.poll_async();
             let cleanup = controller
-                .package_import_cleanup
+                .exchange.package_import_cleanup
                 .as_ref()
                 .expect("failed cleanup must keep original run");
             if cleanup.attempts == 1 && !cleanup.in_flight {
@@ -883,7 +883,7 @@ mod tests {
         }
         assert_eq!(
             controller
-                .package_import_cleanup
+                .exchange.package_import_cleanup
                 .as_ref()
                 .unwrap()
                 .cleanup
@@ -894,8 +894,8 @@ mod tests {
             controller.has_pending_operation(),
             "close must continue draining original cleanup"
         );
-        controller.package_import_cleanup.as_mut().unwrap().next = Instant::now();
-        while controller.package_import_cleanup.is_some() {
+        controller.exchange.package_import_cleanup.as_mut().unwrap().next = Instant::now();
+        while controller.exchange.package_import_cleanup.is_some() {
             controller.poll_async();
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
@@ -1070,7 +1070,7 @@ mod tests {
             .service_package_export_delivery()
             .expect("late source rejects at same Host safe point");
         assert!(rejected.status.contains("原来源失效"), "{rejected:?}");
-        assert!(controller.package_export.is_none());
+        assert!(controller.exchange.package_export.is_none());
         assert!(!path.exists());
         assert_eq!(
             controller.current_catalog().unwrap().assets.len(),

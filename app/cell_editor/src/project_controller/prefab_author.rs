@@ -6,7 +6,7 @@ impl ProjectController {
         &self,
         mut request: SceneEditRequest,
     ) -> Result<SceneEditRequest, ProjectControllerOutcome> {
-        if self.active_editor != EditorKind::Prefab {
+        if self.workbench.active_editor != EditorKind::Prefab {
             return Ok(request);
         }
         let snapshot = self.current_scene_snapshot()?;

@@ -312,7 +312,7 @@ fn graph_selection_has_no_fabricated_identity_before_an_author_read() {
 #[test]
 fn completion_after_document_close_does_not_install_old_snapshot() {
     let mut controller = ProjectController::new();
-    controller.active_document = None;
+    controller.workbench.active_document = None;
     let project: ProjectId = cell_id::SystemIdGenerator.generate();
     let asset: AssetId = cell_id::SystemIdGenerator.generate();
     let graph = GraphTarget::Definition {
@@ -320,7 +320,7 @@ fn completion_after_document_close_does_not_install_old_snapshot() {
         graph: cell_id::SystemIdGenerator.generate(),
     };
     let key = (project, asset, 4, Some(graph));
-    controller.blueprint_author.attempted = Some(key);
+    controller.authoring.blueprint_author.attempted = Some(key);
     controller.apply_blueprint_event(BlueprintTaskEvent::Loaded {
         key,
         session: None,
@@ -340,16 +340,16 @@ fn completion_after_document_close_does_not_install_old_snapshot() {
             dirty: false,
         })),
     });
-    assert!(controller.blueprint_author.snapshot.is_none());
-    assert!(controller.blueprint_author.attempted.is_none());
+    assert!(controller.authoring.blueprint_author.snapshot.is_none());
+    assert!(controller.authoring.blueprint_author.attempted.is_none());
 }
 #[test]
 fn unknown_node_cannot_become_active_selection_without_loaded_document() {
     let mut controller = ProjectController::new();
-    controller.active_document = None;
+    controller.workbench.active_document = None;
     let node: NodeId = cell_id::SystemIdGenerator.generate();
     controller.blueprint_select_node(Some(node));
-    assert_eq!(controller.blueprint_author.selected, None);
+    assert_eq!(controller.authoring.blueprint_author.selected, None);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

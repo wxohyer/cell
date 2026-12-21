@@ -263,7 +263,7 @@ fn recipe_author_late_applied_is_consumed_and_unknown_apply_is_not_rejected_or_r
         let version = request.version;
         let lease = request.lease;
         let applied = apply_request(&controller, &request).await;
-        controller.active_document = None;
+        controller.workbench.active_document = None;
         let result =
             controller.finish_render_recipe_author_apply(version, lease, session.clone(), applied);
         assert!(result.error_code.is_none());
@@ -276,7 +276,7 @@ fn recipe_author_late_applied_is_consumed_and_unknown_apply_is_not_rejected_or_r
             controller.take_render_recipe_author_receipt().unwrap().2,
             RecipeSubmissionResult::Applied
         ));
-        controller.active_document = Some((asset, EditorKind::RenderRecipe));
+        controller.workbench.active_document = Some((asset, EditorKind::RenderRecipe));
         read(&mut controller, asset);
         let request = self::request(&controller, asset, 2.);
         let version = request.version;

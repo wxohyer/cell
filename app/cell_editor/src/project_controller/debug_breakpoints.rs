@@ -71,7 +71,7 @@ impl ProjectController {
     /// Register this alongside the other lanes in set_host_completion_waker.
     /// ProjectTaskHost wakes after publishing the receipt, without needing a UI frame.
     pub(crate) fn set_breakpoint_completion_waker(&self, wake: eui_winit::HostWaker) {
-        self.debug_breakpoints
+        self.authoring.debug_breakpoints
             .loads
             .set_completion_waker(Some(wake));
     }
@@ -79,7 +79,7 @@ impl ProjectController {
     /// A run-preparation gate, not an author-command admission gate. A load error
     /// ends the wait and remains available through configuration/status queries.
     pub(crate) fn breakpoint_load_pending(&self) -> bool {
-        self.debug_breakpoints
+        self.authoring.debug_breakpoints
             .current
             .as_ref()
             .is_some_and(|current| current.configuration.is_none() && current.error.is_none())
@@ -87,7 +87,7 @@ impl ProjectController {
 
     pub(crate) fn breakpoint_configuration(&self) -> Result<&BreakpointConfiguration, String> {
         let current = self
-            .debug_breakpoints
+            .authoring.debug_breakpoints
             .current
             .as_ref()
             .ok_or("no open breakpoint project")?;
@@ -105,7 +105,7 @@ impl ProjectController {
     }
 
     pub(crate) fn breakpoint_persistence_status(&self) -> BreakpointPersistenceStatus {
-        let Some(current) = &self.debug_breakpoints.current else {
+        let Some(current) = &self.authoring.debug_breakpoints.current else {
             return BreakpointPersistenceStatus {
                 project: None,
                 session_generation: self.session_binding_generation,
@@ -176,7 +176,7 @@ impl ProjectController {
         // Unknown/failed reads never become an implicitly empty writable model.
         self.breakpoint_configuration()?;
         let current = self
-            .debug_breakpoints
+            .authoring.debug_breakpoints
             .current
             .as_mut()
             .expect("checked binding");
@@ -194,7 +194,7 @@ impl ProjectController {
     pub(crate) fn retry_breakpoint_persistence(&mut self) -> Result<(), String> {
         self.breakpoint_configuration()?;
         let current = self
-            .debug_breakpoints
+            .authoring.debug_breakpoints
             .current
             .as_ref()
             .expect("checked binding");
@@ -208,7 +208,7 @@ impl ProjectController {
 
     fn queue_breakpoint_configuration(&mut self) {
         let current = self
-            .debug_breakpoints
+            .authoring.debug_breakpoints
             .current
             .as_mut()
             .expect("loaded binding");
@@ -224,7 +224,7 @@ impl ProjectController {
                 .provider
                 .clone()
                 .ok_or("project user-state provider unavailable")?;
-            self.browser_state_writer
+            self.browser_state.browser_state_writer
                 .queue(
                     provider,
                     ProjectUserStateKey::new(saved.project, USER_STATE_KEY),
@@ -237,7 +237,7 @@ impl ProjectController {
             Ok(queued) => {
                 current.queued = Some(queued);
                 current.error = None;
-                self.browser_state_poll_pending = true;
+                self.browser_state.browser_state_poll_pending = true;
             }
             Err(error) => {
                 current.queued = None;
@@ -251,18 +251,18 @@ impl ProjectController {
 
     pub(super) fn bind_breakpoint_session(&mut self) {
         let Some(session) = self.session.as_ref() else {
-            self.debug_breakpoints.current = None;
+            self.authoring.debug_breakpoints.current = None;
             return;
         };
-        let next = self.debug_breakpoints.serial.checked_add(1);
+        let next = self.authoring.debug_breakpoints.serial.checked_add(1);
         if let Some(serial) = next {
-            self.debug_breakpoints.serial = serial;
+            self.authoring.debug_breakpoints.serial = serial;
         }
-        self.debug_breakpoints.current = Some(BoundConfiguration {
+        self.authoring.debug_breakpoints.current = Some(BoundConfiguration {
             identity: LoadIdentity {
                 project: session.manifest().project_id,
                 session_generation: self.session_binding_generation,
-                serial: self.debug_breakpoints.serial,
+                serial: self.authoring.debug_breakpoints.serial,
             },
             configuration: None,
             saved_generation: None,
@@ -273,17 +273,17 @@ impl ProjectController {
         });
         // The existing lifecycle flush also covers breakpoint writes. Wait for
         // it in poll before reading, including same-project close/reopen.
-        self.browser_state_writer.request_flush();
+        self.browser_state.browser_state_writer.request_flush();
     }
 
     pub(super) fn breakpoint_background_pending(&self) -> bool {
-        self.debug_breakpoints.loads.is_pending() || self.breakpoint_load_pending()
+        self.authoring.debug_breakpoints.loads.is_pending() || self.breakpoint_load_pending()
     }
 
     pub(super) fn poll_breakpoint_configuration(&mut self) -> bool {
         let mut changed = false;
-        if let Some(result) = self.debug_breakpoints.loads.poll() {
-            let identity = self.debug_breakpoints.active_load.take();
+        if let Some(result) = self.authoring.debug_breakpoints.loads.poll() {
+            let identity = self.authoring.debug_breakpoints.active_load.take();
             match result {
                 Ok(loaded) => changed |= self.apply_breakpoint_load(loaded),
                 Err(error) => {
@@ -296,10 +296,10 @@ impl ProjectController {
                 }
             }
         }
-        if self.debug_breakpoints.loads.is_pending() || !self.browser_state_writer.is_idle() {
+        if self.authoring.debug_breakpoints.loads.is_pending() || !self.browser_state.browser_state_writer.is_idle() {
             return changed;
         }
-        let Some(current) = &self.debug_breakpoints.current else {
+        let Some(current) = &self.authoring.debug_breakpoints.current else {
             return changed;
         };
         if current.configuration.is_some() || current.error.is_some() {
@@ -312,7 +312,7 @@ impl ProjectController {
                 result: Err("project user-state provider unavailable".into()),
             }) || changed;
         };
-        match self.debug_breakpoints.loads.dispatch(move || async move {
+        match self.authoring.debug_breakpoints.loads.dispatch(move || async move {
             LoadedConfiguration {
                 identity,
                 result: provider
@@ -321,7 +321,7 @@ impl ProjectController {
                     .map_err(|error| error.to_string()),
             }
         }) {
-            Ok(ProjectTaskDispatch::Pending) => self.debug_breakpoints.active_load = Some(identity),
+            Ok(ProjectTaskDispatch::Pending) => self.authoring.debug_breakpoints.active_load = Some(identity),
             Ok(ProjectTaskDispatch::Busy) => {}
             Err(error) => {
                 changed |= self.apply_breakpoint_load(LoadedConfiguration {
@@ -334,7 +334,7 @@ impl ProjectController {
     }
 
     fn apply_breakpoint_load(&mut self, loaded: LoadedConfiguration) -> bool {
-        let Some(current) = self.debug_breakpoints.current.as_mut() else {
+        let Some(current) = self.authoring.debug_breakpoints.current.as_mut() else {
             return false;
         };
         if current.identity != loaded.identity
@@ -374,7 +374,7 @@ impl ProjectController {
         if completion.key.state_key != USER_STATE_KEY {
             return false;
         }
-        if let Some(current) = &mut self.debug_breakpoints.current
+        if let Some(current) = &mut self.authoring.debug_breakpoints.current
             && current.identity.project == completion.key.project_id
             && let Some((writer, configuration)) = current.queued
             && writer == completion.generation
@@ -399,7 +399,7 @@ impl ProjectController {
     }
 
     fn breakpoint_warning(&mut self, message: String) {
-        self.browser_state_warnings.push_back(controller_error(
+        self.browser_state.browser_state_warnings.push_back(controller_error(
             ProjectControllerErrorCode::Internal,
             message,
         ));

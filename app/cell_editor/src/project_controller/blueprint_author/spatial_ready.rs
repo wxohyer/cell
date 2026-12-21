@@ -111,8 +111,8 @@ impl ProjectController {
             session: session.clone(),
             baseline,
             binding: self.session_binding_generation,
-            guard: self.blueprint_author.generation.clone(),
-            generation: self.blueprint_author.generation.load(Ordering::Acquire),
+            guard: self.authoring.blueprint_author.generation.clone(),
+            generation: self.authoring.blueprint_author.generation.load(Ordering::Acquire),
             graph: self.blueprint_graph_target(),
             event,
         })
@@ -128,7 +128,7 @@ impl ProjectController {
                 .session
                 .as_ref()
                 .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &source.session))
-            && Arc::ptr_eq(&self.blueprint_author.generation, &source.guard)
+            && Arc::ptr_eq(&self.authoring.blueprint_author.generation, &source.guard)
             && source.guard.load(Ordering::Acquire) == source.generation
             && self.blueprint_key()
                 == Some((
@@ -197,9 +197,9 @@ impl ProjectController {
             ));
         }
         if session.access_mode()? != ProjectAccessMode::Writable {
-            self.blueprint_author.initialize_owner_graph = None;
+            self.authoring.blueprint_author.initialize_owner_graph = None;
             let message = "当前项目只读，所属资源尚未创建蓝图";
-            self.blueprint_author.error = Some(message.into());
+            self.authoring.blueprint_author.error = Some(message.into());
             return Ok(outcome(message));
         }
 
@@ -208,7 +208,7 @@ impl ProjectController {
         let revision = self.document_revision.ok_or_else(|| {
             blueprint_failure(ProjectSessionErrorCode::RevisionConflict, "项目版本未就绪")
         })?;
-        self.blueprint_author.initialize_owner_graph = None;
+        self.authoring.blueprint_author.initialize_owner_graph = None;
         Ok(self.dispatch_task(
             move || async move {
                 let label = "创建所属资源蓝图";

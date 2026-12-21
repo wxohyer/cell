@@ -120,7 +120,7 @@ fn trace_recipe_host_author_draft_cancel_hot32_without_history_changes() {
         assert_eq!(draft.output().exposure_ev, n as f32 / 10.);
         assert!(
             controller
-                .recipe_traces
+                .previews.recipe_traces
                 .previous
                 .as_ref()
                 .unwrap()
@@ -160,7 +160,7 @@ fn trace_recipe_host_external_budget_overflow_is_terminal_without_dispatch() {
     let _ = wait_trace(&mut controller, asset);
     controller.set_trace_recipe_external_cpu_bytes(u64::MAX);
     assert!(!controller.request_trace_recipe_preview(asset));
-    assert!(!controller.recipe_traces.tasks.is_pending());
+    assert!(!controller.previews.recipe_traces.tasks.is_pending());
     assert!(
         controller
             .trace_recipe_preview_error(asset)
@@ -369,7 +369,7 @@ fn gated_fixture(name: &str) -> (tempfile::TempDir, ProjectController, AssetId, 
 }
 fn wait_deferred(controller: &mut ProjectController) {
     let deadline = Instant::now() + Duration::from_secs(15);
-    while controller.recipe_traces.deferred.is_none() {
+    while controller.previews.recipe_traces.deferred.is_none() {
         let _ = controller.service_trace_recipe_preview();
         assert!(
             Instant::now() < deadline,
@@ -381,7 +381,7 @@ fn wait_deferred(controller: &mut ProjectController) {
 fn start_actual_cpu(controller: &mut ProjectController, asset: AssetId) {
     let deadline = Instant::now() + Duration::from_secs(15);
     controller.request_trace_recipe_preview(asset);
-    while !controller.recipe_traces.tasks.is_pending() {
+    while !controller.previews.recipe_traces.tasks.is_pending() {
         let _ = controller.service_trace_recipe_preview();
         assert!(Instant::now() < deadline, "CPU was not actually dispatched");
         assert!(controller.trace_recipe_preview_error(asset).is_none());
@@ -410,7 +410,7 @@ fn trace_recipe_host_actual_tail_busy_recovers_and_completed_deferred_does_not_b
     let initial = controller.create_asset(None, ProjectAssetTemplate::Blueprint);
     let completed = controller.complete_pending_for_test(initial);
     assert!(completed.error_code.is_none(), "{completed:?}");
-    assert!(controller.recipe_traces.deferred.is_none());
+    assert!(controller.previews.recipe_traces.deferred.is_none());
     assert_eq!(
         gate.inner.history_state().unwrap().undo_len,
         history.undo_len + 1
@@ -446,7 +446,7 @@ fn trace_recipe_host_hot32_forbids_body_catalog_and_blob_io() {
 fn hold_cpu(controller: &mut ProjectController) -> Arc<(Mutex<bool>, Condvar)> {
     let gate = Arc::new((Mutex::new(false), Condvar::new()));
     let worker_gate = gate.clone();
-    controller.recipe_traces.tasks = ProjectTaskHost::with_spawner(Arc::new(move |name, task| {
+    controller.previews.recipe_traces.tasks = ProjectTaskHost::with_spawner(Arc::new(move |name, task| {
         let worker_gate = worker_gate.clone();
         std::thread::Builder::new()
             .name(name.into())
@@ -469,7 +469,7 @@ fn release_cpu(gate: &Arc<(Mutex<bool>, Condvar)>) {
 }
 fn drain_cpu(controller: &mut ProjectController) {
     let deadline = Instant::now() + Duration::from_secs(15);
-    while controller.recipe_traces.tasks.is_pending() || controller.recipe_traces.pending.is_some()
+    while controller.previews.recipe_traces.tasks.is_pending() || controller.previews.recipe_traces.pending.is_some()
     {
         let _ = controller.service_trace_recipe_preview();
         assert!(
@@ -493,7 +493,7 @@ fn trace_recipe_host_cancel_and_late_wrong_real_session_drain_original_future() 
     let gate = hold_cpu(&mut controller);
     assert!(controller.request_trace_recipe_preview(asset));
     controller.clear_trace_recipe_preview();
-    assert!(controller.recipe_traces.tasks.is_pending());
+    assert!(controller.previews.recipe_traces.tasks.is_pending());
     release_cpu(&gate);
     drain_cpu(&mut controller);
     assert!(controller.trace_recipe_preview_data(asset).is_none());
@@ -508,7 +508,7 @@ fn trace_recipe_host_cancel_and_late_wrong_real_session_drain_original_future() 
     );
     let (_other_dir, other, _other_asset) = fixture("TraceCPUOtherSession");
     let other_history = other.session.as_ref().unwrap().history_state().unwrap();
-    controller.recipe_traces.tasks = ProjectTaskHost::new();
+    controller.previews.recipe_traces.tasks = ProjectTaskHost::new();
     let gate = hold_cpu(&mut controller);
     assert!(controller.request_trace_recipe_preview(asset));
     let original_session = controller.session.clone().unwrap();
@@ -540,11 +540,11 @@ fn trace_recipe_host_permission_options_and_lease_changes_reject_completed_input
     gate.mode.store(0, Ordering::SeqCst);
     controller.clear_trace_recipe_preview();
     let _ = wait_trace(&mut controller, asset);
-    controller.render_recipe_author.options_generation += 1;
+    controller.authoring.render_recipe_author.options_generation += 1;
     assert!(controller.trace_recipe_preview_data(asset).is_none());
-    controller.render_recipe_author.options_generation -= 1;
+    controller.authoring.render_recipe_author.options_generation -= 1;
     controller
-        .render_recipe_author
+        .authoring.render_recipe_author
         .lease
         .as_mut()
         .unwrap()
@@ -573,8 +573,8 @@ fn trace_recipe_host_unbound_real_recipe_does_not_drive_idle_poll_forever() {
         std::thread::yield_now();
     }
     assert!(!controller.request_trace_recipe_preview(asset));
-    assert!(!controller.recipe_traces.tasks.is_pending());
-    assert!(!controller.recipe_traces.is_pending());
+    assert!(!controller.previews.recipe_traces.tasks.is_pending());
+    assert!(!controller.previews.recipe_traces.is_pending());
     assert!(controller.trace_recipe_preview_data(asset).is_none());
     assert!(controller.trace_recipe_preview_error(asset).is_some());
     assert_eq!(
@@ -603,13 +603,13 @@ fn trace_recipe_host_late_scalar_key_never_installs_old_view_then_reuses_phase()
     assert!(controller.request_trace_recipe_preview(asset));
     candidate(&mut controller, asset, 2, RecipeCandidateKind::Draft, 1.25);
     wait_source(&mut controller, asset);
-    assert!(controller.recipe_traces.tasks.is_pending());
-    assert!(controller.recipe_traces.data.is_none());
+    assert!(controller.previews.recipe_traces.tasks.is_pending());
+    assert!(controller.previews.recipe_traces.data.is_none());
     release_cpu(&gate);
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         let _ = controller.poll_async();
-        if let Some(data) = controller.recipe_traces.data.as_ref() {
+        if let Some(data) = controller.previews.recipe_traces.data.as_ref() {
             assert_eq!(data.key().candidate_generation, 2);
             assert_eq!(data.key().kind, RecipeCandidateKind::Draft);
         }
@@ -617,7 +617,7 @@ fn trace_recipe_host_late_scalar_key_never_installs_old_view_then_reuses_phase()
             assert_eq!(data.output().exposure_ev, 1.25);
             assert!(
                 controller
-                    .recipe_traces
+                    .previews.recipe_traces
                     .previous
                     .as_ref()
                     .unwrap()
@@ -649,7 +649,7 @@ fn trace_recipe_host_ready_external_changes_readmit_same_arc_without_dispatch() 
     candidate(&mut controller, asset, 1, RecipeCandidateKind::Author, 0.);
     wait_source(&mut controller, asset);
     let data = wait_trace(&mut controller, asset);
-    let count = controller.recipe_traces.dispatch_count;
+    let count = controller.previews.recipe_traces.dispatch_count;
     let history = controller
         .session
         .as_ref()
@@ -670,10 +670,10 @@ fn trace_recipe_host_ready_external_changes_readmit_same_arc_without_dispatch() 
         assert!(Arc::ptr_eq(&data, &current));
         assert_eq!(current.retained_cpu_upper_bytes(), historical);
         assert_eq!(
-            controller.recipe_traces.admission_upper,
+            controller.previews.recipe_traces.admission_upper,
             Some(owned + external)
         );
-        assert_eq!(controller.recipe_traces.dispatch_count, count);
+        assert_eq!(controller.previews.recipe_traces.dispatch_count, count);
     }
     controller.set_trace_recipe_external_cpu_bytes(512 * 1024 * 1024 - owned + 1);
     assert!(controller.trace_recipe_preview_data(asset).is_none());
@@ -687,12 +687,12 @@ fn trace_recipe_host_ready_external_changes_readmit_same_arc_without_dispatch() 
     for _ in 0..16 {
         let _ = controller.service_trace_recipe_preview();
     }
-    assert_eq!(controller.recipe_traces.dispatch_count, count);
+    assert_eq!(controller.previews.recipe_traces.dispatch_count, count);
     controller.set_trace_recipe_external_cpu_bytes(0);
     let current = controller.trace_recipe_preview_data(asset).unwrap();
     assert!(Arc::ptr_eq(&data, &current));
     assert!(controller.trace_recipe_preview_error(asset).is_none());
-    assert_eq!(controller.recipe_traces.dispatch_count, count);
+    assert_eq!(controller.previews.recipe_traces.dispatch_count, count);
     assert_eq!(
         controller
             .session
@@ -717,19 +717,19 @@ fn trace_recipe_host_running_external_change_drains_then_dispatches_latest_once(
         .unwrap();
     let gate = hold_cpu(&mut controller);
     assert!(controller.request_trace_recipe_preview(asset));
-    assert_eq!(controller.recipe_traces.dispatch_count, 1);
+    assert_eq!(controller.previews.recipe_traces.dispatch_count, 1);
     controller.set_trace_recipe_external_cpu_bytes(8 * 1024 * 1024);
     controller.set_trace_recipe_external_cpu_bytes(16 * 1024 * 1024);
     for _ in 0..32 {
         controller.set_trace_recipe_external_cpu_bytes(16 * 1024 * 1024);
         let _ = controller.service_trace_recipe_preview();
     }
-    assert!(controller.recipe_traces.tasks.is_pending());
-    assert_eq!(controller.recipe_traces.dispatch_count, 1);
+    assert!(controller.previews.recipe_traces.tasks.is_pending());
+    assert_eq!(controller.previews.recipe_traces.dispatch_count, 1);
     assert!(controller.trace_recipe_preview_data(asset).is_none());
     release_cpu(&gate);
     let data = wait_trace(&mut controller, asset);
-    assert_eq!(controller.recipe_traces.dispatch_count, 2);
+    assert_eq!(controller.previews.recipe_traces.dispatch_count, 2);
     assert_eq!(
         data.retained_cpu_upper_bytes() - data.retained_owned_cpu_upper_bytes(),
         16 * 1024 * 1024
@@ -742,7 +742,7 @@ fn trace_recipe_host_running_external_change_drains_then_dispatches_latest_once(
             &controller.trace_recipe_preview_data(asset).unwrap()
         ));
     }
-    assert_eq!(controller.recipe_traces.dispatch_count, 2);
+    assert_eq!(controller.previews.recipe_traces.dispatch_count, 2);
     assert_eq!(
         controller
             .session
@@ -761,7 +761,7 @@ fn trace_recipe_host_completed_deferred_external_change_readmits_without_restart
     gate.mode.store(1, Ordering::SeqCst);
     wait_deferred(&mut controller);
     let deferred_data = controller
-        .recipe_traces
+        .previews.recipe_traces
         .deferred
         .as_ref()
         .unwrap()
@@ -770,16 +770,16 @@ fn trace_recipe_host_completed_deferred_external_change_readmits_without_restart
         .unwrap()
         .1
         .clone();
-    let count = controller.recipe_traces.dispatch_count;
+    let count = controller.previews.recipe_traces.dispatch_count;
     controller.set_trace_recipe_external_cpu_bytes(8 * 1024 * 1024);
     gate.mode.store(0, Ordering::SeqCst);
     let installed = wait_trace(&mut controller, asset);
     assert!(Arc::ptr_eq(&deferred_data, &installed));
     assert_eq!(
-        controller.recipe_traces.admission_upper,
+        controller.previews.recipe_traces.admission_upper,
         Some(installed.retained_owned_cpu_upper_bytes() + 8 * 1024 * 1024)
     );
-    assert_eq!(controller.recipe_traces.dispatch_count, count);
+    assert_eq!(controller.previews.recipe_traces.dispatch_count, count);
 }
 
 #[test]
@@ -804,7 +804,7 @@ fn trace_recipe_host_scoped_clear_other_real_asset_preserves_current_dto() {
     candidate(&mut controller, asset, 1, RecipeCandidateKind::Author, 0.);
     wait_source(&mut controller, asset);
     let data = wait_trace(&mut controller, asset);
-    let count = controller.recipe_traces.dispatch_count;
+    let count = controller.previews.recipe_traces.dispatch_count;
     let history = controller
         .session
         .as_ref()
@@ -814,10 +814,10 @@ fn trace_recipe_host_scoped_clear_other_real_asset_preserves_current_dto() {
     controller.clear_trace_recipe_preview_for_asset(other_asset);
     let current = controller.trace_recipe_preview_data(asset).unwrap();
     assert!(Arc::ptr_eq(&data, &current));
-    assert_eq!(controller.recipe_traces.wanted, Some(asset));
-    assert_eq!(controller.recipe_traces.dispatch_count, count);
+    assert_eq!(controller.previews.recipe_traces.wanted, Some(asset));
+    assert_eq!(controller.previews.recipe_traces.dispatch_count, count);
     controller.clear_trace_recipe_preview_for_asset(asset);
-    assert!(controller.recipe_traces.wanted.is_none());
+    assert!(controller.previews.recipe_traces.wanted.is_none());
     assert!(controller.trace_recipe_preview_data(asset).is_none());
     assert_eq!(
         controller
@@ -834,7 +834,7 @@ fn trace_recipe_host_scoped_clear_other_real_asset_preserves_current_dto() {
 fn trace_recipe_host_cold_busy_releases_old_private_phase_before_current_readmission() {
     let (_dir, mut controller, asset, gate) = gated_fixture("TraceCPUColdDeferredOwners");
     let old_data = wait_trace(&mut controller, asset);
-    let old_input = Arc::downgrade(controller.recipe_traces.previous.as_ref().unwrap());
+    let old_input = Arc::downgrade(controller.previews.recipe_traces.previous.as_ref().unwrap());
     let old_configured = Arc::downgrade(old_data.configured());
     let old_prepared = Arc::downgrade(old_data.prepared());
     drop(old_data); // No outside-lane old DTO remains in this case.
@@ -857,13 +857,13 @@ fn trace_recipe_host_cold_busy_releases_old_private_phase_before_current_readmis
     start_actual_cpu(&mut controller, asset);
     gate.mode.store(1, Ordering::SeqCst);
     wait_deferred(&mut controller);
-    assert!(controller.recipe_traces.previous.is_none());
-    assert!(controller.recipe_traces.previous_owned_upper.is_none());
+    assert!(controller.previews.recipe_traces.previous.is_none());
+    assert!(controller.previews.recipe_traces.previous_owned_upper.is_none());
     assert!(old_input.upgrade().is_none());
     assert!(old_configured.upgrade().is_none());
     assert!(old_prepared.upgrade().is_none());
     let deferred_data = controller
-        .recipe_traces
+        .previews.recipe_traces
         .deferred
         .as_ref()
         .unwrap()
@@ -877,7 +877,7 @@ fn trace_recipe_host_cold_busy_releases_old_private_phase_before_current_readmis
         asset_preview::render_recipe_data::RecipePreviewEnvironmentKey::Black
     ));
     let owned = deferred_data.retained_owned_cpu_upper_bytes();
-    let count = controller.recipe_traces.dispatch_count;
+    let count = controller.previews.recipe_traces.dispatch_count;
     let exact_external = 512 * 1024 * 1024 - owned;
     controller.set_trace_recipe_external_cpu_bytes(exact_external + 1);
     assert!(controller.trace_recipe_preview_data(asset).is_none());
@@ -890,7 +890,7 @@ fn trace_recipe_host_cold_busy_releases_old_private_phase_before_current_readmis
     controller.set_trace_recipe_external_cpu_bytes(exact_external);
     assert!(controller.trace_recipe_preview_error(asset).is_none());
     assert_eq!(
-        controller.recipe_traces.admission_upper,
+        controller.previews.recipe_traces.admission_upper,
         Some(512 * 1024 * 1024)
     );
     controller.set_trace_recipe_external_cpu_bytes(8 * 1024 * 1024);
@@ -899,14 +899,14 @@ fn trace_recipe_host_cold_busy_releases_old_private_phase_before_current_readmis
     assert!(Arc::ptr_eq(&deferred_data, &installed));
     assert!(
         !controller
-            .recipe_traces
+            .previews.recipe_traces
             .previous
             .as_ref()
             .unwrap()
             .statistics()
             .reused_phase_base
     );
-    assert_eq!(controller.recipe_traces.dispatch_count, count);
+    assert_eq!(controller.previews.recipe_traces.dispatch_count, count);
     assert_eq!(gate.inner.history_state().unwrap(), history);
 }
 
@@ -915,7 +915,7 @@ fn trace_recipe_host_old_dto_pending_deadline_after_one_source_completion_dispat
     let (_dir, mut controller, asset, gate) = gated_fixture("TraceCPUIdleDraftDeadline");
     let old = wait_trace(&mut controller, asset);
     let history = gate.inner.history_state().unwrap();
-    let before = controller.recipe_traces.dispatch_count;
+    let before = controller.previews.recipe_traces.dispatch_count;
     candidate(&mut controller, asset, 2, RecipeCandidateKind::Draft, 1.25);
     // Consume the actual existing reader once, without driving the CPU lane or
     // sending another candidate/input. This models a paused view's sole source wake.
@@ -938,16 +938,16 @@ fn trace_recipe_host_old_dto_pending_deadline_after_one_source_completion_dispat
     let _ = controller.service_trace_recipe_preview();
     assert!(Arc::ptr_eq(
         &old,
-        controller.recipe_traces.data.as_ref().unwrap()
+        controller.previews.recipe_traces.data.as_ref().unwrap()
     ));
-    assert!(controller.recipe_traces.retry_at.is_some());
+    assert!(controller.previews.recipe_traces.retry_at.is_some());
     assert!(
-        controller.recipe_traces.is_pending(),
+        controller.previews.recipe_traces.is_pending(),
         "{}",
         controller.trace_recipe_preview_diagnostic()
     );
     assert!(controller.needs_background_poll());
-    assert_eq!(controller.recipe_traces.dispatch_count, before);
+    assert_eq!(controller.previews.recipe_traces.dispatch_count, before);
     gate.mode.store(0, Ordering::SeqCst);
     let deadline = Instant::now() + Duration::from_secs(15);
     let current = loop {
@@ -972,9 +972,9 @@ fn trace_recipe_host_old_dto_pending_deadline_after_one_source_completion_dispat
     };
     assert_eq!(current.output().exposure_ev, 1.25);
     assert!(Arc::ptr_eq(current.prepared(), old.prepared()));
-    assert_eq!(controller.recipe_traces.dispatch_count, before + 1);
-    assert!(controller.recipe_traces.retry_at.is_none());
-    assert!(!controller.recipe_traces.is_pending());
+    assert_eq!(controller.previews.recipe_traces.dispatch_count, before + 1);
+    assert!(controller.previews.recipe_traces.retry_at.is_none());
+    assert!(!controller.previews.recipe_traces.is_pending());
     assert_eq!(gate.inner.history_state().unwrap(), history);
 }
 
@@ -982,13 +982,13 @@ fn trace_recipe_host_old_dto_pending_deadline_after_one_source_completion_dispat
 fn trace_recipe_host_same_key_busy_deadline_is_consumed_without_rebuild_or_idle_poll() {
     let (_dir, mut controller, asset, gate) = gated_fixture("TraceCPUSameKeyBusyIdle");
     let data = wait_trace(&mut controller, asset);
-    let before = controller.recipe_traces.dispatch_count;
+    let before = controller.previews.recipe_traces.dispatch_count;
     gate.mode.store(1, Ordering::SeqCst);
     let _ = controller.service_trace_recipe_preview();
-    assert!(controller.recipe_traces.is_pending());
+    assert!(controller.previews.recipe_traces.is_pending());
     gate.mode.store(0, Ordering::SeqCst);
     let deadline = Instant::now() + Duration::from_secs(15);
-    while controller.recipe_traces.is_pending() {
+    while controller.previews.recipe_traces.is_pending() {
         let _ = controller.poll_async();
         assert!(
             Instant::now() < deadline,
@@ -997,16 +997,16 @@ fn trace_recipe_host_same_key_busy_deadline_is_consumed_without_rebuild_or_idle_
         );
         std::thread::yield_now();
     }
-    assert!(controller.recipe_traces.retry_at.is_none());
+    assert!(controller.previews.recipe_traces.retry_at.is_none());
     assert!(Arc::ptr_eq(
         &data,
         &controller.trace_recipe_preview_data(asset).unwrap()
     ));
-    assert_eq!(controller.recipe_traces.dispatch_count, before);
+    assert_eq!(controller.previews.recipe_traces.dispatch_count, before);
     gate.mode.store(1, Ordering::SeqCst);
     let _ = controller.service_trace_recipe_preview();
-    assert!(controller.recipe_traces.is_pending());
+    assert!(controller.previews.recipe_traces.is_pending());
     controller.clear_trace_recipe_preview_for_asset(asset);
-    assert!(controller.recipe_traces.retry_at.is_none());
-    assert!(!controller.recipe_traces.is_pending());
+    assert!(controller.previews.recipe_traces.retry_at.is_none());
+    assert!(!controller.previews.recipe_traces.is_pending());
 }

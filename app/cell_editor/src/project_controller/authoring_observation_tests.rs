@@ -19,9 +19,9 @@ fn ui_observation_rejects_late_revision_session_cursor_and_identity() {
         )),
         dirty: false,
     };
-    controller.active_editor = EditorKind::Ui;
-    controller.ui_author.asset = Some(snapshot.asset);
-    controller.ui_author.set_test_snapshot(snapshot.clone());
+    controller.workbench.active_editor = EditorKind::Ui;
+    controller.authoring.ui_author.asset = Some(snapshot.asset);
+    controller.authoring.ui_author.set_test_snapshot(snapshot.clone());
     let mut trace = Trace::new(
         Domain::Ui,
         snapshot.project,
@@ -34,9 +34,9 @@ fn ui_observation_rejects_late_revision_session_cursor_and_identity() {
     assert!(trace.ready(&controller));
     let mut late = snapshot.clone();
     late.project_revision = cell_project::ProjectRevision::new(8);
-    controller.ui_author.set_test_snapshot(late);
+    controller.authoring.ui_author.set_test_snapshot(late);
     assert!(!trace.ready(&controller));
-    controller.ui_author.set_test_snapshot(snapshot.clone());
+    controller.authoring.ui_author.set_test_snapshot(snapshot.clone());
     let mut wrong = trace;
     wrong.project = ids.generate();
     assert!(!wrong.ready(&controller));
@@ -48,7 +48,7 @@ fn ui_observation_rejects_late_revision_session_cursor_and_identity() {
     assert!(!wrong.ready(&controller));
     let mut empty = snapshot.clone();
     empty.document = None;
-    controller.ui_author.set_test_snapshot(empty);
+    controller.authoring.ui_author.set_test_snapshot(empty);
     assert!(!trace.ready(&controller));
     crate::authoring_diagnostics::stop_capture(&capture);
 }

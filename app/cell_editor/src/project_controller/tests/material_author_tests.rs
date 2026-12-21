@@ -139,7 +139,7 @@ fn material_author_late_applied_is_consumed_after_material_view_retires() {
     let release = controller.pause_writer_for_test();
     let initial = controller.apply_material_author(candidate);
     assert!(initial.error_code.is_none());
-    controller.active_document = None; // Retire the view while keeping its confirmed write alive.
+    controller.workbench.active_document = None; // Retire the view while keeping its confirmed write alive.
     controller.request_material_author(None);
     release.send(()).unwrap();
     let outcomes = drain_scene_tasks(&mut controller, initial);
@@ -338,9 +338,9 @@ fn material_author_and_saved_preview_progress_together_after_confirm_and_save() 
                     .is_some(),
                 controller.document_revision,
                 controller.material_preview_error(asset),
-                controller.material_previews.is_pending(),
-                controller.model_previews.is_pending(),
-                controller.material_previews.debug_state(),
+                controller.previews.material_previews.is_pending(),
+                controller.previews.model_previews.is_pending(),
+                controller.previews.material_previews.debug_state(),
                 controller
                     .session
                     .as_ref()
@@ -378,7 +378,7 @@ fn material_author_and_saved_preview_progress_together_after_confirm_and_save() 
     );
     eprintln!(
         "stage save; preview={}",
-        controller.material_previews.debug_state()
+        controller.previews.material_previews.debug_state()
     );
     let initial = controller.save_project();
     assert!(
@@ -390,7 +390,7 @@ fn material_author_and_saved_preview_progress_together_after_confirm_and_save() 
     assert_eq!(roughness(&controller, asset), 0.35);
     eprintln!(
         "stage undo save; preview={}",
-        controller.material_previews.debug_state()
+        controller.previews.material_previews.debug_state()
     );
     fn oracle(controller: &ProjectController, asset: AssetId, expected: f64, dirty: Option<bool>) {
         let session = controller.session.clone().unwrap();

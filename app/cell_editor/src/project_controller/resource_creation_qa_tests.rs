@@ -32,7 +32,7 @@ fn complete(controller: &mut ProjectController, initial: ProjectControllerOutcom
         let recovery_idle = true;
         if loaded
             && recovery_idle
-            && !controller.asset_creation.worker_pending()
+            && !controller.authoring.asset_creation.worker_pending()
             && !controller.has_pending_operation()
             && !controller.has_pending_publication()
         {
@@ -47,16 +47,16 @@ fn complete(controller: &mut ProjectController, initial: ProjectControllerOutcom
             controller.has_pending_author_operation(),
             controller.has_pending_publication(),
             recovery_idle,
-            controller.asset_creation.worker_pending(),
+            controller.authoring.asset_creation.worker_pending(),
             controller.ui_error(),
             controller.scene_error(),
             controller.tasks.is_pending(),
-            controller.ui_author.refresh_requested,
+            controller.authoring.ui_author.refresh_requested,
             controller.ui_refresh_needed(),
             controller.ui_editor_active(),
             controller.render_recipe_author_read_requested(),
-            controller.render_recipe_author.reading,
-            controller.render_recipe_author.snapshot.is_none(),
+            controller.authoring.render_recipe_author.reading,
+            controller.authoring.render_recipe_author.snapshot.is_none(),
             controller.render_recipe_author_queued(),
             controller.material_author_read_requested(),
             controller.scene.refresh_requested,
@@ -759,7 +759,7 @@ fn creation_capabilities_ready(controller: &mut ProjectController, enabled: bool
                     .is_some_and(|reason| reason.contains("容量"))
             }
         });
-        if ready && !controller.asset_creation.needs_poll() {
+        if ready && !controller.authoring.asset_creation.needs_poll() {
             for template in ProjectAssetTemplate::ALL {
                 assert_eq!(
                     controller.can_create_asset(template),

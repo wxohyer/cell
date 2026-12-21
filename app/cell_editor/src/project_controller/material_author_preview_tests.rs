@@ -36,19 +36,19 @@ fn wait_source(controller: &mut ProjectController, asset: AssetId) -> Arc<Materi
             Instant::now() < deadline,
             "author source timeout: author={} read={} pending={} candidate={} install={} error={:?} root={} gate={} cancelled={} model={} recipe={} retired={} updated={} legacy={}",
             controller.cached_material_author(asset).is_some(),
-            controller.author_material_previews.read_in_flight(),
-            controller.author_material_previews.pending.is_some(),
-            controller.author_material_previews.input.is_some(),
-            controller.author_material_previews.awaiting_validation,
+            controller.previews.author_material_previews.read_in_flight(),
+            controller.previews.author_material_previews.pending.is_some(),
+            controller.previews.author_material_previews.input.is_some(),
+            controller.previews.author_material_previews.awaiting_validation,
             controller.author_material_preview_error(asset),
             controller.has_pending_operation(),
             controller.read_metadata_admitted(ReadLane::AuthorMaterial),
-            controller.author_material_previews.read.is_cancelled(),
-            controller.model_previews.is_pending(),
-            controller.recipe_previews.is_pending(),
+            controller.previews.author_material_previews.read.is_cancelled(),
+            controller.previews.model_previews.is_pending(),
+            controller.previews.recipe_previews.is_pending(),
             retired,
             updated,
-            controller.material_previews.debug_state(),
+            controller.previews.material_previews.debug_state(),
         );
         std::thread::yield_now();
     }
@@ -82,8 +82,8 @@ fn full_author_source_and_32_scalar_polls_reuse_same_owner_without_reads_or_tran
         controller.poll_async();
         let same = controller.author_material_preview_input(asset).unwrap();
         assert!(Arc::ptr_eq(&input, &same));
-        assert!(!controller.material_previews.read_in_flight());
-        assert!(!controller.author_material_previews.read_in_flight());
+        assert!(!controller.previews.material_previews.read_in_flight());
+        assert!(!controller.previews.author_material_previews.read_in_flight());
     }
     assert_eq!(controller.resource_cache.stats(), cache);
     assert_eq!(
@@ -142,14 +142,14 @@ fn inactive_material_wanted_never_resurrects_under_recipe_or_other_view() {
     let (_dir, mut controller, asset) = fixture("MaterialSourceRetired");
     controller.request_material_preview(asset, None);
     wait_source(&mut controller, asset);
-    controller.active_document = None;
+    controller.workbench.active_document = None;
     controller.request_material_author(None);
     controller.refresh_author_material_preview();
-    assert!(controller.author_material_previews.wanted.is_none());
-    assert!(controller.author_material_previews.input.is_none());
+    assert!(controller.previews.author_material_previews.wanted.is_none());
+    assert!(controller.previews.author_material_previews.input.is_none());
     for _ in 0..32 {
         controller.poll_async();
-        assert!(!controller.author_material_previews.read_in_flight());
+        assert!(!controller.previews.author_material_previews.read_in_flight());
     }
 }
 
@@ -211,21 +211,21 @@ fn same_versions_with_foreign_cache_or_session_generation_are_not_authorized() {
     // the frozen Session owner. Numeric identities do not authorize an alias.
     let (_other_dir, other) = super::super::tests::controller_fixture("MaterialSourceForeignOwner");
     let original_owner = controller
-        .author_material_previews
+        .previews.author_material_previews
         .key
         .as_ref()
         .unwrap()
         .session
         .clone();
     controller
-        .author_material_previews
+        .previews.author_material_previews
         .key
         .as_mut()
         .unwrap()
         .session = weak_session(other.session.as_ref().unwrap());
     assert!(controller.author_material_preview_input(asset).is_none());
     controller
-        .author_material_previews
+        .previews.author_material_previews
         .key
         .as_mut()
         .unwrap()
@@ -242,13 +242,13 @@ fn view_retirement_cancels_pending_source_and_drains_receipt_without_installing(
     // Author metadata is ready in the production fixture; dispatch only the
     // complete-source worker and retire its view before polling its receipt.
     assert!(controller.request_author_material_preview(asset));
-    assert!(controller.author_material_previews.read_in_flight());
-    controller.active_document = None;
+    assert!(controller.previews.author_material_previews.read_in_flight());
+    controller.workbench.active_document = None;
     controller.request_material_author(None);
     controller.refresh_author_material_preview();
-    assert!(controller.author_material_previews.read.is_cancelled());
+    assert!(controller.previews.author_material_previews.read.is_cancelled());
     let deadline = Instant::now() + Duration::from_secs(15);
-    while controller.author_material_previews.read_in_flight() {
+    while controller.previews.author_material_previews.read_in_flight() {
         controller.poll_async();
         assert!(
             Instant::now() < deadline,
@@ -256,8 +256,8 @@ fn view_retirement_cancels_pending_source_and_drains_receipt_without_installing(
         );
         std::thread::yield_now();
     }
-    assert!(controller.author_material_previews.input.is_none());
-    assert!(controller.author_material_previews.wanted.is_none());
+    assert!(controller.previews.author_material_previews.input.is_none());
+    assert!(controller.previews.author_material_previews.wanted.is_none());
     assert!(controller.author_material_preview_input(asset).is_none());
 }
 
@@ -265,18 +265,18 @@ fn view_retirement_cancels_pending_source_and_drains_receipt_without_installing(
 fn full_author_busy_past_old_budget_remains_recoverable() {
     let (_dir, mut controller, asset) = fixture("MaterialLongResourceBusy");
     let key = controller.author_material_preview_intent(asset).unwrap();
-    controller.author_material_previews.wanted = Some(asset);
-    controller.author_material_previews.key = Some(key.clone());
-    controller.author_material_previews.retries = 32;
-    controller.author_material_previews.pending = Some(key.clone());
+    controller.previews.author_material_previews.wanted = Some(asset);
+    controller.previews.author_material_previews.key = Some(key.clone());
+    controller.previews.author_material_previews.retries = 32;
+    controller.previews.author_material_previews.pending = Some(key.clone());
     controller
-        .author_material_previews
+        .previews.author_material_previews
         .read
         .begin(cell_storage::OperationPriority::Normal);
     let session = controller.session.clone().unwrap();
     let cache = controller.resource_cache.clone();
     controller
-        .author_material_previews
+        .previews.author_material_previews
         .tasks
         .dispatch(move || async move {
             Reply {
@@ -305,5 +305,5 @@ fn full_author_busy_past_old_budget_remains_recoverable() {
         "resource Busy must remain recoverable without a manual retry: {:?}",
         controller.author_material_preview_error(asset)
     );
-    controller.author_material_previews.reset();
+    controller.previews.author_material_previews.reset();
 }

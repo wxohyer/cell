@@ -61,7 +61,7 @@ fn wait(controller: &mut ProjectController, asset: AssetId) -> Arc<MaterialDraft
             Instant::now() < deadline,
             "Draft unavailable: {:?};pending={}",
             controller.material_draft_preview_error(asset),
-            controller.material_draft_previews.read_in_flight()
+            controller.previews.material_draft_previews.read_in_flight()
         );
         assert!(
             controller.material_draft_preview_error(asset).is_none(),
@@ -97,7 +97,7 @@ fn material_draft_host_some_begin_scalar32_zero_io_same_owners_cancel_author() {
         assert!(Arc::ptr_eq(next.begin_input().unwrap(), &begin));
         assert_eq!(next.frozen().statistics().payload_bytes_read, 0);
         assert_eq!(next.frozen().statistics().factory_descriptor_bytes, 0);
-        assert!(!controller.material_draft_previews.worker_pending());
+        assert!(!controller.previews.material_draft_previews.worker_pending());
         assert_eq!(session.history_state().unwrap(), history);
     }
     controller.clear_material_draft_preview();
@@ -159,16 +159,16 @@ fn delayed_actual_freeze(
     let session = controller.session.clone().unwrap();
     let cache = controller.resource_cache.clone();
     let context = controller
-        .material_draft_previews
+        .previews.material_draft_previews
         .read
         .begin(cell_storage::OperationPriority::Normal)
         .with_budget(256 * 1024 * 1024);
     let test_context = context.clone();
-    controller.material_draft_previews.pending = Some(c.clone());
+    controller.previews.material_draft_previews.pending = Some(c.clone());
     let release = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let worker_release = release.clone();
     controller
-        .material_draft_previews
+        .previews.material_draft_previews
         .tasks
         .dispatch(move || async move {
             let deadline = Instant::now() + Duration::from_secs(10);
@@ -218,7 +218,7 @@ fn material_draft_host_scalar_updates_preserve_cold_task_then_derive_latest_gene
         );
         assert_eq!(
             controller
-                .material_draft_previews
+                .previews.material_draft_previews
                 .pending
                 .as_ref()
                 .unwrap()
@@ -275,7 +275,7 @@ fn material_draft_host_changed_references_cancel_and_drain_old_task_before_new_r
     assert!(context.cancellation.is_cancelled());
     assert_eq!(
         controller
-            .material_draft_previews
+            .previews.material_draft_previews
             .pending
             .as_ref()
             .unwrap()
@@ -285,7 +285,7 @@ fn material_draft_host_changed_references_cancel_and_drain_old_task_before_new_r
     );
     release.store(true, Ordering::Release);
     let deadline = Instant::now() + Duration::from_secs(10);
-    while controller.material_draft_previews.read_in_flight()
+    while controller.previews.material_draft_previews.read_in_flight()
         || controller.material_draft_preview_error(asset).is_none()
     {
         controller.poll_async();
@@ -296,7 +296,7 @@ fn material_draft_host_changed_references_cancel_and_drain_old_task_before_new_r
         std::thread::yield_now();
     }
     assert!(controller.material_draft_preview_input(asset).is_none());
-    assert!(!controller.material_draft_previews.worker_pending());
+    assert!(!controller.previews.material_draft_previews.worker_pending());
     assert!(
         controller
             .material_draft_preview_error(asset)
@@ -323,12 +323,12 @@ fn material_draft_host_completed_tail_busy_drains_before_queued_actual_apply_onc
     let ready = wait(&mut controller, asset);
     // The cold factory result is real. Inject only its completed tail-authority
     // Busy state; there is no live future to discard and no author fabrication.
-    controller.material_draft_previews.ready = None;
-    assert!(!controller.material_draft_previews.worker_pending());
-    controller.material_draft_previews.read.finish();
-    controller.material_draft_previews.pending = Some(c.clone());
-    controller.material_draft_previews.deferred_cancel = Default::default();
-    controller.material_draft_previews.deferred = Some(Reply {
+    controller.previews.material_draft_previews.ready = None;
+    assert!(!controller.previews.material_draft_previews.worker_pending());
+    controller.previews.material_draft_previews.read.finish();
+    controller.previews.material_draft_previews.pending = Some(c.clone());
+    controller.previews.material_draft_previews.deferred_cancel = Default::default();
+    controller.previews.material_draft_previews.deferred = Some(Reply {
         candidate: c.clone(),
         session: session.clone(),
         cache: controller.resource_cache.clone(),
@@ -349,7 +349,7 @@ fn material_draft_host_completed_tail_busy_drains_before_queued_actual_apply_onc
     assert!(initial.error_code.is_none());
     assert!(controller.material_author_queued());
     assert!(
-        controller.material_draft_previews.read_in_flight(),
+        controller.previews.material_draft_previews.read_in_flight(),
         "queued writer waits for pure completed receipt retirement"
     );
     let results = super::super::tests::drain_scene_tasks(&mut controller, initial);
@@ -357,8 +357,8 @@ fn material_draft_host_completed_tail_busy_drains_before_queued_actual_apply_onc
         results.iter().all(|r| r.error_code.is_none()),
         "{results:?}"
     );
-    assert!(controller.material_draft_previews.deferred.is_none());
-    assert!(!controller.material_draft_previews.read_in_flight());
+    assert!(controller.previews.material_draft_previews.deferred.is_none());
+    assert!(!controller.previews.material_draft_previews.read_in_flight());
     assert!(!controller.material_author_queued());
     assert_eq!(
         session.history_state().unwrap().undo_len,
@@ -513,15 +513,15 @@ fn material_draft_host_typed_access_busy_recovers_same_stamp_revoke_is_terminal(
     );
     assert!(
         controller
-            .material_draft_previews
+            .previews.material_draft_previews
             .basis
             .as_ref()
             .unwrap()
             .is_ok()
     );
-    assert_eq!(controller.material_draft_previews.retries, 1);
+    assert_eq!(controller.previews.material_draft_previews.retries, 1);
     gate.mode.store(0, Ordering::Release);
-    controller.material_draft_previews.retry_at = None;
+    controller.previews.material_draft_previews.retry_at = None;
     controller.request_material_draft_preview(c.clone(), None);
     let ready = wait(&mut controller, asset);
     assert_eq!(ready.candidate(), &c);

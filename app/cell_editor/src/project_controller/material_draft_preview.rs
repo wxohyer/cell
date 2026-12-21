@@ -204,7 +204,7 @@ impl MaterialDraftPreviewState {
 impl ProjectController {
     #[cfg(test)]
     pub(crate) fn material_draft_preview_state_for_test(&self) -> String {
-        let state = &self.material_draft_previews;
+        let state = &self.previews.material_draft_previews;
         format!(
             "wanted={:?} basis={:?} pending={:?} input={} ready={:?} deferred={} read={} worker={} cancelled={} error={:?} retries={} retry_at={:?} lane={} guard={:?}",
             state.wanted.as_ref().map(|v| (
@@ -236,7 +236,7 @@ impl ProjectController {
         )
     }
     pub fn clear_material_draft_preview(&mut self) {
-        self.material_draft_previews.reset();
+        self.previews.material_draft_previews.reset();
     }
     pub fn request_material_draft_preview(
         &mut self,
@@ -250,7 +250,7 @@ impl ProjectController {
             self.clear_material_draft_preview();
             return false;
         }
-        if self.material_draft_previews.basis.is_none() {
+        if self.previews.material_draft_previews.basis.is_none() {
             let admitted = (|| {
                 self.guard_material_draft_candidate(&candidate)?;
                 let session = self
@@ -304,18 +304,18 @@ impl ProjectController {
                     session: weak_session(session),
                     cache: Arc::downgrade(&self.resource_cache),
                     selection: self
-                        .material_previews
+                        .previews.material_previews
                         .author_selection(candidate.baseline.version.asset)
                         .unwrap_or((None, 0)),
                     admitted: false,
                     model_assets,
                 })
             })();
-            self.material_draft_previews.basis =
+            self.previews.material_draft_previews.basis =
                 Some(admitted.map_err(|e: ProjectSessionPortError| e.to_string()));
         }
         let matches = self
-            .material_draft_previews
+            .previews.material_draft_previews
             .basis
             .as_ref()
             .is_some_and(|b| {
@@ -323,44 +323,44 @@ impl ProjectController {
                     .is_ok_and(|b| b.matches(&candidate, begin.as_ref()))
             });
         if !matches {
-            self.material_draft_previews.wanted = Some(candidate);
-            self.material_draft_previews.read.cancel();
-            self.material_draft_previews.basis =
+            self.previews.material_draft_previews.wanted = Some(candidate);
+            self.previews.material_draft_previews.read.cancel();
+            self.previews.material_draft_previews.basis =
                 Some(Err("草稿开始租约失败，不允许新代次更换来源补资格".into()));
-            self.material_draft_previews.ready = None;
-            self.material_draft_previews.error =
+            self.previews.material_draft_previews.ready = None;
+            self.previews.material_draft_previews.error =
                 Some("完整草稿开始租约已失败或改变，请取消后重新编辑".into());
             return false;
         }
-        if self.material_draft_previews.wanted.as_ref() == Some(&candidate) {
-            if self.material_draft_previews.ready.is_some()
+        if self.previews.material_draft_previews.wanted.as_ref() == Some(&candidate) {
+            if self.previews.material_draft_previews.ready.is_some()
                 && self.read_metadata_admitted(ReadLane::DraftMaterial)
                 && let Err(error) = self.guard_material_draft_ready()
                 && error.code() != ProjectSessionErrorCode::Busy
             {
-                self.material_draft_previews.ready = None;
-                self.material_draft_previews.basis = Some(Err(error.to_string()));
-                self.material_draft_previews.error = Some(error.to_string());
+                self.previews.material_draft_previews.ready = None;
+                self.previews.material_draft_previews.basis = Some(Err(error.to_string()));
+                self.previews.material_draft_previews.error = Some(error.to_string());
             }
             return self.start_material_draft_preview();
         }
         let preserve = self
-            .material_draft_previews
+            .previews.material_draft_previews
             .wanted
             .as_ref()
             .is_some_and(|old| same_closure(old, &candidate));
         if !preserve {
-            self.material_draft_previews.read.cancel();
-            if self.material_draft_previews.deferred.is_some() {
-                self.material_draft_previews.pending = None;
-                self.material_draft_previews.read.finish();
+            self.previews.material_draft_previews.read.cancel();
+            if self.previews.material_draft_previews.deferred.is_some() {
+                self.previews.material_draft_previews.pending = None;
+                self.previews.material_draft_previews.read.finish();
             }
-            self.material_draft_previews.deferred = None;
+            self.previews.material_draft_previews.deferred = None;
         }
-        self.material_draft_previews.wanted = Some(candidate);
-        self.material_draft_previews.ready = None;
-        self.material_draft_previews.error = None;
-        self.material_draft_previews.retry_at = None;
+        self.previews.material_draft_previews.wanted = Some(candidate);
+        self.previews.material_draft_previews.ready = None;
+        self.previews.material_draft_previews.error = None;
+        self.previews.material_draft_previews.retry_at = None;
         self.start_material_draft_preview()
     }
     fn guard_material_draft_candidate(
@@ -401,7 +401,7 @@ impl ProjectController {
             ));
         }
         let basis = self
-            .material_draft_previews
+            .previews.material_draft_previews
             .basis
             .as_ref()
             .and_then(|b| b.as_ref().ok())
@@ -417,7 +417,7 @@ impl ProjectController {
             || !basis.cache.ptr_eq(&Arc::downgrade(&self.resource_cache))
             || basis.selection
                 != self
-                    .material_previews
+                    .previews.material_previews
                     .author_selection(c.baseline.version.asset)
                     .unwrap_or((None, 0))
         {
@@ -436,39 +436,39 @@ impl ProjectController {
         Ok(())
     }
     fn start_material_draft_preview(&mut self) -> bool {
-        if self.material_draft_previews.read_in_flight()
-            || self.material_draft_previews.deferred.is_some()
-            || self.material_draft_previews.ready.is_some()
-            || self.material_draft_previews.error.is_some()
+        if self.previews.material_draft_previews.read_in_flight()
+            || self.previews.material_draft_previews.deferred.is_some()
+            || self.previews.material_draft_previews.ready.is_some()
+            || self.previews.material_draft_previews.error.is_some()
             || self
-                .material_draft_previews
+                .previews.material_draft_previews
                 .retry_at
                 .is_some_and(|at| Instant::now() < at)
             || !self.read_metadata_admitted(ReadLane::DraftMaterial)
         {
             return false;
         }
-        let Some(c) = self.material_draft_previews.wanted.clone() else {
+        let Some(c) = self.previews.material_draft_previews.wanted.clone() else {
             return false;
         };
         if let Err(e) = self.guard_material_draft_basis(&c) {
             if e.code() == ProjectSessionErrorCode::Busy {
                 self.wait_material_draft_busy(e);
             } else {
-                self.material_draft_previews.error = Some(e.to_string());
+                self.previews.material_draft_previews.error = Some(e.to_string());
             }
             return false;
         }
         let session = self.session.clone().expect("guarded session");
         let cache = self.resource_cache.clone();
         let begin = self
-            .material_draft_previews
+            .previews.material_draft_previews
             .basis
             .as_ref()
             .and_then(|b| b.as_ref().ok())
             .and_then(|b| b.begin.clone());
         if !self
-            .material_draft_previews
+            .previews.material_draft_previews
             .basis
             .as_ref()
             .and_then(|b| b.as_ref().ok())
@@ -479,26 +479,26 @@ impl ProjectController {
                     Ok(current) if Arc::ptr_eq(&current, original) => {}
                     Err(error) if error.code() == ProjectSessionErrorCode::Busy => {
                         self.wait_material_draft_busy(error);
-                        if let Some(message) = self.material_draft_previews.error.clone() {
-                            self.material_draft_previews.basis = Some(Err(message));
+                        if let Some(message) = self.previews.material_draft_previews.error.clone() {
+                            self.previews.material_draft_previews.basis = Some(Err(message));
                         }
                         return false;
                     }
                     _ => {
                         let message =
                             "草稿原完整作者对象未通过当前会话资格，不能换对象补足".to_owned();
-                        self.material_draft_previews.basis = Some(Err(message.clone()));
-                        self.material_draft_previews.error = Some(message);
+                        self.previews.material_draft_previews.basis = Some(Err(message.clone()));
+                        self.previews.material_draft_previews.error = Some(message);
                         return false;
                     }
                 }
             }
-            if let Some(Ok(b)) = &mut self.material_draft_previews.basis {
+            if let Some(Ok(b)) = &mut self.previews.material_draft_previews.basis {
                 b.admitted = true;
             }
         }
         let definition = Arc::new(c.definition.clone());
-        let previous = self.material_draft_previews.input.clone();
+        let previous = self.previews.material_draft_previews.input.clone();
         let context = OperationContext::default();
         let fast = if let Some(previous) = &previous {
             Some(derive_material_draft_input(
@@ -530,8 +530,8 @@ impl ProjectController {
             match result {
                 Ok(input) => {
                     let input = Arc::new(input);
-                    self.material_draft_previews.input = Some(input.clone());
-                    self.material_draft_previews.ready =
+                    self.previews.material_draft_previews.input = Some(input.clone());
+                    self.previews.material_draft_previews.ready =
                         Some(Arc::new(MaterialDraftPreviewReady {
                             candidate: c,
                             frozen: input,
@@ -545,20 +545,20 @@ impl ProjectController {
                     return false;
                 }
                 Err(e) => {
-                    self.material_draft_previews.error = Some(e.to_string());
+                    self.previews.material_draft_previews.error = Some(e.to_string());
                     return false;
                 }
             }
         }
-        self.material_draft_previews.deferred_cancel = Default::default();
+        self.previews.material_draft_previews.deferred_cancel = Default::default();
         let context = self
-            .material_draft_previews
+            .previews.material_draft_previews
             .read
             .begin(cell_storage::OperationPriority::Normal)
             .with_budget(256 * 1024 * 1024);
-        self.material_draft_previews.pending = Some(c.clone());
+        self.previews.material_draft_previews.pending = Some(c.clone());
         match self
-            .material_draft_previews
+            .previews.material_draft_previews
             .tasks
             .dispatch(move || async move {
                 let result = freeze_material_draft_input(
@@ -584,52 +584,52 @@ impl ProjectController {
             }) {
             Ok(ProjectTaskDispatch::Pending) => true,
             _ => {
-                self.material_draft_previews.pending = None;
-                self.material_draft_previews.read.finish();
-                self.material_draft_previews.error = Some("完整材质草稿读取未启动".into());
+                self.previews.material_draft_previews.pending = None;
+                self.previews.material_draft_previews.read.finish();
+                self.previews.material_draft_previews.error = Some("完整材质草稿读取未启动".into());
                 false
             }
         }
     }
     fn wait_material_draft_busy(&mut self, e: ProjectSessionPortError) {
-        if self.material_draft_previews.retries < 8 {
-            self.material_draft_previews.retries += 1;
-            self.material_draft_previews.retry_at =
+        if self.previews.material_draft_previews.retries < 8 {
+            self.previews.material_draft_previews.retries += 1;
+            self.previews.material_draft_previews.retry_at =
                 Some(Instant::now() + Duration::from_millis(100));
         } else {
-            self.material_draft_previews.error = Some(e.to_string());
+            self.previews.material_draft_previews.error = Some(e.to_string());
         }
     }
     pub(super) fn poll_material_draft_preview(&mut self) -> Option<ProjectControllerOutcome> {
-        if self.material_draft_previews.deferred.is_some() && self.has_pending_operation() {
-            self.material_draft_previews.deferred = None;
-            self.material_draft_previews.pending = None;
+        if self.previews.material_draft_previews.deferred.is_some() && self.has_pending_operation() {
+            self.previews.material_draft_previews.deferred = None;
+            self.previews.material_draft_previews.pending = None;
             return Some(outcome("已结束写入前的草稿资格等待"));
         }
-        if self.material_draft_previews.drain_cancelled_read() {
+        if self.previews.material_draft_previews.drain_cancelled_read() {
             self.start_material_draft_preview();
             return Some(outcome("已结束旧草稿来源读取"));
         }
         if self
-            .material_draft_previews
+            .previews.material_draft_previews
             .retry_at
             .is_some_and(|at| Instant::now() < at)
         {
             return None;
         }
         let reply = self
-            .material_draft_previews
+            .previews.material_draft_previews
             .deferred
             .take()
             .map(Ok)
-            .or_else(|| self.material_draft_previews.tasks.poll());
+            .or_else(|| self.previews.material_draft_previews.tasks.poll());
         if let Some(reply) = reply {
-            let pending = self.material_draft_previews.pending.take();
-            let cancelled = self.material_draft_previews.read.finish();
+            let pending = self.previews.material_draft_previews.pending.take();
+            let cancelled = self.previews.material_draft_previews.read.finish();
             let reply = match reply {
                 Ok(reply) => reply,
                 Err(e) => {
-                    self.material_draft_previews.error = Some(e.to_string());
+                    self.previews.material_draft_previews.error = Some(e.to_string());
                     return Some(outcome("完整草稿读取失败"));
                 }
             };
@@ -649,22 +649,22 @@ impl ProjectController {
                     .is_err_and(|e| e.code() == ProjectSessionErrorCode::Busy)
             {
                 self.wait_material_draft_busy(guard.unwrap_err());
-                if self.material_draft_previews.error.is_none() {
-                    self.material_draft_previews.pending = Some(reply.candidate.clone());
-                    self.material_draft_previews.deferred = Some(reply);
+                if self.previews.material_draft_previews.error.is_none() {
+                    self.previews.material_draft_previews.pending = Some(reply.candidate.clone());
+                    self.previews.material_draft_previews.deferred = Some(reply);
                 }
                 return Some(outcome("草稿等待当前来源权限再核"));
             }
             if !fresh || guard.is_err() {
-                self.material_draft_previews.ready = None;
-                self.material_draft_previews.error = Some("草稿原会话或完整基线已变化".into());
+                self.previews.material_draft_previews.ready = None;
+                self.previews.material_draft_previews.error = Some("草稿原会话或完整基线已变化".into());
                 return Some(outcome("草稿旧会话或作者来源已结束"));
             }
             match reply.result {
                 Err(e) if e.code() == ProjectSessionErrorCode::Busy => {
                     self.wait_material_draft_busy(e)
                 }
-                Err(e) => self.material_draft_previews.error = Some(e.to_string()),
+                Err(e) => self.previews.material_draft_previews.error = Some(e.to_string()),
                 Ok(input) => {
                     let check = input.dependencies().check_current(
                         reply.session.as_ref(),
@@ -674,11 +674,11 @@ impl ProjectController {
                     if let Err(e) = check {
                         if e.code() == ProjectSessionErrorCode::Busy {
                             self.wait_material_draft_busy(e);
-                            if self.material_draft_previews.error.is_some() {
+                            if self.previews.material_draft_previews.error.is_some() {
                                 return Some(outcome("草稿依赖核实等待已结束"));
                             }
-                            self.material_draft_previews.pending = Some(reply.candidate.clone());
-                            self.material_draft_previews.deferred = Some(Reply {
+                            self.previews.material_draft_previews.pending = Some(reply.candidate.clone());
+                            self.previews.material_draft_previews.deferred = Some(Reply {
                                 candidate: reply.candidate,
                                 session: reply.session,
                                 cache: reply.cache,
@@ -687,13 +687,13 @@ impl ProjectController {
                             });
                             return Some(outcome("草稿依赖等待权限核实"));
                         }
-                        self.material_draft_previews.error = Some(e.to_string());
+                        self.previews.material_draft_previews.error = Some(e.to_string());
                     } else if input.belongs_to_session(&reply.session, &reply.cache)
                         && input.root_key() == &root(&reply.candidate)
                     {
-                        self.material_draft_previews.input = Some(input.clone());
-                        if self.material_draft_previews.wanted.as_ref() == Some(&reply.candidate) {
-                            self.material_draft_previews.ready =
+                        self.previews.material_draft_previews.input = Some(input.clone());
+                        if self.previews.material_draft_previews.wanted.as_ref() == Some(&reply.candidate) {
+                            self.previews.material_draft_previews.ready =
                                 Some(Arc::new(MaterialDraftPreviewReady {
                                     candidate: reply.candidate,
                                     frozen: input,
@@ -701,7 +701,7 @@ impl ProjectController {
                                 }));
                         }
                     } else {
-                        self.material_draft_previews.error =
+                        self.previews.material_draft_previews.error =
                             Some("完整草稿输出owner身份已变化".into());
                     }
                 }
@@ -713,11 +713,11 @@ impl ProjectController {
         // real sealed Ready input. There is no worker receipt in that path, so
         // notify the consumer on the actual transition instead of leaving its
         // last unavailable image until some unrelated outcome arrives.
-        let had_ready = self.material_draft_previews.ready.is_some();
-        let had_error = self.material_draft_previews.error.is_some();
+        let had_ready = self.previews.material_draft_previews.ready.is_some();
+        let had_error = self.previews.material_draft_previews.error.is_some();
         self.start_material_draft_preview();
-        if (!had_ready && self.material_draft_previews.ready.is_some())
-            || (!had_error && self.material_draft_previews.error.is_some())
+        if (!had_ready && self.previews.material_draft_previews.ready.is_some())
+            || (!had_error && self.previews.material_draft_previews.error.is_some())
         {
             return Some(outcome("完整草稿来源资格已更新"));
         }
@@ -725,7 +725,7 @@ impl ProjectController {
     }
     fn guard_material_draft_ready(&self) -> Result<(), ProjectSessionPortError> {
         let ready = self
-            .material_draft_previews
+            .previews.material_draft_previews
             .ready
             .as_ref()
             .ok_or_else(|| failure(ProjectSessionErrorCode::Busy, "草稿输入尚未完成"))?;
@@ -744,7 +744,7 @@ impl ProjectController {
             ));
         }
         let basis = self
-            .material_draft_previews
+            .previews.material_draft_previews
             .basis
             .as_ref()
             .and_then(|b| b.as_ref().ok())
@@ -767,14 +767,14 @@ impl ProjectController {
         asset: AssetId,
     ) -> Option<Arc<MaterialDraftPreviewReady>> {
         if self.has_pending_operation()
-            || self.material_draft_previews.read_in_flight()
+            || self.previews.material_draft_previews.read_in_flight()
             || !self.read_metadata_admitted(ReadLane::DraftMaterial)
         {
             return None;
         }
-        let ready = self.material_draft_previews.ready.as_ref()?;
+        let ready = self.previews.material_draft_previews.ready.as_ref()?;
         if ready.candidate.baseline.version.asset != asset
-            || self.material_draft_previews.wanted.as_ref() != Some(&ready.candidate)
+            || self.previews.material_draft_previews.wanted.as_ref() != Some(&ready.candidate)
         {
             return None;
         }
@@ -782,11 +782,11 @@ impl ProjectController {
         Some(ready.clone())
     }
     pub fn material_draft_preview_error(&self, asset: AssetId) -> Option<&str> {
-        self.material_draft_previews
+        self.previews.material_draft_previews
             .wanted
             .as_ref()
             .filter(|c| c.baseline.version.asset == asset)?;
-        self.material_draft_previews.error.as_deref()
+        self.previews.material_draft_previews.error.as_deref()
     }
 }
 

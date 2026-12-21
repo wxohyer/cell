@@ -389,11 +389,7 @@ fn browser_state_controller(
     register_session_adapters(session.as_ref()).unwrap();
     let project = session.manifest().project_id;
     let mut controller = ProjectController {
-        asset_creation: Default::default(),
-        package_import_cleanup: None,
-        import_unknown: None,
-        package_export: None,
-        runtime_export: None,
+        exchange: ExchangeTransferState::default(),
         resource_cache: Arc::new(editor_resources::resource_cache::ResourceCache::new(
             Default::default(),
         )),
@@ -401,9 +397,7 @@ fn browser_state_controller(
         session: Some(session),
         access_presentation: Default::default(),
         session_binding_generation: 0,
-        saved_preview: None,
-        open_preview_generation: 0,
-        document_open_frame: None,
+        open_preview: OpenPreviewState::default(),
         document_recovery: Default::default(),
         document_directory: Default::default(),
         pending_document_history: None,
@@ -415,44 +409,14 @@ fn browser_state_controller(
         provider: Some(provider.clone()),
         tasks: ProjectTaskHost::new(),
         recent_projects: Default::default(),
-        images: ImageControllerState::default(),
-        asset_thumbnails: AssetThumbnailState::default(),
-        material_previews: MaterialPreviewState::default(),
-        author_material_previews: Default::default(),
-        material_draft_previews: Default::default(),
-        material_author: Default::default(),
-        render_recipe_author: Default::default(),
-        effect_author: Default::default(),
-        recipe_previews: Default::default(),
-        #[cfg(feature = "pathtrace")]
-        recipe_traces: Default::default(),
-        #[cfg(feature = "pathtrace")]
-        model_traces: Default::default(),
-        hdr_imports: Default::default(),
-        model_previews: ModelPreviewState::default(),
-        browser_state_writer: ProjectUserStateWriter::new(debounce),
-        pending_layout_write: None,
-        layout_write_completion: None,
-        debug_breakpoints: Default::default(),
-        browser_state_warnings: VecDeque::new(),
-        browser_state_poll_pending: false,
-        restored_browser_state: None,
-        restored_scene_tool_state: None,
-        browser_projection: BrowserProjection::Full,
-        editor_registry: EditorRegistry::new(),
-        active_editor: EditorKind::Scene,
-        active_document: None,
-        author_surface_suspended: false,
-        document_metadata: Vec::new(),
+        previews: PreviewPipelineState::default(),
+        authoring: AuthorDomainState::default(),
+        browser_state: BrowserPersistenceState::new(debounce),
+        workbench: WorkbenchFocusState::new(),
         document_revision: None,
-        clipboard: None,
-        clipboard_generation: 0,
         verified_author_revisions: VecDeque::new(),
         scene: SceneControllerState::default(),
         scene_import_cancel: None,
-        ui_author: UiControllerState::default(),
-        blueprint_author: BlueprintControllerState::default(),
-        blueprint_capabilities: Default::default(),
     };
     controller.bind_breakpoint_session();
     (temporary, project, provider, controller)
@@ -481,7 +445,7 @@ fn scene_tool_preferences_restore_on_read_only_open_and_do_not_change_history() 
     assert!(owner.persist_scene_tool_state(project, &state).is_none());
     assert!(
         owner
-            .browser_state_writer
+            .browser_state.browser_state_writer
             .flush_blocking(Duration::from_secs(2))
     );
     assert_eq!(
@@ -507,7 +471,7 @@ fn scene_tool_preferences_restore_on_read_only_open_and_do_not_change_history() 
     assert!(reader.persist_scene_tool_state(project, &changed).is_none());
     assert!(
         reader
-            .browser_state_writer
+            .browser_state.browser_state_writer
             .flush_blocking(Duration::from_secs(2))
     );
     let bytes = pollster::block_on(provider.read_user_state(project, SCENE_TOOL_STATE_KEY))
@@ -560,7 +524,7 @@ fn scene_tool_old_project_action_cannot_write_new_project_and_browser_stream_sur
     );
     assert!(
         controller
-            .browser_state_writer
+            .browser_state.browser_state_writer
             .flush_blocking(Duration::from_secs(2))
     );
     assert!(
@@ -621,7 +585,7 @@ fn scene_tool_invalid_preferences_fall_back_and_write_failures_are_visible() {
     );
     assert!(
         controller
-            .browser_state_writer
+            .browser_state.browser_state_writer
             .flush_blocking(Duration::from_secs(2))
     );
     let warning = controller.poll_async().unwrap();
@@ -842,7 +806,7 @@ fn browser_state_failure_is_visible_without_project_conflict() {
     assert!(controller.save_browser_state(&browser_state(1.0)).is_none());
     assert!(
         controller
-            .browser_state_writer
+            .browser_state.browser_state_writer
             .flush_blocking(Duration::from_secs(2))
     );
     let warning = controller.poll_async().unwrap();
@@ -1055,9 +1019,9 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
     ));
     let _ = drain_scene_tasks(&mut controller, opened);
     controller.activate_editor("editor-blueprint");
-    assert_eq!(controller.active_editor, EditorKind::Blueprint);
+    assert_eq!(controller.workbench.active_editor, EditorKind::Blueprint);
     controller.activate_editor("editor-ui");
-    assert_eq!(controller.active_editor, EditorKind::Ui);
+    assert_eq!(controller.workbench.active_editor, EditorKind::Ui);
 
     let root_key = controller
         .model
@@ -1208,7 +1172,7 @@ fn cut_paste_preserves_clipboard_after_failure() {
     assert!(!completed.model_changed);
     assert!(
         controller
-            .clipboard
+            .workbench.clipboard
             .as_ref()
             .is_some_and(|clipboard| { clipboard.cut && clipboard.entries == vec![ui] })
     );
@@ -1233,13 +1197,13 @@ fn copy_paste_preserves_clipboard_after_success() {
     let destination = browser_entry(PROJECT_BROWSER_SOURCE_ID, ui);
 
     controller.copy_entries(vec![asset.clone()], false);
-    let generation = controller.clipboard.as_ref().unwrap().generation;
+    let generation = controller.workbench.clipboard.as_ref().unwrap().generation;
     let initial = controller.paste_entries(Some(&destination));
     let completed = complete_task(&mut controller, initial);
 
     assert!(completed.model_changed, "{}", completed.status);
     assert!(controller.can_paste());
-    assert!(controller.clipboard.as_ref().is_some_and(|clipboard| {
+    assert!(controller.workbench.clipboard.as_ref().is_some_and(|clipboard| {
         !clipboard.cut && clipboard.generation == generation && clipboard.entries == vec![asset]
     }));
 }
@@ -1266,15 +1230,15 @@ fn stale_cut_paste_completion_does_not_clear_new_clipboard() {
     let destination = browser_entry(PROJECT_BROWSER_SOURCE_ID, ui);
 
     controller.copy_entries(vec![cut_asset], true);
-    let stale_generation = controller.clipboard.as_ref().unwrap().generation;
+    let stale_generation = controller.workbench.clipboard.as_ref().unwrap().generation;
     let initial = controller.paste_entries(Some(&destination));
     controller.copy_entries(vec![copied_later.clone()], false);
-    let current_generation = controller.clipboard.as_ref().unwrap().generation;
+    let current_generation = controller.workbench.clipboard.as_ref().unwrap().generation;
     assert_ne!(current_generation, stale_generation);
     let completed = complete_task(&mut controller, initial);
 
     assert!(completed.model_changed, "{}", completed.status);
-    assert!(controller.clipboard.as_ref().is_some_and(|clipboard| {
+    assert!(controller.workbench.clipboard.as_ref().is_some_and(|clipboard| {
         !clipboard.cut
             && clipboard.generation == current_generation
             && clipboard.entries == vec![copied_later]
@@ -1655,11 +1619,11 @@ impl ProjectController {
             ("document_directory", self.document_directory.needs_poll()),
             (
                 "blueprint_capabilities",
-                self.blueprint_capabilities.needs_poll(),
+                self.authoring.blueprint_capabilities.needs_poll(),
             ),
             (
                 "asset_creation_capabilities",
-                self.asset_creation.needs_poll(),
+                self.authoring.asset_creation.needs_poll(),
             ),
             ("tasks", self.tasks.is_pending()),
             ("publication", self.session_save_pending()),
@@ -1671,37 +1635,37 @@ impl ProjectController {
             ("queued_recipe", self.render_recipe_author_queued()),
             ("queued_effect", self.effect_author_queued()),
             ("queued_scene", self.scene.queued_edit.is_some()),
-            ("images", self.images.is_pending()),
+            ("images", self.previews.images.is_pending()),
             (
                 "material_author_preview",
-                self.author_material_previews.needs_background_poll(),
+                self.previews.author_material_previews.needs_background_poll(),
             ),
             (
                 "material_draft_preview",
-                self.material_draft_previews.is_pending(),
+                self.previews.material_draft_previews.is_pending(),
             ),
-            ("material_preview", self.material_previews.is_pending()),
-            ("model_preview", self.model_previews.is_pending()),
-            ("recipe_preview", self.recipe_previews.is_pending()),
+            ("material_preview", self.previews.material_previews.is_pending()),
+            ("model_preview", self.previews.model_previews.is_pending()),
+            ("recipe_preview", self.previews.recipe_previews.is_pending()),
             ("scene_refresh", self.scene.refresh_requested),
             (
                 "scene_plan",
                 self.scene.load_plan.is_some() && !self.scene.payload_loading_suspended,
             ),
-            ("ui_refresh", self.ui_author.refresh_requested),
+            ("ui_refresh", self.authoring.ui_author.refresh_requested),
             ("blueprint_refresh", self.blueprint_refresh_needed()),
-            ("user_state_writer", !self.browser_state_writer.is_idle()),
+            ("user_state_writer", !self.browser_state.browser_state_writer.is_idle()),
             ("breakpoints", self.breakpoint_background_pending()),
             (
                 "user_state_warnings",
-                !self.browser_state_warnings.is_empty(),
+                !self.browser_state.browser_state_warnings.is_empty(),
             ),
-            ("user_state_poll", self.browser_state_poll_pending),
+            ("user_state_poll", self.browser_state.browser_state_poll_pending),
         ];
         #[cfg(feature = "pathtrace")]
         background_reasons.extend([
-            ("recipe_trace", self.recipe_traces.is_pending()),
-            ("model_trace", self.model_traces.is_pending()),
+            ("recipe_trace", self.previews.recipe_traces.is_pending()),
+            ("model_trace", self.previews.model_traces.is_pending()),
         ]);
         let mut reasons = background_reasons
             .into_iter()
@@ -1709,7 +1673,7 @@ impl ProjectController {
                 pending.then_some(BackgroundPollReasonForTest::Controller(name))
             })
             .collect::<Vec<_>>();
-        if self.asset_thumbnails.needs_background_poll() {
+        if self.previews.asset_thumbnails.needs_background_poll() {
             reasons.push(BackgroundPollReasonForTest::ProjectBrowserThumbnails);
         }
         let production_pending = self.needs_background_poll();
@@ -1729,8 +1693,8 @@ impl ProjectController {
         BackgroundPollObservationForTest {
             reasons,
             source_reads: self.background_read_in_flight(),
-            thumbnail_io: self.asset_thumbnails.io_pending_for_test(),
-            thumbnail_presentation_only: self.asset_thumbnails.presentation_only_pending_for_test(),
+            thumbnail_io: self.previews.asset_thumbnails.io_pending_for_test(),
+            thumbnail_presentation_only: self.previews.asset_thumbnails.presentation_only_pending_for_test(),
         }
     }
 
@@ -3948,7 +3912,7 @@ fn ui_author_structure_rejects_invalid_targets_stale_readonly_and_busy_atomicall
     for operation in 0..3 {
         // Reinstall the stale lease for each attempt; a rejected receipt may
         // legitimately refresh the displayed snapshot before the next attempt.
-        controller.ui_author.set_test_snapshot(stale.clone());
+        controller.authoring.ui_author.set_test_snapshot(stale.clone());
         let initial = match operation {
             0 => controller.ui_clone_node(group),
             1 => controller.ui_reorder_node(group, 0),

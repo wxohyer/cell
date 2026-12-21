@@ -117,22 +117,22 @@ impl RecipePreviewState {
 impl ProjectController {
     pub(super) fn trace_recipe_read_busy(&mut self, stage: &str, error: &ProjectSessionPortError) {
         if error.code() != ProjectSessionErrorCode::Busy
-            || self.recipe_previews.busy_log_count >= 32
+            || self.previews.recipe_previews.busy_log_count >= 32
         {
             return;
         }
-        self.recipe_previews.busy_log_count += 1;
+        self.previews.recipe_previews.busy_log_count += 1;
         log::debug!(target: "cell_editor::preview_reads", "stage={stage} root_task={} recipe_author={} author_snapshot={} recipe_worker={} recipe_pending={} author_source={} model={} material={} image={} thumbnail={} intent={:?} retry={} active={:?} operation={}",
-            self.tasks.is_pending(),self.render_recipe_author.reading,self.render_recipe_author.snapshot.is_some(),
-            self.recipe_previews.tasks.is_pending(),self.recipe_previews.pending.is_some(),self.author_material_previews.read_in_flight(),
-            self.model_previews.read_in_flight(),self.material_previews.read_in_flight(),self.images.read_in_flight(),self.asset_thumbnails.read_in_flight(),
-            self.recipe_previews.wanted.as_ref().map(|w| w.key.kind),self.recipe_previews.retries,self.active_document(),error);
+            self.tasks.is_pending(),self.authoring.render_recipe_author.reading,self.authoring.render_recipe_author.snapshot.is_some(),
+            self.previews.recipe_previews.tasks.is_pending(),self.previews.recipe_previews.pending.is_some(),self.previews.author_material_previews.read_in_flight(),
+            self.previews.model_previews.read_in_flight(),self.previews.material_previews.read_in_flight(),self.previews.images.read_in_flight(),self.previews.asset_thumbnails.read_in_flight(),
+            self.previews.recipe_previews.wanted.as_ref().map(|w| w.key.kind),self.previews.recipe_previews.retries,self.active_document(),error);
     }
     #[cfg(test)]
     pub(crate) fn recipe_preview_statistics(
         &self,
     ) -> Option<crate::render_recipe_input::RecipeInputStatistics> {
-        self.recipe_previews
+        self.previews.recipe_previews
             .input
             .as_ref()
             .map(|input| input.statistics())
@@ -141,31 +141,31 @@ impl ProjectController {
     pub(crate) fn recipe_preview_diagnostic(&self) -> String {
         format!(
             "retirement={:?},author_key={:?},doc_pr={:?},cached_author={},wanted={:?},pending={:?},deferred={},tasks={},cancel={},input={},data={},error={:?},retries={},active={:?},author_pending={}",
-            self.recipe_previews.last_retirement,
-            self.render_recipe_author.key,
+            self.previews.recipe_previews.last_retirement,
+            self.authoring.render_recipe_author.key,
             self.document_revision,
             self.active_document()
                 .is_some_and(|(asset, _)| self.cached_render_recipe_author(asset).is_some()),
-            self.recipe_previews.wanted.as_ref().map(|w| &w.key),
-            self.recipe_previews.pending,
-            self.recipe_previews.deferred.is_some(),
-            self.recipe_previews.tasks.is_pending(),
-            self.recipe_previews.deferred_cancel.is_cancelled(),
-            self.recipe_previews.input.is_some(),
-            self.recipe_previews.data.is_some(),
-            self.recipe_previews.error,
-            self.recipe_previews.retries,
+            self.previews.recipe_previews.wanted.as_ref().map(|w| &w.key),
+            self.previews.recipe_previews.pending,
+            self.previews.recipe_previews.deferred.is_some(),
+            self.previews.recipe_previews.tasks.is_pending(),
+            self.previews.recipe_previews.deferred_cancel.is_cancelled(),
+            self.previews.recipe_previews.input.is_some(),
+            self.previews.recipe_previews.data.is_some(),
+            self.previews.recipe_previews.error,
+            self.previews.recipe_previews.retries,
             self.active_document(),
             self.render_recipe_author_read_requested()
         )
     }
     #[cfg(test)]
     pub(crate) fn recipe_busy_observations(&self) -> &[String] {
-        &self.recipe_previews.busy_observations
+        &self.previews.recipe_previews.busy_observations
     }
     #[cfg(test)]
     fn observe_recipe_busy(&mut self, stage: &str) {
-        self.recipe_previews.busy_observations.push(format!("stage={stage} active={:?} root={} model={} material={} author_material={} images={} thumbnails={}",self.active_document(),self.tasks.is_pending(),self.model_previews.read_in_flight(),self.material_previews.read_in_flight(),self.author_material_previews.read_in_flight(),self.images.read_in_flight(),self.asset_thumbnails.read_in_flight()));
+        self.previews.recipe_previews.busy_observations.push(format!("stage={stage} active={:?} root={} model={} material={} author_material={} images={} thumbnails={}",self.active_document(),self.tasks.is_pending(),self.previews.model_previews.read_in_flight(),self.previews.material_previews.read_in_flight(),self.previews.author_material_previews.read_in_flight(),self.previews.images.read_in_flight(),self.previews.asset_thumbnails.read_in_flight()));
     }
     pub fn recipe_preview_baseline(&self, asset: AssetId) -> Option<RecipePreviewBaseline> {
         match self.recipe_preview_baseline_state(asset) {
@@ -179,7 +179,7 @@ impl ProjectController {
         }
         if self.tasks.is_pending()
             || self.external_command_pending
-            || self.recipe_previews.worker_pending()
+            || self.previews.recipe_previews.worker_pending()
         {
             // Its strict asynchronous reader owns this lane. Querying the same
             // Session here can reject the worker before it returns its receipt.
@@ -195,10 +195,10 @@ impl ProjectController {
         let Some(author) = self.cached_render_recipe_author(asset) else {
             return RecipePreviewBaselineState::Unavailable;
         };
-        if self.render_recipe_author.key.as_ref() != Some(&live) {
+        if self.authoring.render_recipe_author.key.as_ref() != Some(&live) {
             return RecipePreviewBaselineState::Unavailable;
         }
-        let Some(hash) = self.render_recipe_author.author_hash else {
+        let Some(hash) = self.authoring.render_recipe_author.author_hash else {
             return RecipePreviewBaselineState::Unavailable;
         };
         RecipePreviewBaselineState::Ready(RecipePreviewBaseline {
@@ -214,27 +214,27 @@ impl ProjectController {
         options: u64,
     ) {
         let Some(candidate) = candidate else {
-            self.recipe_previews.retire("no-candidate");
+            self.previews.recipe_previews.retire("no-candidate");
             return;
         };
         // Own active reader may temporarily hold metadata access; keep its frozen intent to drain.
         let Some(author) = self.cached_render_recipe_author(candidate.version.asset) else {
-            self.recipe_previews.retire("no-author-cache");
+            self.previews.recipe_previews.retire("no-author-cache");
             return;
         };
-        let Some(key) = self.render_recipe_author.key.as_ref() else {
+        let Some(key) = self.authoring.render_recipe_author.key.as_ref() else {
             return;
         };
         if candidate.lease != key.lease
             || candidate.version.project != author.project
             || candidate.version.project_revision != author.project_revision
             || candidate.version.author_revision != author.document.revision
-            || options != self.render_recipe_author.options_generation
+            || options != self.authoring.render_recipe_author.options_generation
         {
-            self.recipe_previews.retire("candidate-author-mismatch");
+            self.previews.recipe_previews.retire("candidate-author-mismatch");
             return;
         }
-        let Some(content_hash) = self.render_recipe_author.author_hash else {
+        let Some(content_hash) = self.authoring.render_recipe_author.author_hash else {
             return;
         };
         let intent = IntentKey {
@@ -251,25 +251,25 @@ impl ProjectController {
             },
         };
         if self
-            .recipe_previews
+            .previews.recipe_previews
             .wanted
             .as_ref()
             .is_some_and(|wanted| wanted.key == intent)
         {
             return;
         }
-        self.recipe_previews.read.cancel();
-        self.recipe_previews.data = None;
-        self.recipe_previews.error = None;
-        self.recipe_previews.retries = 0;
-        self.recipe_previews.busy_log_count = 0;
-        self.recipe_previews.retry_at = None;
-        if self.recipe_previews.deferred.is_some() {
-            self.recipe_previews.pending = None;
+        self.previews.recipe_previews.read.cancel();
+        self.previews.recipe_previews.data = None;
+        self.previews.recipe_previews.error = None;
+        self.previews.recipe_previews.retries = 0;
+        self.previews.recipe_previews.busy_log_count = 0;
+        self.previews.recipe_previews.retry_at = None;
+        if self.previews.recipe_previews.deferred.is_some() {
+            self.previews.recipe_previews.pending = None;
         }
-        self.recipe_previews.deferred = None;
-        self.recipe_previews.deferred_cancel = Default::default();
-        self.recipe_previews.wanted = Some(Wanted {
+        self.previews.recipe_previews.deferred = None;
+        self.previews.recipe_previews.deferred_cancel = Default::default();
+        self.previews.recipe_previews.wanted = Some(Wanted {
             key: intent,
             definition: Arc::new(candidate.definition.clone()),
         });
@@ -277,7 +277,7 @@ impl ProjectController {
     }
     pub(crate) fn request_recipe_preview(&mut self, asset: AssetId) -> bool {
         if self
-            .recipe_previews
+            .previews.recipe_previews
             .wanted
             .as_ref()
             .is_none_or(|wanted| wanted.key.version.asset != asset)
@@ -287,23 +287,23 @@ impl ProjectController {
         self.start_recipe_preview()
     }
     fn start_recipe_preview(&mut self) -> bool {
-        if self.recipe_previews.deferred.is_some()
+        if self.previews.recipe_previews.deferred.is_some()
             || self
-                .recipe_previews
+                .previews.recipe_previews
                 .retry_at
                 .is_some_and(|at| Instant::now() < at)
-            || self.recipe_previews.read_in_flight()
-            || self.recipe_previews.data.is_some()
-            || self.recipe_previews.error.is_some()
+            || self.previews.recipe_previews.read_in_flight()
+            || self.previews.recipe_previews.data.is_some()
+            || self.previews.recipe_previews.error.is_some()
             || !self.read_metadata_admitted(ReadLane::Recipe)
         {
             return false;
         }
-        let Some(wanted) = self.recipe_previews.wanted.as_ref() else {
+        let Some(wanted) = self.previews.recipe_previews.wanted.as_ref() else {
             return false;
         };
         if self.active_document() != Some((wanted.key.version.asset, EditorKind::RenderRecipe)) {
-            self.recipe_previews.retire("inactive");
+            self.previews.recipe_previews.retire("inactive");
             return false;
         }
         let Some(session) = self.session.clone() else {
@@ -311,16 +311,16 @@ impl ProjectController {
         };
         let key = wanted.key.clone();
         let definition = wanted.definition.clone();
-        let previous = self.recipe_previews.input.clone();
+        let previous = self.previews.recipe_previews.input.clone();
         let cache = self.resource_cache.clone();
-        self.recipe_previews.deferred_cancel = Default::default();
+        self.previews.recipe_previews.deferred_cancel = Default::default();
         let context = self
-            .recipe_previews
+            .previews.recipe_previews
             .read
             .begin(cell_storage::OperationPriority::Normal)
             .with_budget(256 * 1024 * 1024);
-        self.recipe_previews.pending = Some(key.clone());
-        match self.recipe_previews.tasks.dispatch(move || async move {
+        self.previews.recipe_previews.pending = Some(key.clone());
+        match self.previews.recipe_previews.tasks.dispatch(move || async move {
             let current_author = RecipeInputAuthorKey {
                 project: key.version.project,
                 asset: key.version.asset,
@@ -367,43 +367,43 @@ impl ProjectController {
         }) {
             Ok(ProjectTaskDispatch::Pending) => true,
             _ => {
-                self.recipe_previews.pending = None;
-                self.recipe_previews.read.finish();
-                self.recipe_previews.error = Some("配方预览读取无法启动".into());
+                self.previews.recipe_previews.pending = None;
+                self.previews.recipe_previews.read.finish();
+                self.previews.recipe_previews.error = Some("配方预览读取无法启动".into());
                 false
             }
         }
     }
     pub(super) fn poll_recipe_preview(&mut self) -> Option<ProjectControllerOutcome> {
-        if self.recipe_previews.drain_cancelled_read() {
+        if self.previews.recipe_previews.drain_cancelled_read() {
             return Some(outcome("已退休完成读取后的配方待核资格"));
         }
-        if self.recipe_previews.deferred.is_some()
+        if self.previews.recipe_previews.deferred.is_some()
             && self
-                .recipe_previews
+                .previews.recipe_previews
                 .retry_at
                 .is_some_and(|at| Instant::now() < at)
         {
             return None;
         }
-        let deferred = self.recipe_previews.deferred.take();
+        let deferred = self.previews.recipe_previews.deferred.take();
         if let Some(reply) = deferred
             .map(Ok)
-            .or_else(|| self.recipe_previews.tasks.poll())
+            .or_else(|| self.previews.recipe_previews.tasks.poll())
         {
-            let pending = self.recipe_previews.pending.take();
-            let cancelled = self.recipe_previews.read.finish();
+            let pending = self.previews.recipe_previews.pending.take();
+            let cancelled = self.previews.recipe_previews.read.finish();
             let reply = match reply {
                 Ok(reply) => reply,
                 Err(error) => {
-                    self.recipe_previews.error = Some(error.to_string());
+                    self.previews.recipe_previews.error = Some(error.to_string());
                     return Some(outcome("配方预览读取失败"));
                 }
             };
             if cancelled
                 || pending.as_ref() != Some(&reply.key)
                 || self
-                    .recipe_previews
+                    .previews.recipe_previews
                     .wanted
                     .as_ref()
                     .is_none_or(|wanted| wanted.key != reply.key)
@@ -415,20 +415,20 @@ impl ProjectController {
                 Ok(key) => key,
                 Err(error) => {
                     if error.code() == ProjectSessionErrorCode::Busy
-                        && self.recipe_previews.retries < 8
+                        && self.previews.recipe_previews.retries < 8
                     {
                         self.trace_recipe_read_busy("install-author-live", &error);
                         #[cfg(test)]
                         self.observe_recipe_busy("install-author-live");
-                        self.recipe_previews.retries += 1;
-                        self.recipe_previews.retry_at =
+                        self.previews.recipe_previews.retries += 1;
+                        self.previews.recipe_previews.retry_at =
                             Some(Instant::now() + Duration::from_millis(100));
-                        self.recipe_previews.pending = Some(reply.key.clone());
-                        self.recipe_previews.deferred = Some(reply);
+                        self.previews.recipe_previews.pending = Some(reply.key.clone());
+                        self.previews.recipe_previews.deferred = Some(reply);
                         return Some(outcome("配方预览等待作者权限gate再核"));
                     }
-                    self.recipe_previews.data = None;
-                    self.recipe_previews.error = Some(error.to_string());
+                    self.previews.recipe_previews.data = None;
+                    self.previews.recipe_previews.error = Some(error.to_string());
                     return Some(outcome("配方预览当前资格核实失败"));
                 }
             };
@@ -438,7 +438,7 @@ impl ProjectController {
                 .is_some_and(|session| std::ptr::addr_eq(session.as_ref(), reply.session.as_ref()))
                 && self.active_document()
                     == Some((reply.key.version.asset, EditorKind::RenderRecipe))
-                && self.render_recipe_author.key.as_ref() == Some(&live_key)
+                && self.authoring.render_recipe_author.key.as_ref() == Some(&live_key)
                 && self
                     .cached_render_recipe_author(reply.key.version.asset)
                     .is_some_and(|author| {
@@ -446,11 +446,11 @@ impl ProjectController {
                             && author.document.dirty == reply.key.baseline.dirty
                     })
                 && live_key.cursor == reply.key.baseline.author_cursor
-                && self.render_recipe_author.author_hash == Some(reply.key.baseline.content_hash)
-                && self.render_recipe_author.lease == Some(reply.key.lease);
+                && self.authoring.render_recipe_author.author_hash == Some(reply.key.baseline.content_hash)
+                && self.authoring.render_recipe_author.lease == Some(reply.key.lease);
             if !valid {
-                self.recipe_previews.data = None;
-                self.recipe_previews.error = Some("配方预览来源或权限已改变".into());
+                self.previews.recipe_previews.data = None;
+                self.previews.recipe_previews.error = Some("配方预览来源或权限已改变".into());
                 return Some(outcome("配方预览资格已退休"));
             }
             match reply.result {
@@ -458,16 +458,16 @@ impl ProjectController {
                     if matches!(
                         error.code(),
                         ProjectSessionErrorCode::Busy | ProjectSessionErrorCode::Cancelled
-                    ) && self.recipe_previews.retries < 8 =>
+                    ) && self.previews.recipe_previews.retries < 8 =>
                 {
                     self.trace_recipe_read_busy("freeze-result", &error);
                     #[cfg(test)]
                     self.observe_recipe_busy("freeze-result");
-                    self.recipe_previews.retries += 1;
-                    self.recipe_previews.retry_at =
+                    self.previews.recipe_previews.retries += 1;
+                    self.previews.recipe_previews.retry_at =
                         Some(Instant::now() + Duration::from_millis(100));
                 }
-                Err(error) => self.recipe_previews.error = Some(error.to_string()),
+                Err(error) => self.previews.recipe_previews.error = Some(error.to_string()),
                 Ok(input) => {
                     let check = reply.session.authorize_asset_views(
                         reply.key.version.project,
@@ -477,18 +477,18 @@ impl ProjectController {
                     if check
                         .as_ref()
                         .is_err_and(|error| error.code() == ProjectSessionErrorCode::Busy)
-                        && self.recipe_previews.retries < 8
+                        && self.previews.recipe_previews.retries < 8
                     {
                         if let Err(error) = &check {
                             self.trace_recipe_read_busy("install-closure-authority", error);
                         }
                         #[cfg(test)]
                         self.observe_recipe_busy("install-closure-authority");
-                        self.recipe_previews.retries += 1;
-                        self.recipe_previews.retry_at =
+                        self.previews.recipe_previews.retries += 1;
+                        self.previews.recipe_previews.retry_at =
                             Some(Instant::now() + Duration::from_millis(100));
-                        self.recipe_previews.pending = Some(reply.key.clone());
-                        self.recipe_previews.deferred = Some(Reply {
+                        self.previews.recipe_previews.pending = Some(reply.key.clone());
+                        self.previews.recipe_previews.deferred = Some(Reply {
                             key: reply.key,
                             session: reply.session,
                             result: Ok(input),
@@ -496,7 +496,7 @@ impl ProjectController {
                         return Some(outcome("配方预览等待完整依赖权限gate再核"));
                     }
                     if !input.belongs_to_session(&reply.session) || check.is_err() {
-                        self.recipe_previews.error = Some("配方资源资格或权限已退休".into());
+                        self.previews.recipe_previews.error = Some("配方资源资格或权限已退休".into());
                         return Some(outcome("配方预览依赖读取已退休"));
                     }
                     let a = input.author_key();
@@ -506,7 +506,7 @@ impl ProjectController {
                         || a.saved_revision != reply.key.baseline.saved_revision
                         || a.dirty != reply.key.baseline.dirty
                     {
-                        self.recipe_previews.error = Some("作者基线在读取期间已改变".into());
+                        self.previews.recipe_previews.error = Some("作者基线在读取期间已改变".into());
                         return Some(outcome("配方作者预览已退休"));
                     }
                     let environment = match input.environment_provenance() {
@@ -545,15 +545,15 @@ impl ProjectController {
                         Ok(data) => {
                             let capability = data.capability();
                             if !capability.ready() {
-                                self.recipe_previews.error = Some(capability.text());
+                                self.previews.recipe_previews.error = Some(capability.text());
                             } else if let Err(error) = input.raster_capability() {
-                                self.recipe_previews.error = Some(error.to_string());
+                                self.previews.recipe_previews.error = Some(error.to_string());
                             } else {
-                                self.recipe_previews.data = Some(Arc::new(data));
+                                self.previews.recipe_previews.data = Some(Arc::new(data));
                             }
-                            self.recipe_previews.input = Some(input);
+                            self.previews.recipe_previews.input = Some(input);
                         }
-                        Err(error) => self.recipe_previews.error = Some(error),
+                        Err(error) => self.previews.recipe_previews.error = Some(error),
                     }
                 }
             }
@@ -571,7 +571,7 @@ impl ProjectController {
         asset: AssetId,
     ) -> Result<Option<(RecipePreviewKey, Arc<FrozenRecipeInput>)>, ProjectSessionPortError> {
         let Some(wanted) = self
-            .recipe_previews
+            .previews.recipe_previews
             .wanted
             .as_ref()
             .filter(|w| w.key.version.asset == asset)
@@ -589,7 +589,7 @@ impl ProjectController {
             }
             RecipePreviewBaselineState::Unavailable => return Ok(None),
         };
-        let Some(input) = self.recipe_previews.input.as_ref() else {
+        let Some(input) = self.previews.recipe_previews.input.as_ref() else {
             return Ok(None);
         };
         let Some(session) = self.session.as_ref() else {
@@ -597,9 +597,9 @@ impl ProjectController {
         };
         let author = input.author_key();
         if !input.belongs_to_session(session)
-            || self.render_recipe_author.lease != Some(wanted.key.lease)
+            || self.authoring.render_recipe_author.lease != Some(wanted.key.lease)
             || wanted.key.lease.session_generation != self.session_binding_generation
-            || wanted.key.options != self.render_recipe_author.options_generation
+            || wanted.key.options != self.authoring.render_recipe_author.options_generation
             || wanted.key.baseline != baseline
             || author.project != wanted.key.version.project
             || author.asset != wanted.key.version.asset
@@ -650,13 +650,13 @@ impl ProjectController {
         )))
     }
     pub(crate) fn recipe_preview_data(&self, asset: AssetId) -> Option<Arc<RecipePreviewData>> {
-        let data = self.recipe_previews.data.as_ref()?;
+        let data = self.previews.recipe_previews.data.as_ref()?;
         if data.key().version.asset != asset
             || self.recipe_preview_baseline(asset).as_ref() != Some(&data.key().baseline)
         {
             return None;
         }
-        let input = self.recipe_previews.input.as_ref()?;
+        let input = self.previews.recipe_previews.input.as_ref()?;
         let session = self.session.as_ref()?;
         session
             .authorize_asset_views(
@@ -668,11 +668,11 @@ impl ProjectController {
         Some(data.clone())
     }
     pub(crate) fn recipe_preview_error(&self, asset: AssetId) -> Option<&str> {
-        self.recipe_previews
+        self.previews.recipe_previews
             .wanted
             .as_ref()
             .filter(|wanted| wanted.key.version.asset == asset)?;
-        self.recipe_previews.error.as_deref()
+        self.previews.recipe_previews.error.as_deref()
     }
 }
 
@@ -778,7 +778,7 @@ mod controlled_busy_tests {
             RecipePreviewBaselineState::Ready(_)
         ));
         assert_eq!(session.history_state().unwrap(), history);
-        assert!(!controller.material_previews.read_in_flight());
+        assert!(!controller.previews.material_previews.read_in_flight());
     }
     #[test]
     fn recipe_root_task_pending_queries_zero_and_completed_healthy_baseline_recovers() {
@@ -815,7 +815,7 @@ mod controlled_busy_tests {
         gate.explorer_reads.store(0, Ordering::SeqCst);
         // Force the initial/retry case: no author projection exists yet, but the
         // frozen read key and display mode belong to this real session.
-        let author = controller.render_recipe_author.snapshot.take().unwrap();
+        let author = controller.authoring.render_recipe_author.snapshot.take().unwrap();
         for _ in 0..32 {
             controller.request_render_recipe_author(Some(asset), lease);
             let frame = controller.render_recipe_author_frame(asset).unwrap();
@@ -828,7 +828,7 @@ mod controlled_busy_tests {
             );
         }
         assert_eq!(gate.explorer_reads.load(Ordering::SeqCst), 0);
-        controller.render_recipe_author.snapshot = Some(author);
+        controller.authoring.render_recipe_author.snapshot = Some(author);
         release.store(true, Ordering::Release);
         let deadline = Instant::now() + Duration::from_secs(10);
         while controller.tasks.is_pending() {
@@ -871,7 +871,7 @@ mod controlled_busy_tests {
         assert!(!controller.request_author_material_preview(asset));
         assert!(controller.author_material_preview_input(asset).is_none());
         assert_eq!(gate.explorer_reads.load(Ordering::SeqCst), 0);
-        assert!(!controller.author_material_previews.worker_pending());
+        assert!(!controller.previews.author_material_previews.worker_pending());
         controller.external_command_pending = false;
     }
     #[test]
@@ -925,13 +925,13 @@ mod controlled_busy_tests {
             kind: RecipeCandidateKind::Draft,
             baseline: baseline.clone(),
         };
-        controller.recipe_previews.wanted = Some(Wanted {
+        controller.previews.recipe_previews.wanted = Some(Wanted {
             key: key.clone(),
             definition: Arc::new(request.definition),
         });
-        controller.recipe_previews.pending = Some(key.clone());
-        controller.recipe_previews.deferred_cancel = Default::default();
-        controller.recipe_previews.deferred = Some(Reply {
+        controller.previews.recipe_previews.pending = Some(key.clone());
+        controller.previews.recipe_previews.deferred_cancel = Default::default();
+        controller.previews.recipe_previews.deferred = Some(Reply {
             key: key.clone(),
             session: gate.clone(),
             result: Err(ProjectSessionPortError::new(
@@ -946,26 +946,26 @@ mod controlled_busy_tests {
             RecipePreviewBaselineState::PendingBusy
         );
         controller.poll_recipe_preview();
-        assert!(controller.recipe_previews.deferred.is_some());
-        assert_eq!(controller.recipe_previews.wanted.as_ref().unwrap().key, key);
-        assert_eq!(controller.recipe_previews.retries, 1);
-        assert!(controller.recipe_previews.error.is_none());
+        assert!(controller.previews.recipe_previews.deferred.is_some());
+        assert_eq!(controller.previews.recipe_previews.wanted.as_ref().unwrap().key, key);
+        assert_eq!(controller.previews.recipe_previews.retries, 1);
+        assert!(controller.previews.recipe_previews.error.is_none());
         // A second metadata read would be Busy. Installation must use its first successful
         // live key and the independently cached complete baseline, never a second .ok()?.
         gate.explorer_reads.store(0, Ordering::SeqCst);
         gate.mode.store(3, Ordering::SeqCst);
-        controller.recipe_previews.retry_at = None;
+        controller.previews.recipe_previews.retry_at = None;
         controller.poll_recipe_preview();
         assert_eq!(gate.explorer_reads.load(Ordering::SeqCst), 1);
         assert!(
             controller
-                .recipe_previews
+                .previews.recipe_previews
                 .error
                 .as_deref()
                 .unwrap()
                 .contains("controlled completed result")
         );
-        assert!(controller.recipe_previews.deferred.is_none());
+        assert!(controller.previews.recipe_previews.deferred.is_none());
         gate.mode.store(0, Ordering::SeqCst);
         assert_eq!(
             controller.recipe_preview_baseline_state(asset),
@@ -978,14 +978,14 @@ mod controlled_busy_tests {
         );
         assert!(controller.recipe_preview_data(asset).is_none());
         let definition = controller
-            .recipe_previews
+            .previews.recipe_previews
             .wanted
             .as_ref()
             .unwrap()
             .definition
             .clone();
-        controller.recipe_previews.cancel_read();
-        assert!(controller.recipe_previews.deferred_cancel.is_cancelled());
+        controller.previews.recipe_previews.cancel_read();
+        assert!(controller.previews.recipe_previews.deferred_cancel.is_cancelled());
         controller.set_recipe_preview_candidate(
             Some(RecipePreviewCandidate {
                 version: key.version,
@@ -996,9 +996,9 @@ mod controlled_busy_tests {
             }),
             key.options,
         );
-        assert!(!controller.recipe_previews.deferred_cancel.is_cancelled());
+        assert!(!controller.previews.recipe_previews.deferred_cancel.is_cancelled());
         let deadline = Instant::now() + Duration::from_secs(10);
-        while controller.recipe_previews.read_in_flight() {
+        while controller.previews.recipe_previews.read_in_flight() {
             controller.poll_recipe_preview();
             assert!(Instant::now() < deadline, "controlled read did not drain");
             std::thread::yield_now();

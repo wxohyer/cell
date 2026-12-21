@@ -10,7 +10,7 @@ impl ProjectController {
                 "UI 作者表面当前未激活",
             );
         }
-        self.ui_author.set_explicit_selection(None, Vec::new());
+        self.authoring.ui_author.set_explicit_selection(None, Vec::new());
         outcome("已清除 UI 选择")
     }
     pub fn ui_select_node(&mut self, node: UiNodeId) -> ProjectControllerOutcome {
@@ -28,13 +28,13 @@ impl ProjectController {
                 "UI 节点不属于当前文档",
             );
         }
-        self.ui_author
+        self.authoring.ui_author
             .set_explicit_selection(Some(node), vec![node]);
         outcome("已选择 UI 节点")
     }
     pub fn ui_selected_nodes(&self) -> &[UiNodeId] {
         if self.active_ui_asset().is_some() {
-            &self.ui_author.selected_nodes
+            &self.authoring.ui_author.selected_nodes
         } else {
             &[]
         }
@@ -62,7 +62,7 @@ impl ProjectController {
                 "UI 选择与当前文档不一致",
             );
         }
-        self.ui_author.set_explicit_selection(primary, nodes);
+        self.authoring.ui_author.set_explicit_selection(primary, nodes);
         outcome("已更新 UI 选择")
     }
     #[cfg(test)]
@@ -432,16 +432,16 @@ impl ProjectController {
             context,
             session,
             key,
-            guard: self.ui_author.generation.clone(),
+            guard: self.authoring.ui_author.generation.clone(),
             binding_generation: self.session_binding_generation,
             request,
             command_id: memory.then(|| cell_id::SystemIdGenerator.generate()),
             label: label.to_owned(),
         };
-        self.ui_author.resource_receipt = None;
-        self.ui_author.resource_pending = Some(source.clone());
-        self.ui_author.pending = Some(key);
-        self.ui_author.error = Some(format!("{label}…"));
+        self.authoring.ui_author.resource_receipt = None;
+        self.authoring.ui_author.resource_pending = Some(source.clone());
+        self.authoring.ui_author.pending = Some(key);
+        self.authoring.ui_author.error = Some(format!("{label}…"));
         self.dispatch_task(
             move || async move {
                 let mut apply_started = false;
@@ -480,7 +480,7 @@ impl ProjectController {
         request: &SemanticActionRequest,
         session: &ProjectSessionHandle,
     ) -> Option<Result<bool, String>> {
-        let receipt = self.ui_author.resource_receipt.as_ref()?;
+        let receipt = self.authoring.ui_author.resource_receipt.as_ref()?;
         (receipt.source.context == context
             && ProjectSessionHandle::ptr_eq(&receipt.source.session, session)
             && same_resource_request(&receipt.source.request, request))
@@ -495,7 +495,7 @@ impl ProjectController {
         apply_started: bool,
     ) -> ProjectControllerOutcome {
         let own_pending = self
-            .ui_author
+            .authoring.ui_author
             .resource_pending
             .as_ref()
             .is_some_and(|pending| {
@@ -504,9 +504,9 @@ impl ProjectController {
                     && same_resource_request(&pending.request, &source.request)
             });
         if own_pending {
-            self.ui_author.resource_pending = None;
-            if self.ui_author.pending == Some(source.key) {
-                self.ui_author.pending = None;
+            self.authoring.ui_author.resource_pending = None;
+            if self.authoring.ui_author.pending == Some(source.key) {
+                self.authoring.ui_author.pending = None;
             }
         }
         let same_binding = self.session_binding_generation == source.binding_generation
@@ -527,7 +527,7 @@ impl ProjectController {
                 }
             }
         };
-        self.ui_author.resource_receipt = Some(UiResourceSubmitReceipt {
+        self.authoring.ui_author.resource_receipt = Some(UiResourceSubmitReceipt {
             source: source.clone(),
             resolution,
         });
@@ -611,8 +611,8 @@ impl ProjectController {
         result: ProjectControllerOutcome,
     ) -> ProjectControllerOutcome {
         if result.error_code.is_none() {
-            self.ui_author.select_created = self
-                .ui_author
+            self.authoring.ui_author.select_created = self
+                .authoring.ui_author
                 .pending
                 .map(|key| UiCreatedSelection { key, applied: None });
         }

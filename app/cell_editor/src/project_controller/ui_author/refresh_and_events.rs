@@ -7,24 +7,24 @@ impl ProjectController {
         Some(UiRequestKey {
             project: self.session.as_ref()?.manifest().project_id,
             asset: self.active_ui_asset()?,
-            generation: self.ui_author.generation.load(Ordering::Acquire),
+            generation: self.authoring.ui_author.generation.load(Ordering::Acquire),
         })
     }
     pub(in crate::project_controller) fn reset_ui_state(&mut self) {
-        self.ui_author.generation.fetch_add(1, Ordering::AcqRel);
-        self.ui_author = UiControllerState {
-            generation: self.ui_author.generation.clone(),
+        self.authoring.ui_author.generation.fetch_add(1, Ordering::AcqRel);
+        self.authoring.ui_author = UiControllerState {
+            generation: self.authoring.ui_author.generation.clone(),
             ..Default::default()
         };
     }
     pub(in crate::project_controller) fn invalidate_ui_snapshot(&mut self) {
         self.clear_ui_snapshot_qualification();
-        self.ui_author.font_receipt = None;
-        self.ui_author.generation.fetch_add(1, Ordering::AcqRel);
-        self.ui_author.refresh_requested =
+        self.authoring.ui_author.font_receipt = None;
+        self.authoring.ui_author.generation.fetch_add(1, Ordering::AcqRel);
+        self.authoring.ui_author.refresh_requested =
             self.active_ui_asset().is_some() && self.session.is_some();
-        self.ui_author.error = self
-            .ui_author
+        self.authoring.ui_author.error = self
+            .authoring.ui_author
             .refresh_requested
             .then(|| "正在读取 UI…".into());
     }
@@ -34,10 +34,10 @@ impl ProjectController {
         &mut self,
         active: bool,
     ) -> Option<ProjectControllerOutcome> {
-        self.ui_author.layout_projection_active = active;
-        if active && self.ui_author.layout_projection_deferred {
-            self.ui_author.layout_projection_deferred = false;
-            self.ui_author.refresh_requested = true;
+        self.authoring.ui_author.layout_projection_active = active;
+        if active && self.authoring.ui_author.layout_projection_deferred {
+            self.authoring.ui_author.layout_projection_deferred = false;
+            self.authoring.ui_author.refresh_requested = true;
             return self.start_ui_refresh();
         }
         None
@@ -49,10 +49,10 @@ impl ProjectController {
             .unwrap_or_else(|| outcome(self.ui_status()))
     }
     pub(super) fn clear_ui_snapshot_qualification(&mut self) {
-        if let Some(retained) = self.ui_author.snapshot_qualification.take()
-            && self.ui_author.pending == Some(retained.key)
+        if let Some(retained) = self.authoring.ui_author.snapshot_qualification.take()
+            && self.authoring.ui_author.pending == Some(retained.key)
         {
-            self.ui_author.pending = None;
+            self.authoring.ui_author.pending = None;
         }
     }
 
@@ -73,8 +73,8 @@ impl ProjectController {
     ) -> ProjectControllerOutcome {
         self.retire_ui_qualification_publication(key, session, self.session_binding_generation);
         self.clear_ui_snapshot_qualification();
-        self.ui_author.refresh_requested = false;
-        self.ui_author.error = Some(error.to_string());
+        self.authoring.ui_author.refresh_requested = false;
+        self.authoring.ui_author.error = Some(error.to_string());
         scene_port_outcome(error)
     }
 
@@ -90,7 +90,7 @@ impl ProjectController {
             let error = error.expect("only an actual Busy probe consumes an attempt");
             return self.fail_ui_snapshot_qualification(key, &session, error);
         }
-        self.ui_author.snapshot_qualification = Some(UiSnapshotQualification {
+        self.authoring.ui_author.snapshot_qualification = Some(UiSnapshotQualification {
             key,
             snapshot,
             session,
@@ -99,14 +99,14 @@ impl ProjectController {
             due: web_time::Instant::now()
                 + std::time::Duration::from_millis(10_u64 << attempts.min(3)),
         });
-        self.ui_author.pending = Some(key);
-        self.ui_author.refresh_requested = true;
-        self.ui_author.error = Some("UI 快照等待原来源资格校验…".into());
+        self.authoring.ui_author.pending = Some(key);
+        self.authoring.ui_author.refresh_requested = true;
+        self.authoring.ui_author.error = Some("UI 快照等待原来源资格校验…".into());
         outcome("UI 快照等待原来源资格校验…")
     }
 
     pub(super) fn poll_ui_snapshot_qualification(&mut self) -> Option<ProjectControllerOutcome> {
-        let retained = self.ui_author.snapshot_qualification.as_ref()?;
+        let retained = self.authoring.ui_author.snapshot_qualification.as_ref()?;
         if self.ui_request_key() != Some(retained.key)
             || retained.binding_generation != self.session_binding_generation
             || self
@@ -116,7 +116,7 @@ impl ProjectController {
         {
             // Only retire the request flags owned by this exact old key. A
             // newer document generation may already own a different request.
-            let owns_request = self.ui_author.pending == Some(retained.key)
+            let owns_request = self.authoring.ui_author.pending == Some(retained.key)
                 && self.ui_request_key() == Some(retained.key);
             let (key, session, binding_generation) = (
                 retained.key,
@@ -126,8 +126,8 @@ impl ProjectController {
             self.retire_ui_qualification_publication(key, &session, binding_generation);
             self.clear_ui_snapshot_qualification();
             if owns_request {
-                self.ui_author.refresh_requested = false;
-                self.ui_author.error = Some("UI 快照来源已退休，请重新打开或刷新".into());
+                self.authoring.ui_author.refresh_requested = false;
+                self.authoring.ui_author.error = Some("UI 快照来源已退休，请重新打开或刷新".into());
             }
             return Some(outcome("已忽略退役来源的 UI 资格校验候选"));
         }
@@ -154,27 +154,27 @@ impl ProjectController {
     /// still active. Accepted result delivery must finish its metadata phase;
     /// dirty/error state alone is never a scheduling signal.
     pub(in crate::project_controller) fn ui_refresh_needed(&self) -> bool {
-        self.ui_author.refresh_requested || self.ui_author.snapshot_qualification.is_some()
+        self.authoring.ui_author.refresh_requested || self.authoring.ui_author.snapshot_qualification.is_some()
     }
 
     pub(in crate::project_controller) fn start_ui_refresh(&mut self) -> Option<ProjectControllerOutcome> {
-        if self.ui_author.snapshot_qualification.is_some() {
+        if self.authoring.ui_author.snapshot_qualification.is_some() {
             return self.poll_ui_snapshot_qualification();
         }
         if self.background_read_in_flight() {
             return None;
         }
-        if !self.ui_author.refresh_requested || self.tasks.is_pending() {
+        if !self.authoring.ui_author.refresh_requested || self.tasks.is_pending() {
             return None;
         }
-        self.ui_author.refresh_requested = false;
-        self.ui_author.layout_projection_deferred = false;
+        self.authoring.ui_author.refresh_requested = false;
+        self.authoring.ui_author.layout_projection_deferred = false;
         let key = self.ui_request_key()?;
         let session = self.session.as_ref()?.clone();
         let current = match session.current_explorer_snapshot() {
             Ok(s) => s,
             Err(e) => {
-                self.ui_author.error = Some(e.to_string());
+                self.authoring.ui_author.error = Some(e.to_string());
                 return Some(scene_port_outcome(e));
             }
         };
@@ -187,16 +187,16 @@ impl ProjectController {
                         })
             })
         {
-            self.ui_author.snapshot = None;
-            self.ui_author.asset = None;
-            self.ui_author.selected = None;
-            self.ui_author.error = Some("打开的 UI 资源已不存在".into());
+            self.authoring.ui_author.snapshot = None;
+            self.authoring.ui_author.asset = None;
+            self.authoring.ui_author.selected = None;
+            self.authoring.ui_author.error = Some("打开的 UI 资源已不存在".into());
             return Some(scene_controller_error(
                 ProjectSessionErrorCode::NotFound,
                 "打开的 UI 资源已不存在",
             ));
         }
-        self.ui_author.pending = Some(key);
+        self.authoring.ui_author.pending = Some(key);
         let result = self.dispatch_task(
             move || async move {
                 let result = async {
@@ -238,8 +238,8 @@ impl ProjectController {
             "正在读取 UI…".into(),
         );
         if result.error_code.is_some() {
-            self.ui_author.pending = None;
-            self.ui_author.error = Some(result.status.clone());
+            self.authoring.ui_author.pending = None;
+            self.authoring.ui_author.error = Some(result.status.clone());
         }
         Some(result)
     }
@@ -265,8 +265,8 @@ impl ProjectController {
                 }
                 // A same-source receipt still completes its own retired read.
                 // It cannot install an old generation or clear another read key.
-                if self.ui_author.pending == Some(key) {
-                    self.ui_author.pending = None;
+                if self.authoring.ui_author.pending == Some(key) {
+                    self.authoring.ui_author.pending = None;
                 }
                 if self.ui_request_key() != Some(key) {
                     return outcome("已忽略退役来源的 UI 读取回执");
@@ -274,7 +274,7 @@ impl ProjectController {
                 match result {
                     Ok(s) => {
                         let previous_attempts = self
-                            .ui_author
+                            .authoring.ui_author
                             .snapshot_qualification
                             .as_ref()
                             .filter(|retained| {
@@ -285,7 +285,7 @@ impl ProjectController {
                                     && Arc::ptr_eq(&retained.snapshot, &s)
                             })
                             .map_or(0, |retained| retained.attempts);
-                        self.ui_author.refresh_requested = false;
+                        self.authoring.ui_author.refresh_requested = false;
                         if self.tasks.is_pending()
                             || self.background_read_in_flight()
                             || self.session_save_pending()
@@ -312,7 +312,7 @@ impl ProjectController {
                                     "R6_UI_LOADED_QUALIFICATION stage=snapshot code={:?} key={key:?} binding={} pending={:?}",
                                     e.code(),
                                     self.session_binding_generation,
-                                    self.ui_author.pending
+                                    self.authoring.ui_author.pending
                                 );
                                 if e.code() == ProjectSessionErrorCode::Busy {
                                     return self.defer_ui_snapshot_qualification(
@@ -360,32 +360,32 @@ impl ProjectController {
                             return self.fail_ui_snapshot_qualification(key, &session, error);
                         }
                         self.clear_ui_snapshot_qualification();
-                        self.ui_author.sync_layout_selection(&s);
-                        self.ui_author.font_receipt = None;
-                        self.ui_author.snapshot = Some(s);
-                        self.ui_author.error = None;
+                        self.authoring.ui_author.sync_layout_selection(&s);
+                        self.authoring.ui_author.font_receipt = None;
+                        self.authoring.ui_author.snapshot = Some(s);
+                        self.authoring.ui_author.error = None;
                         outcome(self.ui_status())
                     }
                     Err(e) => {
                         self.clear_ui_snapshot_qualification();
-                        self.ui_author.refresh_requested = false;
-                        self.ui_author.error = Some(e.to_string());
+                        self.authoring.ui_author.refresh_requested = false;
+                        self.authoring.ui_author.error = Some(e.to_string());
                         scene_port_outcome(e)
                     }
                 }
             }
             UiTaskEvent::Edited { key, label, result } => {
-                if self.ui_author.pending == Some(key) {
-                    self.ui_author.pending = None;
+                if self.authoring.ui_author.pending == Some(key) {
+                    self.authoring.ui_author.pending = None;
                 }
                 let current = self.ui_request_key() == Some(key);
                 if self
-                    .ui_author
+                    .authoring.ui_author
                     .select_created
                     .as_ref()
                     .is_some_and(|selection| selection.key == key)
                 {
-                    self.ui_author.select_created = match result.as_ref() {
+                    self.authoring.ui_author.select_created = match result.as_ref() {
                         Ok(result)
                             if current
                                 && matches!(
@@ -437,9 +437,9 @@ impl ProjectController {
                     }
                     Ok(_) => outcome("原项目 UI 操作已完成"),
                     Err(e) if current => {
-                        self.ui_author.select_created = None;
+                        self.authoring.ui_author.select_created = None;
                         self.invalidate_ui_snapshot();
-                        self.ui_author.error = Some(e.to_string());
+                        self.authoring.ui_author.error = Some(e.to_string());
                         let rejected = definitive_ui_edit_rejection(e.code());
                         let mut outcome = scene_port_outcome(e);
                         outcome.ui_projection_rejected =
@@ -458,7 +458,7 @@ impl ProjectController {
         key: UiRequestKey,
         result: &cell_project::ProjectCommandResult,
     ) -> bool {
-        self.ui_author.font_receipt = None;
+        self.authoring.ui_author.font_receipt = None;
         let document_accepted = result.status
             == cell_project::ProjectCommandStatus::AcceptedInSession
             && self
@@ -470,7 +470,7 @@ impl ProjectController {
         {
             return false;
         }
-        let Some(snapshot) = self.ui_author.snapshot.as_ref() else {
+        let Some(snapshot) = self.authoring.ui_author.snapshot.as_ref() else {
             return false;
         };
         if snapshot.project != key.project
@@ -508,14 +508,14 @@ impl ProjectController {
         let Ok(patch) = ui_editor::LabelFontPatch::prepare(key.asset, document, diff) else {
             return false;
         };
-        let snapshot = Arc::make_mut(self.ui_author.snapshot.as_mut().expect("checked snapshot"));
+        let snapshot = Arc::make_mut(self.authoring.ui_author.snapshot.as_mut().expect("checked snapshot"));
         patch
             .apply(snapshot.document.as_mut().expect("checked document"))
             .expect("validated patch");
         snapshot.project_revision = result.revision;
         snapshot.document_revision = *after;
         snapshot.dirty = *dirty;
-        self.ui_author.font_receipt = Some(UiFontReceipt {
+        self.authoring.ui_author.font_receipt = Some(UiFontReceipt {
             project: key.project,
             asset: key.asset,
             project_revision: result.revision,
@@ -523,8 +523,8 @@ impl ProjectController {
             after_revision: *after,
             patch,
         });
-        self.ui_author.error = None;
-        self.ui_author.refresh_requested = false;
+        self.authoring.ui_author.error = None;
+        self.authoring.ui_author.refresh_requested = false;
         true
     }
 
@@ -553,8 +553,8 @@ impl ProjectController {
 
 
     pub(in crate::project_controller) fn ui_task_failed(&mut self) {
-        self.ui_author.select_created = None;
-        if self.ui_author.pending.take().is_some() {
+        self.authoring.ui_author.select_created = None;
+        if self.authoring.ui_author.pending.take().is_some() {
             self.invalidate_ui_snapshot();
         }
     }

@@ -29,9 +29,9 @@ impl ProjectController {
             document: Some(layout),
             dirty: author.dirty,
         });
-        self.ui_author.asset = Some(baseline.asset());
-        self.ui_author.sync_layout_selection(&snapshot);
-        self.ui_author.snapshot = Some(snapshot);
+        self.authoring.ui_author.asset = Some(baseline.asset());
+        self.authoring.ui_author.sync_layout_selection(&snapshot);
+        self.authoring.ui_author.snapshot = Some(snapshot);
         Ok(())
     }
 
@@ -48,22 +48,22 @@ impl ProjectController {
 
 
     pub fn ui_editor_active(&self) -> bool {
-        !self.author_surface_suspended && self.active_editor == EditorKind::Ui
+        !self.workbench.author_surface_suspended && self.workbench.active_editor == EditorKind::Ui
     }
     pub fn active_ui_asset(&self) -> Option<AssetId> {
         self.ui_editor_active()
-            .then_some(self.ui_author.asset)
+            .then_some(self.authoring.ui_author.asset)
             .flatten()
     }
     pub fn ui_snapshot(&self) -> Option<&UiAuthorSnapshot> {
-        self.ui_author
+        self.authoring.ui_author
             .snapshot
             .as_deref()
             .filter(|s| Some(s.asset) == self.active_ui_asset())
     }
     #[cfg(test)]
     pub(in crate::project_controller) fn ui_view_generation_for_test(&self) -> u64 {
-        self.ui_author.generation.load(Ordering::Acquire)
+        self.authoring.ui_author.generation.load(Ordering::Acquire)
     }
     /// Return to a retained UI document after a proven unrelated Blueprint/Scene
     /// author edit. The document revision and retained preview stay unchanged;
@@ -73,12 +73,12 @@ impl ProjectController {
         asset: AssetId,
         current: &ProjectExplorerSnapshot,
     ) -> bool {
-        let Some(snapshot) = self.ui_author.snapshot.as_ref() else {
+        let Some(snapshot) = self.authoring.ui_author.snapshot.as_ref() else {
             return false;
         };
-        if self.ui_author.pending.is_some()
-            || self.ui_author.error.is_some()
-            || self.ui_author.refresh_requested
+        if self.authoring.ui_author.pending.is_some()
+            || self.authoring.ui_author.error.is_some()
+            || self.authoring.ui_author.refresh_requested
         {
             return false;
         }
@@ -124,9 +124,9 @@ impl ProjectController {
             return false;
         }
         let old_revision = snapshot.project_revision;
-        Arc::make_mut(self.ui_author.snapshot.as_mut().expect("checked snapshot"))
+        Arc::make_mut(self.authoring.ui_author.snapshot.as_mut().expect("checked snapshot"))
             .project_revision = target_revision;
-        self.ui_author.font_receipt = self.ui_author.font_receipt.take().and_then(|mut receipt| {
+        self.authoring.ui_author.font_receipt = self.authoring.ui_author.font_receipt.take().and_then(|mut receipt| {
             if receipt.project == current.project_id
                 && receipt.asset == asset
                 && receipt.project_revision == old_revision
@@ -140,13 +140,13 @@ impl ProjectController {
         true
     }
     pub(crate) fn ui_font_receipt(&self) -> Option<&UiFontReceipt> {
-        self.ui_author.font_receipt.as_ref()
+        self.authoring.ui_author.font_receipt.as_ref()
     }
     pub fn ui_selected_node(&self) -> Option<UiNodeId> {
-        self.active_ui_asset().and(self.ui_author.selected)
+        self.active_ui_asset().and(self.authoring.ui_author.selected)
     }
     pub fn ui_error(&self) -> Option<&str> {
-        self.ui_author.error.as_deref()
+        self.authoring.ui_author.error.as_deref()
     }
     pub fn ui_status(&self) -> String {
         if let Some(error) = self.ui_error() {
@@ -166,7 +166,7 @@ impl ProjectController {
         }
     }
     pub(super) fn current_ui_snapshot(&self) -> Result<&UiAuthorSnapshot, ProjectControllerOutcome> {
-        if self.ui_author.error.is_some() {
+        if self.authoring.ui_author.error.is_some() {
             return Err(scene_controller_error(
                 ProjectSessionErrorCode::RevisionConflict,
                 self.ui_status(),

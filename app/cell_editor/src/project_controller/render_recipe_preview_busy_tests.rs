@@ -151,7 +151,7 @@ fn recipe_worker_pending_baseline32_queries_zero_then_fresh_ready_actual_input()
         );
         std::thread::yield_now();
     }
-    assert!(controller.recipe_previews.worker_pending());
+    assert!(controller.previews.recipe_previews.worker_pending());
     gate.foreground_queries.store(0, Ordering::SeqCst);
     for _ in 0..32 {
         assert_eq!(
@@ -161,7 +161,7 @@ fn recipe_worker_pending_baseline32_queries_zero_then_fresh_ready_actual_input()
         assert!(controller.recipe_preview_data(asset).is_none());
         assert_eq!(
             controller
-                .recipe_previews
+                .previews.recipe_previews
                 .wanted
                 .as_ref()
                 .unwrap()

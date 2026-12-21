@@ -252,7 +252,7 @@ fn ui_clipboard_rejected_paste_and_late_accepted_do_not_steal_selection() {
         std::thread::yield_now();
     }
     assert!(rejected);
-    assert!(controller.ui_author.select_created.is_none());
+    assert!(controller.authoring.ui_author.select_created.is_none());
     open_ui(&mut controller, destination_asset);
     assert_eq!(document(&controller), before);
     assert!(controller.ui_select_node(selected).error_code.is_none());
@@ -286,7 +286,7 @@ fn ui_clipboard_rejected_paste_and_late_accepted_do_not_steal_selection() {
     assert_eq!(result.status, ProjectCommandStatus::AcceptedInSession);
     open_ui(&mut controller, destination_asset);
     assert!(controller.ui_select_node(selected).error_code.is_none());
-    controller.ui_author.select_created = Some(UiCreatedSelection { key, applied: None });
+    controller.authoring.ui_author.select_created = Some(UiCreatedSelection { key, applied: None });
     let outcome = controller.apply_ui_event(UiTaskEvent::Edited {
         key,
         label: "late clipboard duplicate".into(),
@@ -296,7 +296,7 @@ fn ui_clipboard_rejected_paste_and_late_accepted_do_not_steal_selection() {
     assert_eq!(controller.active_ui_asset(), Some(destination_asset));
     assert_eq!(controller.ui_selected_nodes(), &[selected]);
     assert_eq!(document(&controller), before);
-    assert!(controller.ui_author.select_created.is_none());
+    assert!(controller.authoring.ui_author.select_created.is_none());
     // A subsequent unrelated creation must never be selected by the old clipboard marker.
     add(&mut controller, "Button", None);
     assert_eq!(controller.ui_selected_nodes(), &[selected]);
@@ -315,7 +315,7 @@ fn ui_clipboard_explicit_clear_while_copy_pending_wins_over_selection_receipt() 
     assert!(controller.ui_select_node(original).error_code.is_none());
     let history = controller.document_history_for_test();
     let initial = controller.ui_duplicate_nodes(vec![original]);
-    assert!(controller.ui_author.select_created.is_some());
+    assert!(controller.authoring.ui_author.select_created.is_some());
     assert!(controller.ui_clear_selection().error_code.is_none());
     settle(&mut controller, initial);
     assert_eq!(document(&controller).nodes.len(), 3);
@@ -325,5 +325,5 @@ fn ui_clipboard_explicit_clear_while_copy_pending_wins_over_selection_receipt() 
     );
     assert_eq!(controller.ui_selected_node(), None);
     assert!(controller.ui_selected_nodes().is_empty());
-    assert!(controller.ui_author.select_created.is_none());
+    assert!(controller.authoring.ui_author.select_created.is_none());
 }

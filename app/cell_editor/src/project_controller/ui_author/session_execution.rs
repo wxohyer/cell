@@ -22,7 +22,7 @@ impl ProjectController {
             Err(e) => return e,
         };
         let key = self.ui_request_key().expect("validated UI target");
-        let generation = self.ui_author.generation.clone();
+        let generation = self.authoring.ui_author.generation.clone();
         let session = self.session.as_ref().unwrap().clone();
         // Document projects publish through the same SaveAll ticket as Blueprint.
         // Keep target validation above and the project-session scoped save path intact.
@@ -32,8 +32,8 @@ impl ProjectController {
             return self.dispatch_document_save(session, Some(key.asset));
         }
         let label = label.to_owned();
-        self.ui_author.pending = Some(key);
-        self.ui_author.error = Some(format!("{label}…"));
+        self.authoring.ui_author.pending = Some(key);
+        self.authoring.ui_author.error = Some(format!("{label}…"));
         let mut trace = crate::authoring_diagnostics::Trace::new(
             crate::authoring_diagnostics::Domain::Ui,
             key.project,
@@ -97,8 +97,8 @@ impl ProjectController {
                 "正在更新 UI…".into(),
             );
         if result.error_code.is_some() {
-            self.ui_author.pending = None;
-            self.ui_author.error = Some(result.status.clone());
+            self.authoring.ui_author.pending = None;
+            self.authoring.ui_author.error = Some(result.status.clone());
         }
         result
     }

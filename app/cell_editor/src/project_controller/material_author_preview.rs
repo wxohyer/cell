@@ -145,7 +145,7 @@ fn fail(code: ProjectSessionErrorCode, msg: impl Into<String>) -> ProjectSession
 impl ProjectController {
     #[cfg(test)]
     pub(crate) fn material_author_preview_state_for_test(&self, asset: AssetId) -> String {
-        let state = &self.author_material_previews;
+        let state = &self.previews.author_material_previews;
         let recovery = "memory authoring disabled";
         format!(
             "wanted={:?} key={} read={} worker={} cancelled={} pending={} parameters={} full={} validating={} retries={} error={:?} active={:?} pending_op={} author_requested={} lane={} model_pending={} recipe_pending={} draft_pending={} qualify={:?} recovery={}",
@@ -164,9 +164,9 @@ impl ProjectController {
             self.has_pending_operation(),
             self.material_author_read_requested(),
             self.read_metadata_admitted(ReadLane::AuthorMaterial),
-            self.model_previews.is_pending(),
-            self.recipe_previews.is_pending(),
-            self.material_draft_previews.is_pending(),
+            self.previews.model_previews.is_pending(),
+            self.previews.recipe_previews.is_pending(),
+            self.previews.material_draft_previews.is_pending(),
             self.qualify_author_material_input(asset)
                 .map(|_| ())
                 .map_err(|e| e.to_string()),
@@ -201,7 +201,7 @@ impl ProjectController {
             ));
         }
         let (model, selection_generation) = self
-            .material_previews
+            .previews.material_previews
             .author_selection(asset)
             .unwrap_or((None, 0));
         Ok(Intent {
@@ -221,19 +221,19 @@ impl ProjectController {
     }
     /// Model choice remains the existing Material viewer's selection; caller supplies no authority.
     pub(super) fn retry_author_material_preview(&mut self, asset: AssetId) {
-        if self.author_material_previews.wanted == Some(asset) {
-            self.author_material_previews.error = None;
-            self.author_material_previews.retries = 0;
+        if self.previews.author_material_previews.wanted == Some(asset) {
+            self.previews.author_material_previews.error = None;
+            self.previews.author_material_previews.retries = 0;
         }
     }
     pub fn request_author_material_preview(&mut self, asset: AssetId) -> bool {
-        if self.author_material_previews.wanted != Some(asset) {
+        if self.previews.author_material_previews.wanted != Some(asset) {
             // Retire the prior target's error/data, keeping any in-flight receipt
             // owned until the existing cancellation/drain path consumes it.
-            self.author_material_previews.reset();
+            self.previews.author_material_previews.reset();
         }
-        self.material_previews.use_author_source(true);
-        self.author_material_previews.wanted = Some(asset);
+        self.previews.material_previews.use_author_source(true);
+        self.previews.author_material_previews.wanted = Some(asset);
         self.refresh_author_material_preview();
         self.start_author_material_preview()
     }
@@ -243,7 +243,7 @@ impl ProjectController {
         &self,
         asset: AssetId,
     ) -> Option<Arc<MaterialPreviewInput>> {
-        let state = &self.author_material_previews;
+        let state = &self.previews.author_material_previews;
         let key = state.key.as_ref()?;
         let input = state.parameters.as_ref()?;
         if state.wanted != Some(asset)
@@ -293,7 +293,7 @@ impl ProjectController {
                             .is_some_and(|session| key.session.ptr_eq(&weak_session(session)))
                         && (key.model, key.selection_generation)
                             == self
-                                .material_previews
+                                .previews.material_previews
                                 .author_selection(key.asset)
                                 .unwrap_or((None, 0))
                 })
@@ -302,8 +302,8 @@ impl ProjectController {
         &self,
         asset: AssetId,
     ) -> Option<Arc<MaterialPreviewInput>> {
-        if self.author_material_previews.awaiting_validation
-            || self.material_draft_previews.worker_pending()
+        if self.previews.author_material_previews.awaiting_validation
+            || self.previews.material_draft_previews.worker_pending()
         {
             return None;
         }
@@ -313,7 +313,7 @@ impl ProjectController {
         &self,
         asset: AssetId,
     ) -> Result<Arc<MaterialPreviewInput>, ProjectSessionPortError> {
-        let state = &self.author_material_previews;
+        let state = &self.previews.author_material_previews;
         if state.wanted != Some(asset)
             || state.read_in_flight()
             || state.input.is_none()
@@ -385,29 +385,29 @@ impl ProjectController {
         Ok(input.clone())
     }
     fn retry_author_material_install(&mut self) {
-        let Some(asset) = self.author_material_previews.wanted else {
+        let Some(asset) = self.previews.author_material_previews.wanted else {
             return;
         };
-        if !self.author_material_previews.awaiting_validation {
+        if !self.previews.author_material_previews.awaiting_validation {
             return;
         }
         match self.qualify_author_material_input(asset) {
             Ok(_) => {
-                self.author_material_previews.awaiting_validation = false;
-                self.author_material_previews.retries = 0;
+                self.previews.author_material_previews.awaiting_validation = false;
+                self.previews.author_material_previews.retries = 0;
             }
             Err(e) if e.code() == ProjectSessionErrorCode::Busy => {} // Hold same sealed candidate/context; no new IO/retry inflation.
             Err(e) => {
-                self.author_material_previews.awaiting_validation = false;
-                self.author_material_previews.input = None;
-                self.author_material_previews.parameters = None;
-                self.author_material_previews.error = Some(e.to_string());
+                self.previews.author_material_previews.awaiting_validation = false;
+                self.previews.author_material_previews.input = None;
+                self.previews.author_material_previews.parameters = None;
+                self.previews.author_material_previews.error = Some(e.to_string());
             }
         }
     }
     pub fn author_material_preview_error(&self, asset: AssetId) -> Option<&str> {
-        (self.author_material_previews.wanted == Some(asset))
-            .then_some(self.author_material_previews.error.as_deref())
+        (self.previews.author_material_previews.wanted == Some(asset))
+            .then_some(self.previews.author_material_previews.error.as_deref())
             .flatten()
             .or_else(|| {
                 self.material_author_frame(asset)
@@ -415,37 +415,37 @@ impl ProjectController {
             })
     }
     fn refresh_author_material_preview(&mut self) {
-        let Some(asset) = self.author_material_previews.wanted else {
+        let Some(asset) = self.previews.author_material_previews.wanted else {
             return;
         };
         if self.active_document() != Some((asset, EditorKind::Material)) {
             // Cancelled worker keeps its receipt/read slot until drained. An
             // inactive stale wanted Material must never start another reader.
-            self.author_material_previews.reset();
-            self.material_previews.use_author_source(false);
+            self.previews.author_material_previews.reset();
+            self.previews.material_previews.use_author_source(false);
             return;
         }
         if let Some(error) = self.material_author_read_error(asset).map(str::to_owned) {
-            self.author_material_previews.read.cancel();
-            self.author_material_previews.input = None;
-            self.author_material_previews.parameters = None;
-            self.author_material_previews.awaiting_validation = false;
-            self.author_material_previews.error = Some(error);
+            self.previews.author_material_previews.read.cancel();
+            self.previews.author_material_previews.input = None;
+            self.previews.author_material_previews.parameters = None;
+            self.previews.author_material_previews.awaiting_validation = false;
+            self.previews.author_material_previews.error = Some(error);
             return;
         }
-        if self.has_pending_operation() || self.material_draft_previews.read_in_flight() {
+        if self.has_pending_operation() || self.previews.material_draft_previews.read_in_flight() {
             // Root command/author workers own the Session gate. Retain only the
             // cache; the getter withholds qualification and reauthorizes after
             // completion, including NoChange without requiring a new source read.
             return;
         }
-        if self.author_material_previews.read_in_flight() {
+        if self.previews.author_material_previews.read_in_flight() {
             // A worker may occupy the Session resource gate. Avoid scheduler
             // queries competing with its strict asynchronous reads: this only
             // retains cached data, never display permission. The parameter
             // getter still requires fresh cursor/permission proof on every use.
             let same =
-                self.author_material_previews
+                self.previews.author_material_previews
                     .key
                     .as_ref()
                     .is_some_and(|key| {
@@ -465,44 +465,44 @@ impl ProjectController {
                                 })
                                 && (key.model, key.selection_generation)
                                     == self
-                                        .material_previews
+                                        .previews.material_previews
                                         .author_selection(asset)
                                         .unwrap_or((None, 0))
                         })
                     });
             if !same {
-                self.author_material_previews.read.cancel();
-                self.author_material_previews.input = None;
-                self.author_material_previews.parameters = None;
-                self.author_material_previews.awaiting_validation = false;
+                self.previews.author_material_previews.read.cancel();
+                self.previews.author_material_previews.input = None;
+                self.previews.author_material_previews.parameters = None;
+                self.previews.author_material_previews.awaiting_validation = false;
             }
             return;
         }
         match self.author_material_preview_intent(asset) {
             Ok(key) => {
-                if self.author_material_previews.key.as_ref() != Some(&key) {
-                    self.author_material_previews.read.cancel();
-                    self.author_material_previews.input = None;
-                    self.author_material_previews.parameters = None;
-                    self.author_material_previews.awaiting_validation = false;
-                    self.author_material_previews.error = None;
-                    self.author_material_previews.key = Some(key);
-                    self.author_material_previews.retries = 0;
+                if self.previews.author_material_previews.key.as_ref() != Some(&key) {
+                    self.previews.author_material_previews.read.cancel();
+                    self.previews.author_material_previews.input = None;
+                    self.previews.author_material_previews.parameters = None;
+                    self.previews.author_material_previews.awaiting_validation = false;
+                    self.previews.author_material_previews.error = None;
+                    self.previews.author_material_previews.key = Some(key);
+                    self.previews.author_material_previews.retries = 0;
                 }
             }
             Err(error) if error.code() == ProjectSessionErrorCode::Busy => {}
             Err(error) => {
-                self.author_material_previews.read.cancel();
-                self.author_material_previews.input = None;
-                self.author_material_previews.parameters = None;
-                self.author_material_previews.awaiting_validation = false;
-                self.author_material_previews.key = None;
-                self.author_material_previews.error = Some(error.to_string());
+                self.previews.author_material_previews.read.cancel();
+                self.previews.author_material_previews.input = None;
+                self.previews.author_material_previews.parameters = None;
+                self.previews.author_material_previews.awaiting_validation = false;
+                self.previews.author_material_previews.key = None;
+                self.previews.author_material_previews.error = Some(error.to_string());
             }
         }
     }
     fn start_author_material_preview(&mut self) -> bool {
-        let state = &self.author_material_previews;
+        let state = &self.previews.author_material_previews;
         if state.read_in_flight()
             || state.input.is_some()
             || state.error.is_some()
@@ -511,10 +511,10 @@ impl ProjectController {
             return false;
         }
         self.refresh_author_material_preview();
-        let Some(key) = self.author_material_previews.key.clone() else {
+        let Some(key) = self.previews.author_material_previews.key.clone() else {
             return false;
         };
-        if self.author_material_previews.error.is_some() {
+        if self.previews.author_material_previews.error.is_some() {
             return false;
         }
         let Some(session) = self.session.clone() else {
@@ -522,13 +522,13 @@ impl ProjectController {
         };
         let cache = self.resource_cache.clone();
         let context = self
-            .author_material_previews
+            .previews.author_material_previews
             .read
             .begin(cell_storage::OperationPriority::Normal);
-        self.author_material_previews.pending = Some(key.clone());
-        let parameters = self.author_material_previews.parameters.is_none();
+        self.previews.author_material_previews.pending = Some(key.clone());
+        let parameters = self.previews.author_material_previews.parameters.is_none();
         match self
-            .author_material_previews
+            .previews.author_material_previews
             .tasks
             .dispatch(move || async move {
                 let result = load_author_material_preview_recovering(
@@ -549,28 +549,28 @@ impl ProjectController {
             }) {
             Ok(ProjectTaskDispatch::Pending) => true,
             _ => {
-                self.author_material_previews.pending = None;
-                self.author_material_previews.read.finish();
-                self.author_material_previews.error = Some("材质完整作者读取未启动".into());
+                self.previews.author_material_previews.pending = None;
+                self.previews.author_material_previews.read.finish();
+                self.previews.author_material_previews.error = Some("材质完整作者读取未启动".into());
                 false
             }
         }
     }
     pub(super) fn poll_author_material_preview(&mut self) -> Option<ProjectControllerOutcome> {
-        if let Some(reply) = self.author_material_previews.tasks.poll() {
-            let pending = self.author_material_previews.pending.take();
-            let cancelled = self.author_material_previews.read.finish();
+        if let Some(reply) = self.previews.author_material_previews.tasks.poll() {
+            let pending = self.previews.author_material_previews.pending.take();
+            let cancelled = self.previews.author_material_previews.read.finish();
             self.refresh_author_material_preview();
             let reply = match reply {
                 Ok(v) => v,
                 Err(e) => {
-                    self.author_material_previews.error = Some(e.to_string());
+                    self.previews.author_material_previews.error = Some(e.to_string());
                     return Some(outcome("材质完整作者读取失败"));
                 }
             };
             if cancelled
                 || pending.as_ref() != Some(&reply.key)
-                || self.author_material_previews.key.as_ref() != Some(&reply.key)
+                || self.previews.author_material_previews.key.as_ref() != Some(&reply.key)
                 || self
                     .session
                     .as_ref()
@@ -583,14 +583,14 @@ impl ProjectController {
             match reply.result {
                 Ok(input) if reply.parameters => {
                     if !matches!(input.source, MaterialPreviewSource::AuthorParameters(_)) {
-                        self.author_material_previews.error =
+                        self.previews.author_material_previews.error =
                             Some("基础作者读取回执来源不匹配".into());
                     } else {
-                        self.author_material_previews.parameters = Some(input);
+                        self.previews.author_material_previews.parameters = Some(input);
                     }
                 }
                 Ok(input) => {
-                    self.author_material_previews.authorized_assets = match &input.source {
+                    self.previews.author_material_previews.authorized_assets = match &input.source {
                         MaterialPreviewSource::Author(source) => source
                             .sources()
                             .keys()
@@ -615,21 +615,21 @@ impl ProjectController {
                         | MaterialPreviewSource::ModelBinding { .. }
                         | MaterialPreviewSource::AuthorParameters(_)
                         | MaterialPreviewSource::Draft { .. } => {
-                            self.author_material_previews.error =
+                            self.previews.author_material_previews.error =
                                 Some("完整作者读取回执不能安装其它预览来源".into());
                             return Some(outcome("材质作者来源类型已拒绝"));
                         }
                     };
-                    self.author_material_previews.input = Some(input);
-                    self.author_material_previews.awaiting_validation = true;
+                    self.previews.author_material_previews.input = Some(input);
+                    self.previews.author_material_previews.awaiting_validation = true;
                     self.retry_author_material_install();
                 }
                 Err(e) if e.code() == ProjectSessionErrorCode::Cancelled => {}
                 Err(e) if e.code() == ProjectSessionErrorCode::Busy => {
                     // A typed transient never becomes a terminal display error.
                     // Normal workers absorb it with cancellable timed backoff.
-                    self.author_material_previews.retries =
-                        self.author_material_previews.retries.saturating_add(1);
+                    self.previews.author_material_previews.retries =
+                        self.previews.author_material_previews.retries.saturating_add(1);
                 }
                 Err(e) => {
                     if matches!(
@@ -639,9 +639,9 @@ impl ProjectController {
                             | ProjectSessionErrorCode::InvalidTarget
                             | ProjectSessionErrorCode::NotFound
                     ) {
-                        self.author_material_previews.parameters = None;
+                        self.previews.author_material_previews.parameters = None;
                     }
-                    self.author_material_previews.error = Some(e.to_string());
+                    self.previews.author_material_previews.error = Some(e.to_string());
                 }
             }
             self.start_author_material_preview();
@@ -651,21 +651,21 @@ impl ProjectController {
         // was Busy. Its worker completion already notified the UI in that
         // withheld state; the later Ready/error transition needs its own
         // read-only notification, independent of autosave or another command.
-        let was_awaiting = self.author_material_previews.awaiting_validation;
+        let was_awaiting = self.previews.author_material_previews.awaiting_validation;
         self.refresh_author_material_preview();
         // Reused inputs still require fresh closure authorization. Busy holds
         // the same sealed candidate and lets the read scheduler drain competing
         // readers; a revoked dependency becomes a terminal, visible error.
-        if self.author_material_previews.input.is_some() {
-            self.author_material_previews.awaiting_validation = true;
+        if self.previews.author_material_previews.input.is_some() {
+            self.previews.author_material_previews.awaiting_validation = true;
         }
         self.retry_author_material_install();
         self.start_author_material_preview();
         if was_awaiting
-            && !self.author_material_previews.awaiting_validation
-            && self.author_material_previews.wanted.is_some()
-            && (self.author_material_previews.input.is_some()
-                || self.author_material_previews.error.is_some())
+            && !self.previews.author_material_previews.awaiting_validation
+            && self.previews.author_material_previews.wanted.is_some()
+            && (self.previews.author_material_previews.input.is_some()
+                || self.previews.author_material_previews.error.is_some())
         {
             return Some(outcome("材质完整作者来源资格已更新"));
         }

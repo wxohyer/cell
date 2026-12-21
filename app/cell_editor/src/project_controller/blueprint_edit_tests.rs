@@ -122,7 +122,7 @@ fn graph_switch_discards_old_view_delivery_but_consumes_accepted_author_write() 
         graph: expected_b.id,
     };
     let before = controller
-        .blueprint_author
+        .authoring.blueprint_author
         .snapshot
         .as_ref()
         .unwrap()
@@ -505,7 +505,7 @@ fn switched_document_cancels_unpublished_command_and_busy_does_not_queue() {
         ))
     );
     controller.invalidate_blueprint_work();
-    controller.active_document = None;
+    controller.workbench.active_document = None;
     gate.wait();
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while controller.tasks.is_pending() {

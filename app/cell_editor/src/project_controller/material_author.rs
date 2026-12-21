@@ -89,10 +89,10 @@ pub(super) struct UnknownMaterialWrite {
 }
 impl ProjectController {
     pub fn has_unknown_material_write(&self) -> bool {
-        self.material_author.unknown.is_some()
+        self.authoring.material_author.unknown.is_some()
     }
     pub fn can_recover_material_write(&self) -> bool {
-        self.material_author
+        self.authoring.material_author
             .unknown
             .as_ref()
             .is_some_and(|owner| !owner.session_edit && !owner.recovered.load(Ordering::Acquire))
@@ -104,7 +104,7 @@ impl ProjectController {
                 "等待项目操作结束后核实材质结果",
             );
         }
-        let Some(owner) = self.material_author.unknown.clone() else {
+        let Some(owner) = self.authoring.material_author.unknown.clone() else {
             return outcome("没有未知材质写入结果");
         };
         let Some(ticket) = owner.ticket.clone() else {
@@ -135,7 +135,7 @@ impl ProjectController {
                 "等待项目操作结束后恢复材质发布",
             );
         }
-        let Some(owner) = self.material_author.unknown.clone() else {
+        let Some(owner) = self.authoring.material_author.unknown.clone() else {
             return outcome("没有未知材质写入结果");
         };
         if owner.session_edit {
@@ -233,7 +233,7 @@ impl ProjectController {
         result: Result<cell_project::ProjectPreparedCommandOutcome, ProjectSessionPortError>,
     ) -> ProjectControllerOutcome {
         if !self
-            .material_author
+            .authoring.material_author
             .unknown
             .as_ref()
             .is_some_and(|current| Arc::ptr_eq(current, owner))
@@ -265,7 +265,7 @@ impl ProjectController {
             ),
         };
         self.material_feedback(&owner.request, feedback);
-        self.material_author.unknown = None;
+        self.authoring.material_author.unknown = None;
         let current = self
             .session
             .as_ref()
@@ -288,15 +288,15 @@ impl ProjectController {
         }
     }
     pub fn bind_material_definition_lease(&mut self, lease: MaterialPreviewLease) {
-        self.material_author.lease = Some(lease);
-        if let Some(baseline) = &mut self.material_author.baseline {
+        self.authoring.material_author.lease = Some(lease);
+        if let Some(baseline) = &mut self.authoring.material_author.baseline {
             baseline.lease = lease;
         } else if let (Some(author), Some(key), Some(hash)) = (
-            &self.material_author.snapshot,
-            &self.material_author.key,
-            self.material_author.fingerprint,
+            &self.authoring.material_author.snapshot,
+            &self.authoring.material_author.key,
+            self.authoring.material_author.fingerprint,
         ) {
-            self.material_author.baseline = Some(MaterialDefinitionBaseline {
+            self.authoring.material_author.baseline = Some(MaterialDefinitionBaseline {
                 version: MaterialAuthorVersion {
                     project: author.project,
                     asset: author.asset,
@@ -316,14 +316,14 @@ impl ProjectController {
         asset: AssetId,
     ) -> Option<&MaterialDefinitionBaseline> {
         self.cached_material_author(asset)?;
-        self.material_author.baseline.as_ref().filter(|baseline| {
+        self.authoring.material_author.baseline.as_ref().filter(|baseline| {
             baseline.version.asset == asset
                 && baseline.lease.session_generation == self.session_binding_generation
         })
     }
     pub(super) fn material_definition_options_generation(&self, asset: AssetId) -> Option<u64> {
         self.cached_material_author(asset)?;
-        Some(self.material_author.options_generation)
+        Some(self.authoring.material_author.options_generation)
     }
     pub fn material_definition_frame(
         &self,
@@ -333,14 +333,14 @@ impl ProjectController {
             base: self.material_author_frame(asset)?,
             baseline: self.material_definition_baseline(asset),
             source: None,
-            textures: &self.material_author.textures,
-            options_generation: self.material_author.options_generation,
+            textures: &self.authoring.material_author.textures,
+            options_generation: self.authoring.material_author.options_generation,
         })
     }
     pub fn take_material_definition_receipt(
         &mut self,
     ) -> Option<(MaterialDefinitionBaseline, MaterialSubmissionResult)> {
-        self.material_author.definition_receipt.take()
+        self.authoring.material_author.definition_receipt.take()
     }
     pub fn apply_material_definition(
         &mut self,
@@ -363,13 +363,13 @@ impl ProjectController {
         let revision = cell_project::ProjectRevision::new(snapshot.generation);
         session.authorize_asset_views(snapshot.project_id, &[asset], revision)?;
         if self
-            .material_author
+            .authoring.material_author
             .key
             .as_ref()
             .is_some_and(|key| key.asset == asset && key.revision == revision)
         {
             let textures: Vec<_> = self
-                .material_author
+                .authoring.material_author
                 .textures
                 .iter()
                 .map(|option| option.reference.asset)
@@ -390,21 +390,21 @@ impl ProjectController {
     }
     /// Only an active Material author view requests this bounded projection.
     pub(crate) fn request_material_author(&mut self, asset: Option<AssetId>) {
-        let changed = self.material_author.wanted != asset
-            || self.material_author.binding_generation != self.session_binding_generation;
-        self.material_author.wanted = asset;
-        self.material_author.binding_generation = self.session_binding_generation;
+        let changed = self.authoring.material_author.wanted != asset
+            || self.authoring.material_author.binding_generation != self.session_binding_generation;
+        self.authoring.material_author.wanted = asset;
+        self.authoring.material_author.binding_generation = self.session_binding_generation;
         if changed {
             self.invalidate_material_author_projection();
         }
         let Some(asset) = asset else {
-            if !self.material_author.reading {
-                self.material_author.key = None;
-                self.material_author.snapshot = None;
-                self.material_author.baseline = None;
-                self.material_author.fingerprint = None;
-                self.material_author.textures.clear();
-                self.material_author.error = None;
+            if !self.authoring.material_author.reading {
+                self.authoring.material_author.key = None;
+                self.authoring.material_author.snapshot = None;
+                self.authoring.material_author.baseline = None;
+                self.authoring.material_author.fingerprint = None;
+                self.authoring.material_author.textures.clear();
+                self.authoring.material_author.error = None;
             }
             return;
         };
@@ -419,8 +419,8 @@ impl ProjectController {
         // The cached projection stays on its frozen basis; confirmed writes drain
         // the reader and revalidate the live key before preparation.
         if (self.background_read_in_flight() || self.has_pending_operation())
-            && self.material_author.snapshot.is_some()
-            && self.material_author.key.as_ref().is_some_and(|key| {
+            && self.authoring.material_author.snapshot.is_some()
+            && self.authoring.material_author.key.as_ref().is_some_and(|key| {
                 key.asset == asset
                     && Some(key.project) == self.current_project_id()
                     && key.session_generation == self.session_binding_generation
@@ -431,16 +431,16 @@ impl ProjectController {
         }
         match self.session.as_ref().map(|session| session.access_mode()) {
             Some(Ok(mode)) => {
-                self.material_author.presentation_write_access = mode == ProjectAccessMode::Writable
+                self.authoring.material_author.presentation_write_access = mode == ProjectAccessMode::Writable
             }
             Some(Err(error))
                 if error.code() == ProjectSessionErrorCode::Busy
                     && (self.tasks.is_pending() || self.background_read_in_flight())
-                    && self.material_author.key.as_ref().is_some_and(|key| {
+                    && self.authoring.material_author.key.as_ref().is_some_and(|key| {
                         key.session_generation == self.session_binding_generation
                             && Some(key.project) == self.current_project_id()
                     }) => {}
-            _ => self.material_author.presentation_write_access = false,
+            _ => self.authoring.material_author.presentation_write_access = false,
         }
 
         if self.tasks.is_pending()
@@ -448,7 +448,7 @@ impl ProjectController {
             || self.scene.queued_edit.is_some()
             || self.blueprint_author_queued()
             || self.scene.refresh_requested
-            || self.ui_author.refresh_requested
+            || self.authoring.ui_author.refresh_requested
             || self.blueprint_refresh_needed()
         {
             return;
@@ -457,29 +457,29 @@ impl ProjectController {
             Ok(key) => key,
             Err(error) if error.code() == ProjectSessionErrorCode::Busy => return,
             Err(error) => {
-                self.material_author.snapshot = None;
-                self.material_author.error = Some(error.to_string());
+                self.authoring.material_author.snapshot = None;
+                self.authoring.material_author.error = Some(error.to_string());
                 return;
             }
         };
-        if self.material_author.key.as_ref() != Some(&key) {
-            self.material_author.key = Some(key.clone());
-            self.material_author.snapshot = None;
-            self.material_author.baseline = None;
-            self.material_author.fingerprint = None;
-            self.material_author.textures.clear();
-            self.material_author.error = None;
-            self.material_author.retries = 0;
-            self.material_author.retry_at = None;
+        if self.authoring.material_author.key.as_ref() != Some(&key) {
+            self.authoring.material_author.key = Some(key.clone());
+            self.authoring.material_author.snapshot = None;
+            self.authoring.material_author.baseline = None;
+            self.authoring.material_author.fingerprint = None;
+            self.authoring.material_author.textures.clear();
+            self.authoring.material_author.error = None;
+            self.authoring.material_author.retries = 0;
+            self.authoring.material_author.retry_at = None;
         }
         if self
-            .material_author
+            .authoring.material_author
             .retry_at
             .is_some_and(|at| Instant::now() < at)
         {
             return;
         }
-        if self.material_author.snapshot.is_some() || self.material_author.error.is_some() {
+        if self.authoring.material_author.snapshot.is_some() || self.authoring.material_author.error.is_some() {
             return;
         }
         // Dispose preview reads first; never race a second session reader on Web.
@@ -488,7 +488,7 @@ impl ProjectController {
             return;
         }
         let session = self.session.clone().expect("validated session");
-        self.material_author.reading = true;
+        self.authoring.material_author.reading = true;
         let result = self.dispatch_task(
             move || async move {
                 let result = async {
@@ -514,8 +514,8 @@ impl ProjectController {
             "正在读取材质作者参数…".into(),
         );
         if result.error_code.is_some() {
-            self.material_author.reading = false;
-            self.material_author.error = Some(result.status);
+            self.authoring.material_author.reading = false;
+            self.authoring.material_author.error = Some(result.status);
         }
     }
     fn material_write_access(&self) -> bool {
@@ -525,7 +525,7 @@ impl ProjectController {
             .and_then(|source| source.document_session())
         {
             return self
-                .material_author
+                .authoring.material_author
                 .wanted
                 .and_then(|asset| documents.current_open_document(asset).ok())
                 .is_some_and(|doc| documents.authorize_document_edit(doc.baseline).is_ok());
@@ -533,55 +533,55 @@ impl ProjectController {
         if (self.background_read_in_flight()
             || self.tasks.is_pending()
             || self.external_command_pending)
-            && self.material_author.key.as_ref().is_some_and(|key| {
+            && self.authoring.material_author.key.as_ref().is_some_and(|key| {
                 key.session_generation == self.session_binding_generation
                     && Some(key.project) == self.current_project_id()
             })
         {
             // Display-only cached mode while our reader owns the resource gate.
             // Confirmed requests wait for that receipt and then check live access.
-            return self.material_author.presentation_write_access;
+            return self.authoring.material_author.presentation_write_access;
         }
         match self.session.as_ref().map(|session| session.access_mode()) {
             Some(Ok(mode)) => mode == ProjectAccessMode::Writable,
             Some(Err(error))
                 if error.code() == ProjectSessionErrorCode::Busy
                     && (self.tasks.is_pending() || self.background_read_in_flight())
-                    && self.material_author.key.as_ref().is_some_and(|key| {
+                    && self.authoring.material_author.key.as_ref().is_some_and(|key| {
                         key.session_generation == self.session_binding_generation
                             && Some(key.project) == self.current_project_id()
                     }) =>
             {
-                self.material_author.presentation_write_access
+                self.authoring.material_author.presentation_write_access
             }
             _ => false,
         }
     }
     pub(super) fn retry_material_author_read(&mut self, asset: AssetId) {
-        if self.material_author.wanted == Some(asset) {
-            self.material_author.error = None;
-            self.material_author.retries = 0;
-            self.material_author.retry_at = None;
+        if self.authoring.material_author.wanted == Some(asset) {
+            self.authoring.material_author.error = None;
+            self.authoring.material_author.retries = 0;
+            self.authoring.material_author.retry_at = None;
         }
     }
     pub(super) fn invalidate_material_author_projection(&mut self) {
-        self.material_author.key = None;
-        self.material_author.snapshot = None;
-        self.material_author.error = None;
-        self.material_author.retry_at = None;
-        self.material_author.retries = 0;
-        self.material_author.baseline = None;
-        self.material_author.fingerprint = None;
-        self.material_author.textures.clear();
+        self.authoring.material_author.key = None;
+        self.authoring.material_author.snapshot = None;
+        self.authoring.material_author.error = None;
+        self.authoring.material_author.retry_at = None;
+        self.authoring.material_author.retries = 0;
+        self.authoring.material_author.baseline = None;
+        self.authoring.material_author.fingerprint = None;
+        self.authoring.material_author.textures.clear();
     }
     pub(super) fn material_author_queued(&self) -> bool {
-        self.material_author.queued.is_some()
+        self.authoring.material_author.queued.is_some()
     }
     pub(super) fn start_queued_material_author(&mut self) -> Option<ProjectControllerOutcome> {
         if self.tasks.is_pending() || self.background_read_in_flight() {
             return None;
         }
-        let request = self.material_author.queued.take()?;
+        let request = self.authoring.material_author.queued.take()?;
         let saved = request.clone();
         let outcome = self.apply_material_request(request);
         if outcome.error_code.is_some() {
@@ -594,43 +594,43 @@ impl ProjectController {
     }
     pub(super) fn start_material_author_read_if_requested(&mut self) -> bool {
         if !self.tasks.is_pending() && self.material_author_read_requested() {
-            self.request_material_author(self.material_author.wanted);
+            self.request_material_author(self.authoring.material_author.wanted);
             return self.tasks.is_pending();
         }
         false
     }
     pub(super) fn material_author_read_requested(&self) -> bool {
-        self.material_author.wanted.is_some()
+        self.authoring.material_author.wanted.is_some()
             && self
-                .material_author
+                .authoring.material_author
                 .wanted
                 .is_some_and(|asset| self.active_document() == Some((asset, EditorKind::Material)))
-            && self.material_author.snapshot.is_none()
-            && self.material_author.error.is_none()
+            && self.authoring.material_author.snapshot.is_none()
+            && self.authoring.material_author.error.is_none()
     }
     pub(crate) fn material_author_read_error(&self, asset: AssetId) -> Option<&str> {
-        (self.material_author.wanted == Some(asset)
-            && self.material_author.binding_generation == self.session_binding_generation)
-            .then_some(self.material_author.error.as_deref())
+        (self.authoring.material_author.wanted == Some(asset)
+            && self.authoring.material_author.binding_generation == self.session_binding_generation)
+            .then_some(self.authoring.material_author.error.as_deref())
             .flatten()
     }
     pub(crate) fn cached_material_author(
         &self,
         asset: AssetId,
     ) -> Option<&cell_project::ProjectAuthorDocument> {
-        self.material_author.key.as_ref().filter(|key| {
+        self.authoring.material_author.key.as_ref().filter(|key| {
             key.asset == asset
                 && Some(key.project) == self.current_project_id()
                 && key.session_generation == self.session_binding_generation
                 && Some(key.revision) == self.document_revision
         })?;
-        self.material_author.snapshot.as_ref()
+        self.authoring.material_author.snapshot.as_ref()
     }
     pub(crate) fn material_author_frame(
         &self,
         asset: AssetId,
     ) -> Option<MaterialInspectorFrame<'_>> {
-        let key = self.material_author.key.as_ref().filter(|key| {
+        let key = self.authoring.material_author.key.as_ref().filter(|key| {
             key.asset == asset
                 && Some(key.project) == self.current_project_id()
                 && key.session_generation == self.session_binding_generation
@@ -639,10 +639,10 @@ impl ProjectController {
             project: key.project,
             asset,
             project_revision: key.revision,
-            author: self.material_author.snapshot.as_ref(),
+            author: self.authoring.material_author.snapshot.as_ref(),
             writable: self.material_write_access(),
-            pending: self.has_pending_operation() || self.material_author.unknown.is_some(),
-            error: self.material_author.error.as_deref(),
+            pending: self.has_pending_operation() || self.authoring.material_author.unknown.is_some(),
+            error: self.authoring.material_author.error.as_deref(),
         })
     }
     pub(super) fn finish_material_author_read(
@@ -650,14 +650,14 @@ impl ProjectController {
         key: MaterialReadKey,
         result: Result<MaterialProjection, ProjectSessionPortError>,
     ) -> ProjectControllerOutcome {
-        self.material_author.reading = false;
-        if self.material_author.wanted != Some(key.asset)
-            || self.material_author.key.as_ref() != Some(&key)
+        self.authoring.material_author.reading = false;
+        if self.authoring.material_author.wanted != Some(key.asset)
+            || self.authoring.material_author.key.as_ref() != Some(&key)
             || self.active_document() != Some((key.asset, EditorKind::Material))
             || self.material_read_key(key.asset).as_ref() != Ok(&key)
         {
-            self.material_author.key = None;
-            self.material_author.snapshot = None;
+            self.authoring.material_author.key = None;
+            self.authoring.material_author.snapshot = None;
             return outcome("材质读取来源已退休");
         }
         match result {
@@ -677,9 +677,9 @@ impl ProjectController {
                     author_revision: author.document.revision,
                 };
                 let hash = db::BlobId::for_bytes(&author.document.bytes);
-                self.material_author.fingerprint = Some(hash);
-                self.material_author.baseline =
-                    self.material_author
+                self.authoring.material_author.fingerprint = Some(hash);
+                self.authoring.material_author.baseline =
+                    self.authoring.material_author
                         .lease
                         .map(|lease| MaterialDefinitionBaseline {
                             version,
@@ -689,29 +689,29 @@ impl ProjectController {
                             dirty: author.document.dirty,
                             author_fingerprint: hash,
                         });
-                self.material_author.textures = projection.textures;
-                self.material_author.options_generation = self
-                    .material_author
+                self.authoring.material_author.textures = projection.textures;
+                self.authoring.material_author.options_generation = self
+                    .authoring.material_author
                     .options_generation
                     .checked_add(1)
                     .expect("material options generation exhausted");
-                self.material_author.snapshot = Some(author);
-                self.material_author.error = None;
+                self.authoring.material_author.snapshot = Some(author);
+                self.authoring.material_author.error = None;
                 outcome("材质作者参数已就绪")
             }
             Err(error) if error.code() == ProjectSessionErrorCode::Busy => {
                 // A transient read lock is not a terminal author error. Keep the
                 // immutable baseline and retry at a bounded rate while wanted.
-                self.material_author.retries = self.material_author.retries.saturating_add(1);
-                self.material_author.retry_at = Some(Instant::now() + Duration::from_millis(128));
+                self.authoring.material_author.retries = self.authoring.material_author.retries.saturating_add(1);
+                self.authoring.material_author.retry_at = Some(Instant::now() + Duration::from_millis(128));
                 outcome("材质作者读取等待会话就绪…")
             }
             Err(error) => {
-                self.material_author.error = Some(error.to_string());
+                self.authoring.material_author.error = Some(error.to_string());
                 scene_port_outcome(error)
             }
             Ok(_) => {
-                self.material_author.error = Some("材质作者读取身份不一致".into());
+                self.authoring.material_author.error = Some("材质作者读取身份不一致".into());
                 scene_controller_error(
                     ProjectSessionErrorCode::RevisionConflict,
                     "材质作者读取身份不一致",
@@ -730,7 +730,7 @@ impl ProjectController {
         &mut self,
         request: MaterialWriteRequest,
     ) -> ProjectControllerOutcome {
-        if self.material_author.unknown.is_some() {
+        if self.authoring.material_author.unknown.is_some() {
             return scene_controller_error(
                 ProjectSessionErrorCode::RecoveryRequired,
                 "材质写入结果未知，保留原会话与ticket，不能盲重试",
@@ -748,7 +748,7 @@ impl ProjectController {
         let version = request.version();
         if let Some(full) = request.definition()
             && (self.material_definition_baseline(version.asset) != Some(&full.baseline)
-                || full.options_generation != self.material_author.options_generation)
+                || full.options_generation != self.authoring.material_author.options_generation)
         {
             return scene_controller_error(
                 ProjectSessionErrorCode::RevisionConflict,
@@ -757,7 +757,7 @@ impl ProjectController {
         }
         let same = self.active_document() == Some((version.asset, EditorKind::Material))
             && self
-                .material_author
+                .authoring.material_author
                 .snapshot
                 .as_ref()
                 .is_some_and(|author| {
@@ -767,7 +767,7 @@ impl ProjectController {
                         && author.document.revision == version.author_revision
                 })
             && if self.background_read_in_flight() {
-                self.material_author.key.as_ref().is_some_and(|key| {
+                self.authoring.material_author.key.as_ref().is_some_and(|key| {
                     key.project == version.project
                         && key.asset == version.asset
                         && key.revision == version.project_revision
@@ -775,7 +775,7 @@ impl ProjectController {
                 })
             } else {
                 self.material_read_key(version.asset)
-                    .is_ok_and(|key| self.material_author.key.as_ref() == Some(&key))
+                    .is_ok_and(|key| self.authoring.material_author.key.as_ref() == Some(&key))
             };
         if !same {
             return scene_controller_error(
@@ -785,7 +785,7 @@ impl ProjectController {
         }
         self.cancel_background_reads();
         if self.background_read_in_flight() {
-            self.material_author.queued = Some(request);
+            self.authoring.material_author.queued = Some(request);
             return outcome("正在结束预览读取，然后应用已确认的材质参数…");
         }
         let session = self.session.clone().expect("validated session");
@@ -878,10 +878,10 @@ impl ProjectController {
         match request {
             #[cfg(test)]
             MaterialWriteRequest::Base(base) => {
-                self.material_author.receipt = Some((base.version, result))
+                self.authoring.material_author.receipt = Some((base.version, result))
             }
             MaterialWriteRequest::Definition(full) => {
-                self.material_author.definition_receipt = Some((full.baseline.clone(), result))
+                self.authoring.material_author.definition_receipt = Some((full.baseline.clone(), result))
             }
         }
     }
@@ -910,7 +910,7 @@ impl ProjectController {
                 ticket,
                 result: Err(error),
             } => {
-                self.material_author.unknown = Some(Arc::new(UnknownMaterialWrite {
+                self.authoring.material_author.unknown = Some(Arc::new(UnknownMaterialWrite {
                     session,
                     request: request.clone(),
                     command,
@@ -937,7 +937,7 @@ impl ProjectController {
                         )
                     }) || session.current_explorer_snapshot().is_err())
                 {
-                    self.material_author.unknown = Some(Arc::new(UnknownMaterialWrite {
+                    self.authoring.material_author.unknown = Some(Arc::new(UnknownMaterialWrite {
                         session,
                         request: request.clone(),
                         command,
@@ -987,7 +987,7 @@ impl ProjectController {
     pub(crate) fn take_material_author_receipt(
         &mut self,
     ) -> Option<(MaterialAuthorVersion, MaterialSubmissionResult)> {
-        self.material_author.receipt.take()
+        self.authoring.material_author.receipt.take()
     }
 }
 
@@ -1280,7 +1280,7 @@ mod full_writer_recovery_tests {
             assert!(results.iter().any(|result| result.error_code.is_some()));
             assert_eq!(session.history_state().unwrap(), history);
             assert!(controller.can_recover_material_write());
-            let owner = controller.material_author.unknown.clone().unwrap();
+            let owner = controller.authoring.material_author.unknown.clone().unwrap();
             // Callback fault injection covers Host routing only; actual durable Applying recovery is Core-owned.
             let result = controller.finish_material_outcome(
                 owner,
@@ -1510,7 +1510,7 @@ mod loading_regressions {
             allow_catalog: true,
         });
         controller.session = Some(probe.clone());
-        controller.material_previews.invalidate_model_options();
+        controller.previews.material_previews.invalidate_model_options();
         let models = controller.material_preview_models();
         for _ in 0..32 {
             assert_eq!(controller.material_preview_models(), models);
@@ -1519,7 +1519,7 @@ mod loading_regressions {
         controller.session_binding_generation += 1;
         assert_eq!(controller.material_preview_models(), models);
         assert_eq!(probe.catalog_reads.load(Ordering::SeqCst), 2);
-        controller.material_previews.invalidate_model_options();
+        controller.previews.material_previews.invalidate_model_options();
         assert_eq!(controller.material_preview_models(), models);
         assert_eq!(probe.catalog_reads.load(Ordering::SeqCst), 3);
     }
@@ -1527,8 +1527,8 @@ mod loading_regressions {
     #[test]
     fn material_busy_after_eight_attempts_remains_retryable_and_retry_resets_author_lane() {
         let (_dir, mut controller, asset) = fixture("MaterialBusyRecovery");
-        let key = controller.material_author.key.clone().unwrap();
-        controller.material_author.snapshot = None;
+        let key = controller.authoring.material_author.key.clone().unwrap();
+        controller.authoring.material_author.snapshot = None;
         for _ in 0..12 {
             let reply = controller.finish_material_author_read(
                 key.clone(),
@@ -1539,18 +1539,18 @@ mod loading_regressions {
                 )),
             );
             assert!(reply.error_code.is_none());
-            assert!(controller.material_author.error.is_none());
+            assert!(controller.authoring.material_author.error.is_none());
             assert!(controller.material_author_read_requested());
         }
-        controller.material_author.error = Some("previous failure".into());
+        controller.authoring.material_author.error = Some("previous failure".into());
         controller.request_author_material_preview(asset);
         assert_eq!(
             controller.author_material_preview_error(asset),
             Some("previous failure")
         );
         controller.retry_material_preview(asset, None);
-        assert!(controller.material_author.error.is_none());
-        assert!(controller.material_author.retry_at.is_none());
-        assert_eq!(controller.material_author.retries, 0);
+        assert!(controller.authoring.material_author.error.is_none());
+        assert!(controller.authoring.material_author.retry_at.is_none());
+        assert_eq!(controller.authoring.material_author.retries, 0);
     }
 }

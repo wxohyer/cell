@@ -188,7 +188,7 @@ fn material_full_writer_lost_applied_ticket_explicit_observation_without_replay(
             session.apply_prepared(plan).await.unwrap().status,
             ProjectCommandStatus::Applied
         );
-        controller.active_document = None;
+        controller.workbench.active_document = None;
         controller.finish_material_author_apply(
             super::super::material_author::MaterialWriteRequest::Definition(Box::new(request)),
             session.clone(),

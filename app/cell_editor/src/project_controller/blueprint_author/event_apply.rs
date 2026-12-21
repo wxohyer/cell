@@ -8,10 +8,10 @@ impl ProjectController {
         mut event: BlueprintTaskEvent,
     ) -> ProjectControllerOutcome {
         // 在自身失败处理清理 generation/投影前冻结原展示来源；成功写入后的读取失败不是写入拒绝。
-        let failure_origin = self.blueprint_author.feedback_submission.and_then(
+        let failure_origin = self.authoring.blueprint_author.feedback_submission.and_then(
             |(request, context, view, binding)| {
                 if binding != self.session_binding_generation
-                    || view != self.blueprint_author.generation.load(Ordering::Acquire)
+                    || view != self.authoring.blueprint_author.generation.load(Ordering::Acquire)
                 {
                     return None;
                 }
@@ -86,17 +86,17 @@ impl ProjectController {
                     .zip(self.session.as_ref())
                     .is_some_and(|(source, current)| ProjectSessionHandle::ptr_eq(source, current));
                 if self.blueprint_key() != Some(key) || !same_binding {
-                    if self.blueprint_author.attempted == Some(key)
+                    if self.authoring.blueprint_author.attempted == Some(key)
                         && self.blueprint_key().is_none()
                     {
-                        self.blueprint_author.attempted = None;
+                        self.authoring.blueprint_author.attempted = None;
                     }
                     return outcome("已忽略退役来源的 Blueprint 读取回执");
                 }
                 let source = session.as_ref().expect("verified source");
                 if let Ok(snapshot) = &result {
                     let attempts = self
-                        .blueprint_author
+                        .authoring.blueprint_author
                         .snapshot_qualification
                         .as_ref()
                         .filter(|retained| {
@@ -104,11 +104,11 @@ impl ProjectController {
                                 && retained.cursor == cursor
                                 && retained.binding_generation == self.session_binding_generation
                                 && retained.view_generation
-                                    == self.blueprint_author.generation.load(Ordering::Acquire)
+                                    == self.authoring.blueprint_author.generation.load(Ordering::Acquire)
                                 && ProjectSessionHandle::ptr_eq(&retained.session, source)
                                 && Arc::ptr_eq(&retained.snapshot, snapshot)
                         })
-                        .map_or(self.blueprint_author.read_retries, |retained| {
+                        .map_or(self.authoring.blueprint_author.read_retries, |retained| {
                             retained.attempts
                         });
                     // The read may finish just before the original source starts
@@ -128,7 +128,7 @@ impl ProjectController {
                         );
                     }
                     let attempts = attempts + 1;
-                    self.blueprint_author.read_retries = attempts - 1;
+                    self.authoring.blueprint_author.read_retries = attempts - 1;
                     let valid = (|| {
                         if source.manifest().project_id != key.0
                             || snapshot.project != key.0
@@ -185,9 +185,9 @@ impl ProjectController {
                         "R7_BLUEPRINT_READ stage=loaded_read_error code={:?} operation={} key={key:?} retries={}",
                         error.code(),
                         error.operation(),
-                        self.blueprint_author.read_retries,
+                        self.authoring.blueprint_author.read_retries,
                     );
-                    let error = if self.blueprint_author.initialize_owner_graph
+                    let error = if self.authoring.blueprint_author.initialize_owner_graph
                         == Some((key.0, key.1))
                         && super::author_graph::is_missing_owner_attachment(&error)
                     {
@@ -200,12 +200,12 @@ impl ProjectController {
                     };
                     return self.defer_blueprint_read(key, cursor, error);
                 }
-                if self.blueprint_author.initialize_owner_graph == Some((key.0, key.1)) {
-                    self.blueprint_author.initialize_owner_graph = None;
+                if self.authoring.blueprint_author.initialize_owner_graph == Some((key.0, key.1)) {
+                    self.authoring.blueprint_author.initialize_owner_graph = None;
                 }
-                self.blueprint_author.read_lease = Some((self.session_binding_generation, cursor));
-                self.blueprint_author.read_retries = 0;
-                self.blueprint_author.read_retry_requested = false;
+                self.authoring.blueprint_author.read_lease = Some((self.session_binding_generation, cursor));
+                self.authoring.blueprint_author.read_retries = 0;
+                self.authoring.blueprint_author.read_retry_requested = false;
                 (key, result)
             }
             BlueprintTaskEvent::Edited {
@@ -217,9 +217,9 @@ impl ProjectController {
                 submission: _,
             } => {
                 let current = self.blueprint_key() == Some(key)
-                    && self.blueprint_author.generation.load(Ordering::Acquire) == generation;
-                self.blueprint_author.pending_edit = false;
-                self.blueprint_author.attempted = None;
+                    && self.authoring.blueprint_author.generation.load(Ordering::Acquire) == generation;
+                self.authoring.blueprint_author.pending_edit = false;
+                self.authoring.blueprint_author.attempted = None;
                 if current
                     && result
                         .as_ref()
@@ -232,8 +232,8 @@ impl ProjectController {
                             model,
                             metadata,
                             projection,
-                        } if projection == self.browser_projection => {
-                            self.document_metadata = metadata;
+                        } if projection == self.browser_state.browser_projection => {
+                            self.workbench.document_metadata = metadata;
                             self.model = model;
                             self.invalidate_scene_snapshot();
                             (snapshot, true)
@@ -251,7 +251,7 @@ impl ProjectController {
                             }) {
                                 self.invalidate_scene_snapshot();
                                 self.invalidate_effect_author_projection();
-                                self.ui_author.refresh_requested = true;
+                                self.authoring.ui_author.refresh_requested = true;
                             }
                             if let Some(item) = self
                                 .model
@@ -271,7 +271,7 @@ impl ProjectController {
                             });
                         }
                     };
-                    self.blueprint_author.applied_receipt =
+                    self.authoring.blueprint_author.applied_receipt =
                         self.blueprint_edit_context().map(|before| {
                             crate::blueprint_actions::BlueprintAppliedReceipt {
                                 before,
@@ -297,7 +297,7 @@ impl ProjectController {
                             .flatten(),
                         result: Ok(snapshot),
                     });
-                    self.blueprint_author.attempted = Some(new_key);
+                    self.authoring.blueprint_author.attempted = Some(new_key);
                     return ProjectControllerOutcome {
                         status: format!("{label} · Revision {}", revision.value()),
                         model_changed,
@@ -315,8 +315,8 @@ impl ProjectController {
                         }),
                     Ok(_) => outcome("原项目蓝图操作已完成"),
                     Err(error) if current => {
-                        self.blueprint_author.created_selection = None;
-                        self.blueprint_author.error = Some(error.to_string());
+                        self.authoring.blueprint_author.created_selection = None;
+                        self.authoring.blueprint_author.error = Some(error.to_string());
                         ProjectControllerOutcome {
                             discard_submitted_edit: true,
                             ..scene_port_outcome(error)
@@ -328,7 +328,7 @@ impl ProjectController {
         };
         if self.blueprint_key() != Some(key) {
             // A tab/project change invalidates the old in-flight document.
-            self.blueprint_author.attempted = None;
+            self.authoring.blueprint_author.attempted = None;
             return outcome("蓝图文档已切换");
         }
         let discard_submitted_edit = result.is_err();
@@ -339,32 +339,32 @@ impl ProjectController {
                     // A selected graph must retain its complete Definition/Graph identity.
                     if key.3.is_some()
                         || self
-                            .blueprint_author
+                            .authoring.blueprint_author
                             .graph_targets
                             .contains_key(&(key.0, key.1))
                     {
-                        self.blueprint_author.error =
+                        self.authoring.blueprint_author.error =
                             Some("读取结果的图身份与当前目标不一致".into());
                         return outcome("读取结果的图身份与当前目标不一致");
                     }
-                    self.blueprint_author
+                    self.authoring.blueprint_author
                         .graph_targets
                         .insert((key.0, key.1), snapshot.graph);
                     key.3 = Some(snapshot.graph);
-                    self.blueprint_author.attempted = Some(key);
+                    self.authoring.blueprint_author.attempted = Some(key);
                 }
-                self.blueprint_author
+                self.authoring.blueprint_author
                     .selected_nodes
                     .retain(|id| snapshot.document.node(*id).is_some());
                 if self
-                    .blueprint_author
+                    .authoring.blueprint_author
                     .selected
                     .is_some_and(|id| snapshot.document.node(id).is_none())
                 {
-                    self.blueprint_author.selected =
-                        self.blueprint_author.selected_nodes.last().copied();
+                    self.authoring.blueprint_author.selected =
+                        self.authoring.blueprint_author.selected_nodes.last().copied();
                 }
-                if let Some((context, previous)) = self.blueprint_author.created_selection.take()
+                if let Some((context, previous)) = self.authoring.blueprint_author.created_selection.take()
                     && context.project == snapshot.project
                     && context.asset == snapshot.asset
                     && context.graph == snapshot.graph
@@ -378,16 +378,16 @@ impl ProjectController {
                         .filter(|id| !previous.contains(id))
                         .collect::<Vec<_>>();
                     if !nodes.is_empty() {
-                        self.blueprint_author.selected = nodes.last().copied();
-                        self.blueprint_author.selected_nodes = nodes;
+                        self.authoring.blueprint_author.selected = nodes.last().copied();
+                        self.authoring.blueprint_author.selected_nodes = nodes;
                     }
                 }
-                self.blueprint_author.snapshot = Some(snapshot);
-                self.blueprint_author.error = None;
+                self.authoring.blueprint_author.snapshot = Some(snapshot);
+                self.authoring.blueprint_author.error = None;
             }
             Err(error) => {
-                self.blueprint_author.snapshot = None;
-                self.blueprint_author.error = Some(error.to_string());
+                self.authoring.blueprint_author.snapshot = None;
+                self.authoring.blueprint_author.error = Some(error.to_string());
             }
         }
         ProjectControllerOutcome {

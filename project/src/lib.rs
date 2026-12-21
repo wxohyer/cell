@@ -203,7 +203,7 @@ pub use snapshot::{
     ProjectEntryKind, ProjectEntrySnapshot, ProjectEntryState, ProjectHistoryState,
     ProjectSessionState, ProjectSnapshot,
 };
-pub use staging::{ProjectCommitError, ProjectCommitId};
+pub use staging::ProjectCommitError;
 #[cfg(not(target_arch = "wasm32"))]
 pub use store::DesktopProjectStoreProvider;
 pub use store::{
@@ -231,7 +231,6 @@ pub const PROJECT_SESSION_SCHEMA_VERSION: u32 = 1;
 mod authorization;
 pub use authorization::AuthorizationRequirement;
 
-pub use staging::ProjectPublicationReceipt;
 
 
 pub use prepared::{ProjectCommandPreview, ProjectPreparedCommand};

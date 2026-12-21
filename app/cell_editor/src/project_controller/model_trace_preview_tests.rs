@@ -29,13 +29,13 @@ fn wait_input(
         assert!(
             Instant::now() < deadline,
             "model input failed to settle: task={} enabled={} attempted={} wanted={} retry={:?} model_error={:?} model_flight={} controller_revision={:?} admitted={} global_pending={} author_reads={}",
-            controller.model_traces.tasks.is_pending(),
-            controller.model_traces.enabled,
-            controller.model_traces.attempted.is_some(),
-            controller.model_traces.wanted.is_some(),
-            controller.model_traces.retry,
+            controller.previews.model_traces.tasks.is_pending(),
+            controller.previews.model_traces.enabled,
+            controller.previews.model_traces.attempted.is_some(),
+            controller.previews.model_traces.wanted.is_some(),
+            controller.previews.model_traces.retry,
             controller.model_preview_error(asset),
-            controller.model_previews.read_in_flight(),
+            controller.previews.model_previews.read_in_flight(),
             controller.document_revision,
             controller.model_trace_admitted(),
             controller.has_pending_operation(),
@@ -98,10 +98,10 @@ fn model_trace_host_authority_input_cancel_disable_and_close() {
     controller.external_command_pending = false;
     parameters.camera.position[0] += 0.25;
     controller.request_model_trace_preview(model, &parameters, &ModelTracePose::default(), 3, None);
-    assert!(controller.model_traces.tasks.is_pending());
+    assert!(controller.previews.model_traces.tasks.is_pending());
     controller.clear_model_trace_preview(model);
     let deadline = Instant::now() + Duration::from_secs(30);
-    while controller.model_traces.tasks.is_pending() {
+    while controller.previews.model_traces.tasks.is_pending() {
         controller.poll_async();
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(1));
@@ -136,7 +136,7 @@ fn model_trace_host_authority_input_cancel_disable_and_close() {
     ));
     controller.set_model_preview_ray_tracing_enabled(false);
     assert!(controller.model_trace_preview_data(model).is_none());
-    assert!(controller.model_traces.control.is_cancelled());
+    assert!(controller.previews.model_traces.control.is_cancelled());
     assert_eq!(controller.model_trace_enabled().unwrap(), Some(false));
     assert!(!controller.request_model_trace_preview(
         model,
@@ -358,14 +358,14 @@ fn try_wait_pose(
         assert!(
             Instant::now() < deadline,
             "pose input stalled: task={} attempted={} data={} model_flight={} model_error={:?} setting={:?} retry={:?} cancelled={} root_pending={}",
-            controller.model_traces.tasks.is_pending(),
-            controller.model_traces.attempted.is_some(),
-            controller.model_traces.data.is_some(),
-            controller.model_previews.read_in_flight(),
+            controller.previews.model_traces.tasks.is_pending(),
+            controller.previews.model_traces.attempted.is_some(),
+            controller.previews.model_traces.data.is_some(),
+            controller.previews.model_previews.read_in_flight(),
             controller.model_preview_error(asset),
-            controller.model_traces.enabled,
-            controller.model_traces.retry,
-            controller.model_traces.control.is_cancelled(),
+            controller.previews.model_traces.enabled,
+            controller.previews.model_traces.retry,
+            controller.previews.model_traces.control.is_cancelled(),
             controller.has_pending_operation()
         );
         std::thread::sleep(Duration::from_millis(1));
@@ -531,7 +531,7 @@ fn model_trace_paused_node_animation_samples_authorized_pose_without_author_edit
     );
     assert_eq!(
         posed.retained_cpu_upper_bytes() - posed.retained_owned_cpu_upper_bytes(),
-        rest.retained_owned_cpu_upper_bytes() + controller.model_traces.raster_bytes,
+        rest.retained_owned_cpu_upper_bytes() + controller.previews.model_traces.raster_bytes,
         "external old DTO is charged once; the synchronously dropped Host owner is not another allocation"
     );
     let mut expected = original.as_ref().clone();
@@ -540,7 +540,7 @@ fn model_trace_paused_node_animation_samples_authorized_pose_without_author_edit
         .clip
         .apply_model_pose(&mut expected, time)
         .unwrap();
-    let source = controller.model_traces.source.as_ref().unwrap();
+    let source = controller.previews.model_traces.source.as_ref().unwrap();
     assert_eq!(source.model().models[&snapshot.root].as_ref(), &expected);
     assert_eq!(snapshot.models[&snapshot.root].as_ref(), original.as_ref());
     assert!(source.view_asset_ids().contains(&animation.version.asset));
@@ -1132,7 +1132,7 @@ fn model_trace_paused_actual_engine_cpu_probe() {
     assert_eq!(expected_geometry, data.configured().geometry_sources());
     assert_eq!(expected_settings, data.definition().settings);
     let stats = controller
-        .model_traces
+        .previews.model_traces
         .source
         .as_ref()
         .unwrap()
@@ -1152,8 +1152,8 @@ fn model_trace_paused_actual_engine_cpu_probe() {
         stats.environment_preparation_peak_bytes,
         data.retained_owned_cpu_upper_bytes(),
         data.retained_cpu_upper_bytes(),
-        controller.model_traces.external,
-        controller.model_traces.raster_bytes
+        controller.previews.model_traces.external,
+        controller.previews.model_traces.raster_bytes
     );
 }
 
@@ -1387,7 +1387,7 @@ fn model_trace_model_reader_owns_lane_before_any_foreground_metadata_query() {
         );
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert!(controller.model_previews.read_in_flight());
+    assert!(controller.previews.model_previews.read_in_flight());
     gate.metadata.store(0, Ordering::SeqCst);
     for _ in 0..256 {
         assert_eq!(controller.model_trace_enabled().unwrap(), Some(true));
@@ -1410,7 +1410,7 @@ fn model_trace_model_reader_owns_lane_before_any_foreground_metadata_query() {
         "Native menu eligibility rebuilt Explorer during an actual Model resource read"
     );
     let deadline = Instant::now() + Duration::from_secs(30);
-    while controller.model_previews.read_in_flight() {
+    while controller.previews.model_previews.read_in_flight() {
         controller.poll_async();
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(1));
@@ -1431,7 +1431,7 @@ fn model_trace_completion_receiver(
 ) -> std::sync::mpsc::Receiver<()> {
     let (sender, receiver) = std::sync::mpsc::channel();
     controller
-        .model_traces
+        .previews.model_traces
         .tasks
         .set_completion_waker(Some(Arc::new(move || {
             let _ = sender.send(());
@@ -1452,8 +1452,8 @@ fn model_trace_input_notification_precedes_ready_pixel_receipt() {
         ModelTracePose::default(),
         1,
     );
-    let (scope, wanted, generation) = controller.model_traces.attempted.clone().unwrap();
-    let source = controller.model_traces.source.as_ref().unwrap().clone();
+    let (scope, wanted, generation) = controller.previews.model_traces.attempted.clone().unwrap();
+    let source = controller.previews.model_traces.source.as_ref().unwrap().clone();
 
     // Keep an actual authorized thumbnail receipt in its host while a
     // completed Trace input awaits qualification in the other host.
@@ -1461,14 +1461,14 @@ fn model_trace_input_notification_precedes_ready_pixel_receipt() {
     let pixels_ready = controller.observe_actual_pixel_read_for_test(true);
     assert!(controller.request_idle_asset_thumbnail());
     pixels_ready.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert!(controller.asset_thumbnails.read_in_flight());
+    assert!(controller.previews.asset_thumbnails.read_in_flight());
     let trace_ready = model_trace_completion_receiver(&controller);
     controller
-        .model_traces
+        .previews.model_traces
         .control
         .begin(cell_storage::OperationPriority::Normal);
     assert!(matches!(
-        controller.model_traces.tasks.dispatch(move || async move {
+        controller.previews.model_traces.tasks.dispatch(move || async move {
             Reply(scope, wanted, generation, Ok((source, data, None)))
         }),
         Ok(ProjectTaskDispatch::Pending)
@@ -1479,12 +1479,12 @@ fn model_trace_input_notification_precedes_ready_pixel_receipt() {
     assert_eq!(first.status, "模型光追输入回执已消费");
     assert!(first.preview_pixels.is_none(), "{first:?}");
     assert!(
-        controller.asset_thumbnails.read_in_flight(),
+        controller.previews.asset_thumbnails.read_in_flight(),
         "delivering Trace input must leave the exact pixel receipt for the next poll"
     );
     let second = controller.poll_async().expect("retained thumbnail receipt");
     assert_eq!(second.preview_pixels, Some(PreviewPixelsChange::Thumbnails));
-    assert!(!controller.asset_thumbnails.read_in_flight());
+    assert!(!controller.previews.asset_thumbnails.read_in_flight());
 }
 
 #[test]
@@ -1494,7 +1494,7 @@ fn model_trace_input_qualification_busy_retries_without_project_settings_reads()
         "TraceInputQualification",
     );
     animation_model(&mut controller, asset);
-    assert!(!controller.model_traces.tasks.is_pending());
+    assert!(!controller.previews.model_traces.tasks.is_pending());
     let gate = Arc::new(ModelReadGatePort {
         inner: controller.session.clone().unwrap(),
         foreground: std::thread::current().id(),
@@ -1516,7 +1516,7 @@ fn model_trace_input_qualification_busy_retries_without_project_settings_reads()
         1,
         None,
     ));
-    assert!(controller.model_traces.retry.is_some());
+    assert!(controller.previews.model_traces.retry.is_some());
 
     let deadline = Instant::now() + Duration::from_secs(10);
     while controller.model_trace_preview_data(asset).is_none() {
@@ -1529,7 +1529,7 @@ fn model_trace_input_qualification_busy_retries_without_project_settings_reads()
         std::thread::sleep(Duration::from_millis(1));
     }
     assert_eq!(gate.settings_reads.load(Ordering::SeqCst), 0);
-    assert!(!controller.model_traces.is_pending());
+    assert!(!controller.previews.model_traces.is_pending());
 }
 
 fn distinct_trace_dto_with_same_key(
@@ -1574,14 +1574,14 @@ fn model_trace_current_arc_budget_changes_preserve_input_without_redispatch() {
     let owned = data.retained_owned_cpu_upper_bytes();
     // A conservative outer peak near the profile cap isolates identity overlap;
     // this checks admission arithmetic without allocating 512 MiB test buffers.
-    let outer = 512 * 1024 * 1024 - controller.model_traces.raster_bytes - owned / 2;
+    let outer = 512 * 1024 * 1024 - controller.previews.model_traces.raster_bytes - owned / 2;
     assert!(outer >= owned + 64);
     let strong = Arc::strong_count(&data);
     for bytes in [outer, outer + 32, outer] {
         assert!(controller.set_model_trace_cpu_residency(bytes, std::slice::from_ref(&data)));
-        assert!(controller.model_traces.error.is_none());
+        assert!(controller.previews.model_traces.error.is_none());
         assert!(Arc::ptr_eq(
-            controller.model_traces.data.as_ref().unwrap(),
+            controller.previews.model_traces.data.as_ref().unwrap(),
             &data
         ));
         assert!(!controller.request_model_trace_preview(
@@ -1591,7 +1591,7 @@ fn model_trace_current_arc_budget_changes_preserve_input_without_redispatch() {
             1,
             None,
         ));
-        assert!(!controller.model_traces.tasks.is_pending());
+        assert!(!controller.previews.model_traces.tasks.is_pending());
     }
     assert!(!controller.set_model_trace_cpu_residency(outer, std::slice::from_ref(&data)));
     assert_eq!(
@@ -1616,19 +1616,19 @@ fn model_trace_foreign_arc_with_same_key_does_not_receive_overlap_credit() {
         1,
     );
     let owned = data.retained_owned_cpu_upper_bytes();
-    let outer = 512 * 1024 * 1024 - controller.model_traces.raster_bytes - owned / 2;
+    let outer = 512 * 1024 * 1024 - controller.previews.model_traces.raster_bytes - owned / 2;
     controller.set_model_trace_cpu_residency(outer, std::slice::from_ref(&data));
-    let generation = controller.model_traces.budget_generation;
+    let generation = controller.previews.model_traces.budget_generation;
     let foreign = distinct_trace_dto_with_same_key(&data);
     assert_eq!(foreign.key(), data.key());
     assert!(!Arc::ptr_eq(&foreign, &data));
     let weak = Arc::downgrade(&foreign);
     assert!(controller.set_model_trace_cpu_residency(outer, std::slice::from_ref(&foreign)));
-    assert!(controller.model_traces.budget_generation > generation);
-    assert!(controller.model_traces.data.is_none());
+    assert!(controller.previews.model_traces.budget_generation > generation);
+    assert!(controller.previews.model_traces.data.is_none());
     assert!(
         controller
-            .model_traces
+            .previews.model_traces
             .error
             .as_ref()
             .unwrap()

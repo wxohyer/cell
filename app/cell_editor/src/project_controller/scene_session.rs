@@ -33,7 +33,7 @@ impl ProjectController {
             || current.generation != snapshot.project_revision.value()
             || snapshot.provenance.as_ref().is_some_and(|source| {
                 source.root_domain
-                    != if self.active_editor == EditorKind::Prefab {
+                    != if self.workbench.active_editor == EditorKind::Prefab {
                         "cell.prefab"
                     } else {
                         "cell.scene"
@@ -75,19 +75,19 @@ impl ProjectController {
     pub(super) fn reset_scene_state(&mut self) {
         self.verified_author_revisions.clear();
         self.invalidate_blueprint_work();
-        self.active_document = None;
-        self.author_surface_suspended = false;
-        self.document_metadata.clear();
+        self.workbench.active_document = None;
+        self.workbench.author_surface_suspended = false;
+        self.workbench.document_metadata.clear();
         self.document_revision = None;
-        self.images.reset();
-        self.asset_thumbnails.reset();
-        self.material_previews.reset();
-        self.author_material_previews.reset();
-        self.material_draft_previews.reset();
-        self.model_previews.reset();
+        self.previews.images.reset();
+        self.previews.asset_thumbnails.reset();
+        self.previews.material_previews.reset();
+        self.previews.author_material_previews.reset();
+        self.previews.material_draft_previews.reset();
+        self.previews.model_previews.reset();
         #[cfg(feature = "pathtrace")]
-        self.model_traces.reset();
-        self.blueprint_author = BlueprintControllerState::default();
+        self.previews.model_traces.reset();
+        self.authoring.blueprint_author = BlueprintControllerState::default();
         self.reset_ui_state();
         self.cancel_scene_load();
         // Keep the old token alive and invalidated for any completion still held by a caller.
@@ -132,11 +132,11 @@ impl ProjectController {
             return self.open_asset(entry, false);
         }
         if matches!(&snapshot.kind, ProjectEntryKind::Asset { asset_kind }
-            if self.editor_registry.route_asset(asset_kind, snapshot.relative_path.as_ref().map_or("", |path| path.as_str())).kind == EditorKind::Model)
+            if self.workbench.editor_registry.route_asset(asset_kind, snapshot.relative_path.as_ref().map_or("", |path| path.as_str())).kind == EditorKind::Model)
         {
             return self.open_asset(entry, false);
         }
-        if matches!(&snapshot.kind, ProjectEntryKind::Asset { asset_kind } if matches!(self.editor_registry.route(asset_kind).kind, EditorKind::Scene | EditorKind::Ui | EditorKind::Blueprint))
+        if matches!(&snapshot.kind, ProjectEntryKind::Asset { asset_kind } if matches!(self.workbench.editor_registry.route(asset_kind).kind, EditorKind::Scene | EditorKind::Ui | EditorKind::Blueprint))
         {
             return self.open_asset(entry, true);
         }

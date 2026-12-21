@@ -72,16 +72,16 @@ impl ProjectController {
         let revision = cell_project::ProjectRevision::new(snapshot.generation);
         session.authorize_asset_views(snapshot.project_id, &[asset], revision)?;
         if self
-            .render_recipe_author
+            .authoring.render_recipe_author
             .key
             .as_ref()
             .is_some_and(|key| key.asset == asset && key.revision == revision)
         {
             let options: Vec<_> = self
-                .render_recipe_author
+                .authoring.render_recipe_author
                 .models
                 .iter()
-                .chain(&self.render_recipe_author.environments)
+                .chain(&self.authoring.render_recipe_author.environments)
                 .map(|option| option.reference.asset)
                 .collect();
             if !options.is_empty() {
@@ -94,7 +94,7 @@ impl ProjectController {
             revision,
             session_generation: self.session_binding_generation,
             cursor: session.author_cursor()?,
-            lease: self.render_recipe_author.lease.ok_or_else(|| {
+            lease: self.authoring.render_recipe_author.lease.ok_or_else(|| {
                 recipe_error(ProjectSessionErrorCode::InvalidTarget, "配方视图租约未绑定")
             })?,
         })
@@ -103,7 +103,7 @@ impl ProjectController {
         &mut self,
         asset: AssetId,
     ) -> Result<bool, ProjectSessionPortError> {
-        let Some(lease) = self.render_recipe_author.lease else {
+        let Some(lease) = self.authoring.render_recipe_author.lease else {
             return Ok(false);
         };
         if self.active_document() != Some((asset, EditorKind::RenderRecipe)) {
@@ -116,19 +116,19 @@ impl ProjectController {
     pub fn request_render_recipe_author(&mut self, asset: Option<AssetId>, lease: RecipeViewLease) {
         if lease.session_generation != self.session_binding_generation {
             self.invalidate_render_recipe_author_projection();
-            self.render_recipe_author.error = Some("配方Session租约已退休".into());
+            self.authoring.render_recipe_author.error = Some("配方Session租约已退休".into());
             return;
         }
-        if self.render_recipe_author.lease != Some(lease) {
+        if self.authoring.render_recipe_author.lease != Some(lease) {
             self.invalidate_render_recipe_author_projection();
         }
-        self.render_recipe_author.lease = Some(lease);
-        self.render_recipe_author.wanted = asset;
+        self.authoring.render_recipe_author.lease = Some(lease);
+        self.authoring.render_recipe_author.wanted = asset;
         let Some(asset) = asset else {
-            if !self.render_recipe_author.reading {
-                self.render_recipe_author.key = None;
-                self.render_recipe_author.snapshot = None;
-                self.render_recipe_author.error = None;
+            if !self.authoring.render_recipe_author.reading {
+                self.authoring.render_recipe_author.key = None;
+                self.authoring.render_recipe_author.snapshot = None;
+                self.authoring.render_recipe_author.error = None;
             }
             return;
         };
@@ -143,8 +143,8 @@ impl ProjectController {
         // The cached projection stays on its frozen basis; confirmed writes drain
         // the reader and revalidate the live key before preparation.
         if self.background_read_in_flight()
-            && self.render_recipe_author.snapshot.is_some()
-            && self.render_recipe_author.key.as_ref().is_some_and(|key| {
+            && self.authoring.render_recipe_author.snapshot.is_some()
+            && self.authoring.render_recipe_author.key.as_ref().is_some_and(|key| {
                 key.asset == asset
                     && Some(key.project) == self.current_project_id()
                     && key.session_generation == self.session_binding_generation
@@ -155,17 +155,17 @@ impl ProjectController {
         }
         match self.session.as_ref().map(|session| session.access_mode()) {
             Some(Ok(mode)) => {
-                self.render_recipe_author.presentation_write_access =
+                self.authoring.render_recipe_author.presentation_write_access =
                     mode == ProjectAccessMode::Writable
             }
             Some(Err(error))
                 if error.code() == ProjectSessionErrorCode::Busy
                     && (self.tasks.is_pending() || self.background_read_in_flight())
-                    && self.render_recipe_author.key.as_ref().is_some_and(|key| {
+                    && self.authoring.render_recipe_author.key.as_ref().is_some_and(|key| {
                         key.session_generation == self.session_binding_generation
                             && Some(key.project) == self.current_project_id()
                     }) => {}
-            _ => self.render_recipe_author.presentation_write_access = false,
+            _ => self.authoring.render_recipe_author.presentation_write_access = false,
         }
 
         if self.tasks.is_pending()
@@ -173,7 +173,7 @@ impl ProjectController {
             || self.scene.queued_edit.is_some()
             || self.blueprint_author_queued()
             || self.scene.refresh_requested
-            || self.ui_author.refresh_requested
+            || self.authoring.ui_author.refresh_requested
             || self.blueprint_refresh_needed()
         {
             return;
@@ -182,22 +182,22 @@ impl ProjectController {
             Ok(key) => key,
             Err(error) if error.code() == ProjectSessionErrorCode::Busy => return,
             Err(error) => {
-                self.render_recipe_author.snapshot = None;
-                self.render_recipe_author.models.clear();
-                self.render_recipe_author.environments.clear();
-                self.render_recipe_author.error = Some(error.to_string());
+                self.authoring.render_recipe_author.snapshot = None;
+                self.authoring.render_recipe_author.models.clear();
+                self.authoring.render_recipe_author.environments.clear();
+                self.authoring.render_recipe_author.error = Some(error.to_string());
                 return;
             }
         };
-        if self.render_recipe_author.key.as_ref() != Some(&key) {
-            self.render_recipe_author.key = Some(key.clone());
-            self.render_recipe_author.snapshot = None;
-            self.render_recipe_author.models.clear();
-            self.render_recipe_author.environments.clear();
-            self.render_recipe_author.error = None;
-            self.render_recipe_author.retries = 0;
+        if self.authoring.render_recipe_author.key.as_ref() != Some(&key) {
+            self.authoring.render_recipe_author.key = Some(key.clone());
+            self.authoring.render_recipe_author.snapshot = None;
+            self.authoring.render_recipe_author.models.clear();
+            self.authoring.render_recipe_author.environments.clear();
+            self.authoring.render_recipe_author.error = None;
+            self.authoring.render_recipe_author.retries = 0;
         }
-        if self.render_recipe_author.snapshot.is_some() || self.render_recipe_author.error.is_some()
+        if self.authoring.render_recipe_author.snapshot.is_some() || self.authoring.render_recipe_author.error.is_some()
         {
             return;
         }
@@ -207,7 +207,7 @@ impl ProjectController {
             return;
         }
         let session = self.session.clone().expect("validated session");
-        self.render_recipe_author.reading = true;
+        self.authoring.render_recipe_author.reading = true;
         let result = self.dispatch_task(
             move || async move {
                 let result = async {
@@ -235,59 +235,59 @@ impl ProjectController {
             "正在读取渲染配方作者参数…".into(),
         );
         if result.error_code.is_some() {
-            self.render_recipe_author.reading = false;
-            self.render_recipe_author.error = Some(result.status);
+            self.authoring.render_recipe_author.reading = false;
+            self.authoring.render_recipe_author.error = Some(result.status);
         }
     }
     fn recipe_write_access(&self) -> bool {
         if (self.background_read_in_flight()
             || self.tasks.is_pending()
             || self.external_command_pending)
-            && self.render_recipe_author.key.as_ref().is_some_and(|key| {
+            && self.authoring.render_recipe_author.key.as_ref().is_some_and(|key| {
                 key.session_generation == self.session_binding_generation
                     && Some(key.project) == self.current_project_id()
             })
         {
             // Display-only cached mode while our reader owns the resource gate.
             // Confirmed requests wait for that receipt and then check live access.
-            return self.render_recipe_author.presentation_write_access;
+            return self.authoring.render_recipe_author.presentation_write_access;
         }
         match self.session.as_ref().map(|session| session.access_mode()) {
             Some(Ok(mode)) => mode == ProjectAccessMode::Writable,
             Some(Err(error))
                 if error.code() == ProjectSessionErrorCode::Busy
                     && (self.tasks.is_pending() || self.background_read_in_flight())
-                    && self.render_recipe_author.key.as_ref().is_some_and(|key| {
+                    && self.authoring.render_recipe_author.key.as_ref().is_some_and(|key| {
                         key.session_generation == self.session_binding_generation
                             && Some(key.project) == self.current_project_id()
                     }) =>
             {
-                self.render_recipe_author.presentation_write_access
+                self.authoring.render_recipe_author.presentation_write_access
             }
             _ => false,
         }
     }
     pub(super) fn invalidate_render_recipe_author_projection(&mut self) {
-        self.render_recipe_author.key = None;
-        self.render_recipe_author.snapshot = None;
-        self.render_recipe_author.author_hash = None;
-        self.render_recipe_author.error = None;
-        self.render_recipe_author.models.clear();
-        self.render_recipe_author.environments.clear();
+        self.authoring.render_recipe_author.key = None;
+        self.authoring.render_recipe_author.snapshot = None;
+        self.authoring.render_recipe_author.author_hash = None;
+        self.authoring.render_recipe_author.error = None;
+        self.authoring.render_recipe_author.models.clear();
+        self.authoring.render_recipe_author.environments.clear();
     }
     pub(super) fn render_recipe_author_queued(&self) -> bool {
-        self.render_recipe_author.queued.is_some()
+        self.authoring.render_recipe_author.queued.is_some()
     }
     pub(super) fn start_queued_render_recipe_author(&mut self) -> Option<ProjectControllerOutcome> {
         if self.tasks.is_pending() || self.background_read_in_flight() {
             return None;
         }
-        let request = self.render_recipe_author.queued.take()?;
+        let request = self.authoring.render_recipe_author.queued.take()?;
         let version = request.version;
         let request_lease = request.lease;
         let outcome = self.apply_render_recipe_author(request);
         if outcome.error_code.is_some() {
-            self.render_recipe_author.receipt = Some((
+            self.authoring.render_recipe_author.receipt = Some((
                 version,
                 request_lease,
                 RecipeSubmissionResult::Rejected(outcome.status.clone()),
@@ -298,8 +298,8 @@ impl ProjectController {
     pub(super) fn start_render_recipe_author_read_if_requested(&mut self) -> bool {
         if !self.tasks.is_pending() && self.render_recipe_author_read_requested() {
             self.request_render_recipe_author(
-                self.render_recipe_author.wanted,
-                self.render_recipe_author.lease.unwrap(),
+                self.authoring.render_recipe_author.wanted,
+                self.authoring.render_recipe_author.lease.unwrap(),
             );
             return self.tasks.is_pending();
         }
@@ -308,15 +308,15 @@ impl ProjectController {
     pub(super) fn render_recipe_author_read_requested(&self) -> bool {
         // wanted 是可保留的视图意图，不是后台任务。离开配方后不得反复读取，
         // 否则完成端按 inactive 来源退休，snapshot 仍为空，又会重新排队并阻塞当前作者。
-        self.render_recipe_author
+        self.authoring.render_recipe_author
             .wanted
             .is_some_and(|asset| self.active_document() == Some((asset, EditorKind::RenderRecipe)))
             && self
-                .render_recipe_author
+                .authoring.render_recipe_author
                 .lease
                 .is_some_and(|lease| lease.session_generation == self.session_binding_generation)
-            && self.render_recipe_author.snapshot.is_none()
-            && self.render_recipe_author.error.is_none()
+            && self.authoring.render_recipe_author.snapshot.is_none()
+            && self.authoring.render_recipe_author.error.is_none()
     }
     pub fn recover_render_recipe_write_and_reset_history(&mut self) -> ProjectControllerOutcome {
         if self.has_pending_operation() {
@@ -325,7 +325,7 @@ impl ProjectController {
                 "等待当前任务后恢复配方发布",
             );
         }
-        let Some(owner) = self.render_recipe_author.unknown.clone() else {
+        let Some(owner) = self.authoring.render_recipe_author.unknown.clone() else {
             return outcome("没有未知配方写入owner");
         };
         if owner.session_edit {
@@ -391,7 +391,7 @@ impl ProjectController {
                 "等待项目操作完成后核实配方写入结果",
             );
         }
-        let Some(owner) = self.render_recipe_author.unknown.clone() else {
+        let Some(owner) = self.authoring.render_recipe_author.unknown.clone() else {
             return outcome("没有未知配方写入结果");
         };
         let Some(ticket) = owner.ticket.clone() else {
@@ -453,7 +453,7 @@ impl ProjectController {
         result: Result<cell_project::ProjectPreparedCommandOutcome, ProjectSessionPortError>,
     ) -> ProjectControllerOutcome {
         if !self
-            .render_recipe_author
+            .authoring.render_recipe_author
             .unknown
             .as_ref()
             .is_some_and(|current| Arc::ptr_eq(current, &owner))
@@ -484,8 +484,8 @@ impl ProjectController {
             }
         };
         let applied = matches!(&feedback, RecipeSubmissionResult::Applied);
-        self.render_recipe_author.unknown = None;
-        self.render_recipe_author.receipt = Some((owner.version, owner.lease, feedback));
+        self.authoring.render_recipe_author.unknown = None;
+        self.authoring.render_recipe_author.receipt = Some((owner.version, owner.lease, feedback));
         let current = self
             .session
             .as_ref()
@@ -508,7 +508,7 @@ impl ProjectController {
         }
     }
     pub fn can_recover_render_recipe_write(&self) -> bool {
-        self.render_recipe_author
+        self.authoring.render_recipe_author
             .unknown
             .as_ref()
             .is_some_and(|owner| {
@@ -516,22 +516,22 @@ impl ProjectController {
             })
     }
     pub fn has_unknown_render_recipe_write(&self) -> bool {
-        self.render_recipe_author.unknown.is_some()
+        self.authoring.render_recipe_author.unknown.is_some()
     }
     pub fn cached_render_recipe_author(
         &self,
         asset: AssetId,
     ) -> Option<&cell_project::ProjectAuthorDocument> {
-        self.render_recipe_author.key.as_ref().filter(|key| {
+        self.authoring.render_recipe_author.key.as_ref().filter(|key| {
             key.asset == asset
                 && Some(key.project) == self.current_project_id()
                 && key.session_generation == self.session_binding_generation
                 && Some(key.revision) == self.document_revision
         })?;
-        self.render_recipe_author.snapshot.as_ref()
+        self.authoring.render_recipe_author.snapshot.as_ref()
     }
     pub fn render_recipe_author_frame(&self, asset: AssetId) -> Option<RecipeInspectorFrame<'_>> {
-        let key = self.render_recipe_author.key.as_ref().filter(|key| {
+        let key = self.authoring.render_recipe_author.key.as_ref().filter(|key| {
             key.asset == asset
                 && Some(key.project) == self.current_project_id()
                 && key.session_generation == self.session_binding_generation
@@ -543,13 +543,13 @@ impl ProjectController {
             author: self.cached_render_recipe_author(asset),
             writable: self.recipe_write_access(),
             pending: self.has_pending_operation()
-                || self.render_recipe_author.queued.is_some()
+                || self.authoring.render_recipe_author.queued.is_some()
                 || self.has_unknown_render_recipe_write(),
-            error: self.render_recipe_author.error.as_deref(),
+            error: self.authoring.render_recipe_author.error.as_deref(),
             lease: key.lease,
-            models: &self.render_recipe_author.models,
-            environments: &self.render_recipe_author.environments,
-            options_generation: self.render_recipe_author.options_generation,
+            models: &self.authoring.render_recipe_author.models,
+            environments: &self.authoring.render_recipe_author.environments,
+            options_generation: self.authoring.render_recipe_author.options_generation,
             capability: if cfg!(feature = "pathtrace") {
                 "光栅预览显示模型、相机与环境；界面光追仅执行原始采样（降噪 Off），保存的 OIDN 选项当前不在界面执行"
             } else {
@@ -565,13 +565,13 @@ impl ProjectController {
         if let Err(error) = &result {
             self.trace_recipe_read_busy("recipe-author-read-result", error);
         }
-        self.render_recipe_author.reading = false;
-        if self.render_recipe_author.wanted != Some(key.asset)
-            || self.render_recipe_author.key.as_ref() != Some(&key)
+        self.authoring.render_recipe_author.reading = false;
+        if self.authoring.render_recipe_author.wanted != Some(key.asset)
+            || self.authoring.render_recipe_author.key.as_ref() != Some(&key)
             || self.active_document() != Some((key.asset, EditorKind::RenderRecipe))
         {
-            self.render_recipe_author.key = None;
-            self.render_recipe_author.snapshot = None;
+            self.authoring.render_recipe_author.key = None;
+            self.authoring.render_recipe_author.snapshot = None;
             return outcome("渲染配方读取来源已退休");
         }
         let live = self.recipe_read_key(key.asset);
@@ -579,8 +579,8 @@ impl ProjectController {
             self.trace_recipe_read_busy("recipe-author-tail-key", error);
         }
         if live.as_ref() != Ok(&key) {
-            self.render_recipe_author.key = None;
-            self.render_recipe_author.snapshot = None;
+            self.authoring.render_recipe_author.key = None;
+            self.authoring.render_recipe_author.snapshot = None;
             return outcome("渲染配方读取来源已退休");
         }
         match result {
@@ -592,32 +592,32 @@ impl ProjectController {
                 // The completed read has just revalidated live authorization and the exact
                 // author/key. Adopt its view revision without weakening cached PR filters.
                 self.document_revision = Some(key.revision);
-                self.render_recipe_author.models = projection.models;
-                self.render_recipe_author.environments = projection.environments;
-                self.render_recipe_author.options_generation = self
-                    .render_recipe_author
+                self.authoring.render_recipe_author.models = projection.models;
+                self.authoring.render_recipe_author.environments = projection.environments;
+                self.authoring.render_recipe_author.options_generation = self
+                    .authoring.render_recipe_author
                     .options_generation
                     .checked_add(1)
                     .expect("recipe options generation exhausted");
-                self.render_recipe_author.author_hash =
+                self.authoring.render_recipe_author.author_hash =
                     Some(db::BlobId::for_bytes(&projection.author.document.bytes));
-                self.render_recipe_author.snapshot = Some(projection.author);
-                self.render_recipe_author.error = None;
+                self.authoring.render_recipe_author.snapshot = Some(projection.author);
+                self.authoring.render_recipe_author.error = None;
                 outcome("渲染配方作者参数已就绪")
             }
             Err(error)
                 if error.code() == ProjectSessionErrorCode::Busy
-                    && self.render_recipe_author.retries < 8 =>
+                    && self.authoring.render_recipe_author.retries < 8 =>
             {
-                self.render_recipe_author.retries += 1;
+                self.authoring.render_recipe_author.retries += 1;
                 outcome("渲染配方作者读取等待会话就绪…")
             }
             Err(error) => {
-                self.render_recipe_author.error = Some(error.to_string());
+                self.authoring.render_recipe_author.error = Some(error.to_string());
                 scene_port_outcome(error)
             }
             Ok(_) => {
-                self.render_recipe_author.error = Some("渲染配方作者读取身份不一致".into());
+                self.authoring.render_recipe_author.error = Some("渲染配方作者读取身份不一致".into());
                 scene_controller_error(
                     ProjectSessionErrorCode::RevisionConflict,
                     "渲染配方作者读取身份不一致",
@@ -629,7 +629,7 @@ impl ProjectController {
         &mut self,
         request: RecipeApplyRequest,
     ) -> ProjectControllerOutcome {
-        if self.render_recipe_author.unknown.is_some() {
+        if self.authoring.render_recipe_author.unknown.is_some() {
             return scene_controller_error(
                 ProjectSessionErrorCode::RecoveryRequired,
                 "配方写入结果未知，保留原会话与命令见证，不能盲重试",
@@ -645,11 +645,11 @@ impl ProjectController {
             return scene_controller_error(ProjectSessionErrorCode::ReadOnly, "项目不可写");
         }
         let version = request.version;
-        let same = self.render_recipe_author.lease == Some(request.lease)
-            && request.options_generation == self.render_recipe_author.options_generation
+        let same = self.authoring.render_recipe_author.lease == Some(request.lease)
+            && request.options_generation == self.authoring.render_recipe_author.options_generation
             && self.active_document() == Some((version.asset, EditorKind::RenderRecipe))
             && self
-                .render_recipe_author
+                .authoring.render_recipe_author
                 .snapshot
                 .as_ref()
                 .is_some_and(|author| {
@@ -659,7 +659,7 @@ impl ProjectController {
                         && author.document.revision == version.author_revision
                 })
             && if self.background_read_in_flight() {
-                self.render_recipe_author.key.as_ref().is_some_and(|key| {
+                self.authoring.render_recipe_author.key.as_ref().is_some_and(|key| {
                     key.project == version.project
                         && key.asset == version.asset
                         && key.revision == version.project_revision
@@ -667,7 +667,7 @@ impl ProjectController {
                 })
             } else {
                 self.recipe_read_key(version.asset)
-                    .is_ok_and(|key| self.render_recipe_author.key.as_ref() == Some(&key))
+                    .is_ok_and(|key| self.authoring.render_recipe_author.key.as_ref() == Some(&key))
             };
         if !same {
             return scene_controller_error(
@@ -677,7 +677,7 @@ impl ProjectController {
         }
         self.cancel_background_reads();
         if self.background_read_in_flight() {
-            self.render_recipe_author.queued = Some(request);
+            self.authoring.render_recipe_author.queued = Some(request);
             return outcome("正在结束预览读取，然后应用已确认的渲染配方参数…");
         }
         let session = self.session.clone().expect("validated session");
@@ -739,7 +739,7 @@ impl ProjectController {
                 ticket,
                 result: Err(error),
             } => {
-                self.render_recipe_author.unknown = Some(Arc::new(UnknownRecipeWrite {
+                self.authoring.render_recipe_author.unknown = Some(Arc::new(UnknownRecipeWrite {
                     recovery_completed: std::sync::atomic::AtomicBool::new(false),
                     session,
                     version,
@@ -767,7 +767,7 @@ impl ProjectController {
                         )
                     }) || session.current_explorer_snapshot().is_err())
                 {
-                    self.render_recipe_author.unknown = Some(Arc::new(UnknownRecipeWrite {
+                    self.authoring.render_recipe_author.unknown = Some(Arc::new(UnknownRecipeWrite {
                         recovery_completed: std::sync::atomic::AtomicBool::new(false),
                         session,
                         version,
@@ -807,7 +807,7 @@ impl ProjectController {
                 }
             }
         };
-        self.render_recipe_author.receipt = Some((version, lease, feedback));
+        self.authoring.render_recipe_author.receipt = Some((version, lease, feedback));
         if published && current_session {
             self.invalidate_render_recipe_author_projection();
         }
@@ -816,7 +816,7 @@ impl ProjectController {
     pub(crate) fn take_render_recipe_author_receipt(
         &mut self,
     ) -> Option<(RecipeAuthorVersion, RecipeViewLease, RecipeSubmissionResult)> {
-        self.render_recipe_author.receipt.take()
+        self.authoring.render_recipe_author.receipt.take()
     }
 }
 fn recipe_error(
@@ -989,7 +989,7 @@ mod recovery_tests {
             assert!(outcomes.iter().any(|outcome| outcome.error_code.is_some()));
             assert_eq!(session.history_state().unwrap(), history);
             assert!(controller.has_unknown_render_recipe_write());
-            let owner = controller.render_recipe_author.unknown.clone().unwrap();
+            let owner = controller.authoring.render_recipe_author.unknown.clone().unwrap();
             // Only callback routing is injected; the Core's real Applying recovery is tested by its owner.
             let outcome = controller.finish_recipe_outcome(
                 owner,

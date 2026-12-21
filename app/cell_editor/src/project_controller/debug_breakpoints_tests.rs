@@ -324,7 +324,7 @@ fn current_provider_save_close_reopen_preserves_personal_state_and_author_histor
         controller.open_project_path_with_access(&path, "reopen", ProjectAccessMode::Writable);
     assert!(initial.error_code.is_none(), "{}", initial.status);
     assert!(
-        controller.browser_state_writer.is_idle(),
+        controller.browser_state.browser_state_writer.is_idle(),
         "the lifecycle flush must have completed"
     );
     pump(&mut controller, |c| !c.has_pending_operation() && ready(c));
@@ -361,7 +361,7 @@ fn breakpoint_load_completion_wakes_without_polling_or_ui_frames() {
         let _ = notified.send(());
     }));
     controller.poll_async();
-    assert!(controller.debug_breakpoints.loads.is_pending());
+    assert!(controller.authoring.debug_breakpoints.loads.is_pending());
     assert!(controller.breakpoint_load_pending());
     assert!(controller.needs_background_poll());
     assert!(
@@ -556,7 +556,7 @@ fn older_writer_receipt_and_unrelated_keys_cannot_acknowledge_newer_model() {
 fn same_project_reopen_retires_delayed_load_and_its_failure() {
     let (_root, provider, mut controller, _path) = fixture();
     let old = controller
-        .debug_breakpoints
+        .authoring.debug_breakpoints
         .current
         .as_ref()
         .unwrap()
@@ -564,11 +564,11 @@ fn same_project_reopen_retires_delayed_load_and_its_failure() {
     let (release, receive) = mpsc::channel();
     *provider.read_gate.lock().unwrap() = Some(receive);
     controller.poll_async();
-    assert!(controller.debug_breakpoints.loads.is_pending());
+    assert!(controller.authoring.debug_breakpoints.loads.is_pending());
     let session = controller.session.as_ref().unwrap().clone();
     install(&mut controller, session);
     let new = controller
-        .debug_breakpoints
+        .authoring.debug_breakpoints
         .current
         .as_ref()
         .unwrap()
@@ -588,7 +588,7 @@ fn same_project_reopen_retires_delayed_load_and_its_failure() {
     pump(&mut controller, ready);
     assert_eq!(
         controller
-            .debug_breakpoints
+            .authoring.debug_breakpoints
             .current
             .as_ref()
             .unwrap()

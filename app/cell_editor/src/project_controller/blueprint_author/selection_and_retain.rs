@@ -6,7 +6,7 @@ impl ProjectController {
     pub fn blueprint_graph_target(&self) -> Option<GraphTarget> {
         self.current_project_id()
             .zip(self.active_document().map(|(asset, _)| asset))
-            .and_then(|key| self.blueprint_author.graph_targets.get(&key).copied())
+            .and_then(|key| self.authoring.blueprint_author.graph_targets.get(&key).copied())
     }
     /// View routing only. The owning Adapter validates graph existence and permissions.
     pub fn select_blueprint_graph_target(&mut self, graph: GraphTarget) -> bool {
@@ -19,21 +19,21 @@ impl ProjectController {
         if self.blueprint_graph_target() == Some(graph) {
             return false;
         }
-        self.blueprint_author.graph_targets.insert(key, graph);
-        self.blueprint_author.snapshot = None;
-        self.blueprint_author.attempted = None;
-        self.blueprint_author.selected = None;
-        self.blueprint_author.selected_nodes.clear();
-        self.blueprint_author.created_selection = None;
-        self.blueprint_author.applied_receipt = None;
-        self.blueprint_author.error = None;
+        self.authoring.blueprint_author.graph_targets.insert(key, graph);
+        self.authoring.blueprint_author.snapshot = None;
+        self.authoring.blueprint_author.attempted = None;
+        self.authoring.blueprint_author.selected = None;
+        self.authoring.blueprint_author.selected_nodes.clear();
+        self.authoring.blueprint_author.created_selection = None;
+        self.authoring.blueprint_author.applied_receipt = None;
+        self.authoring.blueprint_author.error = None;
         // The complete key retires presentation. Do not bump the shared dispatch guard:
         // that would cancel a confirmed write still preparing on the worker.
         true
     }
 
     pub(in crate::project_controller) fn blueprint_author_has_error(&self) -> bool {
-        self.blueprint_author.error.is_some()
+        self.authoring.blueprint_author.error.is_some()
     }
 
     pub(super) fn blueprint_key(&self) -> Option<(ProjectId, AssetId, u64, Option<GraphTarget>)> {
@@ -43,12 +43,12 @@ impl ProjectController {
                 kind,
                 EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab | EditorKind::Effect
             ) && (self
-                .blueprint_author
+                .authoring.blueprint_author
                 .graph_targets
                 .get(&(self.current_project_id()?, asset))
                 .is_some_and(|target| matches!(target, GraphTarget::Definition { .. }))
                 || self
-                    .blueprint_author
+                    .authoring.blueprint_author
                     .owner_graph_requested
                     .contains(&(self.current_project_id()?, asset))))
         {
@@ -63,7 +63,7 @@ impl ProjectController {
     }
     pub fn blueprint_snapshot(&self) -> Option<&BlueprintAuthorSnapshot> {
         let key = self.blueprint_key()?;
-        self.blueprint_author.snapshot.as_deref().filter(|s| {
+        self.authoring.blueprint_author.snapshot.as_deref().filter(|s| {
             (
                 s.project,
                 s.asset,
@@ -79,10 +79,10 @@ impl ProjectController {
         asset: AssetId,
         current: &ProjectExplorerSnapshot,
     ) -> bool {
-        let Some(snapshot) = self.blueprint_author.snapshot.as_ref() else {
+        let Some(snapshot) = self.authoring.blueprint_author.snapshot.as_ref() else {
             return false;
         };
-        if self.blueprint_author.pending_edit || self.blueprint_author.error.is_some() {
+        if self.authoring.blueprint_author.pending_edit || self.authoring.blueprint_author.error.is_some() {
             return false;
         }
         let target_revision = ProjectRevision::new(current.generation);
@@ -91,7 +91,7 @@ impl ProjectController {
             && snapshot.project_revision == target_revision
         {
             let graph = snapshot.graph;
-            self.blueprint_author.attempted =
+            self.authoring.blueprint_author.attempted =
                 Some((current.project_id, asset, current.generation, Some(graph)));
             return true;
         }
@@ -142,20 +142,20 @@ impl ProjectController {
         }
         let graph = snapshot.graph;
         Arc::make_mut(
-            self.blueprint_author
+            self.authoring.blueprint_author
                 .snapshot
                 .as_mut()
                 .expect("checked snapshot"),
         )
         .project_revision = target_revision;
-        self.blueprint_author.attempted =
+        self.authoring.blueprint_author.attempted =
             Some((current.project_id, asset, current.generation, Some(graph)));
         true
     }
     pub fn blueprint_applied_receipt(
         &self,
     ) -> Option<crate::blueprint_actions::BlueprintAppliedReceipt> {
-        let receipt = self.blueprint_author.applied_receipt?;
+        let receipt = self.authoring.blueprint_author.applied_receipt?;
         self.blueprint_edit_context()
             .filter(|current| *current == receipt.after)
             .map(|_| receipt)
@@ -178,7 +178,7 @@ impl ProjectController {
         };
         // Navigation retains the previous graph's declarations. They can prove the
         // owner revision of a submitted edit, but cannot supply the new graph's body.
-        let baseline = self.blueprint_author.snapshot.as_deref();
+        let baseline = self.authoring.blueprint_author.snapshot.as_deref();
         let Some(baseline) = baseline else {
             return false;
         };
@@ -223,12 +223,12 @@ impl ProjectController {
             || author.baseline.project_revision() != result.revision
             || author.baseline.document_revision() != *after
             || author.dirty != *dirty
-            || self.blueprint_author.read_lease
+            || self.authoring.blueprint_author.read_lease
                 != Some((self.session_binding_generation, Some(from)))
         {
             return false;
         }
-        let Some(snapshot) = self.blueprint_author.snapshot.as_deref() else {
+        let Some(snapshot) = self.authoring.blueprint_author.snapshot.as_deref() else {
             // Keep the selected graph and reacquire it from the accepted owner.
             return source.current_revision().ok() == Some(result.revision)
                 && self.reload_accepted_blueprint_owner(result.revision);
@@ -286,7 +286,7 @@ impl ProjectController {
             return self.reload_accepted_blueprint_owner(result.revision);
         }
         let snapshot = Arc::make_mut(
-            self.blueprint_author
+            self.authoring.blueprint_author
                 .snapshot
                 .as_mut()
                 .expect("checked snapshot"),
@@ -335,8 +335,8 @@ impl ProjectController {
         snapshot.project_revision = result.revision;
         snapshot.document_revision = *after;
         snapshot.dirty = author.dirty;
-        self.blueprint_author.read_lease = Some((self.session_binding_generation, Some(to)));
-        self.blueprint_author.applied_receipt =
+        self.authoring.blueprint_author.read_lease = Some((self.session_binding_generation, Some(to)));
+        self.authoring.blueprint_author.applied_receipt =
             Some(crate::blueprint_actions::BlueprintAppliedReceipt {
                 before: before_context,
                 after: BlueprintEditContext {
@@ -345,10 +345,10 @@ impl ProjectController {
                     ..before_context
                 },
             });
-        self.blueprint_author.attempted =
+        self.authoring.blueprint_author.attempted =
             Some((project, asset, result.revision.value(), Some(target)));
         self.document_revision = Some(result.revision);
-        self.blueprint_author.error = None;
+        self.authoring.blueprint_author.error = None;
         true
     }
 
@@ -379,7 +379,7 @@ impl ProjectController {
         let Some((project, asset, _, Some(graph))) = self.blueprint_key() else {
             return;
         };
-        let Some(snapshot) = self.blueprint_author.snapshot.as_mut() else {
+        let Some(snapshot) = self.authoring.blueprint_author.snapshot.as_mut() else {
             return;
         };
         let Some(source) = self.session.as_ref().and_then(|s| s.document_session()) else {
@@ -399,7 +399,7 @@ impl ProjectController {
             || author.baseline.project_revision() != result.revision
             || author.baseline.document_revision() != snapshot.document_revision
             || author.dirty
-            || self.blueprint_author.read_lease
+            || self.authoring.blueprint_author.read_lease
                 != Some((self.session_binding_generation, Some(from)))
             || source.current_revision().ok() != Some(result.revision)
         {
@@ -412,8 +412,8 @@ impl ProjectController {
         let snapshot = Arc::make_mut(snapshot);
         snapshot.project_revision = result.revision;
         snapshot.dirty = false;
-        self.blueprint_author.read_lease = Some((self.session_binding_generation, Some(to)));
-        self.blueprint_author.attempted =
+        self.authoring.blueprint_author.read_lease = Some((self.session_binding_generation, Some(to)));
+        self.authoring.blueprint_author.attempted =
             Some((project, asset, result.revision.value(), Some(graph)));
     }
 
@@ -422,20 +422,20 @@ impl ProjectController {
     /// on that graph; no command or stale view becomes authorized during the read.
     pub(super) fn reload_accepted_blueprint_owner(&mut self, revision: ProjectRevision) -> bool {
         self.document_revision = Some(revision);
-        self.blueprint_author.attempted = None;
-        self.blueprint_author.applied_receipt = None;
+        self.authoring.blueprint_author.attempted = None;
+        self.authoring.blueprint_author.applied_receipt = None;
         true
     }
     pub fn blueprint_selected_node(&self) -> Option<NodeId> {
         self.blueprint_snapshot()
-            .and(self.blueprint_author.selected)
+            .and(self.authoring.blueprint_author.selected)
     }
     pub fn blueprint_select_node(&mut self, node: Option<NodeId>) -> ProjectControllerOutcome {
         self.blueprint_select_nodes(node.into_iter().collect(), node)
     }
     pub fn blueprint_selected_nodes(&self) -> Vec<NodeId> {
         self.blueprint_snapshot()
-            .map(|_| self.blueprint_author.selected_nodes.clone())
+            .map(|_| self.authoring.blueprint_author.selected_nodes.clone())
             .unwrap_or_default()
     }
     pub fn blueprint_select_nodes(
@@ -458,11 +458,11 @@ impl ProjectController {
         }) {
             return outcome("蓝图节点已不可用");
         }
-        self.blueprint_author.selected = primary
+        self.authoring.blueprint_author.selected = primary
             .filter(|id| nodes.contains(id))
             .or_else(|| nodes.last().copied());
-        self.blueprint_author.selected_nodes = nodes;
-        self.blueprint_author.created_selection = None;
+        self.authoring.blueprint_author.selected_nodes = nodes;
+        self.authoring.blueprint_author.created_selection = None;
         outcome("已选择蓝图节点")
     }
     /// Immutable author fragment; copying also works in an authorized read-only session.
@@ -482,8 +482,8 @@ impl ProjectController {
         if self.blueprint_key().is_none() {
             return "从 Projects 打开 Blueprint 资源".into();
         }
-        if self.blueprint_author.attempted == self.blueprint_key()
-            && let Some(error) = &self.blueprint_author.error
+        if self.authoring.blueprint_author.attempted == self.blueprint_key()
+            && let Some(error) = &self.authoring.blueprint_author.error
         {
             return error.clone();
         }

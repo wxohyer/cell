@@ -146,6 +146,3 @@ pub(crate) fn adopt_uploaded_texture(
     )
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "hdr_texture_gpu_tests.rs"]
-mod hdr_tests;

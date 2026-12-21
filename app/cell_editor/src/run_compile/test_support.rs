@@ -18,30 +18,3 @@ pub(crate) fn public_signature(
     Ok(signature)
 }
 
-/// A complete current Program for a fresh import fixture. Comparison tests use
-/// the retained author's graph data rather than regenerate these persistent IDs.
-pub(crate) fn encode_graph_for_import(graph: &blueprint_editor::BlueprintEditor) -> Vec<u8> {
-    use blueprint_editor::*;
-    use cell_id::{IdGeneratorExt, SystemIdGenerator};
-    let mut ids = SystemIdGenerator;
-    let mut definition = BlueprintDefinition::new(ids.generate());
-    let graph_id = ids.generate();
-    definition.graphs.push(GraphDefinition {
-        id: graph_id,
-        name: "Main".into(),
-        locals: Vec::new(),
-        data: graph.to_graph_data().unwrap(),
-    });
-    definition.main_event_graph = Some(graph_id);
-    encode_program(&BlueprintProgramDocument::new(
-        BehaviorAttachment::from_inline(
-            ids.generate(),
-            EmbeddedBehavior {
-                definition,
-                slot: Default::default(),
-            },
-        ),
-        graph_id,
-    ))
-    .unwrap()
-}

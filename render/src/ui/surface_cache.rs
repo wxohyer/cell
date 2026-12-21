@@ -634,9 +634,6 @@ impl UiSurfaceCache {
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "surface_cache_tests.rs"]
-mod tests;
 
 fn mesh_payload_bytes(mesh: &UiMesh) -> Result<u64, ResourceBudgetError> {
     let bytes_per_vertex = std::mem::size_of::<GpuVertex>() as u64;

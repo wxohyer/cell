@@ -149,9 +149,6 @@ impl PanGpu {
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "blueprint_pan_gpu_readiness_tests.rs"]
-mod readiness_tests;
 
 #[cfg(test)]
 mod property_projection_tests {

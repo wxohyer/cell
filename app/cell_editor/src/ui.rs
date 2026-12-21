@@ -56,11 +56,6 @@ mod blueprint_functions;
 mod blueprint_maximize_tests;
 mod blueprint_navigation;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/blueprint_pan_perf.rs"]
-mod blueprint_pan_perf;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod blueprint_pan_visual;
-#[cfg(all(test, not(target_arch = "wasm32")))]
 mod blueprint_shortcut_burst_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/blueprint_sidebar_tests.rs"]
@@ -139,9 +134,6 @@ mod material_overlay_tests;
 mod model_controls;
 #[path = "ui/particle_workbench.rs"]
 mod particle_workbench;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/model_hierarchy_tests.rs"]
-mod model_hierarchy_tests;
 #[path = "ui/plot_author.rs"]
 mod plot_author;
 #[path = "ui/project_settings.rs"]

@@ -716,7 +716,6 @@ name = "cell_audio"
 version = "0.1.0"
 dependencies = [
  "cpal",
- "js-sys",
  "kira",
  "symphonia",
  "wasm-bindgen",
@@ -830,7 +829,6 @@ dependencies = [
  "cell_project",
  "cell_publish",
  "cell_release",
- "cell_resources",
  "cell_runtime",
  "cell_semantics",
  "cell_storage",
@@ -841,7 +839,6 @@ dependencies = [
  "db",
  "editor_resources",
  "editor_ui_shared",
- "effect_render_shared",
  "eui",
  "eui_components",
  "eui_project",
@@ -911,13 +908,11 @@ dependencies = [
  "cell_project",
  "cell_publish",
  "cell_release",
- "cell_resources",
  "cell_runtime",
  "cell_semantics",
  "cell_storage",
  "cell_ui",
  "cell_ui_eui",
- "crc32fast",
  "db",
  "eui",
  "image",
@@ -928,7 +923,6 @@ dependencies = [
  "scene_editor",
  "serde",
  "serde_json",
- "sha2",
  "tempfile",
  "ui_editor",
  "uuid",
@@ -940,7 +934,6 @@ name = "cell_editor_protocol"
 version = "0.1.0"
 dependencies = [
  "cell_blueprint_function",
- "cell_id",
  "serde",
  "serde_json",
 ]
@@ -1115,8 +1108,6 @@ name = "cell_publish"
 version = "0.1.0"
 dependencies = [
  "blueprint",
- "blueprint_compiler",
- "blueprint_definition",
  "blueprint_editor",
  "blueprint_program_codec",
  "cell_3d",
@@ -1909,10 +1900,7 @@ dependencies = [
 name = "effect_render_shared"
 version = "0.1.0"
 dependencies = [
- "cell_3d",
  "cell_player",
- "db",
- "render",
 ]
 
 [[package]]
@@ -2043,7 +2031,6 @@ dependencies = [
  "fontdb",
  "harfrust",
  "image",
- "log",
  "lru",
  "math",
  "serde_json",
@@ -2061,13 +2048,8 @@ version = "0.1.0"
 dependencies = [
  "cell_id",
  "cell_project",
- "cell_storage",
  "db",
- "eui",
  "eui_components",
- "pollster",
- "serde",
- "serde_json",
  "tempfile",
 ]
 
@@ -4193,7 +4175,6 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 name = "render"
 version = "0.1.0"
 dependencies = [
- "ahash",
  "anyhow",
  "bytemuck",
  "cell_3d",
@@ -4421,13 +4402,11 @@ dependencies = [
  "cell_player",
  "cell_project",
  "cell_semantics",
- "cell_storage",
  "db",
  "editor_resources",
  "editor_ui_shared",
  "eui",
  "eui_components",
- "eui_winit",
  "input",
  "math",
  "pollster",
@@ -4435,7 +4414,6 @@ dependencies = [
  "scene_editor",
  "scene_view",
  "serde_json",
- "wgpu",
 ]
 
 [[package]]

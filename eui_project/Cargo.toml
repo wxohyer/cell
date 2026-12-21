@@ -7,15 +7,10 @@ readme = "README.md"
 
 [dependencies]
 cell_project = { workspace = true }
-cell_storage = { workspace = true }
-eui = { path = "../eui" }
 eui_components = { workspace = true }
 db = { path = "../db" }
-serde = { workspace = true }
-serde_json = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-pollster = { workspace = true }
 
 [dev-dependencies]
 cell_id = { workspace = true }

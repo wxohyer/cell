@@ -16,7 +16,6 @@ cell_permission = { workspace = true }
 cell_semantics = { workspace = true }
 cell_storage = { workspace = true }
 chrono = { workspace = true }
-crc32fast = { workspace = true }
 db = { path = "../db" }
 flate2 = { workspace = true }
 serde = { workspace = true }
@@ -47,6 +46,7 @@ wasm-bindgen-futures = "0.4"
 web-sys = { workspace = true, features = ["Window"] }
 
 [dev-dependencies]
+crc32fast = { workspace = true }
 cell_content = { workspace = true }
 tempfile = { workspace = true }
 

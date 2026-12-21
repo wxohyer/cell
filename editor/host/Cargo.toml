@@ -24,21 +24,17 @@ cell_permission = { workspace = true }
 cell_player = { workspace = true, default-features = false, features = ["functions"] }
 cell_project = { workspace = true }
 cell_publish = { workspace = true }
-cell_resources = { workspace = true }
 cell_runtime = { workspace = true }
 cell_semantics = { workspace = true }
 cell_storage = { workspace = true }
 cell_ui_eui = { workspace = true }
-crc32fast = { workspace = true }
 db = { workspace = true }
 eui = { path = "../../eui", default-features = false }
 image = { workspace = true, features = ["png"] }
 log = { workspace = true }
-math = { path = "../../math" }
 scene_editor = { path = "../../editor/scene" }
 serde = { workspace = true }
 serde_json = { workspace = true }
-sha2 = { workspace = true }
 ui_editor = { path = "../../editor/ui" }
 uuid = { workspace = true, features = ["v4", "js"] }
 web-time = { workspace = true }
@@ -50,6 +46,7 @@ libc = { workspace = true }
 pollster = { workspace = true }
 
 [dev-dependencies]
+math = { path = "../../math" }
 cell_release = { workspace = true }
 cell_ui = { workspace = true }
 tempfile = { workspace = true }

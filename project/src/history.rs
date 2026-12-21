@@ -33,7 +33,6 @@ pub use settings::{
 #[path = "asset_query.rs"]
 mod asset_query;
 #[allow(unused_imports)]
-pub(crate) use asset_query::bounded_json;
 pub use asset_query::{
     ASSET_QUERY_MAX_BYTES, ASSET_QUERY_MAX_LIMIT, ASSET_QUERY_MAX_SCANNED,
     ASSET_QUERY_SCHEMA_VERSION, AuthorizedAssetEntry, ProjectAssetPage, ProjectAssetQuery,

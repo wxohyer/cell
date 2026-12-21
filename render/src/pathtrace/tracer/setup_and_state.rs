@@ -401,7 +401,6 @@ impl PathTracer {
             initial_scene_bytes,
             targets,
             denoised_target: None,
-            gpu_denoise: Mutex::new(None),
             trace_version: 0,
             pending_denoised: None,
             pending_refit: None,
@@ -572,9 +571,6 @@ impl PathTracer {
         self.pending_publication = None;
         self.epoch = self.epoch.wrapping_add(1).max(1);
         self.trace_version = self.trace_version.wrapping_add(1);
-        if let Ok(mut guard) = self.gpu_denoise.lock() {
-            *guard = None;
-        }
         self.needs_gpu_clear = true;
         Ok(())
     }
@@ -586,11 +582,6 @@ impl PathTracer {
         self.pending_publication = None;
         self.epoch = self.epoch.wrapping_add(1).max(1);
         self.trace_version = self.trace_version.wrapping_add(1);
-        if let Ok(mut guard) = self.gpu_denoise.lock()
-            && let Some(ws) = guard.as_mut()
-        {
-            ws.cached_key = None;
-        }
         self.needs_gpu_clear = true;
         Ok(())
     }
@@ -852,15 +843,8 @@ impl PathTracer {
         };
         let image = &upload.image;
         let planes = if image.shadow_catcher.is_some() { 7 } else { 4 };
-        // The previous GPU preview may need all filter passes while the new
-        // image is incomplete. Tiny frames can still run an unfiltered resolve.
         let limits = budget.limits();
-        let mut reserve = size_of::<ResolveParamsGpu>() as u64;
-        let filters = (GpuDenoiseMode::Strong.steps().len() + 2) as u64
-            * size_of::<DenoiseParamsGpu>() as u64;
-        if limits.upload_bytes >= reserve + filters + u64::from(planes * 4) {
-            reserve += filters;
-        }
+        let reserve = size_of::<ResolveParamsGpu>() as u64;
         let cap = budget
             .cpu_prepare_remaining()
             .min(budget.upload_remaining().saturating_sub(reserve))

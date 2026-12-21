@@ -200,12 +200,10 @@ impl HierarchyViews {
             .find(|(_, root, tree, _)| *root == focused || *tree == focused)
             .map(|(kind, _, _, _)| *kind)
     }
-    #[allow(dead_code)]
-    pub fn widget(&self, kind: HierarchyKind) -> eui::WidgetRef {
+        pub fn widget(&self, kind: HierarchyKind) -> eui::WidgetRef {
         Box::new(Hierarchy::new(kind, self.shared.clone()))
     }
-    #[allow(dead_code)]
-    pub fn sync(
+        pub fn sync(
         &self,
         scene: &mut eui::UiScene,
         frame: HierarchyFrame,
@@ -299,8 +297,7 @@ impl HierarchyViews {
         }
     }
 
-    #[allow(dead_code)]
-    pub fn clear_selection(&self, scene: &mut eui::UiScene, kind: HierarchyKind) {
+        pub fn clear_selection(&self, scene: &mut eui::UiScene, kind: HierarchyKind) {
         self.set_selection(scene, kind, &[], None);
     }
     pub fn handle_action(&self, action: &UiAction, scene: &eui::UiScene) -> bool {

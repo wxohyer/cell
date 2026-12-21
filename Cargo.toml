@@ -1,6 +1,19 @@
 [workspace]
 default-members = ["app/cell_editor"]
-exclude = ["vendor/wgpu", "vendor/harfrust", "vendor/skrifa", "vendor/read-fonts"]
+exclude = [
+    "vendor/wgpu",
+    "vendor/harfrust",
+    "vendor/skrifa",
+    "vendor/read-fonts",
+    "arena/sdf",
+    "arena/gaussian_splatting",
+    "arena/fire_lab",
+    "arena/fluid_lab",
+    "arena/fire_editor",
+    "arena/altas",
+    "arena/console",
+    "arena/cell_eui_console",
+]
 members = [
     "id",
     "icons",
@@ -60,14 +73,6 @@ members = [
     "app/cell_editor",
     "app/cell_editor_cli",
     "app/cell",
-    "arena/sdf",
-    "arena/gaussian_splatting",
-    "arena/fire_lab",
-    "arena/fluid_lab",
-    "arena/fire_editor",
-    "arena/altas",
-    "arena/console",
-    "arena/cell_eui_console",
     "examples/animation",
     "examples/blueprint/wasm_functions",
     "examples/blueprint/numeric_functions",
@@ -273,10 +278,6 @@ opt-level = 2
 [profile.dev.package.cell_fire]
 opt-level = 2
 
-[profile.dev.package.cell_fire_lab]
-opt-level = 2
-
-# 浅水试验场在开发构建中也按 60 Hz 的固定步运行。
 [profile.dev.package.cell_fluid]
 opt-level = 3
 
@@ -301,10 +302,6 @@ opt-level = 2
 
 [profile.dev.package.read-fonts]
 opt-level = 2
-
-# Keep the interactive research viewer's 200k+ point CPU ordering responsive in dev builds.
-[profile.dev.package.gaussian_splatting]
-opt-level = 3
 
 # Large 3D imports hash hundreds of MiB in bounded staging; keep debug editor feedback timely.
 [profile.dev.package.sha2]

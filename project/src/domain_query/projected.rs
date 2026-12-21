@@ -119,17 +119,6 @@ pub struct ProjectDomainProjectedView {
     pub coverage: ProjectDomainProjectionCoverage,
 }
 
-impl ProjectDomainProjectedView {
-    #[allow(dead_code)]
-    #[allow(dead_code)]
-    pub(crate) fn mark_read_only(&mut self) {
-        self.read_only = true;
-        for node in &mut self.nodes {
-            node.state.read_only = true;
-        }
-    }
-}
-
 pub(super) struct ProjectedMetadata {
     pub project: ProjectId,
     pub asset: AssetId,
@@ -192,21 +181,6 @@ pub(super) fn validate_projected_size(
         return Err(budget());
     }
     Ok(())
-}
-
-/// Field projection occurs only after complete scope traversal/filtering and before paging.
-#[allow(dead_code)]
-pub(super) fn projected_page(
-    view: ProjectDomainProjectedView,
-    schema: &ProjectDomainSchema,
-    snapshot: SemanticSnapshot,
-    binding: BlobId,
-    offset: usize,
-    limit: u32,
-) -> Result<ProjectDomainProjectedView, ProjectCommandError> {
-    let total = snapshot.nodes.len();
-    let rows = snapshot.nodes.into_iter().skip(offset).take(limit as usize);
-    projected_rows(view, schema, rows, total, binding, offset, limit)
 }
 
 pub(super) fn projected_rows(

@@ -16,7 +16,6 @@ cell_graphics = { workspace = true }
 cell_project = { workspace = true }
 db = { path = "../../db" }
 editor_resources = { path = "../../editor/resources" }
-effect_render_shared = { path = "../effect_runtime" }
 eui = { path = "../../eui" }
 eui_components = { workspace = true }
 eui_winit = { workspace = true }

@@ -584,7 +584,7 @@ impl PathTracer {
         filters: TraceResolveFilters,
     ) -> Result<(), String> {
         let TraceResolveFilters {
-            denoise,
+            denoise: _,
             sharpness,
             background,
             shadow_opacity,
@@ -626,166 +626,6 @@ impl PathTracer {
             &active_src.output_tex
         };
 
-        let run_gpu_denoise = denoise != GpuDenoiseMode::Off
-            && self.denoised_target.is_none()
-            && presented.settings.debug_mode == 0
-            && active_src.layers >= 10;
-
-        let mut ws_guard = self.gpu_denoise.lock().unwrap_or_else(|e| e.into_inner());
-        let mut use_denoised = false;
-        if run_gpu_denoise {
-            let need_alloc = ws_guard
-                .as_ref()
-                .is_none_or(|ws| ws.width != active_src.width || ws.height != active_src.height);
-            if need_alloc {
-                *ws_guard = Some(GpuDenoiseWorkspace::create(
-                    &self.domain,
-                    &self.consumer,
-                    active_src.width,
-                    active_src.height,
-                )?);
-            }
-            if let Some(ws) = ws_guard.as_mut() {
-                ws.pin_frame(pins)?;
-                let cache_key = (
-                    presented.epoch,
-                    self.trace_version,
-                    denoise,
-                    presented.settings.background_mode,
-                );
-                if ws.cached_key != Some(cache_key) {
-                    let steps = denoise.steps();
-                    let pass_count = (steps.len() + 2) as u64;
-                    let dn_u_bytes = size_of::<DenoiseParamsGpu>() as u64;
-                    budget
-                        .reserve_dynamic_upload(dn_u_bytes * pass_count)
-                        .map_err(|e| e.to_string())?;
-
-                    let premult = u32::from(presented.settings.background_mode != 0);
-                    // Bit 1 suppresses fireflies. Bit 2 enables line protection and bounded detail recovery.
-                    let protect_detail = u32::from(denoise == GpuDenoiseMode::Standard);
-                    let dn_flags = premult | (1 << 1) | (protect_detail << 2);
-                    let weights = denoise.weights();
-                    let gx = active_src.width.div_ceil(8);
-                    let gy = active_src.height.div_ceil(8);
-
-                    let dispatch_pass = |encoder: &mut wgpu::CommandEncoder,
-                                         pins: &mut FramePins,
-                                         pipeline: &wgpu::ComputePipeline,
-                                         label: &str,
-                                         step_size: u32,
-                                         in_view: &wgpu::TextureView,
-                                         out_view: &wgpu::TextureView|
-                     -> Result<(), String> {
-                        let params = DenoiseParamsGpu {
-                            dims_step: [active_src.width, active_src.height, step_size, dn_flags],
-                            weights,
-                        };
-                        let u_l = lease(
-                            &self.domain,
-                            &self.consumer,
-                            ResourceClass::Upload,
-                            dn_u_bytes,
-                        )?;
-                        let u_b = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some(label),
-                            contents: bytemuck::bytes_of(&params),
-                            usage: wgpu::BufferUsages::UNIFORM,
-                        });
-                        pins.retain_resource(&u_l).map_err(|e| e.to_string())?;
-                        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                            label: Some(label),
-                            layout: &display.resource.denoise_layout,
-                            entries: &[
-                                wgpu::BindGroupEntry {
-                                    binding: 0,
-                                    resource: u_b.as_entire_binding(),
-                                },
-                                wgpu::BindGroupEntry {
-                                    binding: 1,
-                                    resource: wgpu::BindingResource::TextureView(
-                                        &active_src.output_tex.view,
-                                    ),
-                                },
-                                wgpu::BindGroupEntry {
-                                    binding: 2,
-                                    resource: wgpu::BindingResource::TextureView(
-                                        &active_src.sample_count_tex.view,
-                                    ),
-                                },
-                                wgpu::BindGroupEntry {
-                                    binding: 3,
-                                    resource: wgpu::BindingResource::TextureView(in_view),
-                                },
-                                wgpu::BindGroupEntry {
-                                    binding: 4,
-                                    resource: wgpu::BindingResource::TextureView(out_view),
-                                },
-                            ],
-                        });
-                        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                            label: Some(label),
-                            timestamp_writes: None,
-                        });
-                        pass.set_pipeline(pipeline);
-                        pass.set_bind_group(0, &bg, &[]);
-                        pass.dispatch_workgroups(gx, gy, 1);
-                        Ok(())
-                    };
-
-                    // Pass 0: prepare + firefly clamp + albedo demodulation -> ping
-                    dispatch_pass(
-                        encoder,
-                        pins,
-                        &display.resource.denoise_prepare_pipeline,
-                        "render.pathtrace.denoise_prepare",
-                        1,
-                        &ws.pong.view,
-                        &ws.ping.view,
-                    )?;
-                    let mut current_in_is_pong = false;
-
-                    // Passes 1..N: multi-scale À-Trous wavelet steps
-                    for &step in steps {
-                        let (in_v, out_v) = if current_in_is_pong {
-                            (&ws.pong.view, &ws.ping.view)
-                        } else {
-                            (&ws.ping.view, &ws.pong.view)
-                        };
-                        dispatch_pass(
-                            encoder,
-                            pins,
-                            &display.resource.denoise_step_pipeline,
-                            "render.pathtrace.denoise_step",
-                            step,
-                            in_v,
-                            out_v,
-                        )?;
-                        current_in_is_pong = !current_in_is_pong;
-                    }
-
-                    // Final pass: albedo remodulation + coverage restore
-                    let (in_v, out_v) = if current_in_is_pong {
-                        (&ws.pong.view, &ws.ping.view)
-                    } else {
-                        (&ws.ping.view, &ws.pong.view)
-                    };
-                    dispatch_pass(
-                        encoder,
-                        pins,
-                        &display.resource.denoise_remodulate_pipeline,
-                        "render.pathtrace.denoise_remodulate",
-                        1,
-                        in_v,
-                        out_v,
-                    )?;
-                    ws.result_is_pong = !current_in_is_pong;
-                    ws.cached_key = Some(cache_key);
-                }
-                use_denoised = true;
-            }
-        }
-
         let profile_id = match profile.into() {
             TraceDisplayProfile::Recipe(recipe) => crate::display::profile_index(recipe),
             TraceDisplayProfile::Filmic => 2,
@@ -799,13 +639,12 @@ impl PathTracer {
                 target.format,
                 wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
             );
-        let flags =
-            u32::from(has_catcher) | (u32::from(encode_srgb) << 1) | (u32::from(use_denoised) << 2);
+        let flags = u32::from(has_catcher) | (u32::from(encode_srgb) << 1);
 
         let source_size = (source.texture.width(), source.texture.height());
         let detail = if sharpness > 0.0
             && presented.settings.debug_mode == 0
-            && (use_denoised || self.has_denoised_image())
+            && self.has_denoised_image()
             && target.size == source_size
         {
             sharpness
@@ -873,14 +712,6 @@ impl PathTracer {
         });
         pins.retain_resource(&u_lease).map_err(|e| e.to_string())?;
 
-        let denoised_view = if use_denoised {
-            ws_guard
-                .as_ref()
-                .map_or(&display.resource.dummy_denoised_view, |ws| ws.result_view())
-        } else {
-            &display.resource.dummy_denoised_view
-        };
-
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render.pathtrace.resolve_bg"),
             layout: &display.resource.layout,
@@ -893,14 +724,8 @@ impl PathTracer {
                     binding: 1,
                     resource: wgpu::BindingResource::TextureView(&source.view),
                 },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(denoised_view),
-                },
             ],
         });
-        drop(ws_guard);
-
         let render_pipeline = display.resource.render_pipeline_for(device, target.format);
 
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

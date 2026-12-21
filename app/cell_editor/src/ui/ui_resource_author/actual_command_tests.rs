@@ -787,32 +787,7 @@ mod busy_qualification_tests {
     }
     struct GateProvider {
         inner: DesktopProjectStoreProvider,
-        foreground: std::thread::ThreadId,
         sessions: Mutex<Vec<Arc<ResourceGate>>>,
-    }
-    impl GateProvider {
-        fn wrap(&self, inner: ProjectSessionHandle) -> ProjectSessionHandle {
-            let mut sessions = self.sessions.lock().unwrap();
-            if let Some(existing) = sessions
-                .iter()
-                .find(|gate| ProjectSessionHandle::ptr_eq(&gate.inner, &inner))
-            {
-                return existing.clone();
-            }
-            let gate = Arc::new(ResourceGate {
-                inner,
-                foreground: self.foreground,
-                busy: AtomicBool::new(false),
-                injected: AtomicUsize::new(0),
-                commands: AtomicUsize::new(0),
-                after_reply: AtomicBool::new(false),
-                reply_release: Mutex::new(None),
-                reply_ready: AtomicBool::new(false),
-                phase: Mutex::new("disarmed"),
-            });
-            sessions.push(gate.clone());
-            gate
-        }
     }
     impl ProjectStoreProvider for GateProvider {
         fn capabilities(&self) -> ProjectStoreCapabilities {
@@ -863,7 +838,6 @@ mod busy_qualification_tests {
             inner: DesktopProjectStoreProvider::with_user_state_root(
                 temporary.path().join("user-state"),
             ),
-            foreground: std::thread::current().id(),
             sessions: Mutex::new(Vec::new()),
         });
         crate::project_controller::tests::install_store_provider_for_ui_test(

@@ -8,7 +8,6 @@ use eui::{PointerButton, PointerEventKind, UiEvent, UiEventKind, UiKey, UiModifi
 use math::Vec2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum PointerPhase {
     Begin,
     Update,
@@ -20,7 +19,6 @@ pub enum PointerPhase {
 
 /// 输入适配层的指针快照，保留阶段、位置和归一化按钮信息，不是作品命令。
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[allow(dead_code)]
 pub struct PointerIntent {
     pub phase: PointerPhase,
     pub button: PointerButton,
@@ -49,7 +47,6 @@ pub fn selection_intent(pointer: &PointerIntent) -> SelectionIntent {
 
 /// 输入适配层的滚轮位置与增量；不持有视图状态，也不直接修改作品。
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[allow(dead_code)]
 pub struct WheelIntent {
     pub position: Vec2,
     pub delta: Vec2,
@@ -67,7 +64,6 @@ pub enum KeyIntent {
     NavigateEnd,
 }
 
-#[allow(dead_code)]
 pub fn pointer(event: &UiEvent) -> Option<PointerIntent> {
     let UiEventKind::Pointer(pointer) = &event.kind else {
         return None;
@@ -89,7 +85,6 @@ pub fn pointer(event: &UiEvent) -> Option<PointerIntent> {
     })
 }
 
-#[allow(dead_code)]
 pub fn wheel(event: &UiEvent) -> Option<WheelIntent> {
     let UiEventKind::Wheel(wheel) = &event.kind else {
         return None;
@@ -117,7 +112,6 @@ pub fn key(event: &UiEvent) -> Option<KeyIntent> {
     })
 }
 
-#[allow(dead_code)]
 pub fn key_modifiers(event: &UiEvent) -> Option<UiModifiers> {
     let UiEventKind::Key(key) = &event.kind else {
         return None;
@@ -130,7 +124,6 @@ pub fn is_key_event(event: &UiEvent) -> bool {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum ZoomShortcut {
     ZoomIn,
     ZoomOut,
@@ -138,7 +131,6 @@ pub enum ZoomShortcut {
     ResetZoom,
 }
 
-#[allow(dead_code)]
 pub fn zoom_shortcut(event: &UiEvent) -> Option<ZoomShortcut> {
     let UiEventKind::KeyState {
         key: input::UiInputKey::Character(ch),
@@ -167,7 +159,6 @@ pub fn zoom_shortcut(event: &UiEvent) -> Option<ZoomShortcut> {
     }
 }
 
-#[allow(dead_code)]
 pub fn duplicate_shortcut(event: &UiEvent) -> bool {
     matches!(
         &event.kind,
@@ -183,7 +174,6 @@ pub fn duplicate_shortcut(event: &UiEvent) -> bool {
     )
 }
 
-#[allow(dead_code)]
 pub fn focus_shortcut(event: &UiEvent) -> bool {
     matches!(
         &event.kind,
@@ -200,7 +190,6 @@ pub fn focus_shortcut(event: &UiEvent) -> bool {
     )
 }
 
-#[allow(dead_code)]
 pub fn space_key_state(event: &UiEvent) -> Option<bool> {
     let UiEventKind::KeyState {
         key: input::UiInputKey::Space,
@@ -213,7 +202,6 @@ pub fn space_key_state(event: &UiEvent) -> Option<bool> {
     Some(*pressed)
 }
 
-#[allow(dead_code)]
 pub fn is_focus_out(event: &UiEvent) -> bool {
     matches!(
         event.kind,

@@ -203,3 +203,101 @@ fn ui_and_scene_graph_controller_commit_the_owner_and_reopen_with_the_same_ident
         );
     }
 }
+
+#[test]
+fn embedded_blueprint_local_edit_preserves_ui_and_scene_host_snapshots_without_readback() {
+    for (name, template, event) in [
+        (
+            "UiEmbeddedLocalNoReadback",
+            ProjectAssetTemplate::Ui,
+            "ui.mount",
+        ),
+        (
+            "SceneEmbeddedLocalNoReadback",
+            ProjectAssetTemplate::Scene,
+            "scene.ready",
+        ),
+    ] {
+        let (_temp, mut controller) = controller_fixture(name);
+        let asset: AssetId = create_asset_for_test(&mut controller, None, template)
+            .parse()
+            .unwrap();
+        let project = controller.current_project_id().unwrap();
+        let opened = controller.open_document(project, asset);
+        settle(&mut controller, opened);
+        let graph = handler(&mut controller, asset, event);
+        assert!(controller.select_blueprint_graph_target(graph));
+        let refresh = controller.start_blueprint_refresh().unwrap();
+        settle(&mut controller, refresh);
+
+        // 先确保宿主快照已就绪。
+        if template == ProjectAssetTemplate::Ui {
+            controller.set_ui_layout_projection_active(true);
+            if controller.ui_refresh_needed()
+                && let Some(r) = controller.start_ui_refresh()
+            {
+                settle(&mut controller, r);
+            }
+            assert!(controller.ui_snapshot().is_some());
+            assert!(!controller.ui_refresh_needed());
+        } else {
+            if controller.scene.refresh_requested
+                && let Some(r) = controller.start_scene_refresh()
+            {
+                settle(&mut controller, r);
+            }
+            assert!(controller.scene_snapshot().is_some());
+            assert!(!controller.scene.refresh_requested);
+        }
+
+        let context = controller.blueprint_edit_context().unwrap();
+        let node = controller.blueprint_snapshot().unwrap().document.nodes[0].clone();
+        let target_pos = node.position + math::Vec2::new(40., 28.);
+
+        let moved = controller.apply_blueprint_edit(BlueprintEditAction {
+            context,
+            kind: BlueprintEditKind::Move {
+                node: node.id,
+                position: target_pos,
+            },
+        });
+        assert!(moved.error_code.is_none(), "{moved:?}");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while controller.has_pending_operation()
+            || controller.has_pending_publication()
+            || controller.background_read_in_flight()
+            || controller.document_recovery.needs_poll()
+            || controller.document_directory.needs_poll()
+        {
+            if let Some(result) = controller.poll_async() {
+                assert!(result.error_code.is_none(), "{result:?}");
+            }
+            assert!(Instant::now() < deadline, "embedded move did not settle");
+            std::thread::yield_now();
+        }
+
+        let after_bp = controller.blueprint_snapshot().unwrap();
+        assert_eq!(after_bp.document.node(node.id).unwrap().position, target_pos);
+        assert_eq!(after_bp.document_revision, context.document_revision + 1);
+
+        if template == ProjectAssetTemplate::Ui {
+            assert!(
+                !controller.ui_refresh_needed(),
+                "内嵌蓝图局部编辑不应触发 UI 宿主整文档回读"
+            );
+            let ui_snap = controller.ui_snapshot().expect("UI 宿主快照应继续常驻");
+            assert_eq!(ui_snap.project_revision, after_bp.project_revision);
+            assert_eq!(ui_snap.document_revision, after_bp.document_revision);
+            assert!(ui_snap.dirty);
+        } else {
+            assert!(
+                !controller.scene.refresh_requested,
+                "内嵌蓝图局部编辑不应触发 Scene 宿主整文档回读"
+            );
+            let scene_snap = controller
+                .scene_snapshot()
+                .expect("Scene 宿主快照应继续常驻");
+            assert_eq!(scene_snap.project_revision, after_bp.project_revision);
+        }
+    }
+}

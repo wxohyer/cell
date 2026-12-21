@@ -894,6 +894,54 @@ impl Select {
         true
     }
 
+    fn popup_content_width(&self, scrollable: bool) -> f32 {
+        let scrollbar_gutter = if scrollable { 10.0 } else { 0.0 };
+        let horizontal_chrome = self.style.popup_padding.x * 2.0
+            + self.style.option_padding.x * 2.0
+            + scrollbar_gutter;
+        if self.rows.is_empty() {
+            return (horizontal_chrome
+                + estimate_text_size(&self.style.empty_text, self.style.font_size).x)
+                .ceil();
+        }
+        let group_inset = self.style.font_size + 4.0;
+        let icon_size = (self.style.font_size + 1.0).clamp(12.0, 16.0);
+        let checkbox_inset = if self.multiple {
+            14.0_f32.min((self.style.option_height - 6.0).max(10.0)) + 7.0
+        } else {
+            0.0
+        };
+        let trailing_check = if self.multiple { 0.0 } else { 20.0 };
+        let mut max_width: f32 = 0.0;
+        for &row in &self.rows {
+            let (label, inset, trailing) = match row {
+                SelectRow::Group(index) => {
+                    let inset = if self.groups[index].icon.is_some() {
+                        group_inset + icon_size + 6.0
+                    } else {
+                        group_inset
+                    };
+                    (self.groups[index].label(), inset, 0.0)
+                }
+                SelectRow::Option(index) => {
+                    let option = &self.options[index];
+                    let grouped = option
+                        .group()
+                        .is_some_and(|key| self.groups.iter().any(|group| group.key() == key));
+                    let mut inset = if grouped { group_inset + 4.0 } else { 0.0 };
+                    inset += checkbox_inset;
+                    if option.marker().is_some() {
+                        inset += 18.0;
+                    }
+                    (option.label(), inset, trailing_check)
+                }
+            };
+            let text_width = estimate_text_size(label, self.style.font_size).x;
+            max_width = max_width.max(horizontal_chrome + inset + text_width + trailing);
+        }
+        max_width.ceil()
+    }
+
     fn update_popup_bounds(&mut self) {
         if !self.open {
             self.popup_bounds = Rect::from_min_max(self.field_bounds.max, self.field_bounds.max);
@@ -902,7 +950,6 @@ impl Select {
             return;
         }
         let row_count = self.rows.len().max(1);
-        let width = self.style.popup_width.max(self.field_bounds.width());
         let padding = self.style.popup_padding.y * 2.0;
         let row_height = self.style.option_height;
         let mut rows = row_count.min(self.popup_row_limit.unwrap_or(row_count));
@@ -910,25 +957,39 @@ impl Select {
             self.field_bounds.min.x,
             self.field_bounds.max.y + self.style.popup_gap,
         );
+        let mut opens_up = false;
+        let above_edge = self.field_bounds.min.y - self.style.popup_gap;
         if let Some(viewport) = self.available_bounds {
-            let above_edge = self.field_bounds.min.y - self.style.popup_gap;
-            let above = above_edge - viewport.min.y;
-            let below = viewport.max.y - min.y;
+            let above = (above_edge - viewport.min.y).max(0.0);
+            let below = (viewport.max.y - min.y).max(0.0);
             let desired = padding + row_height * rows as f32;
-            let opens_up = desired > below && (desired <= above || above > below);
+            opens_up = desired > below && (desired <= above || above > below);
             let space = if opens_up { above } else { below };
-            if self.popup_row_limit.is_some() || desired > space {
+            if desired > space {
                 rows = rows.min(((space - padding) / row_height).floor().max(1.0) as usize);
             }
+        }
+        self.visible_rows = rows;
+        let scrollable = self.is_popup_scrollable();
+        let mut width = self
+            .style
+            .popup_width
+            .max(self.field_bounds.width())
+            .max(self.popup_content_width(scrollable));
+        let height = padding + row_height * rows as f32;
+        if let Some(viewport) = self.available_bounds {
+            if viewport.width() > 0.0 {
+                width = width.min(viewport.width());
+            }
             if opens_up {
-                min.y = above_edge - (padding + row_height * rows as f32);
+                min.y = (above_edge - height).max(viewport.min.y);
+            } else {
+                min.y = min.y.min((viewport.max.y - height).max(viewport.min.y));
             }
             min.x = min
                 .x
                 .clamp(viewport.min.x, (viewport.max.x - width).max(viewport.min.x));
         }
-        self.visible_rows = rows;
-        let height = padding + row_height * rows as f32;
         self.popup_bounds = Rect::from_min_max(min, min + Vec2::new(width, height));
         self.refresh_row_geometry();
     }
@@ -1594,6 +1655,12 @@ impl crate::widgets::widget::OverlayWidget for Select {
 
     fn prepare_overlay(&mut self, viewport: Rect) {
         self.set_available_bounds(viewport);
+    }
+
+    fn overlay_escapes_parent_clip(&self) -> bool {
+        // 即使触发器位于折叠面板、紧凑属性行或滚动容器内，
+        // Select 下拉弹层仍作为独立浮层相对场景视口排布。
+        true
     }
 
     fn render_overlay(&self, renderer: &mut Renderer) {
@@ -2747,6 +2814,31 @@ mod tests {
         assert!(
             select.row_bounds.iter().any(|(row, _)| *row == SelectRow::Option(17)),
             "bottom-most option must be reachable after scrolling"
+        );
+    }
+
+    #[test]
+    fn select_popup_expands_width_for_long_options_and_omits_scrollbar_when_space_suffices() {
+        let mut select = Select::new(vec![
+            "Regular".into(),
+            "Microsoft YaHei Semibold Extra Wide Label".into(),
+            "Bold".into(),
+        ]);
+        select.set_available_bounds(Rect::from_min_max(
+            Vec2::ZERO,
+            Vec2::new(500.0, 400.0),
+        ));
+        select.layout(Vec2::new(10.0, 10.0), Vec2::new(96.0, 28.0));
+        select.set_open(true);
+
+        let popup = select.popup_bounds().expect("popup should be open");
+        assert_eq!(select.visible_rows, 3, "all rows should be visible when vertical space suffices");
+        assert!(!select.is_popup_scrollable(), "scrollbar must stay hidden when all rows fit");
+        assert!(select.popup_scrollbar_metrics().is_none());
+        assert!(
+            popup.width() > 96.0 && popup.width() <= 500.0,
+            "popup width should expand beyond narrow trigger to fit option labels: {:?}",
+            popup
         );
     }
 }

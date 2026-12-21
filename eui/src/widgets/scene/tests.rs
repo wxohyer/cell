@@ -2053,6 +2053,53 @@ fn select_popup_uses_scene_overlay_hit_path() {
 }
 
 #[test]
+fn select_popup_escapes_compact_scroll_container_and_only_scrolls_when_viewport_is_short() {
+    use crate::widgets::widget::BoundedSemanticsWidget;
+
+    let options: Vec<String> = (1..=6).map(|i| format!("Option {i}")).collect();
+    let mut select = Select::new(options);
+    select.set_open(true);
+    let id = select.id();
+
+    // Put Select inside a compact 1-row-tall ScrollView that clips its children.
+    let scroll = ScrollView::with_content(Box::new(select));
+    let mut compact_box = SizeBox::new();
+    compact_box.set_width(Some(220.0));
+    compact_box.set_height(Some(36.0));
+    compact_box.set_child(Box::new(scroll));
+
+    let mut root = Panel::new();
+    root.push(compact_box);
+    let mut scene = UiScene::new(root);
+
+    // Tall scene viewport: popup must escape the 36px ScrollView clip and show all 6 rows without scrolling.
+    scene.render(Vec2::new(600.0, 480.0));
+    let (tall_popup, tall_rows) = scene
+        .widget(id)
+        .and_then(|w| w.as_any().downcast_ref::<Select>())
+        .map(|s| (s.popup_bounds().unwrap(), s.semantics_children().len()))
+        .unwrap();
+    assert_eq!(tall_rows, 6, "popup should not collapse to 1 row inside a compact clipping container");
+    assert!(
+        tall_popup.height() > 180.0,
+        "popup height should accommodate all 6 options, got {tall_popup:?}"
+    );
+
+    // Short scene viewport: popup must clamp within viewport height and enable scrolling.
+    scene.render(Vec2::new(600.0, 140.0));
+    let (short_popup, short_rows) = scene
+        .widget(id)
+        .and_then(|w| w.as_any().downcast_ref::<Select>())
+        .map(|s| (s.popup_bounds().unwrap(), s.semantics_children().len()))
+        .unwrap();
+    assert!(short_rows < 6, "short viewport should clamp visible rows, got {short_rows}");
+    assert!(
+        short_popup.max.y <= 140.0,
+        "popup must fit inside short scene viewport, got {short_popup:?}"
+    );
+}
+
+#[test]
 #[cfg(feature = "color-picker")]
 fn color_picker_popup_uses_scene_overlay_hit_path() {
     let mut picker = ColorPicker::new();

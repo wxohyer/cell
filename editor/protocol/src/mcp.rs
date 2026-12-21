@@ -74,6 +74,10 @@ pub trait McpBackend {
     fn server_info(&self) -> McpServerInfo {
         McpServerInfo::default()
     }
+    /// Optional concise server usage instructions surfaced during `initialize`.
+    fn instructions(&self) -> Option<&'static str> {
+        None
+    }
     /// Full MCP tool list (each entry follows MCP Tool schema with `name`,
     /// `description`, `inputSchema`, and optional `annotations`).
     fn list_tools(&mut self) -> Result<Vec<Value>, McpToolCallError>;
@@ -251,7 +255,18 @@ pub fn handle_message(backend: &mut dyn McpBackend, message: Value) -> Option<Va
     };
     let id = obj.get("id").cloned();
     let is_notification = id.is_none();
-    let Some(method) = obj.get("method").and_then(Value::as_str) else {
+    if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        return Some(jsonrpc_err(
+            id.unwrap_or(Value::Null),
+            -32600,
+            "Invalid Request: jsonrpc must be \"2.0\"",
+        ));
+    }
+    let Some(method) = obj
+        .get("method")
+        .and_then(Value::as_str)
+        .filter(|m| !m.is_empty())
+    else {
         return if is_notification {
             None
         } else {
@@ -273,6 +288,11 @@ pub fn handle_message(backend: &mut dyn McpBackend, message: Value) -> Option<Va
     let response = match method {
         "initialize" => {
             let info = backend.server_info();
+            let negotiated = params
+                .get("protocolVersion")
+                .and_then(Value::as_str)
+                .filter(|v| matches!(*v, "2025-06-18" | "2025-11-25"))
+                .unwrap_or(MCP_PROTOCOL_VERSION);
             let has_resources = backend
                 .list_resources()
                 .map(|r| !r.is_empty())
@@ -283,14 +303,15 @@ pub fn handle_message(backend: &mut dyn McpBackend, message: Value) -> Option<Va
             if has_resources {
                 capabilities["resources"] = json!({ "subscribe": false, "listChanged": false });
             }
-            jsonrpc_ok(
-                id,
-                json!({
-                    "protocolVersion": MCP_PROTOCOL_VERSION,
-                    "capabilities": capabilities,
-                    "serverInfo": info
-                }),
-            )
+            let mut result = json!({
+                "protocolVersion": negotiated,
+                "capabilities": capabilities,
+                "serverInfo": info
+            });
+            if let Some(instructions) = backend.instructions() {
+                result["instructions"] = json!(instructions);
+            }
+            jsonrpc_ok(id, result)
         }
         "ping" => jsonrpc_ok(id, json!({})),
         "tools/list" => match backend.list_tools() {
@@ -478,5 +499,36 @@ mod tests {
         assert_eq!(content[1]["type"], "text");
         assert!(result["structuredContent"].get("data_base64").is_none());
         assert_eq!(result["structuredContent"]["width"], 100);
+    }
+
+    #[test]
+    fn handle_message_enforces_jsonrpc_2_0_negotiates_version_and_surfaces_instructions() {
+        struct GuidedBackend;
+        impl McpBackend for GuidedBackend {
+            fn instructions(&self) -> Option<&'static str> {
+                Some("Read cell://recipes/quickstart first.")
+            }
+            fn list_tools(&mut self) -> Result<Vec<Value>, McpToolCallError> {
+                Ok(vec![])
+            }
+            fn call_tool(&mut self, _: &str, _: Value) -> Result<Value, McpToolCallError> {
+                Err(McpToolCallError::new("unsupported", "none"))
+            }
+        }
+
+        let mut backend = GuidedBackend;
+        let bad = handle_message(&mut backend, json!({"id": 1, "method": "ping"})).unwrap();
+        assert_eq!(bad["error"]["code"], -32600);
+
+        let init = handle_message(
+            &mut backend,
+            json!({"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}),
+        )
+        .unwrap();
+        assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
+        assert_eq!(
+            init["result"]["instructions"],
+            "Read cell://recipes/quickstart first."
+        );
     }
 }

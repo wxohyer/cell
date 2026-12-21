@@ -219,7 +219,7 @@ pub(super) fn run_headless_ui_preview(
         ProjectSource::Author => ProjectDocumentSource::Author,
         ProjectSource::Saved => ProjectDocumentSource::Saved,
     };
-    pollster::block_on(async {
+    let value = pollster::block_on(async {
         let locator = ProjectLocator::DesktopPath(path.to_path_buf());
         let session = provider
             .open_document_project(locator, ProjectAccessMode::ReadOnly)
@@ -231,7 +231,9 @@ pub(super) fn run_headless_ui_preview(
             &request,
         )
         .await
-    })
+    })?;
+    encode_bounded(&value, MAX_RESULT_BYTES)?;
+    Ok(value)
 }
 
 async fn execute(

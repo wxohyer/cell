@@ -36,13 +36,55 @@ fn tool(
 ) -> Value {
     json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},"annotations":{"readOnlyHint":read_only && name!="editor.view_intent","destructiveHint":matches!(name,"command.apply"|"history.undo"|"history.redo"|"project.save_all"|"document.save"),"idempotentHint":read_only || name=="operation.ack","openWorldHint":false}})
 }
+/// Shared JSON Schema for `cell_semantics::SemanticQuery`, reused by both connected and local MCP backends.
+pub fn semantic_query_schema() -> Value {
+    let default_semantic_query = serde_json::to_value(cell_semantics::SemanticQuery::default())
+        .unwrap_or_else(|_| json!({}));
+    json!({
+        "type": "object",
+        "properties": {
+            "scope": {
+                "type": ["object", "null"],
+                "description": "Complete SemanticRef from the current snapshot; null selects the document."
+            },
+            "kinds": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+            "include_descendants": {"type": "boolean"},
+            "cursor": {"type": ["string", "null"]},
+            "limit": {"type": ["integer", "null"], "minimum": 1, "maximum": 4096}
+        },
+        "required": ["scope", "kinds", "include_descendants", "cursor", "limit"],
+        "additionalProperties": false,
+        "default": default_semantic_query
+    })
+}
+
+/// Shared JSON Schema for `cell_project::ProjectDomainQuery`, reused by both connected and local MCP backends.
+pub fn domain_query_schema() -> Value {
+    json!({
+        "type": "object",
+        "description": "Exact current ProjectDomainQuery. Use its schema_version and the shown SemanticQuery default; no baseline is silently filled in.",
+        "properties": {
+            "schema_version": {"type": "integer", "const": cell_semantics::SEMANTIC_SCHEMA_VERSION},
+            "asset": {"type": "string", "description": "Typed AssetId from project.catalog."},
+            "query": semantic_query_schema()
+        },
+        "required": ["schema_version", "asset", "query"],
+        "additionalProperties": false
+    })
+}
+
 pub fn tools() -> Value {
     let revision = json!({"type":"integer","minimum":0,"description":"Exact project_revision from the authorized query; never replaced with latest."});
     let asset = json!({"type":"string","description":"Typed AssetId from project.catalog."});
-    let default_semantic_query = serde_json::to_value(cell_semantics::SemanticQuery::default())
-        .unwrap_or_else(|_| json!({}));
-    let semantic_query = json!({"type":"object","properties":{"scope":{"type":["object","null"],"description":"Complete SemanticRef from the current snapshot; null selects the document."},"kinds":{"type":"array","items":{"type":"string"},"uniqueItems":true},"include_descendants":{"type":"boolean"},"cursor":{"type":["string","null"]},"limit":{"type":["integer","null"],"minimum":1,"maximum":4096}},"required":["scope","kinds","include_descendants","cursor","limit"],"additionalProperties":false,"default":default_semantic_query});
-    let domain_query = json!({"type":"object","description":"Exact current ProjectDomainQuery. Use its schema_version and the shown SemanticQuery default; no baseline is silently filled in.","properties":{"schema_version":{"type":"integer","const":cell_semantics::SEMANTIC_SCHEMA_VERSION},"asset":asset,"query":semantic_query},"required":["schema_version","asset","query"],"additionalProperties":false});
+    let domain_query = domain_query_schema();
+    let mut agent_query_tool = tool(
+        "agent.query",
+        "Run a lightweight projected document query without the ~250KB operation schema (preferred for inspecting nodes and revisions).",
+        json!({}),
+        &[],
+        true,
+    );
+    agent_query_tool["inputSchema"] = super::agent_discovery::read_inputs()["agent.query"].clone();
     let mut tools: Vec<Value> = vec![
         tool(
             "editor.instances",
@@ -72,6 +114,14 @@ pub fn tools() -> Value {
             &[],
             true
         ),
+        tool(
+            "agent.capabilities",
+            "Read compact agent-oriented capabilities for the connected Host, session, source, and authorization.",
+            json!({}),
+            &[],
+            true
+        ),
+        agent_query_tool,
         tool(
             "capabilities.discover",
             "Discover the authorized domain schema and snapshot using a bounded ProjectDomainQuery. For UI author properties, inspect each ui.widget node properties[ui.allowed_properties]: formal roles, allowed attribute field names, wire/literal types, units, ranges, null reset and typed layout operations. Never guess CSS/source keys or use reserved style strings.",
@@ -395,9 +445,23 @@ pub fn tool_request(name: &str, args: Value) -> Result<Request, BridgeError> {
     if name == "editor.screenshot" {
         return super::screenshot_protocol::tool_request(name, args);
     }
+    if name == "agent.query" {
+        let input: super::agent_discovery::AgentQueryInput = serde_json::from_value(args)
+            .map_err(|err| BridgeError::new("invalid_request", err.to_string()))?;
+        input.pagination.validate()?;
+        return Ok(Request::AgentQuery {
+            query: cell_project::ProjectDomainQuery {
+                schema_version: cell_semantics::SEMANTIC_SCHEMA_VERSION,
+                asset: input.asset,
+                query: input.query,
+            },
+            projection: input.projection,
+        });
+    }
     let method = match name {
         "editor.state" => "state",
         "editor.capabilities" => "capabilities",
+        "agent.capabilities" => "agent_capabilities",
         "capabilities.discover" => "discover",
         "project.catalog" => "catalog",
         "document.query" => "query",
@@ -428,6 +492,42 @@ pub fn tool_request(name: &str, args: Value) -> Result<Request, BridgeError> {
         object.entry("expected_generation").or_insert(Value::Null);
     }
     super::protocol::checked_request_value(Value::Object(object))
+}
+
+/// Submit an async `editor.screenshot` request, wait for completion, and ACK the receipt.
+/// Shared across connected MCP backends so polling/ACK semantics stay identical.
+pub fn await_screenshot_operation(instance: &Instance, typed: Request, timeout_ms: u64) -> Reply {
+    let pending = request(instance, typed)?;
+    let Some(operation) = pending["operation"].as_str() else {
+        return Ok(pending);
+    };
+    let waited = wait_operation(instance, operation, timeout_ms)?;
+    let state = &waited["receipt"]["state"];
+    if state == "completed" {
+        let result = waited["receipt"]["result"].clone();
+        let _ = request(
+            instance,
+            Request::OperationAck {
+                operation: operation.to_owned(),
+            },
+        );
+        return Ok(result);
+    }
+    if state == "failed" {
+        let _ = request(
+            instance,
+            Request::OperationAck {
+                operation: operation.to_owned(),
+            },
+        );
+        let error: BridgeError = serde_json::from_value(waited["receipt"]["error"].clone())
+            .unwrap_or_else(|_| BridgeError::new("internal", "screenshot failed"));
+        return Err(error);
+    }
+    Err(BridgeError::new(
+        "timeout",
+        format!("screenshot did not complete within {}ms (state={state})", timeout_ms),
+    ))
 }
 
 fn call_inner(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
@@ -462,37 +562,7 @@ fn call_inner(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
     }
     let typed = tool_request(name, args)?;
     if name == "editor.screenshot" {
-        let pending = request(&instance, typed)?;
-        let Some(operation) = pending["operation"].as_str() else {
-            return Ok(pending);
-        };
-        let waited = wait_operation(&instance, operation, 15000)?;
-        let state = &waited["receipt"]["state"];
-        if state == "completed" {
-            let result = waited["receipt"]["result"].clone();
-            let _ = request(
-                &instance,
-                Request::OperationAck {
-                    operation: operation.to_owned(),
-                },
-            );
-            return Ok(result);
-        }
-        if state == "failed" {
-            let _ = request(
-                &instance,
-                Request::OperationAck {
-                    operation: operation.to_owned(),
-                },
-            );
-            let error: BridgeError = serde_json::from_value(waited["receipt"]["error"].clone())
-                .unwrap_or_else(|_| BridgeError::new("internal", "screenshot failed"));
-            return Err(error);
-        }
-        return Err(BridgeError::new(
-            "timeout",
-            format!("screenshot did not complete within 15s (state={state})"),
-        ));
+        return await_screenshot_operation(&instance, typed, 15_000);
     }
     request(&instance, typed)
 }

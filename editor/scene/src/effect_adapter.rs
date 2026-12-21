@@ -404,16 +404,13 @@ impl EffectAdapter {
         (root.owner == asset).then(|| root.document.current())
     }
 
-    fn snapshot_with_source(
+    fn host_only_snapshot(
         &self,
         asset: AssetId,
-        document: &AssetDocument,
+        effect: &EffectAsset,
+        encoded_document: String,
         revision: u64,
-        resolved: Option<blueprint_editor::attachment_authoring::ResolvedAttachmentDefinition<'_>>,
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
-        let AssetData::Effect(effect) = &document.data else {
-            unreachable!()
-        };
         let mut snapshot = SemanticSnapshot::new(self.domain(), revision);
         let root_ref = effect_root_ref(asset);
         snapshot.nodes.push(SemanticNode {
@@ -428,9 +425,7 @@ impl EffectAdapter {
             properties: BTreeMap::from([(
                 n("effect.document"),
                 SemanticProperty {
-                    value: SemanticValue::Text(
-                        String::from_utf8(document.encode().map_err(invalid)?).map_err(invalid)?,
-                    ),
+                    value: SemanticValue::Text(encoded_document),
                     mutable: true,
                     sensitive: false,
                 },
@@ -564,6 +559,23 @@ impl EffectAdapter {
                 origin: None,
             });
         }
+
+        Ok(snapshot)
+    }
+
+    fn snapshot_with_source(
+        &self,
+        asset: AssetId,
+        document: &AssetDocument,
+        revision: u64,
+        resolved: Option<blueprint_editor::attachment_authoring::ResolvedAttachmentDefinition<'_>>,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        let AssetData::Effect(effect) = &document.data else {
+            unreachable!()
+        };
+        let encoded = String::from_utf8(document.encode().map_err(invalid)?).map_err(invalid)?;
+        let mut snapshot = self.host_only_snapshot(asset, effect, encoded, revision)?;
+        let root_ref = effect_root_ref(asset);
 
         let host = EffectBehaviorHost {
             asset: Some(asset),
@@ -945,23 +957,52 @@ impl ProjectDomainAdapter for EffectAdapter {
             let AssetData::Effect(after_effect) = &after_doc.data else {
                 unreachable!()
             };
-            if before_effect == after_effect
-                && document.encode().map_err(invalid)? == after_doc.encode().map_err(invalid)?
-            {
+            let before_bytes = document.encode().map_err(invalid)?;
+            let after_bytes = after_doc.encode().map_err(|error| match error {
+                cell_3d::asset::AssetError::Budget => ProjectCommandError::new(
+                    ProjectErrorCode::BudgetExceeded,
+                    "canonical Effect exceeds body limit",
+                ),
+                error => invalid(error),
+            })?;
+            if before_effect == after_effect && before_bytes == after_bytes {
                 return Err(invalid("Effect definition unchanged"));
             }
             effect_behavior::validate_host(Some(asset), after_effect)?;
-            let before_snapshot = self.snapshot_with_source(asset, &document, revision, None)?;
             let next_rev = revision
                 .checked_add(1)
                 .ok_or_else(|| invalid("revision exhausted"))?;
-            let after_snapshot = self.snapshot_with_source(asset, &after_doc, next_rev, None)?;
-            let diff =
-                diff_complete_snapshots(&before_snapshot, &after_snapshot).map_err(invalid)?;
-            let reverse_diff =
-                diff_complete_snapshots(&after_snapshot, &before_snapshot).map_err(invalid)?;
+            let (diff, reverse_diff) = if before_effect.attachment == after_effect.attachment {
+                let mut before_partial = self.host_only_snapshot(
+                    asset,
+                    before_effect,
+                    String::from_utf8(before_bytes).map_err(invalid)?,
+                    revision,
+                )?;
+                before_partial.canonicalize();
+                let mut after_partial = self.host_only_snapshot(
+                    asset,
+                    after_effect,
+                    String::from_utf8(after_bytes.clone()).map_err(invalid)?,
+                    next_rev,
+                )?;
+                after_partial.canonicalize();
+                (
+                    diff_complete_snapshots(&before_partial, &after_partial).map_err(invalid)?,
+                    diff_complete_snapshots(&after_partial, &before_partial).map_err(invalid)?,
+                )
+            } else {
+                let before_snapshot =
+                    self.snapshot_with_source(asset, &document, revision, None)?;
+                let after_snapshot =
+                    self.snapshot_with_source(asset, &after_doc, next_rev, None)?;
+                (
+                    diff_complete_snapshots(&before_snapshot, &after_snapshot).map_err(invalid)?,
+                    diff_complete_snapshots(&after_snapshot, &before_snapshot).map_err(invalid)?,
+                )
+            };
             let updated = update_effect_pages(asset, before_effect, after_effect, pages, true)?;
-            let encoded_upper = canonical_len(&after_doc)?;
+            let encoded_upper = after_bytes.len();
             let splices = ProjectDocumentPageSplice::between(pages, updated);
             let references = effect_references(&after_doc);
             Ok(ProjectDocumentPageChanges {
@@ -1926,6 +1967,97 @@ mod author_tests {
         );
         assert!(adapter.apply_action(asset, &bytes, 2, &bind).is_err());
     }
+}
+
+#[test]
+fn effect_replace_with_unchanged_attachment_uses_host_only_diff_and_preserves_attachment_pages() {
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+    let mut ids = SequenceIdGenerator::new(882_400);
+    let project = ids.generate();
+    let asset: AssetId = ids.generate();
+    let kind = effect_asset_kind();
+    let adapter = EffectAdapter::new();
+
+    let base_bytes = adapter.create_document(asset).unwrap();
+    let snapshot = adapter
+        .query_snapshot_with_project(project, asset, &base_bytes, 0)
+        .unwrap();
+    let owner = snapshot
+        .nodes
+        .iter()
+        .find(|node| node.reference.kind.as_str() == "behavior.owner")
+        .unwrap()
+        .reference
+        .clone();
+    let with_attachment = adapter
+        .apply_action(
+            asset,
+            &base_bytes,
+            0,
+            &SemanticActionRequest {
+                request_id: ids.generate(),
+                target: owner,
+                operation: n("behavior.ensure"),
+                expected_revision: Some(0),
+                dry_run: false,
+                arguments: BTreeMap::new(),
+            },
+        )
+        .unwrap();
+
+    let before_bytes = with_attachment.bytes;
+    let pages = adapter
+        .encode_document_pages(asset, &kind, &before_bytes)
+        .unwrap();
+    assert!(
+        pages.groups.len() > 1,
+        "effect with inline attachment must have attachment page groups"
+    );
+    let opened = adapter.open_document_pages(asset, &kind, &pages).unwrap();
+
+    let mut after_doc = adapter.decode(&before_bytes).unwrap();
+    let AssetData::Effect(effect) = &mut after_doc.data else {
+        unreachable!()
+    };
+    effect.name = "局部增量特效".into();
+    effect.seed += 7;
+    let after_bytes = after_doc.encode().unwrap();
+
+    let request = SemanticActionRequest {
+        request_id: ids.generate(),
+        target: effect_root_ref(asset),
+        operation: n("effect.replace_document"),
+        expected_revision: Some(1),
+        dry_run: false,
+        arguments: BTreeMap::from([(
+            n("effect.document"),
+            SemanticValue::Text(String::from_utf8(after_bytes.clone()).unwrap()),
+        )]),
+    };
+    let context = ProjectDomainPrepareContext::new(
+        project,
+        asset,
+        ProjectCommandId::from_raw(request.request_id.into_raw()),
+        ProjectEditCursor {
+            session: ProjectEditSessionId::from_raw(request.request_id.into_raw()),
+            seq: 1,
+        },
+    );
+    let changes = adapter
+        .prepare_document_page_changes(asset, 1, &opened, &pages, &request, &context)
+        .unwrap();
+    assert_eq!(changes.splices.len(), 1);
+    assert_eq!(changes.splices[0].start, 0);
+    assert_eq!(changes.splices[0].remove, 1);
+    assert_eq!(changes.splices[0].insert.len(), 1);
+
+    let full = adapter
+        .apply_action(asset, &before_bytes, 1, &request)
+        .unwrap();
+    assert_eq!(changes.result.diff, full.diff);
+    assert_eq!(changes.result.reverse_diff, full.reverse_diff);
+    assert_eq!(changes.candidate.encode(), after_bytes);
 }
 
 #[test]

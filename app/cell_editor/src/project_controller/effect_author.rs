@@ -259,6 +259,93 @@ impl ProjectController {
         self.authoring.effect_author.author_hash = None;
         self.authoring.effect_author.error = None;
     }
+    pub(super) fn try_advance_effect_author_projection(
+        &mut self,
+        asset: AssetId,
+        from_revision: cell_project::ProjectRevision,
+        to_revision: cell_project::ProjectRevision,
+    ) -> bool {
+        if self.active_document() != Some((asset, EditorKind::Effect))
+            || self.authoring.effect_author.reading
+            || self.authoring.effect_author.snapshot.is_none()
+        {
+            return false;
+        }
+        let Some(old_key) = self.authoring.effect_author.key.clone() else {
+            return false;
+        };
+        if !old_key.matches_asset(
+            asset,
+            self.current_project_id(),
+            self.session_binding_generation,
+        ) || old_key.revision != from_revision
+        {
+            return false;
+        }
+        let Some(session) = self.session.as_ref() else {
+            return false;
+        };
+        let Some(document_session) = session.document_session() else {
+            return false;
+        };
+        let Ok(open) = document_session.current_open_document(asset) else {
+            return false;
+        };
+        if open.baseline.project() != old_key.project
+            || open.baseline.asset() != asset
+            || open.baseline.project_revision() != to_revision
+        {
+            return false;
+        }
+        if session
+            .authorize_asset_views(old_key.project, &[asset], to_revision)
+            .is_err()
+        {
+            return false;
+        }
+        let Some(working_doc) =
+            scene_editor::EffectAdapter::working_document(asset, open.working.as_ref())
+        else {
+            return false;
+        };
+        let Ok(bytes) = working_doc.encode() else {
+            return false;
+        };
+        let hash = db::BlobId::for_bytes(&bytes);
+        let Some(snapshot) = self.authoring.effect_author.snapshot.as_mut() else {
+            return false;
+        };
+        snapshot.project_revision = to_revision;
+        snapshot.document.revision = open.baseline.document_revision();
+        snapshot.document.dirty = open.dirty;
+        snapshot.document.bytes = bytes.into();
+        self.authoring.effect_author.key = Some(EffectReadKey {
+            revision: to_revision,
+            baseline: open.baseline,
+            ..old_key
+        });
+        self.authoring.effect_author.author_hash = Some(hash);
+        self.authoring.effect_author.error = None;
+        self.authoring.effect_author.retries = 0;
+        self.document_revision = Some(to_revision);
+        true
+    }
+    pub(super) fn try_apply_document_effect_result(
+        &mut self,
+        result: &cell_project::ProjectCommandResult,
+    ) -> bool {
+        let Some((asset, EditorKind::Effect)) = self.active_document() else {
+            return false;
+        };
+        if result.diff.to_revision != result.revision {
+            return false;
+        }
+        self.try_advance_effect_author_projection(
+            asset,
+            result.diff.from_revision,
+            result.revision,
+        )
+    }
     pub(super) fn effect_author_queued(&self) -> bool {
         self.authoring.effect_author.queued.is_some()
     }
@@ -629,16 +716,16 @@ impl ProjectController {
             .session
             .as_ref()
             .is_some_and(|current| std::ptr::addr_eq(current.as_ref(), session.as_ref()));
-        let (feedback, outcome, accepted) = match result {
+        let (feedback, outcome, accepted_revision) = match result {
             EffectWriteResult::KnownFailure(error) => (
                 EffectSubmissionResult::Rejected(error.to_string()),
                 scene_port_outcome(error),
-                false,
+                None,
             ),
             EffectWriteResult::NoChange => (
                 EffectSubmissionResult::NoChange,
                 outcome("特效定义无变化"),
-                false,
+                None,
             ),
             EffectWriteResult::Attempted {
                 ticket,
@@ -660,7 +747,7 @@ impl ProjectController {
                         error: error.to_string(),
                     },
                     scene_port_outcome(error),
-                    false,
+                    None,
                 )
             }
             EffectWriteResult::Attempted {
@@ -671,6 +758,7 @@ impl ProjectController {
                     result.status,
                     ProjectCommandStatus::Applied | ProjectCommandStatus::AcceptedInSession
                 );
+                let revision = accepted.then_some(result.revision);
                 if !accepted
                     && result.diagnostics.iter().any(|diagnostic| {
                         matches!(
@@ -696,7 +784,7 @@ impl ProjectController {
                             error: message.into(),
                         },
                         scene_controller_error(ProjectSessionErrorCode::RecoveryRequired, message),
-                        false,
+                        None,
                     )
                 } else {
                     let outcome = if current_session {
@@ -713,12 +801,19 @@ impl ProjectController {
                     } else {
                         EffectSubmissionResult::Rejected(outcome.status.clone())
                     };
-                    (feedback, outcome, accepted)
+                    (feedback, outcome, revision)
                 }
             }
         };
         self.authoring.effect_author.receipt = Some((version, lease, feedback));
-        if accepted && current_session {
+        if let Some(applied_revision) = accepted_revision
+            && current_session
+            && !self.authoring.effect_author.key.as_ref().is_some_and(|key| {
+                key.asset == version.asset
+                    && key.revision == applied_revision
+                    && self.authoring.effect_author.snapshot.is_some()
+            })
+        {
             self.invalidate_effect_author_projection();
         }
         outcome
@@ -1053,5 +1148,132 @@ mod tests {
             panic!("the saved descriptor must still be an Effect");
         };
         assert_eq!(saved.name, "Confirmed queued edit");
+    }
+
+    #[test]
+    fn effect_host_edits_and_undo_redo_update_projection_in_place_without_full_readback() {
+        let (_dir, mut controller) = controller_fixture("effect-local-incremental");
+        let project = controller.current_project_id().unwrap();
+        let original = ParticlePreset::Fountain.build("Incremental effect");
+        let bytes = AssetDocument::new(AssetData::Effect(original.clone()))
+            .encode()
+            .unwrap();
+        let imported = controller.import_effect_descriptor(
+            project,
+            ProjectEntryRef::Project { id: project },
+            "Incremental.fx".into(),
+            bytes,
+            BTreeMap::new(),
+        );
+        let receipts = drain_scene_tasks(&mut controller, imported);
+        assert!(
+            receipts.iter().all(|r| r.error_code.is_none()),
+            "{receipts:?}"
+        );
+        let asset = controller
+            .current_catalog_for_test()
+            .unwrap()
+            .assets
+            .values()
+            .find(|a| a.kind == scene_editor::effect_asset_kind())
+            .unwrap()
+            .id;
+        let opened = controller.open_document(project, asset);
+        let receipts = drain_scene_tasks(&mut controller, opened);
+        assert!(
+            receipts.iter().all(|r| r.error_code.is_none()),
+            "{receipts:?}"
+        );
+        let lease = EffectViewLease {
+            owner: uuid::Uuid::new_v4(),
+            generation: 1,
+        };
+        controller.request_effect_author(Some(asset), lease);
+        drain_scene_tasks(&mut controller, outcome("initial effect read"));
+        let before = controller.cached_effect_author(asset).unwrap().clone();
+
+        // 1. Effect host edit updates EffectAuthorState in place without triggering readback.
+        let mut edited = original;
+        edited.name = "Updated locally".into();
+        edited.seed += 3;
+        let applied = controller.apply_effect_author(EffectApplyRequest {
+            version: EffectAuthorVersion {
+                project,
+                asset,
+                project_revision: before.project_revision,
+                author_revision: before.document.revision,
+            },
+            lease,
+            original_hash: db::BlobId::for_bytes(&before.document.bytes),
+            definition: edited,
+        });
+        let receipts = drain_scene_tasks(&mut controller, applied);
+        assert!(
+            receipts.iter().all(|r| r.error_code.is_none()),
+            "{receipts:?}"
+        );
+        assert!(
+            !controller.effect_author_read_requested(),
+            "Effect host edit must not trigger full-document readback"
+        );
+        let after_edit = controller
+            .cached_effect_author(asset)
+            .expect("Effect projection must remain resident after edit")
+            .clone();
+        assert!(after_edit.project_revision > before.project_revision);
+        assert!(after_edit.document.revision > before.document.revision);
+        let AssetData::Effect(after_effect) = AssetDocument::decode(&after_edit.document.bytes)
+            .unwrap()
+            .data
+        else {
+            panic!("expected Effect");
+        };
+        assert_eq!(after_effect.name, "Updated locally");
+
+        // 2. Undo updates EffectAuthorState in place without full-document readback.
+        let undo = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Undo);
+        let receipts = drain_scene_tasks(&mut controller, undo);
+        assert!(
+            receipts.iter().all(|r| r.error_code.is_none()),
+            "{receipts:?}"
+        );
+        assert!(
+            !controller.effect_author_read_requested(),
+            "Effect Undo must not trigger full-document readback"
+        );
+        let after_undo = controller
+            .cached_effect_author(asset)
+            .expect("Effect projection must remain resident after Undo")
+            .clone();
+        let AssetData::Effect(undone_effect) = AssetDocument::decode(&after_undo.document.bytes)
+            .unwrap()
+            .data
+        else {
+            panic!("expected Effect");
+        };
+        assert_eq!(undone_effect.name, "Incremental effect");
+
+        // 3. Redo updates EffectAuthorState in place without full-document readback.
+        let redo = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Redo);
+        let receipts = drain_scene_tasks(&mut controller, redo);
+        assert!(
+            receipts.iter().all(|r| r.error_code.is_none()),
+            "{receipts:?}"
+        );
+        assert!(
+            !controller.effect_author_read_requested(),
+            "Effect Redo must not trigger full-document readback"
+        );
+        let after_redo = controller
+            .cached_effect_author(asset)
+            .expect("Effect projection must remain resident after Redo")
+            .clone();
+        let AssetData::Effect(redone_effect) = AssetDocument::decode(&after_redo.document.bytes)
+            .unwrap()
+            .data
+        else {
+            panic!("expected Effect");
+        };
+        assert_eq!(redone_effect.name, "Updated locally");
     }
 }

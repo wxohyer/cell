@@ -136,9 +136,9 @@ impl ProjectController {
                 true
             }
             EditorKind::Effect => {
-                // Effect 宿主当前仍使用整文档 replace_document（校验 author_hash），
-                // 在改为细粒度增量命令前仅失效 Effect 自身投影，绝不误伤 Scene / UI。
-                self.invalidate_effect_author_projection();
+                if !self.try_advance_effect_author_projection(asset, from_revision, to_revision) {
+                    self.invalidate_effect_author_projection();
+                }
                 true
             }
             _ => false,
@@ -664,6 +664,11 @@ impl ProjectController {
                                 .as_ref()
                                 .is_some_and(|source| source.document_session().is_some())
                             && self.try_apply_document_scene_result(&result);
+                        let preserve_document_effect = !embedded_host_preserved
+                            && session
+                                .as_ref()
+                                .is_some_and(|source| source.document_session().is_some())
+                            && self.try_apply_document_effect_result(&result);
                         // An isolated edit on a standalone graph has a verified
                         // revision edge. Keep inactive Scene payloads until tab
                         // activation rechecks their complete dependency closure.
@@ -681,6 +686,9 @@ impl ProjectController {
                             self.invalidate_ui_snapshot();
                         } else if preserve_document_ui {
                             self.invalidate_scene_snapshot_only();
+                        } else if preserve_document_effect {
+                            self.invalidate_scene_snapshot_only();
+                            self.invalidate_ui_snapshot();
                         } else {
                             self.invalidate_scene_snapshot();
                         }
@@ -696,7 +704,9 @@ impl ProjectController {
                         {
                             self.invalidate_material_author_projection();
                             self.invalidate_render_recipe_author_projection();
-                            self.invalidate_effect_author_projection();
+                            if !preserve_document_effect {
+                                self.invalidate_effect_author_projection();
+                            }
                             self.invalidate_saved_material_preview_key();
                         }
                     }
@@ -726,6 +736,8 @@ impl ProjectController {
                         || self.try_apply_document_ui_result(&result));
                 let preserve_applied_scene = result.status == ProjectCommandStatus::Applied
                     && self.try_apply_document_scene_result(&result);
+                let preserve_applied_effect = result.status == ProjectCommandStatus::Applied
+                    && self.try_apply_document_effect_result(&result);
                 if result.status == ProjectCommandStatus::Applied
                     && result.diff.author_edits_without_catalog_changes().is_some()
                 {
@@ -740,7 +752,8 @@ impl ProjectController {
                     }
                 } else if (result.status == ProjectCommandStatus::Applied
                     && !preserve_applied_ui
-                    && !preserve_applied_scene)
+                    && !preserve_applied_scene
+                    && !preserve_applied_effect)
                     || result.status == ProjectCommandStatus::Conflict
                     || (result.status != ProjectCommandStatus::Applied && retained_scene_stale)
                 {
@@ -758,7 +771,9 @@ impl ProjectController {
                     // the preview's saved material. Retire its disposable projection.
                     self.invalidate_material_author_projection();
                     self.invalidate_render_recipe_author_projection();
-                    self.invalidate_effect_author_projection();
+                    if !preserve_applied_effect {
+                        self.invalidate_effect_author_projection();
+                    }
                     // The definite receipt supplies the cache epoch even when a
                     // concurrent disposable reader makes metadata refresh Busy.
                     self.document_revision = Some(result.revision);

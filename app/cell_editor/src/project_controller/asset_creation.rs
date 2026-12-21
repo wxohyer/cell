@@ -82,7 +82,7 @@ impl AssetCreationState {
 impl ProjectController {
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub fn has_pending_asset_creation_probe(&self) -> bool {
-        self.asset_creation.needs_poll()
+        self.authoring.asset_creation.needs_poll()
     }
 
     fn asset_creation_key(&self) -> Option<Key> {
@@ -93,7 +93,7 @@ impl ProjectController {
             cursor: session.author_cursor().ok().flatten()?,
             binding: self.session_binding_generation,
             writable: self.project_write_access_for_presentation(),
-            epoch: self.asset_creation.epoch,
+            epoch: self.authoring.asset_creation.epoch,
         })
     }
     /// 仅供显示；未知能力不当作支持，真正创建仍由原 CreateAsset 验证。
@@ -109,7 +109,7 @@ impl ProjectController {
         }
         let key = self.asset_creation_key();
         let Some((_, value)) = self
-            .asset_creation
+            .authoring.asset_creation
             .cached
             .as_ref()
             .filter(|(k, _)| Some(*k) == key)
@@ -145,12 +145,12 @@ impl ProjectController {
     }
     pub(crate) fn refresh_asset_creation_capabilities(&mut self) {
         let writable = self.project_write_access_for_presentation();
-        if self.asset_creation.observed_access != Some(writable) {
-            self.asset_creation.retire();
-            self.asset_creation.observed_access = Some(writable);
+        if self.authoring.asset_creation.observed_access != Some(writable) {
+            self.authoring.asset_creation.retire();
+            self.authoring.asset_creation.observed_access = Some(writable);
         }
         if self.has_pending_operation()
-            || self.asset_creation.tasks.is_pending()
+            || self.authoring.asset_creation.tasks.is_pending()
             || self.background_read_in_flight()
         {
             return;
@@ -158,31 +158,31 @@ impl ProjectController {
         let Some(key) = self.asset_creation_key() else {
             return;
         };
-        if self.asset_creation.attempted == Some(key) {
+        if self.authoring.asset_creation.attempted == Some(key) {
             return;
         }
         if self
-            .asset_creation
+            .authoring.asset_creation
             .retry_due
             .is_some_and(|due| web_time::Instant::now() < due)
         {
             return;
         }
-        self.asset_creation.retry_due = None;
+        self.authoring.asset_creation.retry_due = None;
         if self
-            .asset_creation
+            .authoring.asset_creation
             .cached
             .as_ref()
             .is_some_and(|(old, _)| *old != key)
         {
-            self.asset_creation.cached = None;
-            self.asset_creation.retries = 0;
+            self.authoring.asset_creation.cached = None;
+            self.authoring.asset_creation.retries = 0;
         }
         let Some(session) = self.session.clone() else {
             return;
         };
         let _ = self.has_project_write_access();
-        let result = self.asset_creation.tasks.dispatch(move || async move {
+        let result = self.authoring.asset_creation.tasks.dispatch(move || async move {
             let value = session
                 .query_effective_capabilities(cell_project::ProjectEffectiveCapabilitiesQuery {
                     project: key.project,
@@ -202,11 +202,11 @@ impl ProjectController {
             }
         });
         match result {
-            Ok(ProjectTaskDispatch::Pending) => self.asset_creation.attempted = Some(key),
+            Ok(ProjectTaskDispatch::Pending) => self.authoring.asset_creation.attempted = Some(key),
             Ok(ProjectTaskDispatch::Busy) => {}
             Err(error) => {
-                self.asset_creation.attempted = Some(key);
-                self.asset_creation.cached = Some((
+                self.authoring.asset_creation.attempted = Some(key);
+                self.authoring.asset_creation.cached = Some((
                     key,
                     Err(ProjectSessionPortError::new(
                         ProjectSessionErrorCode::Internal,
@@ -218,7 +218,7 @@ impl ProjectController {
         }
     }
     pub(super) fn poll_asset_creation_capabilities(&mut self) -> Option<ProjectControllerOutcome> {
-        if let Some(event) = self.asset_creation.tasks.poll() {
+        if let Some(event) = self.authoring.asset_creation.tasks.poll() {
             match event {
                 Ok(reply) => {
                     let current = self
@@ -249,21 +249,21 @@ impl ProjectController {
                                     | ProjectSessionErrorCode::RevisionConflict
                             )
                         });
-                        self.asset_creation.cached = Some((reply.key, value));
-                        if transient && self.asset_creation.retries < 3 {
-                            self.asset_creation.retries += 1;
-                            self.asset_creation.attempted = None;
-                            self.asset_creation.retry_due = Some(
+                        self.authoring.asset_creation.cached = Some((reply.key, value));
+                        if transient && self.authoring.asset_creation.retries < 3 {
+                            self.authoring.asset_creation.retries += 1;
+                            self.authoring.asset_creation.attempted = None;
+                            self.authoring.asset_creation.retry_due = Some(
                                 web_time::Instant::now() + std::time::Duration::from_millis(24),
                             );
                         }
                     } else {
-                        self.asset_creation.attempted = None;
+                        self.authoring.asset_creation.attempted = None;
                     }
                 }
                 Err(error) => {
-                    if let Some(key) = self.asset_creation.attempted {
-                        self.asset_creation.cached = Some((
+                    if let Some(key) = self.authoring.asset_creation.attempted {
+                        self.authoring.asset_creation.cached = Some((
                             key,
                             Err(ProjectSessionPortError::new(
                                 ProjectSessionErrorCode::Internal,
@@ -280,7 +280,7 @@ impl ProjectController {
             });
         }
         if self
-            .asset_creation
+            .authoring.asset_creation
             .retry_due
             .is_some_and(|due| web_time::Instant::now() >= due)
         {

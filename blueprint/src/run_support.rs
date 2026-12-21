@@ -17,20 +17,6 @@ pub struct ScreenMessage {
     pub key: Option<String>,
 }
 
-#[cfg(test)]
-std::thread_local! { static BUDGET_ARCS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
-#[cfg(test)]
-pub(crate) fn reset_budget_allocations() {
-    BUDGET_ARCS.with(|count| count.set(0));
-}
-#[cfg(test)]
-pub(crate) fn budget_allocations() -> usize {
-    BUDGET_ARCS.with(std::cell::Cell::get)
-}
-#[cfg(test)]
-fn record_budget_allocations() {
-    BUDGET_ARCS.with(|count| count.set(count.get() + 3));
-}
 
 /// Cumulative logical reservation with capacity/allocator slack, not exact RSS.
 pub(crate) fn private_rows_bytes<T>(count: usize, text: usize) -> Result<usize, String> {
@@ -70,8 +56,6 @@ pub struct RunBudget {
 }
 impl Default for RunBudget {
     fn default() -> Self {
-        #[cfg(test)]
-        record_budget_allocations();
         Self {
             inner: Arc::new(RunBudgetInner {
                 steps: AtomicUsize::new(MAX_RUN_STEPS),
@@ -89,8 +73,6 @@ impl RunBudget {
     }
 
     pub fn with_limits(limits: crate::ExecutionLimits) -> Self {
-        #[cfg(test)]
-        record_budget_allocations();
         Self {
             inner: Arc::new(RunBudgetInner {
                 steps: AtomicUsize::new(limits.steps.min(usize::MAX as u64) as usize),

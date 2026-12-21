@@ -4,22 +4,22 @@ use super::*;
 
 impl ProjectController {
     pub(in crate::project_controller) fn blueprint_refresh_needed(&self) -> bool {
-        self.blueprint_author.snapshot_qualification.is_some()
+        self.authoring.blueprint_author.snapshot_qualification.is_some()
             || self.blueprint_key().is_some_and(|key| {
-                self.blueprint_author.attempted != Some(key)
-                    || self.blueprint_author.read_retry_requested
+                self.authoring.blueprint_author.attempted != Some(key)
+                    || self.authoring.blueprint_author.read_retry_requested
                     || self.blueprint_read_source_changed()
             })
     }
 
     pub(super) fn blueprint_read_source_changed(&self) -> bool {
-        self.blueprint_author.error.is_some()
+        self.authoring.blueprint_author.error.is_some()
             && self
                 .session
                 .as_ref()
                 .and_then(|session| session.author_cursor().ok())
                 .is_some_and(|cursor| {
-                    self.blueprint_author.read_lease.is_some_and(|(binding, previous)| {
+                    self.authoring.blueprint_author.read_lease.is_some_and(|(binding, previous)| {
                         binding != self.session_binding_generation
                             // An unavailable cursor is not evidence of a new
                             // epoch. In particular a failed worker capture must
@@ -36,29 +36,29 @@ impl ProjectController {
         cursor: Option<cell_project::ProjectEditCursor>,
         error: ProjectSessionPortError,
     ) -> ProjectControllerOutcome {
-        self.blueprint_author.read_lease = Some((self.session_binding_generation, cursor));
-        self.blueprint_author.attempted = Some(key);
-        self.blueprint_author.error = Some(error.to_string());
+        self.authoring.blueprint_author.read_lease = Some((self.session_binding_generation, cursor));
+        self.authoring.blueprint_author.attempted = Some(key);
+        self.authoring.blueprint_author.error = Some(error.to_string());
         let retryable = matches!(
             error.code(),
             ProjectSessionErrorCode::Busy
                 | ProjectSessionErrorCode::RevisionConflict
                 | ProjectSessionErrorCode::Cancelled
         );
-        self.blueprint_author.read_retry_requested =
-            retryable && self.blueprint_author.read_retries < 3;
-        if !self.blueprint_author.read_retry_requested
-            && self.blueprint_author.initialize_owner_graph == Some((key.0, key.1))
+        self.authoring.blueprint_author.read_retry_requested =
+            retryable && self.authoring.blueprint_author.read_retries < 3;
+        if !self.authoring.blueprint_author.read_retry_requested
+            && self.authoring.blueprint_author.initialize_owner_graph == Some((key.0, key.1))
         {
-            self.blueprint_author.initialize_owner_graph = None;
+            self.authoring.blueprint_author.initialize_owner_graph = None;
         }
         #[cfg(test)]
         eprintln!(
             "R7_BLUEPRINT_READ stage=defer_full_read code={:?} operation={} key={key:?} retries={} retry_requested={}",
             error.code(),
             error.operation(),
-            self.blueprint_author.read_retries,
-            self.blueprint_author.read_retry_requested,
+            self.authoring.blueprint_author.read_retries,
+            self.authoring.blueprint_author.read_retry_requested,
         );
         // An owner without an inline canvas offers creation or Library navigation.
         // Explicit graph requests and provider/authorization errors still fail.
@@ -82,11 +82,11 @@ impl ProjectController {
         scene_port_outcome(error)
     }
     pub(super) fn clear_blueprint_snapshot_qualification(&mut self) {
-        if let Some(retained) = self.blueprint_author.snapshot_qualification.take()
-            && self.blueprint_author.attempted == Some(retained.key)
-            && self.blueprint_author.generation.load(Ordering::Acquire) == retained.view_generation
+        if let Some(retained) = self.authoring.blueprint_author.snapshot_qualification.take()
+            && self.authoring.blueprint_author.attempted == Some(retained.key)
+            && self.authoring.blueprint_author.generation.load(Ordering::Acquire) == retained.view_generation
         {
-            self.blueprint_author.read_retry_requested = false;
+            self.authoring.blueprint_author.read_retry_requested = false;
         }
     }
 
@@ -97,10 +97,10 @@ impl ProjectController {
         error: ProjectSessionPortError,
     ) -> ProjectControllerOutcome {
         self.clear_blueprint_snapshot_qualification();
-        self.blueprint_author.read_lease = Some((self.session_binding_generation, cursor));
-        self.blueprint_author.attempted = Some(key);
-        self.blueprint_author.read_retry_requested = false;
-        self.blueprint_author.error = Some(error.to_string());
+        self.authoring.blueprint_author.read_lease = Some((self.session_binding_generation, cursor));
+        self.authoring.blueprint_author.attempted = Some(key);
+        self.authoring.blueprint_author.read_retry_requested = false;
+        self.authoring.blueprint_author.error = Some(error.to_string());
         scene_port_outcome(error)
     }
 
@@ -124,31 +124,31 @@ impl ProjectController {
                 error.expect("only an actual Busy proof consumes the last attempt"),
             );
         }
-        self.blueprint_author.snapshot_qualification = Some(BlueprintSnapshotQualification {
+        self.authoring.blueprint_author.snapshot_qualification = Some(BlueprintSnapshotQualification {
             key,
             snapshot,
             cursor,
             session,
             binding_generation: self.session_binding_generation,
-            view_generation: self.blueprint_author.generation.load(Ordering::Acquire),
+            view_generation: self.authoring.blueprint_author.generation.load(Ordering::Acquire),
             attempts,
             due: web_time::Instant::now()
                 + std::time::Duration::from_millis(10_u64 << attempts.min(3)),
         });
-        self.blueprint_author.read_lease = Some((self.session_binding_generation, cursor));
-        self.blueprint_author.attempted = Some(key);
-        self.blueprint_author.read_retry_requested = true;
-        self.blueprint_author.error = Some("Blueprint 快照等待原来源资格校验…".into());
+        self.authoring.blueprint_author.read_lease = Some((self.session_binding_generation, cursor));
+        self.authoring.blueprint_author.attempted = Some(key);
+        self.authoring.blueprint_author.read_retry_requested = true;
+        self.authoring.blueprint_author.error = Some("Blueprint 快照等待原来源资格校验…".into());
         #[cfg(test)]
         eprintln!("R7_BLUEPRINT_READ stage=defer_qualification key={key:?} attempts={attempts}");
         outcome("Blueprint 快照等待原来源资格校验…")
     }
 
     pub(super) fn poll_blueprint_snapshot_qualification(&mut self) -> Option<ProjectControllerOutcome> {
-        let retained = self.blueprint_author.snapshot_qualification.as_ref()?;
+        let retained = self.authoring.blueprint_author.snapshot_qualification.as_ref()?;
         if self.blueprint_key() != Some(retained.key)
             || retained.binding_generation != self.session_binding_generation
-            || retained.view_generation != self.blueprint_author.generation.load(Ordering::Acquire)
+            || retained.view_generation != self.authoring.blueprint_author.generation.load(Ordering::Acquire)
             || self
                 .session
                 .as_ref()
@@ -181,7 +181,7 @@ impl ProjectController {
 
 
     pub(in crate::project_controller) fn start_blueprint_refresh(&mut self) -> Option<ProjectControllerOutcome> {
-        if self.blueprint_author.snapshot_qualification.is_some() {
+        if self.authoring.blueprint_author.snapshot_qualification.is_some() {
             return self.poll_blueprint_snapshot_qualification();
         }
         if self.background_read_in_flight() {
@@ -192,35 +192,35 @@ impl ProjectController {
             return None;
         }
         let source_changed = self.blueprint_read_source_changed();
-        if self.blueprint_author.attempted == Some(key)
-            && !self.blueprint_author.read_retry_requested
+        if self.authoring.blueprint_author.attempted == Some(key)
+            && !self.authoring.blueprint_author.read_retry_requested
             && !source_changed
         {
             return None;
         }
-        if self.blueprint_author.attempted != Some(key) || source_changed {
-            self.blueprint_author.read_retries = 0;
+        if self.authoring.blueprint_author.attempted != Some(key) || source_changed {
+            self.authoring.blueprint_author.read_retries = 0;
         }
-        if self.blueprint_author.read_retry_requested && !source_changed {
-            self.blueprint_author.read_retries += 1;
+        if self.authoring.blueprint_author.read_retry_requested && !source_changed {
+            self.authoring.blueprint_author.read_retries += 1;
         }
-        self.blueprint_author.read_retry_requested = false;
+        self.authoring.blueprint_author.read_retry_requested = false;
         let session = self.session.as_ref()?.clone();
         let select_initial = !self
-            .blueprint_author
+            .authoring.blueprint_author
             .graph_targets
             .contains_key(&(key.0, key.1));
-        self.blueprint_author.attempted = Some(key);
-        self.blueprint_author.error = None;
+        self.authoring.blueprint_author.attempted = Some(key);
+        self.authoring.blueprint_author.error = None;
         if !self
-            .blueprint_author
+            .authoring.blueprint_author
             .snapshot
             .as_ref()
             .is_some_and(|s| s.project == key.0 && s.asset == key.1 && Some(s.graph) == key.3)
         {
-            self.blueprint_author.selected = None;
-            self.blueprint_author.selected_nodes.clear();
-            self.blueprint_author.created_selection = None;
+            self.authoring.blueprint_author.selected = None;
+            self.authoring.blueprint_author.selected_nodes.clear();
+            self.authoring.blueprint_author.created_selection = None;
         }
         let result = self.dispatch_task(
             move || async move {
@@ -239,7 +239,7 @@ impl ProjectController {
             "正在读取 Blueprint…".into(),
         );
         if result.error_code.is_some() {
-            self.blueprint_author.error = Some(result.status.clone());
+            self.authoring.blueprint_author.error = Some(result.status.clone());
         }
         Some(result)
     }

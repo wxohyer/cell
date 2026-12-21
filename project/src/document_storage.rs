@@ -113,6 +113,7 @@ pub(crate) struct DocumentStorageReader<'a, S: ?Sized> {
 }
 
 impl<'a, S: AsyncStorage + ?Sized> DocumentStorageReader<'a, S> {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn project_id(&self) -> ProjectId {
         self.project
     }

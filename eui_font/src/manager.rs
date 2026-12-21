@@ -17,11 +17,9 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::{FontId, FontLoadError};
 
-#[allow(dead_code)]
-const BUILTIN_FAMILY: &str = "Cell SimSun Fallback";
-#[allow(dead_code)]
+#[cfg(test)]
 const UI_FAMILY: &str = "Cell Inter";
-#[allow(dead_code)]
+#[cfg(test)]
 const MONOSPACE_FAMILY: &str = "Cell JetBrains Mono";
 /// 显式数学专用字族，不加入普通 UI 后备链。
 #[doc(hidden)]

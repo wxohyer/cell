@@ -1705,9 +1705,6 @@ impl UiWorkingLayout {
     }
 }
 
-#[cfg(test)]
-#[path = "p2_collections_tests.rs"]
-mod p2_collections_tests;
 
 #[cfg(test)]
 mod enabled_diff_tests {

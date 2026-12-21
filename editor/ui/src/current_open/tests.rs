@@ -1,7 +1,7 @@
 use super::*;
 use crate::layout_document::{LayoutBudget, LayoutDocument};
 use crate::owning_working::{author_work_stats, reset_author_work_stats, stop_author_work_stats};
-use crate::project_adapter::domain_full_oracle_tests::allocation_meter::measure;
+use crate::project_adapter::allocation_meter::measure;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::ProjectDomainAdapter;
 use std::fmt::Write;

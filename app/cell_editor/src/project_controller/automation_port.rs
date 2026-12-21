@@ -8,24 +8,24 @@ impl ProjectController {
         self.document_recovery
             .tasks
             .set_completion_waker(Some(wake.clone()));
-        self.blueprint_capabilities.set_host_waker(wake.clone());
-        self.asset_creation.set_host_waker(wake.clone());
+        self.authoring.blueprint_capabilities.set_host_waker(wake.clone());
+        self.authoring.asset_creation.set_host_waker(wake.clone());
         self.recent_projects
             .tasks
             .set_completion_waker(Some(wake.clone()));
         self.set_breakpoint_completion_waker(wake.clone());
         // A runtime read waiting for a cancelled editor lane also needs its receipt wake.
-        self.images.set_host_waker(wake.clone());
-        self.model_previews.set_host_waker(wake.clone());
-        self.recipe_previews.set_host_waker(wake.clone());
+        self.previews.images.set_host_waker(wake.clone());
+        self.previews.model_previews.set_host_waker(wake.clone());
+        self.previews.recipe_previews.set_host_waker(wake.clone());
         #[cfg(feature = "pathtrace")]
-        self.recipe_traces.set_host_waker(wake.clone());
+        self.previews.recipe_traces.set_host_waker(wake.clone());
         #[cfg(feature = "pathtrace")]
-        self.model_traces.set_host_waker(wake.clone());
-        self.author_material_previews.set_host_waker(wake.clone());
-        self.material_draft_previews.set_host_waker(wake.clone());
-        self.material_previews.set_host_waker(wake.clone());
-        self.asset_thumbnails.set_host_waker(wake);
+        self.previews.model_traces.set_host_waker(wake.clone());
+        self.previews.author_material_previews.set_host_waker(wake.clone());
+        self.previews.material_draft_previews.set_host_waker(wake.clone());
+        self.previews.material_previews.set_host_waker(wake.clone());
+        self.previews.asset_thumbnails.set_host_waker(wake);
     }
 
     // Both native transport and the opt-in Browser diagnostic query observe the

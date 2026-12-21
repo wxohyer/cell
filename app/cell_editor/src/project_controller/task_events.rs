@@ -337,12 +337,12 @@ impl ProjectController {
                 let presented = if preview.proof.valid() {
                     let (signal, presented) = std::sync::mpsc::sync_channel(1);
                     preview.presented_signal = Some(signal);
-                    self.saved_preview = Some(*preview);
+                    self.open_preview.saved_preview = Some(*preview);
                     Some((std::time::Instant::now(), presented))
                 } else {
                     None
                 };
-                let status = if self.saved_preview.is_some() {
+                let status = if self.open_preview.saved_preview.is_some() {
                     "已保存版本 · 正在恢复编辑状态"
                 } else {
                     "正在打开项目…"
@@ -366,13 +366,13 @@ impl ProjectController {
                     status.into(),
                 );
                 if result.error_code.is_some() {
-                    self.saved_preview = None;
+                    self.open_preview.saved_preview = None;
                 }
                 result
             }
             #[cfg(not(target_arch = "wasm32"))]
             ProjectTaskEvent::NativeOpenFinished { event, main } => {
-                self.saved_preview = None;
+                self.open_preview.saved_preview = None;
                 let result = self.apply_task_event(*event);
                 self.open_recovered_main(result, main)
             }
@@ -429,7 +429,7 @@ impl ProjectController {
                 layout,
                 presentation,
             } => {
-                self.saved_preview = None;
+                self.open_preview.saved_preview = None;
                 let result = self.apply_task_event(*event);
                 if result.error_code.is_some() {
                     return result;
@@ -440,7 +440,7 @@ impl ProjectController {
                 }
                 let result = self.open_recovered_main(result, Some(asset));
                 if result.error_code.is_none() {
-                    self.document_open_frame = Some(presentation);
+                    self.open_preview.document_open_frame = Some(presentation);
                 }
                 result
             }
@@ -459,7 +459,7 @@ impl ProjectController {
                     current.manifest().project_id == session.manifest().project_id
                 });
                 if self.session.is_some() {
-                    self.browser_state_writer.request_flush();
+                    self.browser_state.browser_state_writer.request_flush();
                 }
                 if let Err(message) = register_session_adapters(session.as_ref()) {
                     return self.apply_task_failure(ProjectTaskFailure::Internal(message));
@@ -470,8 +470,8 @@ impl ProjectController {
                     let _ = previous;
                 }
                 self.session_binding_generation = self.session_binding_generation.wrapping_add(1);
-                self.blueprint_capabilities.retire();
-                self.asset_creation.retire();
+                self.authoring.blueprint_capabilities.retire();
+                self.authoring.asset_creation.retire();
                 self.bind_breakpoint_session();
                 #[cfg(target_arch = "wasm32")]
                 {
@@ -481,15 +481,15 @@ impl ProjectController {
                 {
                     let _ = projects;
                 }
-                self.restored_browser_state = browser_state;
-                self.restored_scene_tool_state = scene_tool_state;
+                self.browser_state.restored_browser_state = browser_state;
+                self.browser_state.restored_scene_tool_state = scene_tool_state;
                 if let Some(warning) = scene_tool_warning {
-                    self.browser_state_warnings.push_back(controller_error(
+                    self.browser_state.browser_state_warnings.push_back(controller_error(
                         ProjectControllerErrorCode::Internal,
                         warning,
                     ));
                 }
-                self.browser_projection = BrowserProjection::Full;
+                self.browser_state.browser_projection = BrowserProjection::Full;
                 self.clear_clipboard();
                 self.refresh();
                 ProjectControllerOutcome {

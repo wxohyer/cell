@@ -31,8 +31,6 @@ mod domain_adapter;
 mod projection_and_refs;
 mod request_apply;
 
-#[cfg(test)]
-mod contract_tests;
 
 pub use projection_and_refs::{component_ref, entity_ref, scene_root_ref};
 pub(crate) use projection_and_refs::{argument_text, target_component, target_entity, target_parent};

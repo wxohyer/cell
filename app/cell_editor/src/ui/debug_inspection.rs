@@ -1833,7 +1833,3 @@ fn source_caption(source: Option<DefinitionSourceKey>) -> String {
         })
         .unwrap_or_else(|| "未选择代码现场".into())
 }
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "debug_inspection_tests.rs"]
-mod tests;

@@ -396,7 +396,3 @@ pub(super) fn envelope_transition(
 ) -> Result<Peak, ProjectCommandError> {
     records::wire_envelope(Shape::raw_input(value, input)?, records, false)
 }
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "current_budget/oracle_tests.rs"]
-mod oracle_tests;

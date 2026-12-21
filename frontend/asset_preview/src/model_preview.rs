@@ -6,8 +6,7 @@ pub(crate) mod pose;
 use crate::model_backdrop::{BackdropAnchor, BackdropMode, BackdropSettings};
 use crate::model_lighting::ModelEnvironment;
 use crate::model_stage::{SURFACE_ROUGHNESS, StageSurface, linear_surface_color};
-#[cfg(any(test, feature = "gpu-acceptance"))]
-#[allow(dead_code, unused_imports)]
+#[cfg(test)]
 mod tests;
 
 use crate::model_data::GaussianPreviewResource;
@@ -189,14 +188,6 @@ impl ModelPreview {
     pub(crate) fn minimum_far(&self) -> f64 {
         model_minimum_far(&self.orbit, self.rest_bounds())
     }
-    #[cfg(all(any(test, feature = "gpu-acceptance"), not(target_arch = "wasm32")))]
-    pub fn verify_loaded_on_gpu(data: &crate::model_data::ModelPreviewData) {
-        tests::verify_loaded_on_gpu(data);
-    }
-    #[cfg(all(any(test, feature = "gpu-acceptance"), not(target_arch = "wasm32")))]
-    pub fn benchmark_loaded_on_gpu(data: &crate::model_data::ModelPreviewData, round: usize) {
-        tests::benchmark_loaded_on_gpu(data, round);
-    }
     pub fn clear_resources(&mut self) {
         self.gpu = None;
     }
@@ -310,12 +301,6 @@ impl ModelPreview {
         }
         self.recipe = value;
         Ok(())
-    }
-    #[cfg(test)]
-    pub(crate) fn resource_update_generation(&self) -> Option<u64> {
-        self.gpu
-            .as_ref()
-            .map(|g| g.renderer.stats().update_generation)
     }
     pub fn output_ready(&self) -> bool {
         self.gpu

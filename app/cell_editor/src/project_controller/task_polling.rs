@@ -104,8 +104,8 @@ impl ProjectController {
         let drained_project = self.current_project_id();
         let drained_revision = self.document_revision;
         let drained_model = (self.model.generation, self.model.state);
-        let drained_images = self.images.qualified_scope();
-        let drained_thumbnails = self.asset_thumbnails.qualified_scope();
+        let drained_images = self.previews.images.qualified_scope();
+        let drained_thumbnails = self.previews.asset_thumbnails.qualified_scope();
         let cancelled_reads_drained = self.schedule_read_priority();
         self.collect_browser_state_completions();
         if let Some(event) = self.tasks.poll() {
@@ -118,7 +118,7 @@ impl ProjectController {
                 Err(error) => {
                     #[cfg(not(target_arch = "wasm32"))]
                     {
-                        self.saved_preview = None;
+                        self.open_preview.saved_preview = None;
                     }
                     self.ui_task_failed();
                     self.blueprint_task_failed();
@@ -141,7 +141,7 @@ impl ProjectController {
             if self.author_read_requested()
                 && !(result.model_changed
                     && self.active_document().is_some_and(|(asset, _)| {
-                        !self.document_metadata.iter().any(|(id, _, _)| *id == asset)
+                        !self.workbench.document_metadata.iter().any(|(id, _, _)| *id == asset)
                     }))
                 && let Some(refresh) = self.start_scene_refresh()
             {
@@ -158,7 +158,7 @@ impl ProjectController {
             return Some(result);
         }
         if self.effect_author_queued() {
-            return self.browser_state_warnings.pop_front();
+            return self.browser_state.browser_state_warnings.pop_front();
         }
         if let Some(result) = self.start_queued_scene_edit(&ProjectControllerOutcome::default()) {
             return Some(result);
@@ -210,7 +210,7 @@ impl ProjectController {
                 return Some(outcome);
             }
         }
-        self.browser_state_warnings.pop_front().or_else(|| {
+        self.browser_state.browser_state_warnings.pop_front().or_else(|| {
             cancelled_reads_drained.drained.then(|| {
                 let mut result = outcome("取消的后台读取已退出");
                 if drained_source.as_ref().is_some_and(|source| {
@@ -218,8 +218,8 @@ impl ProjectController {
                 }) && drained_project == self.current_project_id()
                     && drained_revision == self.document_revision
                     && drained_model == (self.model.generation, self.model.state)
-                    && drained_images == self.images.qualified_scope()
-                    && drained_thumbnails == self.asset_thumbnails.qualified_scope()
+                    && drained_images == self.previews.images.qualified_scope()
+                    && drained_thumbnails == self.previews.asset_thumbnails.qualified_scope()
                 {
                     result.preview_pixels = cancelled_reads_drained.pixels;
                 }
@@ -231,18 +231,18 @@ impl ProjectController {
     pub(super) fn collect_browser_state_completions(&mut self) {
         // A worker may finish between the last poll and the idle check. Check
         // first so its receipt either gets drained here or keeps polling armed.
-        if self.browser_state_writer.is_idle() {
-            self.browser_state_poll_pending = false;
+        if self.browser_state.browser_state_writer.is_idle() {
+            self.browser_state.browser_state_poll_pending = false;
         }
-        while let Some(completion) = self.browser_state_writer.poll_completed() {
+        while let Some(completion) = self.browser_state.browser_state_writer.poll_completed() {
             if self.consume_breakpoint_write_completion(&completion) {
                 continue;
             }
             if completion.key.state_key == WORKBENCH_LAYOUT_KEY
-                && self.pending_layout_write == Some(completion.generation)
+                && self.browser_state.pending_layout_write == Some(completion.generation)
             {
-                self.pending_layout_write = None;
-                self.layout_write_completion =
+                self.browser_state.pending_layout_write = None;
+                self.browser_state.layout_write_completion =
                     Some((completion.generation, completion.result.is_ok()));
             }
             if let Err(error) = completion.result {
@@ -256,7 +256,7 @@ impl ProjectController {
                 } else {
                     browser_state_write_warning(Some(completion.generation), error)
                 };
-                self.browser_state_warnings.push_back(warning);
+                self.browser_state.browser_state_warnings.push_back(warning);
             }
         }
     }
@@ -338,7 +338,7 @@ impl ProjectController {
         };
         let old_session = self.session.clone();
         let known = self.web.projects.clone();
-        let flush = self.browser_state_writer.flush(Duration::from_secs(2));
+        let flush = self.browser_state.browser_state_writer.flush(Duration::from_secs(2));
         self.dispatch_task(
             move || async move {
                 let selection_feedback = interactive.map(|(selection, _)| selection);

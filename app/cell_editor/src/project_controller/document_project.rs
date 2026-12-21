@@ -72,7 +72,7 @@ impl ProjectController {
     }
 
     pub(crate) fn report_document_close_error(&mut self, error: ProjectSessionPortError) {
-        self.browser_state_warnings
+        self.browser_state.browser_state_warnings
             .push_back(scene_port_outcome(error));
     }
 
@@ -130,7 +130,7 @@ impl ProjectController {
     pub(super) fn active_document_history(&self) -> Option<ProjectHistoryState> {
         let session = self.session.as_ref()?.document_session()?;
         let history = self
-            .active_document
+            .workbench.active_document
             .and_then(|(asset, _)| session.current_open_document(asset).ok())
             .and_then(|snapshot| session.document_history(snapshot.baseline).ok())
             .unwrap_or_default();
@@ -146,7 +146,7 @@ impl ProjectController {
         let Some(source) = self.session.clone() else {
             return outcome("请先打开文档");
         };
-        let Some((asset, _)) = self.active_document else {
+        let Some((asset, _)) = self.workbench.active_document else {
             return outcome("请选择要撤销或重做的文档");
         };
         let session = source.document_session().expect("document project");
@@ -674,7 +674,7 @@ impl ProjectController {
                                 .seen
                                 .extend(page.list.assets.iter().map(|asset| asset.id));
                             if let Some(message) = &page.warning {
-                                self.browser_state_warnings
+                                self.browser_state.browser_state_warnings
                                     .push_back(outcome(message.clone()));
                             }
                             records.merge(page);
@@ -684,7 +684,7 @@ impl ProjectController {
                                 records.catalog_error = None;
                             }
                             drop(records);
-                            self.images.invalidate_catalog_projection();
+                            self.previews.images.invalidate_catalog_projection();
                             self.refresh();
                             return Some(ProjectControllerOutcome {
                                 model_changed: true,

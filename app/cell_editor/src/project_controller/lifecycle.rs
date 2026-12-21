@@ -491,8 +491,8 @@ impl ProjectController {
         let Some(provider) = self.provider.clone() else {
             return controller_error(ProjectControllerErrorCode::Internal, "项目存储服务未就绪");
         };
-        self.browser_state_writer.request_flush();
-        if !self.browser_state_writer.is_idle() {
+        self.browser_state.browser_state_writer.request_flush();
+        if !self.browser_state.browser_state_writer.is_idle() {
             return controller_error(
                 ProjectControllerErrorCode::Session(ProjectSessionErrorCode::Busy),
                 "浏览器视图状态仍在保存，请稍后切换",

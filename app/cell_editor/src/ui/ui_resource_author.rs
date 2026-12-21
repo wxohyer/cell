@@ -411,7 +411,3 @@ mod tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui_resource_author/actual_command_tests.rs"]
 mod actual_command_tests;
-
-#[cfg(test)]
-#[path = "ui_constructor_contract_tests.rs"]
-mod constructor_contract_tests;

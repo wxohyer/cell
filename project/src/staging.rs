@@ -5,19 +5,8 @@ use cell_storage::{
     StorageMutation, StorageScheme, VirtualPath,
 };
 use cell_storage::StorageError;
-use db::BlobId;
 
 
-cell_id::define_id!(pub struct ProjectCommitId("projectcommit"));
-
-/// Exact images published by this session, used to acknowledge only our own writes.
-#[derive(Clone, Debug, Default)]
-pub struct ProjectPublicationReceipt {
-    pub paths: std::collections::BTreeMap<String, Option<BlobId>>,
-    /// Exact Head storage image written by publication or observed while opening.
-    /// `paths[HEAD]` remains the canonical semantic Head digest used by reads.
-    pub head_storage_image: Option<BlobId>,
-}
 
 #[allow(clippy::too_many_arguments)]
 #[cfg(target_arch = "wasm32")]
@@ -141,19 +130,12 @@ impl<S: AsyncStorage + ?Sized> AsyncStorage for BorrowedStorage<'_, S> {
 pub enum ProjectCommitError {
     #[error(transparent)]
     ReadAdmission(#[from] crate::ProjectReadAdmissionError),
-    #[error("content precondition changed at {path}")]
-    PreconditionConflict { path: String },
     #[error(transparent)]
     Storage(#[from] StorageError),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
     #[error("invalid project commit plan: {0}")]
     InvalidPlan(String),
-    #[error("project commit {id} publication is incomplete: {message}")]
-    PublishIncomplete {
-        id: ProjectCommitId,
-        message: String,
-    },
     #[error("project recovery is required at {path}: {message}")]
     RecoveryRequired { path: String, message: String },
 }

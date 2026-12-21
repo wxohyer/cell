@@ -113,10 +113,7 @@ pub(crate) struct DocumentPublication {
 }
 
 impl DocumentPublication {
-    pub(crate) fn inventory_entry(&self) -> (BlobId, u64) {
-        self.segment.inventory_entry()
-    }
-
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn inventory_entries(&self) -> impl Iterator<Item = (BlobId, u64)> {
         std::iter::once(&self.segment)
             .chain(&self.additional_segments)

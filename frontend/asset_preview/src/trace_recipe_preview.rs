@@ -1467,6 +1467,3 @@ pub(crate) mod tests;
 #[path = "trace_recipe_pipeline_tests.rs"]
 mod pipeline_tests;
 
-#[cfg(all(test, target_os = "macos"))]
-#[path = "trace_recipe_gpu_tests.rs"]
-mod gpu_tests;

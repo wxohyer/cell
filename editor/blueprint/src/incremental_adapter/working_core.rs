@@ -199,14 +199,6 @@ impl Working {
             .map(|value| (id, value))
             .ok_or_else(|| invalid("current interface identity missing"))
     }
-    #[cfg(test)]
-    pub(super) fn group_table(
-        &self,
-        graph_index: usize,
-    ) -> &PersistentAuthorMap<PresentationId, CollapsedGroup> {
-        let id = self.base.document.definition().graphs[graph_index].id;
-        self.graph_groups(id)
-    }
     pub(super) fn graph_groups(&self, id: GraphId) -> &PersistentAuthorMap<PresentationId, CollapsedGroup> {
         self.groups.get(&id).expect("current graph group table")
     }

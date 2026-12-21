@@ -195,7 +195,7 @@ impl ProjectController {
     /// The Browser supplies visible interest, not a request to scan all project resources.
     pub fn set_visible_asset_thumbnails(&mut self, assets: &[AssetId]) -> bool {
         if self
-            .asset_thumbnails
+            .previews.asset_thumbnails
             .coordinator
             .jobs()
             .pending_read()
@@ -205,18 +205,18 @@ impl ProjectController {
                     || Some(p.project_revision) != self.document_revision
             })
         {
-            self.asset_thumbnails.read.cancel();
+            self.previews.asset_thumbnails.read.cancel();
         }
         let context = InterestContext {
             project: self.current_project_id(),
             revision: self.document_revision,
-            generation: self.asset_thumbnails.coordinator.generation(),
+            generation: self.previews.asset_thumbnails.coordinator.generation(),
         };
-        if !self.asset_thumbnails.update_interest(assets, context) {
+        if !self.previews.asset_thumbnails.update_interest(assets, context) {
             return false;
         }
         let scope_is_current = self
-            .asset_thumbnails
+            .previews.asset_thumbnails
             .coordinator
             .scope()
             .is_some_and(|scope| {
@@ -225,23 +225,23 @@ impl ProjectController {
                     && scope.generation == context.generation
             });
         if !scope_is_current {
-            self.asset_thumbnails.invalidate_scope();
-            self.asset_thumbnails.coordinator.clear_visible();
+            self.previews.asset_thumbnails.invalidate_scope();
+            self.previews.asset_thumbnails.coordinator.clear_visible();
             return true;
         }
         // This is only a view projection from already-qualified metadata. New
         // source reads and every completion still use the full session checks.
-        let visible = self.asset_thumbnails.coordinator.projected_visible();
+        let visible = self.previews.asset_thumbnails.coordinator.projected_visible();
         let authorize = visible
             .iter()
             .copied()
-            .chain(self.asset_thumbnails.coordinator.cached_assets())
+            .chain(self.previews.asset_thumbnails.coordinator.cached_assets())
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect::<Vec<_>>();
         if !authorize.is_empty() {
             let scope = self
-                .asset_thumbnails
+                .previews.asset_thumbnails
                 .coordinator
                 .scope()
                 .expect("qualified thumbnail scope");
@@ -254,26 +254,26 @@ impl ProjectController {
                 Err(_) => {
                     // Busy, a changed external Head, and revoked permissions all
                     // retire pixels first; the ordinary idle lane can requalify.
-                    self.asset_thumbnails.invalidate_scope();
-                    self.asset_thumbnails.coordinator.clear_visible();
+                    self.previews.asset_thumbnails.invalidate_scope();
+                    self.previews.asset_thumbnails.coordinator.clear_visible();
                     return true;
                 }
             }
         }
-        if !self.asset_thumbnails.coordinator.set_visible(visible) {
+        if !self.previews.asset_thumbnails.coordinator.set_visible(visible) {
             return false;
         }
-        self.asset_thumbnails.coordinator.touch_visible();
+        self.previews.asset_thumbnails.coordinator.touch_visible();
         if self
-            .asset_thumbnails
+            .previews.asset_thumbnails
             .coordinator
             .jobs()
             .ready()
-            .is_some_and(|(key, _)| !self.asset_thumbnails.key_is_current(key))
+            .is_some_and(|(key, _)| !self.previews.asset_thumbnails.key_is_current(key))
         {
-            self.asset_thumbnails.coordinator.jobs_mut().clear_ready();
+            self.previews.asset_thumbnails.coordinator.jobs_mut().clear_ready();
         }
-        self.asset_thumbnails.trim();
+        self.previews.asset_thumbnails.trim();
         true
     }
 
@@ -282,38 +282,38 @@ impl ProjectController {
             return;
         }
         let Some(session) = self.session.as_ref() else {
-            self.asset_thumbnails.invalidate_scope();
+            self.previews.asset_thumbnails.invalidate_scope();
             return;
         };
         let Ok(snapshot) = session.current_explorer_snapshot() else {
-            self.asset_thumbnails.invalidate_scope();
+            self.previews.asset_thumbnails.invalidate_scope();
             return;
         };
         let project = session.manifest().project_id;
         if snapshot.project_id != project {
-            self.asset_thumbnails.invalidate_scope();
+            self.previews.asset_thumbnails.invalidate_scope();
             return;
         }
         let scope = ThumbnailScope {
             project,
             revision: ProjectRevision::new(snapshot.generation),
-            generation: self.asset_thumbnails.coordinator.generation(),
+            generation: self.previews.asset_thumbnails.coordinator.generation(),
         };
-        if self.asset_thumbnails.coordinator.scope() != Some(scope) {
+        if self.previews.asset_thumbnails.coordinator.scope() != Some(scope) {
             if self
-                .asset_thumbnails
+                .previews.asset_thumbnails
                 .coordinator
                 .scope()
                 .is_some_and(|old| old.project == scope.project)
             {
-                self.asset_thumbnails.rebase_same_project();
+                self.previews.asset_thumbnails.rebase_same_project();
             } else {
-                self.asset_thumbnails.invalidate_scope();
+                self.previews.asset_thumbnails.invalidate_scope();
             }
-            self.asset_thumbnails.coordinator.set_scope(scope);
+            self.previews.asset_thumbnails.coordinator.set_scope(scope);
         }
         let Ok(catalog) = session.current_catalog() else {
-            self.asset_thumbnails.invalidate_scope();
+            self.previews.asset_thumbnails.invalidate_scope();
             return;
         };
         if catalog.project_id != scope.project
@@ -321,7 +321,7 @@ impl ProjectController {
                 latest.project_id == scope.project && latest.generation == scope.revision.value()
             })
         {
-            self.asset_thumbnails.invalidate_scope();
+            self.previews.asset_thumbnails.invalidate_scope();
             return;
         }
         // Keep only small supported-kind/version metadata for the qualified
@@ -350,13 +350,13 @@ impl ProjectController {
                 ))
             })
             .collect();
-        self.asset_thumbnails
+        self.previews.asset_thumbnails
             .coordinator
             .set_projected_resources(resources);
         let is_document_project = session.document_session().is_some();
-        let visible = self.asset_thumbnails.coordinator.projected_visible();
-        self.asset_thumbnails.coordinator.set_visible(visible);
-        self.asset_thumbnails
+        let visible = self.previews.asset_thumbnails.coordinator.projected_visible();
+        self.previews.asset_thumbnails.coordinator.set_visible(visible);
+        self.previews.asset_thumbnails
             .reauthorize_cache(scope, |dependency| {
                 dependency.matches(&catalog)
                     || (is_document_project
@@ -367,7 +367,7 @@ impl ProjectController {
                         }))
             });
         let cached = self
-            .asset_thumbnails
+            .previews.asset_thumbnails
             .coordinator
             .cached_assets()
             .collect::<std::collections::BTreeSet<_>>()
@@ -378,19 +378,19 @@ impl ProjectController {
                 .authorize_asset_views(scope.project, assets, scope.revision)
                 .is_err()
         }) {
-            self.asset_thumbnails.invalidate_scope();
+            self.previews.asset_thumbnails.invalidate_scope();
             return;
         }
         if self
-            .asset_thumbnails
+            .previews.asset_thumbnails
             .coordinator
             .jobs()
             .ready()
-            .is_some_and(|(key, _)| !self.asset_thumbnails.key_is_current(key))
+            .is_some_and(|(key, _)| !self.previews.asset_thumbnails.key_is_current(key))
         {
-            self.asset_thumbnails.coordinator.jobs_mut().clear_ready();
+            self.previews.asset_thumbnails.coordinator.jobs_mut().clear_ready();
         }
-        self.asset_thumbnails.trim();
+        self.previews.asset_thumbnails.trim();
     }
 
     /// Probe only the derived cache while the user is active. A miss does not
@@ -406,37 +406,37 @@ impl ProjectController {
 
     fn request_asset_thumbnail(&mut self, allow_generation: bool) -> bool {
         if !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail)
-            || self.asset_thumbnails.tasks.is_pending()
+            || self.previews.asset_thumbnails.tasks.is_pending()
             || self
-                .asset_thumbnails
+                .previews.asset_thumbnails
                 .coordinator
                 .jobs()
                 .pending_read()
                 .is_some()
-            || self.asset_thumbnails.coordinator.jobs().ready().is_some()
+            || self.previews.asset_thumbnails.coordinator.jobs().ready().is_some()
             || self
-                .asset_thumbnails
+                .previews.asset_thumbnails
                 .coordinator
                 .jobs()
                 .gpu_pending()
                 .is_some()
-            || (self.asset_thumbnails.coordinator.scope().is_some()
-                && self.asset_thumbnails.next_candidate().is_none())
+            || (self.previews.asset_thumbnails.coordinator.scope().is_some()
+                && self.previews.asset_thumbnails.next_candidate().is_none())
         {
             return false;
         }
         if !self.refresh_asset_thumbnail_read_context()
             || !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail)
-            || self.asset_thumbnails.tasks.is_pending()
+            || self.previews.asset_thumbnails.tasks.is_pending()
             || self
-                .asset_thumbnails
+                .previews.asset_thumbnails
                 .coordinator
                 .jobs()
                 .pending_read()
                 .is_some()
-            || self.asset_thumbnails.coordinator.jobs().ready().is_some()
+            || self.previews.asset_thumbnails.coordinator.jobs().ready().is_some()
             || self
-                .asset_thumbnails
+                .previews.asset_thumbnails
                 .coordinator
                 .jobs()
                 .gpu_pending()
@@ -445,9 +445,9 @@ impl ProjectController {
             return false;
         }
         let candidate = if allow_generation {
-            self.asset_thumbnails.next_candidate()
+            self.previews.asset_thumbnails.next_candidate()
         } else {
-            self.asset_thumbnails
+            self.previews.asset_thumbnails
                 .coordinator
                 .next_cache_probe_candidate()
         };
@@ -455,7 +455,7 @@ impl ProjectController {
             return false;
         };
         #[cfg(not(target_arch = "wasm32"))]
-        if !allow_generation && self.asset_thumbnails.cache_store.is_none() {
+        if !allow_generation && self.previews.asset_thumbnails.cache_store.is_none() {
             return false;
         }
         if self.document_revision != Some(key.project_revision) {
@@ -464,21 +464,21 @@ impl ProjectController {
         let Some(session) = self.session.clone() else {
             return false;
         };
-        self.asset_thumbnails
+        self.previews.asset_thumbnails
             .coordinator
             .jobs_mut()
             .begin_read(key.clone());
         let context = self
-            .asset_thumbnails
+            .previews.asset_thumbnails
             .read
             .begin(cell_storage::OperationPriority::Low);
         let worker_key = key.clone();
         let cache = self.resource_cache.clone();
-        let skip_disk_probe = self.asset_thumbnails.coordinator.disk_was_probed(&key);
+        let skip_disk_probe = self.previews.asset_thumbnails.coordinator.disk_was_probed(&key);
         let cache_only = !allow_generation;
         #[cfg(not(target_arch = "wasm32"))]
-        let cache_store = self.asset_thumbnails.cache_store.clone();
-        let dispatch = self.asset_thumbnails.tasks.dispatch(move || async move {
+        let cache_store = self.previews.asset_thumbnails.cache_store.clone();
+        let dispatch = self.previews.asset_thumbnails.tasks.dispatch(move || async move {
             let mut cache_fault = None;
             let catalog_result = session.current_catalog();
             if cache_only && let Err(error) = &catalog_result {
@@ -612,12 +612,12 @@ impl ProjectController {
         match dispatch {
             Ok(ProjectTaskDispatch::Pending) => true,
             Ok(ProjectTaskDispatch::Busy) => {
-                self.asset_thumbnails
+                self.previews.asset_thumbnails
                     .coordinator
                     .jobs_mut()
                     .clear_pending_read();
-                self.asset_thumbnails.read.finish();
-                self.asset_thumbnails.read_failed(
+                self.previews.asset_thumbnails.read.finish();
+                self.previews.asset_thumbnails.read_failed(
                     &key,
                     &ProjectSessionPortError::new(
                         ProjectSessionErrorCode::Busy,
@@ -628,12 +628,12 @@ impl ProjectController {
                 false
             }
             Err(error) => {
-                self.asset_thumbnails
+                self.previews.asset_thumbnails
                     .coordinator
                     .jobs_mut()
                     .clear_pending_read();
-                self.asset_thumbnails.read.finish();
-                self.asset_thumbnails
+                self.previews.asset_thumbnails.read.finish();
+                self.previews.asset_thumbnails
                     .fail(&key, format!("缩略图读取任务未启动：{error}"));
                 false
             }
@@ -646,25 +646,25 @@ impl ProjectController {
     ) -> Option<(ThumbnailRequestKey, Arc<AssetResourceSnapshot>)> {
         if !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail)
             || self
-                .asset_thumbnails
+                .previews.asset_thumbnails
                 .coordinator
                 .jobs()
                 .gpu_pending()
                 .is_some()
-            || self.asset_thumbnails.coordinator.jobs().ready().is_none()
+            || self.previews.asset_thumbnails.coordinator.jobs().ready().is_none()
         {
             return None;
         }
         if !self.refresh_asset_thumbnail_read_context() {
             return None;
         }
-        let (key, snapshot) = self.asset_thumbnails.coordinator.jobs_mut().take_ready()?;
-        if !self.asset_thumbnails.key_is_current(&key)
+        let (key, snapshot) = self.previews.asset_thumbnails.coordinator.jobs_mut().take_ready()?;
+        if !self.previews.asset_thumbnails.key_is_current(&key)
             || self.document_revision != Some(key.project_revision)
         {
             return None;
         }
-        self.asset_thumbnails.coordinator.jobs_mut().begin_gpu(
+        self.previews.asset_thumbnails.coordinator.jobs_mut().begin_gpu(
             key.clone(),
             thumbnail_cache::snapshot_dependencies(&snapshot),
         );
@@ -675,14 +675,14 @@ impl ProjectController {
         if !self.refresh_asset_thumbnail_read_context() {
             // Consume the GPU receipt without querying the session or accepting an
             // un-revalidated result. Its candidate remains available after the model read.
-            self.asset_thumbnails
+            self.previews.asset_thumbnails
                 .coordinator
                 .jobs_mut()
                 .discard_gpu(&result.key);
             return false;
         }
         if self.document_revision != Some(result.key.project_revision) {
-            self.asset_thumbnails
+            self.previews.asset_thumbnails
                 .coordinator
                 .jobs_mut()
                 .discard_gpu(&result.key);
@@ -690,28 +690,28 @@ impl ProjectController {
         }
         let key = result.key.clone();
         if let Some(dependencies) = self
-            .asset_thumbnails
+            .previews.asset_thumbnails
             .coordinator
             .jobs()
             .gpu_dependencies(&key)
             && let Err(cause) = self.authorize_thumbnail_result(&key, dependencies)
         {
-            self.asset_thumbnails
+            self.previews.asset_thumbnails
                 .coordinator
                 .jobs_mut()
                 .discard_gpu(&key);
-            self.asset_thumbnails.read_failed(&key, &cause);
+            self.previews.asset_thumbnails.read_failed(&key, &cause);
             return false;
         }
-        let accepted = self.asset_thumbnails.complete_gpu(result);
+        let accepted = self.previews.asset_thumbnails.complete_gpu(result);
         if accepted {
             let cached = self
-                .asset_thumbnails
+                .previews.asset_thumbnails
                 .coordinator
                 .cached(key.asset)
                 .filter(|entry| entry.key == key);
             if let Some(cached) = cached {
-                self.asset_thumbnails.write_queue.enqueue(ThumbnailWrite {
+                self.previews.asset_thumbnails.write_queue.enqueue(ThumbnailWrite {
                     identity: ThumbnailIdentity::from(&key),
                     raster: cached.raster.clone(),
                     dependencies: cached.dependencies.clone(),
@@ -737,10 +737,10 @@ impl ProjectController {
     }
 
     fn dispatch_next_thumbnail_cache_write(&mut self) {
-        if self.asset_thumbnails.cache_writes.is_pending() {
+        if self.previews.asset_thumbnails.cache_writes.is_pending() {
             return;
         }
-        let Some(write) = self.asset_thumbnails.write_queue.next().cloned() else {
+        let Some(write) = self.previews.asset_thumbnails.write_queue.next().cloned() else {
             return;
         };
         let identity = write.identity;
@@ -749,9 +749,9 @@ impl ProjectController {
             ..Default::default()
         };
         #[cfg(not(target_arch = "wasm32"))]
-        let store = self.asset_thumbnails.cache_store.clone();
+        let store = self.previews.asset_thumbnails.cache_store.clone();
         let dispatch = self
-            .asset_thumbnails
+            .previews.asset_thumbnails
             .cache_writes
             .dispatch(move || async move {
                 #[cfg(not(target_arch = "wasm32"))]
@@ -789,12 +789,12 @@ impl ProjectController {
             });
         match dispatch {
             Ok(ProjectTaskDispatch::Pending) => {
-                self.asset_thumbnails.write_queue.mark_dispatched(identity);
+                self.previews.asset_thumbnails.write_queue.mark_dispatched(identity);
             }
             Ok(ProjectTaskDispatch::Busy) => {}
             Err(error) => {
                 log::warn!("thumbnail derived-cache task did not start: {error}");
-                self.asset_thumbnails
+                self.previews.asset_thumbnails
                     .write_queue
                     .fail_undispatched(error.to_string());
             }
@@ -802,34 +802,34 @@ impl ProjectController {
     }
 
     pub fn asset_thumbnail_previews(&self) -> Vec<(AssetId, ImageRaster)> {
-        self.asset_thumbnails
+        self.previews.asset_thumbnails
             .coordinator
             .previews(self.document_revision)
     }
 
     pub(super) fn poll_asset_thumbnails(&mut self) -> Option<ProjectControllerOutcome> {
         let previous_revision = self.document_revision;
-        if let Some(receipt) = self.asset_thumbnails.cache_writes.poll() {
+        if let Some(receipt) = self.previews.asset_thumbnails.cache_writes.poll() {
             match receipt {
                 Ok(event) => {
                     let current_project = self.current_project_id() == Some(event.identity.project);
                     let error = event.result.err().filter(|_| current_project);
                     if current_project {
-                        self.asset_thumbnails
+                        self.previews.asset_thumbnails
                             .coordinator
                             .record_cache_write(error.as_deref());
                     }
                     if let Some(error) = &error {
                         log::warn!("thumbnail derived-cache write failed: {error}");
                     }
-                    self.asset_thumbnails
+                    self.previews.asset_thumbnails
                         .write_queue
                         .finish(Some(event.identity), error);
                 }
                 Err(error) => {
                     let error =
                         (self
-                            .asset_thumbnails
+                            .previews.asset_thumbnails
                             .write_queue
                             .in_flight()
                             .is_some_and(|identity| {
@@ -838,18 +838,18 @@ impl ProjectController {
                         .then(|| error.to_string());
                     if let Some(error) = &error {
                         log::warn!("thumbnail derived-cache task failed: {error}");
-                        self.asset_thumbnails
+                        self.previews.asset_thumbnails
                             .coordinator
                             .record_cache_write(Some(error));
                     }
-                    self.asset_thumbnails.write_queue.finish(None, error);
+                    self.previews.asset_thumbnails.write_queue.finish(None, error);
                 }
             }
         }
         self.dispatch_next_thumbnail_cache_write();
-        let event = self.asset_thumbnails.tasks.poll()?;
-        let pending = self.asset_thumbnails.coordinator.jobs_mut().finish_read();
-        if self.asset_thumbnails.read.finish() {
+        let event = self.previews.asset_thumbnails.tasks.poll()?;
+        let pending = self.previews.asset_thumbnails.coordinator.jobs_mut().finish_read();
+        if self.previews.asset_thumbnails.read.finish() {
             return Some(
                 self.thumbnail_progress_outcome("已丢弃取消的缩略图读取回执", previous_revision),
             );
@@ -863,33 +863,33 @@ impl ProjectController {
         match event {
             Ok(event)
                 if pending.as_ref() == Some(&event.key)
-                    && self.asset_thumbnails.key_is_current(&event.key)
+                    && self.previews.asset_thumbnails.key_is_current(&event.key)
                     && self.document_revision == Some(event.key.project_revision) =>
             {
                 match event.result {
                     Ok(ThumbnailReadResult::Disk(hit)) => {
                         match self.authorize_thumbnail_result(&event.key, &hit.dependencies) {
-                            Ok(()) => self.asset_thumbnails.complete_disk(event.key, hit),
+                            Ok(()) => self.previews.asset_thumbnails.complete_disk(event.key, hit),
                             Err(cause) if cause.code() == ProjectSessionErrorCode::Unsupported => {
-                                self.asset_thumbnails
+                                self.previews.asset_thumbnails
                                     .coordinator
                                     .record_cache_miss(event.key, None);
                             }
-                            Err(cause) => self.asset_thumbnails.read_failed(&event.key, &cause),
+                            Err(cause) => self.previews.asset_thumbnails.read_failed(&event.key, &cause),
                         }
                     }
                     Ok(ThumbnailReadResult::DiskMiss(fault)) => {
                         if let Some(error) = &fault {
                             log::warn!("thumbnail derived-cache read failed: {error}");
                         }
-                        self.asset_thumbnails
+                        self.previews.asset_thumbnails
                             .coordinator
                             .record_cache_miss(event.key, fault);
                     }
                     Ok(ThumbnailReadResult::Snapshot(snapshot, cache_fault)) => {
                         if let Some(error) = cache_fault {
                             log::warn!("thumbnail derived-cache read failed: {error}");
-                            self.asset_thumbnails
+                            self.previews.asset_thumbnails
                                 .coordinator
                                 .record_cache_read_error(&error);
                         }
@@ -898,30 +898,30 @@ impl ProjectController {
                             && snapshot.root.asset == event.key.asset
                             && snapshot.root.revision == event.key.revision
                             && self
-                                .asset_thumbnails
+                                .previews.asset_thumbnails
                                 .coordinator
                                 .resource(event.key.asset)
                                 .is_some_and(|resource| resource.kind == snapshot.kind)
                         {
-                            self.asset_thumbnails
+                            self.previews.asset_thumbnails
                                 .coordinator
                                 .mark_read_succeeded(event.key.asset);
-                            self.asset_thumbnails
+                            self.previews.asset_thumbnails
                                 .coordinator
                                 .jobs_mut()
                                 .install_ready(event.key, snapshot);
                         } else {
-                            self.asset_thumbnails
+                            self.previews.asset_thumbnails
                                 .fail(&event.key, "缩略图资源快照身份不匹配");
                         }
                     }
-                    Err(error) => self.asset_thumbnails.read_failed(&event.key, &error),
+                    Err(error) => self.previews.asset_thumbnails.read_failed(&event.key, &error),
                 }
             }
             Ok(_) => {} // An old project, revision or now-hidden item never reaches the GPU.
             Err(error) => {
-                if let Some(key) = pending.filter(|key| self.asset_thumbnails.key_is_current(key)) {
-                    self.asset_thumbnails
+                if let Some(key) = pending.filter(|key| self.previews.asset_thumbnails.key_is_current(key)) {
+                    self.previews.asset_thumbnails
                         .fail(&key, format!("缩略图读取任务失败：{error}"));
                 }
             }
@@ -949,7 +949,7 @@ impl ProjectController {
             session.current_explorer_snapshot().is_ok_and(|snapshot| {
                 self.document_revision != Some(ProjectRevision::new(snapshot.generation))
                     || self
-                        .asset_thumbnails
+                        .previews.asset_thumbnails
                         .coordinator
                         .scope()
                         .is_some_and(|scope| {
@@ -965,7 +965,7 @@ impl ProjectController {
         }
         self.refresh_asset_thumbnails();
         self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail)
-            && self.asset_thumbnails.coordinator.scope().is_some()
+            && self.previews.asset_thumbnails.coordinator.scope().is_some()
     }
 }
 
@@ -1433,7 +1433,7 @@ mod tests {
         // Retain the real read receipt, allowing another actor to change the
         // catalog before its normal UI-thread delivery/qualification.
         let receipt = loop {
-            if let Some(result) = controller.asset_thumbnails.tasks.poll() {
+            if let Some(result) = controller.previews.asset_thumbnails.tasks.poll() {
                 break result.unwrap();
             }
             assert!(
@@ -1465,7 +1465,7 @@ mod tests {
         );
         assert!(matches!(
             controller
-                .asset_thumbnails
+                .previews.asset_thumbnails
                 .tasks
                 .dispatch(move || async move { receipt }),
             Ok(cell_project::task_host::ProjectTaskDispatch::Pending)
@@ -1488,7 +1488,7 @@ mod tests {
         );
         assert!(
             controller
-                .asset_thumbnails
+                .previews.asset_thumbnails
                 .coordinator
                 .jobs()
                 .ready()
@@ -1529,7 +1529,7 @@ mod tests {
         controller.set_visible_asset_thumbnails(&visible);
         let asset = visible[1];
         let key = controller
-            .asset_thumbnails
+            .previews.asset_thumbnails
             .coordinator
             .next_candidate_where(|key| key.asset == asset)
             .unwrap()
@@ -1550,19 +1550,19 @@ mod tests {
             CacheLimits::NATIVE,
         ))
         .unwrap();
-        controller.asset_thumbnails.cache_store = Some(store);
+        controller.previews.asset_thumbnails.cache_store = Some(store);
 
         assert!(controller.request_asset_thumbnail_cache_lookup());
         let deadline = Instant::now() + Duration::from_secs(10);
-        while controller.asset_thumbnails.coordinator.disk_probe_count() == 0 {
+        while controller.previews.asset_thumbnails.coordinator.disk_probe_count() == 0 {
             if let Some(outcome) = controller.poll_async() {
                 eprintln!(
                     "cold thumbnail receipt: {outcome:?}; PR={:?}; publication={}; worker={}; pending={:?}; {}",
                     controller.document_revision,
                     controller.has_pending_publication(),
-                    controller.asset_thumbnails.tasks.is_pending(),
+                    controller.previews.asset_thumbnails.tasks.is_pending(),
                     controller
-                        .asset_thumbnails
+                        .previews.asset_thumbnails
                         .coordinator
                         .jobs()
                         .pending_read(),
@@ -1572,7 +1572,7 @@ mod tests {
             // The App requests cache-only work each frame. A disposable read can
             // return Busy or retire with an old context; let the same bounded
             // reader policy schedule it again without enabling generation.
-            if controller.asset_thumbnails.coordinator.disk_probe_count() == 0 {
+            if controller.previews.asset_thumbnails.coordinator.disk_probe_count() == 0 {
                 controller.request_asset_thumbnail_cache_lookup();
             }
             assert!(
@@ -1580,14 +1580,14 @@ mod tests {
                 "cold thumbnail lookup timed out: PR={:?}; publication={}; worker={}; pending={:?}; next={:?}; {}",
                 controller.document_revision,
                 controller.has_pending_publication(),
-                controller.asset_thumbnails.tasks.is_pending(),
+                controller.previews.asset_thumbnails.tasks.is_pending(),
                 controller
-                    .asset_thumbnails
+                    .previews.asset_thumbnails
                     .coordinator
                     .jobs()
                     .pending_read(),
                 controller
-                    .asset_thumbnails
+                    .previews.asset_thumbnails
                     .next_candidate()
                     .map(|(key, _)| key),
                 controller.source_busy_observation_for_test()
@@ -1596,7 +1596,7 @@ mod tests {
         }
         assert_eq!(
             controller
-                .asset_thumbnails
+                .previews.asset_thumbnails
                 .coordinator
                 .first_disk_probe()
                 .unwrap()
@@ -1606,13 +1606,13 @@ mod tests {
         assert!(controller.request_asset_thumbnail_cache_lookup());
         let deadline = Instant::now() + Duration::from_secs(10);
         while !controller
-            .asset_thumbnails
+            .previews.asset_thumbnails
             .coordinator
             .cache_contains(asset)
         {
             controller.poll_async();
             if !controller
-                .asset_thumbnails
+                .previews.asset_thumbnails
                 .coordinator
                 .cache_contains(asset)
             {
@@ -1621,10 +1621,10 @@ mod tests {
             assert!(Instant::now() < deadline, "hot thumbnail lookup timed out");
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert!(!controller.asset_thumbnails.read_in_flight());
+        assert!(!controller.previews.asset_thumbnails.read_in_flight());
         assert!(
             controller
-                .asset_thumbnails
+                .previews.asset_thumbnails
                 .coordinator
                 .jobs()
                 .ready()
@@ -1632,15 +1632,15 @@ mod tests {
         );
         assert!(
             controller
-                .asset_thumbnails
+                .previews.asset_thumbnails
                 .coordinator
                 .jobs()
                 .gpu_pending()
                 .is_none()
         );
         assert!(controller.request_idle_asset_thumbnail());
-        assert!(controller.asset_thumbnails.read_in_flight());
-        controller.asset_thumbnails.cancel_read();
+        assert!(controller.previews.asset_thumbnails.read_in_flight());
+        controller.previews.asset_thumbnails.cancel_read();
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1661,7 +1661,7 @@ mod tests {
             .iter()
             .map(|asset| {
                 controller
-                    .asset_thumbnails
+                    .previews.asset_thumbnails
                     .coordinator
                     .next_candidate_where(|key| key.asset == *asset)
                     .unwrap()
@@ -1675,10 +1675,10 @@ mod tests {
                 .build()
                 .unwrap(),
         );
-        controller.asset_thumbnails.cache_store = Some(store.clone());
+        controller.previews.asset_thumbnails.cache_store = Some(store.clone());
         for (index, key) in keys.iter().enumerate() {
             controller
-                .asset_thumbnails
+                .previews.asset_thumbnails
                 .coordinator
                 .jobs_mut()
                 .begin_gpu(key.clone(), Default::default());
@@ -1689,12 +1689,12 @@ mod tests {
             assert!(
                 accepted,
                 "key={key:?}, scope={:?}, document_revision={:?}, current={}",
-                controller.asset_thumbnails.coordinator.scope(),
+                controller.previews.asset_thumbnails.coordinator.scope(),
                 controller.document_revision,
-                controller.asset_thumbnails.key_is_current(key)
+                controller.previews.asset_thumbnails.key_is_current(key)
             );
             if index == 0 {
-                assert!(controller.asset_thumbnails.cache_writes.is_pending());
+                assert!(controller.previews.asset_thumbnails.cache_writes.is_pending());
                 assert!(
                     controller
                         .read_metadata_admitted(super::super::read_tasks::ReadLane::Thumbnail),
@@ -1702,17 +1702,17 @@ mod tests {
                 );
             }
         }
-        assert!(controller.asset_thumbnails.cache_writes.is_pending());
-        assert_eq!(controller.asset_thumbnails.write_queue.queued_len(), 1);
+        assert!(controller.previews.asset_thumbnails.cache_writes.is_pending());
+        assert_eq!(controller.previews.asset_thumbnails.write_queue.queued_len(), 1);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while controller.asset_thumbnails.write_queue.has_work() {
+        while controller.previews.asset_thumbnails.write_queue.has_work() {
             controller.poll_asset_thumbnails();
             assert!(Instant::now() < deadline, "derived cache writes timed out");
             std::thread::sleep(Duration::from_millis(1));
         }
         assert!(
             controller
-                .asset_thumbnails
+                .previews.asset_thumbnails
                 .write_queue
                 .last_error()
                 .is_none()
@@ -1743,14 +1743,14 @@ mod tests {
         let asset = controller.material_preview_models()[0].0;
         controller.set_visible_asset_thumbnails(&[asset]);
         let key = controller
-            .asset_thumbnails
+            .previews.asset_thumbnails
             .coordinator
             .next_candidate()
             .unwrap()
             .0;
-        assert!(controller.asset_thumbnails.cache_store.is_none());
+        assert!(controller.previews.asset_thumbnails.cache_store.is_none());
         controller
-            .asset_thumbnails
+            .previews.asset_thumbnails
             .coordinator
             .jobs_mut()
             .begin_gpu(key.clone(), Default::default());
@@ -1759,7 +1759,7 @@ mod tests {
             result: Ok(raster()),
         }));
         let deadline = Instant::now() + Duration::from_secs(10);
-        while controller.asset_thumbnails.write_queue.has_work() {
+        while controller.previews.asset_thumbnails.write_queue.has_work() {
             controller.poll_asset_thumbnails();
             assert!(
                 Instant::now() < deadline,
@@ -1769,18 +1769,18 @@ mod tests {
         }
         assert!(
             controller
-                .asset_thumbnails
+                .previews.asset_thumbnails
                 .coordinator
                 .cache_contains(asset)
         );
         assert_eq!(controller.asset_thumbnail_previews().len(), 1);
         assert_eq!(
-            controller.asset_thumbnails.write_queue.last_error(),
+            controller.previews.asset_thumbnails.write_queue.last_error(),
             Some("缩略图派生缓存不可用")
         );
         assert_eq!(
             controller
-                .asset_thumbnails
+                .previews.asset_thumbnails
                 .coordinator
                 .cache_health()
                 .disk_write_errors,
@@ -1788,7 +1788,7 @@ mod tests {
         );
         assert_eq!(
             controller
-                .asset_thumbnails
+                .previews.asset_thumbnails
                 .coordinator
                 .cache_health()
                 .disk_writes,
@@ -1796,7 +1796,7 @@ mod tests {
         );
         assert_eq!(
             controller
-                .asset_thumbnails
+                .previews.asset_thumbnails
                 .coordinator
                 .cache_health()
                 .last_error
@@ -1822,13 +1822,13 @@ mod tests {
         assert_eq!(assets.len(), 2);
         controller.set_visible_asset_thumbnails(&assets[..1]);
         let key = controller
-            .asset_thumbnails
+            .previews.asset_thumbnails
             .coordinator
             .next_candidate()
             .unwrap()
             .0;
         controller
-            .asset_thumbnails
+            .previews.asset_thumbnails
             .coordinator
             .jobs_mut()
             .begin_gpu(key.clone(), Default::default());
@@ -1840,7 +1840,7 @@ mod tests {
         controller.set_visible_asset_thumbnails(&assets[1..]);
         assert!(
             controller
-                .asset_thumbnails
+                .previews.asset_thumbnails
                 .coordinator
                 .cache_contains(assets[0]),
             "invisible is not unauthorized; eviction must follow the cache budget"
@@ -1861,7 +1861,7 @@ mod tests {
         let asset = controller.material_preview_models()[0].0;
         controller.set_visible_asset_thumbnails(&[asset]);
         let cache_dir = tempfile::tempdir().unwrap();
-        controller.asset_thumbnails.cache_store = Some(Arc::new(
+        controller.previews.asset_thumbnails.cache_store = Some(Arc::new(
             cell_storage::DesktopFsStorage::builder()
                 .mount(cell_storage::StorageScheme::Cache, cache_dir.path())
                 .build()
@@ -1870,15 +1870,15 @@ mod tests {
 
         assert!(controller.request_asset_thumbnail_cache_lookup());
         let deadline = Instant::now() + Duration::from_secs(10);
-        while controller.asset_thumbnails.coordinator.disk_probe_count() == 0 {
+        while controller.previews.asset_thumbnails.coordinator.disk_probe_count() == 0 {
             controller.poll_async();
             assert!(Instant::now() < deadline, "cache miss lookup timed out");
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert!(!controller.asset_thumbnails.read_in_flight());
+        assert!(!controller.previews.asset_thumbnails.read_in_flight());
         assert!(
             controller
-                .asset_thumbnails
+                .previews.asset_thumbnails
                 .coordinator
                 .jobs()
                 .ready()
@@ -1886,8 +1886,8 @@ mod tests {
         );
         assert!(!controller.request_asset_thumbnail_cache_lookup());
         assert!(controller.request_idle_asset_thumbnail());
-        assert!(controller.asset_thumbnails.read_in_flight());
-        controller.asset_thumbnails.cancel_read();
+        assert!(controller.previews.asset_thumbnails.read_in_flight());
+        controller.previews.asset_thumbnails.cancel_read();
     }
 
     #[cfg(not(target_arch = "wasm32"))]

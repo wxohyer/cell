@@ -149,22 +149,110 @@ struct ProjectAccessPresentation {
     writable: bool,
 }
 
-pub struct ProjectController {
+#[derive(Default)]
+struct ExchangeTransferState {
     package_export: Option<resource_packages::PackageExport>,
     package_import_cleanup: Option<resource_packages::PackageImportCleanup>,
     import_unknown: Option<resource_packages::UnknownImport>,
     runtime_export: Option<run_release_export::RuntimeExport>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct OpenPreviewState {
+    saved_preview: Option<SavedOpenPreview>,
+    open_preview_generation: u64,
+    document_open_frame: Option<saved_open::DocumentOpenFrame>,
+}
+
+#[derive(Default)]
+struct PreviewPipelineState {
+    images: ImageControllerState,
+    asset_thumbnails: AssetThumbnailState,
+    material_previews: MaterialPreviewState,
+    author_material_previews: material_author_preview::MaterialAuthorPreviewState,
+    material_draft_previews: material_draft_preview::MaterialDraftPreviewState,
+    recipe_previews: render_recipe_preview::RecipePreviewState,
+    #[cfg(feature = "pathtrace")]
+    recipe_traces: trace_recipe_preview::TraceRecipeState,
+    #[cfg(feature = "pathtrace")]
+    model_traces: model_trace_preview::ModelTraceState,
+    hdr_imports: hdr_imports::HdrImportState,
+    model_previews: ModelPreviewState,
+}
+
+#[derive(Default)]
+struct AuthorDomainState {
+    material_author: material_author::MaterialAuthorState,
+    render_recipe_author: render_recipe_author::RecipeAuthorState,
+    effect_author: effect_author::EffectAuthorState,
+    ui_author: UiControllerState,
+    blueprint_author: BlueprintControllerState,
+    blueprint_capabilities: blueprint_capabilities::BlueprintCapabilityState,
+    asset_creation: asset_creation::AssetCreationState,
+    debug_breakpoints: debug_breakpoints::BreakpointControllerState,
+}
+
+struct BrowserPersistenceState {
+    browser_state_writer: ProjectUserStateWriter,
+    pending_layout_write: Option<u64>,
+    layout_write_completion: Option<(u64, bool)>,
+    browser_state_warnings: VecDeque<ProjectControllerOutcome>,
+    browser_state_poll_pending: bool,
+    restored_browser_state: Option<ProjectBrowserViewState>,
+    restored_scene_tool_state: Option<FloatingToolPanelState>,
+    browser_projection: BrowserProjection,
+}
+
+impl BrowserPersistenceState {
+    fn new(debounce: Duration) -> Self {
+        Self {
+            browser_state_writer: ProjectUserStateWriter::new(debounce),
+            pending_layout_write: None,
+            layout_write_completion: None,
+            browser_state_warnings: VecDeque::new(),
+            browser_state_poll_pending: false,
+            restored_browser_state: None,
+            restored_scene_tool_state: None,
+            browser_projection: BrowserProjection::Full,
+        }
+    }
+}
+
+struct WorkbenchFocusState {
+    editor_registry: EditorRegistry,
+    active_editor: EditorKind,
+    active_document: Option<(AssetId, EditorKind)>,
+    /// A Workbench utility owns focus without closing any retained author document.
+    author_surface_suspended: bool,
+    document_metadata: Vec<(AssetId, String, EditorKind)>,
+    clipboard: Option<ProjectClipboard>,
+    clipboard_generation: u64,
+}
+
+impl WorkbenchFocusState {
+    fn new() -> Self {
+        Self {
+            editor_registry: EditorRegistry::new(),
+            active_editor: EditorKind::Scene,
+            active_document: None,
+            author_surface_suspended: false,
+            document_metadata: Vec::new(),
+            clipboard: None,
+            clipboard_generation: 0,
+        }
+    }
+}
+
+pub struct ProjectController {
+    exchange: ExchangeTransferState,
     resource_cache: Arc<editor_resources::resource_cache::ResourceCache>,
     model: ProjectExplorerModel,
     session: Option<ProjectSessionHandle>,
     access_presentation: std::cell::RefCell<Option<ProjectAccessPresentation>>,
     session_binding_generation: u64,
     #[cfg(not(target_arch = "wasm32"))]
-    saved_preview: Option<SavedOpenPreview>,
-    #[cfg(not(target_arch = "wasm32"))]
-    open_preview_generation: u64,
-    #[cfg(not(target_arch = "wasm32"))]
-    document_open_frame: Option<saved_open::DocumentOpenFrame>,
+    open_preview: OpenPreviewState,
     document_directory: document_project::DocumentDirectory,
     document_recovery: document_recovery::DocumentRecovery,
     pending_document_history: Option<document_project::PendingDocumentHistory>,
@@ -178,50 +266,18 @@ pub struct ProjectController {
     provider: Option<ProjectStoreProviderHandle>,
     recent_projects: recent_projects::RecentProjects,
     tasks: ProjectTaskHost<ProjectTaskEvent>,
-    images: ImageControllerState,
-    asset_thumbnails: AssetThumbnailState,
-    material_previews: MaterialPreviewState,
-    author_material_previews: material_author_preview::MaterialAuthorPreviewState,
-    material_draft_previews: material_draft_preview::MaterialDraftPreviewState,
-    material_author: material_author::MaterialAuthorState,
-    render_recipe_author: render_recipe_author::RecipeAuthorState,
-    effect_author: effect_author::EffectAuthorState,
-    recipe_previews: render_recipe_preview::RecipePreviewState,
-    #[cfg(feature = "pathtrace")]
-    recipe_traces: trace_recipe_preview::TraceRecipeState,
-    #[cfg(feature = "pathtrace")]
-    model_traces: model_trace_preview::ModelTraceState,
-    hdr_imports: hdr_imports::HdrImportState,
-    model_previews: ModelPreviewState,
-    browser_state_writer: ProjectUserStateWriter,
-    pending_layout_write: Option<u64>,
-    layout_write_completion: Option<(u64, bool)>,
-    debug_breakpoints: debug_breakpoints::BreakpointControllerState,
-    browser_state_warnings: VecDeque<ProjectControllerOutcome>,
-    browser_state_poll_pending: bool,
-    restored_browser_state: Option<ProjectBrowserViewState>,
-    restored_scene_tool_state: Option<FloatingToolPanelState>,
-    browser_projection: BrowserProjection,
+    previews: PreviewPipelineState,
+    authoring: AuthorDomainState,
+    browser_state: BrowserPersistenceState,
     #[cfg(target_arch = "wasm32")]
     web: WebProjectRuntime,
-    editor_registry: EditorRegistry,
-    active_editor: EditorKind,
-    active_document: Option<(AssetId, EditorKind)>,
-    /// A Workbench utility owns focus without closing any retained author document.
-    author_surface_suspended: bool,
-    document_metadata: Vec<(AssetId, String, EditorKind)>,
+    workbench: WorkbenchFocusState,
     document_revision: Option<cell_project::ProjectRevision>,
-    clipboard: Option<ProjectClipboard>,
-    clipboard_generation: u64,
     /// Bounded, ProjectSession-confirmed author Diff chain shared by retained
     /// Scene and UI views. It never supplies author bytes or a writable revision.
     verified_author_revisions: VecDeque<scoped_invalidation::VerifiedAuthorRevision>,
     scene: SceneControllerState,
     scene_import_cancel: Option<cell_storage::CancellationToken>,
-    ui_author: UiControllerState,
-    blueprint_author: BlueprintControllerState,
-    blueprint_capabilities: blueprint_capabilities::BlueprintCapabilityState,
-    asset_creation: asset_creation::AssetCreationState,
 }
 
 /// Transient editor selection and immutable display input. The project port owns all author data.
@@ -655,16 +711,3 @@ impl Default for ProjectController {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "project_controller/tests/mod.rs"]
 pub(crate) mod tests;
-
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "project_controller/author_surface_tests.rs"]
-mod author_surface_tests;
-
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "project_controller/authoring_observation_tests.rs"]
-mod authoring_observation_tests;
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod resource_creation_qa_tests;

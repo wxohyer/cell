@@ -91,11 +91,11 @@ impl ProjectController {
             cursor,
             binding: self.session_binding_generation,
             writable: self.project_write_access_for_presentation(),
-            epoch: self.blueprint_capabilities.epoch,
+            epoch: self.authoring.blueprint_capabilities.epoch,
         })
     }
     pub(crate) fn invalidate_blueprint_operation_availability(&mut self) {
-        self.blueprint_capabilities.retire();
+        self.authoring.blueprint_capabilities.retire();
     }
 
     /// Embedded Logic and standalone documents have different command parameters
@@ -134,9 +134,9 @@ impl ProjectController {
             return pending(context, "正在处理项目操作，请稍候");
         }
         let writable = self.project_write_access_for_presentation();
-        if self.blueprint_capabilities.observed_access != Some(writable) {
-            self.blueprint_capabilities.retire();
-            self.blueprint_capabilities.observed_access = Some(writable);
+        if self.authoring.blueprint_capabilities.observed_access != Some(writable) {
+            self.authoring.blueprint_capabilities.retire();
+            self.authoring.blueprint_capabilities.observed_access = Some(writable);
         }
         if self.has_open_project() && !writable {
             let (reason, is_pending) = match self.session.as_ref().map(|s| s.access_mode()) {
@@ -163,7 +163,7 @@ impl ProjectController {
             return unavailable(context, "当前项目尚未提供此蓝图的编辑能力");
         };
         self.refresh_blueprint_operation_capabilities(key);
-        let Some((cached_key, result)) = &self.blueprint_capabilities.cached else {
+        let Some((cached_key, result)) = &self.authoring.blueprint_capabilities.cached else {
             return pending(context, "正在核对可用操作，请稍候");
         };
         if *cached_key != key {
@@ -174,13 +174,13 @@ impl ProjectController {
             Err(error) => {
                 let mut state = unavailable(
                     context,
-                    if self.blueprint_capabilities.retry_due.is_some() {
+                    if self.authoring.blueprint_capabilities.retry_due.is_some() {
                         "正在等待项目状态就绪，请稍候"
                     } else {
                         capability_error_message(error.code())
                     },
                 );
-                state.pending = self.blueprint_capabilities.retry_due.is_some();
+                state.pending = self.authoring.blueprint_capabilities.retry_due.is_some();
                 return state;
             }
         };
@@ -248,32 +248,32 @@ impl ProjectController {
         }
     }
     fn refresh_blueprint_operation_capabilities(&mut self, key: CapabilityKey) {
-        if self.blueprint_capabilities.tasks.is_pending() {
+        if self.authoring.blueprint_capabilities.tasks.is_pending() {
             return;
         }
-        if self.blueprint_capabilities.attempted == Some(key) {
+        if self.authoring.blueprint_capabilities.attempted == Some(key) {
             return;
         }
         if self
-            .blueprint_capabilities
+            .authoring.blueprint_capabilities
             .retry_due
             .is_some_and(|due| web_time::Instant::now() < due)
         {
             return;
         }
-        self.blueprint_capabilities.retry_due = None;
+        self.authoring.blueprint_capabilities.retry_due = None;
         // 等原有只读 lane 归还来源门，不为已知的本机读取占用消耗 Busy 重试预算。
         if self.background_read_in_flight() {
             return;
         }
         if self
-            .blueprint_capabilities
+            .authoring.blueprint_capabilities
             .cached
             .as_ref()
             .is_some_and(|(old, _)| *old != key)
         {
-            self.blueprint_capabilities.cached = None;
-            self.blueprint_capabilities.retries = 0;
+            self.authoring.blueprint_capabilities.cached = None;
+            self.authoring.blueprint_capabilities.retries = 0;
         }
         let Some(session) = self.session.clone() else {
             return;
@@ -281,7 +281,7 @@ impl ProjectController {
         // 先保存访问显示事实，worker 借用 Session 时不把暂时 Busy 误当权限撤销。
         let _ = self.has_project_write_access();
         let dispatched = self
-            .blueprint_capabilities
+            .authoring.blueprint_capabilities
             .tasks
             .dispatch(move || async move {
                 let result = async {
@@ -318,12 +318,12 @@ impl ProjectController {
             });
         match dispatched {
             Ok(ProjectTaskDispatch::Pending) => {
-                self.blueprint_capabilities.pending = Some(key);
-                self.blueprint_capabilities.attempted = Some(key);
+                self.authoring.blueprint_capabilities.pending = Some(key);
+                self.authoring.blueprint_capabilities.attempted = Some(key);
             }
             Err(error) => {
-                self.blueprint_capabilities.attempted = Some(key);
-                self.blueprint_capabilities.cached = Some((
+                self.authoring.blueprint_capabilities.attempted = Some(key);
+                self.authoring.blueprint_capabilities.cached = Some((
                     key,
                     Err(ProjectSessionPortError::new(
                         ProjectSessionErrorCode::Internal,
@@ -338,9 +338,9 @@ impl ProjectController {
     pub(super) fn poll_blueprint_operation_capabilities(
         &mut self,
     ) -> Option<ProjectControllerOutcome> {
-        let event = self.blueprint_capabilities.tasks.poll();
+        let event = self.authoring.blueprint_capabilities.tasks.poll();
         if let Some(event) = event {
-            let pending = self.blueprint_capabilities.pending.take();
+            let pending = self.authoring.blueprint_capabilities.pending.take();
             match event {
                 Ok(reply) => {
                     let current = self
@@ -356,22 +356,22 @@ impl ProjectController {
                                     | ProjectSessionErrorCode::RevisionConflict
                             )
                         });
-                        self.blueprint_capabilities.cached = Some((reply.key, reply.result));
-                        if transient && self.blueprint_capabilities.retries < 3 {
-                            self.blueprint_capabilities.retries += 1;
-                            self.blueprint_capabilities.attempted = None;
-                            self.blueprint_capabilities.retry_due = Some(
+                        self.authoring.blueprint_capabilities.cached = Some((reply.key, reply.result));
+                        if transient && self.authoring.blueprint_capabilities.retries < 3 {
+                            self.authoring.blueprint_capabilities.retries += 1;
+                            self.authoring.blueprint_capabilities.attempted = None;
+                            self.authoring.blueprint_capabilities.retry_due = Some(
                                 web_time::Instant::now() + std::time::Duration::from_millis(24),
                             );
                         }
                     } else {
-                        self.blueprint_capabilities.attempted = None;
+                        self.authoring.blueprint_capabilities.attempted = None;
                     }
                 }
                 Err(error) => {
                     let current =
                         pending.filter(|key| self.blueprint_capability_key() == Some(*key));
-                    self.blueprint_capabilities.cached = current.map(|key| {
+                    self.authoring.blueprint_capabilities.cached = current.map(|key| {
                         (
                             key,
                             Err(ProjectSessionPortError::new(
@@ -382,7 +382,7 @@ impl ProjectController {
                         )
                     });
                     if current.is_none() {
-                        self.blueprint_capabilities.attempted = None;
+                        self.authoring.blueprint_capabilities.attempted = None;
                     }
                     // 明确失败留在该来源的 attempted，不每帧重新生成任务。
                 }
@@ -393,7 +393,7 @@ impl ProjectController {
             });
         }
         if self
-            .blueprint_capabilities
+            .authoring.blueprint_capabilities
             .retry_due
             .is_some_and(|due| web_time::Instant::now() >= due)
             && !self.blueprint_author_admission_pending()

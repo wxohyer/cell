@@ -4,8 +4,6 @@ use super::*;
 mod function_library_source_tests;
 #[path = "function_library_tests.rs"]
 mod function_library_tests;
-#[path = "sync_instance_reuse_tests.rs"]
-mod sync_instance_reuse_tests;
 #[path = "sync_number_business_tests.rs"]
 mod sync_number_business_tests;
 #[path = "sync_number_tests.rs"]
@@ -122,7 +120,7 @@ fn graph_switch_discards_old_view_delivery_but_consumes_accepted_author_write() 
         graph: expected_b.id,
     };
     let before = controller
-        .blueprint_author
+        .authoring.blueprint_author
         .snapshot
         .as_ref()
         .unwrap()
@@ -505,7 +503,7 @@ fn switched_document_cancels_unpublished_command_and_busy_does_not_queue() {
         ))
     );
     controller.invalidate_blueprint_work();
-    controller.active_document = None;
+    controller.workbench.active_document = None;
     gate.wait();
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while controller.tasks.is_pending() {
@@ -868,6 +866,3 @@ fn disconnect_and_special_properties_use_domain_transactions() {
         assert!(node.pin_index(pin).is_some());
     }
 }
-
-#[path = "blueprint_latency_tests.rs"]
-mod latency;

@@ -264,24 +264,24 @@ impl ProjectController {
         Ok(scope)
     }
     fn model_trace_admitted(&self) -> bool {
-        !self.model_traces.tasks.is_pending()
+        !self.previews.model_traces.tasks.is_pending()
             && self.read_metadata_admitted(super::read_tasks::ReadLane::Model)
             && self
-                .model_traces
+                .previews.model_traces
                 .retry
                 .is_none_or(|at| Instant::now() >= at)
     }
     pub(crate) fn set_model_preview_ray_tracing_enabled(&mut self, enabled: bool) -> bool {
-        if self.model_traces.enabled == enabled {
+        if self.previews.model_traces.enabled == enabled {
             return false;
         }
-        self.model_traces.enabled = enabled;
-        self.model_traces.clear();
+        self.previews.model_traces.enabled = enabled;
+        self.previews.model_traces.clear();
         log::debug!(target: "cell_editor::model_trace", "Model preview ray tracing enabled={enabled}");
         true
     }
     pub(crate) fn model_trace_enabled(&self) -> Result<Option<bool>, String> {
-        Ok(Some(self.model_traces.enabled))
+        Ok(Some(self.previews.model_traces.enabled))
     }
     pub(crate) fn request_model_trace_preview(
         &mut self,
@@ -291,9 +291,9 @@ impl ProjectController {
         generation: u64,
         environment: Option<&Arc<ModelEnvironment>>,
     ) -> bool {
-        if !self.model_traces.enabled || self.active_document() != Some((asset, EditorKind::Model))
+        if !self.previews.model_traces.enabled || self.active_document() != Some((asset, EditorKind::Model))
         {
-            self.model_traces.clear();
+            self.previews.model_traces.clear();
             return false;
         }
         let wanted = Wanted {
@@ -303,29 +303,29 @@ impl ProjectController {
             generation,
             environment: environment.cloned(),
         };
-        if self.model_traces.wanted.as_ref() != Some(&wanted) {
+        if self.previews.model_traces.wanted.as_ref() != Some(&wanted) {
             if self
-                .model_traces
+                .previews.model_traces
                 .wanted
                 .as_ref()
                 .is_some_and(|old| same_phase(old, &wanted))
             {
-                self.model_traces.retarget(wanted);
+                self.previews.model_traces.retarget(wanted);
             } else {
-                self.model_traces.clear();
-                self.model_traces.wanted = Some(wanted);
+                self.previews.model_traces.clear();
+                self.previews.model_traces.wanted = Some(wanted);
             }
         }
         self.start_model_trace_preview()
     }
     pub(crate) fn clear_model_trace_preview(&mut self, asset: AssetId) {
         if self
-            .model_traces
+            .previews.model_traces
             .wanted
             .as_ref()
             .is_some_and(|w| w.asset == asset)
         {
-            self.model_traces.clear();
+            self.previews.model_traces.clear();
         }
     }
     pub(crate) fn set_model_trace_external_cpu_bytes(&mut self, bytes: u64) {
@@ -342,33 +342,33 @@ impl ProjectController {
         owners.sort_unstable_by_key(|owner| owner.as_ptr() as usize);
         owners.dedup_by(|a, b| std::sync::Weak::ptr_eq(a, b));
         let includes_current = |owners: &[std::sync::Weak<TraceRecipePreviewData>]| {
-            self.model_traces.data.as_ref().is_some_and(|data| {
+            self.previews.model_traces.data.as_ref().is_some_and(|data| {
                 owners
                     .iter()
                     .any(|owner| owner.as_ptr() == Arc::as_ptr(data))
             })
         };
         let overlap_changed =
-            includes_current(&owners) != includes_current(&self.model_traces.external_owners);
+            includes_current(&owners) != includes_current(&self.previews.model_traces.external_owners);
         // Keep the fresh exact identities even when replacing a foreign peer of
         // the same size. Only changed bytes/current-DTO overlap affect admission.
-        self.model_traces.external_owners = owners;
-        if self.model_traces.external == bytes && !overlap_changed {
+        self.previews.model_traces.external_owners = owners;
+        if self.previews.model_traces.external == bytes && !overlap_changed {
             return false;
         }
-        self.model_traces.external = bytes;
-        match self.model_traces.budget_generation.checked_add(1) {
-            Some(next) => self.model_traces.budget_generation = next,
+        self.previews.model_traces.external = bytes;
+        match self.previews.model_traces.budget_generation.checked_add(1) {
+            Some(next) => self.previews.model_traces.budget_generation = next,
             None => {
-                self.model_traces.clear();
-                self.model_traces.error = Some("模型光追预算代次溢出".into());
+                self.previews.model_traces.clear();
+                self.previews.model_traces.error = Some("模型光追预算代次溢出".into());
                 return true;
             }
         }
-        if let Some(data) = &self.model_traces.data {
+        if let Some(data) = &self.previews.model_traces.data {
             let owned = data.retained_owned_cpu_upper_bytes();
             let overlap = if self
-                .model_traces
+                .previews.model_traces
                 .external_owners
                 .iter()
                 .any(|owner| owner.as_ptr() == Arc::as_ptr(data))
@@ -380,66 +380,66 @@ impl ProjectController {
             let admitted = bytes
                 .checked_sub(overlap)
                 .and_then(|external| owned.checked_add(external))
-                .and_then(|n| n.checked_add(self.model_traces.raster_bytes))
+                .and_then(|n| n.checked_add(self.previews.model_traces.raster_bytes))
                 .is_some_and(|n| n <= 512 * 1024 * 1024);
             if admitted {
-                if let Some((_, _, generation)) = &mut self.model_traces.attempted {
-                    *generation = self.model_traces.budget_generation;
+                if let Some((_, _, generation)) = &mut self.previews.model_traces.attempted {
+                    *generation = self.previews.model_traces.budget_generation;
                 }
-                self.model_traces.error = None;
+                self.previews.model_traces.error = None;
                 return true;
             }
-            self.model_traces.data = None;
-            self.model_traces.source = None;
-            self.model_traces.previous = None;
-            self.model_traces.error = Some("模型光追 CPU 预算超过 512 MiB".into());
+            self.previews.model_traces.data = None;
+            self.previews.model_traces.source = None;
+            self.previews.model_traces.previous = None;
+            self.previews.model_traces.error = Some("模型光追 CPU 预算超过 512 MiB".into());
         }
-        self.model_traces.control.cancel();
-        self.model_traces.attempted = None;
+        self.previews.model_traces.control.cancel();
+        self.previews.model_traces.attempted = None;
         true
     }
 
     fn start_model_trace_preview(&mut self) -> bool {
-        let Some(wanted) = self.model_traces.wanted.clone() else {
+        let Some(wanted) = self.previews.model_traces.wanted.clone() else {
             return false;
         };
-        if !self.model_traces.enabled || !self.model_trace_admitted() {
+        if !self.previews.model_traces.enabled || !self.model_trace_admitted() {
             return false;
         }
-        self.model_traces.retry = None;
+        self.previews.model_traces.retry = None;
         let scope = match self.model_trace_scope() {
             Ok(scope) => scope,
             Err(error) if transient(&error) => {
-                self.model_traces.retry = Some(Instant::now() + Duration::from_millis(100));
+                self.previews.model_traces.retry = Some(Instant::now() + Duration::from_millis(100));
                 return false;
             }
             Err(_) => return false,
         };
-        let budget_generation = self.model_traces.budget_generation;
-        if let Some((attempt, candidate, budget)) = &self.model_traces.attempted {
+        let budget_generation = self.previews.model_traces.budget_generation;
+        if let Some((attempt, candidate, budget)) = &self.previews.model_traces.attempted {
             if !attempt.same(&scope) {
-                self.model_traces.data = None;
-                self.model_traces.source = None;
-                self.model_traces.source_requested = false;
-                self.model_traces.attempted = None;
-                self.model_traces.error = None;
+                self.previews.model_traces.data = None;
+                self.previews.model_traces.source = None;
+                self.previews.model_traces.source_requested = false;
+                self.previews.model_traces.attempted = None;
+                self.previews.model_traces.error = None;
             } else if candidate == &wanted && *budget == budget_generation {
                 return false;
             }
         }
         let Some(model) = self.model_preview_data(wanted.asset) else {
-            if !self.model_previews.read_in_flight() {
-                if !self.model_traces.source_requested {
+            if !self.previews.model_previews.read_in_flight() {
+                if !self.previews.model_traces.source_requested {
                     // A project publication can retire the raster DTO's revision while
                     // retaining the same asset interest. Explicitly refresh once;
                     // the normal reader still owns its bounded Busy retry policy.
-                    self.model_traces.source_requested = true;
+                    self.previews.model_traces.source_requested = true;
                     self.retry_model_preview(wanted.asset);
                 } else if let Some(error) =
                     self.model_preview_error(wanted.asset).map(str::to_owned)
                 {
-                    self.model_traces.error = Some(error);
-                    self.model_traces.attempted = Some((scope, wanted, budget_generation));
+                    self.previews.model_traces.error = Some(error);
+                    self.previews.model_traces.attempted = Some((scope, wanted, budget_generation));
                 }
             }
             return false;
@@ -449,13 +449,13 @@ impl ProjectController {
             animations,
         } = model.as_ref()
         else {
-            self.model_traces.error =
+            self.previews.model_traces.error =
                 Some("模型光追支持 Mesh 的静止或暂停节点姿态；高斯、效果和 Prefab 暂不支持".into());
-            self.model_traces.attempted = Some((scope, wanted, budget_generation));
+            self.previews.model_traces.attempted = Some((scope, wanted, budget_generation));
             return false;
         };
         if !wanted.pose.time.is_finite() || wanted.pose.time < 0. {
-            self.model_traces.error = Some("动画暂停时刻必须是有限非负时间".into());
+            self.previews.model_traces.error = Some("动画暂停时刻必须是有限非负时间".into());
             return false;
         }
         let animation = match wanted.pose.clip {
@@ -464,20 +464,20 @@ impl ProjectController {
                     Some(animation.clone())
                 }
                 _ => {
-                    self.model_traces.error =
+                    self.previews.model_traces.error =
                         Some("暂停姿态片段未绑定当前模型，或时间超出片段范围".into());
-                    self.model_traces.attempted = Some((scope, wanted, budget_generation));
+                    self.previews.model_traces.attempted = Some((scope, wanted, budget_generation));
                     return false;
                 }
             },
             None => None,
         };
         if let Err(error) = wanted.parameters.validate() {
-            self.model_traces.error = Some(error.into());
+            self.previews.model_traces.error = Some(error.into());
             return false;
         }
         if !wanted.parameters.material_overrides.is_empty() {
-            self.model_traces.error = Some("模型光追不接受临时材质覆盖".into());
+            self.previews.model_traces.error = Some("模型光追不接受临时材质覆盖".into());
             return false;
         }
         let raster_bytes = match model_preview_control_upper_bytes(
@@ -487,16 +487,16 @@ impl ProjectController {
         ) {
             Ok(bytes) => bytes,
             Err(error) => {
-                self.model_traces.error = Some(error.to_string());
+                self.previews.model_traces.error = Some(error.to_string());
                 return false;
             }
         };
-        self.model_traces.raster_bytes = raster_bytes;
+        self.previews.model_traces.raster_bytes = raster_bytes;
         // Host-only old DTO/source owners are synchronously released below,
         // before the worker can allocate. A front/producer owner remains charged
         // in external; charging the dropped Host owner would count a phantom copy.
-        let Some(additional) = self.model_traces.external.checked_add(raster_bytes) else {
-            self.model_traces.error = Some("模型光追 CPU 预算溢出".into());
+        let Some(additional) = self.previews.model_traces.external.checked_add(raster_bytes) else {
+            self.previews.model_traces.error = Some("模型光追 CPU 预算溢出".into());
             return false;
         };
         let snapshot_root = snapshot.root;
@@ -505,20 +505,20 @@ impl ProjectController {
         // Only a still-live front owner can seed a derivation; Host never keeps the
         // prepared scene alive by itself, so the 512 MiB accounting stays honest.
         let previous = self
-            .model_traces
+            .previews.model_traces
             .previous
             .take()
             .filter(|p| p.scope.same(&scope) && same_phase(&p.wanted, &wanted))
             .and_then(|p| p.input.upgrade());
         let context = self
-            .model_traces
+            .previews.model_traces
             .control
             .begin(cell_storage::OperationPriority::Normal);
-        self.model_traces.data = None;
-        self.model_traces.source = None;
-        self.model_traces.error = None;
-        self.model_traces.attempted = Some((scope.clone(), wanted.clone(), budget_generation));
-        match self.model_traces.tasks.dispatch(move || async move {
+        self.previews.model_traces.data = None;
+        self.previews.model_traces.source = None;
+        self.previews.model_traces.error = None;
+        self.previews.model_traces.attempted = Some((scope.clone(), wanted.clone(), budget_generation));
+        match self.previews.model_traces.tasks.dispatch(move || async move {
             let result = async {
                 verify_scope(&scope)?;
                 let cancelled = || context.check(0).is_err();
@@ -634,47 +634,47 @@ impl ProjectController {
         }) {
             Ok(ProjectTaskDispatch::Pending) => true,
             _ => {
-                self.model_traces.control.finish();
-                self.model_traces.error = Some("模型光追输入任务无法启动".into());
+                self.previews.model_traces.control.finish();
+                self.previews.model_traces.error = Some("模型光追输入任务无法启动".into());
                 false
             }
         }
     }
     pub(super) fn service_model_trace_preview(&mut self) -> Option<ProjectControllerOutcome> {
         let active = self.active_document();
-        if !self.model_traces.enabled
+        if !self.previews.model_traces.enabled
             || !matches!(active, Some((_, EditorKind::Model)))
             || self.has_pending_operation()
             || self
-                .model_traces
+                .previews.model_traces
                 .wanted
                 .as_ref()
                 .is_some_and(|w| active != Some((w.asset, EditorKind::Model)))
         {
-            self.model_traces.clear();
+            self.previews.model_traces.clear();
         }
-        let Some(reply) = self.model_traces.tasks.poll() else {
+        let Some(reply) = self.previews.model_traces.tasks.poll() else {
             self.start_model_trace_preview();
             return None;
         };
-        if self.model_traces.control.finish() {
-            self.model_traces.attempted = None;
+        if self.previews.model_traces.control.finish() {
+            self.previews.model_traces.attempted = None;
             return Some(outcome("模型光追取消回执已消费"));
         }
         let Reply(scope, wanted, generation, result) = match reply {
             Ok(reply) => reply,
             Err(error) => {
-                self.model_traces.error = Some(error.to_string());
+                self.previews.model_traces.error = Some(error.to_string());
                 return Some(outcome("模型光追任务回执已消费"));
             }
         };
         if self.model_trace_scope().is_ok_and(|now| scope.same(&now))
-            && self.model_traces.wanted.as_ref() == Some(&wanted)
-            && generation == self.model_traces.budget_generation
+            && self.previews.model_traces.wanted.as_ref() == Some(&wanted)
+            && generation == self.previews.model_traces.budget_generation
         {
             match result {
                 Ok((source, data, input)) => {
-                    self.model_traces.previous = input.map(|input| Previous {
+                    self.previews.model_traces.previous = input.map(|input| Previous {
                         scope: scope.clone(),
                         wanted: wanted.clone(),
                         input: Arc::downgrade(&input),
@@ -685,19 +685,19 @@ impl ProjectController {
                         wanted.asset,
                         wanted.generation
                     );
-                    self.model_traces.source = Some(source);
-                    self.model_traces.data = Some(data);
-                    self.model_traces.error = None;
+                    self.previews.model_traces.source = Some(source);
+                    self.previews.model_traces.data = Some(data);
+                    self.previews.model_traces.error = None;
                 }
                 Err(e) if transient(&e) => {
-                    self.model_traces.attempted = None;
-                    self.model_traces.retry = Some(Instant::now() + Duration::from_millis(100));
+                    self.previews.model_traces.attempted = None;
+                    self.previews.model_traces.retry = Some(Instant::now() + Duration::from_millis(100));
                 }
-                Err(e) => self.model_traces.error = Some(e.to_string()),
+                Err(e) => self.previews.model_traces.error = Some(e.to_string()),
             }
         } else {
-            self.model_traces.attempted = None;
-            self.model_traces.retry = Some(Instant::now() + Duration::from_millis(100));
+            self.previews.model_traces.attempted = None;
+            self.previews.model_traces.retry = Some(Instant::now() + Duration::from_millis(100));
         }
         Some(outcome("模型光追输入回执已消费"))
     }
@@ -705,37 +705,37 @@ impl ProjectController {
         &self,
         asset: AssetId,
     ) -> Option<Arc<TraceRecipePreviewData>> {
-        if !self.model_traces.enabled || self.active_document() != Some((asset, EditorKind::Model))
+        if !self.previews.model_traces.enabled || self.active_document() != Some((asset, EditorKind::Model))
         {
             return None;
         }
         let scope = self.model_trace_scope().ok()?;
-        let (attempt, wanted, budget_generation) = self.model_traces.attempted.as_ref()?;
-        if self.model_traces.wanted.as_ref() != Some(wanted)
-            || *budget_generation != self.model_traces.budget_generation
+        let (attempt, wanted, budget_generation) = self.previews.model_traces.attempted.as_ref()?;
+        if self.previews.model_traces.wanted.as_ref() != Some(wanted)
+            || *budget_generation != self.previews.model_traces.budget_generation
         {
             return None;
         }
         if wanted.asset != asset || !attempt.same(&scope) {
             return None;
         }
-        let data = self.model_traces.data.as_ref()?;
+        let data = self.previews.model_traces.data.as_ref()?;
         scope
             .session
             .authorize_asset_views(
                 scope.project,
-                self.model_traces.source.as_ref()?.view_asset_ids(),
+                self.previews.model_traces.source.as_ref()?.view_asset_ids(),
                 scope.revision,
             )
             .ok()?;
         Some(data.clone())
     }
     pub(crate) fn model_trace_preview_error(&self, asset: AssetId) -> Option<&str> {
-        self.model_traces
+        self.previews.model_traces
             .wanted
             .as_ref()
             .filter(|w| w.asset == asset)?;
-        self.model_traces.error.as_deref()
+        self.previews.model_traces.error.as_deref()
     }
 }
 

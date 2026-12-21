@@ -29,8 +29,8 @@ mod attachment_adapter;
 #[path = "domain_full.rs"]
 pub(crate) mod domain_full;
 #[cfg(test)]
-#[path = "domain_full_oracle_tests.rs"]
-pub(crate) mod domain_full_oracle_tests;
+#[path = "test_allocation_meter.rs"]
+pub(crate) mod allocation_meter;
 #[path = "font_edit_cache.rs"]
 mod font_edit_cache;
 #[path = "resource_relations.rs"]

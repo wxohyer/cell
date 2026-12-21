@@ -27,11 +27,11 @@ image = { workspace = true, features = [
     "jpeg",
     "hdr",
 ] }
-flume = "0.11.1"
 ahash = { workspace = true }
 log = { workspace = true }
 
 [dev-dependencies]
+flume = "0.11.1"
 cell_id = { workspace = true, features = ["system-generator"] }
 db = { path = "../db" }
 

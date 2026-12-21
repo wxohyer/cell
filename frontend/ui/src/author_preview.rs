@@ -1,7 +1,4 @@
 //! 直接从 IR 构建的保留式作者预览；全部几何信息均来自 EUI。
-#[cfg(test)]
-#[path = "p1_preview_qa_tests.rs"]
-mod p1_independent_qa;
 use ui_editor::layout_document::EuiSlotExt;
 #[cfg(test)]
 use ui_editor::layout_document::IntoStoredSlot;

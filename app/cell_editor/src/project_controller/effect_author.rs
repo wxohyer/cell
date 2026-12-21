@@ -98,7 +98,7 @@ impl ProjectController {
             revision,
             session_generation: self.session_binding_generation,
             baseline,
-            lease: self.effect_author.lease.ok_or_else(|| {
+            lease: self.authoring.effect_author.lease.ok_or_else(|| {
                 effect_error(ProjectSessionErrorCode::InvalidTarget, "特效视图租约未绑定")
             })?,
         })
@@ -107,7 +107,7 @@ impl ProjectController {
         &mut self,
         asset: AssetId,
     ) -> Result<bool, ProjectSessionPortError> {
-        let Some(lease) = self.effect_author.lease else {
+        let Some(lease) = self.authoring.effect_author.lease else {
             return Ok(false);
         };
         if self.active_document() != Some((asset, EditorKind::Effect)) {
@@ -118,23 +118,23 @@ impl ProjectController {
     }
     /// Only an active Effect author view requests this bounded projection.
     pub fn request_effect_author(&mut self, asset: Option<AssetId>, lease: EffectViewLease) {
-        if asset.is_none() && self.effect_author.lease != Some(lease) {
+        if asset.is_none() && self.authoring.effect_author.lease != Some(lease) {
             return;
         }
         if asset.is_some_and(|asset| self.active_document() != Some((asset, EditorKind::Effect))) {
             return;
         }
-        if self.effect_author.lease != Some(lease) {
+        if self.authoring.effect_author.lease != Some(lease) {
             self.invalidate_effect_author_projection();
         }
-        self.effect_author.lease = Some(lease);
-        self.effect_author.wanted = asset;
+        self.authoring.effect_author.lease = Some(lease);
+        self.authoring.effect_author.wanted = asset;
         let Some(asset) = asset else {
-            if !self.effect_author.reading {
-                self.effect_author.key = None;
-                self.effect_author.snapshot = None;
-                self.effect_author.author_hash = None;
-                self.effect_author.error = None;
+            if !self.authoring.effect_author.reading {
+                self.authoring.effect_author.key = None;
+                self.authoring.effect_author.snapshot = None;
+                self.authoring.effect_author.author_hash = None;
+                self.authoring.effect_author.error = None;
             }
             return;
         };
@@ -149,8 +149,8 @@ impl ProjectController {
         // The cached projection stays on its frozen basis; confirmed writes drain
         // the reader and revalidate the live key before preparation.
         if self.background_read_in_flight()
-            && self.effect_author.snapshot.is_some()
-            && self.effect_author.key.as_ref().is_some_and(|key| {
+            && self.authoring.effect_author.snapshot.is_some()
+            && self.authoring.effect_author.key.as_ref().is_some_and(|key| {
                 key.matches_asset(
                     asset,
                     self.current_project_id(),
@@ -160,14 +160,14 @@ impl ProjectController {
         {
             return;
         }
-        self.effect_author.presentation_write_access = self.query_write_access();
+        self.authoring.effect_author.presentation_write_access = self.query_write_access();
 
         if self.tasks.is_pending()
             || self.external_command_pending
             || self.scene.queued_edit.is_some()
             || self.blueprint_author_queued()
             || self.scene.refresh_requested
-            || self.ui_author.refresh_requested
+            || self.authoring.ui_author.refresh_requested
             || self.blueprint_refresh_needed()
         {
             return;
@@ -176,18 +176,18 @@ impl ProjectController {
             Ok(key) => key,
             Err(error) if error.code() == ProjectSessionErrorCode::Busy => return,
             Err(error) => {
-                self.effect_author.snapshot = None;
-                self.effect_author.error = Some(error.to_string());
+                self.authoring.effect_author.snapshot = None;
+                self.authoring.effect_author.error = Some(error.to_string());
                 return;
             }
         };
-        if self.effect_author.key.as_ref() != Some(&key) {
-            self.effect_author.key = Some(key.clone());
-            self.effect_author.snapshot = None;
-            self.effect_author.error = None;
-            self.effect_author.retries = 0;
+        if self.authoring.effect_author.key.as_ref() != Some(&key) {
+            self.authoring.effect_author.key = Some(key.clone());
+            self.authoring.effect_author.snapshot = None;
+            self.authoring.effect_author.error = None;
+            self.authoring.effect_author.retries = 0;
         }
-        if self.effect_author.snapshot.is_some() || self.effect_author.error.is_some() {
+        if self.authoring.effect_author.snapshot.is_some() || self.authoring.effect_author.error.is_some() {
             return;
         }
         // Dispose preview reads first; never race a second session reader on Web.
@@ -196,7 +196,7 @@ impl ProjectController {
             return;
         }
         let session = self.session.clone().expect("validated session");
-        self.effect_author.reading = true;
+        self.authoring.effect_author.reading = true;
         let result = self.dispatch_task(
             move || async move {
                 let result = async {
@@ -219,12 +219,12 @@ impl ProjectController {
             "正在读取特效参数…".into(),
         );
         if result.error_code.is_some() {
-            self.effect_author.reading = false;
-            self.effect_author.error = Some(result.status);
+            self.authoring.effect_author.reading = false;
+            self.authoring.effect_author.error = Some(result.status);
         }
     }
     fn effect_key_matches_session(&self) -> bool {
-        self.effect_author.key.as_ref().is_some_and(|key| {
+        self.authoring.effect_author.key.as_ref().is_some_and(|key| {
             key.matches_session(self.current_project_id(), self.session_binding_generation)
         })
     }
@@ -236,7 +236,7 @@ impl ProjectController {
                     && (self.tasks.is_pending() || self.background_read_in_flight())
                     && self.effect_key_matches_session() =>
             {
-                self.effect_author.presentation_write_access
+                self.authoring.effect_author.presentation_write_access
             }
             _ => false,
         }
@@ -249,18 +249,18 @@ impl ProjectController {
         {
             // Display-only cached mode while our reader owns the resource gate.
             // Confirmed requests wait for that receipt and then check live access.
-            return self.effect_author.presentation_write_access;
+            return self.authoring.effect_author.presentation_write_access;
         }
         self.query_write_access()
     }
     pub(super) fn invalidate_effect_author_projection(&mut self) {
-        self.effect_author.key = None;
-        self.effect_author.snapshot = None;
-        self.effect_author.author_hash = None;
-        self.effect_author.error = None;
+        self.authoring.effect_author.key = None;
+        self.authoring.effect_author.snapshot = None;
+        self.authoring.effect_author.author_hash = None;
+        self.authoring.effect_author.error = None;
     }
     pub(super) fn effect_author_queued(&self) -> bool {
-        self.effect_author.queued.is_some()
+        self.authoring.effect_author.queued.is_some()
     }
     pub(super) fn start_queued_effect_author(&mut self) -> Option<ProjectControllerOutcome> {
         // Skip the queue's own busy bit and disposable refresh requests. All
@@ -272,7 +272,7 @@ impl ProjectController {
         {
             return None;
         }
-        let queued = self.effect_author.queued.take()?;
+        let queued = self.authoring.effect_author.queued.take()?;
         let version = queued.request.version;
         let request_lease = queued.request.lease;
         let same_session = queued.session_generation == self.session_binding_generation
@@ -280,7 +280,7 @@ impl ProjectController {
                 std::ptr::addr_eq(current.as_ref(), queued.session.as_ref())
             });
         let outcome = if self
-            .effect_author
+            .authoring.effect_author
             .unknown
             .contains_key(&(version.project, version.asset))
         {
@@ -299,7 +299,7 @@ impl ProjectController {
             self.dispatch_effect_apply(queued.session, queued.baseline, queued.request)
         };
         if outcome.error_code.is_some() {
-            self.effect_author.receipt = Some((
+            self.authoring.effect_author.receipt = Some((
                 version,
                 request_lease,
                 EffectSubmissionResult::Rejected(outcome.status.clone()),
@@ -310,19 +310,19 @@ impl ProjectController {
     pub(super) fn start_effect_author_read_if_requested(&mut self) -> bool {
         if !self.tasks.is_pending()
             && self.effect_author_read_requested()
-            && let Some(lease) = self.effect_author.lease
+            && let Some(lease) = self.authoring.effect_author.lease
         {
-            self.request_effect_author(self.effect_author.wanted, lease);
+            self.request_effect_author(self.authoring.effect_author.wanted, lease);
             return self.tasks.is_pending();
         }
         false
     }
     pub(super) fn effect_author_read_requested(&self) -> bool {
-        self.effect_author
+        self.authoring.effect_author
             .wanted
             .is_some_and(|asset| self.active_document() == Some((asset, EditorKind::Effect)))
-            && self.effect_author.snapshot.is_none()
-            && self.effect_author.error.is_none()
+            && self.authoring.effect_author.snapshot.is_none()
+            && self.authoring.effect_author.error.is_none()
     }
     pub fn verify_effect_write(&mut self, target: EffectVerifyTarget) -> ProjectControllerOutcome {
         if self.has_pending_operation() {
@@ -359,11 +359,11 @@ impl ProjectController {
     ) -> Option<Arc<UnknownEffectWrite>> {
         if self.current_project_id() != Some(target.project)
             || self.active_document() != Some((target.asset, EditorKind::Effect))
-            || self.effect_author.lease != Some(target.lease)
+            || self.authoring.effect_author.lease != Some(target.lease)
         {
             return None;
         }
-        self.effect_author
+        self.authoring.effect_author
             .unknown
             .get(&(target.project, target.asset))
             .filter(|owner| owner.ticket.command_id == target.command)
@@ -377,7 +377,7 @@ impl ProjectController {
         use cell_project::ProjectDocumentCommandOutcome;
         let unknown_key = (owner.version.project, owner.version.asset);
         if !self
-            .effect_author
+            .authoring.effect_author
             .unknown
             .get(&unknown_key)
             .is_some_and(|current| Arc::ptr_eq(current, &owner))
@@ -406,24 +406,24 @@ impl ProjectController {
                 );
             }
         };
-        self.effect_author.unknown.remove(&unknown_key);
+        self.authoring.effect_author.unknown.remove(&unknown_key);
         self.finish_effect_author_apply(owner.version, owner.lease, owner.session.clone(), result)
     }
     pub fn cached_effect_author(
         &self,
         asset: AssetId,
     ) -> Option<&cell_project::ProjectAuthorDocument> {
-        self.effect_author.key.as_ref().filter(|key| {
+        self.authoring.effect_author.key.as_ref().filter(|key| {
             key.matches_asset(
                 asset,
                 self.current_project_id(),
                 self.session_binding_generation,
             ) && Some(key.revision) == self.document_revision
         })?;
-        self.effect_author.snapshot.as_ref()
+        self.authoring.effect_author.snapshot.as_ref()
     }
     pub fn effect_author_frame(&self, asset: AssetId) -> Option<EffectAuthorFrame<'_>> {
-        let key = self.effect_author.key.as_ref().filter(|key| {
+        let key = self.authoring.effect_author.key.as_ref().filter(|key| {
             key.matches_asset(
                 asset,
                 self.current_project_id(),
@@ -435,11 +435,11 @@ impl ProjectController {
             // projection exposes only the exact receipt for the active view.
             let project = self.current_project_id()?;
             if self.active_document() != Some((asset, EditorKind::Effect))
-                || self.effect_author.wanted != Some(asset)
+                || self.authoring.effect_author.wanted != Some(asset)
             {
                 return None;
             }
-            let owner = self.effect_author.unknown.get(&(project, asset))?;
+            let owner = self.authoring.effect_author.unknown.get(&(project, asset))?;
             return Some(EffectAuthorFrame {
                 project,
                 asset,
@@ -450,8 +450,8 @@ impl ProjectController {
                 writable: false,
                 pending: self.has_pending_operation(),
                 unknown: Some(owner.ticket.command_id),
-                error: self.effect_author.error.as_deref(),
-                lease: self.effect_author.lease?,
+                error: self.authoring.effect_author.error.as_deref(),
+                lease: self.authoring.effect_author.lease?,
             });
         };
         Some(EffectAuthorFrame {
@@ -461,15 +461,15 @@ impl ProjectController {
             author: self.cached_effect_author(asset),
             writable: self.effect_write_access(),
             pending: self.has_pending_operation()
-                || self.effect_author.queued.as_ref().is_some_and(|q| {
+                || self.authoring.effect_author.queued.as_ref().is_some_and(|q| {
                     q.request.version.project == key.project && q.request.version.asset == asset
                 }),
             unknown: self
-                .effect_author
+                .authoring.effect_author
                 .unknown
                 .get(&(key.project, asset))
                 .map(|owner| owner.ticket.command_id),
-            error: self.effect_author.error.as_deref(),
+            error: self.authoring.effect_author.error.as_deref(),
             lease: key.lease,
         })
     }
@@ -478,21 +478,21 @@ impl ProjectController {
         key: EffectReadKey,
         result: Result<EffectAuthorProjection, ProjectSessionPortError>,
     ) -> ProjectControllerOutcome {
-        self.effect_author.reading = false;
-        if self.effect_author.wanted != Some(key.asset)
-            || self.effect_author.key.as_ref() != Some(&key)
+        self.authoring.effect_author.reading = false;
+        if self.authoring.effect_author.wanted != Some(key.asset)
+            || self.authoring.effect_author.key.as_ref() != Some(&key)
             || self.active_document() != Some((key.asset, EditorKind::Effect))
         {
-            self.effect_author.key = None;
-            self.effect_author.snapshot = None;
-            self.effect_author.author_hash = None;
+            self.authoring.effect_author.key = None;
+            self.authoring.effect_author.snapshot = None;
+            self.authoring.effect_author.author_hash = None;
             return outcome("特效读取来源已退休");
         }
         let live = self.effect_read_key(key.asset);
         if live.as_ref() != Ok(&key) {
-            self.effect_author.key = None;
-            self.effect_author.snapshot = None;
-            self.effect_author.author_hash = None;
+            self.authoring.effect_author.key = None;
+            self.authoring.effect_author.snapshot = None;
+            self.authoring.effect_author.author_hash = None;
             return outcome("特效读取来源已退休");
         }
         match result {
@@ -504,25 +504,25 @@ impl ProjectController {
                 // The completed read has just revalidated live authorization and the exact
                 // author/key. Adopt its view revision without weakening cached PR filters.
                 self.document_revision = Some(key.revision);
-                self.effect_author.author_hash =
+                self.authoring.effect_author.author_hash =
                     Some(db::BlobId::for_bytes(&projection.author.document.bytes));
-                self.effect_author.snapshot = Some(projection.author);
-                self.effect_author.error = None;
+                self.authoring.effect_author.snapshot = Some(projection.author);
+                self.authoring.effect_author.error = None;
                 outcome("特效参数已就绪")
             }
             Err(error)
                 if error.code() == ProjectSessionErrorCode::Busy
-                    && self.effect_author.retries < 8 =>
+                    && self.authoring.effect_author.retries < 8 =>
             {
-                self.effect_author.retries += 1;
+                self.authoring.effect_author.retries += 1;
                 outcome("特效作者读取等待会话就绪…")
             }
             Err(error) => {
-                self.effect_author.error = Some(error.to_string());
+                self.authoring.effect_author.error = Some(error.to_string());
                 scene_port_outcome(error)
             }
             Ok(_) => {
-                self.effect_author.error = Some("特效作者读取身份不一致".into());
+                self.authoring.effect_author.error = Some("特效作者读取身份不一致".into());
                 scene_controller_error(
                     ProjectSessionErrorCode::RevisionConflict,
                     "特效作者读取身份不一致",
@@ -532,7 +532,7 @@ impl ProjectController {
     }
     pub fn apply_effect_author(&mut self, request: EffectApplyRequest) -> ProjectControllerOutcome {
         if self
-            .effect_author
+            .authoring.effect_author
             .unknown
             .contains_key(&(request.version.project, request.version.asset))
         {
@@ -551,17 +551,17 @@ impl ProjectController {
             return scene_controller_error(ProjectSessionErrorCode::ReadOnly, "项目不可写");
         }
         let version = request.version;
-        let same = self.effect_author.lease == Some(request.lease)
-            && self.effect_author.author_hash == Some(request.original_hash)
+        let same = self.authoring.effect_author.lease == Some(request.lease)
+            && self.authoring.effect_author.author_hash == Some(request.original_hash)
             && self.active_document() == Some((version.asset, EditorKind::Effect))
-            && self.effect_author.snapshot.as_ref().is_some_and(|author| {
+            && self.authoring.effect_author.snapshot.as_ref().is_some_and(|author| {
                 author.project == version.project
                     && author.asset == version.asset
                     && author.project_revision == version.project_revision
                     && author.document.revision == version.author_revision
             })
             && if self.background_read_in_flight() {
-                self.effect_author.key.as_ref().is_some_and(|key| {
+                self.authoring.effect_author.key.as_ref().is_some_and(|key| {
                     key.project == version.project
                         && key.asset == version.asset
                         && key.revision == version.project_revision
@@ -569,7 +569,7 @@ impl ProjectController {
                 })
             } else {
                 self.effect_read_key(version.asset)
-                    .is_ok_and(|key| self.effect_author.key.as_ref() == Some(&key))
+                    .is_ok_and(|key| self.authoring.effect_author.key.as_ref() == Some(&key))
             };
         if !same {
             return scene_controller_error(
@@ -578,7 +578,7 @@ impl ProjectController {
             );
         }
         let session = self.session.clone().expect("validated session");
-        let Some(baseline) = self.effect_author.key.as_ref().map(|key| key.baseline) else {
+        let Some(baseline) = self.authoring.effect_author.key.as_ref().map(|key| key.baseline) else {
             return scene_controller_error(
                 ProjectSessionErrorCode::RevisionConflict,
                 "特效文档编辑视图已改变",
@@ -586,7 +586,7 @@ impl ProjectController {
         };
         self.cancel_background_reads();
         if self.background_read_in_flight() {
-            self.effect_author.queued = Some(QueuedEffectApply {
+            self.authoring.effect_author.queued = Some(QueuedEffectApply {
                 request,
                 session,
                 session_generation: self.session_binding_generation,
@@ -645,7 +645,7 @@ impl ProjectController {
                 result: Err(error),
             } => {
                 let command = ticket.command_id;
-                self.effect_author.unknown.insert(
+                self.authoring.effect_author.unknown.insert(
                     (version.project, version.asset),
                     Arc::new(UnknownEffectWrite {
                         session,
@@ -680,7 +680,7 @@ impl ProjectController {
                     })
                 {
                     let command = ticket.command_id;
-                    self.effect_author.unknown.insert(
+                    self.authoring.effect_author.unknown.insert(
                         (version.project, version.asset),
                         Arc::new(UnknownEffectWrite {
                             session,
@@ -717,7 +717,7 @@ impl ProjectController {
                 }
             }
         };
-        self.effect_author.receipt = Some((version, lease, feedback));
+        self.authoring.effect_author.receipt = Some((version, lease, feedback));
         if accepted && current_session {
             self.invalidate_effect_author_projection();
         }
@@ -726,7 +726,7 @@ impl ProjectController {
     pub(crate) fn take_effect_author_receipt(
         &mut self,
     ) -> Option<(EffectAuthorVersion, EffectViewLease, EffectSubmissionResult)> {
-        self.effect_author.receipt.take()
+        self.authoring.effect_author.receipt.take()
     }
 }
 fn effect_error(
@@ -865,21 +865,21 @@ mod tests {
         let owner_a = unknown(a);
         let owner_b = unknown(b);
         controller
-            .effect_author
+            .authoring.effect_author
             .unknown
             .insert((project, a), owner_a.clone());
         controller
-            .effect_author
+            .authoring.effect_author
             .unknown
             .insert((project, b), owner_b.clone());
-        controller.effect_author.lease = Some(lease);
+        controller.authoring.effect_author.lease = Some(lease);
         let target = EffectVerifyTarget {
             project,
             asset: b,
             lease,
             command: owner_b.ticket.command_id,
         };
-        controller.active_document = Some((b, EditorKind::Effect));
+        controller.workbench.active_document = Some((b, EditorKind::Effect));
         assert!(Arc::ptr_eq(
             &controller.effect_write_to_verify(target).unwrap(),
             &owner_b
@@ -892,13 +892,13 @@ mod tests {
                 })
                 .is_none()
         );
-        controller.effect_author.wanted = Some(b);
+        controller.authoring.effect_author.wanted = Some(b);
         let frame = controller
             .effect_author_frame(b)
             .expect("retained ticket, no author key");
         assert!(frame.author.is_none());
         assert_eq!(frame.unknown, Some(target.command));
-        controller.active_document = Some((c, EditorKind::Effect));
+        controller.workbench.active_document = Some((c, EditorKind::Effect));
         assert!(controller.effect_write_to_verify(target).is_none());
         assert_eq!(
             controller
@@ -909,7 +909,7 @@ mod tests {
             ))
         );
         assert!(!controller.tasks.is_pending());
-        assert_eq!(controller.effect_author.unknown.len(), 2);
+        assert_eq!(controller.authoring.effect_author.unknown.len(), 2);
     }
 
     #[test]
@@ -968,14 +968,14 @@ mod tests {
             definition,
         };
         let session = controller.session.clone().unwrap();
-        controller.effect_author.queued = Some(QueuedEffectApply {
+        controller.authoring.effect_author.queued = Some(QueuedEffectApply {
             request: request.clone(),
             session: session.clone(),
             session_generation: controller.session_binding_generation,
-            baseline: controller.effect_author.key.as_ref().unwrap().baseline,
+            baseline: controller.authoring.effect_author.key.as_ref().unwrap().baseline,
         });
         controller.request_effect_author(None, lease);
-        controller.active_document = None;
+        controller.workbench.active_document = None;
         assert!(controller.has_pending_operation());
         assert!(controller.save_project().status.contains("本次未保存"));
         assert!(

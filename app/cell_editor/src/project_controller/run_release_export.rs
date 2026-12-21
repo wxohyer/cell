@@ -46,8 +46,8 @@ impl ProjectController {
     ) -> ProjectControllerOutcome {
         if self.has_pending_operation()
             || self.has_pending_publication()
-            || self.package_export.is_some()
-            || self.runtime_export.is_some()
+            || self.exchange.package_export.is_some()
+            || self.exchange.runtime_export.is_some()
         {
             return outcome("项目操作正在进行，请稍后发布已保存项目");
         }
@@ -106,7 +106,7 @@ impl ProjectController {
                     publication.report.project_revision,
                     publication.report.resources,
                 );
-                self.runtime_export = Some(RuntimeExport {
+                self.exchange.runtime_export = Some(RuntimeExport {
                     project,
                     session,
                     generation,
@@ -129,7 +129,7 @@ impl ProjectController {
     /// Readiness never consumes the original bounded artifact. Busy retries the
     /// same source; invalidated authority retires it without opening a chooser.
     pub(crate) fn runtime_export_needs_selection(&mut self) -> Result<bool, String> {
-        let Some(export) = self.runtime_export.as_ref() else {
+        let Some(export) = self.exchange.runtime_export.as_ref() else {
             return Ok(false);
         };
         if export.selecting {
@@ -143,34 +143,34 @@ impl ProjectController {
             Ok(()) => Ok(true),
             Err(error) if error.code() == ProjectSessionErrorCode::Busy => Ok(false),
             Err(error) => {
-                self.runtime_export = None;
+                self.exchange.runtime_export = None;
                 Err(error.to_string())
             }
         }
     }
     pub(crate) fn runtime_export_selection_started(&mut self) {
-        if let Some(export) = &mut self.runtime_export {
+        if let Some(export) = &mut self.exchange.runtime_export {
             export.selecting = true;
         }
     }
     pub(crate) fn cancel_runtime_export_selection(&mut self) {
         if self
-            .runtime_export
+            .exchange.runtime_export
             .as_ref()
             .is_some_and(|export| export.selecting)
         {
-            if let Some(export) = self.runtime_export.take() {
+            if let Some(export) = self.exchange.runtime_export.take() {
                 export.context.cancellation.cancel();
             }
         }
     }
     pub(crate) fn cancel_runtime_export_for_close(&mut self) {
-        if let Some(export) = self.runtime_export.take() {
+        if let Some(export) = self.exchange.runtime_export.take() {
             export.context.cancellation.cancel();
         }
     }
     pub(crate) fn runtime_export_work_pending(&self) -> bool {
-        self.runtime_export.is_some()
+        self.exchange.runtime_export.is_some()
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -182,7 +182,7 @@ impl ProjectController {
             self.cancel_runtime_export_selection();
             return outcome("已取消保存已发布项目");
         };
-        let Some(export) = self.runtime_export.as_mut() else {
+        let Some(export) = self.exchange.runtime_export.as_mut() else {
             return outcome("原项目发布结果已退休，未写入文件");
         };
         // A queued choice can outlive a source switch. A replacement build has
@@ -196,7 +196,7 @@ impl ProjectController {
             return outcome("发布交付正在进行");
         }
         if let Err(error) = output.validate() {
-            self.runtime_export = None;
+            self.exchange.runtime_export = None;
             return outcome(format!("已构建运行包；输出位置无效：{error}"));
         }
         export.stage = RuntimeDeliveryStage::Ready(output);
@@ -213,7 +213,7 @@ impl ProjectController {
         >,
     ) -> ProjectControllerOutcome {
         let Some(export) = self
-            .runtime_export
+            .exchange.runtime_export
             .as_mut()
             .filter(|export| Arc::ptr_eq(&export.publication, &publication))
         else {
@@ -232,7 +232,7 @@ impl ProjectController {
                 outcome("原来源暂时忙碌，保留已构建运行包等待交付")
             }
             Err(error) => {
-                self.runtime_export = None;
+                self.exchange.runtime_export = None;
                 outcome(format!("运行包已构建；文件尚未交付：{error}"))
             }
         }
@@ -242,7 +242,7 @@ impl ProjectController {
     /// atomic installation occurs here; all payload writes have already settled.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn service_runtime_export_delivery(&mut self) -> Option<ProjectControllerOutcome> {
-        let mut export = self.runtime_export.take()?;
+        let mut export = self.exchange.runtime_export.take()?;
         if matches!(export.stage, RuntimeDeliveryStage::Writing(_)) {
             // The original worker owns payload IO and post-stage Head checks.
             // Repeated Core reads on every idle turn only contend with that
@@ -260,13 +260,13 @@ impl ProjectController {
                     "运行包已构建；原文件任务未返回确定暂存回执，未安装目标",
                 ));
             }
-            self.runtime_export = Some(export);
+            self.exchange.runtime_export = Some(export);
             return None;
         }
         match export.verify(self) {
             Ok(()) => {}
             Err(error) if error.code() == ProjectSessionErrorCode::Busy => {
-                self.runtime_export = Some(export);
+                self.exchange.runtime_export = Some(export);
                 return None;
             }
             Err(error) => {
@@ -278,7 +278,7 @@ impl ProjectController {
         }
         if let RuntimeDeliveryStage::Ready(output) = &export.stage {
             if self.tasks.is_pending() {
-                self.runtime_export = Some(export);
+                self.exchange.runtime_export = Some(export);
                 return None;
             }
             let output = output.clone();
@@ -286,7 +286,7 @@ impl ProjectController {
             let session = export.session.clone();
             let context = export.context.clone();
             export.stage = RuntimeDeliveryStage::Writing(output.clone());
-            self.runtime_export = Some(export);
+            self.exchange.runtime_export = Some(export);
             let dispatched = self.tasks.dispatch(move || async move {
                 let result = async {
                     let staged = crate::publication_delivery::stage_with_context(
@@ -313,7 +313,7 @@ impl ProjectController {
                     Some(outcome("运行包已构建，正在准备外部文件…"))
                 }
                 Ok(ProjectTaskDispatch::Busy) => {
-                    if let Some(export) = &mut self.runtime_export
+                    if let Some(export) = &mut self.exchange.runtime_export
                         && let RuntimeDeliveryStage::Writing(output) = &export.stage
                     {
                         export.stage = RuntimeDeliveryStage::Ready(output.clone());
@@ -321,13 +321,13 @@ impl ProjectController {
                     None
                 }
                 Err(error) => {
-                    self.runtime_export = None;
+                    self.exchange.runtime_export = None;
                     Some(outcome(format!("运行包已构建；无法准备外部文件：{error}")))
                 }
             };
         }
         let RuntimeDeliveryStage::Prepared(staged) = &mut export.stage else {
-            self.runtime_export = Some(export);
+            self.exchange.runtime_export = Some(export);
             return None;
         };
         let session = export.session.clone();
@@ -348,7 +348,7 @@ impl ProjectController {
         match result {
             Ok(_) => Some(outcome(".cellapp 已发布项目已保存，可使用 Cell 运行器打开")),
             Err(error) if error.is_busy() => {
-                self.runtime_export = Some(export);
+                self.exchange.runtime_export = Some(export);
                 None
             }
             Err(error) if error.delivered => Some(outcome(format!(
@@ -360,12 +360,12 @@ impl ProjectController {
 
     #[cfg(target_arch = "wasm32")]
     fn take_verified_runtime_export_bytes(&mut self) -> Option<Vec<u8>> {
-        let mut export = self.runtime_export.take()?;
+        let mut export = self.exchange.runtime_export.take()?;
         match export.verify(self) {
             Ok(()) => {}
             Err(error) if error.code() == ProjectSessionErrorCode::Busy => {
                 export.selecting = false;
-                self.runtime_export = Some(export);
+                self.exchange.runtime_export = Some(export);
                 return None;
             }
             Err(_) => return None,
@@ -375,7 +375,7 @@ impl ProjectController {
             Err(publication) => {
                 export.publication = publication;
                 export.selecting = false;
-                self.runtime_export = Some(export);
+                self.exchange.runtime_export = Some(export);
                 None
             }
         }

@@ -890,7 +890,7 @@ impl ProjectController {
     }
 
     pub fn scene_cancel_import(&mut self) -> ProjectControllerOutcome {
-        if self.import_unknown.is_some() {
+        if self.exchange.import_unknown.is_some() {
             return outcome("原导入应用结果尚未确认，保留原票据；不能按取消清理或重新应用");
         }
         if let Some(token) = &self.scene_import_cancel {
@@ -967,19 +967,19 @@ impl ProjectController {
         if let Some(outcome) = self.guard_document_recovery_transition() {
             return outcome;
         }
-        self.browser_state_writer.request_flush();
+        self.browser_state.browser_state_writer.request_flush();
         self.reset_scene_state();
         if let Some(session) = self.session.take() {
             let _ = session;
         }
         self.session_binding_generation = self.session_binding_generation.wrapping_add(1);
-        self.blueprint_capabilities.retire();
-        self.asset_creation.retire();
+        self.authoring.blueprint_capabilities.retire();
+        self.authoring.asset_creation.retire();
         self.bind_breakpoint_session();
         self.model = ProjectExplorerModel::default();
-        self.restored_browser_state = None;
-        self.restored_scene_tool_state = None;
-        self.browser_projection = BrowserProjection::Full;
+        self.browser_state.restored_browser_state = None;
+        self.browser_state.restored_scene_tool_state = None;
+        self.browser_state.browser_projection = BrowserProjection::Full;
         self.clear_clipboard();
         ProjectControllerOutcome {
             status: "已关闭项目".into(),

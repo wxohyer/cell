@@ -182,78 +182,78 @@ impl ProjectController {
     pub(crate) fn trace_recipe_preview_diagnostic(&self) -> String {
         format!(
             "wanted={:?},pending={:?},attempted={:?},data={:?},task={},deferred={},await_source={},retry_ms={:?},work={},generation={},external={},admission={:?},error={:?},budget_error={:?}",
-            self.recipe_traces.wanted,
-            self.recipe_traces.pending.as_ref().map(|s| &s.key),
-            self.recipe_traces.attempted.as_ref().map(|s| &s.key),
-            self.recipe_traces.data.as_ref().map(|d| d.key()),
-            self.recipe_traces.tasks.is_pending(),
-            self.recipe_traces.deferred.is_some(),
-            self.recipe_traces.awaiting_source,
-            self.recipe_traces
+            self.previews.recipe_traces.wanted,
+            self.previews.recipe_traces.pending.as_ref().map(|s| &s.key),
+            self.previews.recipe_traces.attempted.as_ref().map(|s| &s.key),
+            self.previews.recipe_traces.data.as_ref().map(|d| d.key()),
+            self.previews.recipe_traces.tasks.is_pending(),
+            self.previews.recipe_traces.deferred.is_some(),
+            self.previews.recipe_traces.awaiting_source,
+            self.previews.recipe_traces
                 .retry_at
                 .map(|at| at.saturating_duration_since(Instant::now()).as_millis()),
-            self.recipe_traces.is_pending(),
-            self.recipe_traces.budget_generation,
-            self.recipe_traces.external_cpu_bytes,
-            self.recipe_traces.admission_upper,
-            self.recipe_traces.error,
-            self.recipe_traces.budget_error
+            self.previews.recipe_traces.is_pending(),
+            self.previews.recipe_traces.budget_generation,
+            self.previews.recipe_traces.external_cpu_bytes,
+            self.previews.recipe_traces.admission_upper,
+            self.previews.recipe_traces.error,
+            self.previews.recipe_traces.budget_error
         )
     }
     pub(crate) fn request_trace_recipe_preview(&mut self, asset: AssetId) -> bool {
         if self.active_document() != Some((asset, EditorKind::RenderRecipe))
             || self.has_pending_operation()
         {
-            self.recipe_traces.clear();
+            self.previews.recipe_traces.clear();
             return false;
         }
-        if self.recipe_traces.wanted != Some(asset) {
-            self.recipe_traces.clear();
-            self.recipe_traces.wanted = Some(asset);
+        if self.previews.recipe_traces.wanted != Some(asset) {
+            self.previews.recipe_traces.clear();
+            self.previews.recipe_traces.wanted = Some(asset);
         }
         self.start_trace_recipe_preview()
     }
     pub(crate) fn clear_trace_recipe_preview(&mut self) {
-        self.recipe_traces.clear();
+        self.previews.recipe_traces.clear();
     }
     pub(crate) fn clear_trace_recipe_preview_for_asset(&mut self, asset: AssetId) {
-        if self.recipe_traces.wanted == Some(asset) {
+        if self.previews.recipe_traces.wanted == Some(asset) {
             self.clear_trace_recipe_preview();
         }
     }
     /// Actual extra CPU owners outside this lane (e.g. retained GPU job inputs).
     /// CPU-only callers have none. Re-admission changes no immutable input identity.
     pub(crate) fn set_trace_recipe_external_cpu_bytes(&mut self, bytes: u64) {
-        if self.recipe_traces.external_cpu_bytes == bytes {
+        if self.previews.recipe_traces.external_cpu_bytes == bytes {
             return;
         }
-        self.recipe_traces.external_cpu_bytes = bytes;
-        let Some(generation) = self.recipe_traces.budget_generation.checked_add(1) else {
-            self.recipe_traces.budget_error = Some("Trace CPU budget generation overflow".into());
-            self.recipe_traces.admission_upper = None;
-            self.recipe_traces.cancel_work();
+        self.previews.recipe_traces.external_cpu_bytes = bytes;
+        let Some(generation) = self.previews.recipe_traces.budget_generation.checked_add(1) else {
+            self.previews.recipe_traces.budget_error = Some("Trace CPU budget generation overflow".into());
+            self.previews.recipe_traces.admission_upper = None;
+            self.previews.recipe_traces.cancel_work();
             return;
         };
-        self.recipe_traces.budget_generation = generation;
-        if let Some(data) = self.recipe_traces.data.as_ref() {
-            self.recipe_traces
+        self.previews.recipe_traces.budget_generation = generation;
+        if let Some(data) = self.previews.recipe_traces.data.as_ref() {
+            self.previews.recipe_traces
                 .readmit(data.retained_owned_cpu_upper_bytes());
             return;
         }
         if let Some(Reply {
             result: Ok((_, data)),
             ..
-        }) = self.recipe_traces.deferred.as_ref()
+        }) = self.previews.recipe_traces.deferred.as_ref()
         {
-            self.recipe_traces
+            self.previews.recipe_traces
                 .readmit(data.retained_owned_cpu_upper_bytes());
             return;
         }
-        self.recipe_traces
-            .readmit(self.recipe_traces.previous_owned_upper.unwrap_or(0));
-        if self.recipe_traces.tasks.is_pending() {
-            self.recipe_traces.control.cancel();
-            self.recipe_traces.cancelled_for_budget = true;
+        self.previews.recipe_traces
+            .readmit(self.previews.recipe_traces.previous_owned_upper.unwrap_or(0));
+        if self.previews.recipe_traces.tasks.is_pending() {
+            self.previews.recipe_traces.control.cancel();
+            self.previews.recipe_traces.cancelled_for_budget = true;
         }
     }
     fn current_trace_stamp(
@@ -273,86 +273,86 @@ impl ProjectController {
         }))
     }
     fn start_trace_recipe_preview(&mut self) -> bool {
-        if self.recipe_traces.tasks.is_pending()
-            || self.recipe_traces.pending.is_some()
-            || self.recipe_traces.deferred.is_some()
+        if self.previews.recipe_traces.tasks.is_pending()
+            || self.previews.recipe_traces.pending.is_some()
+            || self.previews.recipe_traces.deferred.is_some()
             || self.has_pending_operation()
-            || self.recipe_traces.budget_error.is_some()
+            || self.previews.recipe_traces.budget_error.is_some()
             || self
-                .recipe_traces
+                .previews.recipe_traces
                 .retry_at
                 .is_some_and(|at| Instant::now() < at)
         {
             return false;
         }
-        let Some(asset) = self.recipe_traces.wanted else {
+        let Some(asset) = self.previews.recipe_traces.wanted else {
             return false;
         };
         let stamp = match self.current_trace_stamp(asset) {
             Ok(Some(stamp)) => stamp,
             Ok(None) => {
-                self.recipe_traces.retry_at = None;
-                self.recipe_traces.awaiting_source = true;
-                self.recipe_traces.error = self.recipe_preview_error(asset).map(str::to_owned);
+                self.previews.recipe_traces.retry_at = None;
+                self.previews.recipe_traces.awaiting_source = true;
+                self.previews.recipe_traces.error = self.recipe_preview_error(asset).map(str::to_owned);
                 return false;
             }
             Err(error) if error.code() == ProjectSessionErrorCode::Busy => {
-                self.recipe_traces.retry_at = Some(Instant::now() + Duration::from_millis(100));
+                self.previews.recipe_traces.retry_at = Some(Instant::now() + Duration::from_millis(100));
                 return false;
             }
             Err(error) => {
-                self.recipe_traces.retry_at = None;
-                self.recipe_traces.data = None;
-                self.recipe_traces.previous = None;
-                self.recipe_traces.previous_owned_upper = None;
-                self.recipe_traces.error = Some(error.to_string());
+                self.previews.recipe_traces.retry_at = None;
+                self.previews.recipe_traces.data = None;
+                self.previews.recipe_traces.previous = None;
+                self.previews.recipe_traces.previous_owned_upper = None;
+                self.previews.recipe_traces.error = Some(error.to_string());
                 return false;
             }
         };
         if self
-            .recipe_traces
+            .previews.recipe_traces
             .attempted
             .as_ref()
             .is_some_and(|old| same_stamp(old, &stamp))
-            && (self.recipe_traces.data.is_some() || self.recipe_traces.error.is_some())
+            && (self.previews.recipe_traces.data.is_some() || self.previews.recipe_traces.error.is_some())
         {
-            self.recipe_traces.retry_at = None;
+            self.previews.recipe_traces.retry_at = None;
             return false;
         }
-        let previous = self.recipe_traces.previous.clone();
+        let previous = self.previews.recipe_traces.previous.clone();
         let old = self
-            .recipe_traces
+            .previews.recipe_traces
             .previous_owned_upper
             .map(Ok)
             .unwrap_or_else(|| old_trace_upper(previous.as_deref()))
             .and_then(|n| {
-                n.checked_add(self.recipe_traces.external_cpu_bytes)
+                n.checked_add(self.previews.recipe_traces.external_cpu_bytes)
                     .ok_or_else(|| "Trace total caller CPU residency overflow".into())
             });
         let old = match old {
             Ok(old) => old,
             Err(error) => {
-                self.recipe_traces.attempted = Some(stamp);
-                self.recipe_traces.error = Some(error);
-                self.recipe_traces.data = None;
+                self.previews.recipe_traces.attempted = Some(stamp);
+                self.previews.recipe_traces.error = Some(error);
+                self.previews.recipe_traces.data = None;
                 return false;
             }
         };
-        self.recipe_traces.data = None;
-        self.recipe_traces.admission_upper = None;
-        self.recipe_traces.error = None;
-        self.recipe_traces.awaiting_source = false;
-        self.recipe_traces.retry_at = None;
-        self.recipe_traces.retries = 0;
-        self.recipe_traces.deferred_cancel = Default::default();
+        self.previews.recipe_traces.data = None;
+        self.previews.recipe_traces.admission_upper = None;
+        self.previews.recipe_traces.error = None;
+        self.previews.recipe_traces.awaiting_source = false;
+        self.previews.recipe_traces.retry_at = None;
+        self.previews.recipe_traces.retries = 0;
+        self.previews.recipe_traces.deferred_cancel = Default::default();
         let context = self
-            .recipe_traces
+            .previews.recipe_traces
             .control
             .begin(cell_storage::OperationPriority::Normal);
-        self.recipe_traces.pending = Some(stamp.clone());
-        self.recipe_traces.attempted = Some(stamp.clone());
-        let budget_generation = self.recipe_traces.budget_generation;
-        match self.recipe_traces.tasks.dispatch(move || async move {
+        self.previews.recipe_traces.pending = Some(stamp.clone());
+        self.previews.recipe_traces.attempted = Some(stamp.clone());
+        let budget_generation = self.previews.recipe_traces.budget_generation;
+        match self.previews.recipe_traces.tasks.dispatch(move || async move {
             let cancelled = || context.check(0).is_err();
             let budget = TraceRecipeBudget {
                 additional_old_trace_bytes: old,
@@ -389,14 +389,14 @@ impl ProjectController {
             Ok(ProjectTaskDispatch::Pending) => {
                 #[cfg(test)]
                 {
-                    self.recipe_traces.dispatch_count += 1;
+                    self.previews.recipe_traces.dispatch_count += 1;
                 }
                 true
             }
             _ => {
-                self.recipe_traces.pending = None;
-                self.recipe_traces.control.finish();
-                self.recipe_traces.error = Some("Trace 输入任务无法启动".into());
+                self.previews.recipe_traces.pending = None;
+                self.previews.recipe_traces.control.finish();
+                self.previews.recipe_traces.error = Some("Trace 输入任务无法启动".into());
                 false
             }
         }
@@ -404,45 +404,45 @@ impl ProjectController {
     /// Called even during a root write: cancel/drain then return without Session queries.
     pub(super) fn service_trace_recipe_preview(&mut self) -> Option<ProjectControllerOutcome> {
         let active = self
-            .recipe_traces
+            .previews.recipe_traces
             .wanted
             .is_some_and(|asset| self.active_document() == Some((asset, EditorKind::RenderRecipe)));
         if self.has_pending_operation() || !active {
-            self.recipe_traces.clear();
+            self.previews.recipe_traces.clear();
         }
-        if self.recipe_traces.deferred.is_some()
+        if self.previews.recipe_traces.deferred.is_some()
             && self
-                .recipe_traces
+                .previews.recipe_traces
                 .retry_at
                 .is_some_and(|at| Instant::now() < at)
         {
             return None;
         }
-        let deferred = self.recipe_traces.deferred.take();
+        let deferred = self.previews.recipe_traces.deferred.take();
         let was_deferred = deferred.is_some();
         if was_deferred {
-            self.recipe_traces.retry_at = None;
+            self.previews.recipe_traces.retry_at = None;
         }
-        let reply = deferred.map(Ok).or_else(|| self.recipe_traces.tasks.poll());
+        let reply = deferred.map(Ok).or_else(|| self.previews.recipe_traces.tasks.poll());
         let Some(reply) = reply else {
             self.start_trace_recipe_preview();
             return None;
         };
-        let pending = self.recipe_traces.pending.take();
-        let cancelled = self.recipe_traces.control.finish()
-            || self.recipe_traces.deferred_cancel.is_cancelled();
+        let pending = self.previews.recipe_traces.pending.take();
+        let cancelled = self.previews.recipe_traces.control.finish()
+            || self.previews.recipe_traces.deferred_cancel.is_cancelled();
         let reply = match reply {
             Ok(reply) => reply,
             Err(error) => {
-                if self.recipe_traces.wanted.is_some() {
-                    self.recipe_traces.error = Some(error.to_string());
+                if self.previews.recipe_traces.wanted.is_some() {
+                    self.previews.recipe_traces.error = Some(error.to_string());
                 }
                 return Some(outcome("Trace 输入任务回执已消费"));
             }
         };
         if cancelled
-            || (!was_deferred && reply.budget_generation != self.recipe_traces.budget_generation)
-            || self.recipe_traces.wanted != Some(reply.stamp.key.version.asset)
+            || (!was_deferred && reply.budget_generation != self.previews.recipe_traces.budget_generation)
+            || self.previews.recipe_traces.wanted != Some(reply.stamp.key.version.asset)
             || pending
                 .as_ref()
                 .is_none_or(|old| !same_stamp(old, &reply.stamp))
@@ -452,8 +452,8 @@ impl ProjectController {
                 .is_none_or(|now| !same_session(now, &reply.stamp.session))
             || self.has_pending_operation()
         {
-            if self.recipe_traces.cancelled_for_budget
-                && self.recipe_traces.wanted.is_some()
+            if self.previews.recipe_traces.cancelled_for_budget
+                && self.previews.recipe_traces.wanted.is_some()
                 && !self.has_pending_operation()
                 && self
                     .session
@@ -462,9 +462,9 @@ impl ProjectController {
             {
                 // Latest budget generation receives at most one new admission after
                 // the original preparation receipt has actually been consumed.
-                self.recipe_traces.attempted = None;
-                self.recipe_traces.error = None;
-                self.recipe_traces.cancelled_for_budget = false;
+                self.previews.recipe_traces.attempted = None;
+                self.previews.recipe_traces.error = None;
+                self.previews.recipe_traces.cancelled_for_budget = false;
             }
             return Some(outcome("已消费退休的 Trace 输入回执"));
         }
@@ -472,33 +472,33 @@ impl ProjectController {
             // The completed result owns its entire new source/phase. Retire the
             // old private cache before any Busy defer/readmission strips caller O;
             // external consumers still count their own retained old DTOs separately.
-            self.recipe_traces.previous = None;
-            self.recipe_traces.previous_owned_upper = None;
-            self.recipe_traces.data = None;
-            self.recipe_traces.admission_upper = None;
+            self.previews.recipe_traces.previous = None;
+            self.previews.recipe_traces.previous_owned_upper = None;
+            self.previews.recipe_traces.data = None;
+            self.previews.recipe_traces.admission_upper = None;
         }
         let current = match self.current_trace_stamp(reply.stamp.key.version.asset) {
             Ok(Some(current)) => current,
             Err(error)
                 if error.code() == ProjectSessionErrorCode::Busy
-                    && self.recipe_traces.retries < 8 =>
+                    && self.previews.recipe_traces.retries < 8 =>
             {
-                self.recipe_traces.retries += 1;
-                self.recipe_traces.retry_at = Some(Instant::now() + Duration::from_millis(100));
-                self.recipe_traces.pending = Some(reply.stamp.clone());
-                self.recipe_traces.deferred = Some(reply);
+                self.previews.recipe_traces.retries += 1;
+                self.previews.recipe_traces.retry_at = Some(Instant::now() + Duration::from_millis(100));
+                self.previews.recipe_traces.pending = Some(reply.stamp.clone());
+                self.previews.recipe_traces.deferred = Some(reply);
                 return Some(outcome("Trace 输入等待当前来源资格核实"));
             }
             Ok(None) => {
-                self.recipe_traces.data = None;
-                self.recipe_traces.awaiting_source = true;
+                self.previews.recipe_traces.data = None;
+                self.previews.recipe_traces.awaiting_source = true;
                 return Some(outcome("Trace 输入来源已退休"));
             }
             Err(error) => {
-                self.recipe_traces.data = None;
-                self.recipe_traces.previous = None;
-                self.recipe_traces.previous_owned_upper = None;
-                self.recipe_traces.error = Some(error.to_string());
+                self.previews.recipe_traces.data = None;
+                self.previews.recipe_traces.previous = None;
+                self.previews.recipe_traces.previous_owned_upper = None;
+                self.previews.recipe_traces.error = Some(error.to_string());
                 return Some(outcome("Trace 输入资格核实失败"));
             }
         };
@@ -506,37 +506,37 @@ impl ProjectController {
             Ok((input, data)) if same_stamp(&current, &reply.stamp) => {
                 // Completed deferred input may have an older historical O; only
                 // current immutable ownership plus current O admits installation.
-                self.recipe_traces
+                self.previews.recipe_traces
                     .readmit(data.retained_owned_cpu_upper_bytes());
-                self.recipe_traces.previous_owned_upper =
+                self.previews.recipe_traces.previous_owned_upper =
                     Some(data.retained_owned_cpu_upper_bytes());
-                self.recipe_traces.previous = Some(input);
-                self.recipe_traces.data = Some(data);
-                self.recipe_traces.error = None;
-                self.recipe_traces.retry_at = None;
-                self.recipe_traces.retries = 0;
+                self.previews.recipe_traces.previous = Some(input);
+                self.previews.recipe_traces.data = Some(data);
+                self.previews.recipe_traces.error = None;
+                self.previews.recipe_traces.retry_at = None;
+                self.previews.recipe_traces.retries = 0;
             }
             Ok((input, data)) if same_phase_source(&current.source, input.source()) => {
                 // A late scalar view never installs under the new key. Its private
                 // phase may be reused only after the fresh current source guard.
-                self.recipe_traces.previous = Some(input);
-                self.recipe_traces.previous_owned_upper =
+                self.previews.recipe_traces.previous = Some(input);
+                self.previews.recipe_traces.previous_owned_upper =
                     Some(data.retained_owned_cpu_upper_bytes());
-                self.recipe_traces.attempted = None;
-                self.recipe_traces.data = None;
-                self.recipe_traces.admission_upper = None;
+                self.previews.recipe_traces.attempted = None;
+                self.previews.recipe_traces.data = None;
+                self.previews.recipe_traces.admission_upper = None;
             }
             Ok(_) => {
-                self.recipe_traces.data = None;
-                self.recipe_traces.attempted = None;
+                self.previews.recipe_traces.data = None;
+                self.previews.recipe_traces.attempted = None;
             }
             Err(error) if same_stamp(&current, &reply.stamp) => {
-                self.recipe_traces.error = Some(error);
-                self.recipe_traces.data = None;
+                self.previews.recipe_traces.error = Some(error);
+                self.previews.recipe_traces.data = None;
             }
             Err(_) => {
-                self.recipe_traces.attempted = None;
-                self.recipe_traces.data = None;
+                self.previews.recipe_traces.attempted = None;
+                self.previews.recipe_traces.data = None;
             }
         }
         Some(outcome("Trace CPU 输入回执已消费"))
@@ -545,15 +545,15 @@ impl ProjectController {
         &self,
         asset: AssetId,
     ) -> Option<Arc<TraceRecipePreviewData>> {
-        if self.has_pending_operation() || self.recipe_traces.wanted != Some(asset) {
+        if self.has_pending_operation() || self.previews.recipe_traces.wanted != Some(asset) {
             return None;
         }
-        if self.recipe_traces.budget_error.is_some() || self.recipe_traces.admission_upper.is_none()
+        if self.previews.recipe_traces.budget_error.is_some() || self.previews.recipe_traces.admission_upper.is_none()
         {
             return None;
         }
-        let data = self.recipe_traces.data.as_ref()?;
-        let attempted = self.recipe_traces.attempted.as_ref()?;
+        let data = self.previews.recipe_traces.data.as_ref()?;
+        let attempted = self.previews.recipe_traces.attempted.as_ref()?;
         let current = self.current_trace_stamp(asset).ok()??;
         if data.key() != &current.key || !same_stamp(attempted, &current) {
             return None;
@@ -561,11 +561,11 @@ impl ProjectController {
         Some(data.clone())
     }
     pub(crate) fn trace_recipe_preview_error(&self, asset: AssetId) -> Option<&str> {
-        (self.recipe_traces.wanted == Some(asset)).then_some(())?;
-        self.recipe_traces
+        (self.previews.recipe_traces.wanted == Some(asset)).then_some(())?;
+        self.previews.recipe_traces
             .budget_error
             .as_deref()
-            .or(self.recipe_traces.error.as_deref())
+            .or(self.previews.recipe_traces.error.as_deref())
     }
 }
 

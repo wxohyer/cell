@@ -139,23 +139,6 @@ enum NodeContent {
     },
 }
 
-/// Independent owning serializer for current-format byte-equivalence tests.
-/// Production encoding uses the borrowed author codec.
-#[cfg(test)]
-pub(crate) fn owned_encode_oracle(document: &LayoutDocument) -> Vec<u8> {
-    serde_json::to_vec_pretty(&ResourceDocument {
-        plot_curves: document.plot_curves.clone(),
-        schema_id: UI_SCHEMA_ID.into(),
-        schema_version: LAYOUT_DOCUMENT_SCHEMA_VERSION,
-        title: document.title.clone(),
-        root: document.root,
-        nodes: document.nodes.values().map(ResourceNode::from).collect(),
-        stylesheet: document.stylesheet.clone(),
-        attachment: document.attachment.clone(),
-        public_slots: document.public_slots.clone(),
-    })
-    .expect("current UI serialization oracle")
-}
 
 impl LayoutDocument {
     /// Each builtin part is lowered once with one topology validation and one

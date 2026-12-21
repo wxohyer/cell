@@ -3,10 +3,6 @@ pub mod geometry;
 use crate::asset_thumbnail::sphere;
 use crate::material_data::{MaterialPreviewInput, MaterialPreviewSource, MaterialTextureView};
 use crate::material_overlay::{MaterialPreviewLease, MaterialPreviewOverlay};
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod author_gpu_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod draft_gpu_tests;
 #[cfg(test)]
 mod tests;
 

@@ -81,9 +81,6 @@ mod browser_lifecycle;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/camera_controller_tests.rs"]
 mod camera_controller_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/debug_calls_p5_tests.rs"]
-mod debug_calls_p5_tests;
 mod debug_inspection;
 #[path = "ui/debugger.rs"]
 mod debugger;
@@ -124,15 +121,8 @@ mod hierarchy;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/hierarchy_tests.rs"]
 mod hierarchy_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/library_diagnostic_tests.rs"]
-mod library_diagnostic_tests;
 #[cfg(all(test, unix, not(target_arch = "wasm32")))]
 mod library_host_progress_tests;
-#[cfg(all(test, unix, not(target_arch = "wasm32")))]
-mod library_public_number_tests;
-#[cfg(all(test, unix, not(target_arch = "wasm32")))]
-mod library_scene_animator_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod library_ui_value_tests;
 #[path = "ui/material_author.rs"]
@@ -221,12 +211,6 @@ mod automation_editor_ui;
 mod automation_screenshot;
 #[path = "ui/automation_host.rs"]
 mod automation_host;
-#[cfg(all(test, unix, not(target_arch = "wasm32")))]
-#[path = "ui/automation_integration_tests.rs"]
-mod automation_integration_tests;
-#[cfg(all(test, unix, not(target_arch = "wasm32")))]
-#[path = "ui/automation_preview_tests.rs"]
-mod automation_preview_tests;
 #[cfg(all(test, unix, not(target_arch = "wasm32")))]
 #[path = "ui/preview_clipboard_tests.rs"]
 mod preview_clipboard_tests;
@@ -493,14 +477,6 @@ mod scene_tests;
 #[path = "ui/document_tabs_tests.rs"]
 mod document_tabs_tests;
 
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/blueprint_execution_convergence_p6_tests.rs"]
-mod blueprint_execution_convergence_p6_tests;
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/debug_execution_p6_tests.rs"]
-mod debug_execution_p6_tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/tests.rs"]

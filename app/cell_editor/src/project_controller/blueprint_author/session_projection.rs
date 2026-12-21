@@ -10,8 +10,8 @@ impl ProjectController {
     }
     pub(crate) fn request_blueprint_declaration_read(&mut self) {
         self.clear_blueprint_snapshot_qualification();
-        self.blueprint_author.attempted = None;
-        self.blueprint_author.error = Some("正在从当前作品读取声明与函数正文…".into());
+        self.authoring.blueprint_author.attempted = None;
+        self.authoring.blueprint_author.error = Some("正在从当前作品读取声明与函数正文…".into());
     }
 
 
@@ -24,8 +24,8 @@ impl ProjectController {
 
     pub(in crate::project_controller) fn retire_blueprint_projection(&mut self) {
         self.clear_blueprint_snapshot_qualification();
-        self.blueprint_author.attempted = None;
-        self.blueprint_author.snapshot = None;
+        self.authoring.blueprint_author.attempted = None;
+        self.authoring.blueprint_author.snapshot = None;
     }
 
     /// A second click may recover an exhausted discovery but must not restart
@@ -43,7 +43,7 @@ impl ProjectController {
         // A removed/restored attachment may have a different definition ID.
         // A failed selection cannot be reused as the canonical discovery key.
         if let Some(project) = self.current_project_id() {
-            self.blueprint_author
+            self.authoring.blueprint_author
                 .graph_targets
                 .remove(&(project, asset));
         }
@@ -56,9 +56,9 @@ impl ProjectController {
     pub(crate) fn cancel_effect_blueprint_discovery(&mut self) {
         if let Some((project, (asset, EditorKind::Effect))) =
             self.current_project_id().zip(self.active_document())
-            && self.blueprint_author.initialize_owner_graph == Some((project, asset))
+            && self.authoring.blueprint_author.initialize_owner_graph == Some((project, asset))
         {
-            self.blueprint_author.initialize_owner_graph = None;
+            self.authoring.blueprint_author.initialize_owner_graph = None;
         }
     }
 
@@ -73,9 +73,9 @@ impl ProjectController {
         else {
             return;
         };
-        if self.blueprint_snapshot().is_none() || self.blueprint_author.error.is_some() {
-            self.blueprint_author.initialize_owner_graph = Some((project, asset));
-            self.blueprint_author.attempted = None;
+        if self.blueprint_snapshot().is_none() || self.authoring.blueprint_author.error.is_some() {
+            self.authoring.blueprint_author.initialize_owner_graph = Some((project, asset));
+            self.authoring.blueprint_author.attempted = None;
         }
     }
 
@@ -87,7 +87,7 @@ impl ProjectController {
             (asset, EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab | EditorKind::Effect),
         )) = self.current_project_id().zip(self.active_document())
         {
-            self.blueprint_author
+            self.authoring.blueprint_author
                 .owner_graph_requested
                 .insert((project, asset));
         }

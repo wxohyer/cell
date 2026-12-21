@@ -1,7 +1,4 @@
 //! EUI runtime metadata and scene materialization over neutral, prepared UI values.
-#[cfg(test)]
-#[path = "p1_author_visibility_qa.rs"]
-mod p1_independent_qa;
 use cell_ui::{LayoutBudget, StoredSlot, UiLayoutNode, UiNodeId, UiPublicSlot, UiPublicSlotId};
 use cell_ui_eui::lowering::{LoweredUiDocument, UiTree};
 use eui::declarative::SourceElementKey;

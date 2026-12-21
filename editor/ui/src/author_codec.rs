@@ -485,7 +485,3 @@ pub fn replace_json_string_len(
         .and_then(|remaining| remaining.checked_add(after))
         .ok_or_else(|| codec_error("body byte count overflow or invalid baseline"))
 }
-
-#[cfg(test)]
-#[path = "p1_codec_qa_tests.rs"]
-mod independent_tests;

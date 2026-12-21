@@ -121,7 +121,7 @@ impl ProjectController {
             };
             let pending = format!("正在另存为 Web 项目“{}”…", name.trim());
             let known = self.web.projects.clone();
-            let flush = self.browser_state_writer.flush(Duration::from_secs(2));
+            let flush = self.browser_state.browser_state_writer.flush(Duration::from_secs(2));
             self.dispatch_task(
                 move || async move {
                     let result = async {

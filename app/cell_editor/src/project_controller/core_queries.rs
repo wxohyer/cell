@@ -23,156 +23,56 @@ impl ProjectController {
     }
 
     pub fn new() -> Self {
+        let mut controller = Self {
+            exchange: ExchangeTransferState::default(),
+            resource_cache: Arc::new(editor_resources::resource_cache::ResourceCache::new(
+                editor_resources::resource_cache::ResourceCacheLimits {
+                    max_total_bytes: 1536 * 1024 * 1024,
+                    ..Default::default()
+                },
+            )),
+            model: ProjectExplorerModel::default(),
+            session: None,
+            access_presentation: Default::default(),
+            session_binding_generation: 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            open_preview: OpenPreviewState::default(),
+            document_directory: Default::default(),
+            pending_document_history: None,
+            document_recovery: Default::default(),
+            function_package_stamp: Vec::new(),
+            external_command_pending: false,
+            recovery_pending: false,
+            author_interaction_active: false,
+            lifecycle: Default::default(),
+            provider: None,
+            recent_projects: Default::default(),
+            tasks: ProjectTaskHost::new(),
+            previews: PreviewPipelineState::default(),
+            authoring: AuthorDomainState::default(),
+            browser_state: BrowserPersistenceState::new(PROJECT_BROWSER_STATE_DEBOUNCE),
+            #[cfg(target_arch = "wasm32")]
+            web: WebProjectRuntime::new(),
+            workbench: WorkbenchFocusState::new(),
+            document_revision: None,
+            verified_author_revisions: VecDeque::new(),
+            scene: SceneControllerState::default(),
+            scene_import_cancel: None,
+        };
         #[cfg(not(target_arch = "wasm32"))]
         {
             let provider: ProjectStoreProviderHandle = Arc::new(DesktopProjectStoreProvider::new());
             crate::session_api::configure_product_provider(provider.as_ref())
                 .expect("fresh native provider accepts the formal product domain assembly");
-            let mut controller = Self {
-                package_export: None,
-                package_import_cleanup: None,
-                import_unknown: None,
-                runtime_export: None,
-                resource_cache: Arc::new(editor_resources::resource_cache::ResourceCache::new(
-                    editor_resources::resource_cache::ResourceCacheLimits {
-                        max_total_bytes: 1536 * 1024 * 1024,
-                        ..Default::default()
-                    },
-                )),
-                model: ProjectExplorerModel::default(),
-                session: None,
-                access_presentation: Default::default(),
-                session_binding_generation: 0,
-                saved_preview: None,
-                open_preview_generation: 0,
-                document_open_frame: None,
-                document_directory: Default::default(),
-                pending_document_history: None,
-                document_recovery: Default::default(),
-                function_package_stamp: Vec::new(),
-                external_command_pending: false,
-                recovery_pending: false,
-                author_interaction_active: false,
-                lifecycle: Default::default(),
-                provider: Some(provider),
-                recent_projects: Default::default(),
-                tasks: ProjectTaskHost::new(),
-                images: ImageControllerState::default(),
-                asset_thumbnails: AssetThumbnailState::default(),
-                material_previews: MaterialPreviewState::default(),
-                author_material_previews: Default::default(),
-                material_draft_previews: Default::default(),
-                material_author: Default::default(),
-                render_recipe_author: Default::default(),
-                effect_author: Default::default(),
-                recipe_previews: Default::default(),
-                #[cfg(feature = "pathtrace")]
-                recipe_traces: Default::default(),
-                #[cfg(feature = "pathtrace")]
-                model_traces: Default::default(),
-                hdr_imports: Default::default(),
-                model_previews: ModelPreviewState::default(),
-                browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
-                pending_layout_write: None,
-                layout_write_completion: None,
-                debug_breakpoints: Default::default(),
-                browser_state_warnings: VecDeque::new(),
-                browser_state_poll_pending: false,
-                restored_browser_state: None,
-                restored_scene_tool_state: None,
-                browser_projection: BrowserProjection::Full,
-                editor_registry: EditorRegistry::new(),
-                active_editor: EditorKind::Scene,
-                active_document: None,
-                author_surface_suspended: false,
-                document_metadata: Vec::new(),
-                document_revision: None,
-                clipboard: None,
-                clipboard_generation: 0,
-                verified_author_revisions: VecDeque::new(),
-                scene: SceneControllerState::default(),
-                scene_import_cancel: None,
-                ui_author: UiControllerState::default(),
-                blueprint_author: BlueprintControllerState::default(),
-                blueprint_capabilities: Default::default(),
-                asset_creation: Default::default(),
-            };
+            controller.provider = Some(provider);
             controller.refresh_recent_projects(None);
             let _ = controller.apply_startup(DesktopProjectStartup::from_environment());
-            controller
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let mut controller = Self {
-                package_export: None,
-                package_import_cleanup: None,
-                import_unknown: None,
-                runtime_export: None,
-                resource_cache: Arc::new(editor_resources::resource_cache::ResourceCache::new(
-                    editor_resources::resource_cache::ResourceCacheLimits {
-                        max_total_bytes: 1536 * 1024 * 1024,
-                        ..Default::default()
-                    },
-                )),
-                model: ProjectExplorerModel::default(),
-                session: None,
-                access_presentation: Default::default(),
-                session_binding_generation: 0,
-                document_directory: Default::default(),
-                pending_document_history: None,
-                document_recovery: Default::default(),
-                function_package_stamp: Vec::new(),
-                external_command_pending: false,
-                recovery_pending: false,
-                author_interaction_active: false,
-                lifecycle: Default::default(),
-                provider: None,
-                recent_projects: Default::default(),
-                tasks: ProjectTaskHost::new(),
-                images: ImageControllerState::default(),
-                asset_thumbnails: AssetThumbnailState::default(),
-                material_previews: MaterialPreviewState::default(),
-                author_material_previews: Default::default(),
-                material_draft_previews: Default::default(),
-                material_author: Default::default(),
-                render_recipe_author: Default::default(),
-                effect_author: Default::default(),
-                recipe_previews: Default::default(),
-                #[cfg(feature = "pathtrace")]
-                recipe_traces: Default::default(),
-                #[cfg(feature = "pathtrace")]
-                model_traces: Default::default(),
-                hdr_imports: Default::default(),
-                model_previews: ModelPreviewState::default(),
-                browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
-                pending_layout_write: None,
-                layout_write_completion: None,
-                debug_breakpoints: Default::default(),
-                browser_state_warnings: VecDeque::new(),
-                browser_state_poll_pending: false,
-                restored_browser_state: None,
-                restored_scene_tool_state: None,
-                browser_projection: BrowserProjection::Full,
-                web: WebProjectRuntime::new(),
-                editor_registry: EditorRegistry::new(),
-                active_editor: EditorKind::Scene,
-                active_document: None,
-                author_surface_suspended: false,
-                document_metadata: Vec::new(),
-                document_revision: None,
-                clipboard: None,
-                clipboard_generation: 0,
-                verified_author_revisions: VecDeque::new(),
-                scene: SceneControllerState::default(),
-                scene_import_cancel: None,
-                ui_author: UiControllerState::default(),
-                blueprint_author: BlueprintControllerState::default(),
-                blueprint_capabilities: Default::default(),
-                asset_creation: Default::default(),
-            };
             controller.start_web_registry();
-            controller
         }
+        controller
     }
 
     pub fn model(&self) -> &ProjectExplorerModel {
@@ -186,10 +86,10 @@ impl ProjectController {
         let Some(next) = BrowserProjection::from_state(state, session.manifest().project_id) else {
             return false;
         };
-        if next == self.browser_projection {
+        if next == self.browser_state.browser_projection {
             return false;
         }
-        self.browser_projection = next;
+        self.browser_state.browser_projection = next;
         self.refresh();
         true
     }
@@ -382,8 +282,8 @@ impl ProjectController {
         self.pending_document_history.is_some()
             || self.external_command_pending
             || self.recovery_pending
-            || self.package_import_cleanup.is_some()
-            || self.import_unknown.is_some()
+            || self.exchange.package_import_cleanup.is_some()
+            || self.exchange.import_unknown.is_some()
     }
 
     /// Only the explicitly tagged Scene residency read is disposable here. Every other root
@@ -398,8 +298,8 @@ impl ProjectController {
     pub fn has_pending_author_operation_without_external(&self) -> bool {
         self.pending_document_history.is_some()
             || self.recovery_pending
-            || self.package_import_cleanup.is_some()
-            || self.import_unknown.is_some()
+            || self.exchange.package_import_cleanup.is_some()
+            || self.exchange.import_unknown.is_some()
             || self.author_read_requested()
             || self.material_author_queued()
             || self.render_recipe_author_queued()
@@ -424,20 +324,20 @@ impl ProjectController {
             return true;
         }
         #[cfg(feature = "pathtrace")]
-        if self.recipe_traces.is_pending() || self.model_traces.is_pending() {
+        if self.previews.recipe_traces.is_pending() || self.previews.model_traces.is_pending() {
             return true;
         }
         let recovery_pending = false;
         let activation_retry = false;
         self.tasks.is_pending()
             || self
-                .import_unknown
+                .exchange.import_unknown
                 .as_ref()
                 .is_some_and(|unknown| unknown.has_work())
             || self.runtime_export_work_pending()
-            || self.package_export.is_some()
+            || self.exchange.package_export.is_some()
             || self
-                .package_import_cleanup
+                .exchange.package_import_cleanup
                 .as_ref()
                 .is_some_and(|cleanup| cleanup.has_work())
             || activation_retry
@@ -451,23 +351,23 @@ impl ProjectController {
             || self.blueprint_author_queued()
             || recovery_pending
             || self.scene.queued_edit.is_some()
-            || self.images.is_pending()
-            || self.asset_thumbnails.needs_background_poll()
-            || self.author_material_previews.needs_background_poll()
-            || self.material_draft_previews.is_pending()
-            || self.material_previews.is_pending()
-            || self.model_previews.is_pending()
-            || self.recipe_previews.is_pending()
+            || self.previews.images.is_pending()
+            || self.previews.asset_thumbnails.needs_background_poll()
+            || self.previews.author_material_previews.needs_background_poll()
+            || self.previews.material_draft_previews.is_pending()
+            || self.previews.material_previews.is_pending()
+            || self.previews.model_previews.is_pending()
+            || self.previews.recipe_previews.is_pending()
             || self.scene.refresh_requested
             || (self.scene.load_plan.is_some() && !self.scene.payload_loading_suspended)
             || self.ui_refresh_needed()
             || self.blueprint_refresh_needed()
-            || !self.browser_state_writer.is_idle()
+            || !self.browser_state.browser_state_writer.is_idle()
             || self.breakpoint_background_pending()
-            || self.blueprint_capabilities.needs_poll()
-            || self.asset_creation.needs_poll()
-            || !self.browser_state_warnings.is_empty()
-            || self.browser_state_poll_pending
+            || self.authoring.blueprint_capabilities.needs_poll()
+            || self.authoring.asset_creation.needs_poll()
+            || !self.browser_state.browser_state_warnings.is_empty()
+            || self.browser_state.browser_state_poll_pending
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -490,7 +390,7 @@ impl ProjectController {
     }
 
     pub fn can_paste(&self) -> bool {
-        self.clipboard.is_some()
+        self.workbench.clipboard.is_some()
             && self.session.as_ref().is_some_and(|session| {
                 session
                     .access_mode()
@@ -499,7 +399,7 @@ impl ProjectController {
     }
 
     pub fn active_editor_status(&self) -> String {
-        let descriptor = self.editor_registry.descriptor(self.active_editor);
+        let descriptor = self.workbench.editor_registry.descriptor(self.workbench.active_editor);
         format!("{} · {}", descriptor.title, descriptor.summary)
     }
 
@@ -511,18 +411,18 @@ impl ProjectController {
             "editor-prefab" => EditorKind::Prefab,
             _ => return outcome(format!("未知编辑器命令 {command}")),
         };
-        if self.active_editor != editor || self.author_surface_suspended {
-            self.author_surface_suspended = false;
+        if self.workbench.active_editor != editor || self.workbench.author_surface_suspended {
+            self.workbench.author_surface_suspended = false;
             self.invalidate_blueprint_work();
-            self.active_editor = editor;
-            self.active_document = match editor {
+            self.workbench.active_editor = editor;
+            self.workbench.active_document = match editor {
                 EditorKind::Scene | EditorKind::Prefab => self.scene.asset.and_then(|asset| {
-                    self.document_metadata
+                    self.workbench.document_metadata
                         .iter()
                         .any(|(id, _, kind)| *id == asset && *kind == editor)
                         .then_some((asset, editor))
                 }),
-                EditorKind::Ui => self.ui_author.asset.map(|asset| (asset, editor)),
+                EditorKind::Ui => self.authoring.ui_author.asset.map(|asset| (asset, editor)),
                 _ => None,
             };
             if matches!(editor, EditorKind::Scene | EditorKind::Prefab) {
@@ -553,17 +453,17 @@ impl ProjectController {
     }
 
     pub fn scene_editor_active(&self) -> bool {
-        !self.author_surface_suspended
-            && matches!(self.active_editor, EditorKind::Scene | EditorKind::Prefab)
+        !self.workbench.author_surface_suspended
+            && matches!(self.workbench.active_editor, EditorKind::Scene | EditorKind::Prefab)
     }
 
     pub fn active_scene_asset(&self) -> Option<AssetId> {
         if !self.scene_editor_active() {
             return None;
         }
-        let (asset, kind) = self.active_document?;
+        let (asset, kind) = self.workbench.active_document?;
         // 共用空间缓存不代表当前作者目标；切换编辑器种类后不能借用上一文档。
-        (kind == self.active_editor
+        (kind == self.workbench.active_editor
             && matches!(kind, EditorKind::Scene | EditorKind::Prefab)
             && self.scene.asset == Some(asset))
         .then_some(asset)
@@ -571,7 +471,7 @@ impl ProjectController {
 
     /// Use the already-authorized document catalog for imported material slot labels.
     pub(crate) fn preview_asset_name(&self, asset: AssetId) -> Option<&str> {
-        self.document_metadata
+        self.workbench.document_metadata
             .iter()
             .find(|(id, _, _)| *id == asset)
             .map(|(_, title, _)| title.as_str())
@@ -582,7 +482,7 @@ impl ProjectController {
         if self.session.is_none() {
             return Err("未打开项目".into());
         }
-        Ok(self.document_metadata.clone())
+        Ok(self.workbench.document_metadata.clone())
     }
 
     pub fn open_document(
@@ -595,7 +495,7 @@ impl ProjectController {
         }
         self.open_asset(
             &browser_entry(PROJECT_BROWSER_SOURCE_ID, asset.to_string()),
-            self.document_metadata
+            self.workbench.document_metadata
                 .iter()
                 .find(|(id, _, _)| *id == asset)
                 .is_none_or(|(_, _, kind)| {
@@ -612,19 +512,19 @@ impl ProjectController {
     }
 
     pub fn active_document(&self) -> Option<(AssetId, EditorKind)> {
-        self.active_document
+        self.workbench.active_document
     }
 
     /// Retire author input ownership while a non-asset Workbench page is active.
     /// Retain document snapshots, resource residency and dispatch guards: a confirmed
     /// write already preparing on a worker must still complete and deliver its receipt.
     pub(crate) fn suspend_author_surface(&mut self) {
-        self.author_surface_suspended = true;
-        self.active_document = None;
+        self.workbench.author_surface_suspended = true;
+        self.workbench.active_document = None;
     }
 
     pub(crate) fn author_surface_suspended(&self) -> bool {
-        self.author_surface_suspended
+        self.workbench.author_surface_suspended
     }
 
     pub fn document_for_entry(&self, source: &str, key: &str) -> Option<(AssetId, EditorKind)> {
@@ -643,11 +543,11 @@ impl ProjectController {
         self.forget_image_document(asset);
         self.forget_material_preview(asset);
         self.forget_model_preview(asset);
-        if self.active_document.is_some_and(|(id, _)| id == asset) {
+        if self.workbench.active_document.is_some_and(|(id, _)| id == asset) {
             self.invalidate_blueprint_work();
-            self.active_document = None;
+            self.workbench.active_document = None;
         }
-        if self.ui_author.asset == Some(asset) {
+        if self.authoring.ui_author.asset == Some(asset) {
             self.reset_ui_state();
         }
 

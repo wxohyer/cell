@@ -310,22 +310,6 @@ fn declared_ui_inspector_fields_commit_once_and_survive_save_reopen() {
     drop(editor);
 
     let mut reopened = app(&temp);
-    let head = std::fs::read(
-        temp.path()
-            .join("hierarchy.cell")
-            .join(cell_project::publication::PROJECT_HEAD_PATH),
-    )
-    .unwrap();
-    eprintln!(
-        "hierarchy reopen current_head={}",
-        db::BlobId::for_bytes(&head).hex()
-    );
-    let decoded_head: cell_project::publication::ProjectHead =
-        serde_json::from_slice(&head).unwrap();
-    eprintln!(
-        "hierarchy reopen canonical_head={}",
-        db::BlobId::for_bytes(&serde_json::to_vec(&decoded_head).unwrap()).hex()
-    );
     let outcome = reopened
         .project_controller
         .open_project(ProjectSelection::NativePath(

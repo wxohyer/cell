@@ -340,15 +340,6 @@ impl SceneProjectAdapter {
         crate::behavior::validate_host(Some(asset), scene, is_prefab)
     }
 
-    #[cfg(test)]
-    pub(super) fn snapshot(
-        &self,
-        asset: AssetId,
-        revision: u64,
-        scene: &SceneDocument,
-    ) -> Result<SemanticSnapshot, ProjectCommandError> {
-        self.snapshot_for_owner_with_source(asset, revision, scene, false, None)
-    }
 
     pub(crate) fn snapshot_for_owner_with_source(
         &self,

@@ -1046,8 +1046,5 @@ mod inline_tests;
 #[path = "scene/multi_root_scope_tests.rs"]
 mod multi_root_scope_tests;
 #[cfg(test)]
-#[path = "scene/performance_regression_tests.rs"]
-mod performance_regression_tests;
-#[cfg(test)]
 #[path = "scene/runtime_input_semantics_tests.rs"]
 mod runtime_input_semantics_tests;

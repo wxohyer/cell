@@ -87,14 +87,6 @@ pub(crate) struct UiFullMetadata {
     property_scope_native: u64,
 }
 impl UiFullMetadata {
-    #[cfg(test)]
-    pub(crate) fn new(
-        document: &LayoutDocument,
-        references: &[cell_project::ProjectDomainAssetReference],
-        _: &SemanticSnapshot,
-    ) -> Result<Self, ProjectCommandError> {
-        Self::from_document(document, references)
-    }
     pub(crate) fn from_document(
         document: &LayoutDocument,
         references: &[cell_project::ProjectDomainAssetReference],

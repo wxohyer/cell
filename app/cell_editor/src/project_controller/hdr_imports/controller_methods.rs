@@ -182,7 +182,7 @@ impl ProjectController {
         if self.has_pending_operation() {
             return scene_controller_error(ProjectSessionErrorCode::Busy, "项目操作尚未结束");
         }
-        if self.hdr_imports.retained.is_some() {
+        if self.previews.hdr_imports.retained.is_some() {
             return scene_controller_error(
                 ProjectSessionErrorCode::RecoveryRequired,
                 "先前HDR导入结果/清理尚未核实，保留原句柄；不能盲目重试",
@@ -203,7 +203,7 @@ impl ProjectController {
         let project = request.project;
         let generation = self.session_binding_generation;
         let context = OperationContext::default();
-        self.hdr_imports.active_cancel = Some(context.cancellation.clone());
+        self.previews.hdr_imports.active_cancel = Some(context.cancellation.clone());
         let outcome = self.dispatch_task(
             move || async move {
                 let reply = run_hdr_import(&session, request, context).await;
@@ -217,7 +217,7 @@ impl ProjectController {
             "正在导入HDR纹理与来源记录…".into(),
         );
         if outcome.error_code.is_some() {
-            self.hdr_imports.active_cancel = None;
+            self.previews.hdr_imports.active_cancel = None;
         }
         outcome
     }
@@ -230,7 +230,7 @@ impl ProjectController {
                 .as_ref()
                 .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &result.session));
         if current {
-            self.hdr_imports.active_cancel = None;
+            self.previews.hdr_imports.active_cancel = None;
         }
         if !current && let HdrReply::Completed(receipt) = &result.reply {
             let state = if receipt.status == ProjectCommandStatus::AcceptedInSession {
@@ -270,7 +270,7 @@ impl ProjectController {
                 witness,
                 author_cursor,
             } => {
-                self.hdr_imports.retained = Some(Arc::new(RetainedHdrImport {
+                self.previews.hdr_imports.retained = Some(Arc::new(RetainedHdrImport {
                     project: result.project,
                     session: result.session,
                     generation: result.generation,
@@ -309,7 +309,7 @@ impl ProjectController {
                     "等待当前项目任务结束",
                 );
             }
-            let Some(owner) = self.hdr_imports.retained.clone() else {
+            let Some(owner) = self.previews.hdr_imports.retained.clone() else {
                 return outcome("没有需要恢复的HDR导入owner");
             };
             match owner.session.has_unsaved_author_changes() {
@@ -372,7 +372,7 @@ impl ProjectController {
                 "等待当前项目任务结束后恢复HDR发布",
             );
         }
-        let Some(owner) = self.hdr_imports.retained.clone() else {
+        let Some(owner) = self.previews.hdr_imports.retained.clone() else {
             return outcome("没有待恢复HDR导入owner");
         };
         if self.current_project_id() != Some(owner.project)
@@ -406,7 +406,7 @@ impl ProjectController {
             Err(error) => return scene_port_outcome(error),
         }
         let context = OperationContext::default().with_budget(128 * 1024 * 1024);
-        self.hdr_imports.active_cancel = Some(context.cancellation.clone());
+        self.previews.hdr_imports.active_cancel = Some(context.cancellation.clone());
         let outcome = self.dispatch_task(
             move || async move {
                 let read_session = owner.session.clone();
@@ -436,7 +436,7 @@ impl ProjectController {
             "正在原写会话恢复HDR发布；成功将重置已保存Undo/Redo，不重放导入…".into(),
         );
         if outcome.error_code.is_some() {
-            self.hdr_imports.active_cancel = None;
+            self.previews.hdr_imports.active_cancel = None;
         }
         outcome
     }
@@ -448,7 +448,7 @@ impl ProjectController {
                 "等待当前项目任务结束后核实HDR结果",
             );
         }
-        let Some(owner) = self.hdr_imports.retained.clone() else {
+        let Some(owner) = self.previews.hdr_imports.retained.clone() else {
             return outcome("没有需要核实的HDR导入结果");
         };
         if self.current_project_id() != Some(owner.project) {
@@ -463,7 +463,7 @@ impl ProjectController {
             .filter(|session| session.manifest().project_id == owner.project)
             .unwrap_or_else(|| owner.session.clone());
         let context = OperationContext::default().with_budget(128 * 1024 * 1024);
-        self.hdr_imports.active_cancel = Some(context.cancellation.clone());
+        self.previews.hdr_imports.active_cancel = Some(context.cancellation.clone());
         let outcome = self.dispatch_task(
             move || async move {
                 let result = recovery::verify(&owner, &read_session, &context).await;
@@ -477,7 +477,7 @@ impl ProjectController {
             "正在核实HDR确切输出/来源见证（不会重载或重放）…".into(),
         );
         if outcome.error_code.is_some() {
-            self.hdr_imports.active_cancel = None;
+            self.previews.hdr_imports.active_cancel = None;
         }
         outcome
     }
@@ -499,8 +499,8 @@ impl ProjectController {
                 self.invalidate_ui_snapshot();
                 self.clear_material_preview();
                 self.clear_model_preview();
-                self.images.clear_failures();
-                self.asset_thumbnails.clear_failures();
+                self.previews.images.clear_failures();
+                self.previews.asset_thumbnails.clear_failures();
                 self.refresh();
                 outcome.model_changed = true;
             }
@@ -515,9 +515,9 @@ impl ProjectController {
         &mut self,
         reply: HdrVerificationReply,
     ) -> ProjectControllerOutcome {
-        self.hdr_imports.active_cancel = None;
+        self.previews.hdr_imports.active_cancel = None;
         if !self
-            .hdr_imports
+            .previews.hdr_imports
             .retained
             .as_ref()
             .is_some_and(|owner| Arc::ptr_eq(owner, &reply.owner))
@@ -554,7 +554,7 @@ impl ProjectController {
                     }
                     Err(error) => return scene_port_outcome(error),
                 }
-                self.hdr_imports.retained = None;
+                self.previews.hdr_imports.retained = None;
                 if self.session.as_ref().is_some_and(|session| {
                     std::ptr::addr_eq(session.as_ref(), reply.read_session.as_ref())
                 }) {
@@ -568,11 +568,11 @@ impl ProjectController {
                 }
             }
             Ok(HdrVerified::Cleaned) => {
-                self.hdr_imports.retained = None;
+                self.previews.hdr_imports.retained = None;
                 outcome("已清理明确未发布的HDR暂存，释放owner；作者数据与历史未修改")
             }
             Ok(HdrVerified::NotPublished) => {
-                self.hdr_imports.retained = None;
+                self.previews.hdr_imports.retained = None;
                 outcome(
                     "Project已确认原完整Head未推进且意图全部settled，HDR未发布；退休原暂存并释放owner，未重放作者命令",
                 )
@@ -581,7 +581,7 @@ impl ProjectController {
     }
     /// Signal cancellation; the original task/run is still drained, never dropped.
     pub fn cancel_hdr_texture_import(&self) -> bool {
-        if let Some(token) = &self.hdr_imports.active_cancel {
+        if let Some(token) = &self.previews.hdr_imports.active_cancel {
             token.cancel();
             true
         } else {
@@ -589,10 +589,10 @@ impl ProjectController {
         }
     }
     pub fn has_hdr_import_recovery(&self) -> bool {
-        self.hdr_imports.retained.is_some()
+        self.previews.hdr_imports.retained.is_some()
     }
     pub fn hdr_import_recovery_status(&self) -> Option<String> {
-        self.hdr_imports.retained.as_ref().map(|value| {
+        self.previews.hdr_imports.retained.as_ref().map(|value| {
             format!(
                 "Project {} · Command {:?} · unknown={} · {} · Session {} · Frozen Revision {} · Texture {} · Record {}",
                 value.project,

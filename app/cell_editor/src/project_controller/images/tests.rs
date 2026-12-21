@@ -116,7 +116,7 @@ fn only_visible_or_active_images_are_read_and_navigation_does_not_change_authori
     assert!(opened.error_code.is_none());
     wait_image(&mut controller, assets[2]);
     assert_eq!(controller.image_authority_for_test(), before);
-    assert!(controller.images.view.cache_bytes() <= CACHE_BYTES);
+    assert!(controller.previews.images.view.cache_bytes() <= CACHE_BYTES);
 }
 
 #[test]
@@ -189,7 +189,7 @@ fn unrelated_verified_blueprint_edit_preserves_image_pixels() {
         .image_preview(image)
         .expect("verified unrelated edit retains the image");
     assert!(Arc::ptr_eq(&pixels, &after.thumbnail.pixels));
-    assert!(!controller.images.read_in_flight());
+    assert!(!controller.previews.images.read_in_flight());
 }
 
 #[test]
@@ -198,7 +198,7 @@ fn over_budget_image_has_a_failure_state_and_does_not_starve_the_next_visible_im
     let assets = import(&mut controller, &["too-large.png", "valid.png"]);
     // Fault injection in disposable query metadata, without allocating or publishing a giant file.
     controller
-        .images
+        .previews.images
         .resources
         .get_mut(&assets[0])
         .unwrap()
@@ -384,7 +384,7 @@ fn author_views_preempt_background_images_and_drain_cancelled_receipts() {
         assert_ne!(controller.active_document(), Some((asset, kind)));
         let before = controller.image_authority_for_test();
         let (_inner, gate) = block_first_read(&mut controller, image);
-        let token = controller.images.read.token().unwrap();
+        let token = controller.previews.images.read.token().unwrap();
         let opened = controller.handle(
             "project",
             ProjectExplorerAction::OpenPreview {
@@ -440,9 +440,9 @@ fn queued_material_obtains_its_key_after_cancelling_a_lower_read() {
     let image = import(&mut controller, &["background.png"])[0];
     let before = controller.image_authority_for_test();
     let (_inner, gate) = block_first_read(&mut controller, image);
-    let token = controller.images.read.token().unwrap();
+    let token = controller.previews.images.read.token().unwrap();
     controller.request_material_preview(material, None);
-    assert!(controller.material_previews.is_pending());
+    assert!(controller.previews.material_previews.is_pending());
     let queries = gate.metadata_reads.load(Ordering::Acquire);
     controller.refresh_asset_thumbnails();
     assert_eq!(gate.metadata_reads.load(Ordering::Acquire), queries);
@@ -479,8 +479,8 @@ fn blocked_image_retry_keeps_cache_and_does_not_query_during_model_read() {
     let image = import(&mut controller, &["Cached.png"])[0];
     controller.set_visible_images(&[image]);
     wait_image(&mut controller, image);
-    let scope = controller.images.scope;
-    let cached = controller.images.view.cache_len();
+    let scope = controller.previews.images.scope;
+    let cached = controller.previews.images.view.cache_len();
     let gate = Arc::new(ReadGate::default());
     controller.session = Some(Arc::new(GatedReadPort {
         inner: controller.session.clone().unwrap(),
@@ -493,8 +493,8 @@ fn blocked_image_retry_keeps_cache_and_does_not_query_during_model_read() {
         std::thread::yield_now();
     }
     let queries = gate.metadata_reads.load(Ordering::Acquire);
-    controller.images.scope_error = Some("keep existing feedback until refresh is admitted".into());
-    controller.images.retry_pending = true;
+    controller.previews.images.scope_error = Some("keep existing feedback until refresh is admitted".into());
+    controller.previews.images.retry_pending = true;
     for _ in 0..20 {
         controller.refresh_image_cache();
         controller.poll_images();
@@ -502,10 +502,10 @@ fn blocked_image_retry_keeps_cache_and_does_not_query_during_model_read() {
         controller.refresh_asset_thumbnails();
     }
     assert_eq!(gate.metadata_reads.load(Ordering::Acquire), queries);
-    assert_eq!(controller.images.scope, scope);
-    assert_eq!(controller.images.view.cache_len(), cached);
-    assert!(controller.images.scope_error.is_some());
-    assert!(controller.images.retry_pending);
+    assert_eq!(controller.previews.images.scope, scope);
+    assert_eq!(controller.previews.images.view.cache_len(), cached);
+    assert!(controller.previews.images.scope_error.is_some());
+    assert!(controller.previews.images.retry_pending);
     gate.release.store(true, Ordering::Release);
     while controller.model_preview_data(model).is_none() {
         controller.poll_async();
@@ -514,7 +514,7 @@ fn blocked_image_retry_keeps_cache_and_does_not_query_during_model_read() {
         std::thread::yield_now();
     }
     controller.poll_images();
-    assert!(controller.images.scope_error.is_none());
+    assert!(controller.previews.images.scope_error.is_none());
     assert!(controller.image_preview(image).is_some());
 }
 
@@ -541,9 +541,9 @@ fn completion_from_an_old_project_is_consumed_and_the_new_queue_resumes() {
     controller.set_visible_images(&[new_asset]);
     wait_image(&mut controller, new_asset);
     assert!(controller.image_preview(old_asset).is_none());
-    assert_eq!(controller.images.view.cache_len(), 1);
+    assert_eq!(controller.previews.images.view.cache_len(), 1);
     assert_eq!(
-        controller.images.scope.unwrap().project,
+        controller.previews.images.scope.unwrap().project,
         controller.current_project_id().unwrap()
     );
 }
@@ -597,7 +597,7 @@ fn a_late_read_from_an_older_project_revision_is_not_cached_and_retries_current_
     assert!(controller.image_authority_for_test().0 > before);
     assert_eq!(
         controller
-            .images
+            .previews.images
             .view
             .cached_key(asset)
             .unwrap()
@@ -618,19 +618,19 @@ fn hidden_image_cancels_at_read_gate_without_poisoning_retry() {
     let asset = import(&mut controller, &["cancel.png"])[0];
     let before = controller.image_authority_for_test();
     let (_inner, gate) = block_first_read(&mut controller, asset);
-    let token = controller.images.read.token().unwrap();
+    let token = controller.previews.images.read.token().unwrap();
     controller.set_visible_images(&[]);
     assert!(token.is_cancelled());
-    assert!(controller.images.read_in_flight());
+    assert!(controller.previews.images.read_in_flight());
     gate.release.store(true, Ordering::Release);
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while controller.images.read_in_flight() {
+    while controller.previews.images.read_in_flight() {
         controller.poll_async();
         assert!(std::time::Instant::now() < deadline);
         std::thread::yield_now();
     }
-    assert!(controller.images.view.failures_empty());
-    assert!(controller.images.view.retries_empty());
+    assert!(controller.previews.images.view.failures_empty());
+    assert!(controller.previews.images.view.retries_empty());
     assert_eq!(gate.reads.load(Ordering::Acquire), 1);
     controller.set_visible_images(&[asset]);
     wait_image(&mut controller, asset);
@@ -659,8 +659,8 @@ fn active_unpinned_image_keeps_its_read_when_browser_interest_changes() {
         std::thread::yield_now();
     }
     assert!(!controller.image_document_is_pinned(asset));
-    assert!(controller.images.pending.as_ref().unwrap().full);
-    let token = controller.images.read.token().unwrap();
+    assert!(controller.previews.images.pending.as_ref().unwrap().full);
+    let token = controller.previews.images.read.token().unwrap();
     controller.set_visible_images(&[asset]);
     controller.set_visible_images(&[]);
     assert!(
@@ -796,7 +796,7 @@ fn warm_image_interest_retires_an_unobserved_external_revision_before_reuse() {
     // A stale scope is unavailable until the queued metadata refresh runs.
     // Other host events may be polled before that refresh.
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while controller.images.retry_pending && controller.images.scope_error.is_some() {
+    while controller.previews.images.retry_pending && controller.previews.images.scope_error.is_some() {
         assert!(controller.image_preview(asset).is_none());
         assert!(
             std::time::Instant::now() < deadline,

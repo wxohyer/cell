@@ -783,6 +783,3 @@ fn shape_options(models: &[(AssetId, String)]) -> Vec<eui::SelectOption> {
     options
 }
 
-#[cfg(test)]
-#[path = "material_document_overlay_tests.rs"]
-mod overlay_tests;

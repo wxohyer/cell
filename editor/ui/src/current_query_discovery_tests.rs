@@ -1,7 +1,7 @@
 //! Independent all-kind current-root discovery oracle. Permission/publication
 //! fences remain Project contracts; the Adapter never grants source access.
 use super::*;
-use crate::project_adapter::domain_full_oracle_tests::allocation_meter;
+use crate::project_adapter::allocation_meter;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::{
     ProjectDomainAdapter, ProjectDomainPreparationBudget, ProjectDomainPrepareContext,

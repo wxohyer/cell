@@ -198,7 +198,7 @@ impl ProjectController {
             return outcome;
         }
         if !self
-            .browser_state_writer
+            .browser_state.browser_state_writer
             .flush_blocking(Duration::from_secs(2))
         {
             return controller_error(
@@ -217,8 +217,8 @@ impl ProjectController {
         if self.tasks.is_pending() {
             return outcome("项目操作正在进行，请稍候");
         }
-        self.open_preview_generation = self.open_preview_generation.wrapping_add(1);
-        let generation = self.open_preview_generation;
+        self.open_preview.open_preview_generation = self.open_preview.open_preview_generation.wrapping_add(1);
+        let generation = self.open_preview.open_preview_generation;
         self.dispatch_task(
             move || async move {
                 if let Some(event) = preflight_project_open(old_session.as_ref(), selection).await {
@@ -303,7 +303,7 @@ impl ProjectController {
         }
         let count = entries.len();
         let generation = self.next_clipboard_generation();
-        self.clipboard = Some(ProjectClipboard {
+        self.workbench.clipboard = Some(ProjectClipboard {
             entries,
             cut,
             generation,
@@ -318,7 +318,7 @@ impl ProjectController {
         &mut self,
         destination: Option<&ProjectBrowserEntryRef>,
     ) -> ProjectControllerOutcome {
-        let Some(clipboard) = self.clipboard.clone() else {
+        let Some(clipboard) = self.workbench.clipboard.clone() else {
             return outcome("项目剪贴板为空");
         };
         let targets = match self.resolve_entries(&clipboard.entries) {
@@ -374,34 +374,34 @@ impl ProjectController {
     pub(crate) fn queue_workbench_layout(&mut self, bytes: Vec<u8>) -> Result<u64, String> {
         let session = self.workbench_layout_source().ok_or("项目布局会话不可用")?;
         let generation = self
-            .browser_state_writer
+            .browser_state.browser_state_writer
             .queue_project_preference(session, WORKBENCH_LAYOUT_KEY, bytes)
             .map_err(|error| error.to_string())?;
-        self.pending_layout_write = Some(generation);
-        self.layout_write_completion = None;
-        self.browser_state_poll_pending = true;
+        self.browser_state.pending_layout_write = Some(generation);
+        self.browser_state.layout_write_completion = None;
+        self.browser_state.browser_state_poll_pending = true;
         Ok(generation)
     }
 
     pub(crate) fn take_workbench_layout_completion(&mut self) -> Option<(u64, bool)> {
-        if self.pending_layout_write.is_some() {
+        if self.browser_state.pending_layout_write.is_some() {
             self.collect_browser_state_completions();
         }
-        self.layout_write_completion.take()
+        self.browser_state.layout_write_completion.take()
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn flush_workspace_preferences_for_close(&self) -> bool {
-        self.browser_state_writer
+        self.browser_state.browser_state_writer
             .flush_blocking(Duration::from_secs(2))
     }
 
     pub(crate) fn request_workspace_preference_flush(&self) {
-        self.browser_state_writer.request_flush();
+        self.browser_state.browser_state_writer.request_flush();
     }
 
     pub fn restored_browser_state(&self) -> Option<ProjectBrowserViewState> {
-        self.restored_browser_state.clone()
+        self.browser_state.restored_browser_state.clone()
     }
 
     #[cfg(test)]
@@ -418,13 +418,13 @@ impl ProjectController {
             ));
         }
         let provider = self.provider.clone()?;
-        match self.browser_state_writer.queue(
+        match self.browser_state.browser_state_writer.queue(
             provider,
             ProjectUserStateKey::new(project, key),
             bytes,
         ) {
             Ok(_) => {
-                self.browser_state_poll_pending = true;
+                self.browser_state.browser_state_poll_pending = true;
                 None
             }
             Err(error) => Some(scene_tool_write_warning(error)),
@@ -432,7 +432,7 @@ impl ProjectController {
     }
     #[cfg(test)]
     pub fn restored_scene_tool_state(&self) -> Option<FloatingToolPanelState> {
-        self.restored_scene_tool_state
+        self.browser_state.restored_scene_tool_state
     }
 
     /// Call only after a committed drag, reset, or explicit orientation change.
@@ -466,9 +466,9 @@ impl ProjectController {
             }
         };
         let key = ProjectUserStateKey::new(expected_project, SCENE_TOOL_STATE_KEY);
-        match self.browser_state_writer.queue(provider, key, bytes) {
+        match self.browser_state.browser_state_writer.queue(provider, key, bytes) {
             Ok(_) => {
-                self.browser_state_poll_pending = true;
+                self.browser_state.browser_state_poll_pending = true;
                 None
             }
             Err(error) => Some(scene_tool_write_warning(error)),
@@ -495,9 +495,9 @@ impl ProjectController {
             session.manifest().project_id,
             PROJECT_BROWSER_VIEW_STATE_KEY,
         );
-        match self.browser_state_writer.queue(provider, key, bytes) {
+        match self.browser_state.browser_state_writer.queue(provider, key, bytes) {
             Ok(_) => {
-                self.browser_state_poll_pending = true;
+                self.browser_state.browser_state_poll_pending = true;
                 None
             }
             Err(error) => Some(browser_state_write_warning(None, error)),
@@ -532,7 +532,7 @@ impl ProjectController {
             self.scene.browser_selection = Some(id);
             return outcome(format!("已在属性面板预览 {}", target.display_name));
         }
-        let descriptor = self.editor_registry.route_asset(&kind, path.as_str());
+        let descriptor = self.workbench.editor_registry.route_asset(&kind, path.as_str());
         if let Some(source) = self.session.clone()
             && let Some(documents) = source.document_session()
         {
@@ -586,23 +586,23 @@ impl ProjectController {
             self.pin_image_document(id);
         }
         let name = target.display_name;
-        self.author_surface_suspended = false;
+        self.workbench.author_surface_suspended = false;
         self.scene.browser_selection = Some(id);
         self.scene.selected_prefab = (kind == AssetKind::Prefab).then_some(id);
-        if self.active_document == Some((id, descriptor.kind))
-            && self.active_editor == descriptor.kind
+        if self.workbench.active_document == Some((id, descriptor.kind))
+            && self.workbench.active_editor == descriptor.kind
         {
             return outcome(format!("已激活 {name}"));
         }
         let blueprint_had_error = self.blueprint_author_has_error();
         self.invalidate_blueprint_work();
-        self.active_editor = descriptor.kind;
-        self.active_document = Some((id, descriptor.kind));
+        self.workbench.active_editor = descriptor.kind;
+        self.workbench.active_document = Some((id, descriptor.kind));
         if descriptor.kind == EditorKind::Ui {
-            if self.ui_author.asset != Some(id) {
+            if self.authoring.ui_author.asset != Some(id) {
                 self.reset_ui_state();
             }
-            self.ui_author.asset = Some(id);
+            self.authoring.ui_author.asset = Some(id);
             let reusable = self
                 .session
                 .as_ref()
@@ -844,14 +844,14 @@ impl ProjectController {
     }
 
     pub(super) fn refresh(&mut self) {
-        self.material_previews.invalidate_model_options();
+        self.previews.material_previews.invalidate_model_options();
         if let Some(session) = self.session.clone() {
             if !self.tasks.is_pending()
                 && let Ok(snapshot) = session.current_explorer_snapshot()
             {
                 self.document_revision =
                     Some(cell_project::ProjectRevision::new(snapshot.generation));
-                self.document_metadata = document_metadata_from_snapshot(&snapshot);
+                self.workbench.document_metadata = document_metadata_from_snapshot(&snapshot);
                 self.function_package_stamp = snapshot.entries.iter().filter_map(|entry| {
                     if !matches!(&entry.kind, ProjectEntryKind::Asset { asset_kind } if asset_kind == &blueprint_editor::function_package_kind()) {
                         return None;
@@ -867,9 +867,9 @@ impl ProjectController {
             self.refresh_model_preview();
 
             let mut snapshot =
-                snapshot_from_session_projection(session.as_ref(), &self.browser_projection);
+                snapshot_from_session_projection(session.as_ref(), &self.browser_state.browser_projection);
             if matches!(
-                self.browser_projection,
+                self.browser_state.browser_projection,
                 BrowserProjection::Directory(Some(_))
             ) && snapshot
                 .as_ref()
@@ -877,9 +877,9 @@ impl ProjectController {
             {
                 // Repair the view after its directory was deleted. Mutation
                 // destinations continue to use the strict resolver.
-                self.browser_projection = BrowserProjection::Directory(None);
+                self.browser_state.browser_projection = BrowserProjection::Directory(None);
                 snapshot =
-                    snapshot_from_session_projection(session.as_ref(), &self.browser_projection);
+                    snapshot_from_session_projection(session.as_ref(), &self.browser_state.browser_projection);
             }
             match snapshot
                 .map_err(|error| error.to_string())
@@ -895,8 +895,8 @@ impl ProjectController {
     }
 
     pub(super) fn refresh_external(&mut self) -> ProjectControllerOutcome {
-        self.images.clear_failures();
-        self.asset_thumbnails.clear_failures();
+        self.previews.images.clear_failures();
+        self.previews.asset_thumbnails.clear_failures();
         let Some(session) = self.session.clone() else {
             return outcome("未打开项目");
         };
@@ -1044,18 +1044,18 @@ impl ProjectController {
     }
 
     pub(super) fn next_clipboard_generation(&mut self) -> u64 {
-        self.clipboard_generation = self.clipboard_generation.wrapping_add(1).max(1);
-        self.clipboard_generation
+        self.workbench.clipboard_generation = self.workbench.clipboard_generation.wrapping_add(1).max(1);
+        self.workbench.clipboard_generation
     }
 
     pub(super) fn clear_clipboard(&mut self) {
         self.next_clipboard_generation();
-        self.clipboard = None;
+        self.workbench.clipboard = None;
     }
 
     pub(super) fn clear_clipboard_if_generation(&mut self, generation: u64) {
         if self
-            .clipboard
+            .workbench.clipboard
             .as_ref()
             .is_some_and(|clipboard| clipboard.generation == generation)
         {

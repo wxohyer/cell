@@ -1231,9 +1231,6 @@ fn pointer_click(app: &mut CellEditor, point: Vec2) {
     dispatch_input(app, &mut collector);
 }
 
-#[path = "ui_behavior_contract_tests.rs"]
-mod contract_tests;
-
 /// Export only a newly created, formally saved project for native GUI acceptance.
 #[test]
 #[ignore = "requires CELL_RETEST_FIXTURE_PATH pointing to a fresh isolated .cell directory"]

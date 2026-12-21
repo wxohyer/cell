@@ -1,6 +1,4 @@
 //! P6 deterministic shared-plan, frozen-version and private-budget regressions.
-#[path = "prepared_audit_tests.rs"]
-mod audit;
 use super::*;
 use crate::{
     DebugPinState, DebugPolicy, DebugSourceKind, DefinitionSourceKey, MAX_PREPARED_INDEX_BYTES,

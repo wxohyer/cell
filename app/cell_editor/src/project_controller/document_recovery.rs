@@ -283,7 +283,7 @@ impl ProjectController {
         {
             self.document_recovery.observed(source, result);
             if let Some(error) = self.document_recovery.start_next() {
-                self.browser_state_warnings.push_back(error);
+                self.browser_state.browser_state_warnings.push_back(error);
             }
         }
     }
@@ -294,7 +294,7 @@ impl ProjectController {
         }
         self.document_recovery.retain(source, through);
         if let Some(error) = self.document_recovery.start_next() {
-            self.browser_state_warnings.push_back(error);
+            self.browser_state.browser_state_warnings.push_back(error);
         }
     }
 

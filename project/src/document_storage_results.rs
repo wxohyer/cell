@@ -423,6 +423,7 @@ pub(crate) async fn read_result_confirmation<S: AsyncStorage + ?Sized>(
 /// Mark the index and each result payload retained by the exact selected root.
 /// Acknowledged slots keep only their compact binding while earlier slots are
 /// outstanding. Neither a Diff nor its request binding is a content reference.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn collect_retained_segments<S: AsyncStorage + ?Sized>(
     reader: &DocumentStorageReader<'_, S>,
     root: Option<Record>,

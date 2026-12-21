@@ -201,6 +201,7 @@ pub(crate) async fn verify_committed_tail<S: AsyncStorage + ?Sized>(
     Ok(verified_tail(reader, head, budget).await?.0)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn retained_tail<S: AsyncStorage + ?Sized>(
     reader: &DocumentStorageReader<'_, S>,
     head: &DocumentStorageHead,

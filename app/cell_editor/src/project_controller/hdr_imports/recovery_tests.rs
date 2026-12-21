@@ -210,7 +210,7 @@ async fn retained_source(
         witness,
         author_cursor: None,
     });
-    controller.hdr_imports.retained = Some(owner.clone());
+    controller.previews.hdr_imports.retained = Some(owner.clone());
     owner
 }
 #[test]
@@ -412,7 +412,7 @@ fn hdr_recovery_missing_outputs_cancel_and_explicit_reopen_are_conservative() {
             )
             .await
             .unwrap();
-        controller.hdr_imports.retained = None;
+        controller.previews.hdr_imports.retained = None;
         let owner = Arc::try_unwrap(owner).ok().unwrap();
         let mut owner = RetainedHdrImport {
             unknown_write: true,
@@ -464,7 +464,7 @@ fn hdr_recovery_missing_outputs_cancel_and_explicit_reopen_are_conservative() {
             deny: false,
             callback: None,
         });
-        controller.hdr_imports.retained = None;
+        controller.previews.hdr_imports.retained = None;
         let owner = Arc::try_unwrap(owner).ok().unwrap();
         let owner = Arc::new(RetainedHdrImport {
             session: faulty,
@@ -478,7 +478,7 @@ fn hdr_recovery_missing_outputs_cancel_and_explicit_reopen_are_conservative() {
             )
             .is_err()
         );
-        controller.hdr_imports.retained = Some(owner.clone());
+        controller.previews.hdr_imports.retained = Some(owner.clone());
         let commands = crate::command::CellEditorCommandRegistry::new();
         use crate::command::{
             CellEditorCommand, CellEditorCommandContext, CellEditorCommandExecution,
@@ -570,7 +570,7 @@ fn hdr_recovery_explicit_writer_menu_calls_original_port_once_then_consumes_veri
         let (_dir, mut controller) =
             super::super::tests::controller_fixture("HdrRecoverWriterMenu");
         let owner = retained(&mut controller, true).await;
-        controller.hdr_imports.retained = None;
+        controller.previews.hdr_imports.retained = None;
         let owner = Arc::try_unwrap(owner).ok().unwrap();
         let callback = Arc::new(RecoveryCallback {
             completed: std::sync::atomic::AtomicBool::new(false),
@@ -589,7 +589,7 @@ fn hdr_recovery_explicit_writer_menu_calls_original_port_once_then_consumes_veri
             ..owner
         });
         controller.session = Some(original);
-        controller.hdr_imports.retained = Some(owner.clone());
+        controller.previews.hdr_imports.retained = Some(owner.clone());
         let outcome = controller.verify_hdr_import_result();
         assert!(
             super::super::tests::drain_scene_tasks(&mut controller, outcome)
@@ -691,13 +691,13 @@ fn hdr_recovery_project_not_published_proof_releases_unknown_owner_without_repla
         let (_dir, mut controller) =
             super::super::tests::controller_fixture("HdrRecoverNotPublished");
         let owner = retained(&mut controller, false).await;
-        controller.hdr_imports.retained = None;
+        controller.previews.hdr_imports.retained = None;
         let owner = Arc::try_unwrap(owner).ok().unwrap();
         let owner = Arc::new(RetainedHdrImport {
             unknown_write: true,
             ..owner
         });
-        controller.hdr_imports.retained = Some(owner.clone());
+        controller.previews.hdr_imports.retained = Some(owner.clone());
         let history = owner.session.history_state().unwrap();
         let outcome = controller.verify_hdr_import_result();
         let results = super::super::tests::drain_scene_tasks(&mut controller, outcome);
@@ -754,7 +754,7 @@ fn hdr_rejected_recovery_required_is_never_classified_as_definite_failure() {
     pollster::block_on(async {
         let (_dir, mut controller) = super::tests::import_controller("HdrRejectedRecovery").await;
         let owner = retained(&mut controller, false).await;
-        controller.hdr_imports.retained = None;
+        controller.previews.hdr_imports.retained = None;
         let owner = Arc::try_unwrap(owner).ok().unwrap();
         let session = owner.session.clone();
         let revision = cell_project::ProjectRevision::new(

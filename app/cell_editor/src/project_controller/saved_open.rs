@@ -404,15 +404,15 @@ pub(super) fn trace_stage(selected_at: std::time::Instant, stage: &str) {
 
 impl ProjectController {
     pub(crate) fn clean_document_open_frame(&self) -> Option<&DocumentOpenFrame> {
-        self.document_open_frame.as_ref().filter(|frame| {
-            frame.generation == self.open_preview_generation
+        self.open_preview.document_open_frame.as_ref().filter(|frame| {
+            frame.generation == self.open_preview.open_preview_generation
                 && self.active_document() == Some((frame.asset, EditorKind::Ui))
                 && self.current_project_id() == Some(frame.project)
         })
     }
 
     pub(crate) fn mark_clean_document_presented(&mut self) {
-        if let Some(frame) = self.document_open_frame.take()
+        if let Some(frame) = self.open_preview.document_open_frame.take()
             && std::env::var_os("CELL_SAVED_PREVIEW_TRACE").is_some()
         {
             eprintln!(
@@ -428,12 +428,12 @@ impl ProjectController {
     }
 
     pub(crate) fn saved_open_preview(&self) -> Option<&SavedOpenPreview> {
-        self.saved_preview.as_ref()
+        self.open_preview.saved_preview.as_ref()
     }
 
     /// Called by the desktop host after presenting a frame containing this view.
     pub(crate) fn mark_saved_preview_presented(&mut self, generation: u64) {
-        if let Some(preview) = self.saved_preview.as_mut()
+        if let Some(preview) = self.open_preview.saved_preview.as_mut()
             && preview.generation == generation
             && !preview.presented
         {

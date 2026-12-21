@@ -693,17 +693,15 @@ pub(crate) fn prepare_library_call(
     *slot = ordinal
         .checked_add(1)
         .ok_or_else(|| budget("Program node order exhausted"))?;
-    let applied = crate::program_adapter::create_library_call(
+    let (program, diff, reverse_diff) = crate::program_adapter::create_library_call_document(
         asset,
-        &source.encode(),
+        root.materialize_program(),
         revision,
         request,
         sources,
         context,
         &host(&environment),
     )?;
-    let program =
-        crate::program_document::decode_program_with_host(&applied.bytes, &host(&environment))?;
     let candidate = open_program(environment, asset, program, ordinals)?;
     let next = candidate
         .as_any()
@@ -738,8 +736,8 @@ pub(crate) fn prepare_library_call(
         candidate,
         result: cell_project::ProjectDomainDeltaResult {
             delta: serde_json::Value::Null,
-            diff: applied.diff,
-            reverse_diff: applied.reverse_diff,
+            diff,
+            reverse_diff,
         },
         splices,
     })

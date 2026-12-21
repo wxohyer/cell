@@ -362,17 +362,16 @@ pub(crate) fn apply_with_host(
 }
 /// The resource route uses the same borrowed creation plan as NodeInsert.
 /// Core supplies the original CID/cursor and atomically installs exact deps.
-pub(crate) fn create_library_call(
+pub(crate) fn create_library_call_document(
     asset: AssetId,
-    bytes: &[u8],
+    mut document: BlueprintProgramDocument,
     revision: u64,
     request: &SemanticActionRequest,
     descriptors: &ProjectDomainDescriptors,
     context: &ProjectDomainPrepareContext,
     host: &impl crate::behavior::BehaviorHost<ProjectDomainAssetReference, NoLocalTarget>,
-) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+) -> Result<(BlueprintProgramDocument, SemanticDiff, SemanticDiff), ProjectCommandError> {
     cell_project::validate_domain_request(behavior::behavior_operation_schema_ref(), request)?;
-    let mut document = crate::program_document::decode_program_with_host(bytes, host)?;
     let (owner, GraphTarget::Definition { definition, graph }) =
         crate::parse_graph_target(&request.target)
             .ok_or_else(|| fail("library creation requires complete graph identity"))?;
@@ -408,10 +407,35 @@ pub(crate) fn create_library_call(
         None,
         host,
     )?;
+    let diff = diff_complete_snapshots(&before, &after).map_err(|e| fail(e.to_string()))?;
+    let reverse_diff = diff_complete_snapshots(&after, &before).map_err(|e| fail(e.to_string()))?;
+    Ok((document, diff, reverse_diff))
+}
+
+#[allow(dead_code)]
+pub(crate) fn create_library_call(
+    asset: AssetId,
+    bytes: &[u8],
+    revision: u64,
+    request: &SemanticActionRequest,
+    descriptors: &ProjectDomainDescriptors,
+    context: &ProjectDomainPrepareContext,
+    host: &impl crate::behavior::BehaviorHost<ProjectDomainAssetReference, NoLocalTarget>,
+) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+    let document = crate::program_document::decode_program_with_host(bytes, host)?;
+    let (document, diff, reverse_diff) = create_library_call_document(
+        asset,
+        document,
+        revision,
+        request,
+        descriptors,
+        context,
+        host,
+    )?;
     Ok(ProjectDomainApplyResult {
         bytes: crate::program_document::encode_program_with_host(&document, host)?,
-        diff: diff_complete_snapshots(&before, &after).map_err(|e| fail(e.to_string()))?,
-        reverse_diff: diff_complete_snapshots(&after, &before).map_err(|e| fail(e.to_string()))?,
+        diff,
+        reverse_diff,
     })
 }
 

@@ -226,6 +226,8 @@ impl<S: AsyncStorage> Session<S> {
                         let step = HistoryStep {
                             before,
                             after: Arc::clone(&body),
+                            before_working: Some(Arc::clone(&opened.working)),
+                            after_working: Some(Arc::clone(&change.candidate)),
                             forward,
                             reverse,
                             charge,
@@ -240,11 +242,12 @@ impl<S: AsyncStorage> Session<S> {
                     _ => {
                         let step =
                             replay.ok_or_else(|| invalid("missing document history entry"))?;
-                        let (expected, target, diff, history) =
+                        let (expected, target, cached_working, diff, history) =
                             if matches!(command, ProjectCommand::Undo) {
                                 (
                                     &step.after,
                                     &step.before,
+                                    step.before_working.as_ref(),
                                     &step.reverse,
                                     HistoryChange::Undo,
                                 )
@@ -252,6 +255,7 @@ impl<S: AsyncStorage> Session<S> {
                                 (
                                     &step.before,
                                     &step.after,
+                                    step.after_working.as_ref(),
                                     &step.forward,
                                     HistoryChange::Redo,
                                 )
@@ -263,11 +267,14 @@ impl<S: AsyncStorage> Session<S> {
                                 "history source page changed",
                             ));
                         }
-                        let working = opened.adapter.open_document_pages(
-                            asset,
-                            &opened.asset.kind,
-                            &target.pages,
-                        )?;
+                        let working = match cached_working {
+                            Some(working) => Arc::clone(working),
+                            None => opened.adapter.open_document_pages(
+                                asset,
+                                &opened.asset.kind,
+                                &target.pages,
+                            )?,
+                        };
                         let diff =
                             serde_json::from_slice(diff).map_err(|e| invalid(e.to_string()))?;
                         (Arc::clone(target), working, diff, history)

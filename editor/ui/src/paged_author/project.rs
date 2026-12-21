@@ -112,7 +112,7 @@ pub(crate) fn prepare_library_call(
         .ok_or_else(|| invalid("UI library candidate missing"))?;
     let next = owning(candidate.as_ref(), asset)?;
     let mut updated = pages.clone();
-    update_attachment_groups(asset, next, &mut updated)?;
+    update_attachment_groups(asset, current, next, &mut updated)?;
     let splices = ProjectDocumentPageSplice::between(pages, updated);
     if splices.is_empty() {
         return Err(invalid("UI library call did not change the attachment"));
@@ -172,7 +172,7 @@ pub(crate) fn prepare_changes(
         );
     }
     if rows.attachment {
-        update_attachment_groups(asset, next, &mut updated)?;
+        update_attachment_groups(asset, current, next, &mut updated)?;
     }
     update_widget_groups(asset, current, next, &mut updated.groups, rows.widgets)?;
     let splices = ProjectDocumentPageSplice::between(pages, updated);
@@ -188,25 +188,106 @@ pub(crate) fn prepare_changes(
 
 fn update_attachment_groups(
     asset: AssetId,
+    current: &UiOwningWorking,
     next: &UiOwningWorking,
     updated: &mut ProjectDocumentPages,
 ) -> Result<()> {
-    let previous_ends = updated
+    let start = updated
         .groups
-        .iter()
-        .filter(|g| g.role == HOST_NODE_ROLE)
-        .map(|g| g.last)
-        .collect::<Vec<_>>();
-    updated.groups.truncate(
-        updated
-            .groups
-            .partition_point(|g| g.role < PageRole::Attachment as u8),
-    );
-    if let Some(attachment) = next.page_attachment() {
-        updated
-            .groups
-            .extend(attachment_groups(asset, attachment, &previous_ends)?);
-    }
+        .partition_point(|g| g.role < PageRole::Attachment as u8);
+    let existing = &updated.groups[start..];
+    let Some(after) = next.page_attachment() else {
+        updated.groups.truncate(start);
+        return Ok(());
+    };
+    let split = after.inline_definition().filter(|definition| {
+        existing
+            .first()
+            .is_some_and(|group| group.role == PageRole::GraphInventory as u8)
+            || definition
+                .graphs
+                .iter()
+                .map(|g| g.data.nodes.len())
+                .sum::<usize>()
+                > 32
+    });
+    let new_groups = if let Some(after_def) = split {
+        let before_attachment = current.page_attachment();
+        let (previous_graphs, header, parts) = match existing.split_first() {
+            Some((header, parts)) if header.role == PageRole::GraphInventory as u8 => {
+                let previous_graphs = before_attachment
+                    .as_ref()
+                    .and_then(|att| att.inline_definition())
+                    .map(|def| def.graphs.as_slice())
+                    .ok_or_else(|| invalid("missing UI paged attachment baseline"))?;
+                (previous_graphs, Some(header), parts)
+            }
+            _ => (&[][..], None, &[][..]),
+        };
+        let mut native = parts.to_vec();
+        for group in &mut native {
+            group.role = group
+                .role
+                .checked_sub(GRAPH_ROLE_OFFSET)
+                .ok_or_else(|| invalid("invalid attached graph page role"))?;
+        }
+        let mut graph_pages = blueprint_editor::update_definition_graph_pages(
+            asset,
+            previous_graphs,
+            &after_def.graphs,
+            &native,
+        )?;
+        for group in &mut graph_pages {
+            group.role += GRAPH_ROLE_OFFSET;
+        }
+        let metadata = GraphInventory {
+            attachment: BehaviorAttachment {
+                slot_id: after.slot_id,
+                source: blueprint_definition::BehaviorSource::Inline {
+                    definition: Box::new(after_def.clone_without_graphs()),
+                },
+                slot: after.slot.clone(),
+            },
+            order: after_def.graphs.iter().map(|g| g.id).collect(),
+        };
+        let encoded_header = unkeyed(
+            PageRole::GraphInventory,
+            write_chunks(
+                asset,
+                PageRole::GraphInventory,
+                &serde_json::to_vec(&metadata).map_err(invalid)?,
+            )?,
+        );
+        graph_pages.insert(
+            0,
+            header
+                .filter(|h| h.chunks == encoded_header.chunks)
+                .cloned()
+                .unwrap_or(encoded_header),
+        );
+        graph_pages
+    } else {
+        let encoded = unkeyed(
+            PageRole::Attachment,
+            write_chunks(
+                asset,
+                PageRole::Attachment,
+                &serde_json::to_vec(&after).map_err(invalid)?,
+            )?,
+        );
+        vec![
+            existing
+                .first()
+                .filter(|g| {
+                    existing.len() == 1
+                        && g.role == PageRole::Attachment as u8
+                        && g.chunks == encoded.chunks
+                })
+                .cloned()
+                .unwrap_or(encoded),
+        ]
+    };
+    updated.groups.splice(start.., new_groups);
     Ok(())
 }
 
@@ -222,7 +303,6 @@ struct GraphInventory {
 // The host reserves roles 1..=4. Topology and node frames retain the
 // Blueprint codec's original role inside each chunk.
 const GRAPH_ROLE_OFFSET: u8 = 3;
-const HOST_NODE_ROLE: u8 = 6;
 
 fn attachment_groups(
     asset: AssetId,

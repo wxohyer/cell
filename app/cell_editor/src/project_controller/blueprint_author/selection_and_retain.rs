@@ -264,12 +264,57 @@ impl ProjectController {
         // Another consumer may hold an immutable snapshot. Preserve it using COW
         // after checking the entire affected closure, before writing any fields.
         let GraphTarget::Definition {
-            graph: graph_id, ..
+            definition: def_id,
+            graph: graph_id,
         } = target;
         if source.current_revision().ok() != Some(result.revision) {
             return false;
         }
-        if effect.is_none() && geometry.is_none() && content.is_none()
+        let structural_standalone = if effect.is_none()
+            && geometry.is_none()
+            && content.is_none()
+            && self.active_document() == Some((asset, EditorKind::Blueprint))
+            && snapshot.effect_targets.is_empty()
+            && snapshot.spatial_local_choices.is_empty()
+            && snapshot.library_bindings.is_none()
+            && graph.node_count() <= 4096
+            && graph.connection_count() <= 16384
+        {
+            let graph_data = blueprint_editor::GraphData {
+                nodes: graph.nodes().cloned().collect(),
+                connections: graph.connections_iter().cloned().collect(),
+                presentation: blueprint_editor::GraphPresentation {
+                    nodes: graph
+                        .nodes()
+                        .filter_map(|node| {
+                            graph
+                                .node_presentation_override(node.id)
+                                .map(|pres| (node.id, pres.clone()))
+                        })
+                        .collect(),
+                    comments: graph.comments().map(|(id, c)| (id, c.clone())).collect(),
+                    groups: graph.groups_iter().map(|(id, g)| (id, g.clone())).collect(),
+                    group_pins: graph
+                        .group_pins()
+                        .map(|(id, gp)| (id, gp.clone()))
+                        .collect(),
+                    routes: graph.routes_iter().map(|(id, r)| (id, r.clone())).collect(),
+                },
+            };
+            BlueprintEditor::from_graph_data(&graph_data).ok().map(|editor| {
+                let definition = snapshot.author_definition.as_ref().and_then(|_| {
+                    blueprint_editor::project_working_definition_for(&body, def_id)
+                        .map(|working| Arc::new(working.materialize()))
+                });
+                (editor, definition)
+            })
+        } else {
+            None
+        };
+        if effect.is_none()
+            && geometry.is_none()
+            && content.is_none()
+            && structural_standalone.is_none()
             || content.as_ref().is_some_and(|patches| {
                 snapshot
                     .author_definition
@@ -336,12 +381,20 @@ impl ProjectController {
                     }
                 }
             }
+        } else if let Some((editor, definition)) = structural_standalone {
+            snapshot.document = Arc::new(editor);
+            if let Some(definition) = definition {
+                snapshot.author_definition = Some(definition);
+            }
+            structure_changed = true;
         } else {
             return false;
         }
         snapshot.project_revision = result.revision;
         snapshot.document_revision = *after;
         snapshot.dirty = author.dirty;
+        let snapshot_doc = Arc::clone(&snapshot.document);
+        let snapshot_doc_rev = snapshot.document_revision;
         let after_context = BlueprintEditContext {
             project_revision: result.revision,
             document_revision: *after,
@@ -353,6 +406,37 @@ impl ProjectController {
                 .blueprint_author
                 .structure_revision
                 .wrapping_add(1);
+            self.authoring
+                .blueprint_author
+                .selected_nodes
+                .retain(|id| snapshot_doc.node(*id).is_some());
+            if self
+                .authoring
+                .blueprint_author
+                .selected
+                .is_some_and(|id| snapshot_doc.node(id).is_none())
+            {
+                self.authoring.blueprint_author.selected =
+                    self.authoring.blueprint_author.selected_nodes.last().copied();
+            }
+            if let Some((context, previous)) =
+                self.authoring.blueprint_author.created_selection.take()
+                && context.project == project
+                && context.asset == asset
+                && context.graph == target
+                && context.document_revision < snapshot_doc_rev
+            {
+                let nodes = snapshot_doc
+                    .nodes
+                    .iter()
+                    .map(|n| n.id)
+                    .filter(|id| !previous.contains(id))
+                    .collect::<Vec<_>>();
+                if !nodes.is_empty() {
+                    self.authoring.blueprint_author.selected = nodes.last().copied();
+                    self.authoring.blueprint_author.selected_nodes = nodes;
+                }
+            }
         }
         self.authoring.blueprint_author.read_lease = Some((self.session_binding_generation, Some(to)));
         self.authoring.blueprint_author.applied_receipt =

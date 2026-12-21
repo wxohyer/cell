@@ -175,6 +175,8 @@ struct DocumentHistory {
 struct HistoryStep {
     before: Arc<PageBody>,
     after: Arc<PageBody>,
+    before_working: Option<Arc<dyn ProjectDomainWorkingState>>,
+    after_working: Option<Arc<dyn ProjectDomainWorkingState>>,
     forward: Box<[u8]>,
     reverse: Box<[u8]>,
     charge: HistoryCharge,

@@ -282,23 +282,22 @@ pub fn render_ui_document_preview(
     )
     .map_err(|error| BridgeError::new("internal", format!("failed to build UI scene: {error}")))?;
 
-    for curve in &prepared.plot_curves {
-        if let Some(&widget_id) = built.widgets.get(&curve.target) {
-            let _ = built.scene.with_widget_mut(widget_id, |widget| {
-                let _ = cell_ui_eui::plot::set_saved_curve_legend(
-                    widget,
-                    &curve.id.to_string(),
-                    &curve.label,
-                    curve.color,
-                );
-            });
-        }
-    }
-
     let width = request.effective_width();
     let height = request.effective_height();
     let viewport = Vec2::new(width as f32, height as f32);
     built.scene.update(viewport, UiInput::default());
+
+    let plot_curves_evaluated = evaluate_inline_plot_curves(
+        asset,
+        document_revision,
+        document.attachment.as_ref(),
+        &document.nodes,
+        &prepared,
+        &mut built,
+    );
+    if !prepared.plot_curves.is_empty() {
+        built.scene.update(viewport, UiInput::default());
+    }
 
     let snapshot = built.scene.mesh_snapshot(viewport);
     let (raster_w, raster_h, rgba) = snapshot.rasterize_rgba(request.effective_background());
@@ -316,6 +315,7 @@ pub fn render_ui_document_preview(
     payload["viewport"] = json!({"width": width, "height": height});
     payload["theme"] = json!(theme_name);
     payload["widget_count"] = json!(prepared.nodes.len());
+    payload["plot_curves_evaluated"] = json!(plot_curves_evaluated);
 
     if request.effective_include_widgets() {
         let widgets: Vec<Value> = prepared
@@ -347,6 +347,372 @@ pub fn render_ui_document_preview(
     }
 
     Ok(payload)
+}
+
+struct PurePreviewHost;
+
+impl blueprint::Host for PurePreviewHost {
+    fn variable_get(
+        &mut self,
+        _: &blueprint::InvocationScope,
+        _: blueprint_definition::VariableId,
+    ) -> Result<blueprint::Value, String> {
+        Err("pure plot preview cannot read variables".into())
+    }
+    fn variable_set(
+        &mut self,
+        _: &blueprint::InvocationScope,
+        _: blueprint_definition::VariableId,
+        _: blueprint::Value,
+    ) -> Result<(), String> {
+        Err("pure plot preview cannot write variables".into())
+    }
+    fn self_value(
+        &mut self,
+        scope: &blueprint::InvocationScope,
+    ) -> Result<blueprint::Value, String> {
+        Ok(blueprint::Value::Handle(blueprint::RuntimeHandle::Instance(
+            scope.instance,
+        )))
+    }
+    fn operation_spec(&self, _: blueprint::HostOperation) -> Option<blueprint::HostOperationSpec> {
+        None
+    }
+    fn state_epoch(&self, _: &blueprint::InvocationScope) -> u64 {
+        0
+    }
+    fn query(
+        &mut self,
+        _: &blueprint::InvocationScope,
+        _: &blueprint::EffectCallId,
+        _: blueprint::HostOperation,
+        _: blueprint::HostValues,
+    ) -> Result<blueprint::HostValues, String> {
+        Err("pure plot preview cannot run host queries".into())
+    }
+    fn command(
+        &mut self,
+        _: &blueprint::InvocationScope,
+        _: &blueprint::EffectCallId,
+        _: blueprint::HostOperation,
+        _: blueprint::HostValues,
+    ) -> Result<blueprint::HostValues, String> {
+        Err("pure plot preview cannot run host commands".into())
+    }
+    fn begin_task(
+        &mut self,
+        _: &blueprint::InvocationScope,
+        _: &blueprint::EffectCallId,
+        _: blueprint::HostOperation,
+        _: blueprint::HostValues,
+    ) -> Result<blueprint::HostTaskHandle, String> {
+        Err("pure plot preview cannot start host tasks".into())
+    }
+}
+
+fn preview_plot_view(
+    node: Option<&cell_ui::UiLayoutNode<cell_project::ProjectDomainAssetReference>>,
+) -> ([f64; 2], [f64; 2]) {
+    let mut x = [-10.0_f64, 10.0];
+    let mut y = [-6.0_f64, 6.0];
+    if let Some(node) = node {
+        let parse = |key: &str| -> Option<f64> {
+            node.attributes
+                .get(key)
+                .and_then(|raw| raw.trim().parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+        };
+        if let Some(v) = parse("x-min") {
+            x[0] = v;
+        }
+        if let Some(v) = parse("x-max") {
+            x[1] = v;
+        }
+        if let Some(v) = parse("y-min") {
+            y[0] = v;
+        }
+        if let Some(v) = parse("y-max") {
+            y[1] = v;
+        }
+    }
+    if x[0] >= x[1] {
+        x = [-10.0, 10.0];
+    }
+    if y[0] >= y[1] {
+        y = [-6.0, 6.0];
+    }
+    (x, y)
+}
+
+fn compile_pure_preview_program(
+    asset: AssetId,
+    document_revision: u64,
+    definition: &blueprint_definition::BlueprintDefinition,
+) -> Option<std::sync::Arc<blueprint::PreparedProgram>> {
+    use blueprint_definition::{FunctionPurity, InterfaceKind};
+    let mut pure_def = blueprint_definition::BlueprintDefinition::new(definition.id);
+    pure_def.types = definition.types.clone();
+    pure_def.library_imports = definition.library_imports.clone();
+    let mut keep_graphs = std::collections::BTreeSet::new();
+    for iface in &definition.interfaces {
+        if iface.kind == InterfaceKind::Function && iface.purity == FunctionPurity::Pure {
+            if let Some(graph_id) = iface.graph {
+                keep_graphs.insert(graph_id);
+            }
+            pure_def.interfaces.push(iface.clone());
+        }
+    }
+    if pure_def.interfaces.is_empty() {
+        return None;
+    }
+    for graph in &definition.graphs {
+        if keep_graphs.contains(&graph.id) {
+            pure_def.graphs.push(graph.clone());
+        }
+    }
+    let owner = blueprint::SourceOwner {
+        project: asset.into_raw(),
+        resource: asset.into_raw(),
+        definition: pure_def.id,
+    };
+    let source = blueprint::DefinitionSourceKey {
+        resource: blueprint::FrozenResourceRef {
+            project: asset.into_raw(),
+            resource: asset.into_raw(),
+            kind: blueprint::ResourceKind::Ui,
+            version: blueprint::ResourceVersion::Author {
+                project_revision: 1,
+                document_revision,
+                fingerprint: [0; 32],
+            },
+        },
+        definition: pure_def.id,
+    };
+    let compiled = blueprint_editor::compile_definition(blueprint_editor::CompileDefinitionInput {
+        owner,
+        source,
+        definition: &pure_def,
+        imports: &std::collections::BTreeMap::new(),
+        required_bindings: &std::collections::BTreeMap::new(),
+        host_specs: &[],
+        library_catalog: &[],
+        module: blueprint_editor::CompileModuleKind::Utility,
+    })
+    .ok()?;
+    blueprint::PreparedProgram::prepare(std::sync::Arc::new(compiled)).ok()
+}
+
+fn evaluate_single_curve(
+    prepared_program: &std::sync::Arc<blueprint::PreparedProgram>,
+    definition: &blueprint_definition::BlueprintDefinition,
+    slot: &blueprint_definition::BehaviorSlot<
+        cell_project::ProjectDomainAssetReference,
+        cell_ui::UiBehaviorTarget,
+    >,
+    curve: &cell_ui::plot::PlotCurveBinding,
+    x_view: [f64; 2],
+    y_view: [f64; 2],
+    pixels: Vec2,
+) -> Option<math::plot::SampledCurve> {
+    use blueprint::{
+        EntryKey, ExecutionLimits, InvocationScope, InvocationState, NamedValues,
+        NumericFunctionSelector, ProgramInvocation, Value as BpValue, checked_numeric_function,
+    };
+    use blueprint_definition::AuthorValue;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    use math::plot::{FunctionSampler, Sample, SamplingConfig};
+
+    let checked = checked_numeric_function(
+        prepared_program.clone(),
+        NumericFunctionSelector {
+            function: curve.function,
+            x: curve.x,
+            y: curve.y,
+            valid: curve.valid,
+        },
+    )
+    .ok()?;
+
+    let mut param_values = NamedValues::new();
+    for (&port_id, &var_id) in &curve.parameters {
+        let author_val = slot.initial_values.get(&var_id).or_else(|| {
+            definition
+                .variables
+                .iter()
+                .find(|v| v.id == var_id)
+                .map(|v| &v.default)
+        })?;
+        let AuthorValue::Number(num) = *author_val else {
+            return None;
+        };
+        if !num.is_finite() {
+            return None;
+        }
+        param_values.insert(port_id, BpValue::Float(num));
+    }
+    checked.validate_parameters(&param_values).ok()?;
+
+    let x_range = if let Some(domain) = curve.domain {
+        [x_view[0].max(domain[0]), x_view[1].min(domain[1])]
+    } else {
+        x_view
+    };
+    if x_range[0] >= x_range[1] {
+        return Some(math::plot::SampledCurve::default());
+    }
+
+    let config = SamplingConfig {
+        x: x_range,
+        y: y_view,
+        pixels: [pixels.x.max(120.0) as f64, pixels.y.max(80.0) as f64],
+        max_evaluations: 256,
+        tolerance: 0.35,
+        ..Default::default()
+    };
+    let mut sampler = FunctionSampler::new(config).ok()?;
+    let mut ids = SequenceIdGenerator::new(900_000);
+    let run = ids.generate();
+    let owner = blueprint::OwnerHandle {
+        run,
+        owner: ids.generate(),
+        generation: 1,
+    };
+    let instance = blueprint::InstanceHandle {
+        owner,
+        instance: ids.generate(),
+        generation: 1,
+    };
+    let limits = ExecutionLimits {
+        steps: 10_000,
+        ..Default::default()
+    };
+    let mut host = PurePreviewHost;
+
+    while let Some(x) = sampler.next_x() {
+        let mut args = param_values.clone();
+        args.insert(curve.x, BpValue::Float(x));
+        let scope = InvocationScope {
+            run,
+            owner,
+            instance,
+            invocation: ids.generate(),
+            task: ids.generate(),
+        };
+        let mut vm = ProgramInvocation::new_synchronous_prepared(
+            prepared_program.clone(),
+            EntryKey::Function(curve.function),
+            scope,
+            args,
+            limits.clone(),
+        )
+        .ok()?;
+        let sample = match vm.step(&mut host, 10_000).state {
+            InvocationState::Completed(outputs) => {
+                let valid = curve
+                    .valid
+                    .map(|valid_port| matches!(outputs.get(&valid_port), Some(BpValue::Bool(true))))
+                    .unwrap_or(true);
+                if !valid {
+                    Sample::gap()
+                } else if let Some(BpValue::Float(y)) = outputs.get(&curve.y) {
+                    Sample::from_finite(*y)
+                } else {
+                    Sample::gap()
+                }
+            }
+            _ => return None,
+        };
+        sampler.submit(sample).ok()?;
+    }
+
+    sampler.finish().ok()
+}
+
+fn evaluate_inline_plot_curves(
+    asset: AssetId,
+    document_revision: u64,
+    attachment: Option<
+        &blueprint_definition::BehaviorAttachment<
+            cell_project::ProjectDomainAssetReference,
+            cell_ui::UiBehaviorTarget,
+        >,
+    >,
+    nodes: &std::collections::BTreeMap<
+        cell_ui::UiNodeId,
+        cell_ui::UiLayoutNode<cell_project::ProjectDomainAssetReference>,
+    >,
+    prepared: &PreparedUiDocument<cell_project::ProjectDomainAssetReference>,
+    built: &mut PreparedUiScene,
+) -> usize {
+    if prepared.plot_curves.is_empty() {
+        return 0;
+    }
+    let inline = attachment.and_then(|att| {
+        att.inline_definition()
+            .map(|def| (att.slot_id, def, &att.slot))
+    });
+    let compiled_program = inline
+        .as_ref()
+        .and_then(|(_, def, _)| compile_pure_preview_program(asset, document_revision, def));
+
+    let mut evaluated = 0usize;
+    for curve in &prepared.plot_curves {
+        let Some(&widget_id) = built.widgets.get(&curve.target) else {
+            continue;
+        };
+        let pixels = built
+            .scene
+            .with_widget(widget_id, cell_ui_eui::plot::pixels)
+            .flatten()
+            .unwrap_or(Vec2::new(600.0, 320.0));
+        let (x_view, y_view) = preview_plot_view(nodes.get(&curve.target));
+        let sampled = inline
+            .as_ref()
+            .zip(compiled_program.as_ref())
+            .filter(|((slot_id, def, _), _)| {
+                curve.behavior_slot == *slot_id && curve.definition == def.id
+            })
+            .and_then(|((_, def, slot), program)| {
+                evaluate_single_curve(program, def, slot, curve, x_view, y_view, pixels)
+            });
+        if let Some(sampled) = sampled {
+            let [r, g, b, a] = curve.color.map(|c| (c * 255.0).round() as u8);
+            let color = math::Color32::from_rgba_unmultiplied(r, g, b, a);
+            let status = if sampled.limited {
+                cell_ui_eui::plot::Status::Limited
+            } else {
+                cell_ui_eui::plot::Status::Ready
+            };
+            let applied = built
+                .scene
+                .with_widget_mut(widget_id, |widget| {
+                    cell_ui_eui::plot::set_curve(
+                        widget,
+                        &curve.id.to_string(),
+                        &curve.label,
+                        color,
+                        std::sync::Arc::new(sampled),
+                        true,
+                        status,
+                    )
+                    .is_ok()
+                })
+                .unwrap_or(false);
+            if applied {
+                evaluated += 1;
+                continue;
+            }
+        }
+        let _ = built.scene.with_widget_mut(widget_id, |widget| {
+            let _ = cell_ui_eui::plot::set_saved_curve_legend(
+                widget,
+                &curve.id.to_string(),
+                &curve.label,
+                curve.color,
+            );
+        });
+    }
+    evaluated
 }
 
 #[cfg(test)]
@@ -418,5 +784,170 @@ mod tests {
         assert_eq!(label_entry["tag"], "Label");
         assert!(label_entry["bounds"]["width"].as_f64().unwrap() > 0.0);
         assert!(label_entry["bounds"]["height"].as_f64().unwrap() > 0.0);
+    }
+
+    #[test]
+    fn headless_ui_preview_evaluates_pure_plot_curve_pixels() {
+        use blueprint_definition::{
+            AuthorValue, BehaviorAttachment, BlueprintDefinition, ConnectionData, EmbeddedBehavior,
+            FunctionPurity, GraphData, GraphDefinition, InterfaceDeclaration, InterfaceKind,
+            InterfaceVisibility, PinType, PortDeclaration, VariableDeclaration,
+        };
+        use cell_ui::plot::{PLOT_BINDING_VERSION, PlotCurveBinding};
+        use std::collections::BTreeMap;
+
+        let mut ids = SequenceIdGenerator::new(52_000);
+        let asset: AssetId = ids.generate();
+        let adapter = UiProjectAdapter::new();
+        let initial_bytes = adapter.create_layout_document(asset).unwrap();
+        let mut doc = adapter.decode_layout(&initial_bytes).unwrap();
+
+        let mut plot = UiLayoutNode::new("Plot");
+        plot.name = "main_plot".into();
+        plot.attributes.insert("x-min".into(), "-5".into());
+        plot.attributes.insert("x-max".into(), "5".into());
+        plot.attributes.insert("y-min".into(), "-5".into());
+        plot.attributes.insert("y-max".into(), "5".into());
+        let plot_id = plot.id;
+        doc.nodes.insert(plot_id, plot);
+        doc.nodes
+            .get_mut(&doc.root)
+            .unwrap()
+            .children
+            .push(ChildLink {
+                child: plot_id,
+                slot: StoredSlot::Overlay {
+                    item: StoredItemLayout::default(),
+                    horizontal: StoredAlign::Stretch,
+                    vertical: StoredAlign::Stretch,
+                },
+                public_slot: None,
+            });
+
+        // Build inline Blueprint with pure scalar function y = x and parameter k = 1.0
+        let mut def = BlueprintDefinition::new(ids.generate());
+        let graph_id = ids.generate();
+        let fn_id = ids.generate();
+        let x_port = ids.generate();
+        let k_port = ids.generate();
+        let y_port = ids.generate();
+        let k_var = ids.generate();
+        def.variables.push(VariableDeclaration {
+            id: k_var,
+            name: "k".into(),
+            data_type: PinType::Number,
+            default: AuthorValue::Number(1.0),
+        });
+        def.interfaces.push(InterfaceDeclaration {
+            id: fn_id,
+            name: "Line".into(),
+            kind: InterfaceKind::Function,
+            purity: FunctionPurity::Pure,
+            visibility: InterfaceVisibility::Private,
+            inputs: vec![
+                PortDeclaration {
+                    id: x_port,
+                    name: "x".into(),
+                    data_type: PinType::Number,
+                },
+                PortDeclaration {
+                    id: k_port,
+                    name: "k".into(),
+                    data_type: PinType::Number,
+                },
+            ],
+            outputs: vec![PortDeclaration {
+                id: y_port,
+                name: "y".into(),
+                data_type: PinType::Number,
+            }],
+            graph: Some(graph_id),
+            variable: None,
+            event: None,
+        });
+        use blueprint_definition::{NodeData, NodeProperty, NodeTemplate, node_signature};
+        def.graphs.push(GraphDefinition {
+            id: graph_id,
+            name: "Line".into(),
+            locals: vec![],
+            data: GraphData::default(),
+        });
+        let mut entry = NodeData::new(ids.generate(), NodeTemplate::FunctionEntry);
+        entry.property = NodeProperty::Export(Some(fn_id));
+        entry.dynamic_pins = node_signature(&def, graph_id, &entry, &[]).unwrap();
+        entry.pins = entry.dynamic_pins.iter().map(|_| ids.generate()).collect();
+        let mut ret = NodeData::new(ids.generate(), NodeTemplate::Return);
+        ret.property = NodeProperty::Export(Some(fn_id));
+        ret.dynamic_pins = node_signature(&def, graph_id, &ret, &[]).unwrap();
+        ret.pins = ret.dynamic_pins.iter().map(|_| ids.generate()).collect();
+        let flow_edge = ConnectionData {
+            from_node: entry.id,
+            from_pin: entry.pins[0],
+            to_node: ret.id,
+            to_pin: ret.pins[0],
+        };
+        let data_edge = ConnectionData {
+            from_node: entry.id,
+            from_pin: entry.pins[1],
+            to_node: ret.id,
+            to_pin: ret.pins[1],
+        };
+        def.graphs[0].data.nodes.push(entry);
+        def.graphs[0].data.nodes.push(ret);
+        def.graphs[0].data.connections.push(flow_edge);
+        def.graphs[0].data.connections.push(data_edge);
+
+        let slot_id = ids.generate();
+        let def_id = def.id;
+        doc.attachment = Some(BehaviorAttachment::from_inline(
+            slot_id,
+            EmbeddedBehavior {
+                definition: def,
+                slot: Default::default(),
+            },
+        ));
+        doc.plot_curves.push(PlotCurveBinding {
+            version: PLOT_BINDING_VERSION,
+            id: ids.generate(),
+            target: plot_id,
+            behavior_slot: slot_id,
+            definition: def_id,
+            function: fn_id,
+            x: x_port,
+            y: y_port,
+            valid: None,
+            parameters: BTreeMap::from([(k_port, k_var)]),
+            label: "y = x".into(),
+            color: [1.0, 0.2, 0.2, 1.0],
+            domain: None,
+        });
+
+        let encoded_bytes = adapter.encode_layout(&doc).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let out_path = dir.path().join("plot_curve.png");
+        let req = HeadlessUiPreviewRequest {
+            asset,
+            width: Some(480),
+            height: Some(320),
+            theme: Some("dark".into()),
+            background: None,
+            max_width: None,
+            max_height: None,
+            output_path: Some(out_path.to_string_lossy().into_owned()),
+            include_base64: Some(false),
+            include_widgets: Some(true),
+        };
+        let result = render_ui_document_preview(asset, 3, &encoded_bytes, &req).unwrap();
+        assert_eq!(result["plot_curves_evaluated"], 1);
+        let img = image::open(&out_path).unwrap().to_rgba8();
+        // Verify bright red curve pixels (r > 180, g < 100, b < 100) are rasterized inside the plot area (y > 60).
+        let red_curve_pixels = img
+            .enumerate_pixels()
+            .filter(|&(_x, y, p)| y > 60 && p[0] > 180 && p[1] < 100 && p[2] < 100)
+            .count();
+        assert!(
+            red_curve_pixels > 50,
+            "expected >50 rendered red curve pixels inside plot area, got {red_curve_pixels}"
+        );
     }
 }

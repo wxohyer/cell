@@ -13,10 +13,6 @@ mod command;
 mod desktop_startup;
 pub mod diagnostics;
 mod diff;
-#[allow(
-    dead_code,
-    reason = "staged document storage primitives await session integration"
-)]
 mod document_storage;
 pub use document_storage::results::{
     ProjectDocumentCommandAcknowledgement, ProjectDocumentCommandOutcome,
@@ -91,7 +87,6 @@ pub use read_admission::{
     ProjectReadAdmission, ProjectReadAdmissionError, ProjectReadAdmissionHandle,
     ProjectReadAdmissionPhase,
 };
-mod object_codec;
 mod package_source_read;
 pub mod publication;
 mod resource_operation;
@@ -231,8 +226,6 @@ pub use web_session::{
 /// Serialized protocol version for project command/snapshot/diff contracts.
 pub const PROJECT_SESSION_SCHEMA_VERSION: u32 = 1;
 
-#[cfg(test)]
-mod test_support;
 
 
 mod authorization;
@@ -250,8 +243,6 @@ pub use history::{
     ProjectEntrypointQuery, ProjectEntrypointView, SealedImport, StagedBlob,
 };
 
-#[cfg(test)]
-mod object_codec_tests;
 
 
 #[cfg(not(target_arch = "wasm32"))]

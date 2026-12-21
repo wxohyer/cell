@@ -125,6 +125,7 @@ impl DocumentSegment {
         Ok(location)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn inventory_entry(&self) -> (BlobId, u64) {
         (self.id, self.bytes.len() as u64)
     }

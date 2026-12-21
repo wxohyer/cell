@@ -15,17 +15,14 @@ cell_3d = { workspace = true }
 cell_graphics = { workspace = true }
 cell_project = { workspace = true }
 cell_semantics = { workspace = true }
-cell_storage = { workspace = true }
 db = { path = "../../db" }
 editor_resources = { path = "../../editor/resources" }
 eui = { path = "../../eui", default-features = false, features = ["color-picker"] }
 eui_components = { workspace = true }
-eui_winit = { workspace = true }
 math = { path = "../../math" }
 render = { path = "../../render" }
 scene_editor = { path = "../../editor/scene" }
 scene_view = { path = "../scene_view" }
-wgpu = { workspace = true }
 
 [dev-dependencies]
 cell_player = { workspace = true, features = ["scene", "test-support"] }

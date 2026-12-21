@@ -6,6 +6,3 @@ description = "Authorized Effect CPU presentation shared by Scene and asset prev
 
 [dependencies]
 cell_player = { workspace = true, features = ["scene"] }
-cell_3d = { workspace = true }
-db = { path = "../../db" }
-render = { path = "../../render" }

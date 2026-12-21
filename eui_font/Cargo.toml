@@ -11,7 +11,6 @@ test-support = []
 [dependencies]
 cell_graphics = { workspace = true }
 harfrust = { workspace = true }
-log = { workspace = true }
 lru = { workspace = true }
 math = { path = "../math" }
 skrifa = { workspace = true }

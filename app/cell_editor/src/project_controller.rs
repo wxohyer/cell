@@ -27,8 +27,6 @@ mod recent_projects;
 mod saved_open;
 #[cfg(all(feature = "scene-demo", any(target_arch = "wasm32", test)))]
 mod scene_demo_document;
-#[cfg(all(feature = "audio-demo", not(target_arch = "wasm32")))]
-pub(crate) use entrypoints::main_entrypoint_policy;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use saved_open::{SavedOpenDocument, SavedOpenPreview};
 mod lifecycle;

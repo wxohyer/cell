@@ -912,5 +912,3 @@ fn candidate_pipeline_probe() {
     println!("F1 candidate artifacts: {}", output.display());
 }
 
-#[path = "candidate_probe.rs"]
-mod cold_probe;

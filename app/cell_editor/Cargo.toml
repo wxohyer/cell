@@ -15,7 +15,6 @@ model-preview-oidn = ["pathtrace", "asset_preview/pathtrace-denoise-oidn"]
 pathtrace-denoise-oidn = ["model-preview-oidn", "render/pathtrace-denoise-oidn"]
 headless-runtime = []
 scene-demo = []
-audio-demo = []
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -25,21 +24,11 @@ name = "cell_editor_desktop"
 path = "src/main.rs"
 
 [[bin]]
-name = "cell_read_scale_benchmark"
-path = "src/bin/read_scale_benchmark.rs"
-required-features = ["read-scale-benchmark"]
-
-[[bin]]
 name = "cell_render_recipe"
 path = "src/bin/cell_render_recipe.rs"
 required-features = ["pathtrace"]
 
 
-
-[[bin]]
-name = "cell_audio_demo"
-path = "src/bin/cell_audio_demo.rs"
-required-features = ["audio-demo"]
 
 [dependencies]
 cell_perf = { workspace = true, optional = true }
@@ -55,7 +44,6 @@ cell_content = { workspace = true }
 cell_project = { workspace = true }
 cell_runtime = { workspace = true }
 cell_player = { workspace = true, features = ["hosts", "native-wasm-runtime", "all-widgets"] }
-cell_resources = { workspace = true }
 cell_publish = { workspace = true, features = ["all-widgets"] }
 cell_blueprint_function = { workspace = true }
 cell_permission = { workspace = true }
@@ -79,7 +67,6 @@ blueprint_editor = { path = "../../editor/blueprint" }
 blueprint_editor_frontend = { path = "../../frontend/blueprint" }
 editor_ui_shared = { path = "../../frontend/shared" }
 editor_resources = { path = "../../editor/resources" }
-effect_render_shared = { path = "../../frontend/effect_runtime" }
 asset_preview = { path = "../../frontend/asset_preview" }
 resource_browser = { path = "../../frontend/resource_browser" }
 input = { path = "../../input" }

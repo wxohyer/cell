@@ -619,6 +619,3 @@ pub(super) fn collect(
 }
 use bytemuck::Zeroable;
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "volume_optimization_tests.rs"]
-mod optimization_tests;

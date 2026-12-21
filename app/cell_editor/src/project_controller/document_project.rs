@@ -756,7 +756,7 @@ impl ProjectController {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-#[allow(dead_code)]
+#[cfg(test)]
 async fn mount_hydrated_v3_session(
     doc: cell_project::ProjectDocumentProjectHandle,
     path: Option<std::path::PathBuf>,
@@ -802,7 +802,7 @@ async fn mount_hydrated_v3_session(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) async fn create_v3_session(
     provider: &dyn cell_project::ProjectStoreProvider,
     request: cell_project::ProjectCreateRequest,
@@ -825,7 +825,7 @@ pub(crate) async fn create_v3_session(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) async fn open_v3_session(
     provider: &dyn cell_project::ProjectStoreProvider,
     locator: cell_project::ProjectLocator,

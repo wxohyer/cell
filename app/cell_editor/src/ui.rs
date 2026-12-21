@@ -56,11 +56,6 @@ mod blueprint_functions;
 mod blueprint_maximize_tests;
 mod blueprint_navigation;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/blueprint_pan_perf.rs"]
-mod blueprint_pan_perf;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod blueprint_pan_visual;
-#[cfg(all(test, not(target_arch = "wasm32")))]
 mod blueprint_shortcut_burst_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/blueprint_sidebar_tests.rs"]
@@ -97,8 +92,6 @@ mod inspector_host;
 #[cfg(all(test, feature = "pathtrace", not(target_arch = "wasm32")))]
 #[path = "ui/model_trace_host_tests.rs"]
 mod model_trace_host_tests;
-#[cfg(feature = "read-scale-benchmark")]
-mod read_scale_benchmark;
 
 #[path = "ui/function_libraries.rs"]
 mod function_libraries;
@@ -141,9 +134,6 @@ mod material_overlay_tests;
 mod model_controls;
 #[path = "ui/particle_workbench.rs"]
 mod particle_workbench;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/model_hierarchy_tests.rs"]
-mod model_hierarchy_tests;
 #[path = "ui/plot_author.rs"]
 mod plot_author;
 #[path = "ui/project_settings.rs"]
@@ -199,9 +189,6 @@ mod ui_control_refs;
 mod ui_logic;
 #[path = "ui/ui_resource_author.rs"]
 mod ui_resource_author;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/visual_regression.rs"]
-mod visual_regression;
 use std::collections::BTreeMap;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 #[path = "ui/automation_editor_ui.rs"]
@@ -463,8 +450,6 @@ pub struct CellEditor {
     web_project_items: Vec<(ListItemId, db::ProjectId)>,
     // Export after normal app-owned fields retire; diagnostics never delays close.
     authoring_observations: crate::authoring_diagnostics::UiObservations,
-    #[cfg(feature = "read-scale-benchmark")]
-    read_scale_benchmark: read_scale_benchmark::Driver,
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

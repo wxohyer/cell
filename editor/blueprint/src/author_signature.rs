@@ -1056,16 +1056,6 @@ pub(crate) fn signature_preserving_property(name: &str) -> bool {
             | "blueprint.text"
     )
 }
-#[cfg(test)]
-pub(crate) fn with_wire_signature_projection<T>(
-    node: &serde_json::Value,
-    name: &str,
-    value: &serde_json::Value,
-    fold: impl FnOnce(blueprint_definition::SignatureNodeView<'_>) -> Result<T, ProjectCommandError>,
-) -> Result<Option<T>, ProjectCommandError> {
-    raw_signature_projection::with_projection(node, name, value, fold)
-}
-
 /// The existing retain_graph retirement rule, restricted to the changed node.
 /// The returned before rows are only needed by public mutable-candidate rollback.
 pub(crate) fn retain_group_pin_row(

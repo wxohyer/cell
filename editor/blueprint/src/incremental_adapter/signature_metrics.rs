@@ -121,10 +121,6 @@ impl ResolvedHostSignatures {
             operations,
         }))
     }
-    #[cfg(test)]
-    pub(super) fn signatures(&self) -> &[HostSignature] {
-        &self.signatures
-    }
 }
 impl HostSignatureSource for ResolvedHostSignatures {
     fn signature(

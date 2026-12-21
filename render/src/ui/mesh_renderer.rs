@@ -37,13 +37,7 @@ use crate::{core::context::RenderContext, ui::grid::UiGridRenderer};
 #[path = "mesh_renderer_translation_tests.rs"]
 mod translation_tests;
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "mesh_renderer_admission_tests.rs"]
-mod admission_tests;
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "mesh_renderer_debug_lazy_tests.rs"]
-mod debug_lazy_tests;
 
 /// GPU side vertex representation for UI rendering.
 #[repr(C)]

@@ -27,7 +27,6 @@ image = { workspace = true, features = [
     "jpeg",
     "hdr",
 ] }
-ahash = { workspace = true }
 log = { workspace = true }
 
 [dev-dependencies]

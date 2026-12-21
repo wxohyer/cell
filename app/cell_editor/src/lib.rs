@@ -53,8 +53,6 @@ mod player_input;
 pub use cell_editor_host::project_lifecycle_service;
 pub use cell_editor_host::publication_delivery;
 pub use cell_editor_host::publication_service;
-#[cfg(feature = "read-scale-benchmark")]
-pub mod read_scale_benchmark;
 #[cfg(all(feature = "pathtrace", not(target_arch = "wasm32")))]
 pub mod recipe_render_cli;
 #[cfg(feature = "pathtrace")]
@@ -98,8 +96,6 @@ mod image_file_picker;
 use asset_preview::image_preview;
 #[cfg(test)]
 use asset_preview::image_view_state;
-#[cfg(feature = "audio-demo")]
-pub mod audio_demo;
 mod global_preferences;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod model_preview_fixtures;
@@ -115,8 +111,6 @@ mod scene_demo;
 mod scene_file_picker;
 use scene_editor_frontend::scene_gizmo;
 use scene_editor_frontend::scene_interaction;
-#[cfg(test)]
-use scene_editor_frontend::scene_preview;
 use scene_editor_frontend::scene_tools;
 mod scene_ui;
 mod thumbnail_activity;
@@ -245,10 +239,6 @@ mod model_oidn_library {
 #[cfg_attr(not(test), wasm_bindgen::prelude::wasm_bindgen(start))]
 pub fn run_web() -> Result<(), wasm_bindgen::JsValue> {
     console_error_panic_hook::set_once();
-    #[cfg(feature = "read-scale-benchmark")]
-    if read_scale_benchmark::start_web_command_only()? {
-        return Ok(());
-    }
     run().map_err(|error| wasm_bindgen::JsValue::from_str(&error.to_string()))
 }
 

@@ -20,8 +20,6 @@ descriptions = ["ui_editor/descriptions", "cell_ui_eui/descriptions"]
 
 [dependencies]
 blueprint = { path = "../blueprint" }
-blueprint_definition = { workspace = true }
-blueprint_compiler = { workspace = true }
 blueprint_editor = { path = "../editor/blueprint" }
 blueprint_program_codec = { workspace = true }
 ui_editor = { path = "../editor/ui" }

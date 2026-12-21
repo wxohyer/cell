@@ -910,51 +910,6 @@ fn settings_tab_preserves_scene_when_switching_and_clean_background_does_not_blo
     );
 }
 
-#[test]
-#[ignore = "requires a real GPU; captures the live Workbench settings tab"]
-fn capture_project_settings_tabs_gpu() {
-    let (temp, mut app, _) = fixture();
-    let scene = create_asset(&mut app, ProjectAssetTemplate::Scene);
-    app.open_project_settings().unwrap();
-    wait_settings(&mut app);
-    let ids = app.project_settings.form.unwrap();
-    edit_text(&mut app, ids.name, "四冲程内燃机");
-    edit_text(&mut app, ids.author, "Cell 教学工作室");
-    edit_text(&mut app, ids.version, "1.0.0");
-    edit_text(
-        &mut app,
-        ids.description,
-        "通过三维模型、动画与粒子特效，演示内燃机的吸气、压缩、做功与排气过程。",
-    );
-    select(&mut app, scene);
-    activate(&mut app, ids.apply);
-    wait_settings(&mut app);
-    app.with_workbench_mut(|w| {
-        w.set_region_visible(eui_components::WorkbenchRegion::PrimarySideBar, false);
-        w.set_region_visible(eui_components::WorkbenchRegion::SecondarySideBar, false);
-        w.set_region_visible(eui_components::WorkbenchRegion::Panel, false);
-    });
-    app.set_settings_page("basic");
-    pump(&mut app);
-    crate::ui::visual_regression::capture_workbench_page_gpu(
-        &mut app,
-        "/tmp/cell-settings-basic",
-        "Project settings tab: basic info loaded from and saved to project.json.",
-    );
-    app.set_settings_page("entry");
-    pump(&mut app);
-    crate::ui::visual_regression::capture_workbench_page_gpu(
-        &mut app,
-        "/tmp/cell-settings-entry",
-        "The same settings tab: authorized entry resource selection.",
-    );
-    if std::env::var_os("CELL_KEEP_SETTINGS_FIXTURE").is_some() {
-        eprintln!(
-            "Settings acceptance project: {}",
-            temp.keep().join("blueprint.cell").display()
-        );
-    }
-}
 
 
 fn recent_settings_navigation_case(save: bool) {

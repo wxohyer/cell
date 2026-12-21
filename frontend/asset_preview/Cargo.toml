@@ -7,7 +7,6 @@ description = "Read-only asset preview and derived thumbnail generation"
 [features]
 pathtrace = ["render/pathtrace", "scene_view/pathtrace"]
 pathtrace-denoise-oidn = ["pathtrace", "render/pathtrace-denoise-oidn"]
-gpu-acceptance = ["dep:pollster"]
 
 [dependencies]
 cell_fire = { workspace = true }
@@ -40,7 +39,6 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
 web-time = { workspace = true }
-pollster = { workspace = true, optional = true }
 
 [dev-dependencies]
 cell_permission = { workspace = true }

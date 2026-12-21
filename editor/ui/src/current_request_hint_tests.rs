@@ -1,7 +1,7 @@
 //! Raw request extent is checked before owning request/plan/alias decoding. A
 //! large legitimate deletion Delta is not mistaken for a large request.
 use super::*;
-use crate::project_adapter::domain_full_oracle_tests::allocation_meter;
+use crate::project_adapter::allocation_meter;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::ProjectDomainPreparationBudget;
 struct Environment([u64; 3]);

@@ -1,5 +1,5 @@
 use super::*;
-use crate::project_adapter::domain_full_oracle_tests::allocation_meter::measure;
+use crate::project_adapter::allocation_meter::measure;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 
 struct Quote;

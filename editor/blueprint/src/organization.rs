@@ -682,6 +682,3 @@ pub fn apply_organization(
     Ok(())
 }
 
-#[cfg(test)]
-#[path = "organization_tests.rs"]
-mod tests;

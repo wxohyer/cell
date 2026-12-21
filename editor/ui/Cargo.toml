@@ -32,10 +32,6 @@ serde = { workspace = true }
 serde_json = { workspace = true, features = ["raw_value"] }
 
 [dev-dependencies]
-cell_player = { workspace = true, features = ["functions"] }
-cell_permission = { workspace = true }
-cell_storage = { workspace = true }
-chrono = { workspace = true }
 pollster = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

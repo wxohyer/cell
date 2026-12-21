@@ -14,4 +14,3 @@ db = { path = "../db" }
 
 [dev-dependencies]
 cell_id = { workspace = true }
-tempfile = { workspace = true }

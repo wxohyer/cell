@@ -93,7 +93,6 @@ Z 使用 `clamp(uvw.z * depth - 0.5, 0, depth - 1)` 后显式插值，禁止跨�
 体积积分保留作者步数、原阈值、噪声/光学参数和采样位置，仅在原调用者不再消费结果时
 跳过重复计算。零 intensity 仍保留吸收，远场 soot 与 flow-only 点火的 detail 依赖仍计算。
 原始 WGSL 与真实 HDR 像素回归入口见
-[零贡献参考夹具](../tests/fixtures/volume-zero-work-v1/README.md)。原生 GPU 矩阵不是全部
 作者输入、视角或平台的普遍位等价；实际课件全尺寸存在极少量量化边界差异，定量范围、
 完整冲程对照与当前实机门状态见
 [内燃机性能记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/engine-runtime-performance-2026-10-21.md)。
@@ -158,7 +157,6 @@ Apple M4/Metal 8项实际GPU回归通过，同测试体wasm编译通过。它们
 
 [浅水公共场](../src/fluid_scene/fields.rs)由 `SceneFluidRenderer::field(instance, system)` 获取，持有最后一个已呈现步的只读快照。`column` 返回世界空间的水面高度、水深、浸没、法线与速度。在水面以上仍可查询水柱，`sample_world` 只在水体内部提供速度。跨步、回退和换源后应重新获取快照和身份，及时释放旧引用。专用示踪粒子读取第 n 步的水流，反馈开关决定第 n+1 步是否接收反向冲量。解析粒子的随机访问和烟雾密度保持独立。
 
-[GPU 计时用例](../tests/fluid_performance.rs)逐帧等待提交完成，每档预热 60 帧，统计随后 600 帧的准备和总耗时、动态上传字节与消费者工作集峰值，并检查资源释放。运行 `cargo test --locked -p render --test fluid_performance -- --ignored --nocapture --test-threads=1`。总耗时包含 CPU、提交和 GPU 等待。复现步骤和实测数据见[浅水流程验收](fluid-validation.md)。
 
 ## 稀疏烟火
 

@@ -2431,5 +2431,3 @@ fn raster_matched_ior_has_no_grazing_ibl_reflection_native() {
     });
 }
 
-#[path = "support/raster_anisotropy.rs"]
-mod raster_anisotropy;

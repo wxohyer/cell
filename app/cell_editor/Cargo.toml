@@ -99,13 +99,9 @@ js-sys = { workspace = true }
 
 [dev-dependencies]
 cell_editor_host = { workspace = true, features = ["test-support"] }
-cell_release = { workspace = true }
 blueprint_definition = { workspace = true }
-blueprint_program_codec = { workspace = true }
-cell_ui = { workspace = true }
 cell_ui_eui = { workspace = true }
 cell_player = { workspace = true, features = ["test-support"] }
-wasm-encoder = { workspace = true }
 asset_preview = { path = "../../frontend/asset_preview" }
 tempfile = { workspace = true }
 winit = { workspace = true }

@@ -29,5 +29,4 @@ cell_player = { workspace = true, features = ["scene", "test-support"] }
 cell_graphics = { workspace = true }
 cell_id = { workspace = true, features = ["system-generator"] }
 input = { path = "../../input" }
-pollster = { workspace = true }
 serde_json = { workspace = true }

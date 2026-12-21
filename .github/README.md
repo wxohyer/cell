@@ -16,7 +16,6 @@ macOS 验证完 LFS 后，会保留同一提交的原始 UI 字体构建输入 7
 历史源码保留在
 [审查基线](https://github.com/wxohyer/cell/tree/dac1293870b70aa9d08b320993061f22322f9d3d/.github)。
 需要复核旧测量时，使用与记录一致的历史提交和生成清单；当前
-[three_editor_audit.py](../scripts/three_editor_audit.py) 仅保留 `summarize` 及已生成历史
 二进制的 `run` 校验，不再提供会改写源码的 `prepare`。
 
 持续性能测量应放入现行 crate 的 bench/example，通过真实 API 编译并记录进程结果。

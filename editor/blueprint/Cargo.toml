@@ -21,15 +21,11 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+serde_json_canonicalizer = { workspace = true }
+wasm-encoder = { workspace = true }
 cell_project = { workspace = true }
 cell_blueprint_function = { workspace = true, features = ["macros"] }
-wasm-encoder = { workspace = true }
-serde_json_canonicalizer = { workspace = true }
-cell_permission = { workspace = true }
-chrono = { workspace = true }
 pollster = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = { workspace = true }
-wasm-bindgen = { workspace = true }
-js-sys = { workspace = true }

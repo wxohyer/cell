@@ -98,12 +98,10 @@ Project 准备蓝图环境后，符合组件预算的图在打开时建立带索
 
 [工作态实现](src/embedded_blueprint_pages/working.rs)与[局部页更新](../blueprint/src/document_pages/inline.rs)
 共用同一个定义根。[工作量回归](tests/effect_move_sharing.rs)独立统计连续编辑时的完整定义
-克隆和校验次数。[结构回归](tests/effect_paging_benchmark/structural.rs)逐步比对正反 Diff、
 编码长度、未改页共享和重开结果。
 
 工程内 Effect 主体使用带资产身份的 CFXD 壳页。外部 `.fx` 仍按领域 JSON 导入。
 先前直接将 JSON 分块放在角色 1 的工程内作者页不能由 CFXD 解码，当前没有自动迁移。
-见[分页与保存重开测试](tests/effect_paging_benchmark.rs)及[边界回归](tests/effect_paging_benchmark/regressions.rs)。
 
 特效的[声音对象](../../three_d/README.md)与发射器使用相同的本地蓝图绑定。查询中的 `effect.sound` 对象以所属文档和 `effect/sound/{id}` 标识，提供 `effect.sound.id`、`effect.sound.clip`（项目资产 ID）、`effect.sound.volume` 和 `effect.sound.looping`。修改声音槽通过 `effect.replace_document` 提交，创建「获取绑定」使用 `behavior.local_reference_create` 和完整的 `effect_sound_ref`。删除前须先解除蓝图绑定。多个槽可共享同一声音资源，复制时只重映射项目资源与所属文档，不改变槽的本地 ID。
 

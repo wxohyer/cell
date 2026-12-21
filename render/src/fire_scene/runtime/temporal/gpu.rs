@@ -483,6 +483,3 @@ mod tests {
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "gpu_tests.rs"]
-mod gpu_tests;

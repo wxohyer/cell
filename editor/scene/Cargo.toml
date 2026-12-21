@@ -23,8 +23,6 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 # Exact author-contract fixtures use the production SDK digest, never a parallel hash.
-cell_blueprint_function = { workspace = true, default-features = false }
-cell_permission = { workspace = true }
 cell_storage = { workspace = true }
 chrono = { workspace = true }
 flate2 = { workspace = true }
@@ -32,4 +30,3 @@ pollster = { workspace = true }
 tempfile = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
-wasm-bindgen-test = { workspace = true }

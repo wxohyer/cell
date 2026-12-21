@@ -14,8 +14,6 @@
 
 属性面板的数值字段支持横向拖动和键盘输入。拖动更新留在控件草稿中，松开后通过原项目命令确认。统一边距可一次调整四边，四边值不同时仍可分别编辑。
 
-颜色弹层与滚动条的当前验证范围见[验收记录](docs/inspector-color-scrollbar-acceptance.md)。
-对齐控件复用 SegmentedControl 的职责、测试和实际运行结果见[对齐验收记录](docs/inspector-alignment-segmented-acceptance.md)。
 
 ## 职责与边界
 
@@ -220,7 +218,6 @@ active focus order，按已挂载资源与调用方内容代理展开，不依�
 文字、背景、边框及其状态颜色复用单个 EUI ColorPicker 的色块/RGB 触发器，
 在字段旁打开原生弹层；浮层仍通过全场景 Portal 绘制，避免被属性滚动容器裁剪。
 “源”和“重置”位于第二行，单色弹层直接显示色板，不保留顶部清空按钮或标题空白。
-当前实现、视觉与实际保存重开证据见[颜色与滚动条验收](docs/inspector-color-scrollbar-acceptance.md)。
 
 编辑开始冻结原字段的完整目标身份和作者 revision。拖动、HEX/token 和数值变化仅更新
 本地 Draft，原生确认或明确清空才进入原 Submitted/Project Command 路径一次。

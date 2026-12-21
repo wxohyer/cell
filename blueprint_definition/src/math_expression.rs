@@ -89,6 +89,66 @@ enum BinaryOp {
     Xor,
 }
 
+/// Public metadata describing a built-in function supported by `MathExpression`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MathBuiltinSpec {
+    pub name: &'static str,
+    pub aliases: &'static [&'static str],
+    pub arity: usize,
+    pub category: &'static str,
+    pub signature: &'static str,
+}
+
+const MATH_BUILTIN_SPECS: &[MathBuiltinSpec] = &[
+    MathBuiltinSpec { name: "sin", aliases: &[], arity: 1, category: "trig", signature: "sin(x)" },
+    MathBuiltinSpec { name: "cos", aliases: &[], arity: 1, category: "trig", signature: "cos(x)" },
+    MathBuiltinSpec { name: "tan", aliases: &[], arity: 1, category: "trig", signature: "tan(x)" },
+    MathBuiltinSpec { name: "asin", aliases: &["arcsin"], arity: 1, category: "trig", signature: "asin(x)" },
+    MathBuiltinSpec { name: "acos", aliases: &["arccos"], arity: 1, category: "trig", signature: "acos(x)" },
+    MathBuiltinSpec { name: "atan", aliases: &["arctan"], arity: 1, category: "trig", signature: "atan(x)" },
+    MathBuiltinSpec { name: "atan2", aliases: &[], arity: 2, category: "trig", signature: "atan2(y, x)" },
+    MathBuiltinSpec { name: "sind", aliases: &[], arity: 1, category: "trig", signature: "sind(deg)" },
+    MathBuiltinSpec { name: "cosd", aliases: &[], arity: 1, category: "trig", signature: "cosd(deg)" },
+    MathBuiltinSpec { name: "tand", aliases: &[], arity: 1, category: "trig", signature: "tand(deg)" },
+    MathBuiltinSpec { name: "radians", aliases: &["d2r"], arity: 1, category: "trig", signature: "radians(deg)" },
+    MathBuiltinSpec { name: "degrees", aliases: &["r2d"], arity: 1, category: "trig", signature: "degrees(rad)" },
+    MathBuiltinSpec { name: "abs", aliases: &[], arity: 1, category: "numeric", signature: "abs(x)" },
+    MathBuiltinSpec { name: "floor", aliases: &[], arity: 1, category: "numeric", signature: "floor(x)" },
+    MathBuiltinSpec { name: "ceil", aliases: &["fceil"], arity: 1, category: "numeric", signature: "ceil(x)" },
+    MathBuiltinSpec { name: "round", aliases: &[], arity: 1, category: "numeric", signature: "round(x)" },
+    MathBuiltinSpec { name: "trunc", aliases: &[], arity: 1, category: "numeric", signature: "trunc(x)" },
+    MathBuiltinSpec { name: "frac", aliases: &[], arity: 1, category: "numeric", signature: "frac(x)" },
+    MathBuiltinSpec { name: "sign", aliases: &[], arity: 1, category: "numeric", signature: "sign(x)" },
+    MathBuiltinSpec { name: "square", aliases: &[], arity: 1, category: "numeric", signature: "square(x)" },
+    MathBuiltinSpec { name: "sqrt", aliases: &[], arity: 1, category: "numeric", signature: "sqrt(x)" },
+    MathBuiltinSpec { name: "exp", aliases: &[], arity: 1, category: "numeric", signature: "exp(x)" },
+    MathBuiltinSpec { name: "ln", aliases: &["loge"], arity: 1, category: "numeric", signature: "ln(x)" },
+    MathBuiltinSpec { name: "log10", aliases: &[], arity: 1, category: "numeric", signature: "log10(x)" },
+    MathBuiltinSpec { name: "log2", aliases: &[], arity: 1, category: "numeric", signature: "log2(x)" },
+    MathBuiltinSpec { name: "saturate", aliases: &[], arity: 1, category: "numeric", signature: "saturate(x)" },
+    MathBuiltinSpec { name: "min", aliases: &[], arity: 2, category: "comparison", signature: "min(a, b)" },
+    MathBuiltinSpec { name: "max", aliases: &[], arity: 2, category: "comparison", signature: "max(a, b)" },
+    MathBuiltinSpec { name: "pow", aliases: &["power"], arity: 2, category: "numeric", signature: "pow(base, exp)" },
+    MathBuiltinSpec { name: "fmod", aliases: &["mod"], arity: 2, category: "numeric", signature: "fmod(a, b)" },
+    MathBuiltinSpec { name: "clamp", aliases: &[], arity: 3, category: "comparison", signature: "clamp(x, min, max)" },
+    MathBuiltinSpec { name: "lerp", aliases: &[], arity: 3, category: "interpolation", signature: "lerp(a, b, t)" },
+    MathBuiltinSpec { name: "select", aliases: &[], arity: 3, category: "logic", signature: "select(cond, if_true, if_false)" },
+    MathBuiltinSpec { name: "vector", aliases: &["vec", "vect"], arity: 3, category: "vector", signature: "vector(x, y, z)" },
+    MathBuiltinSpec { name: "dot", aliases: &[], arity: 2, category: "vector", signature: "dot(u, v)" },
+    MathBuiltinSpec { name: "cross", aliases: &[], arity: 2, category: "vector", signature: "cross(u, v)" },
+    MathBuiltinSpec { name: "length", aliases: &["vsize"], arity: 1, category: "vector", signature: "length(v)" },
+    MathBuiltinSpec { name: "distance", aliases: &[], arity: 2, category: "vector", signature: "distance(u, v)" },
+    MathBuiltinSpec { name: "normalize", aliases: &[], arity: 1, category: "vector", signature: "normalize(v)" },
+    MathBuiltinSpec { name: "getx", aliases: &[], arity: 1, category: "vector", signature: "getx(v)" },
+    MathBuiltinSpec { name: "gety", aliases: &[], arity: 1, category: "vector", signature: "gety(v)" },
+    MathBuiltinSpec { name: "getz", aliases: &[], arity: 1, category: "vector", signature: "getz(v)" },
+];
+
+/// Returns the catalog of built-in functions supported by `MathExpression`.
+pub const fn math_expression_builtins() -> &'static [MathBuiltinSpec] {
+    MATH_BUILTIN_SPECS
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BuiltinFunc {
     // 单参数值函数

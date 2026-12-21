@@ -1563,3 +1563,286 @@ fn local_mcp_command_batch_chains_revisions_symbolic_refs_and_rejects_forward_re
 
     let _ = std::fs::remove_dir_all(&project_path);
 }
+
+#[test]
+fn local_mcp_catalogs_recipes_atomic_batch_rollback_and_history_undo_redo() {
+    let project_path = unique_temp_project("p0-catalog-atomic-undo");
+    let mut rw = LocalProjectMcpBackend::new(
+        project_path.clone(),
+        ProjectSource::Author,
+        true,
+    );
+
+    // 1. Verify catalog resources & fixed quickstart recipes.
+    let res_list = handle_message(&mut rw, json!({"jsonrpc": "2.0", "id": 1, "method": "resources/list"}))
+        .unwrap();
+    let uris: Vec<&str> = res_list["result"]["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["uri"].as_str())
+        .collect();
+    assert!(uris.contains(&"cell://catalog/math-functions"), "{uris:?}");
+    assert!(uris.contains(&"cell://catalog/blueprint-nodes"), "{uris:?}");
+
+    let math_res = handle_message(&mut rw, json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "resources/read",
+            "params": {"uri": "cell://catalog/math-functions"}
+        }))
+        .unwrap();
+    let math_json: Value =
+        serde_json::from_str(math_res["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
+    let fn_names: Vec<&str> = math_json["functions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|f| f["name"].as_str())
+        .collect();
+    for expected in ["abs", "min", "max", "clamp", "sqrt", "pow"] {
+        assert!(fn_names.contains(&expected), "missing {expected} in {fn_names:?}");
+    }
+
+    let nodes_res = handle_message(&mut rw, json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "resources/read",
+            "params": {"uri": "cell://catalog/blueprint-nodes"}
+        }))
+        .unwrap();
+    let nodes_json: Value =
+        serde_json::from_str(nodes_res["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
+    let nodes = nodes_json["nodes"].as_array().unwrap();
+    assert!(nodes.iter().any(|n| n["template"] == "MathExpression"));
+    assert!(nodes.iter().any(|n| {
+        n["pins"]
+            .as_array()
+            .is_some_and(|pins| pins.iter().any(|p| p["direction"] == "input" || p["direction"] == "output"))
+    }));
+
+    let recipe_res = handle_message(&mut rw, json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "resources/read",
+            "params": {"uri": "cell://recipes/quickstart"}
+        }))
+        .unwrap();
+    let recipe_text = recipe_res["result"]["contents"][0]["text"].as_str().unwrap();
+    assert!(!recipe_text.contains("\"behavior.variable\""), "stale kind still in recipes");
+    assert!(recipe_text.contains("blueprint.variable"));
+
+    // 2. Verify history.undo and history.redo are exposed in tools/list.
+    let tools = handle_message(&mut rw, json!({"jsonrpc": "2.0", "id": 5, "method": "tools/list"}))
+        .unwrap();
+    let tool_names: Vec<&str> = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert!(tool_names.contains(&"history.undo"), "{tool_names:?}");
+    assert!(tool_names.contains(&"history.redo"), "{tool_names:?}");
+
+    // 3. Create project + UI asset + initial label via ui.apply_tree.
+    let created = handle_message(&mut rw, json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {"name": "project.create", "arguments": {"name": "P0AtomicProject"}}
+        }))
+        .unwrap();
+    assert_eq!(created["result"]["isError"], false, "{created}");
+    let created_body: Value =
+        serde_json::from_str(created["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let project_id = created_body["project"].as_str().unwrap().to_owned();
+
+    let asset_res = handle_message(&mut rw, json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {
+                "name": "command.batch",
+                "arguments": {
+                    "expected_revision": 0,
+                    "steps": [{
+                        "id": "ui",
+                        "command": {
+                            "command": "create_asset",
+                            "parent": {"entry": "project", "id": project_id},
+                            "name": "AtomicUI",
+                            "kind": {"custom": "ui"}
+                        }
+                    }]
+                }
+            }
+        }))
+        .unwrap();
+    assert_eq!(asset_res["result"]["isError"], false, "{asset_res}");
+    let asset_body: Value =
+        serde_json::from_str(asset_res["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let ui_asset = asset_body["outputs"]["ui"]["created_asset"].as_str().unwrap().to_owned();
+    let rev = asset_body["project_revision"].as_u64().unwrap();
+
+    let tree_res = handle_message(&mut rw, json!({
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "tools/call",
+            "params": {
+                "name": "ui.apply_tree",
+                "arguments": {
+                    "asset": ui_asset,
+                    "expected_revision": rev,
+                    "tree": {
+                        "id": "box",
+                        "widget": "VBox",
+                        "children": [{
+                            "id": "lbl",
+                            "widget": "Label",
+                            "text": "Initial"
+                        }]
+                    }
+                }
+            }
+        }))
+        .unwrap();
+    assert_eq!(tree_res["result"]["isError"], false, "{tree_res}");
+    let tree_body: Value =
+        serde_json::from_str(tree_res["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let rev = tree_body["project_revision"].as_u64().unwrap();
+    let lbl_ref = tree_body["aliases"]["lbl"]["ref"].clone();
+
+    // 4. Atomic command.batch rollback: step 0 edits label text, step 1 fails -> step 0 must revert.
+    let fail_batch = handle_message(&mut rw, json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {
+                "name": "command.batch",
+                "arguments": {
+                    "expected_revision": rev,
+                    "atomic": true,
+                    "steps": [
+                        {
+                            "id": "rename_lbl",
+                            "command": {
+                                "command": "apply_semantic_action",
+                                "asset": ui_asset,
+                                "request": {
+                                    "target": lbl_ref,
+                                    "operation": "ui.property_set",
+                                    "arguments": {
+                                        "ui.property_name": {"kind": "text", "value": "text"},
+                                        "ui.property_value": {"kind": "text", "value": "ShouldRollBack"}
+                                    }
+                                }
+                            }
+                        },
+                        {
+                            "id": "bad_op",
+                            "command": {
+                                "command": "apply_semantic_action",
+                                "asset": ui_asset,
+                                "request": {
+                                    "target": lbl_ref,
+                                    "operation": "ui.nonexistent_operation",
+                                    "arguments": {}
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        }))
+        .unwrap();
+    assert_eq!(fail_batch["result"]["isError"], true, "{fail_batch}");
+    let err_text = fail_batch["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(err_text.contains("atomic rollback reverted 1 document step(s)"), "{err_text}");
+
+    // Confirm label text is still "Initial" after atomic rollback.
+    let q_after_rb = handle_message(&mut rw, json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "agent.query",
+                "arguments": {
+                    "asset": ui_asset,
+                    "query": {"scope": lbl_ref, "kinds": [], "include_descendants": true, "cursor": null, "limit": 32},
+                    "projection": {"properties": ["ui.text", "ui.properties"]}
+                }
+            }
+        }))
+        .unwrap();
+    assert_eq!(q_after_rb["result"]["isError"], false, "{q_after_rb}");
+    let q_text = q_after_rb["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(q_text.contains("Initial"), "{q_text}");
+    assert!(!q_text.contains("ShouldRollBack"), "{q_text}");
+
+    // 5. Edit label text, then test local history.undo and history.redo.
+    let info = handle_message(&mut rw, json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "resources/read",
+            "params": {"uri": "cell://project/info"}
+        }))
+        .unwrap();
+    let info_json: Value =
+        serde_json::from_str(info["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
+    let rev = info_json["project_revision"].as_u64().unwrap();
+
+    let edit_ok = handle_message(&mut rw, json!({
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "tools/call",
+            "params": {
+                "name": "command.batch",
+                "arguments": {
+                    "expected_revision": rev,
+                    "steps": [{
+                        "id": "set_v2",
+                        "command": {
+                            "command": "apply_semantic_action",
+                            "asset": ui_asset,
+                            "request": {
+                                "target": lbl_ref,
+                                "operation": "ui.property_set",
+                                "arguments": {
+                                    "ui.property_name": {"kind": "text", "value": "text"},
+                                    "ui.property_value": {"kind": "text", "value": "Version2"}
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        }))
+        .unwrap();
+    assert_eq!(edit_ok["result"]["isError"], false, "{edit_ok}");
+
+    let undo_res = handle_message(&mut rw, json!({
+            "jsonrpc": "2.0",
+            "id": 13,
+            "method": "tools/call",
+            "params": {
+                "name": "history.undo",
+                "arguments": {"asset": ui_asset}
+            }
+        }))
+        .unwrap();
+    assert_eq!(undo_res["result"]["isError"], false, "{undo_res}");
+
+    let redo_res = handle_message(&mut rw, json!({
+            "jsonrpc": "2.0",
+            "id": 14,
+            "method": "tools/call",
+            "params": {
+                "name": "history.redo",
+                "arguments": {"asset": ui_asset}
+            }
+        }))
+        .unwrap();
+    assert_eq!(redo_res["result"]["isError"], false, "{redo_res}");
+
+    let _ = std::fs::remove_dir_all(&project_path);
+}

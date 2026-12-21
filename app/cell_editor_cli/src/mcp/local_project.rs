@@ -2,7 +2,12 @@
 //! Operates directly on local v3 document projects through the formal `ProjectDocumentSession`
 //! and `LocalTransport` without launching any GUI.
 
-use super::recipes::{RECIPES_RESOURCE_URI, quickstart_recipes_value, recipes_resource_spec};
+use super::recipes::{
+    CATALOG_BLUEPRINT_NODES_URI, CATALOG_MATH_FUNCTIONS_URI, RECIPES_RESOURCE_URI,
+    blueprint_nodes_catalog_resource_spec, blueprint_nodes_catalog_value,
+    math_functions_catalog_resource_spec, math_functions_catalog_value,
+    quickstart_recipes_value, recipes_resource_spec,
+};
 use super::{bridge_to_mcp_error, mcp_server_info};
 use crate::args::{CliArgs, Command, InputSource, ProjectSource};
 use crate::backend::{ReadRequest, Transport};
@@ -34,6 +39,7 @@ pub struct LocalProjectMcpBackend {
     path: PathBuf,
     source: ProjectSource,
     writable: bool,
+    write_session: crate::local_batch::LocalWriteSessionCache,
 }
 
 impl LocalProjectMcpBackend {
@@ -42,6 +48,7 @@ impl LocalProjectMcpBackend {
             path,
             source,
             writable,
+            write_session: crate::local_batch::LocalWriteSessionCache::new(),
         }
     }
 
@@ -85,6 +92,7 @@ impl LocalProjectMcpBackend {
         name: Option<String>,
         input: Option<&Value>,
     ) -> Result<Value, McpToolCallError> {
+        self.write_session.invalidate();
         let cli_args = self.local_cli_args(command, name);
         let bytes = match input {
             Some(value) => serde_json::to_vec(value)
@@ -112,6 +120,7 @@ impl LocalProjectMcpBackend {
     }
 
     fn run_local_read(&self, request: Request) -> Result<Value, McpToolCallError> {
+        self.write_session.invalidate();
         let checked = ReadRequest::try_from(request).map_err(bridge_to_mcp_error)?;
         let mut transport = LocalTransport::new(self.path.clone(), self.source);
         let instance = transport
@@ -144,6 +153,8 @@ impl LocalProjectMcpBackend {
                 "command.execute",
                 "command.batch",
                 "ui.apply_tree",
+                "history.undo",
+                "history.redo",
                 "project.save",
                 "command.result.get",
                 "command.result.ack",
@@ -205,14 +216,32 @@ impl LocalProjectMcpBackend {
             "command.batch" => {
                 let request = crate::local_batch::CommandBatchRequest::from_value(arguments.clone())
                     .map_err(bridge_to_mcp_error)?;
-                crate::local_batch::run_command_batch(&self.path, request)
+                self.write_session.run_command_batch(&self.path, request)
                     .map_err(bridge_to_mcp_error)
             }
             "ui.apply_tree" => {
                 let request = crate::local_batch::UiApplyTreeRequest::from_value(arguments.clone())
                     .map_err(bridge_to_mcp_error)?;
-                crate::local_batch::run_ui_apply_tree(&self.path, request)
+                self.write_session.run_ui_apply_tree(&self.path, request)
                     .map_err(bridge_to_mcp_error)
+            }
+            "history.undo" | "history.redo" => {
+                let asset_val = obj.get("asset").cloned().ok_or_else(|| {
+                    McpToolCallError::new("invalid_request", "`asset` (`asset:<uuid>`) is required")
+                })?;
+                let asset: db::AssetId =
+                    serde_json::from_value(asset_val).map_err(|err| {
+                        McpToolCallError::new("invalid_request", format!("invalid `asset`: {err}"))
+                    })?;
+                let expected_revision = obj.get("expected_revision").and_then(Value::as_u64);
+                let redo = name == "history.redo";
+                self.write_session.run_local_history_step(
+                    &self.path,
+                    asset,
+                    expected_revision,
+                    redo,
+                )
+                .map_err(bridge_to_mcp_error)
             }
             "project.save" => {
                 self.run_document_command(Command::ProjectSave, None, Some(arguments))
@@ -539,6 +568,30 @@ impl McpBackend for LocalProjectMcpBackend {
                     ui_tree
                 },
                 tool_spec(
+                    "history.undo",
+                    "Undo the last document command on a local asset through ProjectDocumentSession.",
+                    json!({
+                        "asset": {"type": "string", "description": "Target asset id (`asset:<uuid>`)."},
+                        "expected_revision": {"type": "integer", "minimum": 0, "description": "Optional current project_revision guard."}
+                    }),
+                    &["asset"],
+                    false,
+                    false,
+                    false,
+                ),
+                tool_spec(
+                    "history.redo",
+                    "Redo the last undone document command on a local asset through ProjectDocumentSession.",
+                    json!({
+                        "asset": {"type": "string", "description": "Target asset id (`asset:<uuid>`)."},
+                        "expected_revision": {"type": "integer", "minimum": 0, "description": "Optional current project_revision guard."}
+                    }),
+                    &["asset"],
+                    false,
+                    false,
+                    false,
+                ),
+                tool_spec(
                     "project.save",
                     "Explicitly save author changes through ProjectDocumentSession.",
                     json!({
@@ -598,23 +651,53 @@ impl McpBackend for LocalProjectMcpBackend {
                 let input: cell_editor_host::automation::agent_discovery::AgentQueryInput =
                     serde_json::from_value(arguments)
                         .map_err(|err| McpToolCallError::new("invalid_request", err.to_string()))?;
-                crate::local_document::run_projected_query(
-                    &self.path,
-                    self.source,
-                    self.writable,
-                    input,
-                )
-                .map_err(bridge_to_mcp_error)
+                if let Some(session) = self.write_session.cached_session() {
+                    crate::local_document::run_projected_query_with_session(
+                        &session,
+                        self.source,
+                        self.writable,
+                        input,
+                    )
+                    .map_err(bridge_to_mcp_error)
+                } else {
+                    crate::local_document::run_projected_query(
+                        &self.path,
+                        self.source,
+                        self.writable,
+                        input,
+                    )
+                    .map_err(bridge_to_mcp_error)
+                }
             }
             "preview.screenshot" => {
                 let request:
                     cell_editor_host::automation::headless_preview::HeadlessUiPreviewRequest =
                     serde_json::from_value(arguments)
                         .map_err(|err| McpToolCallError::new("invalid_request", err.to_string()))?;
-                crate::local_document::run_headless_ui_preview(&self.path, self.source, request)
+                if let Some(session) = self.write_session.cached_session() {
+                    crate::local_document::run_headless_ui_preview_with_session(
+                        &session,
+                        self.source,
+                        request,
+                    )
                     .map_err(bridge_to_mcp_error)
+                } else {
+                    crate::local_document::run_headless_ui_preview(&self.path, self.source, request)
+                        .map_err(bridge_to_mcp_error)
+                }
             }
-            "project.info" => self.run_document_command(Command::ProjectInfo, None, None),
+            "project.info" => {
+                if let Some(session) = self.write_session.cached_session() {
+                    crate::local_document::project_info_with_session(
+                        &session,
+                        &self.path,
+                        self.source,
+                    )
+                    .map_err(bridge_to_mcp_error)
+                } else {
+                    self.run_document_command(Command::ProjectInfo, None, None)
+                }
+            }
             "asset.list" => self.run_document_command(Command::AssetList, None, Some(&arguments)),
             "project.catalog" => {
                 let query = obj.get("query").ok_or_else(|| {
@@ -669,6 +752,7 @@ impl McpBackend for LocalProjectMcpBackend {
                 self.run_local_read(Request::Entrypoint { query: parsed })
             }
             "project.create" | "command.execute" | "command.batch" | "ui.apply_tree"
+            | "history.undo" | "history.redo"
             | "project.save" | "command.result.get" | "command.result.ack"
             | "project.compact" => self.call_write_tool(name, &arguments, obj),
             _ => Err(McpToolCallError::new(
@@ -702,6 +786,8 @@ impl McpBackend for LocalProjectMcpBackend {
                 mime_type: Some("application/json".into()),
             },
             recipes_resource_spec(),
+            math_functions_catalog_resource_spec(),
+            blueprint_nodes_catalog_resource_spec(),
         ])
     }
 
@@ -709,8 +795,21 @@ impl McpBackend for LocalProjectMcpBackend {
         let value = match uri {
             "cell://capabilities" => self.capabilities_value(),
             "cell://agent/capabilities" => self.agent_capabilities_value(),
-            "cell://project/info" => self.run_document_command(Command::ProjectInfo, None, None)?,
+            "cell://project/info" => {
+                if let Some(session) = self.write_session.cached_session() {
+                    crate::local_document::project_info_with_session(
+                        &session,
+                        &self.path,
+                        self.source,
+                    )
+                    .map_err(bridge_to_mcp_error)?
+                } else {
+                    self.run_document_command(Command::ProjectInfo, None, None)?
+                }
+            }
             RECIPES_RESOURCE_URI => quickstart_recipes_value(),
+            CATALOG_MATH_FUNCTIONS_URI => math_functions_catalog_value(),
+            CATALOG_BLUEPRINT_NODES_URI => blueprint_nodes_catalog_value(),
             _ => {
                 return Err(McpToolCallError::new(
                     "not_found",

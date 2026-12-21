@@ -204,6 +204,75 @@ pub(super) fn run_projected_query(
     Ok(value)
 }
 
+pub(crate) fn run_projected_query_with_session(
+    session: &cell_project::ProjectDocumentProjectHandle,
+    source: ProjectSource,
+    write: bool,
+    input: cell_editor_host::automation::agent_discovery::AgentQueryInput,
+) -> Reply {
+    let doc_source = match source {
+        ProjectSource::Author => ProjectDocumentSource::Author,
+        ProjectSource::Saved => ProjectDocumentSource::Saved,
+    };
+    let force_read_only = !(write && source == ProjectSource::Author);
+    let value = pollster::block_on(async {
+        let snapshot = match doc_source {
+            ProjectDocumentSource::Author => session.open_document(input.asset).await?,
+            ProjectDocumentSource::Saved => {
+                let saved = session.open_saved_document(input.asset).await?;
+                session.recheck_saved_document(saved.baseline).await?;
+                saved
+            }
+        };
+        let domain_query = ProjectDomainQuery {
+            schema_version: cell_semantics::SEMANTIC_SCHEMA_VERSION,
+            asset: input.asset,
+            query: input.query,
+        };
+        let view = session
+            .query_projected_document(snapshot.baseline, domain_query, input.projection)
+            .await?;
+        cell_editor_host::automation::agent_discovery::projected_value(view, force_read_only)
+    })?;
+    encode_bounded(&value, MAX_RESULT_BYTES)?;
+    Ok(value)
+}
+
+pub(crate) fn run_headless_ui_preview_with_session(
+    session: &cell_project::ProjectDocumentProjectHandle,
+    source: ProjectSource,
+    request: cell_editor_host::automation::headless_preview::HeadlessUiPreviewRequest,
+) -> Reply {
+    request.validate()?;
+    let doc_source = match source {
+        ProjectSource::Author => ProjectDocumentSource::Author,
+        ProjectSource::Saved => ProjectDocumentSource::Saved,
+    };
+    let value = pollster::block_on(
+        cell_editor_host::automation::headless_preview::render_session_ui_preview(
+            session.as_ref(),
+            doc_source,
+            &request,
+        ),
+    )?;
+    encode_bounded(&value, MAX_RESULT_BYTES)?;
+    Ok(value)
+}
+
+pub(crate) fn project_info_with_session(
+    session: &cell_project::ProjectDocumentProjectHandle,
+    path: &Path,
+    source: ProjectSource,
+) -> Reply {
+    let doc_source = match source {
+        ProjectSource::Author => ProjectDocumentSource::Author,
+        ProjectSource::Saved => ProjectDocumentSource::Saved,
+    };
+    let value = project_info(session, path, doc_source)?;
+    encode_bounded(&value, MAX_RESULT_BYTES)?;
+    Ok(value)
+}
+
 /// Render a local `{"custom": "ui"}` asset completely offscreen via EUI's CPU rasterizer
 /// without launching a GUI window, returning an MCP-ready PNG image payload + widget bounds.
 pub(super) fn run_headless_ui_preview(

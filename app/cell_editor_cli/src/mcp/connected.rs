@@ -1,7 +1,12 @@
 //! Connected MCP backend targeting a running GUI Editor (`--instance`) or
 //! windowless session Host (`--session`).
 
-use super::recipes::{RECIPES_RESOURCE_URI, quickstart_recipes_value, recipes_resource_spec};
+use super::recipes::{
+    CATALOG_BLUEPRINT_NODES_URI, CATALOG_MATH_FUNCTIONS_URI, RECIPES_RESOURCE_URI,
+    blueprint_nodes_catalog_resource_spec, blueprint_nodes_catalog_value,
+    math_functions_catalog_resource_spec, math_functions_catalog_value,
+    quickstart_recipes_value, recipes_resource_spec,
+};
 use super::{bridge_to_mcp_error, mcp_server_info};
 use cell_editor_host::automation::{
     self, BridgeError, HostKind, Instance, Request,
@@ -289,12 +294,20 @@ impl McpBackend for ConnectedMcpBackend {
                 mime_type: Some("application/json".into()),
             },
             recipes_resource_spec(),
+            math_functions_catalog_resource_spec(),
+            blueprint_nodes_catalog_resource_spec(),
         ])
     }
 
     fn read_resource(&mut self, uri: &str) -> Result<(String, String), McpToolCallError> {
-        if uri == RECIPES_RESOURCE_URI {
-            let text = serde_json::to_string_pretty(&quickstart_recipes_value())
+        let static_resource = match uri {
+            RECIPES_RESOURCE_URI => Some(quickstart_recipes_value()),
+            CATALOG_MATH_FUNCTIONS_URI => Some(math_functions_catalog_value()),
+            CATALOG_BLUEPRINT_NODES_URI => Some(blueprint_nodes_catalog_value()),
+            _ => None,
+        };
+        if let Some(value) = static_resource {
+            let text = serde_json::to_string_pretty(&value)
                 .map_err(|err| McpToolCallError::new("internal", err.to_string()))?;
             return Ok(("application/json".into(), text));
         }

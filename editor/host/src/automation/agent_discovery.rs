@@ -251,7 +251,175 @@ pub fn projected_value(
     }
     value["schema_cache_key"] = json!(cache_key);
     value["schema_visibility"] = json!({"read_only":force_read_only,"facade":"cli-domain-v1","source_ref_is_not_visible_hash":true,"grants_must_be_rechecked":true});
+    enrich_projected_blueprint_nodes(&mut value);
     Ok(value)
+}
+
+/// Surface derived observability fields on `blueprint.handler` nodes (such as
+/// `behavior.host_event`, `behavior.target`, and `blueprint.entry_node`) directly
+/// at the agent query facade without altering core incremental byte budgets.
+fn enrich_projected_blueprint_nodes(value: &mut Value) {
+    let Some(nodes) = value.get_mut("nodes").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for node in nodes {
+        let kind = node
+            .pointer("/reference/kind")
+            .or_else(|| node.get("kind"))
+            .and_then(Value::as_str);
+        if kind != Some("blueprint.handler") {
+            continue;
+        }
+        let doc = node
+            .pointer("/reference/identity/document")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let def_prefix = node
+            .pointer("/reference/identity/path")
+            .and_then(Value::as_str)
+            .and_then(|p| p.split("/handlers/").next())
+            .map(str::to_owned);
+        let decl_raw = node
+            .pointer("/properties/behavior.declaration/value/value")
+            .or_else(|| node.pointer("/properties/behavior.declaration/value"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let Some(decl_raw) = decl_raw else {
+            continue;
+        };
+        let Ok(decl) = serde_json::from_str::<Value>(&decl_raw) else {
+            continue;
+        };
+        let Some(props) = node.get_mut("properties").and_then(Value::as_object_mut) else {
+            continue;
+        };
+        if !props.contains_key("behavior.host_event") {
+            if let Some(host_event) = decl.get("host_event").and_then(Value::as_str) {
+                props.insert(
+                    "behavior.host_event".into(),
+                    json!({
+                        "value": {"kind": "text", "value": host_event},
+                        "mutable": false,
+                        "sensitive": false
+                    }),
+                );
+            }
+        }
+        if let (Some(doc), Some(def_prefix)) = (doc, def_prefix) {
+            if !props.contains_key("blueprint.entry_node") {
+                if let (Some(graph), Some(entry)) = (
+                    decl.get("graph").and_then(Value::as_str),
+                    decl.get("entry").and_then(Value::as_str),
+                ) {
+                    props.insert(
+                        "blueprint.entry_node".into(),
+                        json!({
+                            "value": {
+                                "kind": "reference",
+                                "value": {
+                                    "kind": "blueprint.node",
+                                    "identity": {
+                                        "identity": "document_path",
+                                        "document": doc,
+                                        "path": format!("{def_prefix}/graphs/{graph}/nodes/{entry}")
+                                    }
+                                }
+                            },
+                            "mutable": false,
+                            "sensitive": false
+                        }),
+                    );
+                }
+            }
+            if !props.contains_key("behavior.target") {
+                if let Some(target) = decl.get("target").and_then(Value::as_str) {
+                    props.insert(
+                        "behavior.target".into(),
+                        json!({
+                            "value": {
+                                "kind": "reference",
+                                "value": {
+                                    "kind": "blueprint.binding",
+                                    "identity": {
+                                        "identity": "document_path",
+                                        "document": doc,
+                                        "path": format!("{def_prefix}/bindings/{target}")
+                                    }
+                                }
+                            },
+                            "mutable": false,
+                            "sensitive": false
+                        }),
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Auto-generated catalog of built-in functions supported by `MathExpression`.
+pub fn math_functions_catalog_value() -> Value {
+    let functions: Vec<Value> = blueprint_definition::math_expression_builtins()
+        .iter()
+        .map(|spec| {
+            json!({
+                "name": spec.name,
+                "aliases": spec.aliases,
+                "arity": spec.arity,
+                "category": spec.category,
+                "signature": spec.signature,
+            })
+        })
+        .collect();
+    json!({
+        "schema_version": 1,
+        "count": functions.len(),
+        "syntax_modes": {
+            "expression": "Standard expression mode (e.g. `clamp(abs(x - h), 0, 10)` or `a * x^2 + b * x + c`). Supports all listed functions, multi-character identifiers, comparisons, and boolean operators.",
+            "equation": r"Equation/LaTeX mode (e.g. `y = ax^2 + bx + c` or `y = \frac{1}{2}x^2`). Single-letter implicit multiplication applies; use expression mode when calling multi-letter functions like abs/min/max/clamp."
+        },
+        "functions": functions,
+    })
+}
+
+/// Auto-generated catalog of `NodeTemplate` entries with static pin signatures and directions.
+pub fn blueprint_nodes_catalog_value() -> Value {
+    let nodes: Vec<Value> = blueprint_definition::NodeTemplate::ALL
+        .iter()
+        .map(|&template| {
+            let pins: Vec<Value> = template
+                .pins()
+                .iter()
+                .map(|pin| {
+                    let direction = match pin.direction {
+                        blueprint_definition::PinDirection::Input => "input",
+                        blueprint_definition::PinDirection::Output => "output",
+                    };
+                    json!({
+                        "id": pin.id,
+                        "label": pin.label,
+                        "type": format!("{:?}", pin.data_type),
+                        "direction": direction,
+                    })
+                })
+                .collect();
+            json!({
+                "template": format!("{template:?}"),
+                "title": template.title(),
+                "category": format!("{:?}", template.category()),
+                "description": template.description(),
+                "dynamic_signature": template.has_dynamic_signature(),
+                "requires_definition_context": template.requires_definition_context(),
+                "is_event_entry": template.is_event_entry(),
+                "pins": pins,
+            })
+        })
+        .collect();
+    json!({
+        "schema_version": 1,
+        "count": nodes.len(),
+        "nodes": nodes,
+    })
 }
 
 /// The manifest records why known features are unavailable in this concrete client.

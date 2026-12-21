@@ -4,6 +4,8 @@ use cell_editor_protocol::mcp::McpResourceSpec;
 use serde_json::{Value, json};
 
 pub(super) const RECIPES_RESOURCE_URI: &str = "cell://recipes/quickstart";
+pub(super) const CATALOG_MATH_FUNCTIONS_URI: &str = "cell://catalog/math-functions";
+pub(super) const CATALOG_BLUEPRINT_NODES_URI: &str = "cell://catalog/blueprint-nodes";
 
 pub(super) fn recipes_resource_spec() -> McpResourceSpec {
     McpResourceSpec {
@@ -15,6 +17,38 @@ pub(super) fn recipes_resource_spec() -> McpResourceSpec {
         ),
         mime_type: Some("application/json".into()),
     }
+}
+
+pub(super) fn math_functions_catalog_resource_spec() -> McpResourceSpec {
+    McpResourceSpec {
+        uri: CATALOG_MATH_FUNCTIONS_URI.into(),
+        name: "MathExpression Built-in Functions Catalog".into(),
+        description: Some(
+            "Auto-generated catalog of all built-in functions, aliases, arities, and syntax modes supported by MathExpression nodes."
+                .into(),
+        ),
+        mime_type: Some("application/json".into()),
+    }
+}
+
+pub(super) fn blueprint_nodes_catalog_resource_spec() -> McpResourceSpec {
+    McpResourceSpec {
+        uri: CATALOG_BLUEPRINT_NODES_URI.into(),
+        name: "Blueprint Node Templates Catalog".into(),
+        description: Some(
+            "Auto-generated catalog of all Blueprint NodeTemplate definitions, categories, and static pin signatures with explicit input/output directions."
+                .into(),
+        ),
+        mime_type: Some("application/json".into()),
+    }
+}
+
+pub(super) fn math_functions_catalog_value() -> Value {
+    cell_editor_host::automation::agent_discovery::math_functions_catalog_value()
+}
+
+pub(super) fn blueprint_nodes_catalog_value() -> Value {
+    cell_editor_host::automation::agent_discovery::blueprint_nodes_catalog_value()
 }
 
 pub(super) fn quickstart_recipes_value() -> Value {
@@ -52,15 +86,20 @@ pub(super) fn quickstart_recipes_value() -> Value {
     let sv_num = |n: f64| json!({"kind": "number", "value": n});
     let sv_list = |items: Vec<Value>| json!({"kind": "list", "value": items});
     let sv_obj = |obj: Value| json!({"kind": "object", "value": obj});
-    let sem_ref = |kind: &str, uuid: &str| {
+    let doc_ref = |kind: &str, doc_uuid: &str, path: &str| {
         json!({
             "kind": kind,
-            "identity": {"identity": "persistent", "id": uuid}
+            "identity": {
+                "identity": "document_path",
+                "document": doc_uuid,
+                "path": path
+            }
         })
     };
-    let sv_ref = |kind: &str, uuid: &str| {
-        json!({"kind": "reference", "value": sem_ref(kind, uuid)})
+    let sv_doc_ref = |kind: &str, doc_uuid: &str, path: &str| {
+        json!({"kind": "reference", "value": doc_ref(kind, doc_uuid, path)})
     };
+    let sample_doc = "00000000-0000-4000-8000-000000000001";
 
     let slider_edits = sv_list(vec![
         sv_obj(json!({"ui.key": sv_text("attribute.min"), "ui.value": sv_text("-3")})),
@@ -79,7 +118,7 @@ pub(super) fn quickstart_recipes_value() -> Value {
                 "asset": "asset:<uuid>",
                 "request": {
                     "request_id": "semreq:00000000-0000-4000-8000-000000000002",
-                    "target": sem_ref("ui.widget.layout", "00000000-0000-4000-8000-000000000010"),
+                    "target": doc_ref("ui.widget", sample_doc, "ui/widget/uinode:<slider-uuid>"),
                     "operation": "ui.properties_set",
                     "arguments": {
                         "ui.edits": slider_edits
@@ -92,7 +131,7 @@ pub(super) fn quickstart_recipes_value() -> Value {
     });
 
     let variable_initial_value = json!({
-        "notes": "Target the behavior.variable SemanticRef (or create via behavior.variable_create on the behavior.definition ref). Behavior default values use SemanticValue object {\"behavior.kind\": {\"kind\": \"text\", \"value\": \"number\"}, \"behavior.value\": {\"kind\": \"number\", \"value\": 1.0}} (or boolean/string/integer/null).",
+        "notes": "Target the blueprint.variable SemanticRef (document_path identity `behavior/bpdef:<def>/variables/bpvariable:<var>`, created via behavior.variable_create on the blueprint.definition ref). Behavior default values use SemanticValue object {\"behavior.kind\": {\"kind\": \"text\", \"value\": \"number\"}, \"behavior.value\": {\"kind\": \"number\", \"value\": 1.0}} (or boolean/string/integer/null).",
         "tool": "command.execute",
         "arguments": {
             "expected_revision": 2,
@@ -102,7 +141,7 @@ pub(super) fn quickstart_recipes_value() -> Value {
                 "asset": "asset:<uuid>",
                 "request": {
                     "request_id": "semreq:00000000-0000-4000-8000-000000000003",
-                    "target": sem_ref("behavior.variable", "00000000-0000-4000-8000-000000000020"),
+                    "target": doc_ref("blueprint.variable", sample_doc, "behavior/bpdef:<def-uuid>/variables/bpvariable:<var-uuid>"),
                     "operation": "behavior.variable_set",
                     "arguments": {
                         "behavior.name": sv_text("param_a"),
@@ -154,7 +193,7 @@ pub(super) fn quickstart_recipes_value() -> Value {
                 "asset": "asset:<uuid>",
                 "request": {
                     "request_id": "semreq:00000000-0000-4000-8000-000000000004",
-                    "target": sem_ref("ui.widget.layout", "00000000-0000-4000-8000-000000000030"),
+                    "target": doc_ref("ui.widget", sample_doc, "ui/widget/uinode:<plot-node-uuid>"),
                     "operation": "ui.plot_curve_create",
                     "arguments": {
                         "ui.curve": plot_curve_obj
@@ -168,7 +207,7 @@ pub(super) fn quickstart_recipes_value() -> Value {
 
     let graph_aliases = sv_list(vec![sv_obj(json!({
         "behavior.alias": sv_text("handler"),
-        "behavior.reference": sv_ref("blueprint.node", "00000000-0000-4000-8000-000000000041")
+        "behavior.reference": sv_doc_ref("blueprint.node", sample_doc, "behavior/bpdef:<def-uuid>/graphs/bpgraph:<graph-uuid>/nodes/bpnode:<entry-node-uuid>")
     }))]);
     let graph_actions = sv_list(vec![
         sv_obj(json!({
@@ -176,7 +215,7 @@ pub(super) fn quickstart_recipes_value() -> Value {
             "behavior.alias": sv_text("set_var"),
             "behavior.arguments": sv_obj(json!({
                 "behavior.local_kind": sv_text("variable_set"),
-                "behavior.target": sv_ref("behavior.variable", "00000000-0000-4000-8000-000000000020")
+                "behavior.target": sv_doc_ref("blueprint.variable", sample_doc, "behavior/bpdef:<def-uuid>/variables/bpvariable:<var-uuid>")
             }))
         })),
         sv_obj(json!({
@@ -204,7 +243,7 @@ pub(super) fn quickstart_recipes_value() -> Value {
                 "asset": "asset:<uuid>",
                 "request": {
                     "request_id": "semreq:00000000-0000-4000-8000-000000000005",
-                    "target": sem_ref("blueprint.graph", "00000000-0000-4000-8000-000000000040"),
+                    "target": doc_ref("blueprint.graph", sample_doc, "behavior/bpdef:<def-uuid>/graphs/bpgraph:<graph-uuid>"),
                     "operation": "behavior.graph_actions",
                     "arguments": {
                         "behavior.aliases": graph_aliases,
@@ -284,7 +323,7 @@ pub(super) fn quickstart_recipes_value() -> Value {
     });
 
     let command_batch = json!({
-        "notes": "Execute 1..=64 commands in one session with automatic project_revision/document_revision chaining and auto-generated command_id/request_id. Reference earlier step outputs via {\"$ref\": \"<step_id>\", \"$path\": \"/created_by_kind/<kind>/0/ref\"} or string interpolation \"${<step_id>:/created_asset}\".",
+        "notes": "Execute 1..=64 commands in one session with automatic project_revision/document_revision chaining, atomic rollback on failure (default atomic: true), and auto-generated command_id/request_id. Reference earlier step outputs via {\"$ref\": \"<step_id>\", \"$path\": \"/created_by_kind/<kind>/0/ref\"} or string interpolation \"${<step_id>:/created_asset}\".",
         "tool": "command.batch",
         "arguments": {
             "expected_revision": 0,
@@ -310,7 +349,7 @@ pub(super) fn quickstart_recipes_value() -> Value {
 
     json!({
         "schema_version": 1,
-        "summary": "Minimal runnable JSON recipes for common Cell local/session MCP authoring tasks. Prefer ui.apply_tree for building UI trees and command.batch for chaining multiple commands. All SemanticActionRequest values use internally-tagged SemanticValue wrappers (kind: text|number|bool|null|list|object|reference, value: ...).",
+        "summary": "Minimal runnable JSON recipes for common Cell local/session MCP authoring tasks. Read cell://catalog/blueprint-nodes for all Blueprint NodeTemplates & pin directions and cell://catalog/math-functions for all MathExpression built-in functions. Prefer ui.apply_tree (plain-JSON properties & slot) for UI trees and command.batch (atomic by default) for chaining edits. Document-scoped nodes (ui.widget, blueprint.*) use document_path SemanticRef identities.",
         "recipes": {
             "create_ui_asset": create_ui_asset,
             "ui_apply_tree": ui_apply_tree,

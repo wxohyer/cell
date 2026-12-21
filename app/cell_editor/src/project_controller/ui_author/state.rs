@@ -300,6 +300,29 @@ impl UiControllerState {
             }
         }
     }
+
+    pub(in crate::project_controller) fn advance_revision_for_embedded_blueprint(
+        &mut self,
+        asset: AssetId,
+        from_revision: ProjectRevision,
+        to_revision: ProjectRevision,
+        after_document_revision: Option<u64>,
+        dirty: bool,
+    ) {
+        if let Some(snapshot) = self.snapshot.as_mut()
+            && snapshot.asset == asset
+            && snapshot.project_revision == from_revision
+        {
+            let snapshot = Arc::make_mut(snapshot);
+            snapshot.project_revision = to_revision;
+            if let Some(doc_rev) = after_document_revision {
+                snapshot.document_revision = doc_rev;
+            }
+            snapshot.dirty = dirty;
+            self.error = None;
+            self.refresh_requested = false;
+        }
+    }
 }
 #[cfg(test)]
 impl UiControllerState {

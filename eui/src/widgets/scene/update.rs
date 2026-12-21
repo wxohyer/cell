@@ -1021,6 +1021,9 @@ impl UiScene {
             if let Some(request) = &transaction.accessibility {
                 self.dispatch_queued_accessibility(request, &mut frame, &mut scratch, &mut announced_focus);
             }
+            if !scratch.clipboard_intents.is_empty() && self.overlay_keyboard_owner.is_some() {
+                self.refresh_overlay_keyboard_owner();
+            }
             self.resolve_clipboard_intents(&mut frame, &mut scratch);
 
             let capture_surface = scratch

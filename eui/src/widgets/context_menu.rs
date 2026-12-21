@@ -1395,6 +1395,11 @@ impl Widget for ContextMenu {
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
             focus_policy: if self.visible { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            activation_focus_policy: if self.capture_keyboard {
+                crate::ActivationFocusPolicy::Preserve
+            } else {
+                crate::ActivationFocusPolicy::Default
+            },
             visibility: {
 
         if self.visible {

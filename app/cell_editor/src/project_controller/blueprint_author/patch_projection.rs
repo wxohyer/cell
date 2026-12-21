@@ -144,6 +144,142 @@ pub(super) fn apply_geometry_patches(
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UiAuthoringRecordSegment {
+    kind: String,
+    value: serde_json::Value,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "presence", rename_all = "snake_case", deny_unknown_fields)]
+enum UiAuthoringRecordValue {
+    Missing,
+    Present { value: serde_json::Value },
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UiAuthoringRecordWitness {
+    path: Vec<UiAuthoringRecordSegment>,
+    record: UiAuthoringRecordValue,
+}
+
+fn parse_ui_blueprint_definition_key(
+    path: &[UiAuthoringRecordSegment],
+) -> Option<blueprint_editor::BlueprintDefinitionRecordKey> {
+    let [s0, s1, s2, s3] = path else {
+        return None;
+    };
+    if s0.kind != "key"
+        || s0.value.as_str() != Some("attachment")
+        || s1.kind != "key"
+        || s1.value.as_str() != Some("source")
+        || s2.kind != "key"
+        || s2.value.as_str() != Some("definition")
+        || s3.kind != "blueprint"
+    {
+        return None;
+    }
+    serde_json::from_value(s3.value.clone()).ok()
+}
+
+pub(in crate::project_controller) fn decode_ui_blueprint_record_change(
+    expected_asset: Option<AssetId>,
+    change: &SemanticChange,
+) -> Option<(
+    blueprint_editor::BlueprintDefinitionRecordKey,
+    Option<serde_json::Value>,
+    Option<serde_json::Value>,
+)> {
+    let SemanticChange::PropertyChanged {
+        target,
+        property,
+        before: Some(SemanticValue::Text(before)),
+        after: Some(SemanticValue::Text(after)),
+    } = change
+    else {
+        return None;
+    };
+    if property.as_str() != "ui.authoring_record" || target.kind.as_str() != "ui.authoring_record" {
+        return None;
+    }
+    let cell_semantics::SemanticIdentity::DocumentPath { document, path } = &target.identity else {
+        return None;
+    };
+    if expected_asset.is_some_and(|asset| *document != asset.into_raw())
+        || !path.as_str().starts_with("ui/authoring-records/")
+    {
+        return None;
+    }
+    let before: UiAuthoringRecordWitness = serde_json::from_str(before).ok()?;
+    let after: UiAuthoringRecordWitness = serde_json::from_str(after).ok()?;
+    let before_key = parse_ui_blueprint_definition_key(&before.path)?;
+    let after_key = parse_ui_blueprint_definition_key(&after.path)?;
+    if before_key != after_key {
+        return None;
+    }
+    let into_opt = |record: UiAuthoringRecordValue| match record {
+        UiAuthoringRecordValue::Missing => None,
+        UiAuthoringRecordValue::Present { value } => Some(value),
+    };
+    Some((before_key, into_opt(before.record), into_opt(after.record)))
+}
+
+fn is_blueprint_semantic_kind(kind: &str) -> bool {
+    kind.starts_with("blueprint.") || kind.starts_with("behavior.")
+}
+
+pub(in crate::project_controller) fn is_pure_blueprint_semantic_diff(
+    diff: &cell_semantics::SemanticDiff,
+) -> bool {
+    !diff.changes.is_empty()
+        && diff.changes.iter().all(|change| {
+            if decode_ui_blueprint_record_change(None, change).is_some() {
+                return true;
+            }
+            match change {
+                cell_semantics::SemanticChange::NodeUpdated { before, after } => {
+                    is_blueprint_semantic_kind(before.reference.kind.as_str())
+                        && is_blueprint_semantic_kind(after.reference.kind.as_str())
+                }
+                cell_semantics::SemanticChange::NodeEnabledChanged { target, .. }
+                | cell_semantics::SemanticChange::NodeRemoved { target }
+                | cell_semantics::SemanticChange::PropertyChanged { target, .. } => {
+                    is_blueprint_semantic_kind(target.kind.as_str())
+                }
+                cell_semantics::SemanticChange::NodeAdded { node } => {
+                    is_blueprint_semantic_kind(node.reference.kind.as_str())
+                }
+                cell_semantics::SemanticChange::RelationAdded { relation }
+                | cell_semantics::SemanticChange::RelationRemoved { relation } => {
+                    is_blueprint_semantic_kind(relation.source.kind.as_str())
+                        && is_blueprint_semantic_kind(relation.target.kind.as_str())
+                }
+            }
+        })
+}
+
+pub(in crate::project_controller) fn is_pure_blueprint_semantic_diff_without_library_import(
+    diff: &cell_semantics::SemanticDiff,
+) -> bool {
+    is_pure_blueprint_semantic_diff(diff)
+        && diff.changes.iter().all(|change| {
+            if let Some((key, _, _)) = decode_ui_blueprint_record_change(None, change) {
+                !matches!(
+                    key,
+                    blueprint_editor::BlueprintDefinitionRecordKey::LibraryImport(_)
+                )
+            } else {
+                !matches!(
+                    change,
+                    cell_semantics::SemanticChange::PropertyChanged { property, .. }
+                        if property.as_str().contains("library_import")
+                )
+            }
+        })
+}
+
 pub(super) fn verified_geometry_patches(
     baseline: &BlueprintAuthorSnapshot,
     graph: &blueprint_editor::BlueprintWorkingGraph,
@@ -153,8 +289,10 @@ pub(super) fn verified_geometry_patches(
     let mut nodes = BTreeMap::new();
     let mut groups = BTreeSet::new();
     let mut axes = BTreeSet::new();
-    #[allow(unused_mut)] // Embedded UI aliases are available on memory-authoring builds.
-    let mut ui_fields = false;
+    let GraphTarget::Definition {
+        graph: baseline_graph,
+        ..
+    } = baseline.graph;
     for change in changes {
         match change {
             cell_project::ProjectChange::WorkingCopyChanged { asset, .. }
@@ -286,6 +424,68 @@ pub(super) fn verified_geometry_patches(
                             }
                             groups.insert(before.id);
                         }
+                        "ui.authoring_record" => {
+                            let (key, before_val, after_val) =
+                                decode_ui_blueprint_record_change(Some(baseline.asset), change)?;
+                            match key {
+                                blueprint_editor::BlueprintDefinitionRecordKey::Presentation(
+                                    target_graph,
+                                    node,
+                                ) => {
+                                    if target_graph != baseline_graph {
+                                        return None;
+                                    }
+                                    let before_pres = before_val
+                                        .map(serde_json::from_value::<
+                                            blueprint_editor::NodePresentation,
+                                        >)
+                                        .transpose()
+                                        .ok()?;
+                                    if baseline.document.presentation.nodes.get(&node)
+                                        != before_pres.as_ref()
+                                    {
+                                        return None;
+                                    }
+                                    let after_pres = after_val
+                                        .map(serde_json::from_value::<
+                                            blueprint_editor::NodePresentation,
+                                        >)
+                                        .transpose()
+                                        .ok()?;
+                                    if graph.node_presentation_override(node) != after_pres.as_ref()
+                                    {
+                                        return None;
+                                    }
+                                    nodes.insert(node, after_pres.is_some());
+                                }
+                                blueprint_editor::BlueprintDefinitionRecordKey::Group(
+                                    target_graph,
+                                    group_id,
+                                ) => {
+                                    if target_graph != baseline_graph {
+                                        return None;
+                                    }
+                                    let before_group: blueprint_editor::CollapsedGroup =
+                                        serde_json::from_value(before_val?).ok()?;
+                                    if baseline.document.presentation.groups.get(&group_id)
+                                        != Some(&before_group)
+                                    {
+                                        return None;
+                                    }
+                                    let after_group: blueprint_editor::CollapsedGroup =
+                                        serde_json::from_value(after_val?).ok()?;
+                                    let mut geometry_only = before_group.clone();
+                                    geometry_only.position = after_group.position;
+                                    if geometry_only != after_group
+                                        || graph.group(group_id) != Some(&after_group)
+                                    {
+                                        return None;
+                                    }
+                                    groups.insert(group_id);
+                                }
+                                _ => return None,
+                            }
+                        }
                         _ => return None,
                     }
                 }
@@ -296,10 +496,7 @@ pub(super) fn verified_geometry_patches(
     if axes.iter().any(|(node, _)| !nodes.contains_key(node)) {
         return None;
     }
-    if nodes.is_empty() && groups.is_empty() && !ui_fields {
-        return None;
-    }
-    if ui_fields && (!nodes.is_empty() || !groups.is_empty()) {
+    if nodes.is_empty() && groups.is_empty() {
         return None;
     }
     let mut node_patches = Vec::with_capacity(nodes.len());
@@ -477,6 +674,114 @@ pub(super) fn verified_content_patches(
                         }
                     }
                     _ => unreachable!(),
+                }
+            } else if let Some((
+                blueprint_editor::BlueprintDefinitionRecordKey::Node(target_graph, id),
+                Some(before_val),
+                Some(after_val),
+            )) = decode_ui_blueprint_record_change(Some(baseline.asset), change)
+            {
+                let GraphTarget::Definition {
+                    graph: baseline_graph,
+                    ..
+                } = baseline.graph;
+                if target_graph != baseline_graph
+                    || before_val.get("previous") != after_val.get("previous")
+                    || before_val.get("next") != after_val.get("next")
+                {
+                    return None;
+                }
+                let Ok(before_node) = serde_json::from_value::<blueprint_editor::NodeData>(
+                    before_val.get("value")?.clone(),
+                ) else {
+                    return None;
+                };
+                let Ok(after_node) = serde_json::from_value::<blueprint_editor::NodeData>(
+                    after_val.get("value")?.clone(),
+                ) else {
+                    return None;
+                };
+                let Some(old) = baseline.document.node(id) else {
+                    return None;
+                };
+                let Some(new) = graph.node(id) else {
+                    return None;
+                };
+                if before_node.id != id
+                    || after_node.id != id
+                    || before_node.template != old.template
+                    || after_node.template != old.template
+                    || new.template != old.template
+                    || before_node.pins != after_node.pins
+                    || new.pins.len() != old.pin_count()
+                    || new
+                        .pins
+                        .iter()
+                        .enumerate()
+                        .any(|(index, pin)| old.pin_id(index) != Some(*pin))
+                    || before_node.dynamic_pins != after_node.dynamic_pins
+                    || new.dynamic_pins != old.dynamic_pins
+                    || before_node.format_text_arguments != after_node.format_text_arguments
+                    || new.format_text_arguments != old.format_text_arguments
+                    || graph.node_presentation_override(id)
+                        != baseline.document.presentation.nodes.get(&id)
+                {
+                    return None;
+                }
+                let patch = patches.entry(id).or_insert(BlueprintContentNodePatch {
+                    id,
+                    title: None,
+                    enabled: None,
+                    property: None,
+                });
+                let mut changed_any = false;
+                if before_node.title != after_node.title {
+                    if before_node.title != old.title
+                        || after_node.title != new.title
+                        || patch
+                            .title
+                            .replace((before_node.title, after_node.title))
+                            .is_some()
+                    {
+                        return None;
+                    }
+                    changed_any = true;
+                }
+                if before_node.enabled != after_node.enabled {
+                    if matches!(
+                        old.template,
+                        blueprint_editor::NodeTemplate::FunctionEntry
+                            | blueprint_editor::NodeTemplate::Return
+                    ) || before_node.enabled != old.enabled
+                        || after_node.enabled != new.enabled
+                        || patch
+                            .enabled
+                            .replace((before_node.enabled, after_node.enabled))
+                            .is_some()
+                    {
+                        return None;
+                    }
+                    changed_any = true;
+                }
+                if !property_image_matches(&before_node.property, &after_node.property) {
+                    if !property_image_matches(&before_node.property, &old.property)
+                        || !property_image_matches(&after_node.property, &new.property)
+                        || !literal_property_keeps_binding_shape(
+                            old.template,
+                            &before_node.property,
+                            &after_node.property,
+                        )
+                        || patch
+                            .property
+                            .replace((before_node.property, after_node.property))
+                            .is_some()
+                    {
+                        return None;
+                    }
+                    changed_any = true;
+                }
+                if !changed_any {
+                    return None;
                 }
             } else {
                 mirrors.push(change);

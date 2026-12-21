@@ -39,7 +39,7 @@ mod edit_tests;
 
 pub use state::BlueprintAuthorSnapshot;
 pub(crate) use state::{BehaviorSourceContext, behavior_source_edit_cursor};
-pub(super) use patch_projection::BlueprintEditDelivery;
+pub(super) use patch_projection::{BlueprintEditDelivery, is_pure_blueprint_semantic_diff};
 pub(super) use state::{BlueprintControllerState, BlueprintTaskEvent};
 
 // 子模块内部共享辅助与状态类型，仅对 `blueprint_author::*` 可见。

@@ -251,6 +251,7 @@ fn embedded_blueprint_local_edit_preserves_ui_and_scene_host_snapshots_without_r
         }
 
         let context = controller.blueprint_edit_context().unwrap();
+        let initial_structure_revision = controller.blueprint_structure_revision();
         let node = controller.blueprint_snapshot().unwrap().document.nodes[0].clone();
         let target_pos = node.position + math::Vec2::new(40., 28.);
 
@@ -272,6 +273,26 @@ fn embedded_blueprint_local_edit_preserves_ui_and_scene_host_snapshots_without_r
             if let Some(result) = controller.poll_async() {
                 assert!(result.error_code.is_none(), "{result:?}");
             }
+            assert!(
+                controller.blueprint_snapshot().is_some(),
+                "{name}: 拖动节点结束时蓝图快照不应出现 None 空窗（会导致三视图回闪）"
+            );
+            assert!(
+                matches!(
+                    controller.blueprint_presentation_state(),
+                    crate::blueprint_actions::BlueprintPresentationState::Qualified(_)
+                ),
+                "{name}: 拖动节点结束时蓝图表现态不应退化为 Invalid"
+            );
+            assert_eq!(
+                controller.blueprint_structure_revision(),
+                initial_structure_revision,
+                "{name}: 拖动节点不应递增 structure_revision 重建 Hierarchy"
+            );
+            assert!(
+                !controller.blueprint_refresh_needed(),
+                "{name}: 拖动节点不应触发蓝图整文档异步回读"
+            );
             assert!(Instant::now() < deadline, "embedded move did not settle");
             std::thread::yield_now();
         }
@@ -279,6 +300,11 @@ fn embedded_blueprint_local_edit_preserves_ui_and_scene_host_snapshots_without_r
         let after_bp = controller.blueprint_snapshot().unwrap();
         assert_eq!(after_bp.document.node(node.id).unwrap().position, target_pos);
         assert_eq!(after_bp.document_revision, context.document_revision + 1);
+        assert_eq!(
+            controller.blueprint_structure_revision(),
+            initial_structure_revision
+        );
+        assert!(!controller.blueprint_refresh_needed());
 
         if template == ProjectAssetTemplate::Ui {
             assert!(
@@ -289,6 +315,57 @@ fn embedded_blueprint_local_edit_preserves_ui_and_scene_host_snapshots_without_r
             assert_eq!(ui_snap.project_revision, after_bp.project_revision);
             assert_eq!(ui_snap.document_revision, after_bp.document_revision);
             assert!(ui_snap.dirty);
+
+            // 继续验证 UI 内嵌蓝图节点标题编辑同样零回闪、零整文档回读。
+            let title_context = controller.blueprint_edit_context().unwrap();
+            let renamed = controller.apply_blueprint_edit(BlueprintEditAction {
+                context: title_context,
+                kind: BlueprintEditKind::SetProperty {
+                    node: node.id,
+                    name: "blueprint.title".into(),
+                    value: SemanticValue::Text("OnMountRenamed".into()),
+                },
+            });
+            assert!(renamed.error_code.is_none(), "{renamed:?}");
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while controller.has_pending_operation()
+                || controller.has_pending_publication()
+                || controller.background_read_in_flight()
+                || controller.document_recovery.needs_poll()
+                || controller.document_directory.needs_poll()
+            {
+                if let Some(result) = controller.poll_async() {
+                    assert!(result.error_code.is_none(), "{result:?}");
+                }
+                assert!(
+                    controller.blueprint_snapshot().is_some(),
+                    "UI 内嵌蓝图改名时蓝图快照不应出现 None 空窗"
+                );
+                assert!(
+                    matches!(
+                        controller.blueprint_presentation_state(),
+                        crate::blueprint_actions::BlueprintPresentationState::Qualified(_)
+                    ),
+                    "UI 内嵌蓝图改名时蓝图表现态不应退化为 Invalid"
+                );
+                assert!(
+                    !controller.blueprint_refresh_needed(),
+                    "UI 内嵌蓝图改名不应触发整文档回读"
+                );
+                assert!(Instant::now() < deadline, "embedded rename did not settle");
+                std::thread::yield_now();
+            }
+            assert_eq!(
+                controller
+                    .blueprint_snapshot()
+                    .unwrap()
+                    .document
+                    .node(node.id)
+                    .unwrap()
+                    .title,
+                "OnMountRenamed"
+            );
+            assert!(!controller.ui_refresh_needed());
         } else {
             assert!(
                 !controller.scene.refresh_requested,

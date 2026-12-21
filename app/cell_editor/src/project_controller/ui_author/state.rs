@@ -308,6 +308,7 @@ impl UiControllerState {
         to_revision: ProjectRevision,
         after_document_revision: Option<u64>,
         dirty: bool,
+        updated_definition: Option<&blueprint_editor::BlueprintDefinition>,
     ) {
         if let Some(snapshot) = self.snapshot.as_mut()
             && snapshot.asset == asset
@@ -319,6 +320,14 @@ impl UiControllerState {
                 snapshot.document_revision = doc_rev;
             }
             snapshot.dirty = dirty;
+            if let Some(next_def) = updated_definition
+                && let Some(document) = snapshot.document.as_mut()
+                && let Some(attachment) = document.attachment.as_mut()
+                && let blueprint_editor::BehaviorSource::Inline { definition } =
+                    &mut attachment.source
+            {
+                definition.as_mut().clone_from(next_def);
+            }
             self.error = None;
             self.refresh_requested = false;
         }

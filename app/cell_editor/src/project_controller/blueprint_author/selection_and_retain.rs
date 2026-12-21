@@ -270,12 +270,21 @@ impl ProjectController {
         if source.current_revision().ok() != Some(result.revision) {
             return false;
         }
+        let structural_in_place_allowed = (self.active_document()
+            == Some((asset, EditorKind::Blueprint))
+            && snapshot.spatial_local_choices.is_empty())
+            || (matches!(
+                self.active_document(),
+                Some((
+                    active,
+                    EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab
+                )) if active == asset
+            ) && is_pure_blueprint_semantic_diff_without_library_import(diff));
         let structural_standalone = if effect.is_none()
             && geometry.is_none()
             && content.is_none()
-            && self.active_document() == Some((asset, EditorKind::Blueprint))
+            && structural_in_place_allowed
             && snapshot.effect_targets.is_empty()
-            && snapshot.spatial_local_choices.is_empty()
             && snapshot.library_bindings.is_none()
             && graph.node_count() <= 4096
             && graph.connection_count() <= 16384

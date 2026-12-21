@@ -108,6 +108,13 @@ impl ProjectController {
     ) -> bool {
         match kind {
             EditorKind::Ui => {
+                let updated_definition = self
+                    .blueprint_snapshot()
+                    .filter(|snapshot| {
+                        snapshot.asset == asset && snapshot.project_revision == to_revision
+                    })
+                    .and_then(|snapshot| snapshot.author_definition.as_deref())
+                    .cloned();
                 self.authoring
                     .ui_author
                     .advance_revision_for_embedded_blueprint(
@@ -116,6 +123,7 @@ impl ProjectController {
                         to_revision,
                         after_document_revision,
                         dirty,
+                        updated_definition.as_ref(),
                     );
                 true
             }
@@ -175,7 +183,10 @@ impl ProjectController {
         };
         if *asset != active_asset
             || *dirty_asset != active_asset
-            || !is_pure_blueprint_semantic_diff(diff)
+            || !self.blueprint_snapshot().is_some_and(|snapshot| {
+                snapshot.asset == active_asset && snapshot.project_revision == result.revision
+            })
+            || !blueprint_author::is_pure_blueprint_semantic_diff(diff)
         {
             return false;
         }
@@ -1040,30 +1051,5 @@ impl ProjectController {
     }
 }
 
-fn is_blueprint_semantic_kind(kind: &str) -> bool {
-    kind.starts_with("blueprint.") || kind.starts_with("behavior.")
-}
 
-fn is_pure_blueprint_semantic_diff(diff: &cell_semantics::SemanticDiff) -> bool {
-    !diff.changes.is_empty()
-        && diff.changes.iter().all(|change| match change {
-            cell_semantics::SemanticChange::NodeUpdated { before, after } => {
-                is_blueprint_semantic_kind(before.reference.kind.as_str())
-                    && is_blueprint_semantic_kind(after.reference.kind.as_str())
-            }
-            cell_semantics::SemanticChange::NodeEnabledChanged { target, .. }
-            | cell_semantics::SemanticChange::NodeRemoved { target }
-            | cell_semantics::SemanticChange::PropertyChanged { target, .. } => {
-                is_blueprint_semantic_kind(target.kind.as_str())
-            }
-            cell_semantics::SemanticChange::NodeAdded { node } => {
-                is_blueprint_semantic_kind(node.reference.kind.as_str())
-            }
-            cell_semantics::SemanticChange::RelationAdded { relation }
-            | cell_semantics::SemanticChange::RelationRemoved { relation } => {
-                is_blueprint_semantic_kind(relation.source.kind.as_str())
-                    && is_blueprint_semantic_kind(relation.target.kind.as_str())
-            }
-        })
-}
 

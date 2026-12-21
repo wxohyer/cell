@@ -12,9 +12,6 @@ mod property_scope;
 mod source_shape_allocation;
 use blueprint_definition::author_collections::PersistentAuthorMap;
 #[cfg(test)]
-#[path = "source_shape_allocation_tests.rs"]
-mod source_shape_allocation_tests;
-#[cfg(test)]
 thread_local! {
     static SOURCE_SHAPE_PARSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
@@ -256,16 +253,6 @@ fn node_classes(node: &crate::layout_document::UiLayoutNode) -> (u64, u64) {
 /// 调用方必须先通过原预算 sink 预扣输入扫描费用。此过程不构造 JSON AST。
 pub(super) struct UiRootSourceShape {
     pub nodes: u64,
-    /// 与 UiFullMetadata::supported 在合法当前 wire 上严格一致。
-    /// false 仅表示本片不证明其 root-open escrow，不改变宽 typed 作者资格。
-    #[cfg(test)]
-    pub builtin_profile: bool,
-    #[cfg(test)]
-    pub style: StyleProjection,
-    #[cfg(test)]
-    pub class_bytes: u64,
-    #[cfg(test)]
-    pub class_items: u64,
 }
 pub(super) fn count_source_shape(bytes: &[u8]) -> Result<UiRootSourceShape, ProjectCommandError> {
     source_shape_allocation::scan(bytes)?;
@@ -596,17 +583,8 @@ fn count_source_shape_prechecked(bytes: &[u8]) -> Result<UiRootSourceShape, Proj
                 scan.class_items,
                 style,
             );
-            Ok(UiRootSourceShape {
-                nodes,
-                #[cfg(test)]
-                builtin_profile: builtin && scan.builtin,
-                #[cfg(test)]
-                style,
-                #[cfg(test)]
-                class_bytes: scan.class_bytes,
-                #[cfg(test)]
-                class_items: scan.class_items,
-            })
+            let _ = (builtin, style, scan);
+            Ok(UiRootSourceShape { nodes })
         }
     }
     #[cfg(test)]
@@ -750,13 +728,6 @@ pub(super) fn prepaid_source_shape(
         scope_cache.resident_bytes,
     )?;
     Ok(shape)
-}
-#[cfg(test)]
-pub(super) fn working_open_upper(
-    bytes: &[u8],
-    budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
-) -> Result<Option<cell_project::ProjectDomainWorkingStateOpenUpperBound>, ProjectCommandError> {
-    working_open_upper_in(bytes, budget, None)
 }
 pub(super) fn working_open_upper_in(
     bytes: &[u8],

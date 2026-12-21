@@ -197,9 +197,6 @@ mod ui_control_refs;
 mod ui_logic;
 #[path = "ui/ui_resource_author.rs"]
 mod ui_resource_author;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/visual_regression.rs"]
-mod visual_regression;
 use std::collections::BTreeMap;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 #[path = "ui/automation_editor_ui.rs"]

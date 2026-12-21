@@ -46,13 +46,6 @@ impl EditorDocuments {
         }
     }
     #[cfg(test)]
-    pub(crate) fn scene_hovered_for_test(&self) -> Option<SceneEntityId> {
-        match &self.records.get(self.active.as_ref()?)?.surface {
-            Surface::Scene(document) => document.preview.hovered_for_test(),
-            _ => None,
-        }
-    }
-    #[cfg(test)]
     pub(crate) fn scene_demand_for_test(&self) -> Option<cell_3d::display::ResourceDemand> {
         match &self.records.get(self.active.as_ref()?)?.surface {
             Surface::Scene(document) => document.snapshot.as_ref().map(|s| s.demand),
@@ -708,15 +701,6 @@ impl EditorDocuments {
             .interaction
             .test_handle_point(handle)
             .expect("visible requested handle")
-    }
-    #[cfg(test)]
-    pub(crate) fn presented_gizmo_point_for_test(&self) -> Option<Vec2> {
-        let record = self.records.get(self.active.as_ref()?)?;
-        if let Some(SceneDocumentView { preview, .. }) = record.surface.scene() {
-            preview.interaction.test_axis_point()
-        } else {
-            None
-        }
     }
     #[cfg(test)]
     pub(crate) fn scene_camera_for_test(&self) -> render::three_d::OrbitCamera {

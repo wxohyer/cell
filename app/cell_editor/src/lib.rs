@@ -96,8 +96,6 @@ mod image_file_picker;
 use asset_preview::image_preview;
 #[cfg(test)]
 use asset_preview::image_view_state;
-#[cfg(feature = "audio-demo")]
-pub mod audio_demo;
 mod global_preferences;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod model_preview_fixtures;
@@ -113,8 +111,6 @@ mod scene_demo;
 mod scene_file_picker;
 use scene_editor_frontend::scene_gizmo;
 use scene_editor_frontend::scene_interaction;
-#[cfg(test)]
-use scene_editor_frontend::scene_preview;
 use scene_editor_frontend::scene_tools;
 mod scene_ui;
 mod thumbnail_activity;

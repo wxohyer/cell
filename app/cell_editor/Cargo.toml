@@ -15,7 +15,6 @@ model-preview-oidn = ["pathtrace", "asset_preview/pathtrace-denoise-oidn"]
 pathtrace-denoise-oidn = ["model-preview-oidn", "render/pathtrace-denoise-oidn"]
 headless-runtime = []
 scene-demo = []
-audio-demo = []
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -30,11 +29,6 @@ path = "src/bin/cell_render_recipe.rs"
 required-features = ["pathtrace"]
 
 
-
-[[bin]]
-name = "cell_audio_demo"
-path = "src/bin/cell_audio_demo.rs"
-required-features = ["audio-demo"]
 
 [dependencies]
 cell_perf = { workspace = true, optional = true }

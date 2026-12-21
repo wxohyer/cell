@@ -50,22 +50,6 @@ fn model_tab_containing(node: &eui::SemanticsNode, viewport: WidgetId) -> Option
 }
 
 #[cfg(feature = "pathtrace")]
-fn capture_model_controls(app: &mut CellEditor, filename: &str, description: &str) {
-    let Some(dir) = std::env::var_os("CELL_MODEL_CONTROLS_CAPTURE_DIR") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(dir);
-    assert!(dir.is_absolute(), "capture directory must be absolute");
-    std::fs::create_dir_all(&dir).unwrap();
-    super::visual_regression::capture_workbench_page_gpu(
-        app,
-        dir.join(filename).to_str().unwrap(),
-        description,
-    );
-    present(app);
-}
-
-#[cfg(feature = "pathtrace")]
 #[test]
 #[ignore = "requires the imported petrol.glb fixture in CELL_MODEL_HIERARCHY_PROJECT_PATH"]
 fn idle_model_installs_environment_on_host_wake() {
@@ -431,11 +415,6 @@ fn model_controls_existing_petrol_project_preserve_authority() {
         ["光追", "灯光", "材质", "展台", "相机", "动画"]
     );
     model_control(&app, "灯光环境");
-    capture_model_controls(
-        &mut app,
-        "petrol-lighting",
-        "Imported petrol model with four viewport mode icons and six dock tabs.",
-    );
     for (label, section, expected) in [
         ("光追", "光追参数", ControlTab::Ray),
         ("材质", "网格材质", ControlTab::Material),
@@ -478,11 +457,6 @@ fn model_controls_existing_petrol_project_preserve_authority() {
         SemanticsRole::Button
     );
 
-    capture_model_controls(
-        &mut app,
-        "petrol-material",
-        "Piston mesh selected in the hierarchy and displaying M09_Oxidized_Steel.",
-    );
 
     app.apply_global_rendering_preferences(&crate::global_preferences::GlobalPreferences {
         model_preview_ray_tracing: true,

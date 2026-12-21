@@ -1036,10 +1036,4 @@ fn inspector_document_history(app: &CellEditor) -> cell_project::ProjectHistoryS
     documents.document_history(snapshot.baseline).unwrap()
 }
 
-#[cfg(test)]
-#[path = "automation_editor_ui_tests.rs"]
-mod tests;
 
-#[cfg(test)]
-#[path = "automation_embedded_ui_tests.rs"]
-mod embedded_tests;

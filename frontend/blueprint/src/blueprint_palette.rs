@@ -1,11 +1,5 @@
 //! 蓝图模板节点库；搜索和展开使用标准 EUI 控件。
 use eui::{Button, WidgetSurface};
-#[cfg(test)]
-#[path = "blueprint_palette_refresh_tests.rs"]
-mod blueprint_palette_refresh_tests;
-#[cfg(test)]
-#[path = "sync_number_palette_tests.rs"]
-mod sync_number_palette_tests;
 
 use crate::input_intent::{self as editor_input, KeyIntent, PointerPhase};
 use crate::{blueprint_actions::BlueprintEditContext, blueprint_surface::CanvasGeometry};

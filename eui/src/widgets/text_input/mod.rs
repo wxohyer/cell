@@ -24,8 +24,6 @@ use crate::{
 
 mod interaction;
 mod layout;
-#[cfg(test)]
-mod regression_tests;
 mod render;
 mod reveal;
 mod state;

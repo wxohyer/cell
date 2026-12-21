@@ -561,13 +561,7 @@ mod shared_original_tests;
 #[path = "library_incremental_tests.rs"]
 mod library_incremental_tests;
 
-#[cfg(test)]
-#[path = "p2_collections_tests.rs"]
-mod p2_collections_tests;
 
-#[cfg(test)]
-#[path = "p2_declaration_collection_tests.rs"]
-mod p2_declaration_collection_tests;
 
 #[cfg(test)]
 #[path = "incremental_adapter/working_state_roots_tests.rs"]

@@ -106,49 +106,6 @@ impl ProjectDomainDescriptors {
         }
         Ok(result)
     }
-    #[allow(dead_code)]
-    pub(crate) fn asset_ids(&self) -> BTreeSet<AssetId> {
-        self.saved
-            .keys()
-            .map(|(asset, _)| *asset)
-            .chain(self.author.keys().copied())
-            .collect()
-    }
-    #[allow(dead_code)]
-    pub(crate) fn retained_bytes(&self) -> usize {
-        self.saved
-            .values()
-            .map(|d| d.bytes.len())
-            .chain(self.author.values().map(|d| d.bytes.len()))
-            .sum()
-    }
-    /// Query cursors include source provenance, so an unchanged owner's body
-    /// cannot keep a cursor alive across changes to its shared definition.
-    #[allow(dead_code)]
-    pub(crate) fn query_fingerprint(&self) -> Result<BlobId, ProjectCommandError> {
-        let saved: Vec<_> = self
-            .saved
-            .iter()
-            .map(|(key, value)| (key, &value.kind, value.hash))
-            .collect();
-        let author: Vec<_> = self
-            .author
-            .iter()
-            .map(|(key, value)| {
-                (
-                    key,
-                    &value.kind,
-                    value.document_revision,
-                    value.saved_revision,
-                    value.dirty,
-                    value.hash,
-                )
-            })
-            .collect();
-        let bytes = serde_json::to_vec(&(self.project, &self.current, saved, author))
-            .map_err(|cause| error(crate::ProjectErrorCode::InvalidRequest, &cause.to_string()))?;
-        Ok(BlobId::for_bytes(&bytes))
-    }
     pub fn project(&self) -> Option<db::ProjectId> {
         self.project
     }

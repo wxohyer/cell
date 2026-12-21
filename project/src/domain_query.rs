@@ -51,15 +51,6 @@ pub struct ProjectDomainView {
     pub schema: ProjectDomainSchema,
     pub snapshot: SemanticSnapshot,
 }
-impl ProjectDomainView {
-    #[allow(dead_code)]
-    pub(crate) fn mark_read_only(&mut self) {
-        self.read_only = true;
-        for node in &mut self.snapshot.nodes {
-            node.state.read_only = true;
-        }
-    }
-}
 #[derive(Serialize, Deserialize)]
 struct Cursor {
     binding: BlobId,

@@ -78,10 +78,6 @@ impl FixedNoWakeFrameQualification {
     pub(crate) fn limits(&self) -> FrameResourceLimits {
         self.limits
     }
-    #[cfg(test)]
-    pub(crate) fn static_arc_layout_bytes() -> Result<u64, ResourceBudgetError> {
-        arc_layout_bytes::<Self>()
-    }
     pub(crate) fn create_frame(
         self: &Arc<Self>,
     ) -> Result<FrameResourceBudget, FrameResourceError> {

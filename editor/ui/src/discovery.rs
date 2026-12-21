@@ -71,7 +71,7 @@ const OPERATIONS: &[Operation] = &[
             "ui.curve",
             Some(Object),
             true,
-            "Strict PlotCurveBinding fields with recursively ui.-prefixed keys (omit id); ui.parameters accepts a List of {ui.port, ui.variable} objects or {ui.map_entries: [{ui.key, ui.value}]} or {}",
+            "PlotCurveBinding object with ui.-prefixed keys (omit ui.id): ui.function (FunctionId text), ui.x (input PortId text), ui.y (output PortId text), optional ui.valid (bool PortId text or null), ui.label (Text), ui.color (Text hex/rgba), ui.visible (Bool), optional ui.domain ([min, max] or null), ui.parameters (List of {ui.port, ui.variable} or {ui.map_entries: [{ui.key, ui.value}]} or {})",
         )],
     ),
     op(
@@ -82,7 +82,7 @@ const OPERATIONS: &[Operation] = &[
             "ui.curve",
             Some(Object),
             true,
-            "Strict versioned PlotCurveBinding DTO with recursively ui.-prefixed keys; ui.parameters accepts a List of {ui.port, ui.variable} objects or {ui.map_entries: [{ui.key, ui.value}]} or {}",
+            "PlotCurveBinding DTO with ui.-prefixed keys: ui.id (PlotSeriesId text), ui.function (FunctionId text), ui.x (input PortId text), ui.y (output PortId text), optional ui.valid (bool PortId text or null), ui.label (Text), ui.color (Text hex/rgba), ui.visible (Bool), optional ui.domain ([min, max] or null), ui.parameters (List of {ui.port, ui.variable} or {ui.map_entries: [{ui.key, ui.value}]} or {})",
         )],
     ),
     op(

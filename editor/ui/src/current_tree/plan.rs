@@ -227,6 +227,24 @@ impl Builder<'_> {
             {
                 return Err(invalid("replacement requires a content container"));
             }
+        } else if let Some(descriptor) = registry.descriptor(&parent.tag) {
+            match descriptor.child_policy {
+                WidgetChildPolicy::None => {
+                    return Err(invalid(format!(
+                        "{} is a leaf widget and cannot contain child widgets",
+                        parent.tag
+                    )));
+                }
+                WidgetChildPolicy::Single | WidgetChildPolicy::OptionalSingle
+                    if self.tree.degree(target) >= 1 =>
+                {
+                    return Err(invalid(format!(
+                        "{} accepts at most one child and already has content; use ui.widget_replace_content to replace it or create inside its child container",
+                        parent.tag
+                    )));
+                }
+                _ => {}
+            }
         }
         let V::Text(kind) = arg(r, "ui.widget_kind")? else {
             return Err(invalid("ui.widget_kind requires text"));

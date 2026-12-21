@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 cell_id::define_id!(pub struct PlotSeriesId("plotseries"));
 pub const PLOT_BINDING_VERSION: u32 = 1;
+pub const MAX_PLOT_SERIES_PER_WIDGET: usize = 12;
 
 /// Authorized read projection for the source picker; contains no function graph,
 /// defaults or mutable author state. A command always revalidates the real source.
@@ -239,8 +240,8 @@ pub fn validate_plot_bindings<R>(
         }
         let count = counts.entry(binding.target).or_default();
         *count += 1;
-        if *count > 4 {
-            return Err("Plot supports at most four series".into());
+        if *count > MAX_PLOT_SERIES_PER_WIDGET {
+            return Err("Plot supports at most 12 series".into());
         }
     }
     Ok(())

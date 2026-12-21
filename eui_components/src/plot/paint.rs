@@ -55,10 +55,14 @@ impl Plot {
         r.pop_clip();
     }
 
-    /// 图例做成胶囊 chip：色段与曲线同色同宽，图例即控件语言的一部分。
+    /// 图例做成胶囊 chip：色段与曲线同色同宽，图例即控件语言的一部分，超出宽度自动换行（最多 4 行）。
     fn paint_legend(&self, r: &mut Renderer) {
-        let mut legend = self.bounds.min.x + 12.;
-        let top = self.bounds.min.y + 8.;
+        const MAX_LEGEND_ROWS: usize = 4;
+        const ROW_STEP: f32 = 26.;
+        let left_margin = self.bounds.min.x + 12.;
+        let max_x = self.bounds.max.x - 8.;
+        let mut legend = left_margin;
+        let mut row = 0usize;
         for s in self.series.iter().filter(|s| s.visible) {
             let badge = match &s.status {
                 PlotStatus::Ready => "",
@@ -73,11 +77,20 @@ impl Plot {
                 .layout_text(&label, 12., Vec2::ZERO, Some(240.))
                 .bounds
                 .width();
+            let chip_w = 34. + text_w + 12.;
+            if legend > left_margin && legend + chip_w > max_x {
+                row += 1;
+                if row >= MAX_LEGEND_ROWS {
+                    break;
+                }
+                legend = left_margin;
+            }
+            let top = self.bounds.min.y + 8. + row as f32 * ROW_STEP;
             let chip = Rect::from_min_max(
                 Vec2::new(legend, top),
-                Vec2::new(legend + 34. + text_w + 12., top + 22.),
+                Vec2::new((legend + chip_w).min(max_x), top + 22.),
             );
-            if chip.max.x > self.bounds.max.x - 8. {
+            if chip.width() <= 38. {
                 break;
             }
             r.draw_rounded_rect_aa(
@@ -102,7 +115,7 @@ impl Plot {
                 &label,
                 self.style.text.with_alpha(225),
                 12.,
-                Some(240.),
+                Some((chip.width() - 46.).max(24.).min(240.)),
             );
             legend = chip.max.x + 8.;
         }
@@ -804,4 +817,30 @@ fn hover_snap_picks_nearest_sample_within_threshold() {
     let snapped = snap_point(&candidates, Vec2::new(136., 60.), 28.).unwrap();
     assert_eq!(snapped.1, PlotPoint::new(1., 2.));
     assert!(snap_point(&candidates, Vec2::new(300., 60.), 28.).is_none());
+}
+
+#[test]
+fn plot_supports_twelve_series_and_wraps_legend_rows() {
+    let mut plot = Plot::new();
+    plot.layout(Vec2::ZERO, Vec2::new(420., 360.));
+    let base_top = plot.plot_rect().min.y;
+    for i in 0..12 {
+        plot.set_points(
+            &format!("s{i}"),
+            &format!("Curve Series {i}"),
+            Color32::from_rgb(80 + i as u8 * 10, 140, 220),
+            vec![vec![PlotPoint::new(-1., 0.), PlotPoint::new(1., 1.)]],
+        )
+        .expect("up to 12 series accepted");
+    }
+    assert!(plot
+        .set_points(
+            "s12",
+            "Overflow",
+            Color32::from_rgb(255, 0, 0),
+            vec![],
+        )
+        .is_err());
+    assert!(plot.legend_row_count() >= 2);
+    assert!(plot.plot_rect().min.y > base_top);
 }

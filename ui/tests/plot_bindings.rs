@@ -146,13 +146,13 @@ fn list_rejects_duplicate_series_ids_wrong_targets_and_fifth_series() {
     let mut wrong_nodes = nodes.clone();
     wrong_nodes.get_mut(&c.target).unwrap().tag = "Label".into();
     assert!(validate_plot_bindings(std::slice::from_ref(&c), &wrong_nodes).is_err());
-    let curves = (0..5)
+    let curves = (0..=MAX_PLOT_SERIES_PER_WIDGET)
         .map(|_| PlotCurveBinding {
             id: SystemIdGenerator.generate(),
             ..c.clone()
         })
         .collect::<Vec<_>>();
-    assert!(validate_plot_bindings(&curves[..4], &nodes).is_ok());
+    assert!(validate_plot_bindings(&curves[..MAX_PLOT_SERIES_PER_WIDGET], &nodes).is_ok());
     assert!(validate_plot_bindings(&curves, &nodes).is_err());
 }
 #[test]

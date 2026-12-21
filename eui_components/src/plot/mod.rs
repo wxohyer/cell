@@ -417,13 +417,52 @@ impl Plot {
         }
         Ok(())
     }
+    pub(super) fn legend_row_count(&self) -> usize {
+        let avail_w = self.bounds.width() - 20.;
+        if avail_w <= 60. {
+            return usize::from(self.series.iter().any(|s| s.visible));
+        }
+        let mut rows = 0usize;
+        let mut cursor = 0.0f32;
+        for s in self.series.iter().filter(|s| s.visible) {
+            let badge_chars = match &s.status {
+                PlotStatus::Ready => 0,
+                PlotStatus::AwaitingRuntime => 8,
+                PlotStatus::Sampling if s.curve.segments.is_empty() => 6,
+                PlotStatus::Sampling => 12,
+                PlotStatus::Limited => 7,
+                PlotStatus::Error(_) => 5,
+            };
+            let est_text_w: f32 = s
+                .label
+                .chars()
+                .map(|c| if c.is_ascii() { 7.2 } else { 12.0 })
+                .sum::<f32>()
+                + badge_chars as f32 * 10.0;
+            let chip_w = 34. + est_text_w.min(240.) + 12.;
+            if rows == 0 {
+                rows = 1;
+                cursor = chip_w;
+            } else if cursor + 8. + chip_w <= avail_w {
+                cursor += 8. + chip_w;
+            } else {
+                rows += 1;
+                cursor = chip_w;
+            }
+            if rows >= 4 {
+                return 4;
+            }
+        }
+        rows
+    }
     pub fn plot_rect(&self) -> Rect {
         let b = self.bounds;
+        let top = 32. + self.legend_row_count().saturating_sub(1) as f32 * 26.;
         Rect::from_min_max(
-            b.min + Vec2::new(54., 32.),
+            b.min + Vec2::new(54., top),
             Vec2::new(
                 (b.max.x - 18.).max(b.min.x + 54.),
-                (b.max.y - 34.).max(b.min.y + 32.),
+                (b.max.y - 34.).max(b.min.y + top),
             ),
         )
     }
@@ -524,8 +563,8 @@ impl Plot {
             return Err(PlotError("invalid curve identity or label"));
         }
         let i = self.series.iter().position(|s| s.key == key);
-        if i.is_none() && self.series.len() >= 4 {
-            return Err(PlotError("at most four curve series"));
+        if i.is_none() && self.series.len() >= 12 {
+            return Err(PlotError("at most twelve curve series"));
         }
         let (visible, domain) = i
             .map(|i| {
@@ -662,8 +701,8 @@ impl Plot {
             trace.color = color;
             trace.curve = curve;
         } else {
-            if self.traces.len() >= 4 {
-                return Err(PlotError("at most four trace layers"));
+            if self.traces.len() >= 12 {
+                return Err(PlotError("at most twelve trace layers"));
             }
             self.traces.push(TraceSeries {
                 key: key.into(),

@@ -224,9 +224,9 @@ impl Curves {
             if self
                 .targets
                 .get(&curve.target)
-                .is_some_and(|set| set.len() >= 4)
+                .is_some_and(|set| set.len() >= cell_ui::plot::MAX_PLOT_SERIES_PER_WIDGET)
             {
-                return Err(invalid("Plot supports at most four series"));
+                return Err(invalid("Plot supports at most 12 series"));
             }
             self.indexes(curve, true);
         }

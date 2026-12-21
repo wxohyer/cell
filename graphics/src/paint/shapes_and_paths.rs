@@ -293,6 +293,38 @@ impl UiMeshBuilder {
         self
     }
 
+    /// Adds a convex polygon with per-vertex colors for smooth gradient fills.
+    pub fn add_colored_polygon_with_clip(
+        &mut self,
+        points: &[(Vec2, Color32)],
+        clip: Option<Rect>,
+    ) -> &mut Self {
+        if points.len() < 3
+            || !points
+                .iter()
+                .all(|(p, _)| p.x.is_finite() && p.y.is_finite())
+        {
+            return self;
+        }
+        if points_outside_clip(points.iter().map(|(p, _)| *p), clip) {
+            return self;
+        }
+        let base = self.mesh.vertices.len() as u32;
+        for &(pos, color) in points {
+            self.mesh
+                .vertices
+                .push(Vertex::new(pos, color).with_clip(clip));
+        }
+        let start = self.mesh.indices.len();
+        for i in 1..(points.len() - 1) {
+            self.mesh
+                .indices
+                .extend_from_slice(&[base, base + i as u32, base + i as u32 + 1]);
+        }
+        self.record_range(UiPrimitiveKind::Fill, start);
+        self
+    }
+
     pub fn add_polyline(&mut self, points: &[Vec2], stroke: Stroke, closed: bool) -> &mut Self {
         self.add_polyline_with_clip(points, stroke, closed, None)
     }

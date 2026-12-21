@@ -129,6 +129,15 @@ impl<'a> Renderer<'a> {
             .add_polygon_aa_with_clip(points, feather, fill, stroke, clip);
     }
 
+    /// 绘制逐顶点色凸多边形，颜色在三角形内平滑插值，适用于无分层渐变填充。
+    pub fn draw_colored_polygon(&mut self, points: &[(Vec2, Color32)]) {
+        if points.len() < 3 {
+            return;
+        }
+        let clip = self.current_clip();
+        self.builder.add_colored_polygon_with_clip(points, clip);
+    }
+
     /// 绘制带阴影的凸多边形。常用于绘制带箭头的浮层等元素。
     pub fn draw_polygon_with_shadow(
         &mut self,

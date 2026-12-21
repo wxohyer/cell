@@ -200,6 +200,25 @@ struct Drag {
     button: PointerButton,
     point: Option<GrabbedPoint>,
 }
+/// 临界阻尼弹簧视口动画状态：在 (cx, cy, ln_hx, ln_hy) 对数尺度空间中积分，
+/// 缩放过程保持几何均匀，且中途改目标时保留速度以平滑折返。
+struct ViewSpring {
+    target: PlotView,
+    omega: f64,
+    vel: [f64; 4],
+}
+fn view_to_log_state(v: PlotView) -> [f64; 4] {
+    let cx = 0.5 * (v.x[0] + v.x[1]);
+    let cy = 0.5 * (v.y[0] + v.y[1]);
+    let hx = (0.5 * (v.x[1] - v.x[0])).max(1e-12);
+    let hy = (0.5 * (v.y[1] - v.y[0])).max(1e-12);
+    [cx, cy, hx.ln(), hy.ln()]
+}
+fn log_state_to_view(s: [f64; 4]) -> Result<PlotView, PlotError> {
+    let hx = s[2].exp();
+    let hy = s[3].exp();
+    PlotView::new([s[0] - hx, s[0] + hx], [s[1] - hy, s[1] + hy])
+}
 /// Plot is usable without a project, player, Blueprint, GPU image or domain model.
 /// Trusted callbacks run only in update_frame; rendering consumes finite cached segments.
 pub struct Plot {
@@ -223,6 +242,8 @@ pub struct Plot {
     dirty: bool,
     drag: Option<Drag>,
     hover: Option<Vec2>,
+    hovered_overlay: Option<usize>,
+    view_spring: Option<ViewSpring>,
     pending_view: Option<PlotView>,
     evaluation_slice: usize,
     notify_view: bool,
@@ -255,6 +276,8 @@ impl Plot {
             dirty: true,
             drag: None,
             hover: None,
+            hovered_overlay: None,
+            view_spring: None,
             pending_view: None,
             evaluation_slice: 256,
             notify_view: false,
@@ -288,6 +311,7 @@ impl Plot {
             ));
         }
         self.mode = mode;
+        self.view_spring = None;
         self.pending_view = None;
         self.notify_view = false;
         let rect = self.plot_rect();
@@ -336,7 +360,13 @@ impl Plot {
         Ok(changed)
     }
     fn install_view(&mut self, view: PlotView) -> Result<bool, PlotError> {
+        self.install_view_inner(view, false)
+    }
+    fn install_view_inner(&mut self, view: PlotView, keep_spring: bool) -> Result<bool, PlotError> {
         view.validate()?;
+        if !keep_spring {
+            self.view_spring = None;
+        }
         let rect = self.plot_rect();
         self.accepted_pixels = (rect.width() > 0. && rect.height() > 0.).then_some(rect.size());
         if self.view == view {
@@ -350,6 +380,65 @@ impl Plot {
         self.revision = revision;
         self.restart();
         Ok(true)
+    }
+    /// 以临界阻尼弹簧平滑过渡到目标视口（对数尺度空间插值；受控模式退回为 view request）。
+    pub fn animate_to_view(&mut self, view: PlotView, omega: f64) -> Result<bool, PlotError> {
+        if !omega.is_finite() || !(0.5..=60.0).contains(&omega) {
+            return Err(PlotError("invalid spring stiffness"));
+        }
+        let target = self.normalized_view(view)?;
+        if self.mode == PlotViewMode::Controlled {
+            return self.request_view(target);
+        }
+        if target == self.view && self.view_spring.is_none() {
+            return Ok(false);
+        }
+        let vel = self.view_spring.as_ref().map(|s| s.vel).unwrap_or([0.0; 4]);
+        self.view_spring = Some(ViewSpring { target, omega, vel });
+        self.dirty = true;
+        Ok(true)
+    }
+    /// 平滑复位到初始视口（预设/复位弹簧刚度 ω = 6.5）。
+    pub fn animate_reset_view(&mut self) -> Result<bool, PlotError> {
+        self.animate_to_view(self.initial, 6.5)
+    }
+    pub fn is_view_animating(&self) -> bool {
+        self.view_spring.is_some()
+    }
+    pub(super) fn step_view_spring(&mut self, dt: f64) -> bool {
+        let Some(mut spring) = self.view_spring.take() else {
+            return false;
+        };
+        let dt = if dt.is_finite() { dt.clamp(0.0, 0.05) } else { 0.0 };
+        if dt <= 0.0 {
+            self.view_spring = Some(spring);
+            return false;
+        }
+        let mut cur = view_to_log_state(self.view);
+        let tgt = view_to_log_state(spring.target);
+        for i in 0..4 {
+            let disp = cur[i] - tgt[i];
+            let accel = -spring.omega * spring.omega * disp - 2.0 * spring.omega * spring.vel[i];
+            spring.vel[i] += accel * dt;
+            cur[i] += spring.vel[i] * dt;
+        }
+        let hx_t = tgt[2].exp();
+        let hy_t = tgt[3].exp();
+        let pos_eps = [hx_t * 1e-4, hy_t * 1e-4, 1e-4, 1e-4];
+        let vel_eps = [hx_t * 1e-3, hy_t * 1e-3, 1e-3, 1e-3];
+        let settled = (0..4)
+            .all(|i| (cur[i] - tgt[i]).abs() <= pos_eps[i] && spring.vel[i].abs() <= vel_eps[i]);
+        if settled {
+            return self.install_view_inner(spring.target, false).unwrap_or(false);
+        }
+        let next = match log_state_to_view(cur).and_then(|v| self.normalized_view(v)) {
+            Ok(v) => v,
+            Err(_) => {
+                return self.install_view_inner(spring.target, false).unwrap_or(false);
+            }
+        };
+        self.view_spring = Some(spring);
+        self.install_view_inner(next, true).unwrap_or(false)
     }
     fn normalized_view(&self, mut view: PlotView) -> Result<PlotView, PlotError> {
         view.validate()?;
@@ -465,6 +554,51 @@ impl Plot {
                 (b.max.y - 34.).max(b.min.y + top),
             ),
         )
+    }
+    /// 右上角画布浮层按钮矩形：[放大 +, 缩小 −, 复位 ⌂]；画布过小时隐藏。
+    pub(super) fn overlay_button_rects(&self) -> Option<[Rect; 3]> {
+        let rect = self.plot_rect();
+        if rect.width() < 180. || rect.height() < 120. {
+            return None;
+        }
+        let btn = 26.0f32;
+        let gap = 2.0f32;
+        let right = rect.max.x - 10.;
+        let top = rect.min.y + 10.;
+        let x2 = right - btn;
+        let x1 = x2 - gap - btn;
+        let x0 = x1 - gap - btn;
+        Some([
+            Rect::from_min_max(Vec2::new(x0, top), Vec2::new(x0 + btn, top + btn)),
+            Rect::from_min_max(Vec2::new(x1, top), Vec2::new(x1 + btn, top + btn)),
+            Rect::from_min_max(Vec2::new(x2, top), Vec2::new(x2 + btn, top + btn)),
+        ])
+    }
+    fn overlay_button_at(&self, p: Vec2) -> Option<usize> {
+        let rects = self.overlay_button_rects()?;
+        rects.iter().position(|r| contains(*r, p))
+    }
+    fn animate_zoom_at(&mut self, factor: f64, anchor: Vec2, omega: f64) -> Result<bool, PlotError> {
+        if !factor.is_finite() || factor <= 0. {
+            return Err(PlotError("invalid zoom factor"));
+        }
+        let r = self.plot_rect();
+        if r.width() <= 0. || r.height() <= 0. || !finite(anchor) {
+            return Ok(false);
+        }
+        let base = self.view_spring.as_ref().map(|s| s.target).unwrap_or(self.view);
+        let ax = base.x[0] + ((anchor.x - r.min.x) / r.width()) as f64 * (base.x[1] - base.x[0]);
+        let ay = base.y[0] + ((r.max.y - anchor.y) / r.height()) as f64 * (base.y[1] - base.y[0]);
+        let mut v = base;
+        for (range, at, enabled) in [
+            (&mut v.x, ax, self.zoom_axes.x()),
+            (&mut v.y, ay, self.zoom_axes.y()),
+        ] {
+            if enabled {
+                *range = [at + (range[0] - at) / factor, at + (range[1] - at) / factor];
+            }
+        }
+        self.animate_to_view(v, omega)
     }
     pub fn world_to_screen(&self, p: PlotPoint) -> Option<Vec2> {
         if !p.x.is_finite() || !p.y.is_finite() {
@@ -1018,7 +1152,11 @@ impl Widget for Plot {
             return;
         }
         match &e.kind {
-            UiEventKind::Frame { .. } => {
+            UiEventKind::Frame { delta_seconds } => {
+                if self.step_view_spring(*delta_seconds as f64) {
+                    self.notify_view = true;
+                    ctx.request_paint();
+                }
                 self.advance_sampling();
                 if std::mem::take(&mut self.notify_view) {
                     ctx.emit_action(UiActionKind::ViewChanged);
@@ -1031,6 +1169,26 @@ impl Widget for Plot {
             }
             UiEventKind::Pointer(p) => match p.kind {
                 PointerEventKind::Down if contains(self.plot_rect(), p.position) => {
+                    if p.button == PointerButton::Primary
+                        && let Some(btn_idx) = self.overlay_button_at(p.position)
+                    {
+                        let rect = self.plot_rect();
+                        let center = (rect.min + rect.max) * 0.5;
+                        let changed = match btn_idx {
+                            0 => self.animate_zoom_at(1.25, center, 14.0),
+                            1 => self.animate_zoom_at(0.8, center, 14.0),
+                            _ => self.animate_reset_view(),
+                        };
+                        if changed == Ok(true) {
+                            ctx.request_paint();
+                            if self.mode == PlotViewMode::Controlled {
+                                self.emit_view(ctx, self.pending_view.unwrap_or(self.view));
+                            }
+                        }
+                        ctx.request_focus();
+                        ctx.stop_propagation();
+                        return;
+                    }
                     if self.drag.is_none() {
                         let point = if p.button == PointerButton::Primary {
                             self.point_at(p.position).map(|(id, start)| GrabbedPoint {
@@ -1113,15 +1271,23 @@ impl Widget for Plot {
                     ctx.stop_propagation();
                 }
                 PointerEventKind::Move if contains(self.plot_rect(), p.position) => {
-                    if self.point_at(p.position).is_some() {
+                    if let Some(btn_idx) = self.overlay_button_at(p.position) {
                         ctx.set_cursor_icon(CursorIcon::Pointer);
+                        self.hovered_overlay = Some(btn_idx);
+                        self.hover = None;
+                    } else {
+                        self.hovered_overlay = None;
+                        if self.point_at(p.position).is_some() {
+                            ctx.set_cursor_icon(CursorIcon::Pointer);
+                        }
+                        self.hover = Some(p.position);
                     }
-                    self.hover = Some(p.position);
                     self.dirty = true;
                     ctx.request_paint();
                 }
                 PointerEventKind::Leave => {
                     self.hover = None;
+                    self.hovered_overlay = None;
                     self.dirty = true;
                     ctx.request_paint();
                 }
@@ -1203,6 +1369,7 @@ impl Widget for Plot {
             escape_cancels_pointer_capture: true,
             layout_support: LayoutSupport::Slot,
             needs_frame: self.notify_view
+                || self.view_spring.is_some()
                 || self.series.iter().any(|s| s.visible && s.job.is_some()),
             ..eui::WidgetPolicy::DEFAULT
         }

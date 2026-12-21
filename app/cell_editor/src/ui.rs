@@ -97,8 +97,6 @@ mod inspector_host;
 #[cfg(all(test, feature = "pathtrace", not(target_arch = "wasm32")))]
 #[path = "ui/model_trace_host_tests.rs"]
 mod model_trace_host_tests;
-#[cfg(feature = "read-scale-benchmark")]
-mod read_scale_benchmark;
 
 #[path = "ui/function_libraries.rs"]
 mod function_libraries;
@@ -463,8 +461,6 @@ pub struct CellEditor {
     web_project_items: Vec<(ListItemId, db::ProjectId)>,
     // Export after normal app-owned fields retire; diagnostics never delays close.
     authoring_observations: crate::authoring_diagnostics::UiObservations,
-    #[cfg(feature = "read-scale-benchmark")]
-    read_scale_benchmark: read_scale_benchmark::Driver,
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

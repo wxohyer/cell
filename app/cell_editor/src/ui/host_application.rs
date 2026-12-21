@@ -409,10 +409,6 @@ impl EuiApplication for CellEditor {
         if self.browser_lifecycle.needs_frame() {
             return true;
         }
-        #[cfg(feature = "read-scale-benchmark")]
-        if self.read_scale_benchmark.needs_frame() {
-            return true;
-        }
         #[cfg(all(unix, not(target_arch = "wasm32")))]
         if self.automation_editor_ui.needs_frame() || self.automation_screenshot.needs_frame() {
             return true;
@@ -707,9 +703,6 @@ impl EuiApplication for CellEditor {
                 .saved_open_preview()
                 .map(|source| source.generation),
         );
-        #[cfg(feature = "read-scale-benchmark")]
-        self.read_scale_benchmark
-            .observe_scale_factor(f64::from(frame.scale_factor));
         if let Some(views) = &self.shared_event_navigation.views {
             let mut bp_frame = blueprint_editor_frontend::blueprint_paint::BlueprintGpuFrame {
                 context: frame.context,

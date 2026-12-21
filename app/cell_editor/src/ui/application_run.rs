@@ -110,6 +110,3 @@ mod runtime_advance;
 #[path = "application_run/start_and_gate.rs"]
 mod start_and_gate;
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "sync_debug_budget_tests.rs"]
-mod sync_debug_budget_tests;

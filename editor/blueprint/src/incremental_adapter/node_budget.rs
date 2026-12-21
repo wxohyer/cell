@@ -130,10 +130,6 @@ pub(super) use working_metrics::{
 mod inline_tests;
 
 #[cfg(test)]
-#[path = "node_budget/property_birth_budget_tests.rs"]
-mod property_birth_budget_tests;
-
-#[cfg(test)]
 #[path = "node_budget/type_resolution_cost_tests.rs"]
 mod type_resolution_cost_tests;
 

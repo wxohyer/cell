@@ -10,8 +10,6 @@ impl CellEditor {
         #[cfg(feature = "allocation-diagnostics")]
         let _allocation_phase =
             crate::allocation_diagnostics::stage(crate::allocation_diagnostics::UI_UPDATE);
-        #[cfg(feature = "read-scale-benchmark")]
-        self.advance_read_scale_benchmark(size);
         self.material_overlay.frame_index = self.material_overlay.frame_index.wrapping_add(1);
 
         self.application_run_ui.library_advance.begin_frame();

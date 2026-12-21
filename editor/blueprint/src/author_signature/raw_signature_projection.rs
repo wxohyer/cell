@@ -102,18 +102,6 @@ fn property(value: &serde_json::Value) -> Result<NodeProperty, ProjectCommandErr
         _ => return Err(invalid()),
     })
 }
-#[cfg(test)]
-pub(super) fn with_projection<T>(
-    node: &serde_json::Value,
-    name: &str,
-    value: &serde_json::Value,
-    fold: impl FnOnce(blueprint_definition::SignatureNodeView<'_>) -> Result<T, ProjectCommandError>,
-) -> Result<Option<T>, ProjectCommandError> {
-    if signature_preserving_property(name) {
-        return Ok(None);
-    }
-    with_views(node, name, value, |_, after| fold(after))
-}
 pub(super) fn with_views<T>(
     node: &serde_json::Value,
     name: &str,

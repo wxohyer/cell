@@ -49,17 +49,27 @@ impl ProjectController {
         }
     }
 
-    // Only a verified, installed edit of a standalone graph can leave all
-    // catalog metadata and preview resources unchanged. A clean transition
-    // needs a full refresh to resolve the aggregate project/folder state.
+    // Only a verified, installed edit of a standalone or host-embedded graph
+    // can leave all catalog metadata and preview resources unchanged. A clean
+    // transition needs a full refresh to resolve the aggregate project/folder state.
     fn update_blueprint_explorer_after_edit(
         &mut self,
         result: &cell_project::ProjectCommandResult,
     ) -> bool {
         use eui_components::{ProjectExplorerItemKind, ProjectExplorerItemState};
-        let Some((asset, EditorKind::Blueprint)) = self.active_document() else {
+        let Some((asset, kind)) = self.active_document() else {
             return false;
         };
+        if !matches!(
+            kind,
+            EditorKind::Blueprint
+                | EditorKind::Ui
+                | EditorKind::Scene
+                | EditorKind::Prefab
+                | EditorKind::Effect
+        ) {
+            return false;
+        }
         if self.model.state != ProjectExplorerState::Ready
             || self.model.generation != result.diff.from_revision.value()
             || !self.blueprint_snapshot().is_some_and(|snapshot| {
@@ -85,6 +95,102 @@ impl ProjectController {
         }
         self.model.generation = result.revision.value();
         true
+    }
+
+    pub(super) fn advance_host_projection_after_embedded_blueprint_edit(
+        &mut self,
+        asset: AssetId,
+        kind: EditorKind,
+        from_revision: ProjectRevision,
+        to_revision: ProjectRevision,
+        after_document_revision: Option<u64>,
+        dirty: bool,
+    ) -> bool {
+        match kind {
+            EditorKind::Ui => {
+                if let Some(snapshot) = self.authoring.ui_author.snapshot.as_mut()
+                    && snapshot.asset == asset
+                    && snapshot.project_revision == from_revision
+                {
+                    let snapshot = Arc::make_mut(snapshot);
+                    snapshot.project_revision = to_revision;
+                    if let Some(doc_rev) = after_document_revision {
+                        snapshot.document_revision = doc_rev;
+                    }
+                    snapshot.dirty = dirty;
+                    self.authoring.ui_author.error = None;
+                    self.authoring.ui_author.refresh_requested = false;
+                }
+                true
+            }
+            EditorKind::Scene | EditorKind::Prefab => {
+                if let Some(snapshot) = self.scene.snapshot.as_mut()
+                    && snapshot.scene_asset == asset
+                    && snapshot.project_revision == from_revision
+                {
+                    Arc::make_mut(snapshot).project_revision = to_revision;
+                    if let Some(cached) = self.scene.cached_snapshots.get_mut(&asset)
+                        && cached.project_revision == from_revision
+                    {
+                        Arc::make_mut(cached).project_revision = to_revision;
+                    }
+                    self.scene.refresh_requested = false;
+                    self.scene.error = None;
+                }
+                true
+            }
+            EditorKind::Effect => {
+                // Effect 宿主当前仍使用整文档 replace_document（校验 author_hash），
+                // 在改为细粒度增量命令前仅失效 Effect 自身投影，绝不误伤 Scene / UI。
+                self.invalidate_effect_author_projection();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn try_preserve_host_for_embedded_blueprint_edit(
+        &mut self,
+        result: &cell_project::ProjectCommandResult,
+    ) -> bool {
+        let Some((active_asset, kind)) = self.active_document() else {
+            return false;
+        };
+        if !matches!(
+            kind,
+            EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab | EditorKind::Effect
+        ) {
+            return false;
+        }
+        let [
+            cell_project::ProjectChange::Semantic {
+                asset,
+                after_author_revision: Some(after),
+                diff,
+                ..
+            },
+            cell_project::ProjectChange::WorkingCopyChanged {
+                asset: dirty_asset,
+                dirty,
+            },
+        ] = result.diff.changes.as_slice()
+        else {
+            return false;
+        };
+        if *asset != active_asset
+            || *dirty_asset != active_asset
+            || !is_pure_blueprint_semantic_diff(diff)
+        {
+            return false;
+        }
+        self.advance_host_projection_after_embedded_blueprint_edit(
+            active_asset,
+            kind,
+            result.diff.from_revision,
+            result.revision,
+            Some(*after),
+            *dirty,
+        )
     }
 
     pub(super) fn apply_task_event(&mut self, event: ProjectTaskEvent) -> ProjectControllerOutcome {
@@ -555,13 +661,17 @@ impl ProjectController {
                             && (effects.preserve_ui_snapshot
                                 || self.try_apply_document_ui_result(&result));
                         let installed_graph = self.try_apply_document_blueprint_result(&result);
+                        let embedded_host_preserved = installed_graph
+                            && self.try_preserve_host_for_embedded_blueprint_edit(&result);
                         // An isolated edit on a standalone graph has a verified
                         // revision edge. Keep inactive Scene payloads until tab
                         // activation rechecks their complete dependency closure.
                         let keep_inactive_scenes = installed_graph
                             && matches!(self.active_document(), Some((_, EditorKind::Blueprint)))
                             && result.diff.isolated_author_edit().is_some();
-                        if keep_inactive_scenes {
+                        if embedded_host_preserved {
+                            // 内嵌蓝图的纯蓝图局部编辑已原地推进宿主版本，禁止连带整文档失效回读。
+                        } else if keep_inactive_scenes {
                             self.invalidate_ui_snapshot();
                         } else if preserve_document_ui {
                             self.invalidate_scene_snapshot_only();
@@ -574,10 +684,12 @@ impl ProjectController {
                         } else {
                             self.retire_blueprint_projection();
                         }
-                        self.invalidate_material_author_projection();
-                        self.invalidate_render_recipe_author_projection();
-                        self.invalidate_effect_author_projection();
-                        self.invalidate_saved_material_preview_key();
+                        if !embedded_host_preserved && !keep_inactive_scenes {
+                            self.invalidate_material_author_projection();
+                            self.invalidate_render_recipe_author_projection();
+                            self.invalidate_effect_author_projection();
+                            self.invalidate_saved_material_preview_key();
+                        }
                     }
                     if !explorer_updated {
                         self.refresh();
@@ -891,3 +1003,31 @@ impl ProjectController {
         }
     }
 }
+
+fn is_blueprint_semantic_kind(kind: &str) -> bool {
+    kind.starts_with("blueprint.") || kind.starts_with("behavior.")
+}
+
+fn is_pure_blueprint_semantic_diff(diff: &cell_semantics::SemanticDiff) -> bool {
+    !diff.changes.is_empty()
+        && diff.changes.iter().all(|change| match change {
+            cell_semantics::SemanticChange::NodeUpdated { before, after } => {
+                is_blueprint_semantic_kind(before.reference.kind.as_str())
+                    && is_blueprint_semantic_kind(after.reference.kind.as_str())
+            }
+            cell_semantics::SemanticChange::NodeEnabledChanged { target, .. }
+            | cell_semantics::SemanticChange::NodeRemoved { target }
+            | cell_semantics::SemanticChange::PropertyChanged { target, .. } => {
+                is_blueprint_semantic_kind(target.kind.as_str())
+            }
+            cell_semantics::SemanticChange::NodeAdded { node } => {
+                is_blueprint_semantic_kind(node.reference.kind.as_str())
+            }
+            cell_semantics::SemanticChange::RelationAdded { relation }
+            | cell_semantics::SemanticChange::RelationRemoved { relation } => {
+                is_blueprint_semantic_kind(relation.source.kind.as_str())
+                    && is_blueprint_semantic_kind(relation.target.kind.as_str())
+            }
+        })
+}
+

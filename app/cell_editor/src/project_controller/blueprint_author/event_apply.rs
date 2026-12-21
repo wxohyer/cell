@@ -243,6 +243,8 @@ impl ProjectController {
                             if property {
                                 self.record_verified_author_edit(applied);
                             }
+                            let history_changed = self.model.can_undo != applied.history.can_undo
+                                || self.model.can_redo != applied.history.can_redo;
                             self.model.generation = applied.revision.value();
                             self.model.can_undo = applied.history.can_undo;
                             self.model.can_redo = applied.history.can_redo;
@@ -253,15 +255,21 @@ impl ProjectController {
                                 self.invalidate_effect_author_projection();
                                 self.authoring.ui_author.refresh_requested = true;
                             }
+                            let mut item_dirtied = false;
                             if let Some(item) = self
                                 .model
                                 .items
                                 .iter_mut()
                                 .find(|item| item.key == key.1.to_string())
                             {
-                                item.state = eui_components::ProjectExplorerItemState::Dirty;
+                                if item.state != eui_components::ProjectExplorerItemState::Dirty {
+                                    item.state = eui_components::ProjectExplorerItemState::Dirty;
+                                    item_dirtied = true;
+                                }
                             }
-                            (snapshot, true)
+                            self.authoring.blueprint_author.preserve_structure_revision_once =
+                                !property;
+                            (snapshot, history_changed || item_dirtied)
                         }
                         _ => {
                             return self.apply_task_event(ProjectTaskEvent::CommandCompleted {
@@ -271,30 +279,40 @@ impl ProjectController {
                             });
                         }
                     };
-                    self.authoring.blueprint_author.applied_receipt =
-                        self.blueprint_edit_context().map(|before| {
-                            crate::blueprint_actions::BlueprintAppliedReceipt {
-                                before,
-                                after: BlueprintEditContext {
-                                    graph: snapshot.graph,
-                                    project: snapshot.project,
-                                    asset: snapshot.asset,
-                                    project_revision: snapshot.project_revision,
-                                    document_revision: snapshot.document_revision,
-                                },
-                            }
-                        });
+                    let receipt = self.blueprint_edit_context().map(|before| {
+                        crate::blueprint_actions::BlueprintAppliedReceipt {
+                            before,
+                            after: BlueprintEditContext {
+                                graph: snapshot.graph,
+                                project: snapshot.project,
+                                asset: snapshot.asset,
+                                project_revision: snapshot.project_revision,
+                                document_revision: snapshot.document_revision,
+                            },
+                        }
+                    });
+                    self.authoring.blueprint_author.applied_receipt = receipt;
                     let revision = snapshot.project_revision;
                     self.document_revision = Some(revision);
+                    let cursor = self
+                        .session
+                        .as_ref()
+                        .and_then(|source| source.author_cursor().ok())
+                        .flatten();
+                    if self.authoring.blueprint_author.preserve_structure_revision_once
+                        && let Some(receipt) = receipt
+                    {
+                        self.advance_blueprint_capabilities_for_local_edit(
+                            receipt.before,
+                            receipt.after,
+                            cursor,
+                        );
+                    }
                     let new_key = (key.0, key.1, revision.value(), key.3);
                     self.apply_blueprint_event(BlueprintTaskEvent::Loaded {
                         key: new_key,
                         session: self.session.clone(),
-                        cursor: self
-                            .session
-                            .as_ref()
-                            .and_then(|source| source.author_cursor().ok())
-                            .flatten(),
+                        cursor,
                         result: Ok(snapshot),
                     });
                     self.authoring.blueprint_author.attempted = Some(new_key);
@@ -382,10 +400,30 @@ impl ProjectController {
                         self.authoring.blueprint_author.selected_nodes = nodes;
                     }
                 }
+                if !std::mem::take(
+                    &mut self
+                        .authoring
+                        .blueprint_author
+                        .preserve_structure_revision_once,
+                ) {
+                    self.authoring.blueprint_author.structure_revision = self
+                        .authoring
+                        .blueprint_author
+                        .structure_revision
+                        .wrapping_add(1);
+                }
                 self.authoring.blueprint_author.snapshot = Some(snapshot);
                 self.authoring.blueprint_author.error = None;
             }
             Err(error) => {
+                self.authoring
+                    .blueprint_author
+                    .preserve_structure_revision_once = false;
+                self.authoring.blueprint_author.structure_revision = self
+                    .authoring
+                    .blueprint_author
+                    .structure_revision
+                    .wrapping_add(1);
                 self.authoring.blueprint_author.snapshot = None;
                 self.authoring.blueprint_author.error = Some(error.to_string());
             }

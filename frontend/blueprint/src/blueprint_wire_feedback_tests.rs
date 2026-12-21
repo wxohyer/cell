@@ -482,6 +482,7 @@ fn disconnect_preview_matches_cached_author_paint_including_pin_indicators() {
         Some(preview),
         None,
         None,
+        None,
     ));
     let pending = cache.mesh().clone();
     drop(r);
@@ -494,6 +495,7 @@ fn disconnect_preview_matches_cached_author_paint_including_pin_indicators() {
         0,
         &[],
         1.,
+        None,
         None,
         None,
         None,

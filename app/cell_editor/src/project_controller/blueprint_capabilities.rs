@@ -98,6 +98,44 @@ impl ProjectController {
         self.authoring.blueprint_capabilities.retire();
     }
 
+    /// 经验证的本地几何/标量回执只推进了修订与游标，不改变资产的有效操作权限；
+    /// 直接推进已命中基线的能力缓存键，避免拖动结束后触发多余的 pending -> ready 抖动。
+    pub(in crate::project_controller) fn advance_blueprint_capabilities_for_local_edit(
+        &mut self,
+        before: crate::blueprint_actions::BlueprintEditContext,
+        after: crate::blueprint_actions::BlueprintEditContext,
+        cursor: Option<cell_project::ProjectEditCursor>,
+    ) {
+        let Some(cursor) = cursor else {
+            return;
+        };
+        if !before.same_graph(after) {
+            return;
+        }
+        let binding = self.session_binding_generation;
+        let writable = self.project_write_access_for_presentation();
+        let epoch = self.authoring.blueprint_capabilities.epoch;
+        if let Some((cached_key, result)) = &mut self.authoring.blueprint_capabilities.cached
+            && result.is_ok()
+            && cached_key.context == before
+            && cached_key.binding == binding
+            && cached_key.writable == writable
+            && cached_key.epoch == epoch
+        {
+            let next_key = CapabilityKey {
+                context: after,
+                cursor,
+                binding,
+                writable,
+                epoch,
+            };
+            *cached_key = next_key;
+            self.authoring.blueprint_capabilities.attempted = Some(next_key);
+            self.authoring.blueprint_capabilities.retry_due = None;
+            self.authoring.blueprint_capabilities.retries = 0;
+        }
+    }
+
     /// Embedded Logic and standalone documents have different command parameters
     /// even when they advertise the same operation name.
     pub(crate) fn standalone_blueprint_document(&self) -> bool {

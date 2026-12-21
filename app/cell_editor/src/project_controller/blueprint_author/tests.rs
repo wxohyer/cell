@@ -450,3 +450,177 @@ fn blueprint_edit_queues_and_coalesces_while_disposable_read_drains() {
     assert_eq!(after.document.node(node.id).unwrap().position, second_pos);
     assert_eq!(after.document_revision, context.document_revision + 1);
 }
+
+#[test]
+fn project_moved_blueprint_succeeds_with_library_bindings_and_keeps_definition_arc() {
+    let project: ProjectId = cell_id::SystemIdGenerator.generate();
+    let asset: AssetId = cell_id::SystemIdGenerator.generate();
+    let def_id = cell_id::SystemIdGenerator.generate();
+    let graph_id = cell_id::SystemIdGenerator.generate();
+    let graph = GraphTarget::Definition {
+        definition: def_id,
+        graph: graph_id,
+    };
+    let mut document = BlueprintEditor::new();
+    let node = document.add_node(blueprint_editor::NodeTemplate::Float, math::Vec2::new(10., 20.));
+    let mut definition = blueprint_editor::BlueprintDefinition::new(def_id);
+    definition.main_event_graph = Some(graph_id);
+    definition.graphs.push(blueprint_editor::GraphDefinition {
+        id: graph_id,
+        name: "main".into(),
+        locals: Vec::new(),
+        data: document.to_graph_data().unwrap(),
+    });
+    let definition = Arc::new(definition);
+    let library_bindings = blueprint_editor::inspector_schema::LibraryBindingContext {
+        host_kind: blueprint_editor::LibraryHostKind::Ui,
+        bindings: BTreeMap::new(),
+        public_ui_imports: Default::default(),
+    };
+    let baseline = BlueprintAuthorSnapshot {
+        graph,
+        project,
+        asset,
+        project_revision: ProjectRevision::new(1),
+        document_revision: 4,
+        document: Arc::new(document),
+        attachment_slot: None,
+        author_definition: Some(Arc::clone(&definition)),
+        library_bindings: Some(library_bindings.clone()),
+        effect_targets: Arc::default(),
+        spatial_local_choices: Vec::new(),
+        dirty: false,
+    };
+    let target = blueprint_ref(asset, "blueprint.node", graph.node_path(node));
+    let result = cell_project::ProjectCommandResult {
+        command_id: cell_id::SystemIdGenerator.generate(),
+        revision: ProjectRevision::new(2),
+        status: ProjectCommandStatus::Applied,
+        history: cell_project::ProjectHistoryState::default(),
+        diff: cell_project::ProjectDiff {
+            from_revision: ProjectRevision::new(1),
+            to_revision: ProjectRevision::new(2),
+            history: cell_project::ProjectHistoryState::default(),
+            changes: vec![
+                cell_project::ProjectChange::Semantic {
+                    asset,
+                    diff: cell_semantics::SemanticDiff {
+                        changes: vec![
+                            SemanticChange::PropertyChanged {
+                                target: target.clone(),
+                                property: blueprint_name("blueprint.position_x"),
+                                before: Some(SemanticValue::Number(10.)),
+                                after: Some(SemanticValue::Number(42.)),
+                            },
+                            SemanticChange::PropertyChanged {
+                                target,
+                                property: blueprint_name("blueprint.position_y"),
+                                before: Some(SemanticValue::Number(20.)),
+                                after: Some(SemanticValue::Number(56.)),
+                            },
+                        ],
+                    },
+                    before_author_revision: Some(4),
+                    after_author_revision: Some(5),
+                },
+                cell_project::ProjectChange::WorkingCopyChanged { asset, dirty: true },
+            ],
+        },
+        diagnostics: Vec::new(),
+    };
+    let projected =
+        project_moved_blueprint(&baseline, &result).expect("move with library_bindings must stay local");
+    assert_eq!(projected.document_revision, 5);
+    assert_eq!(projected.project_revision, ProjectRevision::new(2));
+    assert_eq!(
+        projected.document.node(node).unwrap().position,
+        math::Vec2::new(42., 56.)
+    );
+    assert!(Arc::ptr_eq(
+        projected.author_definition.as_ref().unwrap(),
+        &definition
+    ));
+    assert_eq!(projected.library_bindings.as_ref(), Some(&library_bindings));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn blueprint_move_preserves_structure_revision_and_capabilities_ready() {
+    fn settle(controller: &mut ProjectController, initial: ProjectControllerOutcome) {
+        assert!(initial.error_code.is_none(), "{initial:?}");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while controller.has_pending_operation()
+            || controller.has_pending_publication()
+            || controller.author_read_requested()
+            || controller.background_read_in_flight()
+            || controller.document_recovery.needs_poll()
+            || controller.document_directory.needs_poll()
+        {
+            if let Some(result) = controller.poll_async() {
+                assert!(result.error_code.is_none(), "{result:?}");
+            }
+            assert!(
+                Instant::now() < deadline,
+                "project operation did not settle"
+            );
+            std::thread::yield_now();
+        }
+    }
+    let (_temp, mut controller) =
+        super::super::tests::controller_fixture("BlueprintMoveZeroFlicker");
+    let created = controller.create_asset(None, ProjectAssetTemplate::Blueprint);
+    settle(&mut controller, created);
+    let asset = controller
+        .document_catalog()
+        .unwrap()
+        .into_iter()
+        .find(|(_, _, kind)| *kind == EditorKind::Blueprint)
+        .expect("created Blueprint")
+        .0;
+    let opened = controller.open_document(controller.current_project_id().unwrap(), asset);
+    settle(&mut controller, opened);
+
+    // 预热 capability 查询并等待就绪。
+    let _ = controller.blueprint_operation_availability();
+    settle(&mut controller, ProjectControllerOutcome::default());
+    let before_avail = controller.blueprint_operation_availability();
+    assert!(!before_avail.pending);
+
+    let before_ctx = controller.blueprint_edit_context().expect("open graph");
+    let before_struct_rev = controller.blueprint_structure_revision();
+    let before_def = controller
+        .blueprint_snapshot()
+        .unwrap()
+        .author_definition
+        .clone();
+    let node = controller.blueprint_snapshot().unwrap().document.nodes[0].clone();
+    let target_pos = node.position + math::Vec2::new(64., 32.);
+
+    let moved = controller.apply_blueprint_edit(BlueprintEditAction {
+        context: before_ctx,
+        kind: BlueprintEditKind::Move {
+            node: node.id,
+            position: target_pos,
+        },
+    });
+    settle(&mut controller, moved);
+
+    assert_eq!(controller.blueprint_structure_revision(), before_struct_rev);
+    let after_avail = controller.blueprint_operation_availability();
+    assert!(
+        !after_avail.pending,
+        "after_avail={after_avail:?}, before_avail={before_avail:?}, key={:?}",
+        controller.blueprint_edit_context()
+    );
+    assert_eq!(after_avail.context, controller.blueprint_edit_context());
+    if let (Some(before_def), Some(after_def)) = (
+        before_def.as_ref(),
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .author_definition
+            .as_ref(),
+    ) {
+        assert!(Arc::ptr_eq(before_def, after_def));
+    }
+}

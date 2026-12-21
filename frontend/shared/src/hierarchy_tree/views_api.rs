@@ -297,6 +297,48 @@ impl HierarchyViews {
         }
     }
 
+    /// 树拓扑未变化时原地刷新上下文、可写状态与选区，避免无意义重建和标脏重绘。
+    pub fn sync_context_and_selection(
+        &self,
+        scene: &mut eui::UiScene,
+        kind: HierarchyKind,
+        context: Option<HierarchyContext>,
+        writable: bool,
+        keys: &[String],
+        primary: Option<&str>,
+    ) {
+        let roots = self
+            .shared
+            .borrow()
+            .views
+            .iter()
+            .filter(|(candidate, _, _, _)| *candidate == kind)
+            .map(|(_, root, _, _)| *root)
+            .collect::<Vec<_>>();
+        for root in roots {
+            let needs_update = scene
+                .with_widget(root, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<Hierarchy>()
+                        .is_some_and(|view| {
+                            view.context != context
+                                || view.writable != writable
+                                || !same_selection(view.tree(), keys, primary)
+                        })
+                })
+                .unwrap_or(false);
+            if !needs_update {
+                continue;
+            }
+            scene.with_widget_mut_preserving_structure(root, |widget| {
+                if let Some(view) = widget.as_any_mut().downcast_mut::<Hierarchy>() {
+                    view.sync_context_and_selection(context, writable, keys, primary);
+                }
+            });
+        }
+    }
+
         pub fn clear_selection(&self, scene: &mut eui::UiScene, kind: HierarchyKind) {
         self.set_selection(scene, kind, &[], None);
     }

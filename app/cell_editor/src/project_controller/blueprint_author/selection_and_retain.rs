@@ -285,6 +285,8 @@ impl ProjectController {
         {
             return self.reload_accepted_blueprint_owner(result.revision);
         }
+        let mut is_geometry_only = false;
+        let mut structure_changed = false;
         let snapshot = Arc::make_mut(
             self.authoring.blueprint_author
                 .snapshot
@@ -297,11 +299,16 @@ impl ProjectController {
             snapshot.effect_targets = projection.effect_targets;
             snapshot.library_bindings = projection.library_bindings;
             snapshot.spatial_local_choices = choices;
+            structure_changed = true;
         } else if let Some((nodes, groups)) = geometry {
             apply_geometry_patches(Arc::make_mut(&mut snapshot.document), &nodes, &groups);
+            is_geometry_only = true;
         } else if let Some(nodes) = content {
             let document = Arc::make_mut(&mut snapshot.document);
             for patch in &nodes {
+                if patch.title.is_some() {
+                    structure_changed = true;
+                }
                 patch.apply(document.node_mut(patch.id).expect("verified node"));
             }
             if let Some(definition) = &mut snapshot.author_definition {
@@ -335,20 +342,35 @@ impl ProjectController {
         snapshot.project_revision = result.revision;
         snapshot.document_revision = *after;
         snapshot.dirty = author.dirty;
+        let after_context = BlueprintEditContext {
+            project_revision: result.revision,
+            document_revision: *after,
+            ..before_context
+        };
+        if structure_changed {
+            self.authoring.blueprint_author.structure_revision = self
+                .authoring
+                .blueprint_author
+                .structure_revision
+                .wrapping_add(1);
+        }
         self.authoring.blueprint_author.read_lease = Some((self.session_binding_generation, Some(to)));
         self.authoring.blueprint_author.applied_receipt =
             Some(crate::blueprint_actions::BlueprintAppliedReceipt {
                 before: before_context,
-                after: BlueprintEditContext {
-                    project_revision: result.revision,
-                    document_revision: *after,
-                    ..before_context
-                },
+                after: after_context,
             });
         self.authoring.blueprint_author.attempted =
             Some((project, asset, result.revision.value(), Some(target)));
         self.document_revision = Some(result.revision);
         self.authoring.blueprint_author.error = None;
+        if is_geometry_only {
+            self.advance_blueprint_capabilities_for_local_edit(
+                before_context,
+                after_context,
+                Some(to),
+            );
+        }
         true
     }
 

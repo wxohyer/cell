@@ -424,6 +424,7 @@ impl View {
             preview,
             icons,
             titles,
+            Some(&self.render_caches.formulas),
         )
     }
 

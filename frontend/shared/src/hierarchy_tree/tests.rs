@@ -1852,3 +1852,61 @@ fn scene_hierarchy_double_click_emits_activate_and_ignores_accessory_double_clic
         "连点展开箭头不应触发 Activate"
     );
 }
+
+#[test]
+fn sync_context_and_selection_advances_revision_in_place_without_repaint_when_idle() {
+    let (views, mut scene, context) = fixture(HierarchyKind::Blueprint);
+    let size = Vec2::new(240., 280.);
+    let selected = vec!["b".into()];
+    views.set_selection(&mut scene, HierarchyKind::Blueprint, &selected, Some("b"));
+    scene.update(size, Default::default());
+
+    let next = HierarchyContext {
+        project_revision: ProjectRevision::new(context.project_revision.value() + 1),
+        document_revision: context.document_revision + 1,
+        ..context
+    };
+    views.sync_context_and_selection(
+        &mut scene,
+        HierarchyKind::Blueprint,
+        Some(next),
+        true,
+        &selected,
+        Some("b"),
+    );
+    let frame = scene.update(size, Default::default());
+    assert_eq!(frame.timings.layout_passes, 0);
+    assert!(!frame.mesh_changed);
+    let view = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+    assert_eq!(view.context, Some(next));
+    assert!(!view.dirty);
+    assert_eq!(view.tree().primary_key(), Some("b"));
+
+    // 当右键菜单处于打开态时，上下文推进仍应主动取消旧菜单。
+    open_menu(&views, &mut scene, "b");
+    assert!(
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<Hierarchy>()
+            .unwrap()
+            .context_menu
+            .is_visible()
+    );
+    let next2 = HierarchyContext {
+        project_revision: ProjectRevision::new(next.project_revision.value() + 1),
+        document_revision: next.document_revision + 1,
+        ..next
+    };
+    views.sync_context_and_selection(
+        &mut scene,
+        HierarchyKind::Blueprint,
+        Some(next2),
+        true,
+        &selected,
+        Some("b"),
+    );
+    let view = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+    assert_eq!(view.context, Some(next2));
+    assert!(!view.context_menu.is_visible());
+}

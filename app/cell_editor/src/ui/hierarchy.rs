@@ -108,11 +108,21 @@ impl CellEditor {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct HierarchyTreeCacheKey {
-    context: HierarchyContext,
-    tree_id: eui::WidgetId,
-    snapshot_ptr: usize,
-    writable: bool,
+pub(super) enum HierarchyTreeCacheKey {
+    Full {
+        context: HierarchyContext,
+        tree_id: eui::WidgetId,
+        snapshot_ptr: usize,
+        writable: bool,
+    },
+    /// 蓝图层级树只随图身份和结构版本号变化，纯节点几何移动与写入态切换不重建树。
+    Blueprint {
+        project: db::ProjectId,
+        asset: db::AssetId,
+        subdocument: Option<(cell_id::CellId, cell_id::CellId)>,
+        structure_revision: u64,
+        tree_id: eui::WidgetId,
+    },
 }
 
 impl CellEditor {
@@ -192,17 +202,30 @@ impl CellEditor {
                 }
             }
             let cache_key = context.and_then(|context| {
-                Some(HierarchyTreeCacheKey {
-                    context,
-                    tree_id: self.hierarchy_views.tree_id(kind)?,
-                    snapshot_ptr: self.hierarchy_snapshot_ptr(kind)?,
-                    writable,
-                })
+                let tree_id = self.hierarchy_views.tree_id(kind)?;
+                if kind == HierarchyKind::Blueprint {
+                    Some(HierarchyTreeCacheKey::Blueprint {
+                        project: context.project,
+                        asset: context.asset,
+                        subdocument: context.subdocument,
+                        structure_revision: self.project_controller.blueprint_structure_revision(),
+                        tree_id,
+                    })
+                } else {
+                    Some(HierarchyTreeCacheKey::Full {
+                        context,
+                        tree_id,
+                        snapshot_ptr: self.hierarchy_snapshot_ptr(kind)?,
+                        writable,
+                    })
+                }
             });
             if cache_key.is_some() && self.hierarchy_tree_cache[index] == cache_key {
-                self.hierarchy_views.set_selection(
+                self.hierarchy_views.sync_context_and_selection(
                     self.declarative.runtime_mut().scene_mut(),
                     kind,
+                    context,
+                    writable,
                     &selected_keys,
                     selected.as_deref(),
                 );

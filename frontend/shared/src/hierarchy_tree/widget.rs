@@ -369,6 +369,41 @@ impl Hierarchy {
         self.sync_selection(context, roots, &keys, selected, writable, paste_targets);
     }
 
+    pub(super) fn has_active_interaction(&self) -> bool {
+        self.pressed
+            || self.drag.is_some()
+            || self.target.is_some()
+            || self.rename_key.is_some()
+            || self.context_menu.is_visible()
+    }
+
+    pub(super) fn sync_context_and_selection(
+        &mut self,
+        context: Option<HierarchyContext>,
+        writable: bool,
+        selected: &[String],
+        primary: Option<&str>,
+    ) {
+        let same_document = self.context.is_none() && context.is_none()
+            || matches!((self.context, context), (Some(a), Some(b)) if a.project == b.project && a.asset == b.asset);
+        if !same_document
+            || ((self.context != context || self.writable != writable)
+                && self.has_active_interaction())
+        {
+            self.cancel();
+        }
+        if !same_document {
+            self.copy_disabled_reasons.clear();
+            self.duplicate_disabled_reasons.clear();
+        }
+        if !same_selection(self.tree(), selected, primary) {
+            self.tree_mut().set_selected_keys(selected, primary);
+            self.dirty = true;
+        }
+        self.context = context;
+        self.writable = writable;
+    }
+
     pub(super) fn sync_selection(
         &mut self,
         context: Option<HierarchyContext>,
@@ -380,14 +415,17 @@ impl Hierarchy {
     ) {
         let same_document = self.context.is_none() && context.is_none()
             || matches!((self.context,context),(Some(a),Some(b)) if a.project==b.project&&a.asset==b.asset);
-        if self.context != context || self.writable != writable {
+        let changed = !same_document || !same_roots(&self.raw_roots, roots);
+        if !same_document
+            || ((self.context != context || self.writable != writable)
+                && self.has_active_interaction())
+        {
             self.cancel();
         }
         if self.context != context {
             self.copy_disabled_reasons.clear();
             self.duplicate_disabled_reasons.clear();
         }
-        let changed = !same_document || !same_roots(&self.raw_roots, roots);
         if changed {
             self.cancel();
             let mut state = self.tree().state();

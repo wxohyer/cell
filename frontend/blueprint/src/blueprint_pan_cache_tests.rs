@@ -124,6 +124,7 @@ fn input_device_change_refreshes_only_its_node_mesh() {
         None,
         Some(&keyboard),
         None,
+        None,
     ));
     assert_eq!((cache.node_rebuilds, cache.wire_rebuilds), (2, 1));
     assert!(cache.prepare_selection_with_wires(
@@ -134,6 +135,7 @@ fn input_device_change_refreshes_only_its_node_mesh() {
         1.,
         None,
         Some(&mouse),
+        None,
         None,
     ));
     assert_eq!((cache.node_rebuilds, cache.wire_rebuilds), (3, 1));
@@ -178,6 +180,7 @@ fn variable_rename_refreshes_only_the_bound_node_meshes() {
             None,
             None,
             Some(&titles),
+            None,
         ));
         assert_eq!((cache.node_rebuilds, cache.wire_rebuilds), (rebuilds, 1));
     }

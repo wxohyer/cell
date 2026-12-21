@@ -392,9 +392,8 @@ pub(super) fn project_moved_blueprint(
     {
         return None;
     }
-    if baseline.library_bindings.is_some() && !library_binding_graph_diff_proof(baseline, diff) {
-        return None;
-    }
+    // graph_attachment_receipt 与下方纯坐标 diff 校验已严格证明仅节点坐标变化，
+    // 整个附件外壳与 library_bindings 均未改变，无需走仅接受标量文本属性的 library_binding_graph_diff_proof。
     let (graph_diff, attachment_definition) = graph_attachment_receipt(baseline, diff)?;
     let diff = &graph_diff;
     #[derive(Default, PartialEq)]

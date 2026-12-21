@@ -115,6 +115,15 @@ pub(in crate::project_controller) struct BlueprintControllerState {
         u64,
     )>,
     pub(super) applied_receipt: Option<crate::blueprint_actions::BlueprintAppliedReceipt>,
+    pub(super) structure_revision: u64,
+    pub(super) preserve_structure_revision_once: bool,
+}
+
+impl ProjectController {
+    /// 仅在蓝图文档/节点结构或标题变化时递增；纯几何移动不递增此版本号。
+    pub(crate) fn blueprint_structure_revision(&self) -> u64 {
+        self.authoring.blueprint_author.structure_revision
+    }
 }
 /// Single-slot confirmed Blueprint edit waiting for a disposable read to drain.
 #[derive(Clone)]

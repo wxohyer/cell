@@ -209,9 +209,12 @@ impl PanCache {
         selected: &[NodeId],
         scale: f32,
     ) -> bool {
-        self.prepare_selection_with_wires(r, document, epoch, selected, scale, None, None, None)
+        self.prepare_selection_with_wires(
+            r, document, epoch, selected, scale, None, None, None, None,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_selection_with_wires(
         &mut self,
         r: &mut Renderer,
@@ -222,6 +225,7 @@ impl PanCache {
         wire_preview: Option<WirePreview>,
         input_icons: Option<&BTreeMap<NodeId, eui::IconRef>>,
         variable_titles: Option<&Arc<VariableAccessTitles>>,
+        formulas: Option<&crate::blueprint_paint::FormulaCache>,
     ) -> bool {
         if r.font_error().is_some() {
             return false;
@@ -348,7 +352,7 @@ impl PanCache {
                         });
                     let piece = r.capture_unclipped(|r| {
                         let node = projected.as_ref().unwrap_or(node);
-                        BlueprintPaint::draw_node_with_pin_state_and_header(
+                        BlueprintPaint::draw_node_with_pin_state_layers(
                             self.colors,
                             r,
                             &connected,
@@ -361,6 +365,9 @@ impl PanCache {
                                 icon: header_icon,
                                 title: header_title,
                             },
+                            None,
+                            formulas,
+                            |_, _| {},
                         );
                     });
                     self.node_meshes.insert(

@@ -1661,3 +1661,75 @@ fn math_expression_inspector_reports_disconnected_wires_before_submission() {
         assert!(views.take_edit_actions().is_empty());
     }
 }
+
+#[test]
+fn move_with_reused_author_metadata_stays_row_level_and_never_remounts() {
+    use blueprint_editor::{BlueprintDefinition, GraphDefinition, GraphTarget};
+
+    let (views, mut ui, mut inspector, graph, node, mut context) = fixture_for(NodeTemplate::Float);
+    let GraphTarget::Definition {
+        definition: def_id,
+        graph: graph_id,
+    } = context.graph;
+    let mut definition = BlueprintDefinition::new(def_id);
+    definition.main_event_graph = Some(graph_id);
+    definition.graphs.push(GraphDefinition {
+        id: graph_id,
+        name: "main".into(),
+        locals: Vec::new(),
+        data: graph.to_graph_data().unwrap(),
+    });
+    let definition = Arc::new(definition);
+    views
+        .set_author_metadata_source(context, Some(Arc::clone(&definition)), vec![], None)
+        .unwrap();
+    inspector.sync(&mut ui, &views).unwrap();
+    ui.runtime_mut()
+        .scene_mut()
+        .update(Vec2::new(400., 600.), Default::default());
+
+    let mut graph = (*graph).clone();
+    for expanded in [false, true] {
+        if expanded {
+            inspector.handle_action(
+                &group_action(&inspector, ADVANCED_GROUP, true),
+                &views,
+                &mut ui,
+            );
+            settle_group_motion(&mut ui);
+        }
+        let title = control(&mut inspector, "title", "blueprint-row-text");
+        let before = inspector.work();
+        let writes = inspector.widget_writes;
+        let layouts = inspector.layout_requests;
+
+        graph.node_mut(node).unwrap().position += Vec2::new(40., 25.);
+        context.project_revision =
+            cell_project::ProjectRevision::new(context.project_revision.value() + 1);
+        context.document_revision += 1;
+        views.set_edit_context(Some(context), false, false);
+        views.sync_author_snapshot(
+            Arc::new(graph.clone()),
+            context,
+            Some(node),
+            "move accepted".into(),
+        );
+        // 复用同一个 Arc<BlueprintDefinition>，模拟纯移动局部交付。
+        views
+            .set_author_metadata_source(context, Some(Arc::clone(&definition)), vec![], None)
+            .unwrap();
+        inspector.sync(&mut ui, &views).unwrap();
+
+        let after = inspector.work();
+        assert_eq!(after.reconciles, before.reconciles);
+        assert_eq!(after.rows_created, before.rows_created);
+        assert_eq!(after.rows_removed, before.rows_removed);
+        assert_eq!(inspector.layout_requests, layouts);
+        assert_eq!(after.values - before.values, if expanded { 2 } else { 0 });
+        assert_eq!(inspector.widget_writes - writes, if expanded { 2 } else { 0 });
+        assert_eq!(
+            control(&mut inspector, "title", "blueprint-row-text"),
+            title
+        );
+    }
+}

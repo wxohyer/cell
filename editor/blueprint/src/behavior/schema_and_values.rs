@@ -194,16 +194,22 @@ pub(super) fn parse_author_value_at(
         return Err(failure("author literal budget exceeded"));
     }
     let SemanticValue::Object(values) = value else {
-        return Err(failure("author value must be an object"));
+        return Err(failure(
+            "author value must be an object (expected {\"behavior.kind\": \"number\", \"behavior.value\": 1})",
+        ));
     };
     if values
         .keys()
         .any(|key| !["behavior.kind", "behavior.value"].contains(&key.as_str()))
     {
-        return Err(failure("unknown author value field"));
+        return Err(failure(
+            "unknown author value field (only behavior.kind and behavior.value are allowed)",
+        ));
     }
     let Some(SemanticValue::Text(kind)) = values.get(&name("behavior.kind")) else {
-        return Err(failure("author value kind is required"));
+        return Err(failure(
+            "author value kind is required (expected {\"behavior.kind\": \"number|integer|boolean|string|text|...\", \"behavior.value\": ...})",
+        ));
     };
     let value = values
         .get(&name("behavior.value"))
@@ -332,7 +338,11 @@ pub(super) fn parse_author_value_at(
             AuthorValue::Binding(v.parse().map_err(|_| failure("invalid typed BindingId"))?)
         }
         ("none", SemanticValue::Null) => AuthorValue::None,
-        _ => return Err(failure("author value does not match its declared kind")),
+        _ => {
+            return Err(failure(format!(
+                "author value does not match its declared kind '{kind}' (e.g. number expects SemanticValue::Number, integer expects Integer, boolean expects Bool, string/text expects Text)"
+            )));
+        }
     })
 }
 pub(super) fn default_value(ty: PinType) -> AuthorValue {

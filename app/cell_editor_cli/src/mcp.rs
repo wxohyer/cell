@@ -58,6 +58,147 @@ fn mcp_server_info(mode: &str) -> McpServerInfo {
     }
 }
 
+fn quickstart_recipes_value() -> Value {
+    json!({
+        "schema_version": 1,
+        "summary": "Minimal runnable JSON recipes for common Cell local/session MCP authoring tasks.",
+        "recipes": {
+            "create_ui_asset": {
+                "notes": "Use kind {\"custom\": \"ui\"} (not \"document\"). Prefix command_id with projectcmd:<uuid>. Chain project_revision/document_revision directly from the command.execute reply.",
+                "tool": "command.execute",
+                "arguments": {
+                    "expected_revision": 0,
+                    "command_id": "projectcmd:00000000-0000-4000-8000-000000000001",
+                    "command": {
+                        "command": "create_asset",
+                        "parent": {"entry": "project", "id": "project:<uuid>"},
+                        "name": "MainUI",
+                        "kind": {"custom": "ui"}
+                    }
+                }
+            },
+            "lightweight_query": {
+                "notes": "Prefer agent.query over document.query/capabilities.discover for node inspection; default projection omits the ~250KB operation schema.",
+                "tool": "agent.query",
+                "arguments": {
+                    "asset": "asset:<uuid>",
+                    "query": {
+                        "scope": null,
+                        "kinds": [],
+                        "include_descendants": true,
+                        "cursor": null,
+                        "limit": 64
+                    }
+                }
+            },
+            "slider_attributes": {
+                "notes": "All ui.properties_set attribute.<key> entries (including min/max/step/value) MUST use {\"kind\": \"text\", \"value\": \"...\"} or {\"kind\": \"null\"}, never numeric literals.",
+                "tool": "command.execute",
+                "arguments": {
+                    "expected_revision": 1,
+                    "command_id": "projectcmd:00000000-0000-4000-8000-000000000002",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": "asset:<uuid>",
+                        "request": {
+                            "schema_version": cell_semantics::SEMANTIC_SCHEMA_VERSION,
+                            "expected_revision": 1,
+                            "operation": "ui.properties_set",
+                            "arguments": {
+                                "ui.node": "node:<uuid>",
+                                "ui.updates": {
+                                    "attribute.min": {"kind": "text", "value": "-3"},
+                                    "attribute.max": {"kind": "text", "value": "3"},
+                                    "attribute.step": {"kind": "text", "value": "0.1"},
+                                    "attribute.value": {"kind": "text", "value": "1"}
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "variable_initial_value": {
+                "notes": "Behavior initial/default values use namespaced object syntax {\"behavior.kind\": \"number\", \"behavior.value\": 1} (or boolean/string/integer/null).",
+                "tool": "command.execute",
+                "arguments": {
+                    "expected_revision": 2,
+                    "command_id": "projectcmd:00000000-0000-4000-8000-000000000003",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": "asset:<uuid>",
+                        "request": {
+                            "schema_version": cell_semantics::SEMANTIC_SCHEMA_VERSION,
+                            "expected_revision": 2,
+                            "operation": "behavior.slot_initial_set",
+                            "arguments": {
+                                "behavior.slot": "var:<uuid>",
+                                "behavior.value": {
+                                    "behavior.kind": "number",
+                                    "behavior.value": 1.0
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "plot_curve_with_parameters": {
+                "notes": "Deterministic plot curves only sample pure scalar function closures (no GetVariable/SetVariable). Declare dynamic coefficients as function input parameters and map them in ui.plot_curve_create via ui.parameters.",
+                "tool": "command.execute",
+                "arguments": {
+                    "expected_revision": 3,
+                    "command_id": "projectcmd:00000000-0000-4000-8000-000000000004",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": "asset:<uuid>",
+                        "request": {
+                            "schema_version": cell_semantics::SEMANTIC_SCHEMA_VERSION,
+                            "expected_revision": 3,
+                            "operation": "ui.plot_curve_create",
+                            "arguments": {
+                                "ui.plot": "node:<plot-uuid>",
+                                "ui.function": "func:<uuid>",
+                                "ui.input": "x",
+                                "ui.output": "y",
+                                "ui.parameters": {
+                                    "a": "var:<a-uuid>",
+                                    "b": "var:<b-uuid>",
+                                    "c": "var:<c-uuid>"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "event_handler_and_graph_actions": {
+                "notes": "Ensure an event handler entry first, then batch node creation and wiring inside one transactional behavior.graph_actions call.",
+                "tool": "command.execute",
+                "arguments": {
+                    "expected_revision": 4,
+                    "command_id": "projectcmd:00000000-0000-4000-8000-000000000005",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": "asset:<uuid>",
+                        "request": {
+                            "schema_version": cell_semantics::SEMANTIC_SCHEMA_VERSION,
+                            "expected_revision": 4,
+                            "operation": "behavior.graph_actions",
+                            "arguments": {
+                                "behavior.graph": "graph:<uuid>",
+                                "behavior.actions": [
+                                    {
+                                        "behavior.action": "set_variable",
+                                        "behavior.variable": "var:<uuid>"
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    })
+}
+
 /// Connected MCP backend targeting a running GUI Editor (`--instance`) or
 /// windowless session Host (`--session`).
 pub struct ConnectedMcpBackend {
@@ -351,10 +492,24 @@ impl McpBackend for ConnectedMcpBackend {
                 description: Some("Current view/session observation of the connected Host.".into()),
                 mime_type: Some("application/json".into()),
             },
+            McpResourceSpec {
+                uri: "cell://recipes/quickstart".into(),
+                name: "Authoring Quickstart Recipes".into(),
+                description: Some(
+                    "Minimal runnable JSON recipes for UI assets, lightweight queries, slider attributes, behavior values, and plot curves."
+                        .into(),
+                ),
+                mime_type: Some("application/json".into()),
+            },
         ])
     }
 
     fn read_resource(&mut self, uri: &str) -> Result<(String, String), McpToolCallError> {
+        if uri == "cell://recipes/quickstart" {
+            let text = serde_json::to_string_pretty(&quickstart_recipes_value())
+                .map_err(|err| McpToolCallError::new("internal", err.to_string()))?;
+            return Ok(("application/json".into(), text));
+        }
         let instance = self.resolve_instance().map_err(bridge_to_mcp_error)?;
         let request = match uri {
             "cell://capabilities" => Request::Capabilities,
@@ -475,6 +630,7 @@ impl LocalProjectMcpBackend {
         let mut supported_tools = vec![
             "editor.capabilities",
             "agent.capabilities",
+            "agent.query",
             "project.info",
             "asset.list",
             "project.catalog",
@@ -506,12 +662,101 @@ impl LocalProjectMcpBackend {
     }
 
     fn agent_capabilities_value(&self) -> Value {
+        const LOCAL_WRITABLE_COMMANDS: &[&str] = &[
+            "create_asset",
+            "create_folder",
+            "rename_entry",
+            "delete_entries",
+            "set_entrypoint",
+            "update_project_settings",
+            "save_all",
+            "apply_semantic_action",
+        ];
         if self.path.exists() {
-            if let Ok(value) = self.run_local_read(Request::AgentCapabilities) {
-                let mut merged = value;
+            if let Ok(mut merged) = self.run_local_read(Request::AgentCapabilities) {
+                let can_write = self.can_write();
                 if let Some(obj) = merged.as_object_mut() {
-                    obj.insert("local_mcp_writable".into(), json!(self.can_write()));
+                    obj.insert("host_kind".into(), json!("local_project"));
+                    obj.insert("writable".into(), json!(can_write));
+                    obj.insert("local_mcp_writable".into(), json!(can_write));
                     obj.insert("local_source".into(), json!(self.source_label()));
+                    obj.insert("authoring_authority".into(), json!("ProjectDocumentSession"));
+                    if can_write {
+                        obj.insert("access".into(), json!("writable"));
+                        obj.insert("author_mode".into(), json!("writable"));
+                        obj.insert("write_enabled".into(), json!(true));
+                        obj.insert("transport".into(), json!("local_project_writable"));
+                        obj.insert(
+                            "supported_local_commands".into(),
+                            json!(LOCAL_WRITABLE_COMMANDS),
+                        );
+                        if let Some(effective) = obj
+                            .get_mut("effective_authoring")
+                            .and_then(Value::as_object_mut)
+                        {
+                            effective.insert("access".into(), json!("writable"));
+                            effective.insert("write_enabled".into(), json!(true));
+                            let mut supported_tags = Vec::new();
+                            if let Some(commands) = effective
+                                .get_mut("commands")
+                                .and_then(Value::as_array_mut)
+                            {
+                                for entry in commands {
+                                    let Some(item) = entry.as_object_mut() else {
+                                        continue;
+                                    };
+                                    let tag = item
+                                        .get("tag")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or_default()
+                                        .to_owned();
+                                    let blocked_only_by_ro = matches!(
+                                        item.get("reason").and_then(Value::as_str),
+                                        None | Some("read_only" | "host_grant_denied")
+                                    );
+                                    if LOCAL_WRITABLE_COMMANDS.contains(&tag.as_str())
+                                        && blocked_only_by_ro
+                                    {
+                                        item.insert("supported".into(), json!(true));
+                                        if item.contains_key("authorized") {
+                                            item.insert("authorized".into(), json!(true));
+                                        }
+                                        item.insert("reason".into(), Value::Null);
+                                        supported_tags.push(tag);
+                                    }
+                                }
+                            }
+                            if let Some(operations) = effective
+                                .get_mut("domain_operations")
+                                .and_then(Value::as_array_mut)
+                            {
+                                for entry in operations {
+                                    let Some(item) = entry.as_object_mut() else {
+                                        continue;
+                                    };
+                                    let blocked_only_by_ro = matches!(
+                                        item.get("reason").and_then(Value::as_str),
+                                        None | Some("read_only" | "host_grant_denied")
+                                    );
+                                    if blocked_only_by_ro {
+                                        item.insert("supported".into(), json!(true));
+                                        if item.contains_key("authorized") {
+                                            item.insert("authorized".into(), json!(true));
+                                        }
+                                        item.insert("reason".into(), Value::Null);
+                                    }
+                                }
+                            }
+                            effective.insert(
+                                "supported_prepare_commands".into(),
+                                json!(supported_tags.clone()),
+                            );
+                            obj.insert(
+                                "supported_prepare_commands".into(),
+                                json!(supported_tags),
+                            );
+                        }
+                    }
                 }
                 return merged;
             }
@@ -568,6 +813,21 @@ impl McpBackend for LocalProjectMcpBackend {
                 false,
                 true,
             ),
+            {
+                let mut query_tool = tool_spec(
+                    "agent.query",
+                    "Run a lightweight projected document query without the ~250KB operation schema (preferred for inspecting nodes and revisions).",
+                    json!({}),
+                    &[],
+                    true,
+                    false,
+                    true,
+                );
+                query_tool["inputSchema"] =
+                    cell_editor_host::automation::agent_discovery::read_inputs()["agent.query"]
+                        .clone();
+                query_tool
+            },
             tool_spec(
                 "project.info",
                 "Read local project manifest, revision, source, and dirty status without launching GUI.",
@@ -754,6 +1014,18 @@ impl McpBackend for LocalProjectMcpBackend {
         match name {
             "editor.capabilities" => Ok(self.capabilities_value()),
             "agent.capabilities" => Ok(self.agent_capabilities_value()),
+            "agent.query" => {
+                let input: cell_editor_host::automation::agent_discovery::AgentQueryInput =
+                    serde_json::from_value(arguments)
+                        .map_err(|err| McpToolCallError::new("invalid_request", err.to_string()))?;
+                crate::local_document::run_projected_query(
+                    &self.path,
+                    self.source,
+                    self.writable,
+                    input,
+                )
+                .map_err(bridge_to_mcp_error)
+            }
             "project.info" => self.run_document_command(Command::ProjectInfo, None, None),
             "asset.list" => self.run_document_command(Command::AssetList, None, Some(&arguments)),
             "project.catalog" => {
@@ -888,6 +1160,15 @@ impl McpBackend for LocalProjectMcpBackend {
                 description: Some("Manifest, revision, and status of this local project.".into()),
                 mime_type: Some("application/json".into()),
             },
+            McpResourceSpec {
+                uri: "cell://recipes/quickstart".into(),
+                name: "Authoring Quickstart Recipes".into(),
+                description: Some(
+                    "Minimal runnable JSON recipes for UI assets, lightweight queries, slider attributes, behavior values, and plot curves."
+                        .into(),
+                ),
+                mime_type: Some("application/json".into()),
+            },
         ])
     }
 
@@ -896,6 +1177,7 @@ impl McpBackend for LocalProjectMcpBackend {
             "cell://capabilities" => self.capabilities_value(),
             "cell://agent/capabilities" => self.agent_capabilities_value(),
             "cell://project/info" => self.run_document_command(Command::ProjectInfo, None, None)?,
+            "cell://recipes/quickstart" => quickstart_recipes_value(),
             _ => {
                 return Err(McpToolCallError::new(
                     "not_found",
@@ -1182,6 +1464,231 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .is_empty()
+        );
+
+        let agent_caps = handle_message(
+            &mut rw,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 22,
+                "method": "tools/call",
+                "params": {"name": "agent.capabilities", "arguments": {}}
+            }),
+        )
+        .unwrap();
+        assert_eq!(agent_caps["result"]["isError"], false, "{agent_caps}");
+        let agent_caps_body: Value =
+            serde_json::from_str(agent_caps["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(agent_caps_body["host_kind"], "local_project");
+        assert_eq!(agent_caps_body["access"], "writable");
+        assert_eq!(agent_caps_body["author_mode"], "writable");
+        assert_eq!(agent_caps_body["writable"], true);
+        assert_eq!(agent_caps_body["write_enabled"], true);
+        assert_eq!(agent_caps_body["local_mcp_writable"], true);
+        let eff_cmds = agent_caps_body["effective_authoring"]["commands"]
+            .as_array()
+            .expect("effective_authoring commands");
+        let create_cmd = eff_cmds
+            .iter()
+            .find(|cmd| cmd["tag"] == "create_asset")
+            .expect("create_asset capability");
+        assert_eq!(create_cmd["supported"], true, "{create_cmd}");
+        assert!(create_cmd["reason"].is_null(), "{create_cmd}");
+        let semantic_cmd = eff_cmds
+            .iter()
+            .find(|cmd| cmd["tag"] == "apply_semantic_action")
+            .expect("apply_semantic_action capability");
+        assert_eq!(semantic_cmd["supported"], true, "{semantic_cmd}");
+        assert!(semantic_cmd["reason"].is_null(), "{semantic_cmd}");
+
+        let _ = std::fs::remove_dir_all(&project_path);
+    }
+
+    #[test]
+    fn local_mcp_supports_lightweight_agent_query_quickstart_recipes_and_command_id_schema() {
+        let project_path = unique_temp_project("agent-query-recipes");
+        let mut rw = LocalProjectMcpBackend::new(project_path.clone(), ProjectSource::Author, true);
+
+        // 1. Verify tools/list exposes agent.query and complete command.execute schema ($defs/ProjectCommandId & AssetKind description).
+        let tools = handle_message(
+            &mut rw,
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+        )
+        .unwrap();
+        let tool_list = tools["result"]["tools"].as_array().unwrap();
+        assert!(tool_list.iter().any(|t| t["name"] == "agent.query"));
+        let execute = tool_list
+            .iter()
+            .find(|t| t["name"] == "command.execute")
+            .expect("command.execute tool");
+        let cmd_id_pattern = execute["inputSchema"]["$defs"]["ProjectCommandId"]["pattern"]
+            .as_str()
+            .expect("ProjectCommandId pattern");
+        assert!(
+            cmd_id_pattern.starts_with("^projectcmd:"),
+            "{cmd_id_pattern}"
+        );
+        let asset_kind_desc = execute["inputSchema"]["$defs"]["AssetKind"]["description"]
+            .as_str()
+            .expect("AssetKind description");
+        assert!(asset_kind_desc.contains("{\"custom\": \"ui\"}"), "{asset_kind_desc}");
+
+        // 2. Verify cell://recipes/quickstart is listed and readable with all 6 recipes.
+        let resources = handle_message(
+            &mut rw,
+            json!({"jsonrpc": "2.0", "id": 2, "method": "resources/list"}),
+        )
+        .unwrap();
+        let uris: Vec<&str> = resources["result"]["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|r| r["uri"].as_str())
+            .collect();
+        assert!(uris.contains(&"cell://recipes/quickstart"), "{uris:?}");
+
+        let recipe_res = handle_message(
+            &mut rw,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "resources/read",
+                "params": {"uri": "cell://recipes/quickstart"}
+            }),
+        )
+        .unwrap();
+        let recipe_text = recipe_res["result"]["contents"][0]["text"].as_str().unwrap();
+        let recipe_json: Value = serde_json::from_str(recipe_text).unwrap();
+        let recipes = recipe_json["recipes"].as_object().unwrap();
+        for key in [
+            "create_ui_asset",
+            "lightweight_query",
+            "slider_attributes",
+            "variable_initial_value",
+            "plot_curve_with_parameters",
+            "event_handler_and_graph_actions",
+        ] {
+            assert!(recipes.contains_key(key), "missing recipe {key}");
+        }
+
+        // 3. Create project + UI asset and compare agent.query payload size vs capabilities.discover.
+        let created = handle_message(
+            &mut rw,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {"name": "project.create", "arguments": {"name": "Lightweight Query Demo"}}
+            }),
+        )
+        .unwrap();
+        assert_eq!(created["result"]["isError"], false, "{created}");
+        let info: Value = serde_json::from_str(created["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        let project_id = info["project"].as_str().unwrap().to_string();
+        let revision = info["project_revision"].as_u64().unwrap();
+
+        let ui_create = handle_message(
+            &mut rw,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {
+                    "name": "command.execute",
+                    "arguments": {
+                        "expected_revision": revision,
+                        "command_id": format!("projectcmd:{}", uuid::Uuid::new_v4()),
+                        "command": {
+                            "command": "create_asset",
+                            "parent": {"entry": "project", "id": project_id},
+                            "name": "CoursewareUI",
+                            "kind": {"custom": "ui"}
+                        }
+                    }
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(ui_create["result"]["isError"], false, "{ui_create}");
+
+        let listed = handle_message(
+            &mut rw,
+            json!({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "asset.list", "arguments": {}}}),
+        )
+        .unwrap();
+        let list_body: Value = serde_json::from_str(listed["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        let ui_asset = list_body["assets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["kind"] == json!({"custom": "ui"}))
+            .and_then(|a| a["id"].as_str().or_else(|| a["asset"].as_str()))
+            .expect("created UI asset")
+            .to_string();
+
+        let projected = handle_message(
+            &mut rw,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "tools/call",
+                "params": {
+                    "name": "agent.query",
+                    "arguments": {
+                        "asset": ui_asset,
+                        "query": {
+                            "scope": null,
+                            "kinds": [],
+                            "include_descendants": true,
+                            "cursor": null,
+                            "limit": 64
+                        }
+                    }
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(projected["result"]["isError"], false, "{projected}");
+        let projected_text = projected["result"]["content"][0]["text"].as_str().unwrap();
+        let projected_body: Value = serde_json::from_str(projected_text).unwrap();
+        assert!(projected_body.get("schema").is_none() || projected_body["schema"].is_null());
+        assert!(projected_body.get("document_revision").is_some());
+        assert!(projected_body.get("project_revision").is_some());
+        assert!(projected_body["nodes"].is_array());
+
+        let full = handle_message(
+            &mut rw,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 8,
+                "method": "tools/call",
+                "params": {
+                    "name": "capabilities.discover",
+                    "arguments": {
+                        "query": {
+                            "schema_version": cell_semantics::SEMANTIC_SCHEMA_VERSION,
+                            "asset": ui_asset,
+                            "query": {
+                                "scope": null,
+                                "kinds": [],
+                                "include_descendants": true,
+                                "cursor": null,
+                                "limit": 64
+                            }
+                        }
+                    }
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(full["result"]["isError"], false, "{full}");
+        let full_text = full["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            projected_text.len() * 5 < full_text.len(),
+            "expected agent.query ({} bytes) to be much smaller than capabilities.discover ({} bytes)",
+            projected_text.len(),
+            full_text.len()
         );
 
         let _ = std::fs::remove_dir_all(&project_path);

@@ -65,7 +65,7 @@ fn main() -> std::process::ExitCode {
                 }
             }
             let outcome = if args.local_document_project() {
-                let execution = if std::io::stdin().is_terminal()
+                let execution = if stdin_has_no_pending_input()
                     && matches!(
                         args.command,
                         args::Command::ProjectCreate
@@ -84,7 +84,7 @@ fn main() -> std::process::ExitCode {
                 args.command,
                 args::Command::RecipeInspect | args::Command::RecipeRender
             ) {
-                let execution = if std::io::stdin().is_terminal() {
+                let execution = if stdin_has_no_pending_input() {
                     cell_editor_cli::recipe::execute(&args, &mut std::io::empty())
                 } else {
                     cell_editor_cli::recipe::execute(&args, &mut std::io::stdin().lock())
@@ -104,10 +104,11 @@ fn main() -> std::process::ExitCode {
                             args::Command::Validate
                                 | args::Command::Publish
                                 | args::Command::ProjectCreate
-                        ) && std::io::stdin().is_terminal()
+                        ) && stdin_has_no_pending_input()
                         {
-                            // CurrentSaved has no input body. A terminal is empty
-                            // input; a selected pipe is checked and must be empty.
+                            // CurrentSaved has no input body. A terminal or an
+                            // idle open pipe has no body; a pipe with data is
+                            // still checked and rejected if non-empty.
                             run_with_transport(args, &mut std::io::empty(), &mut local)
                         } else {
                             run_with_transport(args, &mut std::io::stdin().lock(), &mut local)
@@ -178,4 +179,31 @@ fn main() -> std::process::ExitCode {
     #[cfg(not(target_arch = "wasm32"))]
     cell_project::finish_idle_project_object_collection();
     std::process::ExitCode::from(exit_code)
+}
+
+/// Returns `true` when stdin is a terminal or (on Unix) an open pipe/socket
+/// with no bytes or EOF currently ready. This prevents no-body CLI commands
+/// (such as `project create`, `asset list`, `validate`, `publish`) from hanging
+/// indefinitely when invoked by an agent or subprocess harness that leaves
+/// stdin open without closing it, while still reading any piped body immediately
+/// available.
+fn stdin_has_no_pending_input() -> bool {
+    if std::io::stdin().is_terminal() {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        let mut pfd = libc::pollfd {
+            fd: libc::STDIN_FILENO,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: `pfd` is a valid stack-allocated `pollfd` for `STDIN_FILENO`
+        // with timeout 0 (non-blocking poll).
+        let rc = unsafe { libc::poll(&mut pfd, 1, 0) };
+        if rc == 0 {
+            return true;
+        }
+    }
+    false
 }

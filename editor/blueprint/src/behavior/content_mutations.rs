@@ -522,22 +522,35 @@ pub(super) fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
             let id =
                 member_id::<VariableId>(&request.target, document, definition_id, "variables")?;
             if request.operation.as_str() == "behavior.variable_delete" {
-                let users = behavior
+                let user_nodes: Vec<_> = behavior
                     .definition
                     .graphs
                     .iter()
-                    .flat_map(|graph| &graph.data.nodes)
-                    .filter(|node| matches!(&node.property, NodeProperty::Variable(Some(candidate)) if *candidate == id))
-                    .count();
-                let interfaces = behavior
+                    .flat_map(|graph| {
+                        graph
+                            .data
+                            .nodes
+                            .iter()
+                            .filter(|node| matches!(&node.property, NodeProperty::Variable(Some(candidate)) if *candidate == id))
+                            .map(move |node| format!("{}/{}", graph.id, node.id))
+                    })
+                    .collect();
+                let interface_ids: Vec<_> = behavior
                     .definition
                     .interfaces
                     .iter()
                     .filter(|interface| interface.variable == Some(id))
-                    .count();
-                if users != 0 || interfaces != 0 {
+                    .map(|interface| interface.id.to_string())
+                    .collect();
+                if !user_nodes.is_empty() || !interface_ids.is_empty() {
+                    let node_sample = user_nodes.iter().take(8).cloned().collect::<Vec<_>>().join(", ");
+                    let iface_sample = interface_ids.iter().take(8).cloned().collect::<Vec<_>>().join(", ");
                     return Err(failure(format!(
-                        "NeedsRebind: variable is referenced by {users} nodes and {interfaces} interfaces; clear or rebind them before deletion"
+                        "NeedsRebind: variable is referenced by {} nodes [{}] and {} interfaces [{}]; clear or rebind them before deletion",
+                        user_nodes.len(),
+                        node_sample,
+                        interface_ids.len(),
+                        iface_sample,
                     )));
                 }
                 behavior

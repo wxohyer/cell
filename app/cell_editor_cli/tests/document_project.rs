@@ -97,10 +97,37 @@ fn terminal_math_formula_widget_survives_save_and_cold_query() {
             }
         }),
     );
+    assert_eq!(added["project_revision"], added["command"]["revision"]);
+    assert_eq!(added["asset"], *asset);
+    assert!(
+        added["document_revision"].as_u64().unwrap()
+            > initial["document_revision"].as_u64().unwrap(),
+        "command.execute should return updated document_revision: {added}"
+    );
+    // Chain a second semantic action directly using returned revisions without rediscovering.
+    let second = execute(
+        &added["project_revision"],
+        json!({
+            "command":"apply_semantic_action", "asset":asset,
+            "request":{
+                "request_id":format!("semreq:{}",uuid::Uuid::new_v4()),
+                "target":root_widget["reference"], "operation":"ui.widget_create",
+                "arguments":{
+                    "ui.widget_kind":{"kind":"text","value":"Typography"},
+                    "ui.name":{"kind":"text","value":"Caption"}
+                },
+                "expected_revision":added["document_revision"], "dry_run":false
+            }
+        }),
+    );
+    assert!(
+        second["document_revision"].as_u64().unwrap()
+            > added["document_revision"].as_u64().unwrap()
+    );
     passed(
         &path,
         &["--write", "project", "save"],
-        Some(json!({"expected_revision":added["command"]["revision"], "command_id":id()})),
+        Some(json!({"expected_revision":second["project_revision"], "command_id":id()})),
     );
     let saved = passed(
         &path,
@@ -465,4 +492,43 @@ fn terminal_gltf_import_resolves_external_bin_and_reopens_cleanly() {
     );
     let saved = passed(&path, &["--source", "saved", "asset", "list"], None);
     assert_eq!(saved["assets"].as_array().unwrap().len(), assets.len());
+}
+
+#[cfg(unix)]
+#[test]
+fn terminal_no_body_commands_do_not_hang_on_open_idle_stdin_pipe() {
+    use std::io::Read;
+    let root =
+        Workspace(std::env::temp_dir().join(format!("open-stdin-cli-{}", uuid::Uuid::new_v4())));
+    std::fs::create_dir(&root.0).unwrap();
+    let path = root.0.join("OpenStdin.cell");
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_cell_editor_cli"))
+        .args(["--json", "--project"])
+        .arg(&path)
+        .args(["--name", "OpenStdin", "project", "create"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Deliberately hold stdin open without writing or closing it.
+    let _held_stdin = child.stdin.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "project create hung while stdin pipe remained open"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    };
+    let mut out = Vec::new();
+    stdout.read_to_end(&mut out).unwrap();
+    assert!(status.success(), "stdout: {}", String::from_utf8_lossy(&out));
+    let envelope: Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(envelope["value"]["project_revision"], 0);
 }

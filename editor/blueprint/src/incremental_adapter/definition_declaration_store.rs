@@ -1567,14 +1567,66 @@ impl Working {
             .declaration_users
             .as_deref()
             .ok_or_else(|| invalid("Definition reference index absent"))?;
-        if matches!(k,K::LibraryImport(id) if nodes.nominal_refs(id).is_some_and(|m|!m.is_empty()))
-            || h.metadata.consumers(k).is_some_and(|v| !v.is_empty())
-            || nodes.refs(k).is_some_and(|v| !v.is_empty())
-            || matches!(k,K::Binding(b) if nodes.contexts(b).is_some_and(|v|!v.is_empty()) || self.base.document.definition().imports.iter().any(|i|i.binding==b))
+        let mut refs_summary = Vec::new();
+        if let K::LibraryImport(id) = k
+            && let Some(m) = nodes.nominal_refs(id)
+            && !m.is_empty()
         {
-            return Err(invalid(
-                "NeedsRebind: deleted declaration still has current references",
+            refs_summary.push(format!("nominal_refs={}", m.len()));
+        }
+        if let Some(consumers) = h.metadata.consumers(k)
+            && !consumers.is_empty()
+        {
+            let sample: Vec<String> = consumers
+                .iter()
+                .take(8)
+                .map(|(consumer, _)| format!("{consumer:?}"))
+                .collect();
+            refs_summary.push(format!(
+                "declarations({})=[{}]",
+                consumers.len(),
+                sample.join(", ")
             ));
+        }
+        if let Some(node_refs) = nodes.refs(k)
+            && !node_refs.is_empty()
+        {
+            let sample: Vec<String> = node_refs
+                .iter()
+                .take(8)
+                .map(|((graph, node), _)| format!("{graph}/{node}"))
+                .collect();
+            refs_summary.push(format!(
+                "nodes({})=[{}]",
+                node_refs.len(),
+                sample.join(", ")
+            ));
+        }
+        if let K::Binding(b) = k {
+            if let Some(ctx) = nodes.contexts(b)
+                && !ctx.is_empty()
+            {
+                refs_summary.push(format!("binding_contexts={}", ctx.len()));
+            }
+            let import_ids: Vec<String> = self
+                .base
+                .document
+                .definition()
+                .imports
+                .iter()
+                .filter(|i| i.binding == b)
+                .take(8)
+                .map(|i| i.id.to_string())
+                .collect();
+            if !import_ids.is_empty() {
+                refs_summary.push(format!("imports=[{}]", import_ids.join(", ")));
+            }
+        }
+        if !refs_summary.is_empty() {
+            return Err(invalid(format!(
+                "NeedsRebind: deleted declaration still has current references ({})",
+                refs_summary.join("; ")
+            )));
         }
         Ok(())
     }

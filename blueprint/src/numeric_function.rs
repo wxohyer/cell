@@ -244,9 +244,17 @@ fn validate_closure(
             _ => false,
         };
         if !accepted {
+            let hint = match &node.kind {
+                NodeKind::GetVariable { .. } | NodeKind::SetVariable { .. } => {
+                    "; pass dynamic parameters as function inputs and map them via ui.plot_curve_create parameters instead of reading/writing blueprint variables"
+                }
+                _ => {
+                    " (only pure scalar inputs, locals, constants, math expressions, scalar arithmetic/compare/branch, and pure numeric function calls are allowed)"
+                }
+            };
             return Err(fail(
                 format!(
-                    "node {} is not eligible for deterministic numeric sampling",
+                    "node {} is not eligible for deterministic numeric sampling{hint}",
                     node.id
                 ),
                 program

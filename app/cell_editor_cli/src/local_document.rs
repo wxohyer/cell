@@ -153,6 +153,57 @@ pub(super) fn run(args: &CliArgs, stdin: &mut dyn Read, delivery: &mut Option<De
     Ok(value)
 }
 
+/// Run a lightweight projected domain query (`agent.query`) directly against a local
+/// v3 document project through `ProjectDocumentSession::query_projected_document`,
+/// omitting the ~250KB schema by default.
+pub(super) fn run_projected_query(
+    path: &Path,
+    source: ProjectSource,
+    write: bool,
+    input: cell_editor_host::automation::agent_discovery::AgentQueryInput,
+) -> Reply {
+    input.pagination.validate()?;
+    let provider = DesktopProjectStoreProvider::new();
+    cell_editor_host::session_api::configure_product_provider(&provider)
+        .map_err(document_store_error)?;
+    let doc_source = match source {
+        ProjectSource::Author => ProjectDocumentSource::Author,
+        ProjectSource::Saved => ProjectDocumentSource::Saved,
+    };
+    let force_read_only = !(write && source == ProjectSource::Author);
+    let value = pollster::block_on(async {
+        let locator = ProjectLocator::DesktopPath(path.to_path_buf());
+        let mode = if force_read_only {
+            ProjectAccessMode::ReadOnly
+        } else {
+            ProjectAccessMode::Writable
+        };
+        let session = provider
+            .open_document_project(locator, mode)
+            .await
+            .map_err(document_store_error)?;
+        let snapshot = match doc_source {
+            ProjectDocumentSource::Author => session.open_document(input.asset).await?,
+            ProjectDocumentSource::Saved => {
+                let saved = session.open_saved_document(input.asset).await?;
+                session.recheck_saved_document(saved.baseline).await?;
+                saved
+            }
+        };
+        let domain_query = ProjectDomainQuery {
+            schema_version: cell_semantics::SEMANTIC_SCHEMA_VERSION,
+            asset: input.asset,
+            query: input.query,
+        };
+        let view = session
+            .query_projected_document(snapshot.baseline, domain_query, input.projection)
+            .await?;
+        cell_editor_host::automation::agent_discovery::projected_value(view, force_read_only)
+    })?;
+    encode_bounded(&value, MAX_RESULT_BYTES)?;
+    Ok(value)
+}
+
 async fn execute(
     provider: &DesktopProjectStoreProvider,
     path: &Path,
@@ -222,24 +273,29 @@ async fn execute(
             command,
         }) => {
             let ticket = session.project_command_result_ticket(revision, id, &command)?;
-            let result = if let ProjectCommand::ApplySemanticAction { asset, .. } = &command {
-                let doc = session.open_document(*asset).await?;
-                if doc.baseline.project_revision() != revision {
-                    return Err(BridgeError::new(
-                        "revision_conflict",
-                        "document project revision changed",
-                    ));
-                }
-                let plan = session
-                    .prepare_document_command(doc.baseline, id, command)
-                    .await?;
-                session.apply_prepared_document_command(plan).await?.result
-            } else {
-                session
-                    .execute_project_command(revision, id, command)
-                    .await?
-            };
-            command_reply(session, result, ticket, delivery).await
+            let (result, baseline) =
+                if let ProjectCommand::ApplySemanticAction { asset, .. } = &command {
+                    let doc = session.open_document(*asset).await?;
+                    if doc.baseline.project_revision() != revision {
+                        return Err(BridgeError::new(
+                            "revision_conflict",
+                            "document project revision changed",
+                        ));
+                    }
+                    let plan = session
+                        .prepare_document_command(doc.baseline, id, command)
+                        .await?;
+                    let receipt = session.apply_prepared_document_command(plan).await?;
+                    (receipt.result, Some(receipt.baseline))
+                } else {
+                    (
+                        session
+                            .execute_project_command(revision, id, command)
+                            .await?,
+                        None,
+                    )
+                };
+            command_reply(session, result, ticket, baseline, delivery).await
         }
         Operation::ImportGlb(request) => {
             if session.current_revision()? != request.expected_revision {
@@ -273,7 +329,7 @@ async fn execute(
                 result.status,
                 ProjectCommandStatus::Applied | ProjectCommandStatus::AcceptedInSession
             );
-            let mut value = command_reply(session, result, ticket, delivery).await?;
+            let mut value = command_reply(session, result, ticket, None, delivery).await?;
             if accepted {
                 value["prefab"] = json!(prepared.prefab);
                 value["assets"] = json!(prepared.assets);
@@ -355,6 +411,7 @@ async fn command_reply(
     session: ProjectDocumentProjectHandle,
     result: ProjectCommandResult,
     ticket: ProjectDocumentCommandTicket,
+    baseline: Option<cell_project::ProjectDocumentBaseline>,
     delivery: &mut Option<Delivery>,
 ) -> Reply {
     // A terminal writer keeps its lease until the accepted command is recoverable.
@@ -362,14 +419,19 @@ async fn command_reply(
         session.flush_document_recovery().await?;
     }
     let state = session.state()?;
-    let value = json!({
+    let mut value = json!({
         "project": session.manifest().project_id,
+        "project_revision": result.revision,
         "command": result,
         "result_ticket": ticket,
         "recovery_synced": state.recovery_synced,
         "saved_through": state.saved_through,
         "dirty": state.dirty,
     });
+    if let Some(baseline) = baseline {
+        value["asset"] = json!(baseline.asset());
+        value["document_revision"] = json!(baseline.document_revision());
+    }
     if matches!(
         result.status,
         ProjectCommandStatus::AcceptedInSession | ProjectCommandStatus::Applied

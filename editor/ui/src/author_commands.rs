@@ -24,31 +24,43 @@ pub(crate) fn validate_property_value(
     property: &str,
     value: &SemanticValue,
 ) -> Result<usize, UiAuthorPlanError> {
-    let invalid = || {
+    let invalid = |detail: String| {
         UiAuthorPlanError::new(
             ProjectSessionErrorCode::InvalidRequest,
-            "批量属性类型或字段不合法",
+            format!("批量属性类型或字段不合法: {detail}"),
         )
     };
-    let valid = match property {
-        "name" | "text" => matches!(value, SemanticValue::Text(_)),
-        "visible" => matches!(value, SemanticValue::Bool(_)),
+    match property {
+        "name" | "text" => {
+            if !matches!(value, SemanticValue::Text(_)) {
+                return Err(invalid(format!(
+                    "属性 '{property}' 需要 Text 字面量 ({{\"kind\":\"text\",\"value\":\"...\"}})"
+                )));
+            }
+        }
+        "visible" => {
+            if !matches!(value, SemanticValue::Bool(_)) {
+                return Err(invalid(
+                    "属性 'visible' 需要 Bool 字面量 ({\"kind\":\"bool\",\"value\":true})".into(),
+                ));
+            }
+        }
         key if key.starts_with("attribute.") => {
             // The tag-aware Adapter validates SizeBox dimensions, size presets, and
             // registered on-color; this transport-level planner must not mistake them
             // for generic geometry/events.
-            let key = &key[10..];
-            !key.is_empty()
-                && key.len() <= 128
-                && key
+            let attr = &key[10..];
+            let valid_key = !attr.is_empty()
+                && attr.len() <= 128
+                && attr
                     .bytes()
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-                && !key.starts_with("bind")
-                && (!key.starts_with("on") || key == "on-color")
-                && !key.starts_with("command")
-                && !key.starts_with("slot-")
+                && !attr.starts_with("bind")
+                && (!attr.starts_with("on") || attr == "on-color")
+                && !attr.starts_with("command")
+                && !attr.starts_with("slot-")
                 && !matches!(
-                    key,
+                    attr,
                     "id" | "name"
                         | "tag"
                         | "text"
@@ -73,13 +85,23 @@ pub(crate) fn validate_property_value(
                         | "right"
                         | "top"
                         | "bottom"
-                )
-                && matches!(value, SemanticValue::Text(_) | SemanticValue::Null)
+                );
+            if !valid_key {
+                return Err(invalid(format!(
+                    "属性名 '{property}' 不合法或为保留字段"
+                )));
+            }
+            if !matches!(value, SemanticValue::Text(_) | SemanticValue::Null) {
+                return Err(invalid(format!(
+                    "属性 '{property}' 需要 Text 字面量 ({{\"kind\":\"text\",\"value\":\"...\"}}) 或 Null（数值型 attribute.* 如 min/max/step/value 也须传字符串字面量）"
+                )));
+            }
         }
-        _ => false,
-    };
-    if !valid {
-        return Err(invalid());
+        _ => {
+            return Err(invalid(format!(
+                "不支持的普通 UI 属性 '{property}'（支持 name、text、visible 或 attribute.<key>）"
+            )));
+        }
     }
     let value_bytes = match value {
         SemanticValue::Text(text) => text.len(),

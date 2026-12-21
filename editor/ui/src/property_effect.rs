@@ -78,7 +78,11 @@ pub(crate) fn read_bounded(
         "text" => Some(&node.text),
         "visible" => return Ok(SemanticValue::Bool(node.visible)),
         key if key.starts_with("attribute.") => node.attributes.get(&key[10..]),
-        _ => return Err(invalid("unsupported ordinary UI field")),
+        _ => {
+            return Err(invalid(format!(
+                "unsupported ordinary UI field '{property}' (supported: name, text, visible, attribute.<key>)"
+            )))
+        }
     };
     match text {
         Some(text) if text.len() <= max_text_bytes => Ok(SemanticValue::Text(text.clone())),

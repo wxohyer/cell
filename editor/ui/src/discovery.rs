@@ -71,7 +71,7 @@ const OPERATIONS: &[Operation] = &[
             "ui.curve",
             Some(Object),
             true,
-            "Strict PlotCurveBinding fields with recursively ui.-prefixed keys; omit id",
+            "Strict PlotCurveBinding fields with recursively ui.-prefixed keys (omit id); ui.parameters accepts a List of {ui.port, ui.variable} objects or {ui.map_entries: [{ui.key, ui.value}]} or {}",
         )],
     ),
     op(
@@ -82,7 +82,7 @@ const OPERATIONS: &[Operation] = &[
             "ui.curve",
             Some(Object),
             true,
-            "Strict versioned PlotCurveBinding DTO with recursively ui.-prefixed keys; no callable values or runtime handles",
+            "Strict versioned PlotCurveBinding DTO with recursively ui.-prefixed keys; ui.parameters accepts a List of {ui.port, ui.variable} objects or {ui.map_entries: [{ui.key, ui.value}]} or {}",
         )],
     ),
     op(

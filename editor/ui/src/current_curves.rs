@@ -335,6 +335,48 @@ impl CurveEdit {
                         SemanticValue::Text(id.to_string()),
                     );
                 }
+                if let Some(SemanticValue::List(entries)) = fields.get("ui.parameters").cloned() {
+                    let mut mapped = Vec::with_capacity(entries.len());
+                    for entry in entries {
+                        let SemanticValue::Object(entry_fields) = entry else {
+                            return Err(invalid(
+                                "Plot parameter list entries must be objects with ui.port and ui.variable",
+                            ));
+                        };
+                        let (port, variable) = match (
+                            entry_fields.get("ui.port"),
+                            entry_fields.get("ui.variable"),
+                            entry_fields.get("ui.key"),
+                            entry_fields.get("ui.value"),
+                        ) {
+                            (Some(SemanticValue::Text(p)), Some(SemanticValue::Text(v)), None, None)
+                                if entry_fields.len() == 2 =>
+                            {
+                                (p.clone(), v.clone())
+                            }
+                            (None, None, Some(SemanticValue::Text(p)), Some(SemanticValue::Text(v)))
+                                if entry_fields.len() == 2 =>
+                            {
+                                (p.clone(), v.clone())
+                            }
+                            _ => {
+                                return Err(invalid(
+                                    "Plot parameter list entry requires exactly ui.port and ui.variable (or ui.key and ui.value) text fields",
+                                ));
+                            }
+                        };
+                        let mut pair = BTreeMap::new();
+                        pair.insert("ui.key".parse().unwrap(), SemanticValue::Text(port));
+                        pair.insert("ui.value".parse().unwrap(), SemanticValue::Text(variable));
+                        mapped.push(SemanticValue::Object(pair));
+                    }
+                    let mut map_obj = BTreeMap::new();
+                    map_obj.insert("ui.map_entries".parse().unwrap(), SemanticValue::List(mapped));
+                    fields.insert(
+                        "ui.parameters".parse().unwrap(),
+                        SemanticValue::Object(map_obj),
+                    );
+                }
                 let value: PlotCurveBinding = serde_json::from_value(
                     crate::UiProjectAdapter::argument_json(&SemanticValue::Object(fields))?,
                 )

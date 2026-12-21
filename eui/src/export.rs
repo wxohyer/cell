@@ -769,6 +769,55 @@ fn raster_triangle(
             let source = if glyph.is_some() || mode > 0.5 && mode < 1.5 {
                 let coverage = sample_atlas(atlas, uv)[0].clamp(0.0, 1.0).powf(0.72);
                 [color[0], color[1], color[2], color[3] * coverage]
+            } else if mode < -3.5 {
+                let fusion_softness = (-mode - 4.0).max(0.0001);
+                let fusion_source = uv.length() - data[2].max(0.0);
+                let fusion_target = (uv - Vec2::new(data[0], data[1])).length() - data[3].max(0.0);
+                let fusion_blend =
+                    (0.5 + 0.5 * (fusion_target - fusion_source) / fusion_softness).clamp(0.0, 1.0);
+                let fusion_distance = fusion_target * (1.0 - fusion_blend)
+                    + fusion_source * fusion_blend
+                    - fusion_softness * fusion_blend * (1.0 - fusion_blend);
+                let fusion_aa = 1.0;
+                let coverage = 1.0 - smoothstep(-fusion_aa, fusion_aa, fusion_distance);
+                let radius = data[2].max(0.0).min(data[3].max(0.0));
+                let rim_width = (radius * 0.12).clamp(0.5, 0.9);
+                let glow_extent = (radius * 0.42).clamp(1.5, 4.5);
+                let rim = 1.0 - smoothstep(rim_width, rim_width + fusion_aa * 0.65, fusion_distance.abs());
+                let glow = (1.0 - smoothstep(0.0, glow_extent, fusion_distance)) * (1.0 - coverage);
+                let mix_t = rim * 0.8;
+                [
+                    color[0] * (1.0 - mix_t) + mix_t,
+                    color[1] * (1.0 - mix_t) + mix_t,
+                    color[2] * (1.0 - mix_t) + mix_t,
+                    color[3] * coverage.max((rim * 0.85).max(glow * 0.22)),
+                ]
+            } else if mode < -0.5 {
+                let analytic_aa = 1.0;
+                let half_size = Vec2::new(data[0], data[1]);
+                let radius = data[2].max(0.0);
+                let inner = Vec2::new(
+                    (half_size.x - radius).max(0.0),
+                    (half_size.y - radius).max(0.0),
+                );
+                let q = Vec2::new(uv.x.abs(), uv.y.abs()) - inner;
+                let analytic_distance = Vec2::new(q.x.max(0.0), q.y.max(0.0)).length()
+                    + q.x.max(q.y).min(0.0)
+                    - radius;
+                let coverage = if mode < -2.5 {
+                    let blur = data[3].max(analytic_aa);
+                    1.0 - smoothstep(-blur, blur, analytic_distance)
+                } else if mode < -1.5 {
+                    let half_stroke = (data[3] * 0.5).max(0.0);
+                    1.0 - smoothstep(
+                        (half_stroke - analytic_aa).max(0.0),
+                        half_stroke + analytic_aa,
+                        analytic_distance.abs(),
+                    )
+                } else {
+                    1.0 - smoothstep(-analytic_aa, analytic_aa, analytic_distance)
+                };
+                [color[0], color[1], color[2], color[3] * coverage]
             } else if mode > 12.5 {
                 let alpha = data[3].clamp(0.0, 1.0);
                 let divisor = alpha.max(0.000001);
@@ -1085,5 +1134,41 @@ mod tests {
         assert_eq!(&rgba[last..], &bg);
         let non_bg = rgba.chunks_exact(4).filter(|px| *px != bg).count();
         assert!(non_bg > 0, "expected rendered text pixels over background");
+    }
+
+    #[test]
+    fn rasterize_rgba_renders_analytic_rounded_border_as_outline_not_solid_fill() {
+        use crate::{Frame, FrameContainer};
+        use math::{CornerRadii, Stroke};
+
+        let style = Frame::none()
+            .with_fill(Color32::from_rgb(20, 30, 50))
+            .with_stroke(Stroke::new(2.0, Color32::from_rgb(240, 80, 60)))
+            .with_rounding(CornerRadii::same(16.0));
+        let root = FrameContainer::new(
+            style,
+            Box::new(SizeBox::new().with_child(Text::new("", TextStyle::default()))),
+        );
+        let snapshot = UiScene::new(root).mesh_snapshot(Vec2::new(120.0, 80.0));
+        let bg = [10, 12, 16, 255];
+        let (w, h, rgba) = snapshot.rasterize_rgba(bg);
+        let px = |x: u32, y: u32| -> [u8; 4] {
+            let idx = ((y * w + x) * 4) as usize;
+            [rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]]
+        };
+        // Center pixel must show the dark blue fill, NOT the red border color.
+        let center = px(w / 2, h / 2);
+        assert!(
+            center[2] > center[0] && center[0] < 60,
+            "expected dark blue interior, got {center:?}"
+        );
+        // Top-left corner (0, 0) outside radius 16 must remain background (clipped).
+        assert_eq!(px(0, 0), bg, "expected rounded corner to clip (0, 0)");
+        // Border pixel along top edge center (y=1 is the 2px stroke center) must show strong red.
+        let top_edge = px(w / 2, 1);
+        assert!(
+            top_edge[0] > 150 && top_edge[0] > top_edge[2] * 2,
+            "expected visible red border along top edge, got {top_edge:?}"
+        );
     }
 }

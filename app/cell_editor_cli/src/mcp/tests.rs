@@ -381,6 +381,22 @@ fn local_mcp_supports_lightweight_agent_query_quickstart_recipes_and_command_id_
     ] {
         assert!(recipes.contains_key(key), "missing recipe {key}");
     }
+    // Every apply_semantic_action recipe request MUST deserialize cleanly into SemanticActionRequest.
+    for key in [
+        "slider_attributes",
+        "variable_initial_value",
+        "plot_curve_with_parameters",
+        "event_handler_and_graph_actions",
+    ] {
+        let req = &recipes[key]["arguments"]["command"]["request"];
+        let parsed: Result<cell_semantics::SemanticActionRequest, _> =
+            serde_json::from_value(req.clone());
+        assert!(
+            parsed.is_ok(),
+            "recipe `{key}` request failed SemanticActionRequest deserialization: {:?} — raw: {req}",
+            parsed.err()
+        );
+    }
 
     // 3. Create project + UI asset and compare agent.query payload size vs capabilities.discover.
     let created = handle_message(

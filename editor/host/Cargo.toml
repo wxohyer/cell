@@ -33,6 +33,7 @@ db = { workspace = true }
 eui = { path = "../../eui", default-features = false }
 image = { workspace = true, features = ["png"] }
 log = { workspace = true }
+math = { path = "../../math" }
 scene_editor = { path = "../../editor/scene" }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -47,6 +48,5 @@ libc = { workspace = true }
 pollster = { workspace = true }
 
 [dev-dependencies]
-math = { path = "../../math" }
 cell_release = { workspace = true }
 tempfile = { workspace = true }

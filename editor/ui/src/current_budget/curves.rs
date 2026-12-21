@@ -176,6 +176,7 @@ pub(in crate::owning_working::authoring_effect) fn curve_prepare(
                     None => map.len(),
                     _ => return Err(invalid("invalid Plot parameter map")),
                 },
+                Some(V::List(entries)) => entries.len(),
                 _ => return Err(invalid("missing Plot parameters")),
             };
             let label = match row.get("ui.label") {

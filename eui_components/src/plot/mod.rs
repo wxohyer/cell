@@ -99,13 +99,15 @@ pub struct PlotStyle {
     pub curve_width: f32,
 }
 impl Default for PlotStyle {
+    /// 与深色主题令牌对齐的默认值：网格退后、坐标轴只深一档、曲线 2.5px。
+    /// 运行时主题经 `apply_theme` 覆盖，浅色主题走同一套派生规则。
     fn default() -> Self {
         Self {
-            background: Color32::from_rgb(17, 22, 29),
-            grid: Color32::from_rgb(43, 52, 65),
-            axis: Color32::from_rgb(139, 150, 168),
-            text: Color32::from_rgb(197, 207, 221),
-            curve_width: 2.,
+            background: Color32::from_rgb(0x21, 0x25, 0x2c),
+            grid: Color32::from_rgb(0x39, 0x3f, 0x4a).with_alpha(72),
+            axis: Color32::from_rgb(0xa7, 0xb2, 0xc2).with_alpha(180),
+            text: Color32::from_rgb(0xe8, 0xed, 0xf5),
+            curve_width: 2.5,
         }
     }
 }
@@ -214,6 +216,9 @@ pub struct Plot {
     traces: Vec<TraceSeries>,
     annotations: Vec<PlotAnnotation>,
     style: PlotStyle,
+    /// 主题强调色与圆角令牌，仅绘制层消费，不进公开样式结构。
+    accent: Color32,
+    corner_radius: f32,
     tick_placement: PlotTickPlacement,
     dirty: bool,
     drag: Option<Drag>,
@@ -244,6 +249,8 @@ impl Plot {
             traces: Vec::new(),
             annotations: Vec::new(),
             style: PlotStyle::default(),
+            accent: Color32::from_rgb(0x85, 0xb6, 0xff),
+            corner_radius: 10.,
             tick_placement: PlotTickPlacement::default(),
             dirty: true,
             drag: None,
@@ -957,10 +964,14 @@ impl Widget for Plot {
         self.dirty = false;
     }
     fn apply_theme(&mut self, t: &eui::Theme) {
+        // 设计语言：安静网格（border 低 alpha）、坐标轴用 muted 只深一档，
+        // 曲线与关键点说话；强调色与圆角直接取主题令牌。
         self.style.background = t.palette.surface;
         self.style.text = t.palette.text;
-        self.style.grid = t.palette.border.with_alpha(100);
-        self.style.axis = t.palette.text.with_alpha(160);
+        self.style.grid = t.palette.border.with_alpha(72);
+        self.style.axis = t.palette.muted.with_alpha(180);
+        self.accent = t.palette.accent;
+        self.corner_radius = t.metrics.overlay_corner_radius;
         self.dirty = true;
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, e: &UiEvent) {

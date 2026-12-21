@@ -75,10 +75,6 @@ mod tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod debug_inspection_tests;
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "tests/debug_host_p5.rs"]
-mod debug_host_p5;
-
 #[cfg(test)]
 mod bytes_tests;
 

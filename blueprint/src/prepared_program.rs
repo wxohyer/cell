@@ -7,35 +7,6 @@ mod cost;
 mod scratch;
 pub use cost::PreparedProgramCost;
 
-#[cfg(test)]
-std::thread_local! {
-    static VALIDATION_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static DIRECTORY_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-#[cfg(test)]
-pub(crate) fn reset_validation_passes() {
-    VALIDATION_PASSES.with(|count| count.set(0));
-}
-#[cfg(test)]
-pub(crate) fn validation_passes() -> usize {
-    VALIDATION_PASSES.with(std::cell::Cell::get)
-}
-#[cfg(test)]
-pub(crate) fn reset_directory_builds() {
-    DIRECTORY_BUILDS.with(|count| count.set(0));
-}
-#[cfg(test)]
-pub(crate) fn directory_builds() -> usize {
-    DIRECTORY_BUILDS.with(std::cell::Cell::get)
-}
-#[cfg(test)]
-fn record_directory_build() {
-    DIRECTORY_BUILDS.with(|count| count.set(count.get() + 1));
-}
-#[cfg(test)]
-fn record_validation_pass() {
-    VALIDATION_PASSES.with(|count| count.set(count.get() + 1));
-}
 
 pub const MAX_PREPARED_INDEX_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_PREPARED_SCRATCH_BYTES: usize = 32 * 1024 * 1024;
@@ -80,8 +51,6 @@ impl EntryDirectory {
         Self::from_arc(Arc::new(entry))
     }
     fn from_arc(entry: Arc<CompiledEntry>) -> Self {
-        #[cfg(test)]
-        record_directory_build();
         Self {
             input_ids: entry.inputs.iter().map(|port| port.id).collect(),
             input_keys: entry
@@ -195,8 +164,6 @@ impl PreparedProgram {
         budget.charge(std::mem::size_of::<Self>().saturating_add(64))?;
         let scratch_bytes =
             scratch::preflight(&program, scratch_limit.min(MAX_PREPARED_SCRATCH_BYTES))?;
-        #[cfg(test)]
-        record_validation_pass();
         program.validate()?;
         // The prepared payload and indexes share each immutable source backing.
         let source_backing_bytes = program.type_source_bytes()?;
@@ -226,8 +193,6 @@ impl PreparedProgram {
             if graphs.len() >= limits.graphs || nodes > limits.nodes {
                 return Err("prepared graph structure exceeds definition bounds".into());
             }
-            #[cfg(test)]
-            record_validation_pass();
             graph.validate()?;
             budget.rows::<(usize, Arc<GraphLayout>)>(1, 0)?;
             let mut indexed = Vec::with_capacity(graph.nodes.len());

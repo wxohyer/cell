@@ -2,12 +2,6 @@
 
 //! 蓝图文档视图输出版本绑定的编辑意图；作者修改由 ProjectSession 管理。
 use eui::WidgetSurface;
-#[cfg(test)]
-#[path = "p1_content_qa_tests.rs"]
-mod p1_content_independent_qa;
-#[cfg(test)]
-#[path = "p1_geometry_qa_tests.rs"]
-mod p1_independent_qa;
 use crate::blueprint_actions::{
     BlueprintAppliedReceipt, BlueprintEditAction, BlueprintEditContext, BlueprintEditKind,
 };

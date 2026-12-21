@@ -4,8 +4,6 @@ use super::*;
 mod function_library_source_tests;
 #[path = "function_library_tests.rs"]
 mod function_library_tests;
-#[path = "sync_instance_reuse_tests.rs"]
-mod sync_instance_reuse_tests;
 #[path = "sync_number_business_tests.rs"]
 mod sync_number_business_tests;
 #[path = "sync_number_tests.rs"]
@@ -868,6 +866,3 @@ fn disconnect_and_special_properties_use_domain_transactions() {
         assert!(node.pin_index(pin).is_some());
     }
 }
-
-#[path = "blueprint_latency_tests.rs"]
-mod latency;

@@ -1444,42 +1444,6 @@ fn task_spawn_failure_reaches_ui_and_releases_busy_gate() {
     assert!(!controller.has_pending_operation());
 }
 
-// Independent canonical Diff oracle. Production commands still use the Project's
-// own budget and adapters; the fixture bounds its separate codec environment.
-pub(crate) fn prepared_blueprint_adapter() -> blueprint_editor::BlueprintProjectAdapter {
-    prepared_test_adapter(blueprint_editor::BlueprintProjectAdapter::new())
-}
-
-pub(crate) fn prepared_test_adapter<T: cell_project::ProjectDomainAdapter>(adapter: T) -> T {
-    #[derive(Default)]
-    struct PreparationBudget([u64; 3]);
-    impl cell_project::ProjectDomainPreparationBudget for PreparationBudget {
-        fn reserve(
-            &mut self,
-            work: u64,
-            stage: u64,
-            resident: u64,
-        ) -> Result<(), cell_project::ProjectCommandError> {
-            for (used, next) in self.0.iter_mut().zip([work, stage, resident]) {
-                *used = used
-                    .checked_add(next)
-                    .filter(|total| *total <= 64 << 20)
-                    .ok_or_else(|| {
-                        cell_project::ProjectCommandError::new(
-                            cell_project::ProjectErrorCode::BudgetExceeded,
-                            "factory test environment budget",
-                        )
-                    })?;
-            }
-            Ok(())
-        }
-    }
-
-    adapter
-        .prepare_environment(&mut PreparationBudget::default())
-        .unwrap();
-    adapter
-}
 
 
 pub(crate) fn drain_scene_tasks(

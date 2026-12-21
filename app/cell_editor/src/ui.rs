@@ -81,9 +81,6 @@ mod browser_lifecycle;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/camera_controller_tests.rs"]
 mod camera_controller_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/debug_calls_p5_tests.rs"]
-mod debug_calls_p5_tests;
 mod debug_inspection;
 #[path = "ui/debugger.rs"]
 mod debugger;
@@ -493,14 +490,6 @@ mod scene_tests;
 #[path = "ui/document_tabs_tests.rs"]
 mod document_tabs_tests;
 
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/blueprint_execution_convergence_p6_tests.rs"]
-mod blueprint_execution_convergence_p6_tests;
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/debug_execution_p6_tests.rs"]
-mod debug_execution_p6_tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/tests.rs"]

@@ -93,10 +93,6 @@ impl UiTestLayer {
     pub(crate) fn sequence(&self) -> u64 {
         self.sequence
     }
-    #[cfg(test)]
-    pub(crate) fn screen_messages(&self) -> &eui::Message {
-        &self.screen.message
-    }
     pub(crate) fn has_context(
         &self,
         body: Rect,

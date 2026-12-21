@@ -170,7 +170,7 @@ fn quickstart_recipes_value() -> Value {
                 }
             },
             "event_handler_and_graph_actions": {
-                "notes": "Ensure an event handler entry first, then batch node creation and wiring inside one transactional behavior.graph_actions call.",
+                "notes": "Runtime UI data binding (ui.binding_set / bind-property) is disabled in RuntimeUiInstance. For reactive updates, ensure an event handler via behavior.event_handler_ensure, then batch node creation and pin wiring in one transactional behavior.graph_actions call targeting the blueprint.graph ref. Bind existing nodes in behavior.aliases, tag newly created nodes with behavior.alias, and connect pins using {\"behavior.node_alias\": ..., \"behavior.pin_key\": ...}.",
                 "tool": "command.execute",
                 "arguments": {
                     "expected_revision": 4,
@@ -181,18 +181,53 @@ fn quickstart_recipes_value() -> Value {
                         "request": {
                             "schema_version": cell_semantics::SEMANTIC_SCHEMA_VERSION,
                             "expected_revision": 4,
+                            "target": "<blueprint.graph SemanticRef from agent.query>",
                             "operation": "behavior.graph_actions",
                             "arguments": {
-                                "behavior.graph": "graph:<uuid>",
+                                "behavior.aliases": [
+                                    {
+                                        "behavior.alias": "handler",
+                                        "behavior.reference": "<event handler blueprint.node SemanticRef>"
+                                    }
+                                ],
                                 "behavior.actions": [
                                     {
-                                        "behavior.action": "set_variable",
-                                        "behavior.variable": "var:<uuid>"
+                                        "behavior.operation": "behavior.local_reference_create",
+                                        "behavior.alias": "set_var",
+                                        "behavior.arguments": {
+                                            "behavior.local_kind": "variable_set",
+                                            "behavior.target": "<variable SemanticRef>"
+                                        }
+                                    },
+                                    {
+                                        "behavior.operation": "blueprint.pin_connect",
+                                        "behavior.arguments": {
+                                            "blueprint.from": {
+                                                "behavior.node_alias": "handler",
+                                                "behavior.pin_key": "exec"
+                                            },
+                                            "blueprint.to": {
+                                                "behavior.node_alias": "set_var",
+                                                "behavior.pin_key": "exec"
+                                            }
+                                        }
                                     }
                                 ]
                             }
                         }
                     }
+                }
+            },
+            "headless_ui_preview": {
+                "notes": "Render any {\"custom\": \"ui\"} asset completely offscreen via CPU rasterizer (no GUI/GPU required). Returns an MCP image/png content block, optional PNG file at output_path, and per-widget layout bounds.",
+                "tool": "preview.screenshot",
+                "arguments": {
+                    "asset": "asset:<uuid>",
+                    "width": 1280,
+                    "height": 720,
+                    "theme": "dark",
+                    "output_path": "/tmp/cell-ui-preview.png",
+                    "include_widgets": true
                 }
             }
         }
@@ -631,6 +666,7 @@ impl LocalProjectMcpBackend {
             "editor.capabilities",
             "agent.capabilities",
             "agent.query",
+            "preview.screenshot",
             "project.info",
             "asset.list",
             "project.catalog",
@@ -827,6 +863,20 @@ impl McpBackend for LocalProjectMcpBackend {
                     cell_editor_host::automation::agent_discovery::read_inputs()["agent.query"]
                         .clone();
                 query_tool
+            },
+            {
+                let mut preview_tool = tool_spec(
+                    "preview.screenshot",
+                    "Render a local {\"custom\": \"ui\"} asset offscreen via CPU software rasterizer without launching a GUI. Returns an MCP image/png block, optional output_path PNG file, and per-widget layout bounds.",
+                    json!({}),
+                    &[],
+                    true,
+                    false,
+                    true,
+                );
+                preview_tool["inputSchema"] =
+                    cell_editor_host::automation::headless_preview::tool_input_schema();
+                preview_tool
             },
             tool_spec(
                 "project.info",
@@ -1025,6 +1075,14 @@ impl McpBackend for LocalProjectMcpBackend {
                     input,
                 )
                 .map_err(bridge_to_mcp_error)
+            }
+            "preview.screenshot" => {
+                let request:
+                    cell_editor_host::automation::headless_preview::HeadlessUiPreviewRequest =
+                    serde_json::from_value(arguments)
+                        .map_err(|err| McpToolCallError::new("invalid_request", err.to_string()))?;
+                crate::local_document::run_headless_ui_preview(&self.path, self.source, request)
+                    .map_err(bridge_to_mcp_error)
             }
             "project.info" => self.run_document_command(Command::ProjectInfo, None, None),
             "asset.list" => self.run_document_command(Command::AssetList, None, Some(&arguments)),
@@ -1568,6 +1626,7 @@ mod tests {
             "variable_initial_value",
             "plot_curve_with_parameters",
             "event_handler_and_graph_actions",
+            "headless_ui_preview",
         ] {
             assert!(recipes.contains_key(key), "missing recipe {key}");
         }
@@ -1691,6 +1750,230 @@ mod tests {
             full_text.len()
         );
 
+        let _ = std::fs::remove_dir_all(&project_path);
+    }
+
+    #[test]
+    fn local_mcp_preview_screenshot_renders_ui_asset_as_mcp_image_and_widget_bounds() {
+        let project_path = unique_temp_project("headless-preview");
+        let png_path = std::env::temp_dir().join(format!("cell-preview-{}.png", uuid::Uuid::new_v4()));
+        let mut rw = LocalProjectMcpBackend::new(project_path.clone(), ProjectSource::Author, true);
+
+        // Verify tools/list exposes preview.screenshot.
+        let tools = handle_message(
+            &mut rw,
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+        )
+        .unwrap();
+        assert!(
+            tools["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["name"] == "preview.screenshot")
+        );
+
+        // Create project + UI asset.
+        let created = handle_message(
+            &mut rw,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": "project.create", "arguments": {"name": "Preview Demo"}}
+            }),
+        )
+        .unwrap();
+        assert_eq!(created["result"]["isError"], false, "{created}");
+        let info: Value = serde_json::from_str(
+            created["result"]["content"][0]["text"].as_str().unwrap(),
+        )
+        .unwrap();
+        let project_id = info["project"].as_str().unwrap().to_string();
+        let mut project_rev = info["project_revision"].as_u64().unwrap();
+
+        let ui_create = handle_message(
+            &mut rw,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "command.execute",
+                    "arguments": {
+                        "expected_revision": project_rev,
+                        "command_id": format!("projectcmd:{}", uuid::Uuid::new_v4()),
+                        "command": {
+                            "command": "create_asset",
+                            "parent": {"entry": "project", "id": project_id},
+                            "name": "CoursewareUI",
+                            "kind": {"custom": "ui"}
+                        }
+                    }
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(ui_create["result"]["isError"], false, "{ui_create}");
+        let ui_create_body: Value = serde_json::from_str(
+            ui_create["result"]["content"][0]["text"].as_str().unwrap(),
+        )
+        .unwrap();
+        project_rev = ui_create_body["project_revision"].as_u64().unwrap();
+
+        let listed = handle_message(
+            &mut rw,
+            json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "asset.list", "arguments": {}}}),
+        )
+        .unwrap();
+        let list_body: Value = serde_json::from_str(
+            listed["result"]["content"][0]["text"].as_str().unwrap(),
+        )
+        .unwrap();
+        let ui_asset = list_body["assets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["kind"] == json!({"custom": "ui"}))
+            .and_then(|a| a["id"].as_str().or_else(|| a["asset"].as_str()))
+            .expect("created UI asset")
+            .to_string();
+
+        // Query root widget reference and document revision via agent.query.
+        let queried = handle_message(
+            &mut rw,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {
+                    "name": "agent.query",
+                    "arguments": {
+                        "asset": ui_asset,
+                        "query": {
+                            "scope": null,
+                            "kinds": [],
+                            "include_descendants": true,
+                            "cursor": null,
+                            "limit": 16
+                        }
+                    }
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(queried["result"]["isError"], false, "{queried}");
+        let queried_body: Value = serde_json::from_str(
+            queried["result"]["content"][0]["text"].as_str().unwrap(),
+        )
+        .unwrap();
+        let mut doc_rev = queried_body["document_revision"].as_u64().unwrap();
+        let root_ref = queried_body["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["reference"]["kind"] == "ui.widget")
+            .unwrap_or_else(|| panic!("expected ui.widget node in {queried_body}"))
+            ["reference"]
+            .clone();
+
+        // Add Label, Slider, and Plot widgets into the UI document.
+        for (idx, (kind, name)) in [
+            ("Label", "title"),
+            ("Slider", "param_a"),
+            ("Plot", "curve_plot"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let add = handle_message(
+                &mut rw,
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 10 + idx,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "command.execute",
+                        "arguments": {
+                            "expected_revision": project_rev,
+                            "command_id": format!("projectcmd:{}", uuid::Uuid::new_v4()),
+                            "command": {
+                                "command": "apply_semantic_action",
+                                "asset": ui_asset,
+                                "request": {
+                                    "request_id": format!("semreq:{}", uuid::Uuid::new_v4()),
+                                    "target": root_ref,
+                                    "operation": "ui.widget_create",
+                                    "arguments": {
+                                        "ui.widget_kind": {"kind": "text", "value": kind},
+                                        "ui.name": {"kind": "text", "value": name}
+                                    },
+                                    "expected_revision": doc_rev,
+                                    "dry_run": false
+                                }
+                            }
+                        }
+                    }
+                }),
+            )
+            .unwrap();
+            assert_eq!(add["result"]["isError"], false, "{kind}: {add}");
+            let body: Value = serde_json::from_str(
+                add["result"]["content"][0]["text"].as_str().unwrap(),
+            )
+            .unwrap();
+            project_rev = body["project_revision"].as_u64().unwrap();
+            doc_rev = body["document_revision"].as_u64().unwrap();
+        }
+
+        // Capture headless offscreen preview via preview.screenshot.
+        let shot = handle_message(
+            &mut rw,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 20,
+                "method": "tools/call",
+                "params": {
+                    "name": "preview.screenshot",
+                    "arguments": {
+                        "asset": ui_asset,
+                        "width": 640,
+                        "height": 360,
+                        "theme": "dark",
+                        "output_path": png_path.to_string_lossy(),
+                        "include_widgets": true
+                    }
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(shot["result"]["isError"], false, "{shot}");
+        let content = shot["result"]["content"].as_array().unwrap();
+        let image_block = content
+            .iter()
+            .find(|item| item["type"] == "image")
+            .expect("MCP image content block");
+        assert_eq!(image_block["mimeType"], "image/png");
+        assert!(image_block["data"].as_str().unwrap().starts_with("iVBOR"));
+
+        let structured = &shot["result"]["structuredContent"];
+        assert!(structured.get("data_base64").is_none());
+        assert_eq!(structured["width"], 640);
+        assert_eq!(structured["height"], 360);
+        assert_eq!(structured["widget_count"], 4);
+        let widgets = structured["widgets"].as_array().unwrap();
+        assert_eq!(widgets.len(), 4);
+        for expected_tag in ["OverlayPanel", "Label", "Slider", "Plot"] {
+            assert!(
+                widgets.iter().any(|w| w["tag"] == expected_tag),
+                "missing widget tag {expected_tag} in {widgets:?}"
+            );
+        }
+
+        let png_bytes = std::fs::read(&png_path).expect("saved PNG file");
+        assert!(png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        let _ = std::fs::remove_file(&png_path);
         let _ = std::fs::remove_dir_all(&project_path);
     }
 }

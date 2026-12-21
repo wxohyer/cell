@@ -13,6 +13,7 @@ pub mod debug_schema;
 pub mod editor_ui_protocol;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 mod engine;
+pub mod headless_preview;
 pub mod import_protocol;
 pub use debug_protocol::{DebugIntent, DebugLease, DebugSource, DebugTaskRef};
 pub mod lifecycle_protocol;

@@ -204,6 +204,36 @@ pub(super) fn run_projected_query(
     Ok(value)
 }
 
+/// Render a local `{"custom": "ui"}` asset completely offscreen via EUI's CPU rasterizer
+/// without launching a GUI window, returning an MCP-ready PNG image payload + widget bounds.
+pub(super) fn run_headless_ui_preview(
+    path: &Path,
+    source: ProjectSource,
+    request: cell_editor_host::automation::headless_preview::HeadlessUiPreviewRequest,
+) -> Reply {
+    request.validate()?;
+    let provider = DesktopProjectStoreProvider::new();
+    cell_editor_host::session_api::configure_product_provider(&provider)
+        .map_err(document_store_error)?;
+    let doc_source = match source {
+        ProjectSource::Author => ProjectDocumentSource::Author,
+        ProjectSource::Saved => ProjectDocumentSource::Saved,
+    };
+    pollster::block_on(async {
+        let locator = ProjectLocator::DesktopPath(path.to_path_buf());
+        let session = provider
+            .open_document_project(locator, ProjectAccessMode::ReadOnly)
+            .await
+            .map_err(document_store_error)?;
+        cell_editor_host::automation::headless_preview::render_session_ui_preview(
+            session.as_ref(),
+            doc_source,
+            &request,
+        )
+        .await
+    })
+}
+
 async fn execute(
     provider: &DesktopProjectStoreProvider,
     path: &Path,

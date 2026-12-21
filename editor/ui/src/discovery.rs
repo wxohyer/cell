@@ -269,7 +269,7 @@ const OPERATIONS: &[Operation] = &[
     op(
         "ui.binding_set",
         WIDGET,
-        "Set the widget's binding property and path.",
+        "Set the widget's author-time binding property and path metadata. Note: runtime UI data binding (bind/bind-property) is currently disabled in RuntimeUiInstance and rejected at runtime; for interactive updates, use behavior.event_handler_ensure + behavior.graph_actions instead.",
         &[
             p("ui.binding_property", Some(Text), true, "Property"),
             p("ui.binding_path", Some(Text), true, "Binding path"),

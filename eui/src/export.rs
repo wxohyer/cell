@@ -108,6 +108,15 @@ impl UiMeshSnapshot {
         }
     }
 
+    /// 使用内置 CPU 软件光栅化器将当前快照渲染为 RGBA8 像素缓冲区（宽、高、RGBA 字节）。
+    /// `background` 为 sRGB 预合成底色 `[r, g, b, a]`（例如 `[18, 22, 30, 255]` 或透明 `[0, 0, 0, 0]`）。
+    pub fn rasterize_rgba(&self, background: [u8; 4]) -> (u32, u32, Vec<u8>) {
+        let baked = bake_ui_with_background(self, background);
+        let width = baked.width();
+        let height = baked.height();
+        (width, height, baked.into_raw())
+    }
+
     /// 写出适合 Blender 的 glTF 场景。每个控件对应一个节点；
     /// 有绘制输出的控件拥有一个 mesh，仅布局控件保留为空节点。
     pub fn write_gltf(&self, path: impl AsRef<Path>) -> io::Result<UiGltfExport> {
@@ -569,9 +578,27 @@ fn save_font_atlas(path: &Path, atlas: &UiAtlasPixels) -> io::Result<()> {
 }
 
 fn bake_ui(snapshot: &UiMeshSnapshot) -> ImageBuffer<Rgba<u8>, Vec<u8>> {
+    bake_ui_with_background(snapshot, [0, 0, 0, 0])
+}
+
+fn bake_ui_with_background(
+    snapshot: &UiMeshSnapshot,
+    background: [u8; 4],
+) -> ImageBuffer<Rgba<u8>, Vec<u8>> {
     let width = snapshot.viewport_size.x.ceil().max(1.0) as u32;
     let height = snapshot.viewport_size.y.ceil().max(1.0) as u32;
-    let mut pixels = vec![[0.0_f32; 4]; (width * height) as usize];
+    let bg_alpha = background[3] as f32 / 255.0;
+    let init_pixel = if bg_alpha > 0.0 {
+        [
+            linear_f32_from_gamma_u8(background[0]) * bg_alpha,
+            linear_f32_from_gamma_u8(background[1]) * bg_alpha,
+            linear_f32_from_gamma_u8(background[2]) * bg_alpha,
+            bg_alpha,
+        ]
+    } else {
+        [0.0_f32; 4]
+    };
+    let mut pixels = vec![init_pixel; (width * height) as usize];
     for face in snapshot.combined_mesh.indices.as_chunks::<3>().0 {
         let vertices = [
             snapshot.combined_mesh.vertices[face[0] as usize],
@@ -1043,5 +1070,20 @@ mod tests {
         assert_eq!(hsv_to_rgb(0.0, 1.0, 1.0), [1.0, 0.0, 0.0]);
         assert_eq!(hsv_to_rgb(1.0 / 3.0, 1.0, 1.0), [0.0, 1.0, 0.0]);
         assert_eq!(hsv_to_rgb(2.0 / 3.0, 1.0, 1.0), [0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn rasterize_rgba_composites_text_over_background() {
+        let text = Text::new("Preview", TextStyle::default());
+        let root = SizeBox::new().with_child(text);
+        let snapshot = UiScene::new(root).mesh_snapshot(Vec2::new(160.0, 80.0));
+        let bg = [18, 22, 30, 255];
+        let (w, h, rgba) = snapshot.rasterize_rgba(bg);
+        assert_eq!((w, h), (160, 80));
+        assert_eq!(rgba.len(), (w * h * 4) as usize);
+        let last = rgba.len() - 4;
+        assert_eq!(&rgba[last..], &bg);
+        let non_bg = rgba.chunks_exact(4).filter(|px| *px != bg).count();
+        assert!(non_bg > 0, "expected rendered text pixels over background");
     }
 }

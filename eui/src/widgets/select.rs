@@ -183,6 +183,7 @@ pub struct Select {
     popup_row_limit: Option<usize>,
     first_visible_row: usize,
     visible_rows: usize,
+    popup_scrollbar_dragging: bool,
     highlighted: Option<SelectRow>,
     hovered: Option<SelectRow>,
     pointer_down: bool,
@@ -299,6 +300,7 @@ impl Select {
             popup_row_limit: None,
             first_visible_row: 0,
             visible_rows: 0,
+            popup_scrollbar_dragging: false,
             highlighted: None,
             hovered: None,
             pointer_down: false,
@@ -819,10 +821,84 @@ impl Select {
             .find(|&row| self.row_is_enabled(row))
     }
 
+    fn is_popup_scrollable(&self) -> bool {
+        self.visible_rows > 0 && self.rows.len() > self.visible_rows
+    }
+
+    fn popup_scrollbar_metrics(&self) -> Option<(Rect, Rect)> {
+        if !self.open || !self.is_popup_scrollable() {
+            return None;
+        }
+        const TRACK_WIDTH: f32 = 4.0;
+        const RIGHT_INSET: f32 = 3.0;
+        const VERTICAL_INSET: f32 = 2.0;
+        let track_top = self.popup_bounds.min.y + self.style.popup_padding.y + VERTICAL_INSET;
+        let track_bottom = self.popup_bounds.max.y - self.style.popup_padding.y - VERTICAL_INSET;
+        let track_height = track_bottom - track_top;
+        if track_height <= 4.0 {
+            return None;
+        }
+        let track_max_x = self.popup_bounds.max.x - RIGHT_INSET;
+        let track_min_x = (track_max_x - TRACK_WIDTH).max(self.popup_bounds.min.x);
+        let track = Rect::from_min_max(
+            Vec2::new(track_min_x, track_top),
+            Vec2::new(track_max_x, track_bottom),
+        );
+        let total = self.rows.len() as f32;
+        let visible = self.visible_rows as f32;
+        let thumb_height = (track_height * (visible / total))
+            .clamp(18.0_f32.min(track_height), track_height);
+        let max_first = (self.rows.len() - self.visible_rows) as f32;
+        let ratio = if max_first > 0.0 {
+            (self.first_visible_row as f32 / max_first).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let thumb_top = track_top + (track_height - thumb_height) * ratio;
+        let thumb = Rect::from_min_max(
+            Vec2::new(track_min_x, thumb_top),
+            Vec2::new(track_max_x, thumb_top + thumb_height),
+        );
+        Some((track, thumb))
+    }
+
+    fn popup_scrollbar_hit_rect(&self) -> Option<Rect> {
+        let (track, _) = self.popup_scrollbar_metrics()?;
+        Some(Rect::from_min_max(
+            Vec2::new((self.popup_bounds.max.x - 10.0).min(track.min.x), self.popup_bounds.min.y),
+            Vec2::new(self.popup_bounds.max.x, self.popup_bounds.max.y),
+        ))
+    }
+
+    fn scroll_popup_to_pointer_y(&mut self, pointer_y: f32) -> bool {
+        let Some((track, thumb)) = self.popup_scrollbar_metrics() else {
+            return false;
+        };
+        let travel = (track.height() - thumb.height()).max(0.0);
+        let max_first = self.rows.len().saturating_sub(self.visible_rows);
+        if max_first == 0 {
+            return false;
+        }
+        let ratio = if travel > 0.0 {
+            ((pointer_y - track.min.y - thumb.height() * 0.5) / travel).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let next = (ratio * max_first as f32).round() as usize;
+        if next == self.first_visible_row {
+            return false;
+        }
+        self.first_visible_row = next.min(max_first);
+        self.refresh_row_geometry();
+        self.dirty = true;
+        true
+    }
+
     fn update_popup_bounds(&mut self) {
         if !self.open {
             self.popup_bounds = Rect::from_min_max(self.field_bounds.max, self.field_bounds.max);
             self.row_bounds.clear();
+            self.popup_scrollbar_dragging = false;
             return;
         }
         let row_count = self.rows.len().max(1);
@@ -839,10 +915,9 @@ impl Select {
             let above = above_edge - viewport.min.y;
             let below = viewport.max.y - min.y;
             let desired = padding + row_height * rows as f32;
-            let opens_up = desired > below
-                && (desired <= above || self.popup_row_limit.is_some() && above > below);
-            if self.popup_row_limit.is_some() {
-                let space = if opens_up { above } else { below };
+            let opens_up = desired > below && (desired <= above || above > below);
+            let space = if opens_up { above } else { below };
+            if self.popup_row_limit.is_some() || desired > space {
                 rows = rows.min(((space - padding) / row_height).floor().max(1.0) as usize);
             }
             if opens_up {
@@ -863,6 +938,7 @@ impl Select {
             .first_visible_row
             .min(self.rows.len().saturating_sub(self.visible_rows));
         self.row_bounds.clear();
+        let scrollbar_gutter = if self.is_popup_scrollable() { 10.0 } else { 0.0 };
         let mut y = self.popup_bounds.min.y + self.style.popup_padding.y;
         for &row in self
             .rows
@@ -873,7 +949,8 @@ impl Select {
             let rect = Rect::from_min_max(
                 Vec2::new(self.popup_bounds.min.x + self.style.popup_padding.x, y),
                 Vec2::new(
-                    self.popup_bounds.max.x - self.style.popup_padding.x,
+                    (self.popup_bounds.max.x - self.style.popup_padding.x - scrollbar_gutter)
+                        .max(self.popup_bounds.min.x + self.style.popup_padding.x),
                     y + self.style.option_height,
                 ),
             );
@@ -883,7 +960,7 @@ impl Select {
     }
 
     fn reveal_highlight(&mut self) {
-        if self.popup_row_limit.is_none() || !self.open {
+        if !self.open || !self.is_popup_scrollable() {
             return;
         }
         if let Some(row) = self
@@ -898,15 +975,12 @@ impl Select {
     }
 
     fn scroll_popup(&mut self, position: Vec2, delta: f32) -> bool {
-        if self.popup_row_limit.is_none()
-            || !self.open
+        if !self.open
+            || !self.is_popup_scrollable()
             || !delta.is_finite()
             || delta == 0.0
             || !rect_contains(self.popup_bounds, position)
         {
-            return false;
-        }
-        if self.rows.len() <= self.visible_rows {
             return false;
         }
         let step = (delta.abs() / self.style.option_height).ceil() as usize;
@@ -1107,6 +1181,15 @@ impl Select {
         self.pointer_down = pointer.pressed;
         let in_field = rect_contains(self.field_bounds, pointer.position);
         let in_popup = self.open && rect_contains(self.popup_bounds, pointer.position);
+        if self.popup_scrollbar_dragging {
+            if just_released || !pointer.pressed {
+                self.popup_scrollbar_dragging = false;
+                self.dirty = true;
+            } else {
+                self.scroll_popup_to_pointer_y(pointer.position.y);
+            }
+            return SelectEvent::None;
+        }
         let hovered = self.hit_row(pointer.position);
         if self.hovered != hovered {
             self.hovered = hovered;
@@ -1131,6 +1214,16 @@ impl Select {
                 } else {
                     SelectEvent::Closed
                 };
+            }
+            if self.open
+                && self
+                    .popup_scrollbar_hit_rect()
+                    .is_some_and(|rect| rect_contains(rect, pointer.position))
+            {
+                self.popup_scrollbar_dragging = true;
+                self.scroll_popup_to_pointer_y(pointer.position.y);
+                self.dirty = true;
+                return SelectEvent::None;
             }
             if self.open && !in_popup {
                 self.set_open(false);
@@ -1882,6 +1975,27 @@ pub(crate) fn render_select_popup(select: &Select, renderer: &mut Renderer<'_>) 
             );
         }
     }
+    if let Some((track, thumb)) = select.popup_scrollbar_metrics() {
+        let track_color = Color32::from_rgba_unmultiplied(
+            select.style.popup_border.r(),
+            select.style.popup_border.g(),
+            select.style.popup_border.b(),
+            90,
+        );
+        let thumb_base = if select.popup_scrollbar_dragging {
+            select.style.accent_color
+        } else {
+            select.style.icon_color
+        };
+        let thumb_color = Color32::from_rgba_unmultiplied(
+            thumb_base.r(),
+            thumb_base.g(),
+            thumb_base.b(),
+            if select.popup_scrollbar_dragging { 220 } else { 155 },
+        );
+        renderer.draw_rounded_rect(track, CornerRadii::same(2.0), Some(track_color), None);
+        renderer.draw_rounded_rect(thumb, CornerRadii::same(2.0), Some(thumb_color), None);
+    }
 }
 
 fn draw_group_arrow(
@@ -2604,5 +2718,35 @@ mod tests {
         );
         assert_eq!(select.update_interaction(pressed), SelectEvent::None);
         assert!(select.is_open());
+    }
+
+    #[test]
+    fn select_popup_auto_clamps_to_viewport_and_scrolls_to_bottom_option() {
+        let options: Vec<String> = (0..18).map(|i| format!("Font {i}")).collect();
+        let mut select = Select::new(options);
+        select.set_available_bounds(Rect::from_min_max(
+            Vec2::ZERO,
+            Vec2::new(400.0, 220.0),
+        ));
+        select.layout(Vec2::new(10.0, 10.0), Vec2::new(200.0, 30.0));
+        select.set_open(true);
+
+        let popup = select.popup_bounds().expect("popup should be open");
+        assert!(popup.max.y <= 220.0, "popup must clamp within viewport height");
+        assert!(select.is_popup_scrollable(), "overflowing popup must enable scrolling");
+        assert!(select.popup_scrollbar_metrics().is_some(), "scrollable popup must expose scrollbar metrics");
+
+        // Wheel scroll to the bottom and verify the last option becomes reachable
+        let center = Vec2::new(
+            (popup.min.x + popup.max.x) * 0.5,
+            (popup.min.y + popup.max.y) * 0.5,
+        );
+        for _ in 0..20 {
+            select.scroll_popup(center, -120.0);
+        }
+        assert!(
+            select.row_bounds.iter().any(|(row, _)| *row == SelectRow::Option(17)),
+            "bottom-most option must be reachable after scrolling"
+        );
     }
 }

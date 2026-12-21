@@ -722,7 +722,7 @@ impl FontManager {
         }
         let mut result = self.resolve_requested_chain(request);
         result.extend(self.sorted_faces(&self.system_ui, request));
-        result.extend(self.system_fallbacks.iter().copied());
+        result.extend(self.sorted_faces(&self.system_fallbacks, request));
         if let Some(id) = self.built_in {
             result.push(id);
         }

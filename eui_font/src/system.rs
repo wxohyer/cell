@@ -121,6 +121,16 @@ pub(crate) fn register_system_fonts(manager: &mut FontManager) -> FontRegistrati
             FontClass::Fallback,
             &mut report,
         );
+        register_named_variant(
+            manager,
+            &database,
+            &mut registered,
+            family,
+            FontClass::Fallback,
+            FontWeight::SEMIBOLD,
+            FontStyle::Normal,
+            &mut report,
+        );
     }
     for family in platform_monospace_families() {
         register_named(

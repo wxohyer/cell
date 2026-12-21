@@ -591,3 +591,33 @@ fn available_families_deduplicates_weights_and_resolves_family_spec() {
     let inherited = manager.resolve_family_spec(None, FontWeight::REGULAR);
     assert!(inherited.family.is_some());
 }
+
+#[test]
+fn system_fallbacks_prioritize_matching_font_weight() {
+    let mut manager = FontManager::new();
+    let bytes = test_font_bytes();
+    let regular = manager
+        .register_font_variant("Mock CJK", bytes, FontWeight::REGULAR, FontStyle::Normal)
+        .unwrap();
+    let semibold = manager
+        .register_font_variant("Mock CJK", bytes, FontWeight::SEMIBOLD, FontStyle::Normal)
+        .unwrap();
+    manager.push_system_fallback(regular);
+    manager.push_system_fallback(semibold);
+
+    let regular_chain = manager.resolve_chain(&FontRequest {
+        weight: FontWeight::REGULAR,
+        ..FontRequest::default()
+    });
+    let semibold_chain = manager.resolve_chain(&FontRequest {
+        weight: FontWeight::SEMIBOLD,
+        ..FontRequest::default()
+    });
+    let reg_pos_in_regular = regular_chain.iter().position(|&id| id == regular).unwrap();
+    let semi_pos_in_regular = regular_chain.iter().position(|&id| id == semibold).unwrap();
+    assert!(reg_pos_in_regular < semi_pos_in_regular);
+
+    let reg_pos_in_semibold = semibold_chain.iter().position(|&id| id == regular).unwrap();
+    let semi_pos_in_semibold = semibold_chain.iter().position(|&id| id == semibold).unwrap();
+    assert!(semi_pos_in_semibold < reg_pos_in_semibold);
+}

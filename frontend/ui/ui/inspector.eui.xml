@@ -42,9 +42,9 @@
         </Collapse>
       </Visibility>
       <Visibility id="ui-typography-visible" state="collapsed" slot-cross-align="stretch">
-        <Collapse id="ui-typography-group" ghost="true" bordered="false" default-active-key="typography">
-          <CollapseItem key="typography" label="排版与文字">
-            <VBox id="ui-inspector-typography-rows" spacing="8" padding="4 0"/>
+        <Collapse id="ui-typography-group" class="inspector-group" bordered="false">
+          <CollapseItem key="typography" label="排版与文字" expanded="true">
+            <VBox id="ui-inspector-typography-rows" padding="0" spacing="0" slot-cross-align="stretch"/>
           </CollapseItem>
         </Collapse>
       </Visibility>

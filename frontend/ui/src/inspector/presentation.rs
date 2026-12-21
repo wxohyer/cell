@@ -441,6 +441,7 @@ impl UiWidgetInspector {
                         &key.field,
                         |select| {
                             !select.show_search()
+                                || select.popup_row_limit() != Some(10)
                                 || select.options() != options
                                 || select.placeholder() != placeholder
                                 || select.value() != selected_value
@@ -449,6 +450,9 @@ impl UiWidgetInspector {
                         |select| {
                             if !select.show_search() {
                                 select.set_show_search(true);
+                            }
+                            if select.popup_row_limit() != Some(10) {
+                                select.set_popup_row_limit(Some(10));
                             }
                             select.set_option_groups(groups.clone());
                             if select.options() != options {

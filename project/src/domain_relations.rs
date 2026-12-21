@@ -8,7 +8,7 @@
 //! guard, with its own bounded read budget for the recheck.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     sync::Arc,
 };
 

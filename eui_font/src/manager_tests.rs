@@ -550,3 +550,44 @@ mod source_ownership_f3_tests {
         assert_eq!(manager.backend_cache_stats().metadata_builds, 2);
     }
 }
+
+#[test]
+fn available_families_deduplicates_weights_and_resolves_family_spec() {
+    let mut manager = FontManager::new();
+    let bytes = test_font_bytes();
+    manager
+        .register_font_variant(
+            "Custom Brand",
+            bytes,
+            FontWeight::SEMIBOLD,
+            FontStyle::Normal,
+        )
+        .unwrap();
+    manager
+        .register_font_variant(
+            "custom brand",
+            bytes,
+            FontWeight::REGULAR,
+            FontStyle::Normal,
+        )
+        .unwrap();
+
+    let catalog = manager.available_families();
+    let custom = catalog
+        .iter()
+        .find(|entry| entry.family.eq_ignore_ascii_case("Custom Brand"))
+        .expect("custom brand family should be listed");
+    assert_eq!(custom.source, FontSourceKind::Application);
+    assert_eq!(custom.weights, vec![FontWeight::REGULAR, FontWeight::SEMIBOLD]);
+
+    let exact = manager.resolve_family_spec(Some("Custom Brand"), FontWeight::REGULAR);
+    assert_eq!(exact.status, FontResolutionStatus::Exact);
+    assert_eq!(exact.family.as_deref(), Some("custom brand"));
+
+    let fallback = manager.resolve_family_spec(Some("NonExistent Font XYZ"), FontWeight::REGULAR);
+    assert_ne!(fallback.status, FontResolutionStatus::Exact);
+    assert!(fallback.family.is_some());
+
+    let inherited = manager.resolve_family_spec(None, FontWeight::REGULAR);
+    assert!(inherited.family.is_some());
+}

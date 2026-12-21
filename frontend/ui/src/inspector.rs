@@ -34,6 +34,7 @@ mod color;
 mod formula;
 #[path = "inspector_groups.rs"]
 mod groups;
+mod font_catalog;
 mod interaction;
 mod presentation;
 mod templates;
@@ -120,6 +121,7 @@ struct InspectorChromeIds {
     coordinate_group: WidgetId,
     slot_visible: WidgetId,
     padding_visible: WidgetId,
+    typography_visible: WidgetId,
     attribute_visible: WidgetId,
     render_visible: WidgetId,
     event_visible: WidgetId,
@@ -140,6 +142,7 @@ impl InspectorChromeIds {
             coordinate_group: id("ui-inspector-coordinate-group")?,
             slot_visible: id("ui-slot-visible")?,
             padding_visible: id("ui-padding-visible")?,
+            typography_visible: id("ui-typography-visible")?,
             attribute_visible: id("ui-attribute-visible")?,
             render_visible: id("ui-render-visible")?,
             event_visible: id("ui-event-visible")?,
@@ -426,7 +429,7 @@ impl UiWidgetInspector {
         let theme = ui.theme();
         updates.layouts += self
             .rows
-            .reconcile(ui.runtime_mut().scene_mut(), &desired, &theme)?;
+            .reconcile(ui.runtime_mut().scene_mut(), &desired, self.schema.iter().any(|spec| groups::is_core_typography_attribute(&spec.key)), &theme)?;
         updates.mounted = mounted.len();
         updates.removed = old.difference(&active).count();
         self.controller.set_rows(

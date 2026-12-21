@@ -17,6 +17,8 @@ pub enum UiInspectorEditorKind {
     Formula,
     Color,
     Choice,
+    FontFamily,
+    Segmented,
     Boolean,
     Number,
     Length,
@@ -790,6 +792,12 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
             "",
             if is_color_attribute(&spec.key) {
                 Editor::Color
+            } else if spec.key == "font-family" {
+                Editor::FontFamily
+            } else if spec.key == "font-size" {
+                Editor::Number
+            } else if spec.key == "text-align" && !spec.choices.is_empty() {
+                Editor::Segmented
             } else if spec.choices.is_empty() {
                 Editor::Text
             } else {

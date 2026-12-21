@@ -130,6 +130,10 @@ impl UiWidgetInspector {
                     && field_matches_query(f, query)
             }
         });
+        let has_core_typography = self
+            .schema
+            .iter()
+            .any(|f| groups::is_core_typography_attribute(&f.key));
         for (id, field, visible) in [
             (self.chrome.slot_visible, "slot.section", slot_visible),
             (
@@ -140,12 +144,21 @@ impl UiWidgetInspector {
                     .any(|event| event_matches_query(event, query)),
             ),
             (
+                self.chrome.typography_visible,
+                "typography.section",
+                self.schema.iter().any(|f| {
+                    groups::is_typography_attribute(&f.key, has_core_typography)
+                        && field_matches_query(f, query)
+                }),
+            ),
+            (
                 self.chrome.attribute_visible,
                 "attribute.section",
                 self.schema.iter().any(|f| {
                     f.key.starts_with("attribute.")
                         && f.key != "attribute.section"
                         && f.key != crate::inspector_schema::RENDER_SURFACE_FIELD
+                        && !groups::is_typography_attribute(&f.key, has_core_typography)
                         && field_matches_query(f, query)
                 }),
             ),
@@ -336,7 +349,14 @@ impl UiWidgetInspector {
                 crate::inspector_schema::UiInspectorValueSource::Token => "此控件 · 主题 token",
                 crate::inspector_schema::UiInspectorValueSource::Mixed => "来源 / 值不同",
             };
-            if let Some(source_id) = row.id("ui-row-source") { updates.label(ui, source_id, &key.field, label); }
+            let source_text = if key.variant == "font-family-v1" {
+                font_catalog::font_family_source_and_placeholder(label, spec).0
+            } else {
+                label.to_owned()
+            };
+            if let Some(source_id) = row.id("ui-row-source") {
+                updates.label(ui, source_id, &key.field, &source_text);
+            }
             let enabled = editing && attribute.resettable;
             if let Some(reset_id) = row.id("ui-row-reset") {
                 const RESET_ICON_SIZE: f32 = 13.;
@@ -402,6 +422,98 @@ impl UiWidgetInspector {
                             }
                             select.set_value(value);
                             select.set_enabled(editing);
+                        },
+                    );
+                }
+            }
+            "font-family-v1" => {
+                let current = (!spec.mixed).then_some(spec.value.as_str());
+                let (groups, options) = font_catalog::font_family_picker_items(current);
+                let (_, placeholder) = font_catalog::font_family_source_and_placeholder("", spec);
+                let selected_value = current
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .filter(|value| options.iter().any(|option| option.value() == *value));
+                if let Some(choice_id) = row.id("ui-row-choice") {
+                    updates.patch::<eui::Select>(
+                        ui,
+                        choice_id,
+                        &key.field,
+                        |select| {
+                            !select.show_search()
+                                || select.options() != options
+                                || select.placeholder() != placeholder
+                                || select.value() != selected_value
+                                || select.is_enabled() != editing
+                        },
+                        |select| {
+                            if !select.show_search() {
+                                select.set_show_search(true);
+                            }
+                            select.set_option_groups(groups.clone());
+                            if select.options() != options {
+                                select.set_option_items(options.clone());
+                            }
+                            if select.placeholder() != placeholder {
+                                select.set_placeholder_override(Some(placeholder.clone()));
+                            }
+                            select.set_value(selected_value);
+                            select.set_enabled(editing);
+                        },
+                    );
+                }
+            }
+            "segmented-v1" => {
+                let options = choices(spec);
+                let target_index = (!spec.mixed)
+                    .then(|| {
+                        options
+                            .iter()
+                            .position(|option| option.value() == spec.value)
+                    })
+                    .flatten();
+                if let Some(segmented_id) = row.id("ui-row-segmented") {
+                    updates.patch::<eui::SegmentedControl>(
+                        ui,
+                        segmented_id,
+                        &key.field,
+                        |control| {
+                            let labels_match = control.segments().len() == options.len()
+                                && control
+                                    .segments()
+                                    .iter()
+                                    .zip(&options)
+                                    .all(|(seg, opt)| seg.label == opt.label());
+                            !labels_match
+                                || !control.is_controlled()
+                                || control.selected_index() != target_index
+                                || control.is_enabled() != editing
+                        },
+                        |control| {
+                            let labels_match = control.segments().len() == options.len()
+                                && control
+                                    .segments()
+                                    .iter()
+                                    .zip(&options)
+                                    .all(|(seg, opt)| seg.label == opt.label());
+                            if !labels_match {
+                                let items: Vec<_> = options
+                                    .iter()
+                                    .map(|opt| {
+                                        eui::SegmentItem::new(opt.label()).with_selection_value(
+                                            UiActionValue::Text(opt.value().to_owned()),
+                                        )
+                                    })
+                                    .collect();
+                                control.set_segments(items);
+                            }
+                            control.set_controlled(true);
+                            if let Some(index) = target_index {
+                                control.set_selected_index(index);
+                            } else {
+                                control.set_selection(None);
+                            }
+                            control.set_enabled(editing);
                         },
                     );
                 }

@@ -907,3 +907,193 @@ fn mounted_text_input_accepts_ime_text_and_commits_once() {
     );
 }
 
+
+
+#[test]
+fn typography_section_isolates_text_attributes_and_upgrades_font_controls() {
+    use eui::WidgetExt;
+    let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
+    let mut document = (*original).clone();
+    document.nodes.get_mut(&node).unwrap().tag = "Label".into();
+    document
+        .nodes
+        .get_mut(&node)
+        .unwrap()
+        .attributes
+        .insert("font-size".into(), "18".into());
+    document
+        .nodes
+        .get_mut(&node)
+        .unwrap()
+        .attributes
+        .insert("text-align".into(), "center".into());
+    views.set_document(Some(Arc::new(document.clone())), 10);
+    views.set_selection(Some(node));
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+
+    // 1. 排版与文字分组可见
+    let typography_visible = ui.output().id("ui-typography-visible").unwrap();
+    ui.runtime()
+        .scene()
+        .with_widget(typography_visible, |widget| {
+            let vis = widget.as_any().downcast_ref::<eui::Visibility>().unwrap();
+            assert_eq!(vis.visibility(), eui::WidgetVisibility::Visible);
+        })
+        .unwrap();
+
+    // 2. 字体族：可搜索分组下拉框，未设置时展示生效字体而非空白
+    let font_family = control(&mut rows, "attribute.font-family", "ui-row-choice");
+    let font_family_source = control(&mut rows, "attribute.font-family", "ui-row-source");
+    ui.runtime()
+        .scene()
+        .with_widget(font_family, |widget| {
+            let select = widget.as_any().downcast_ref::<eui::Select>().unwrap();
+            assert!(select.show_search(), "font-family selector must enable search");
+            assert!(
+                select.options().iter().any(|opt| opt.value() == "system-ui"),
+                "font-family selector should include semantic roles"
+            );
+            assert!(
+                select.options().iter().any(|opt| opt.value() == "monospace"),
+                "font-family selector should include monospace role"
+            );
+            assert!(
+                !select.placeholder().is_empty(),
+                "unset font-family must display resolved effective font placeholder"
+            );
+        })
+        .unwrap();
+    ui.runtime()
+        .scene()
+        .with_widget(font_family_source, |widget| {
+            let label = widget.as_any().downcast_ref::<eui::Label>().unwrap();
+            assert!(label.text().contains("默认 / 主题"));
+        })
+        .unwrap();
+
+    // 选择 monospace 应提交 SetProperties
+    rows.begin_action_batch(&views);
+    assert!(rows.handle_action(
+        &UiAction::new(font_family, UiActionKind::SelectionChanged).with_value(
+            UiActionValue::Selection {
+                index: 1,
+                key: Some(UiSelectionKey::Text("monospace".into())),
+            }
+        ),
+        &views,
+        &mut ui,
+    ));
+    assert!(
+        matches!(
+            views.drain_actions().as_slice(),
+            [crate::UiAuthorAction::SetProperties { edits, revision: 10 }]
+            if edits.len() == 1
+                && edits[0].property == "attribute.font-family"
+                && edits[0].value == cell_semantics::SemanticValue::Text("monospace".into())
+        )
+    );
+
+    // 3. 缺失字体回退提示 + 自定义文档字族保留 + 选择“跟随主题（默认）”可重置
+    document
+        .nodes
+        .get_mut(&node)
+        .unwrap()
+        .attributes
+        .insert("font-family".into(), "Missing Custom Font XYZ".into());
+    views.set_document(Some(Arc::new(document.clone())), 11);
+    views.set_selection(Some(node));
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    ui.runtime()
+        .scene()
+        .with_widget(font_family, |widget| {
+            let select = widget.as_any().downcast_ref::<eui::Select>().unwrap();
+            assert_eq!(select.value(), Some("Missing Custom Font XYZ"));
+        })
+        .unwrap();
+    ui.runtime()
+        .scene()
+        .with_widget(font_family_source, |widget| {
+            let label = widget.as_any().downcast_ref::<eui::Label>().unwrap();
+            assert!(
+                label.text().contains("回退") || label.text().contains("未命中") || label.text().contains("无效"),
+                "missing local font should surface fallback hint, got: {}",
+                label.text()
+            );
+        })
+        .unwrap();
+
+    rows.begin_action_batch(&views);
+    assert!(rows.handle_action(
+        &UiAction::new(font_family, UiActionKind::SelectionChanged).with_value(
+            UiActionValue::Selection {
+                index: 0,
+                key: Some(UiSelectionKey::Text("__cell_font_inherit__".into())),
+            }
+        ),
+        &views,
+        &mut ui,
+    ));
+    assert!(
+        matches!(
+            views.drain_actions().as_slice(),
+            [crate::UiAuthorAction::SetProperties { edits, revision: 11 }]
+            if edits.len() == 1
+                && edits[0].property == "attribute.font-family"
+                && edits[0].value == cell_semantics::SemanticValue::Null
+        )
+    );
+
+    // 4. 字号：升级为 InputNumber，支持实时预览与确认提交
+    let font_size = control(&mut rows, "attribute.font-size", "ui-row-text");
+    ui.runtime()
+        .scene()
+        .with_widget(font_size, |widget| {
+            let input = widget.as_any().downcast_ref::<eui::InputNumber>().unwrap();
+            assert_eq!(input.value(), 18.0);
+        })
+        .unwrap();
+    rows.begin_action_batch(&views);
+    assert!(rows.handle_action(
+        &UiAction::new(font_size, UiActionKind::EditConfirmed)
+            .with_value(UiActionValue::Number(22.0)),
+        &views,
+        &mut ui,
+    ));
+    assert!(
+        matches!(
+            views.drain_actions().as_slice(),
+            [crate::UiAuthorAction::SetProperties { edits, revision: 11 }]
+            if edits.len() == 1
+                && edits[0].property == "attribute.font-size"
+                && edits[0].value == cell_semantics::SemanticValue::Text("22".into())
+        )
+    );
+
+    // 5. 文本对齐：升级为 SegmentedControl（左/中/右一键切换）
+    let text_align = control(&mut rows, "attribute.text-align", "ui-row-segmented");
+    ui.runtime()
+        .scene()
+        .with_widget(text_align, |widget| {
+            let seg = widget.as_any().downcast_ref::<eui::SegmentedControl>().unwrap();
+            let labels: Vec<&str> = seg.segments().iter().map(|s| s.label.as_str()).collect();
+            assert_eq!(labels, vec!["左", "中", "右"]);
+            assert_eq!(seg.selected_index(), Some(1));
+        })
+        .unwrap();
+    rows.begin_action_batch(&views);
+    assert!(rows.handle_action(
+        &UiAction::new(text_align, UiActionKind::SelectionChanged)
+            .with_value(UiActionValue::Text("right".into())),
+        &views,
+        &mut ui,
+    ));
+    assert!(
+        matches!(
+            views.drain_actions().as_slice(),
+            [crate::UiAuthorAction::SetProperties { edits, revision: 11 }]
+            if edits.len() == 1
+                && edits[0].property == "attribute.text-align"
+                && edits[0].value == cell_semantics::SemanticValue::Text("right".into())
+        )
+    );
+}

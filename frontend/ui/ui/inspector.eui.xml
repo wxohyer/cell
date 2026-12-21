@@ -41,6 +41,13 @@
           </CollapseItem>
         </Collapse>
       </Visibility>
+      <Visibility id="ui-typography-visible" state="collapsed" slot-cross-align="stretch">
+        <Collapse id="ui-typography-group" ghost="true" bordered="false" default-active-key="typography">
+          <CollapseItem key="typography" label="排版与文字">
+            <VBox id="ui-inspector-typography-rows" spacing="8" padding="4 0"/>
+          </CollapseItem>
+        </Collapse>
+      </Visibility>
       <Visibility id="ui-attribute-visible" state="collapsed" slot-cross-align="stretch">
         <Collapse id="ui-attribute-group" class="inspector-group" bordered="false">
           <CollapseItem key="attributes" label="控件配置与外观" expanded="true">

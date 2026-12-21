@@ -14,6 +14,8 @@ thread_local! {
     ).expect("valid UI color Inspector template");
     static ATTRIBUTE_TEXT: ParsedTemplate = parsed("attribute-text", include_str!("../../ui/inspector_attribute_text_row.eui.xml"));
     static ATTRIBUTE_CHOICE: ParsedTemplate = parsed("attribute-choice", include_str!("../../ui/inspector_attribute_choice_row.eui.xml"));
+    static ATTRIBUTE_NUMBER: ParsedTemplate = parsed("attribute-number", include_str!("../../ui/inspector_attribute_number_row.eui.xml"));
+    static ATTRIBUTE_SEGMENTED: ParsedTemplate = parsed("attribute-segmented", include_str!("../../ui/inspector_attribute_segmented_row.eui.xml"));
     static TEXT: ParsedTemplate = parsed("text", include_str!("../../ui/inspector_text_row.eui.xml"));
     static PADDING: ParsedTemplate = parsed("padding", include_str!("../../ui/inspector_padding_row.eui.xml"));
     static MARGIN_SUMMARY: ParsedTemplate = parsed("margin-summary", include_str!("../../ui/inspector_margin_summary.eui.xml"));
@@ -48,14 +50,15 @@ pub(super) fn build(
     let mut row = match key.variant.as_str() {
         "formula-v1" => FORMULA.with(|row| row.instantiate(&factories, &theme)),
         "color-v1" => ATTRIBUTE_COLOR.with(|row| row.instantiate(&factories, &theme)),
-        "choice-v1" if key.field.starts_with("attribute.") => {
+        "choice-v1" | "font-family-v1" if key.field.starts_with("attribute.") => {
             ATTRIBUTE_CHOICE.with(|row| row.instantiate(&factories, &theme))
         }
+        "segmented-v1" => ATTRIBUTE_SEGMENTED.with(|row| row.instantiate(&factories, &theme)),
         "text-v1" if key.field.starts_with("attribute.") => {
             ATTRIBUTE_TEXT.with(|row| row.instantiate(&factories, &theme))
         }
         "boolean-v1" => BOOLEAN.with(|row| row.instantiate(&factories, &theme)),
-        "choice-v1" => CHOICE.with(|row| row.instantiate(&factories, &theme)),
+        "choice-v1" | "font-family-v1" => CHOICE.with(|row| row.instantiate(&factories, &theme)),
         "alignment-v1" => ALIGNMENT.with(|row| row.instantiate(&factories, &theme)),
         "anchor-v1" => ANCHOR.with(|row| row.instantiate(&factories, &theme)),
         "event-v1" => EVENT.with(|row| row.instantiate(&factories, &theme)),
@@ -63,6 +66,9 @@ pub(super) fn build(
         "label-v1" => LABEL.with(|row| row.instantiate(&factories, &theme)),
         "number-v1" if key.field.starts_with("slot.item.margin.") => {
             PADDING_NUMBER.with(|row| row.instantiate(&factories, theme))
+        }
+        "number-v1" if key.field.starts_with("attribute.") => {
+            ATTRIBUTE_NUMBER.with(|row| row.instantiate(&factories, theme))
         }
         "number-v1" => NUMBER.with(|row| row.instantiate(&factories, theme)),
         _ if key.field == "slot.item.margin" => {
@@ -75,6 +81,7 @@ pub(super) fn build(
     }?;
     if key.variant == "number-v1" {
         let limits = match key.field.as_str() {
+            "attribute.font-size" => (Some(6.), Some(256.), 1.),
             "container.columns" => (Some(1.), Some(65536.), 1.),
             "slot.grid.row" | "slot.grid.column" => (Some(0.), Some(f64::from(u16::MAX)), 1.),
             field

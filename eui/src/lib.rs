@@ -96,7 +96,8 @@ pub use declarative::{
 pub use export::{UiAtlasPixels, UiGltfExport, UiMeshNode, UiMeshSnapshot};
 /// 字体资源相关的核心类型。
 pub use font::{
-    BackendCacheStats, FontAtlas, FontAtlasLimits, FontDatabase, FontFamily, FontFamilyList,
+    BackendCacheStats, FontAtlas, FontAtlasLimits, FontDatabase, FontFamily,
+    FontFamilyCatalogEntry, FontFamilyList,
     FontId, FontLoadError, FontManager, FontRegistrationReport, FontRequest, FontResolution,
     FontResolutionStatus, FontRole, FontSourceKind, FontStyle, FontWeight, SharedFontAtlas,
     TextLayoutOptions, author_validation_empty_font_allocation,

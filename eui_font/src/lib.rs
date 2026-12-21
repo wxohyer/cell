@@ -42,7 +42,8 @@ pub use manager::FontSourceRecoveryFixture;
 #[doc(hidden)]
 pub use manager::MATH_FAMILY;
 pub use manager::{
-    FontDatabase, FontFamily, FontFamilyList, FontManager, FontRegistrationReport, FontRequest,
+    FontDatabase, FontFamily, FontFamilyCatalogEntry, FontFamilyList, FontManager,
+    FontRegistrationReport, FontRequest,
     FontResolution, FontResolutionStatus, FontRole, FontSourceKind, FontSourceMemoryStats,
     FontStyle, FontWeight,
 };

@@ -221,6 +221,14 @@ pub struct FontRegistrationReport {
     pub warnings: Vec<String>,
 }
 
+/// 字体目录中按字族去重聚合后的只读条目，用于编辑器字体选择器展示。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FontFamilyCatalogEntry {
+    pub family: String,
+    pub source: FontSourceKind,
+    pub weights: Vec<FontWeight>,
+}
+
 /// 目录中的单字体面元数据，别名、字重与样式共享不可变 FaceData。
 #[derive(Clone)]
 struct FontFace {
@@ -246,6 +254,46 @@ impl FontDatabase {
     /// 查询目录是否尚无字体面。
     pub fn is_empty(&self) -> bool {
         self.faces.is_empty()
+    }
+
+    /// 按主字族名去重并聚合可用字重与最高优先级来源，不触发任何磁盘或后端解码。
+    pub fn catalog_families(&self) -> Vec<FontFamilyCatalogEntry> {
+        let mut by_key: std::collections::BTreeMap<String, FontFamilyCatalogEntry> =
+            std::collections::BTreeMap::new();
+        for face in &self.faces {
+            let Some(primary) = face
+                .family_names
+                .first()
+                .map(|name| name.trim())
+                .filter(|name| !name.is_empty())
+            else {
+                continue;
+            };
+            let key = primary.to_ascii_lowercase();
+            let entry = by_key
+                .entry(key)
+                .or_insert_with(|| FontFamilyCatalogEntry {
+                    family: primary.to_owned(),
+                    source: face.source,
+                    weights: Vec::new(),
+                });
+            if face.source < entry.source {
+                entry.source = face.source;
+            }
+            if !entry.weights.contains(&face.weight) {
+                entry.weights.push(face.weight);
+            }
+        }
+        let mut entries: Vec<_> = by_key.into_values().collect();
+        for entry in &mut entries {
+            entry.weights.sort_unstable();
+        }
+        entries.sort_by(|left, right| {
+            left.source
+                .cmp(&right.source)
+                .then_with(|| left.family.to_ascii_lowercase().cmp(&right.family.to_ascii_lowercase()))
+        });
+        entries
     }
 
     fn register_data(
@@ -514,6 +562,35 @@ impl FontManager {
     /// 只读访问注册目录，不准备后端或像素。
     pub fn database(&self) -> &FontDatabase {
         &self.database
+    }
+
+    /// 返回当前管理器中已登记的全部去重字族目录（不触发字体文件解码）。
+    pub fn available_families(&self) -> Vec<FontFamilyCatalogEntry> {
+        self.database.catalog_families()
+    }
+
+    /// 解析属性面板输入的 CSS `font-family` 字符串（空值回退默认 UI 角色），返回实际命中结果。
+    pub fn resolve_family_spec(
+        &self,
+        family_spec: Option<&str>,
+        weight: FontWeight,
+    ) -> FontResolution {
+        let trimmed = family_spec.map(str::trim).filter(|value| !value.is_empty());
+        let request = match trimmed {
+            Some(spec) => match FontFamilyList::parse_css(spec) {
+                Ok(families) => FontRequest::families(families).with_weight(weight),
+                Err(_) => {
+                    return FontResolution {
+                        font: None,
+                        family: None,
+                        source: None,
+                        status: FontResolutionStatus::Unresolved,
+                    };
+                }
+            },
+            None => FontRequest::role(FontRole::Ui).with_weight(weight),
+        };
+        self.resolve_font(&request)
     }
 
     /// 以默认常规字重和样式注册应用字体，返回管理器本地 FontId。

@@ -407,7 +407,9 @@ impl UiWidgetInspector {
             return true;
         };
         let numeric_confirmation;
-        let action = if key.variant == "number-v1" {
+        let action = if key.variant == "number-v1"
+            && self.rows.row(&key).and_then(|row| row.id("ui-row-text")) == Some(action.source)
+        {
             match (action.kind, &action.value) {
                 (UiActionKind::EditStarted, _) => {
                     if let Some(submission) = self.row_submitted_mut(&key) {
@@ -517,10 +519,38 @@ impl UiWidgetInspector {
                     ..
                 },
             ) if key.variant == "choice-v1" => value.clone(),
+            (
+                UiActionKind::SelectionChanged,
+                UiActionValue::Selection {
+                    key: Some(UiSelectionKey::Text(value)),
+                    ..
+                },
+            ) if key.variant == "font-family-v1" => {
+                if value == font_catalog::INHERIT_THEME_VALUE {
+                    if spec.attribute.as_ref().is_some_and(|attribute| attribute.resettable) {
+                        let frozen = self.batch_lease.clone().unwrap_or_else(|| lease(&snapshot));
+                        let _ = views.reset_inspector_attribute(frozen, &spec.key);
+                    }
+                    return true;
+                }
+                value.clone()
+            }
             (UiActionKind::SelectionChanged, UiActionValue::Text(value))
-                if matches!(key.variant.as_str(), "alignment-v1" | "anchor-v1") =>
+                if matches!(
+                    key.variant.as_str(),
+                    "alignment-v1" | "anchor-v1" | "segmented-v1"
+                ) =>
             {
                 value.clone()
+            }
+            (
+                UiActionKind::SelectionChanged,
+                UiActionValue::Selection { index, .. },
+            ) if key.variant == "segmented-v1" => {
+                let Some(option) = choices(&spec).into_iter().nth(*index) else {
+                    return true;
+                };
+                option.value().to_owned()
             }
             (UiActionKind::Activated, _) if key.variant == "toggle-v1" => String::new(),
             _ => return false,
@@ -746,6 +776,8 @@ pub(super) fn variant(field: &UiInspectorFieldSpec, single_selection: bool) -> &
         UiInspectorEditorKind::Choice
         | UiInspectorEditorKind::DockRegion
         | UiInspectorEditorKind::Unit => "choice-v1",
+        UiInspectorEditorKind::FontFamily => "font-family-v1",
+        UiInspectorEditorKind::Segmented => "segmented-v1",
         UiInspectorEditorKind::Toggle => "toggle-v1",
         UiInspectorEditorKind::ReadOnly | UiInspectorEditorKind::Heading => "label-v1",
         UiInspectorEditorKind::Number if single_selection => "number-v1",

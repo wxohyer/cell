@@ -1,0 +1,12 @@
+<SizeBox height="46" padding="0">
+  <AnchorPanel>
+    <Label id="ui-row-label" class="inspector-label" slot-x="point(0, 12px)" slot-y="point(0, 5px)"/>
+    <SizeBox slot-x="stretch(0, 1, 104px, 38px)" slot-y="point(0, 0px)" slot-height="24px" padding="0">
+      <SegmentedControl id="ui-row-segmented" size="small" block="true"/>
+    </SizeBox>
+    <Tooltip title="重置" placement="left" slot-x="point(1, -33px)" slot-y="point(0, 0px)" slot-width="28px" slot-height="24px">
+      <Button id="ui-row-reset" icon-ref="cell/actions/reset" semantics-label="重置" class="ui-inspector-reset" focus-policy="none"/>
+    </Tooltip>
+    <Label id="ui-row-source" class="inspector-note" slot-x="point(0, 12px)" slot-y="point(0, 28px)"/>
+  </AnchorPanel>
+</SizeBox>

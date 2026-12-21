@@ -101,26 +101,22 @@ impl ProjectController {
         &mut self,
         asset: AssetId,
         kind: EditorKind,
-        from_revision: ProjectRevision,
-        to_revision: ProjectRevision,
+        from_revision: cell_project::ProjectRevision,
+        to_revision: cell_project::ProjectRevision,
         after_document_revision: Option<u64>,
         dirty: bool,
     ) -> bool {
         match kind {
             EditorKind::Ui => {
-                if let Some(snapshot) = self.authoring.ui_author.snapshot.as_mut()
-                    && snapshot.asset == asset
-                    && snapshot.project_revision == from_revision
-                {
-                    let snapshot = Arc::make_mut(snapshot);
-                    snapshot.project_revision = to_revision;
-                    if let Some(doc_rev) = after_document_revision {
-                        snapshot.document_revision = doc_rev;
-                    }
-                    snapshot.dirty = dirty;
-                    self.authoring.ui_author.error = None;
-                    self.authoring.ui_author.refresh_requested = false;
-                }
+                self.authoring
+                    .ui_author
+                    .advance_revision_for_embedded_blueprint(
+                        asset,
+                        from_revision,
+                        to_revision,
+                        after_document_revision,
+                        dirty,
+                    );
                 true
             }
             EditorKind::Scene | EditorKind::Prefab => {

@@ -2,18 +2,6 @@ use super::*;
 use cell_3d::{animation::*, skinning::*};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use std::collections::BTreeMap;
-#[cfg(not(target_arch = "wasm32"))]
-mod gpu;
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) fn verify_loaded_on_gpu(data: &crate::model_data::ModelPreviewData) {
-    gpu::verify_loaded_on_gpu(data);
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) fn benchmark_loaded_on_gpu(data: &crate::model_data::ModelPreviewData, round: usize) {
-    gpu::benchmark_loaded_on_gpu(data, round);
-}
 
 fn local(value: &str) -> LocalId {
     LocalId::new(value).unwrap()

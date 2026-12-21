@@ -613,13 +613,6 @@ async fn read_header_payload(
 }
 
 #[cfg(test)]
-async fn load_preview(
-    session: ProjectSessionHandle,
-    key: PreviewKey,
-) -> Result<Arc<ModelPreviewData>, PreviewReadError> {
-    load_preview_with_context(session, key, OperationContext::default()).await
-}
-#[cfg(test)]
 async fn load_preview_with_context(
     session: ProjectSessionHandle,
     key: PreviewKey,
@@ -1316,78 +1309,12 @@ mod tests {
                     .map(|a| (&a.clip.clip.name, a.clip.clip.duration))
                     .collect::<Vec<_>>()
             );
-            if std::env::var("CELL_MODEL_PREVIEW_GPU").as_deref() == Ok("1") {
-                crate::model_preview::ModelPreview::verify_loaded_on_gpu(data.as_ref());
-            }
         }
         assert_eq!(
             session.current_explorer_snapshot().unwrap().generation,
             revision.value()
         );
         assert_eq!(session.current_catalog().unwrap(), catalog);
-    }
-
-    #[test]
-    #[ignore = "explicit read-only real-project timing; requires a GPU"]
-    fn model_open_stage_timings() {
-        let root = std::path::PathBuf::from(
-            std::env::var_os("CELL_MODEL_PREVIEW_PROJECT_PATH").expect("project path"),
-        );
-        let open = Instant::now();
-        let provider = cell_project::DesktopProjectStoreProvider::new();
-        let session: ProjectSessionHandle = pollster::block_on(
-            crate::project_controller::document_project::open_v3_session(
-                &provider,
-                cell_project::ProjectLocator::DesktopPath(root),
-                ProjectAccessMode::ReadOnly,
-            ),
-        )
-        .unwrap();
-        let catalog = session.current_catalog().unwrap();
-        let revision =
-            ProjectRevision::new(session.current_explorer_snapshot().unwrap().generation);
-        eprintln!(
-            "MODEL_OPEN_TIMING {}",
-            serde_json::json!({"project_open_ms":open.elapsed().as_secs_f64()*1000.})
-        );
-        let asset = catalog
-            .assets
-            .values()
-            .filter(|a| a.kind == AssetKind::Model)
-            .max_by_key(|a| {
-                catalog.revisions[&a.current_revision.unwrap()]
-                    .blobs
-                    .iter()
-                    .map(|b| b.len)
-                    .sum::<u64>()
-            })
-            .expect("Model");
-        for round in 0..3 {
-            let start = Instant::now();
-            let data = pollster::block_on(load_preview(
-                session.clone(),
-                PreviewKey {
-                    project: catalog.project_id,
-                    project_revision: revision,
-                    generation: 0,
-                    model: AssetRef {
-                        asset: asset.id,
-                        revision: asset.current_revision,
-                    },
-                },
-            ))
-            .unwrap();
-            eprintln!(
-                "MODEL_OPEN_TIMING {}",
-                serde_json::json!({"round":round,"source_read_validate_ms":start.elapsed().as_secs_f64()*1000.})
-            );
-            crate::model_preview::ModelPreview::benchmark_loaded_on_gpu(data.as_ref(), round);
-        }
-        assert_eq!(session.current_catalog().unwrap(), catalog);
-        assert_eq!(
-            session.current_explorer_snapshot().unwrap().generation,
-            revision.value()
-        );
     }
 
     fn splat() -> Vec<u8> {

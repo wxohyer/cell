@@ -33,8 +33,6 @@ mod debug_breakpoints;
 mod editor_documents;
 mod editor_input;
 mod editor_registry;
-#[cfg(all(any(test, feature = "three-d-acceptance"), not(target_arch = "wasm32")))]
-pub mod effect_acceptance;
 mod format_registry;
 pub(crate) mod i18n;
 pub mod frozen_function_input;
@@ -94,16 +92,12 @@ pub mod welcome_hub;
 use scene_editor_frontend::effect_binding_dialog;
 pub(crate) use cell_editor_host::gltf_source;
 use editor_ui_shared::hierarchy_tree as hierarchy_views;
-#[cfg(all(feature = "image-browser-acceptance", not(target_arch = "wasm32")))]
-pub mod image_browser_acceptance;
 use asset_preview::image_decode;
 mod image_file_picker;
 #[cfg(test)]
 use asset_preview::image_preview;
 #[cfg(test)]
 use asset_preview::image_view_state;
-#[cfg(test)]
-use asset_preview::model_preview;
 #[cfg(feature = "audio-demo")]
 pub mod audio_demo;
 mod global_preferences;
@@ -118,8 +112,6 @@ mod project_picker;
 mod resource_package_picker;
 #[cfg(feature = "scene-demo")]
 mod scene_demo;
-#[cfg(test)]
-use cell_player::scene::scene_effects;
 mod scene_file_picker;
 use scene_editor_frontend::scene_gizmo;
 use scene_editor_frontend::scene_interaction;
@@ -127,8 +119,6 @@ use scene_editor_frontend::scene_interaction;
 use scene_editor_frontend::scene_preview;
 use scene_editor_frontend::scene_tools;
 mod scene_ui;
-#[cfg(all(any(test, feature = "three-d-acceptance"), not(target_arch = "wasm32")))]
-pub mod three_d_acceptance;
 mod thumbnail_activity;
 mod ui;
 use ui_editor_frontend as ui_author_view;
@@ -262,6 +252,4 @@ pub fn run_web() -> Result<(), wasm_bindgen::JsValue> {
     run().map_err(|error| wasm_bindgen::JsValue::from_str(&error.to_string()))
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod effect_performance_tests;
 

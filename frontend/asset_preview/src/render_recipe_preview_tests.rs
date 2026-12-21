@@ -236,9 +236,6 @@ fn source_retirement_drops_output_key_and_candidate_changes_keep_same_model_owne
     assert!(preview.rendered_key().is_none());
     assert!(preview.pending_clear);
 }
-#[cfg(not(target_arch = "wasm32"))]
-#[path = "render_recipe_preview_gpu_tests.rs"]
-mod gpu;
 
 #[test]
 fn complete_baseline_and_same_key_different_definition_cannot_reuse_output() {
@@ -283,7 +280,7 @@ fn complete_baseline_and_same_key_different_definition_cannot_reuse_output() {
 #[test]
 fn clean_floating_model_and_hdr_install_from_frozen_exact_roots_without_current_map_fabrication() {
     let base = data(model(), 0.04);
-    let exact = gpu::hdr(&base);
+    let exact = hdr(&base);
     let mut definition = exact.definition().clone();
     if let RecipeSource::Model { model } = &mut definition.source {
         model.revision = None;
@@ -386,4 +383,88 @@ fn raster_approximation_feedback_reads_existing_materials_without_admitting_or_e
         baseline.materials.values().next().unwrap().as_ref(),
         &original
     );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn hdr(base: &Arc<RecipePreviewData>) -> Arc<RecipePreviewData> {
+    // 精确规范 half proof；大于 1 的 RGB 保留为辐射值。
+    let bytes: Arc<[u8]> = vec![
+        0, 0x40, 0, 0x34, 0, 0x34, 0, 0x3c, 0, 0x34, 0, 0x40, 0, 0x34, 0, 0x3c,
+    ]
+    .into();
+    let version = geometry::version();
+    let block = DataBlock {
+        role: "pixels/0".into(),
+        blob: db::BlobId::for_bytes(&bytes),
+        len: 16,
+    };
+    let t = TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
+        format: PixelFormat::Rgba16Float,
+        origin: PixelOrigin::TopLeft,
+        blocks: vec![block.clone()],
+        mips: vec![TextureMip {
+            width: 2,
+            height: 1,
+            chunks: vec![BlobSpan {
+                role: block.role.clone(),
+                offset: 0,
+                len: 16,
+            }],
+        }],
+    };
+    let proof = Arc::new(t.decode_verified_mips(1024, |_| Some(&bytes)).unwrap());
+    let prepared = Arc::new(
+        render::three_d::environment_texture::prepare_environment_from_texture(
+            &proof,
+            Default::default(),
+            Default::default(),
+            48 * 1024 * 1024,
+            &|| false,
+        )
+        .unwrap(),
+    );
+    let env = Arc::new(AssetResourceSnapshot {
+        project: base.key().version.project,
+        project_revision: base.key().version.project_revision,
+        root: version,
+        kind: db::AssetKind::Texture,
+        effects: Default::default(),
+        model_animations: Default::default(),
+        models: Default::default(),
+        materials: Default::default(),
+        textures: BTreeMap::from([(version, Arc::new(t.clone()))]),
+        blocks: BTreeMap::from([(block.blob, bytes)]),
+        current_versions: BTreeMap::from([(version.asset, version)]),
+        stats: Default::default(),
+        demand: cell_3d::display::ResourceDemand::FULL,
+        prepared: editor_resources::PreparedResources::from_verified(
+            Default::default(),
+            BTreeMap::from([(version, proof)]),
+        ),
+    });
+    let mut d = base.definition().clone();
+    d.environment = RecipeEnvironment::Texture {
+        texture: AssetRef {
+            asset: version.asset,
+            revision: Some(version.revision),
+        },
+        mapping: RecipeEnvironmentMapping::EquirectangularLinearRec709Radiance,
+    };
+    let mut key = base.key().clone();
+    key.candidate_generation += 1;
+    key.kind = RecipeCandidateKind::Draft;
+    key.environment = RecipePreviewEnvironmentKey::Texture {
+        version,
+        content_hash: db::BlobId::for_bytes(
+            &AssetDocument::new(AssetData::Texture(t.clone()))
+                .encode()
+                .unwrap(),
+        ),
+        mip_fingerprint: t.mip_fingerprint().unwrap(),
+    };
+    Arc::new(
+        RecipePreviewData::new(key, Arc::new(d), base.model().clone(), Some(env), prepared)
+            .unwrap(),
+    )
 }

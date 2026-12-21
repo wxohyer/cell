@@ -16,8 +16,6 @@ pathtrace-denoise-oidn = ["model-preview-oidn", "render/pathtrace-denoise-oidn"]
 headless-runtime = []
 scene-demo = []
 audio-demo = []
-three-d-acceptance = []
-image-browser-acceptance = []
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -36,15 +34,7 @@ name = "cell_render_recipe"
 path = "src/bin/cell_render_recipe.rs"
 required-features = ["pathtrace"]
 
-[[bin]]
-name = "cell_3d_acceptance"
-path = "src/bin/three_d_acceptance.rs"
-required-features = ["three-d-acceptance"]
 
-[[bin]]
-name = "cell_image_browser_acceptance"
-path = "src/bin/image_browser_acceptance.rs"
-required-features = ["image-browser-acceptance"]
 
 [[bin]]
 name = "cell_audio_demo"
@@ -129,7 +119,7 @@ cell_ui = { workspace = true }
 cell_ui_eui = { workspace = true }
 cell_player = { workspace = true, features = ["test-support"] }
 wasm-encoder = { workspace = true }
-asset_preview = { path = "../../frontend/asset_preview", features = ["gpu-acceptance"] }
+asset_preview = { path = "../../frontend/asset_preview" }
 tempfile = { workspace = true }
 winit = { workspace = true }
 

@@ -79,8 +79,6 @@ pub struct PreparedScene {
     pub(crate) instance_records: Vec<[u32; 4]>,
     pub(crate) instance_count: u32,
     pub(crate) tri_vec4_offset: u32,
-    #[allow(dead_code)]
-    pub(crate) vert_vec4_offset: u32,
 
     /// Material + TextureInfo + AnalyticLight + EmissiveTriangle + LightTree stream (`array<vec4<u32>>`).
     pub(crate) mat_light_stream: Vec<[u32; 4]>,
@@ -96,8 +94,6 @@ pub struct PreparedScene {
     pub(crate) emissive_total_power: f32,
 
     pub(crate) atlas: Arc<PackedAtlas>,
-    #[allow(dead_code)]
-    pub(crate) material_tex_slots: Arc<Vec<[i32; 13]>>,
     pub(crate) env_cdf: Arc<EnvironmentCdfData>,
     pub(crate) env_intensity: f32,
     pub(crate) env_rotation: f32,
@@ -406,8 +402,6 @@ pub fn prepare_with_limits<G: Borrow<DecodedPrimitive> + Send + Sync>(
 
     let total_tri_vec4: usize = meshes.iter().map(|m| m.triangles.len()).sum();
     let total_vert_vec4: usize = meshes.iter().map(|m| m.vertices.len()).sum();
-    let vert_vec4_offset =
-        u32::try_from(inst_vec4_len + total_tri_vec4).map_err(|_| "Vertex offset overflow")?;
 
     let worlds: Vec<Matrix4> = scene.instances.iter().map(|i| i.world).collect();
 
@@ -501,7 +495,6 @@ pub fn prepare_with_limits<G: Borrow<DecodedPrimitive> + Send + Sync>(
         instance_records,
         instance_count: scene.instances.len() as u32,
         tri_vec4_offset,
-        vert_vec4_offset,
         mat_light_stream,
         material_records,
         tex_info_vec4_offset,
@@ -514,7 +507,6 @@ pub fn prepare_with_limits<G: Borrow<DecodedPrimitive> + Send + Sync>(
         light_tree_node_count: light_tree.len() as u32,
         emissive_total_power,
         atlas: Arc::new(atlas),
-        material_tex_slots: Arc::new(material_tex_slots),
         env_cdf: Arc::new(env_cdf),
         env_intensity: scene.environment.intensity,
         env_rotation: scene.environment.rotation,

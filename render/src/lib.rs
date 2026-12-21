@@ -1,7 +1,6 @@
 //! Render crate: shared rendering abstractions for Cell engine.
 mod sheen;
 
-pub mod altas;
 mod anisotropy;
 pub mod core;
 pub mod display;

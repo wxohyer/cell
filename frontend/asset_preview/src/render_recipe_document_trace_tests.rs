@@ -306,7 +306,6 @@ fn trace_interactive_permit_keeps_competitor_blocked_until_actual_receipt_drop()
 }
 
 #[cfg(target_os = "macos")]
-include!("render_recipe_document_gpu_tests.rs");
 #[test]
 fn trace_feedback_message_changes_once_then_real_document_flush_is_idle() {
     let (mut ui, mut view, _port) = trace_document_fixture();

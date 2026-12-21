@@ -501,28 +501,79 @@ impl ProjectController {
         if *asset != key.asset
             || *dirty_asset != key.asset
             || *before != snapshot.document_revision
-            || before.checked_add(1) != Some(*after)
+            || *after == *before
         {
             return false;
         }
-        let Ok(patch) = ui_editor::LabelFontPatch::prepare(key.asset, document, diff) else {
+        if before.checked_add(1) == Some(*after)
+            && let Ok(patch) = ui_editor::LabelFontPatch::prepare(key.asset, document, diff)
+        {
+            self.clear_ui_snapshot_qualification();
+            let snapshot = Arc::make_mut(
+                self.authoring
+                    .ui_author
+                    .snapshot
+                    .as_mut()
+                    .expect("checked snapshot"),
+            );
+            patch
+                .apply(snapshot.document.as_mut().expect("checked document"))
+                .expect("validated patch");
+            snapshot.project_revision = result.revision;
+            snapshot.document_revision = *after;
+            snapshot.dirty = *dirty;
+            self.authoring.ui_author.font_receipt = Some(UiFontReceipt {
+                project: key.project,
+                asset: key.asset,
+                project_revision: result.revision,
+                before_revision: *before,
+                after_revision: *after,
+                patch,
+            });
+            self.authoring.ui_author.error = None;
+            self.authoring.ui_author.refresh_requested = false;
+            return true;
+        }
+        let Some(working) = self
+            .session
+            .as_ref()
+            .and_then(|source| source.document_session())
+            .and_then(|source| source.current_open_document(key.asset).ok())
+            .filter(|author| {
+                author.baseline.project() == key.project
+                    && author.baseline.asset() == key.asset
+                    && author.baseline.project_revision() == result.revision
+                    && author.baseline.document_revision() == *after
+                    && author.dirty == *dirty
+            })
+            .and_then(|author| {
+                author
+                    .working
+                    .component(ui_editor::owning_working::UI_OWNING_WORKING_COMPONENT)
+                    .and_then(ui_editor::owning_working::UiWorkingLayout::from_component)
+            })
+        else {
             return false;
         };
-        let snapshot = Arc::make_mut(self.authoring.ui_author.snapshot.as_mut().expect("checked snapshot"));
-        patch
-            .apply(snapshot.document.as_mut().expect("checked document"))
-            .expect("validated patch");
-        snapshot.project_revision = result.revision;
-        snapshot.document_revision = *after;
-        snapshot.dirty = *dirty;
-        self.authoring.ui_author.font_receipt = Some(UiFontReceipt {
-            project: key.project,
-            asset: key.asset,
-            project_revision: result.revision,
-            before_revision: *before,
-            after_revision: *after,
-            patch,
-        });
+        let Some(patch) = working.layout_read_patch(document, diff) else {
+            return false;
+        };
+        self.clear_ui_snapshot_qualification();
+        let snapshot_arc = self
+            .authoring
+            .ui_author
+            .snapshot
+            .as_mut()
+            .expect("checked snapshot");
+        {
+            let snapshot = Arc::make_mut(snapshot_arc);
+            patch.apply(snapshot.document.as_mut().expect("checked document"));
+            snapshot.project_revision = result.revision;
+            snapshot.document_revision = *after;
+            snapshot.dirty = *dirty;
+        }
+        let updated = Arc::clone(snapshot_arc);
+        self.authoring.ui_author.sync_layout_selection(&updated);
         self.authoring.ui_author.error = None;
         self.authoring.ui_author.refresh_requested = false;
         true

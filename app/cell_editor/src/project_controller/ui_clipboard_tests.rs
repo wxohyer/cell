@@ -327,3 +327,82 @@ fn ui_clipboard_explicit_clear_while_copy_pending_wins_over_selection_receipt() 
     assert!(controller.ui_selected_nodes().is_empty());
     assert!(controller.authoring.ui_author.select_created.is_none());
 }
+
+#[test]
+fn ui_edits_and_undo_redo_patch_snapshot_locally_without_full_readback() {
+    fn settle_local(controller: &mut ProjectController, initial: ProjectControllerOutcome) {
+        assert!(initial.error_code.is_none(), "{}", initial.status);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while controller.has_pending_operation()
+            || controller.has_pending_publication()
+            || controller.document_work_pending_for_test()
+        {
+            if let Some(outcome) = controller.poll_async() {
+                assert!(outcome.error_code.is_none(), "{}", outcome.status);
+            }
+            assert!(
+                !controller.ui_refresh_needed(),
+                "常规 UI 局部编辑/撤销/重做不应触发整文档失效回读"
+            );
+            assert!(
+                std::time::Instant::now() < deadline,
+                "local UI operation did not settle"
+            );
+            std::thread::yield_now();
+        }
+        assert!(
+            !controller.ui_refresh_needed(),
+            "编辑完成后 UI 刷新标志必须保持为 false"
+        );
+    }
+
+    let (_temp, mut controller) = fixture();
+    let asset = create_ui(&mut controller);
+    open_ui(&mut controller, asset);
+    let root = document(&controller).root;
+    let initial_rev = controller.ui_snapshot().unwrap().document_revision;
+
+    // 1. 创建控件（结构编辑）：原地局部更新且不触发整文档回读
+    let created = controller.ui_create_widget("Label", None);
+    settle_local(&mut controller, created);
+    let label = *document(&controller)
+        .nodes
+        .keys()
+        .find(|id| **id != root)
+        .expect("Label 应已局部插入快照");
+    assert_eq!(
+        controller.ui_snapshot().unwrap().document_revision,
+        initial_rev + 1
+    );
+
+    // 2. 修改文本与可见性（属性编辑）：原地局部更新且不触发整文档回读
+    assert!(controller.ui_select_node(label).error_code.is_none());
+    let set_text = controller.ui_set_property(
+        "text",
+        SemanticValue::Text("局部增量更新文本".into()),
+    );
+    settle_local(&mut controller, set_text);
+    assert_eq!(
+        document(&controller).nodes[&label].text,
+        "局部增量更新文本"
+    );
+
+    let set_vis = controller.ui_set_property("visible", SemanticValue::Bool(false));
+    settle_local(&mut controller, set_vis);
+    assert!(!document(&controller).nodes[&label].visible);
+
+    // 3. Undo / Redo：原地局部更新且不触发整文档回读
+    let undo = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Undo);
+    settle_local(&mut controller, undo);
+    assert!(document(&controller).nodes[&label].visible);
+
+    let redo = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Redo);
+    settle_local(&mut controller, redo);
+    assert!(!document(&controller).nodes[&label].visible);
+
+    // 4. 删除控件：原地局部更新且不触发整文档回读，选择集同步清理
+    let deleted = controller.ui_delete_nodes(vec![label]);
+    settle_local(&mut controller, deleted);
+    assert!(!document(&controller).nodes.contains_key(&label));
+    assert_eq!(controller.ui_selected_node(), None);
+}

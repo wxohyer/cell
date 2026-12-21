@@ -708,8 +708,11 @@ impl ProjectController {
                     .snapshot
                     .as_ref()
                     .is_some_and(|snapshot| snapshot.project_revision != result.revision);
+                let preserve_applied_ui = result.status == ProjectCommandStatus::Applied
+                    && (effects.preserve_ui_snapshot
+                        || self.try_apply_document_ui_result(&result));
                 if result.status == ProjectCommandStatus::Applied
-                    && !effects.preserve_ui_snapshot
+                    && !preserve_applied_ui
                     && result.diff.author_edits_without_catalog_changes().is_some()
                 {
                     // Catalog proof is deferred until an inactive document returns.
@@ -722,7 +725,7 @@ impl ProjectController {
                         self.invalidate_ui_snapshot();
                     }
                 } else if (result.status == ProjectCommandStatus::Applied
-                    && !effects.preserve_ui_snapshot)
+                    && !preserve_applied_ui)
                     || result.status == ProjectCommandStatus::Conflict
                     || (result.status != ProjectCommandStatus::Applied && retained_scene_stale)
                 {

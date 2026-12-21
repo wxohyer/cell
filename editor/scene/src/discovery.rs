@@ -643,7 +643,7 @@ fn index() -> cell_semantics::SemanticParameter {
     p.schema.minimum = Some(0.0);
     p
 }
-pub(crate) fn referenced_assets(
+pub fn referenced_assets(
     scene: &SceneDocument,
 ) -> Vec<cell_project::ProjectDomainAssetReference> {
     let project_ref = |value: cell_3d::document::resource_refs::SceneResourceReference| {

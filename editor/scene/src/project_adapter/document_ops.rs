@@ -458,6 +458,133 @@ impl SceneProjectAdapter {
         Ok(snapshot)
     }
 
+    /// 局部语义差分：当 `before_scene.attachment == after_scene.attachment` 时，
+    /// 仅为发生变化的根壳、实体与组件（含 `forced_*` 以保留 `-0.0`/`+0.0` 符号位精度）
+    /// 构建最小语义快照并求双向差分，避免全文档遍历与序列化。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn diff_changed_host_rows(
+        &self,
+        asset: AssetId,
+        before_revision: u64,
+        after_revision: u64,
+        before_scene: &SceneDocument,
+        after_scene: &SceneDocument,
+        forced_entities: &std::collections::BTreeSet<SceneEntityId>,
+        forced_components: &std::collections::BTreeSet<SceneComponentId>,
+    ) -> Result<(cell_semantics::SemanticDiff, cell_semantics::SemanticDiff), ProjectCommandError>
+    {
+        let mut before_partial = SemanticSnapshot::new(name("cell.scene"), before_revision);
+        let mut after_partial = SemanticSnapshot::new(name("cell.scene"), after_revision);
+
+        if before_scene.name != after_scene.name
+            || before_scene.roots != after_scene.roots
+            || before_scene.main_camera != after_scene.main_camera
+            || before_scene.main_audio_listener != after_scene.main_audio_listener
+        {
+            before_partial
+                .nodes
+                .push(scene_root_node(asset, before_scene));
+            after_partial
+                .nodes
+                .push(scene_root_node(asset, after_scene));
+        }
+
+        let build_entity_node = |entity: &SceneEntity| -> Result<SemanticNode, ProjectCommandError> {
+            let mut node = entity_node(asset, entity);
+            node.properties.insert(
+                name("scene.record"),
+                SemanticProperty {
+                    value: author_value(entity)?,
+                    mutable: false,
+                    sensitive: false,
+                },
+            );
+            Ok(node)
+        };
+
+        for (id, before_entity) in &before_scene.entities {
+            match after_scene.entities.get(id) {
+                Some(after_entity) => {
+                    if before_entity != after_entity || forced_entities.contains(id) {
+                        before_partial
+                            .nodes
+                            .push(build_entity_node(before_entity)?);
+                        after_partial.nodes.push(build_entity_node(after_entity)?);
+                    }
+                }
+                None => {
+                    before_partial
+                        .nodes
+                        .push(build_entity_node(before_entity)?);
+                }
+            }
+        }
+        for (id, after_entity) in &after_scene.entities {
+            if !before_scene.entities.contains_key(id) {
+                after_partial.nodes.push(build_entity_node(after_entity)?);
+            }
+        }
+
+        let build_component_node =
+            |component: &SceneComponent| -> Result<SemanticNode, ProjectCommandError> {
+                let mut node = component_node(asset, component);
+                node.properties.insert(
+                    name("scene.record"),
+                    SemanticProperty {
+                        value: author_value(component)?,
+                        mutable: false,
+                        sensitive: false,
+                    },
+                );
+                node.properties.insert(
+                    name("scene.author_record"),
+                    SemanticProperty {
+                        value: SemanticValue::Text(
+                            serde_json::to_string(component).map_err(adapter_error)?,
+                        ),
+                        mutable: false,
+                        sensitive: false,
+                    },
+                );
+                Ok(node)
+            };
+
+        for (id, before_component) in &before_scene.components {
+            match after_scene.components.get(id) {
+                Some(after_component) => {
+                    if before_component != after_component || forced_components.contains(id) {
+                        before_partial
+                            .nodes
+                            .push(build_component_node(before_component)?);
+                        after_partial
+                            .nodes
+                            .push(build_component_node(after_component)?);
+                    }
+                }
+                None => {
+                    before_partial
+                        .nodes
+                        .push(build_component_node(before_component)?);
+                }
+            }
+        }
+        for (id, after_component) in &after_scene.components {
+            if !before_scene.components.contains_key(id) {
+                after_partial
+                    .nodes
+                    .push(build_component_node(after_component)?);
+            }
+        }
+
+        before_partial.canonicalize();
+        after_partial.canonicalize();
+        let diff = cell_semantics::diff_complete_snapshots(&before_partial, &after_partial)
+            .map_err(adapter_error)?;
+        let reverse_diff = cell_semantics::diff_complete_snapshots(&after_partial, &before_partial)
+            .map_err(adapter_error)?;
+        Ok((diff, reverse_diff))
+    }
+
     /// Pure capability projection from a validated current author document. The host supplies the
     /// exact authorized asset/revision; this projection neither establishes permissions nor writes.
     pub fn current_authoring_snapshot(

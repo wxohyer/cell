@@ -304,6 +304,89 @@ impl SceneResourceSnapshot {
         })
     }
 
+    /// Reproject an already-accepted in-memory SceneDocument directly without
+    /// JSON re-serialization or decode. Callers must verify that no new external
+    /// resource references were introduced (all referenced assets are already
+    /// resident in this snapshot).
+    pub fn with_accepted_scene_document(
+        &self,
+        scene: SceneDocument,
+        project_revision: ProjectRevision,
+        author_revision: u64,
+        author_dirty: bool,
+        author_cursor: Option<cell_project::ProjectEditCursor>,
+        limits: ProjectionLimits,
+    ) -> Result<Self, Error> {
+        check_scene_size(&scene, &limits)?;
+        scene.validate_metadata().map_err(invalid)?;
+        validate_static_instances(&scene).map_err(invalid)?;
+        let mut resources = self.resources.clone();
+        resources.generated = self.projection.generated.clone();
+        let mut projection =
+            project_static_scene(&scene, &resources, limits, &|| false).map_err(invalid)?;
+        resources.generated = projection.generated.clone();
+        let mut prepared = self.prepared.clone();
+        prepared
+            .prepare_generated(&projection)
+            .map_err(editor_resources::into_project_error)?;
+        extend_gaussian_bounds(&mut projection, &self.gaussians)?;
+        let runtime = Arc::new(SceneRuntimeSnapshot {
+            root_kind: self.root_kind,
+            source_identity: None,
+            effect_version_aliases: self.effect_version_aliases.clone(),
+            project: self.project,
+            scene_asset: self.scene_asset,
+            scene,
+            resources,
+            effects: self.effects.clone(),
+            effect_models: self.effect_models.clone(),
+            materials: self.materials.clone(),
+            textures: self.textures.clone(),
+            animations: self.animations.clone(),
+            gaussians: self.gaussians.clone(),
+            audios: self.audios.clone(),
+            blocks: self.blocks.clone(),
+            current_versions: self.current_versions.clone(),
+            projection,
+            demand: self.demand,
+            prepared,
+            residency_generation: self.residency_generation,
+            readiness: self.readiness.clone(),
+        });
+        let mut provenance = self.provenance.clone();
+        if let Some(source) = provenance.as_mut() {
+            let saved_revision = match source.author {
+                SceneSourceProvenance::Published { revision, .. } => Some(revision),
+                SceneSourceProvenance::Author { saved_revision, .. } => saved_revision,
+            };
+            let fingerprint_bytes = serde_json::to_vec(&(
+                self.project,
+                self.scene_asset,
+                project_revision.value(),
+                author_revision,
+                author_dirty,
+                author_cursor,
+            ))
+            .map_err(invalid)?;
+            source.author = SceneSourceProvenance::Author {
+                project_revision,
+                document_revision: author_revision,
+                fingerprint: BlobId::for_bytes(&fingerprint_bytes),
+                dirty: author_dirty,
+                saved_revision,
+                author_cursor,
+            };
+        }
+        Ok(Self {
+            runtime,
+            project_revision,
+            author_revision,
+            author_dirty,
+            provenance,
+            stats: self.stats,
+        })
+    }
+
     /// Reproject an accepted Scene image while retaining its exact session author lease.
     /// The caller obtains the image from the bound ProjectSession and verifies its live cursor;
     /// only scalar operations with unchanged resource references may reuse this residency.

@@ -301,3 +301,123 @@ fn embedded_blueprint_local_edit_preserves_ui_and_scene_host_snapshots_without_r
         }
     }
 }
+
+#[test]
+fn scene_host_edits_and_undo_redo_patch_snapshot_locally_without_full_readback() {
+    let (_temp, mut controller) = controller_fixture("SceneHostLocalNoReadback");
+    let asset: AssetId = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Scene)
+        .parse()
+        .unwrap();
+    let project = controller.current_project_id().unwrap();
+    let opened = controller.open_document(project, asset);
+    settle(&mut controller, opened);
+    if controller.scene.refresh_requested
+        && let Some(r) = controller.start_scene_refresh()
+    {
+        settle(&mut controller, r);
+    }
+    assert!(controller.scene_snapshot().is_some());
+    assert!(!controller.scene.refresh_requested);
+
+    let settle_no_scene_reload =
+        |controller: &mut ProjectController, initial: ProjectControllerOutcome| {
+            assert!(initial.error_code.is_none(), "{initial:?}");
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while controller.has_pending_operation()
+                || controller.has_pending_publication()
+                || controller.background_read_in_flight()
+                || controller.document_recovery.needs_poll()
+                || controller.document_directory.needs_poll()
+            {
+                if let Some(result) = controller.poll_async() {
+                    assert!(result.error_code.is_none(), "{result:?}");
+                }
+                assert!(Instant::now() < deadline, "scene edit did not settle");
+                std::thread::yield_now();
+            }
+            assert!(
+                !controller.scene.refresh_requested,
+                "常规 Scene 编辑/Undo/Redo 应原地更新快照，不应触发整文档回读"
+            );
+        };
+
+    // 1. 创建实体
+    let before_count = controller.scene_snapshot().unwrap().scene.entities.len();
+    let created = controller.scene_create_entity();
+    settle_no_scene_reload(&mut controller, created);
+    assert_eq!(
+        controller.scene_snapshot().unwrap().scene.entities.len(),
+        before_count + 1
+    );
+    let entity_id = controller
+        .scene_selection()
+        .primary()
+        .expect("新建实体应被自动选中并原地出现在快照中");
+
+    // 2. 重命名实体
+    let renamed = controller.scene_rename_entity(entity_id, "CubeRenamed");
+    settle_no_scene_reload(&mut controller, renamed);
+    assert_eq!(
+        controller.scene_snapshot().unwrap().scene.entities[&entity_id].name,
+        "CubeRenamed"
+    );
+
+    // 3. 修改 Transform
+    let moved_transform = cell_3d::document::SceneTransform {
+        translation: [3.5, 1.25, -2.0],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        scale: [1.0, 1.0, 1.0],
+    };
+    let transformed = controller.scene_set_transform(moved_transform);
+    settle_no_scene_reload(&mut controller, transformed);
+    assert_eq!(
+        controller
+            .scene_snapshot()
+            .unwrap()
+            .scene
+            .transform(entity_id)
+            .unwrap()
+            .translation,
+        [3.5, 1.25, -2.0]
+    );
+
+    // 4. Undo 变换
+    let undo = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Undo);
+    settle_no_scene_reload(&mut controller, undo);
+    assert_eq!(
+        controller
+            .scene_snapshot()
+            .unwrap()
+            .scene
+            .transform(entity_id)
+            .unwrap()
+            .translation,
+        [0.0, 0.0, 0.0]
+    );
+
+    // 5. Redo 变换
+    let redo = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Redo);
+    settle_no_scene_reload(&mut controller, redo);
+    assert_eq!(
+        controller
+            .scene_snapshot()
+            .unwrap()
+            .scene
+            .transform(entity_id)
+            .unwrap()
+            .translation,
+        [3.5, 1.25, -2.0]
+    );
+
+    // 6. 删除实体
+    let deleted = controller.scene_delete_entity();
+    settle_no_scene_reload(&mut controller, deleted);
+    assert!(
+        !controller
+            .scene_snapshot()
+            .unwrap()
+            .scene
+            .entities
+            .contains_key(&entity_id)
+    );
+}

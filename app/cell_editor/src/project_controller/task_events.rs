@@ -659,6 +659,11 @@ impl ProjectController {
                         let installed_graph = self.try_apply_document_blueprint_result(&result);
                         let embedded_host_preserved = installed_graph
                             && self.try_preserve_host_for_embedded_blueprint_edit(&result);
+                        let preserve_document_scene = !embedded_host_preserved
+                            && session
+                                .as_ref()
+                                .is_some_and(|source| source.document_session().is_some())
+                            && self.try_apply_document_scene_result(&result);
                         // An isolated edit on a standalone graph has a verified
                         // revision edge. Keep inactive Scene payloads until tab
                         // activation rechecks their complete dependency closure.
@@ -667,6 +672,11 @@ impl ProjectController {
                             && result.diff.isolated_author_edit().is_some();
                         if embedded_host_preserved {
                             // 内嵌蓝图的纯蓝图局部编辑已原地推进宿主版本，禁止连带整文档失效回读。
+                        } else if preserve_document_scene {
+                            // 场景宿主常规编辑已在内存原地重投影，仅在无 UI 同步保护时按需失效 UI。
+                            if !preserve_document_ui {
+                                self.invalidate_ui_snapshot();
+                            }
                         } else if keep_inactive_scenes {
                             self.invalidate_ui_snapshot();
                         } else if preserve_document_ui {
@@ -680,7 +690,10 @@ impl ProjectController {
                         } else {
                             self.retire_blueprint_projection();
                         }
-                        if !embedded_host_preserved && !keep_inactive_scenes {
+                        if !embedded_host_preserved
+                            && !keep_inactive_scenes
+                            && !preserve_document_scene
+                        {
                             self.invalidate_material_author_projection();
                             self.invalidate_render_recipe_author_projection();
                             self.invalidate_effect_author_projection();
@@ -711,25 +724,34 @@ impl ProjectController {
                 let preserve_applied_ui = result.status == ProjectCommandStatus::Applied
                     && (effects.preserve_ui_snapshot
                         || self.try_apply_document_ui_result(&result));
+                let preserve_applied_scene = result.status == ProjectCommandStatus::Applied
+                    && self.try_apply_document_scene_result(&result);
                 if result.status == ProjectCommandStatus::Applied
-                    && !preserve_applied_ui
                     && result.diff.author_edits_without_catalog_changes().is_some()
                 {
                     // Catalog proof is deferred until an inactive document returns.
                     // An active editor still refreshes conservatively, but never
                     // invalidates another domain's inactive retained view.
-                    if self.active_scene_asset().is_some() {
+                    if self.active_scene_asset().is_some() && !preserve_applied_scene {
                         self.invalidate_scene_snapshot_only();
                     }
-                    if self.active_ui_asset().is_some() {
+                    if self.active_ui_asset().is_some() && !preserve_applied_ui {
                         self.invalidate_ui_snapshot();
                     }
                 } else if (result.status == ProjectCommandStatus::Applied
-                    && !preserve_applied_ui)
+                    && !preserve_applied_ui
+                    && !preserve_applied_scene)
                     || result.status == ProjectCommandStatus::Conflict
                     || (result.status != ProjectCommandStatus::Applied && retained_scene_stale)
                 {
                     self.invalidate_scene_snapshot();
+                } else if result.status == ProjectCommandStatus::Applied {
+                    if !preserve_applied_scene {
+                        self.invalidate_scene_snapshot_only();
+                    }
+                    if !preserve_applied_ui {
+                        self.invalidate_ui_snapshot();
+                    }
                 }
                 if result.status == ProjectCommandStatus::Applied {
                     // Undo/Redo and Save can change the author source independently of

@@ -114,6 +114,109 @@ impl ProjectController {
         self.scene.error = self.scene.refresh_requested.then(|| "正在更新场景…".into());
     }
 
+    pub(in crate::project_controller) fn try_apply_document_scene_result(
+        &mut self,
+        result: &cell_project::ProjectCommandResult,
+    ) -> bool {
+        let Some(session) = self.session.as_ref() else {
+            return false;
+        };
+        let Some(source) = session.document_session() else {
+            return false;
+        };
+        let accepted = result.status == cell_project::ProjectCommandStatus::AcceptedInSession
+            || result.status == cell_project::ProjectCommandStatus::Applied;
+        if !accepted {
+            return false;
+        }
+        let Some(key) = self.scene_request_key() else {
+            return false;
+        };
+        let Some(snapshot) = self.scene.snapshot.as_ref() else {
+            return false;
+        };
+        if snapshot.project != key.project
+            || snapshot.scene_asset != key.scene
+            || result.diff.from_revision != snapshot.project_revision
+            || result.diff.to_revision != result.revision
+        {
+            return false;
+        }
+        let [
+            cell_project::ProjectChange::Semantic {
+                asset,
+                before_author_revision: Some(before),
+                after_author_revision: Some(after),
+                ..
+            },
+            cell_project::ProjectChange::WorkingCopyChanged {
+                asset: dirty_asset,
+                dirty,
+            },
+        ] = result.diff.changes.as_slice()
+        else {
+            return false;
+        };
+        if *asset != key.scene
+            || *dirty_asset != key.scene
+            || *before != snapshot.author_revision
+            || *after == *before
+        {
+            return false;
+        }
+        let Ok(author) = source.current_open_document(key.scene) else {
+            return false;
+        };
+        if author.baseline.project() != key.project
+            || author.baseline.asset() != key.scene
+            || author.baseline.project_revision() != result.revision
+            || author.baseline.document_revision() != *after
+            || author.dirty != *dirty
+        {
+            return false;
+        }
+        let Some(new_refs) =
+            scene_editor::project_working_references(key.scene, author.working.as_ref())
+        else {
+            return false;
+        };
+        let old_refs = scene_editor::referenced_assets(&snapshot.scene);
+        if new_refs
+            .iter()
+            .any(|reference| !old_refs.contains(reference))
+        {
+            return false;
+        }
+        let Some(scene) = scene_editor::project_working_scene(key.scene, author.working.as_ref())
+            .map(std::borrow::Cow::into_owned)
+        else {
+            return false;
+        };
+        let cursor = session.author_cursor().ok().flatten();
+        let Ok(updated) = snapshot.with_accepted_scene_document(
+            scene,
+            result.revision,
+            *after,
+            *dirty,
+            cursor,
+            scene_editor::SceneSnapshotLimits::default().projection,
+        ) else {
+            return false;
+        };
+        let updated = Arc::new(updated);
+        self.cancel_scene_load();
+        self.scene
+            .selection
+            .retain_existing(|entity| updated.scene.entities.contains_key(&entity));
+        self.scene
+            .cached_snapshots
+            .insert(updated.scene_asset, updated.clone());
+        self.scene.snapshot = Some(updated);
+        self.scene.refresh_requested = false;
+        self.scene.error = None;
+        true
+    }
+
     pub(super) fn select_browser_asset(
         &mut self,
         entry: &ProjectBrowserEntryRef,

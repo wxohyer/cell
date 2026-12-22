@@ -333,6 +333,19 @@ impl UiMeshRenderer {
         images: &SharedImageAtlas,
         mesh: Option<&UiMesh>,
     ) -> Result<(), ResourceBudgetError> {
+        self.prepare_frame_with_overlay(ctx, font, images, mesh, None)
+    }
+
+    /// Atomically publish atlas and split `(base, overlay)` mesh preparation without
+    /// cloning `base` into a combined CPU `UiMesh`.
+    pub fn prepare_frame_with_overlay(
+        &mut self,
+        ctx: &RenderContext,
+        font: &SharedFontAtlas,
+        images: &SharedImageAtlas,
+        mesh: Option<&UiMesh>,
+        overlay: Option<&UiMesh>,
+    ) -> Result<(), ResourceBudgetError> {
         if !Arc::ptr_eq(ctx.device_resources(), &self.scope.domain) {
             return Err(ResourceBudgetError::WrongDomain);
         }
@@ -358,7 +371,9 @@ impl UiMeshRenderer {
         if !font_changed && !images_changed && !font_resized && !images_resized {
             // The normal geometry-only update can keep both committed atlas
             // bindings in place, with no rollback handles to clone or retire.
-            let result = mesh.map_or(Ok(()), |mesh| self.try_upload_mesh(ctx, mesh));
+            let result = mesh.map_or(Ok(()), |mesh| {
+                self.try_upload_mesh_with_overlay(ctx, mesh, overlay)
+            });
             self.resource_error = result.as_ref().err().copied();
             return result;
         }
@@ -390,7 +405,7 @@ impl UiMeshRenderer {
             self.try_update_font_atlas(ctx, font)?;
             self.try_update_image_atlas(ctx, images)?;
             if let Some(mesh) = mesh {
-                self.try_upload_mesh(ctx, mesh)?;
+                self.try_upload_mesh_with_overlay(ctx, mesh, overlay)?;
             }
             Ok(())
         })();
@@ -827,11 +842,38 @@ impl UiMeshRenderer {
         ctx: &RenderContext,
         mesh: &UiMesh,
     ) -> Result<(), ResourceBudgetError> {
+        self.try_upload_mesh_with_overlay(ctx, mesh, None)
+    }
+
+    pub fn try_upload_mesh_with_overlay(
+        &mut self,
+        ctx: &RenderContext,
+        mesh: &UiMesh,
+        overlay: Option<&UiMesh>,
+    ) -> Result<(), ResourceBudgetError> {
         if !Arc::ptr_eq(ctx.device_resources(), &self.scope.domain) {
             return Err(ResourceBudgetError::WrongDomain);
         }
-        self.post_process.sync_from_mesh(&mesh.post_process);
-        if mesh.vertices.is_empty() && mesh.indices.is_empty() && mesh.glyphs.is_empty() {
+        let overlay = overlay.filter(|overlay| {
+            !overlay.is_empty() || !overlay.post_process.effects.is_empty()
+        });
+        if let Some(overlay) = overlay {
+            if !overlay.post_process.effects.is_empty() {
+                let mut merged = mesh.post_process.clone();
+                merged.merge(&overlay.post_process);
+                self.post_process.sync_from_mesh(&merged);
+            } else {
+                self.post_process.sync_from_mesh(&mesh.post_process);
+            }
+        } else {
+            self.post_process.sync_from_mesh(&mesh.post_process);
+        }
+        let overlay_empty = overlay.is_none_or(UiMesh::is_empty);
+        if mesh.vertices.is_empty()
+            && mesh.indices.is_empty()
+            && mesh.glyphs.is_empty()
+            && overlay_empty
+        {
             self.post_process.clear_mesh_effects();
             self.draw_images.clear();
             self.vector_errors.clear();
@@ -850,7 +892,21 @@ impl UiMeshRenderer {
             return Ok(());
         }
 
-        let compiled = compile_ui_mesh(mesh);
+        let compiled = match overlay {
+            Some(overlay) => compile_ui_mesh_pair(mesh, overlay),
+            None => compile_ui_mesh(mesh),
+        };
+        let combined_images: std::borrow::Cow<'_, [cell_graphics::paint_image::PaintImage]> =
+            match overlay {
+                Some(overlay) if !overlay.paint_images.is_empty() => {
+                    let mut all =
+                        Vec::with_capacity(mesh.paint_images.len() + overlay.paint_images.len());
+                    all.extend_from_slice(&mesh.paint_images);
+                    all.extend_from_slice(&overlay.paint_images);
+                    std::borrow::Cow::Owned(all)
+                }
+                _ => std::borrow::Cow::Borrowed(&mesh.paint_images),
+            };
         let vertices = compiled.vertices;
         let indices = compiled.indices;
         // Admit both growth allocations before either old buffer or painter plan is mutated.
@@ -877,7 +933,13 @@ impl UiMeshRenderer {
         let old_ranges = std::mem::take(&mut self.draw_ranges);
         let old_live_mask = std::mem::take(&mut self.live_draw_mask);
         self.resource_error = None;
-        self.prepare_image_batches(ctx, mesh, &vertices, &indices, &compiled.live_index_ranges);
+        self.prepare_image_batches(
+            ctx,
+            combined_images.as_ref(),
+            &vertices,
+            &indices,
+            &compiled.live_index_ranges,
+        );
         if let Some(error) = self.resource_error {
             self.draw_images = old_images;
             self.draw_ranges = old_ranges;

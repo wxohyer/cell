@@ -17,9 +17,59 @@ pub(crate) struct CompiledUiMesh {
 /// become alternating GPU draw calls. Reordering indices preserves alpha composition
 /// while allowing the normal render path to submit one batch.
 pub(crate) fn compile_ui_mesh(mesh: &UiMesh) -> CompiledUiMesh {
-    let mut vertices = Vec::with_capacity(mesh.vertices.len() + mesh.glyphs.len() * 4);
-    vertices.extend(mesh.vertices.iter().copied().map(GpuVertex::from_geometry));
+    let mut out = CompiledUiMesh {
+        vertices: Vec::with_capacity(mesh.vertices.len() + mesh.glyphs.len() * 4),
+        indices: Vec::with_capacity(mesh.indices.len() + mesh.glyphs.len() * 6),
+        primitive_ranges: Vec::with_capacity(mesh.primitive_ranges().len()),
+        live_index_ranges: Vec::new(),
+        paint_range_count: 0,
+    };
+    append_compiled_ui_mesh(&mut out, mesh, 0);
+    out
+}
 
+/// Compiles a split `(base, overlay)` mesh pair directly into one painter-ordered
+/// GPU stream without cloning `base` into a combined CPU `UiMesh`.
+pub(crate) fn compile_ui_mesh_pair(base: &UiMesh, overlay: &UiMesh) -> CompiledUiMesh {
+    let mut out = CompiledUiMesh {
+        vertices: Vec::with_capacity(
+            base.vertices.len()
+                + base.glyphs.len() * 4
+                + overlay.vertices.len()
+                + overlay.glyphs.len() * 4,
+        ),
+        indices: Vec::with_capacity(
+            base.indices.len()
+                + base.glyphs.len() * 6
+                + overlay.indices.len()
+                + overlay.glyphs.len() * 6,
+        ),
+        primitive_ranges: Vec::with_capacity(
+            base.primitive_ranges().len() + overlay.primitive_ranges().len(),
+        ),
+        live_index_ranges: Vec::new(),
+        paint_range_count: 0,
+    };
+    append_compiled_ui_mesh(&mut out, base, 0);
+    append_compiled_ui_mesh(&mut out, overlay, base.paint_images.len());
+    out
+}
+
+fn append_compiled_ui_mesh(out: &mut CompiledUiMesh, mesh: &UiMesh, image_base: usize) {
+    if mesh.is_empty() {
+        return;
+    }
+    let vertex_offset = out.vertices.len() as u32;
+    let index_offset = out.indices.len() as u32;
+    let shift_images = image_base > 0 && !mesh.paint_images.is_empty();
+    for mut vertex in mesh.vertices.iter().copied() {
+        if shift_images && cell_graphics::paint_image::prepared_image_mode(vertex.mode) {
+            vertex.data[0] += image_base as f32;
+        }
+        out.vertices.push(GpuVertex::from_geometry(vertex));
+    }
+
+    let glyph_vertex_base = out.vertices.len() as u32;
     let geometry_index_count = mesh.indices.len() as u32;
     for glyph in &mesh.glyphs {
         let min = glyph.min;
@@ -27,7 +77,7 @@ pub(crate) fn compile_ui_mesh(mesh: &UiMesh) -> CompiledUiMesh {
         let color = glyph.color;
         let clip_min = glyph.clip_min;
         let clip_max = glyph.clip_max;
-        vertices.extend_from_slice(&[
+        out.vertices.extend_from_slice(&[
             GpuVertex::textured(min, color, glyph.uv_min, clip_min, clip_max),
             GpuVertex::textured(
                 Vec2::new(max.x, min.y),
@@ -48,53 +98,55 @@ pub(crate) fn compile_ui_mesh(mesh: &UiMesh) -> CompiledUiMesh {
     }
 
     if mesh.draw_ranges().is_empty() {
-        let mut indices = mesh.indices.clone();
+        out.indices
+            .extend(mesh.indices.iter().map(|index| index + vertex_offset));
         append_glyph_indices(
-            &mut indices,
-            mesh.vertices.len() as u32,
+            &mut out.indices,
+            glyph_vertex_base,
             0,
             mesh.glyphs.len() as u32,
         );
-        let primitive_ranges = if mesh.primitive_ranges().is_empty() && !indices.is_empty() {
-            vec![UiPrimitiveRange {
-                kind: UiPrimitiveKind::Fill,
-                index_start: 0,
-                index_count: indices.len() as u32,
-            }]
+        if mesh.primitive_ranges().is_empty() {
+            let count = out.indices.len() as u32 - index_offset;
+            if count > 0 {
+                out.primitive_ranges.push(UiPrimitiveRange {
+                    kind: UiPrimitiveKind::Fill,
+                    index_start: index_offset,
+                    index_count: count,
+                });
+            }
         } else {
-            let mut ranges = mesh.primitive_ranges().to_vec();
+            out.primitive_ranges
+                .extend(mesh.primitive_ranges().iter().map(|range| UiPrimitiveRange {
+                    kind: range.kind,
+                    index_start: range.index_start + index_offset,
+                    index_count: range.index_count,
+                }));
             let glyph_count = mesh.glyphs.len() as u32 * 6;
             if glyph_count > 0 {
-                ranges.push(UiPrimitiveRange {
+                out.primitive_ranges.push(UiPrimitiveRange {
                     kind: UiPrimitiveKind::Fill,
-                    index_start: geometry_index_count,
+                    index_start: index_offset + geometry_index_count,
                     index_count: glyph_count,
                 });
             }
-            ranges
-        };
-        return CompiledUiMesh {
-            vertices,
-            indices,
-            primitive_ranges,
-            live_index_ranges: Vec::new(),
-            paint_range_count: usize::from(!mesh.is_empty()),
-        };
+        }
+        out.paint_range_count += 1;
+        return;
     }
 
-    let mut indices = Vec::with_capacity(mesh.indices.len() + mesh.glyphs.len() * 6);
-    let mut primitive_ranges = Vec::with_capacity(mesh.primitive_ranges().len());
-    let mut live_index_ranges: Vec<Range<u32>> = Vec::new();
     let mut primitive_cursor = 0;
-
     for draw in mesh.draw_ranges() {
-        let output_start = indices.len() as u32;
+        let output_start = out.indices.len() as u32;
         match draw.kind {
             UiDrawKind::Geometry => {
                 let source_start = draw.start;
                 let source_end = source_start.saturating_add(draw.count);
-                indices
-                    .extend_from_slice(&mesh.indices[source_start as usize..source_end as usize]);
+                out.indices.extend(
+                    mesh.indices[source_start as usize..source_end as usize]
+                        .iter()
+                        .map(|index| index + vertex_offset),
+                );
 
                 while primitive_cursor < mesh.primitive_ranges().len()
                     && mesh.primitive_ranges()[primitive_cursor].index_start
@@ -112,7 +164,7 @@ pub(crate) fn compile_ui_mesh(mesh: &UiMesh) -> CompiledUiMesh {
                         break;
                     }
                     if overlap_end > overlap_start {
-                        primitive_ranges.push(UiPrimitiveRange {
+                        out.primitive_ranges.push(UiPrimitiveRange {
                             kind: source.kind,
                             index_start: output_start + overlap_start - source_start,
                             index_count: overlap_end - overlap_start,
@@ -124,38 +176,26 @@ pub(crate) fn compile_ui_mesh(mesh: &UiMesh) -> CompiledUiMesh {
             }
             UiDrawKind::Glyph => {
                 let source_count = draw.count * 6;
-                append_glyph_indices(
-                    &mut indices,
-                    mesh.vertices.len() as u32,
-                    draw.start,
-                    draw.count,
-                );
-                primitive_ranges.push(UiPrimitiveRange {
+                append_glyph_indices(&mut out.indices, glyph_vertex_base, draw.start, draw.count);
+                out.primitive_ranges.push(UiPrimitiveRange {
                     kind: UiPrimitiveKind::Fill,
                     index_start: output_start,
                     index_count: source_count,
                 });
             }
         }
-        let output_end = indices.len() as u32;
+        let output_end = out.indices.len() as u32;
         if draw.live && output_end > output_start {
-            if let Some(last) = live_index_ranges.last_mut()
+            if let Some(last) = out.live_index_ranges.last_mut()
                 && last.end == output_start
             {
                 last.end = output_end;
             } else {
-                live_index_ranges.push(output_start..output_end);
+                out.live_index_ranges.push(output_start..output_end);
             }
         }
     }
-
-    CompiledUiMesh {
-        vertices,
-        indices,
-        primitive_ranges,
-        live_index_ranges,
-        paint_range_count: mesh.draw_ranges().len(),
-    }
+    out.paint_range_count += mesh.draw_ranges().len();
 }
 
 pub(super) fn append_glyph_indices(

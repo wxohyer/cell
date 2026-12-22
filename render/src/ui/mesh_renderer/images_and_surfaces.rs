@@ -6,7 +6,7 @@ impl UiMeshRenderer {
     pub(super) fn prepare_image_batches(
         &mut self,
         ctx: &RenderContext,
-        mesh: &UiMesh,
+        paint_images: &[cell_graphics::paint_image::PaintImage],
         vertices: &[GpuVertex],
         indices: &[u32],
         live_index_ranges: &[Range<u32>],
@@ -15,7 +15,7 @@ impl UiMeshRenderer {
         self.draw_ranges.clear();
         self.live_draw_mask.clear();
         self.vector_errors.clear();
-        if mesh.paint_images.is_empty() {
+        if paint_images.is_empty() {
             if !indices.is_empty() {
                 self.draw_ranges.push(0..indices.len() as u32);
                 self.draw_images.push(DrawImage::Atlas);
@@ -35,7 +35,7 @@ impl UiMeshRenderer {
             ctx,
             vertices,
             indices,
-            &mesh.paint_images,
+            paint_images,
             scale,
             "render.ui.raster-batch",
             false,

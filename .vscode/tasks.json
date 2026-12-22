@@ -8,6 +8,8 @@
             "args": [
                 "${workspaceFolder}/scripts/package_macos_app.py",
                 "cell",
+                "--widget-features",
+                "math-formula",
                 "--update",
                 "--offline",
                 "--output",
@@ -30,6 +32,8 @@
                 "${workspaceFolder}/scripts/package_macos_app.py",
                 "cell",
                 "--release",
+                "--widget-features",
+                "math-formula",
                 "--update",
                 "--offline",
                 "--output",

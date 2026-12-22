@@ -299,8 +299,10 @@ impl<'a> Renderer<'a> {
             }
         });
         let clip = self.current_clip();
+        let feather = COVERAGE_AA_FEATHER_PHYSICAL_PIXELS / self.paint_device_scale().max(1.0e-3);
+        let rect = Rect::from_center_size(center, Vec2::splat(radius * 2.0));
         self.builder
-            .add_circle_with_clip(Circle::new(center, radius), 32, fill, stroke, clip);
+            .add_analytic_rounded_rect_with_clip(rect, radius, feather, fill, stroke, clip);
     }
 
     /// 向全局全屏后处理栈提交一个后处理效果（如液化、辉光等）。
@@ -315,5 +317,29 @@ impl<'a> Renderer<'a> {
 
     pub fn push_liquify_bulge(&mut self, brush: cell_graphics::UiLiquifyBulgeBrush) {
         self.builder.push_liquify_bulge(brush);
+    }
+}
+
+#[cfg(test)]
+mod circle_aa_tests {
+    use super::*;
+
+    #[test]
+    fn draw_circle_uses_analytic_aa_quad_instead_of_polygon_fan() {
+        let mut atlas = crate::FontAtlas::default();
+        let mut renderer = Renderer::new(&mut atlas, None);
+        renderer.draw_circle(
+            Vec2::new(40.0, 40.0),
+            12.0,
+            Some(Color32::from_rgb(0x85, 0xb6, 0xff)),
+            None,
+        );
+        let mesh = renderer.into_mesh();
+        assert!(!mesh.vertices.is_empty());
+        assert!(
+            mesh.vertices.len() <= 8,
+            "expected analytic AA quad, got {} vertices",
+            mesh.vertices.len()
+        );
     }
 }

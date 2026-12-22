@@ -19,6 +19,7 @@ pub struct Text {
     content: String,
     style: TextStyle,
     bounds: Rect,
+    text_cache: super::visual::CachedMeasuredText,
     theme_managed: bool,
     declarative_managed: bool,
     dirty: bool,
@@ -46,6 +47,7 @@ impl Text {
             content,
             style,
             bounds: Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0)),
+            text_cache: super::visual::CachedMeasuredText::default(),
             theme_managed,
             declarative_managed: false,
             dirty: true,
@@ -128,21 +130,26 @@ impl Widget for Text {
     }
 
     fn render(&self, renderer: &mut Renderer) {
+        if self.content.is_empty() {
+            return;
+        }
         let request = FontRequest {
             families: self.style.font_families.clone(),
             ..FontRequest::role(self.style.font_role)
         };
-        renderer.draw_text_with_request_and_options(
-            self.bounds.min,
+        let options = TextLayoutOptions {
+            line_height: self.style.line_height,
+            ..TextLayoutOptions::default()
+        };
+        if let Ok(measured) = self.text_cache.get_or_measure(
+            renderer,
             &self.content,
-            self.style.color,
             self.style.font_size,
-            TextLayoutOptions {
-                line_height: self.style.line_height,
-                ..TextLayoutOptions::default()
-            },
+            options,
             &request,
-        );
+        ) {
+            let _ = renderer.draw_measured_text(&measured, self.bounds.min, self.style.color);
+        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -166,13 +173,14 @@ impl Widget for Text {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
 }
 
 impl crate::widgets::widget::BoundedSemanticsWidget for Text {
-
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics::with_role(SemanticsRole::Text).with_label(self.content.clone())
     }

@@ -87,6 +87,31 @@ pub(crate) fn expand_radii(radii: CornerRadii, amount: f32) -> CornerRadii {
     )
 }
 
+/// 绘制填充与内缩半个线宽的抗锯齿圆角边框（阴影跟随外边界），避免父级裁剪切掉半像素边框。
+pub(crate) fn draw_rounded_frame_inset_stroke(
+    renderer: &mut crate::Renderer,
+    bounds: Rect,
+    radii: CornerRadii,
+    fill: Option<Color32>,
+    stroke: Option<crate::StrokeStyle>,
+    shadow: Option<crate::Shadow>,
+) {
+    let valid_stroke = stroke.filter(|style| style.width > 0.0 && style.color.a() > 0);
+    if fill.is_some() || shadow.is_some() {
+        renderer.draw_rounded_rect_with_shadow(bounds, radii, fill, None, shadow);
+    }
+    if let Some(stroke) = valid_stroke {
+        let half = stroke.width * 0.5;
+        let inner = Rect::from_min_max(
+            bounds.min + Vec2::splat(half),
+            bounds.max - Vec2::splat(half),
+        );
+        if inner.max.x > inner.min.x && inner.max.y > inner.min.y {
+            renderer.draw_rounded_rect_aa(inner, radii.shrink(half), None, Some(stroke));
+        }
+    }
+}
+
 /// 统一的抗锯齿焦点环绘制：外扩矩形与圆角同步增大 `gap + width * 0.5`，按 `amount` 缩放透明度。
 pub(crate) fn draw_focus_ring(
     renderer: &mut crate::Renderer,

@@ -909,6 +909,41 @@ fn hit_result(
     ancestor_disabled: bool,
     pending_surface: Option<(WidgetId, Rect)>,
 ) -> HitResult {
+    let mut path = Vec::new();
+    match hit_result_reversed(
+        widget,
+        position,
+        translation,
+        block_disabled,
+        ancestor_disabled,
+        pending_surface,
+        &mut path,
+    ) {
+        HitOutcome::Target => {
+            path.reverse();
+            HitResult::Target(path)
+        }
+        HitOutcome::Blocked => HitResult::Blocked,
+        HitOutcome::Miss => HitResult::Miss,
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum HitOutcome {
+    Miss,
+    Target,
+    Blocked,
+}
+
+fn hit_result_reversed(
+    widget: &dyn Widget,
+    position: Vec2,
+    translation: Vec2,
+    block_disabled: bool,
+    ancestor_disabled: bool,
+    pending_surface: Option<(WidgetId, Rect)>,
+    out_path: &mut Vec<WidgetId>,
+) -> HitOutcome {
     let state = widget.widget_state();
     let local_position = position - translation;
     let behavior = widget.hit_test_behavior();
@@ -917,59 +952,77 @@ fn hit_result(
         || behavior == crate::HitTestBehavior::None
         || !rect_contains(state.bounds, local_position)
     {
-        return HitResult::Miss;
+        return HitOutcome::Miss;
     }
     let block_disabled = block_disabled || widget.blocks_disabled_descendants();
     let disabled = ancestor_disabled || !state.enabled;
     if disabled && !block_disabled {
-        return HitResult::Miss;
+        return HitOutcome::Miss;
     }
     if disabled && behavior == crate::HitTestBehavior::SelfAndChildren {
-        return HitResult::Blocked;
+        return HitOutcome::Blocked;
     }
     if let Some((owner, surface)) = pending_surface
         && widget.id() == owner
     {
         return if rect_contains(surface, local_position) {
-            HitResult::Target(vec![owner])
+            out_path.push(owner);
+            HitOutcome::Target
         } else {
-            HitResult::Miss
+            HitOutcome::Miss
         };
     }
     if widget.captures_pointer_before_children(local_position) {
-        return HitResult::Target(vec![widget.id()]);
+        out_path.push(widget.id());
+        return HitOutcome::Target;
     }
 
-    let mut result = HitResult::Miss;
+    let mut outcome = HitOutcome::Miss;
+    let mut best_path = Vec::new();
+    let mut probe_path = Vec::new();
     if widget
         .hit_test_children_clip()
         .is_none_or(|clip| rect_contains(clip, local_position))
     {
         let child_translation = translation + widget.children_translation();
-        widget.visit_children(&mut |child| match hit_result(
-            child,
-            position,
-            child_translation,
-            block_disabled,
-            disabled,
-            pending_surface,
-        ) {
-            HitResult::Target(mut path) => {
-                path.insert(0, widget.id());
-                result = HitResult::Target(path);
+        widget.visit_children(&mut |child| {
+            probe_path.clear();
+            match hit_result_reversed(
+                child,
+                position,
+                child_translation,
+                block_disabled,
+                disabled,
+                pending_surface,
+                &mut probe_path,
+            ) {
+                HitOutcome::Target => {
+                    std::mem::swap(&mut best_path, &mut probe_path);
+                    outcome = HitOutcome::Target;
+                }
+                HitOutcome::Blocked => {
+                    best_path.clear();
+                    outcome = HitOutcome::Blocked;
+                }
+                HitOutcome::Miss => {}
             }
-            HitResult::Blocked => result = HitResult::Blocked,
-            HitResult::Miss => {}
         });
     }
-    if !matches!(result, HitResult::Miss) {
-        return result;
-    }
-
-    if behavior == crate::HitTestBehavior::ChildrenOnly {
-        HitResult::Miss
-    } else {
-        HitResult::Target(vec![widget.id()])
+    match outcome {
+        HitOutcome::Target => {
+            out_path.append(&mut best_path);
+            out_path.push(widget.id());
+            HitOutcome::Target
+        }
+        HitOutcome::Blocked => HitOutcome::Blocked,
+        HitOutcome::Miss => {
+            if behavior == crate::HitTestBehavior::ChildrenOnly {
+                HitOutcome::Miss
+            } else {
+                out_path.push(widget.id());
+                HitOutcome::Target
+            }
+        }
     }
 }
 

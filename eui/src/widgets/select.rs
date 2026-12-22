@@ -846,8 +846,8 @@ impl Select {
         );
         let total = self.rows.len() as f32;
         let visible = self.visible_rows as f32;
-        let thumb_height = (track_height * (visible / total))
-            .clamp(18.0_f32.min(track_height), track_height);
+        let thumb_height =
+            (track_height * (visible / total)).clamp(18.0_f32.min(track_height), track_height);
         let max_first = (self.rows.len() - self.visible_rows) as f32;
         let ratio = if max_first > 0.0 {
             (self.first_visible_row as f32 / max_first).clamp(0.0, 1.0)
@@ -865,7 +865,10 @@ impl Select {
     fn popup_scrollbar_hit_rect(&self) -> Option<Rect> {
         let (track, _) = self.popup_scrollbar_metrics()?;
         Some(Rect::from_min_max(
-            Vec2::new((self.popup_bounds.max.x - 10.0).min(track.min.x), self.popup_bounds.min.y),
+            Vec2::new(
+                (self.popup_bounds.max.x - 10.0).min(track.min.x),
+                self.popup_bounds.min.y,
+            ),
             Vec2::new(self.popup_bounds.max.x, self.popup_bounds.max.y),
         ))
     }
@@ -896,9 +899,8 @@ impl Select {
 
     fn popup_content_width(&self, scrollable: bool) -> f32 {
         let scrollbar_gutter = if scrollable { 10.0 } else { 0.0 };
-        let horizontal_chrome = self.style.popup_padding.x * 2.0
-            + self.style.option_padding.x * 2.0
-            + scrollbar_gutter;
+        let horizontal_chrome =
+            self.style.popup_padding.x * 2.0 + self.style.option_padding.x * 2.0 + scrollbar_gutter;
         if self.rows.is_empty() {
             return (horizontal_chrome
                 + estimate_text_size(&self.style.empty_text, self.style.font_size).x)
@@ -999,7 +1001,11 @@ impl Select {
             .first_visible_row
             .min(self.rows.len().saturating_sub(self.visible_rows));
         self.row_bounds.clear();
-        let scrollbar_gutter = if self.is_popup_scrollable() { 10.0 } else { 0.0 };
+        let scrollbar_gutter = if self.is_popup_scrollable() {
+            10.0
+        } else {
+            0.0
+        };
         let mut y = self.popup_bounds.min.y + self.style.popup_padding.y;
         for &row in self
             .rows
@@ -1323,7 +1329,10 @@ impl Select {
         } else if let Some(summary) = self.selected_summary_text() {
             (summary, self.style.text_color)
         } else {
-            (Cow::Borrowed(self.placeholder()), self.style.placeholder_color)
+            (
+                Cow::Borrowed(self.placeholder()),
+                self.style.placeholder_color,
+            )
         }
     }
 
@@ -1351,11 +1360,12 @@ impl Select {
                     UiAction::new(self.id, UiActionKind::SelectionChanged)
                         .with_value(UiActionValue::SelectionSet { keys, primary })
                 } else {
-                    UiAction::new(self.id, UiActionKind::SelectionChanged)
-                        .with_value(UiActionValue::Selection {
+                    UiAction::new(self.id, UiActionKind::SelectionChanged).with_value(
+                        UiActionValue::Selection {
                             index,
                             key: primary,
-                        })
+                        },
+                    )
                 }
             }
             SelectEvent::Cleared => UiAction::new(self.id, UiActionKind::Cleared),
@@ -1435,11 +1445,13 @@ impl Widget for Select {
         } else {
             self.style.border
         };
-        renderer.draw_rounded_rect(
+        crate::widgets::visual::draw_rounded_frame_inset_stroke(
+            renderer,
             self.field_bounds,
             self.style.corner_radii,
             Some(background),
             Some(StrokeStyle::new(border, self.style.border_width)),
+            None,
         );
         let (text, color) = self.display_text();
         let text_color = if self.enabled {
@@ -1471,7 +1483,12 @@ impl Widget for Select {
                     origin_x - content.min.x,
                 );
         }
-        let base = renderer.layout_text(text.as_ref(), self.style.font_size, Vec2::new(origin_x, 0.), None);
+        let base = renderer.layout_text(
+            text.as_ref(),
+            self.style.font_size,
+            Vec2::new(origin_x, 0.),
+            None,
+        );
         let ink = base
             .glyphs
             .iter()
@@ -1892,7 +1909,8 @@ pub(crate) fn render_select_popup(select: &Select, renderer: &mut Renderer<'_>) 
     if !select.open {
         return;
     }
-    renderer.draw_rounded_rect_with_shadow(
+    crate::widgets::visual::draw_rounded_frame_inset_stroke(
+        renderer,
         select.popup_bounds,
         select.style.popup_corner_radii,
         Some(select.style.popup_background),
@@ -1998,14 +2016,13 @@ pub(crate) fn render_select_popup(select: &Select, renderer: &mut Renderer<'_>) 
                     if selected {
                         let cx = bx + box_size * 0.5;
                         let cy = by + box_size * 0.5;
-                        renderer.draw_polyline(
+                        renderer.draw_polyline_aa(
                             &[
                                 Vec2::new(cx - box_size * 0.28, cy + box_size * 0.02),
                                 Vec2::new(cx - box_size * 0.05, cy + box_size * 0.24),
                                 Vec2::new(cx + box_size * 0.30, cy - box_size * 0.22),
                             ],
                             StrokeStyle::new(select.style.popup_background, 1.6),
-                            false,
                         );
                     }
                     inset += box_size + 7.0;
@@ -2058,7 +2075,11 @@ pub(crate) fn render_select_popup(select: &Select, renderer: &mut Renderer<'_>) 
             thumb_base.r(),
             thumb_base.g(),
             thumb_base.b(),
-            if select.popup_scrollbar_dragging { 220 } else { 155 },
+            if select.popup_scrollbar_dragging {
+                220
+            } else {
+                155
+            },
         );
         renderer.draw_rounded_rect(track, CornerRadii::same(2.0), Some(track_color), None);
         renderer.draw_rounded_rect(thumb, CornerRadii::same(2.0), Some(thumb_color), None);
@@ -2285,7 +2306,10 @@ mod tests {
         assert_eq!(select.invalidation(), WidgetInvalidation::Paint);
         let theme = Theme::light();
         select.apply_theme(&theme);
-        assert_eq!(select.display_text(), (Cow::Borrowed("多个值"), theme.palette.muted));
+        assert_eq!(
+            select.display_text(),
+            (Cow::Borrowed("多个值"), theme.palette.muted)
+        );
         assert_eq!(select.style().background, theme.palette.field);
         select.set_placeholder_override(None);
         assert_eq!(select.display_text().0, select.style().placeholder);
@@ -2755,7 +2779,10 @@ mod tests {
 
         // set_option_items preserves remaining selected values
         select.set_values(&["a", "b", "c"]);
-        assert_eq!(select.display_text().0.as_ref(), "已选 3 项 · Alpha、Beta、Gamma");
+        assert_eq!(
+            select.display_text().0.as_ref(),
+            "已选 3 项 · Alpha、Beta、Gamma"
+        );
         select.set_option_items(vec![
             SelectOption::new("c", "Gamma2"),
             SelectOption::new("a", "Alpha2"),
@@ -2791,17 +2818,23 @@ mod tests {
     fn select_popup_auto_clamps_to_viewport_and_scrolls_to_bottom_option() {
         let options: Vec<String> = (0..18).map(|i| format!("Font {i}")).collect();
         let mut select = Select::new(options);
-        select.set_available_bounds(Rect::from_min_max(
-            Vec2::ZERO,
-            Vec2::new(400.0, 220.0),
-        ));
+        select.set_available_bounds(Rect::from_min_max(Vec2::ZERO, Vec2::new(400.0, 220.0)));
         select.layout(Vec2::new(10.0, 10.0), Vec2::new(200.0, 30.0));
         select.set_open(true);
 
         let popup = select.popup_bounds().expect("popup should be open");
-        assert!(popup.max.y <= 220.0, "popup must clamp within viewport height");
-        assert!(select.is_popup_scrollable(), "overflowing popup must enable scrolling");
-        assert!(select.popup_scrollbar_metrics().is_some(), "scrollable popup must expose scrollbar metrics");
+        assert!(
+            popup.max.y <= 220.0,
+            "popup must clamp within viewport height"
+        );
+        assert!(
+            select.is_popup_scrollable(),
+            "overflowing popup must enable scrolling"
+        );
+        assert!(
+            select.popup_scrollbar_metrics().is_some(),
+            "scrollable popup must expose scrollbar metrics"
+        );
 
         // Wheel scroll to the bottom and verify the last option becomes reachable
         let center = Vec2::new(
@@ -2812,7 +2845,10 @@ mod tests {
             select.scroll_popup(center, -120.0);
         }
         assert!(
-            select.row_bounds.iter().any(|(row, _)| *row == SelectRow::Option(17)),
+            select
+                .row_bounds
+                .iter()
+                .any(|(row, _)| *row == SelectRow::Option(17)),
             "bottom-most option must be reachable after scrolling"
         );
     }
@@ -2824,16 +2860,19 @@ mod tests {
             "Microsoft YaHei Semibold Extra Wide Label".into(),
             "Bold".into(),
         ]);
-        select.set_available_bounds(Rect::from_min_max(
-            Vec2::ZERO,
-            Vec2::new(500.0, 400.0),
-        ));
+        select.set_available_bounds(Rect::from_min_max(Vec2::ZERO, Vec2::new(500.0, 400.0)));
         select.layout(Vec2::new(10.0, 10.0), Vec2::new(96.0, 28.0));
         select.set_open(true);
 
         let popup = select.popup_bounds().expect("popup should be open");
-        assert_eq!(select.visible_rows, 3, "all rows should be visible when vertical space suffices");
-        assert!(!select.is_popup_scrollable(), "scrollbar must stay hidden when all rows fit");
+        assert_eq!(
+            select.visible_rows, 3,
+            "all rows should be visible when vertical space suffices"
+        );
+        assert!(
+            !select.is_popup_scrollable(),
+            "scrollbar must stay hidden when all rows fit"
+        );
         assert!(select.popup_scrollbar_metrics().is_none());
         assert!(
             popup.width() > 96.0 && popup.width() <= 500.0,

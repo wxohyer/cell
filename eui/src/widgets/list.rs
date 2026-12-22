@@ -85,6 +85,12 @@ pub struct ListViewEvent {
     pub menu_requested: Option<ListItemId>,
 }
 
+#[derive(Clone, Debug, Default)]
+struct RowMeasuredText {
+    primary: super::visual::CachedMeasuredText,
+    secondary: super::visual::CachedMeasuredText,
+}
+
 /// 垂直排列的列表控件，支持选择、高亮与禁用项。
 #[derive(Clone, Debug)]
 pub struct ListView {
@@ -95,6 +101,7 @@ pub struct ListView {
     item_bounds: Vec<Rect>,
     text_origins: Vec<Vec2>,
     secondary_origins: Vec<Option<Vec2>>,
+    row_text_cache: std::cell::RefCell<Vec<RowMeasuredText>>,
     hovered: Option<usize>,
     selected: Option<usize>,
     pressed: bool,
@@ -137,6 +144,7 @@ impl ListView {
             item_bounds: Vec::new(),
             text_origins: Vec::new(),
             secondary_origins: Vec::new(),
+            row_text_cache: std::cell::RefCell::new(Vec::new()),
             hovered: None,
             selected: None,
             pressed: false,
@@ -633,6 +641,12 @@ impl Widget for ListView {
             );
         }
 
+        let mut row_cache = self.row_text_cache.borrow_mut();
+        if row_cache.len() != self.items.len() {
+            row_cache.resize_with(self.items.len(), RowMeasuredText::default);
+        }
+        let default_request = crate::FontRequest::default();
+        let default_options = crate::font::TextLayoutOptions::default();
         let cull = !renderer.is_recording_widgets();
         let cull_margin = Vec2::splat(32.0);
         for (index, item) in self.items.iter().enumerate() {
@@ -729,24 +743,40 @@ impl Widget for ListView {
                         Vec2::new(menu.min.x, rect.max.y),
                     ));
                 }
-                renderer.draw_text(origin, &item.label, text_color, self.style.font_size, None);
+                if !item.label.is_empty()
+                    && let Ok(measured) = row_cache[index].primary.get_or_measure(
+                        renderer,
+                        &item.label,
+                        self.style.font_size,
+                        default_options,
+                        &default_request,
+                    )
+                {
+                    let _ = renderer.draw_measured_text(&measured, origin, text_color);
+                }
                 if menu.is_some() {
                     renderer.pop_clip();
                 }
                 if !item.menu
                     && let (Some(text), Some(origin)) =
                         (item.secondary.as_deref(), self.secondary_origins[index])
-                {
-                    renderer.draw_text(
-                        origin,
+                    && !text.is_empty()
+                    && let Ok(measured) = row_cache[index].secondary.get_or_measure(
+                        renderer,
                         text,
+                        self.style.secondary_font_size,
+                        default_options,
+                        &default_request,
+                    )
+                {
+                    let _ = renderer.draw_measured_text(
+                        &measured,
+                        origin,
                         if item.enabled {
                             self.style.secondary_text_color
                         } else {
                             self.style.disabled_text_color
                         },
-                        self.style.secondary_font_size,
-                        None,
                     );
                 }
             }

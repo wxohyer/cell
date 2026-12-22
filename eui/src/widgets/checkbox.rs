@@ -577,23 +577,17 @@ impl Widget for Checkbox {
             );
         }
         renderer.push_clip(self.bounds);
-        let stroke = StrokeStyle::new(visual.border_color, self.style.border_width);
-        if self.style.shadow.is_some() {
-            renderer.draw_rounded_rect_with_shadow(
-                self.box_rect,
-                self.style.corner_radii,
-                Some(visual.background),
-                Some(stroke),
-                self.style.shadow,
-            );
-        } else {
-            renderer.draw_rounded_rect_aa(
-                self.box_rect,
-                self.style.corner_radii,
-                Some(visual.background),
-                Some(stroke),
-            );
-        }
+        crate::widgets::visual::draw_rounded_frame_inset_stroke(
+            renderer,
+            self.box_rect,
+            self.style.corner_radii,
+            Some(visual.background),
+            Some(StrokeStyle::new(
+                visual.border_color,
+                self.style.border_width,
+            )),
+            self.style.shadow,
+        );
 
         if self.indeterminate {
             let inset = Vec2::new(self.box_rect.width() * 0.25, self.box_rect.height() * 0.25);
@@ -639,10 +633,9 @@ impl Widget for Checkbox {
                     self.box_rect.max.x - width * 0.18,
                     self.box_rect.min.y + height * 0.28,
                 );
-                renderer.draw_polyline(
+                renderer.draw_polyline_aa(
                     &[start, mid, end],
                     StrokeStyle::new(check_color, self.style.check_stroke_width),
-                    false,
                 );
             }
         }

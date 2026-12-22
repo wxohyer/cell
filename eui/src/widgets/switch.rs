@@ -7,7 +7,7 @@ use uuid::Uuid;
 use super::{
     UiAction, UiActionKind, UiActionValue,
     pressable::{PressableResponse, PressableState},
-    visual::{lerp_color, multiply_alpha},
+    visual::{draw_focus_ring, lerp_color, multiply_alpha},
     widget::{
         CheckedState, EventContext, EventState, LayoutConstraints, PointerEventKind, SemanticsRole,
         UiEvent, UiEventKind, UiEventPhase, UiFocusEventKind, UiKey, Widget, WidgetId,
@@ -732,7 +732,6 @@ impl Widget for Switch {
         }
     }
 
-
     fn preferred_size(&self) -> Vec2 {
         self.natural_size()
     }
@@ -761,20 +760,14 @@ impl Widget for Switch {
             && self.interaction_motion.focus() > 0.
             && self.style.focus_ring_width > 0.
         {
-            let outset = nonnegative(self.style.focus_ring_gap)
-                + nonnegative(self.style.focus_ring_width) * 0.5;
-            let rect = Rect::from_min_max(
-                self.control_bounds.min - Vec2::splat(outset),
-                self.control_bounds.max + Vec2::splat(outset),
-            );
-            renderer.draw_rounded_rect_aa(
-                rect,
-                CornerRadii::same(rect.height() * 0.5),
-                None,
-                Some(StrokeStyle::new(
-                    multiply_alpha(self.style.focus_ring_color, self.interaction_motion.focus()),
-                    self.style.focus_ring_width,
-                )),
+            draw_focus_ring(
+                renderer,
+                self.control_bounds,
+                CornerRadii::same(self.control_bounds.height() * 0.5),
+                self.style.focus_ring_color,
+                self.style.focus_ring_width,
+                nonnegative(self.style.focus_ring_gap),
+                self.interaction_motion.focus(),
             );
         }
         renderer.push_clip(self.bounds);
@@ -948,23 +941,27 @@ impl Widget for Switch {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if self.enabled && !self.loading { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if self.enabled && !self.loading {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             enabled: self.enabled,
             layout_support: crate::layout::LayoutSupport::Slot,
             needs_frame: {
-
-        self.interaction_motion.is_active()
-            || self.selection_motion.is_active()
-            || (self.loading && !self.reduced_motion)
-    
-},
+                self.interaction_motion.is_active()
+                    || self.selection_motion.is_active()
+                    || (self.loading && !self.reduced_motion)
+            },
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
     }
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
     fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
@@ -976,7 +973,6 @@ impl Widget for Switch {
 }
 
 impl crate::widgets::widget::BoundedSemanticsWidget for Switch {
-
     fn semantics(&self) -> WidgetSemantics {
         self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
             .expect("unlimited built-in semantics")

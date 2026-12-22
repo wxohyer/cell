@@ -743,7 +743,8 @@ impl Widget for Button {
                 focus_amount,
             );
         }
-        renderer.draw_rounded_rect_with_shadow(
+        crate::widgets::visual::draw_rounded_frame_inset_stroke(
+            renderer,
             self.bounds,
             radii,
             Some(visual.background),

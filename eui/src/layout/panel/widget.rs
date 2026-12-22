@@ -285,12 +285,31 @@ impl Panel {
         }
     }
 
-    fn measure_flow_children(&self, viewport_width: f32) -> (f32, f32, Vec<(WidgetId, Vec2)>) {
+    fn measure_flow_intrinsics(&self) -> Vec<(WidgetId, Vec2)> {
+        let mut intrinsics = Vec::new();
+        for child in &self.children {
+            if !child.visibility().participates_in_layout()
+                || child.layout_participation() == LayoutParticipation::Overlay
+            {
+                continue;
+            }
+            let intrinsic = child.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY)));
+            intrinsics.push((child.id(), intrinsic));
+        }
+        intrinsics
+    }
+
+    fn measure_flow_children_with_intrinsics(
+        &self,
+        viewport_width: f32,
+        intrinsics: &[(WidgetId, Vec2)],
+    ) -> (f32, f32, Vec<(WidgetId, Vec2)>) {
         let mut content_height = 0.0;
         let mut max_child_width: f32 = 0.0;
         let mut flow_count = 0usize;
-        let mut sizes = Vec::new();
+        let mut sizes = Vec::with_capacity(intrinsics.len());
 
+        let mut intrinsic_index = 0usize;
         for child in &self.children {
             if !child.visibility().participates_in_layout()
                 || child.layout_participation() == LayoutParticipation::Overlay
@@ -298,12 +317,18 @@ impl Panel {
                 continue;
             }
 
-            // 真正宽内容保留固有宽度，再按 arrange 实际使用的宽度重测高度。
-            // 换行文本及其他宽度敏感子节点不能复用无约束首选尺寸查询的高度。
-            let intrinsic = child.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY)));
+            let intrinsic = intrinsics[intrinsic_index].1;
+            intrinsic_index += 1;
+            // 真正宽内容保留固有宽度；宽度被拉大到视口宽度时才按 arrange 宽度重测高度。
             let width = intrinsic.x.max(viewport_width);
-            let measured = child.measure(LayoutConstraints::loose(Vec2::new(width, f32::INFINITY)));
-            let size = Vec2::new(width, measured.y);
+            let height = if width > intrinsic.x + f32::EPSILON {
+                child
+                    .measure(LayoutConstraints::loose(Vec2::new(width, f32::INFINITY)))
+                    .y
+            } else {
+                intrinsic.y
+            };
+            let size = Vec2::new(width, height);
             if flow_count > 0 {
                 content_height += self.spacing;
             }
@@ -603,13 +628,15 @@ impl Widget for Panel {
             scrollbar_space
         };
 
+        let intrinsics = self.measure_flow_intrinsics();
         let mut inner_width = (max_size.x - self.padding * 2.0).max(0.0);
         let mut inner_height = (max_size.y - self.padding * 2.0).max(0.0);
+        let mut converged_measure = None;
 
         for _ in 0..4 {
-            let (content_height, max_child_width, _) = self.measure_flow_children(inner_width);
-            let needs_vertical = content_height > inner_height + f32::EPSILON;
-            let needs_horizontal = max_child_width > inner_width + f32::EPSILON;
+            let measured = self.measure_flow_children_with_intrinsics(inner_width, &intrinsics);
+            let needs_vertical = measured.0 > inner_height + f32::EPSILON;
+            let needs_horizontal = measured.1 > inner_width + f32::EPSILON;
 
             let new_inner_width = (max_size.x
                 - self.padding * 2.0
@@ -633,6 +660,7 @@ impl Widget for Panel {
             {
                 inner_width = new_inner_width;
                 inner_height = new_inner_height;
+                converged_measure = Some(measured);
                 break;
             }
 
@@ -640,8 +668,10 @@ impl Widget for Panel {
             inner_height = new_inner_height;
         }
 
-        let (content_height, max_child_width, flow_preferred_sizes) =
-            self.measure_flow_children(inner_width);
+        let (content_height, max_child_width, flow_preferred_sizes) = converged_measure
+            .unwrap_or_else(|| {
+                self.measure_flow_children_with_intrinsics(inner_width, &intrinsics)
+            });
 
         let needs_vertical = content_height > inner_height + f32::EPSILON;
         let needs_horizontal = max_child_width > inner_width + f32::EPSILON;
@@ -821,7 +851,8 @@ impl Widget for Panel {
             .style
             .border_color
             .map(|color| StrokeStyle::new(color, self.style.border_width));
-        renderer.draw_rounded_rect_with_shadow(
+        crate::widgets::visual::draw_rounded_frame_inset_stroke(
+            renderer,
             self.bounds,
             self.style.corner_radii,
             self.style.background,

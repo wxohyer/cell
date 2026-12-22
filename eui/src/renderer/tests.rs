@@ -90,7 +90,9 @@ fn custom_paint_font() -> FontAtlas {
     fonts
         .register_font(
             "Paint Mono",
-            include_bytes!("../../../cell_content/runtime/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"),
+            include_bytes!(
+                "../../../cell_content/runtime/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"
+            ),
         )
         .unwrap();
     fonts.set_default_family(

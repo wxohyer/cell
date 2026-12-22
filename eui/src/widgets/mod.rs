@@ -83,7 +83,7 @@ pub mod tooltip;
 pub mod tree;
 pub mod tree_grid;
 pub mod typography;
-mod visual;
+pub(crate) mod visual;
 pub mod widget;
 #[cfg(feature = "floating-window")]
 pub mod window;

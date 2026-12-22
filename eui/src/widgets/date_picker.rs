@@ -66,7 +66,8 @@ impl DateValue {
 
     fn today() -> Self {
         let today = Local::now().date_naive();
-        Self::from_ymd(today.year() as u16, today.month() as u8, today.day() as u8)
+        let year = today.year().clamp(0, u16::MAX as i32) as u16;
+        Self::from_ymd(year, today.month() as u8, today.day() as u8)
             .expect("chrono returned a valid local calendar date")
     }
 }
@@ -797,7 +798,11 @@ impl Widget for DatePicker {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if self.enabled { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if self.enabled {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             needs_frame: self.input.needs_frame(),
             enabled: self.enabled,
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
@@ -818,7 +823,9 @@ impl Widget for DatePicker {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
     fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
@@ -830,7 +837,6 @@ impl Widget for DatePicker {
 }
 
 impl crate::widgets::widget::OverlayWidget for DatePicker {
-
     fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
         self.popup_bounds().map(|bounds| {
             super::overlay::OverlayDescriptor::popup(
@@ -887,7 +893,6 @@ impl crate::widgets::widget::ClipboardWidget for DatePicker {
 }
 
 impl crate::widgets::widget::BoundedSemanticsWidget for DatePicker {
-
     fn semantics(&self) -> WidgetSemantics {
         self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
             .expect("built-in date picker semantics")

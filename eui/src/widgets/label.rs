@@ -274,17 +274,24 @@ impl Widget for Label {
 
     fn render(&self, renderer: &mut Renderer) {
         if let Some(bg) = self.style.background {
-            let stroke = self
-                .style
-                .border_color
-                .map(|color| StrokeStyle::new(color, self.style.border_width));
-            renderer.draw_rect(self.bounds, Some(bg), stroke);
-        } else if let Some(color) = self.style.border_color {
-            renderer.draw_rect(
-                self.bounds,
-                None,
-                Some(StrokeStyle::new(color, self.style.border_width)),
+            renderer.draw_rect(self.bounds, Some(bg), None);
+        }
+        if let Some(color) = self.style.border_color
+            && self.style.border_width > 0.0
+            && color.a() > 0
+        {
+            let half = self.style.border_width * 0.5;
+            let inner = Rect::from_min_max(
+                self.bounds.min + Vec2::splat(half),
+                self.bounds.max - Vec2::splat(half),
             );
+            if inner.max.x > inner.min.x && inner.max.y > inner.min.y {
+                renderer.draw_rect(
+                    inner,
+                    None,
+                    Some(StrokeStyle::new(color, self.style.border_width)),
+                );
+            }
         }
 
         if self.text.is_empty() {

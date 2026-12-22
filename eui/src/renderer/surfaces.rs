@@ -671,8 +671,14 @@ impl<'a> Renderer<'a> {
         };
         let transform = |rect: Rect| {
             Rect::from_min_max(
-                Vec2::new(rect.min.x * scale.x + delta.x, rect.min.y * scale.y + delta.y),
-                Vec2::new(rect.max.x * scale.x + delta.x, rect.max.y * scale.y + delta.y),
+                Vec2::new(
+                    rect.min.x * scale.x + delta.x,
+                    rect.min.y * scale.y + delta.y,
+                ),
+                Vec2::new(
+                    rect.max.x * scale.x + delta.x,
+                    rect.max.y * scale.y + delta.y,
+                ),
             )
         };
         for sample in &mut pending.samples[start..] {

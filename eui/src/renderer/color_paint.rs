@@ -228,7 +228,8 @@ impl<'a> Renderer<'a> {
             return;
         }
         let contour = color_paint_contour(rect, radius);
-        let mut vertices = [cell_graphics::Vertex::new(Vec2::ZERO, Color32::white()); COLOR_PAINT_CONTOUR_MAX];
+        let mut vertices =
+            [cell_graphics::Vertex::new(Vec2::ZERO, Color32::white()); COLOR_PAINT_CONTOUR_MAX];
         for (dst, &position) in vertices.iter_mut().zip(contour.as_slice().iter()) {
             *dst = cell_graphics::Vertex::new(position, Color32::white())
                 .with_uv(Vec2::new(
@@ -238,10 +239,8 @@ impl<'a> Renderer<'a> {
                 .with_mode(mode)
                 .with_data(data);
         }
-        self.builder.add_convex_polygon_with_attributes(
-            &vertices[..contour.len],
-            self.current_clip(),
-        );
+        self.builder
+            .add_convex_polygon_with_attributes(&vertices[..contour.len], self.current_clip());
     }
 
     /// 程序化棋盘格：用一个四边形绘制全部格子。

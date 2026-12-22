@@ -145,7 +145,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
                 }
                 output = Some(PathBuf::from(option_value(&mut args, "--output", false)?));
             }
-            Some("--overwrite") => set_flag(&mut overwrite, "--overwrite")?,
+            Some("--overwrite" | "--force") => set_flag(&mut overwrite, "--overwrite")?,
             Some("--file") => {
                 if input.is_some() {
                     return Err(ParseError::invalid("--file may be specified only once"));

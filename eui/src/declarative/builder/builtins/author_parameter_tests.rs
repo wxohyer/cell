@@ -691,6 +691,10 @@ fn author_visual_fields_apply_and_reject_fake_values() {
     assert!(build("<Button type=\"fake\"/>").is_err());
     assert!(build("<Button type=\"default\"/>").is_ok());
     assert!(build("<Label text-align=\"justify\"/>").is_err());
+    assert!(build("<Label font-weight=\"500\"/>").is_ok());
+    assert!(build("<Label font-weight=\"medium\"/>").is_ok());
+    assert!(build("<Label font-weight=\"700\"/>").is_ok());
+    assert!(build("<Label font-weight=\"bold\"/>").is_ok());
     assert!(build("<Label font-weight=\"900\"/>").is_err());
     let mut output = build(r##"<TextInput disabled="true" background="#ff0000" background-disabled="#112233" text-disabled="#445566" font-weight="600"/>"##).unwrap();
     let root = output.take_root();

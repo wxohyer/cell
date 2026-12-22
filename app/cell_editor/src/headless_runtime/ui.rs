@@ -10,6 +10,7 @@ fn action_name(action: crate::runtime_ui_host::RuntimeUiAutomationActionKind) ->
         Submit => "submit",
         Toggle => "toggle",
         SetValue => "set_value",
+        ScrollIntoView => "scroll_into_view",
     }
 }
 impl HeadlessRuntime {
@@ -35,7 +36,7 @@ impl HeadlessRuntime {
                 Some(eui::UiValue::Text(value))=>json!({"kind":"text","value":value}),
                 Some(eui::UiValue::Bool(value))=>json!({"kind":"boolean","value":value}),
                 Some(eui::UiValue::Number(value))=>json!({"kind":"number","value":value}),Some(eui::UiValue::Range{start,end})=>json!({"kind":"range","start":start,"end":end}),None=>Value::Null}};
-            let actions=if blocked||!node.visible||!node.enabled {vec![]}else{node.actions.into_iter().map(action_name).collect()};
+            let actions=if blocked||!node.enabled {vec![]}else if !node.visible {node.actions.into_iter().filter(|a| matches!(a, crate::runtime_ui_host::RuntimeUiAutomationActionKind::ScrollIntoView)).map(action_name).collect()}else{node.actions.into_iter().map(action_name).collect()};
             Ok(json!({"source":node.source,"target":target,"input_generation":node.input_generation,"parent":parent,
                 "tag":node.tag,"label":node.label,"value":value,"sensitive":node.sensitive,"visible":node.visible,"enabled":node.enabled,"focused":node.focused,
                 "bounds":{"x":node.bounds.min.x,"y":node.bounds.min.y,"width":node.bounds.width(),"height":node.bounds.height()},"actions":actions}))
@@ -84,7 +85,8 @@ impl HeadlessRuntime {
                 "exact UI observation retired",
             ));
         }
-        if !node.visible || !node.enabled || observation.interaction_blocked {
+        let is_scroll = matches!(action, RuntimeUiAction::ScrollIntoView);
+        if (!is_scroll && !node.visible) || !node.enabled || observation.interaction_blocked {
             return Err(BridgeError::new(
                 "interaction_blocked",
                 "target is not interactive",
@@ -97,6 +99,7 @@ impl HeadlessRuntime {
             RuntimeUiAction::Submit => "submit",
             RuntimeUiAction::Toggle => "toggle",
             RuntimeUiAction::SetValue { .. } => "set_value",
+            RuntimeUiAction::ScrollIntoView => "scroll_into_view",
         };
         if !node
             .actions
@@ -122,8 +125,16 @@ impl HeadlessRuntime {
                 self.focused = Some(owner.into());
                 A::Focus
             }
+            RuntimeUiAction::ScrollIntoView => A::ScrollIntoView,
             action => {
-                if self.focused != Some(owner.into()) {
+                if self.focused.is_none() {
+                    live.host
+                        .driver_mut(owner.into())
+                        .map_err(rejected)?
+                        .set_host_focus(true)
+                        .map_err(rejected)?;
+                    self.focused = Some(owner.into());
+                } else if self.focused != Some(owner.into()) {
                     return Err(BridgeError::new(
                         "not_focused",
                         "focus exact runtime target and reobserve",
@@ -139,7 +150,7 @@ impl HeadlessRuntime {
                         RuntimeUiScalar::Integer(v) => eui::UiValue::Number(v as f64),
                         RuntimeUiScalar::Number(v) => eui::UiValue::Number(v),
                     }),
-                    RuntimeUiAction::Focus => unreachable!(),
+                    RuntimeUiAction::Focus | RuntimeUiAction::ScrollIntoView => unreachable!(),
                 }
             }
         };

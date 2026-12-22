@@ -706,6 +706,7 @@ fn automation_action(
         Kind::Submit => "submit",
         Kind::Toggle => "toggle",
         Kind::SetValue => "set_value",
+        Kind::ScrollIntoView => "scroll_into_view",
     }
 }
 impl super::CellEditor {
@@ -770,7 +771,17 @@ impl CellEditor {
         let nodes=observation.nodes.into_iter().map(|node|{
             let target=RuntimeObjectRef::from_ui(node.object)?;
             let parent=node.parent.map(RuntimeObjectRef::from_ui).transpose()?;
-            let actions=if blocked||!node.visible||!node.enabled||self.runtime_overlay_blocks_target(node.bounds,node.clip,offset) {vec![]}else {node.actions.into_iter().map(automation_action).collect::<Vec<_>>()};
+            let actions = if blocked || !node.enabled {
+                vec![]
+            } else if !node.visible || self.runtime_overlay_blocks_target(node.bounds, node.clip, offset) {
+                node.actions
+                    .into_iter()
+                    .filter(|kind| matches!(kind, crate::runtime_ui_host::RuntimeUiAutomationActionKind::ScrollIntoView))
+                    .map(automation_action)
+                    .collect::<Vec<_>>()
+            } else {
+                node.actions.into_iter().map(automation_action).collect::<Vec<_>>()
+            };
             let value=if node.sensitive {Value::Null}else {match node.value {Some(eui::UiValue::Text(text))=>json!({"kind":"text","value":text}),Some(eui::UiValue::Bool(value))=>json!({"kind":"boolean","value":value}),Some(eui::UiValue::Number(value))=>json!({"kind":"number","value":value}),Some(eui::UiValue::Range{start,end})=>json!({"kind":"range","start":start,"end":end}),None=>Value::Null}};
             Ok(json!({"source":node.source,"target":target,"input_generation":node.input_generation,"parent":parent,"tag":node.tag,"label":node.label,"value":value,"sensitive":node.sensitive,"visible":node.visible&&live.surface_visible,"enabled":node.enabled,"focused":node.focused,"bounds":{"x":node.bounds.min.x,"y":node.bounds.min.y,"width":node.bounds.width(),"height":node.bounds.height()},"clip":{"x":node.clip.min.x,"y":node.clip.min.y,"width":node.clip.width(),"height":node.clip.height()},"actions":actions}))
         }).collect::<Result<Vec<_>,BridgeError>>()?;
@@ -863,7 +874,7 @@ impl CellEditor {
                 "UI observation lease retired; observe again",
             ));
         }
-        if !node.visible || !node.enabled {
+        if (!node.visible && !matches!(action, RuntimeUiAction::ScrollIntoView)) || !node.enabled {
             return Err(BridgeError::new(
                 "interaction_blocked",
                 "target is hidden or disabled",
@@ -876,6 +887,7 @@ impl CellEditor {
             RuntimeUiAction::Submit => "submit",
             RuntimeUiAction::Toggle => "toggle",
             RuntimeUiAction::SetValue { .. } => "set_value",
+            RuntimeUiAction::ScrollIntoView => "scroll_into_view",
         };
         if !node
             .actions
@@ -930,6 +942,7 @@ impl CellEditor {
             ));
         }
         let host_action = match action {
+            RuntimeUiAction::ScrollIntoView => RuntimeUiAutomationAction::ScrollIntoView,
             RuntimeUiAction::Focus => {
                 if let Some(previous) = live.focused.filter(|previous| *previous != owner.into()) {
                     live.host.blur_owner(previous).map_err(runtime_error)?;
@@ -963,7 +976,7 @@ impl CellEditor {
                             RuntimeUiScalar::Number(value) => eui::UiValue::Number(value),
                         })
                     }
-                    RuntimeUiAction::Focus => unreachable!(),
+                    RuntimeUiAction::Focus | RuntimeUiAction::ScrollIntoView => unreachable!(),
                 }
             }
         };

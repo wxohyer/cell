@@ -43,7 +43,7 @@ pub fn target() -> Value {
 }
 pub fn action() -> Value {
     let scalar = json!({"oneOf":[object(json!({"kind":{"const":"boolean"},"value":{"type":"boolean"}}),&["kind","value"]),object(json!({"kind":{"const":"integer"},"value":{"type":"integer","minimum":-9_007_199_254_740_991_i64,"maximum":9_007_199_254_740_991_i64}}),&["kind","value"]),object(json!({"kind":{"const":"number"},"value":{"type":"number"}}),&["kind","value"])]});
-    json!({"oneOf":[object(json!({"action":{"enum":["focus","activate","submit","toggle"]}}),&["action"]),object(json!({"action":{"const":"set_text"},"value":{"type":"string","maxLength":16384}}),&["action","value"]),object(json!({"action":{"const":"set_value"},"value":scalar}),&["action","value"])]})
+    json!({"oneOf":[object(json!({"action":{"enum":["focus","activate","submit","toggle","scroll_into_view"]}}),&["action"]),object(json!({"action":{"const":"set_text"},"value":{"type":"string","maxLength":16384}}),&["action","value"]),object(json!({"action":{"const":"set_value"},"value":scalar}),&["action","value"])]})
 }
 pub fn inputs() -> Vec<(&'static str, &'static str, Value, bool)> {
     let run = typed_id::<blueprint::RunId>();

@@ -357,7 +357,7 @@ fn paragraph(
             .filter_map(|(i, unit)| (!is_zero_control(&text[unit.bytes.clone()])).then_some(i)),
     );
     let mut last_source_error = None;
-    let mut last_valid_face = None;
+    let mut first_valid_face = None;
     for (face_index, face) in faces.iter().enumerate() {
         if remaining.is_empty() {
             break;
@@ -390,7 +390,7 @@ fn paragraph(
             }
             Err(error) => return Err(error),
         };
-        last_valid_face = Some(face_index);
+        if first_valid_face.is_none() { first_valid_face = Some(face_index); }
         for (index, covered) in remaining.iter().copied().zip(&covered) {
             if *covered {
                 units[index].face = Some(face_index);
@@ -404,7 +404,7 @@ fn paragraph(
         });
     }
     if !remaining.is_empty() {
-        let replacement_face = last_valid_face.ok_or(last_source_error.unwrap_or(
+        let replacement_face = first_valid_face.ok_or(last_source_error.unwrap_or(
             BackendError::Invalid("no readable fallback source for replacement glyph"),
         ))?;
         for index in remaining {

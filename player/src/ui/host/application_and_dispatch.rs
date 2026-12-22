@@ -638,6 +638,7 @@ impl HostDispatcher for RuntimeUiHost {
                         return Err(RuntimeUiHostError::NotReady);
                     }
                     self.admit_value_budget(owner)?;
+                    let mut non_finite_log: Option<&'static str> = None;
                     let record = self.record_mut(owner)?;
                     if record.region.is_none() && record.internal_mount.is_none() {
                         return Err(RuntimeUiHostError::NotReady);
@@ -653,10 +654,28 @@ impl HostDispatcher for RuntimeUiHost {
                                 .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
                         }
                         HostOperation::UiSetValue => {
-                            record
-                                .driver
-                                .set_value(node, to_ui_value(&args["value"])?)
-                                .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
+                            let maybe_value = match &args["value"] {
+                                Value::Float(v) if v.is_nan() => {
+                                    non_finite_log = Some("[ui.set_value] ignored non-finite NaN value");
+                                    None
+                                }
+                                Value::Float(v) if v.is_infinite() => {
+                                    non_finite_log = Some("[ui.set_value] clamped non-finite infinite value");
+                                    let clamped = if v.is_sign_positive() {
+                                        f32::MAX as f64
+                                    } else {
+                                        f32::MIN as f64
+                                    };
+                                    Some(UiValue::Number(clamped))
+                                }
+                                other => Some(to_ui_value(other)?),
+                            };
+                            if let Some(ui_val) = maybe_value {
+                                record
+                                    .driver
+                                    .set_value(node, ui_val)
+                                    .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
+                            }
                         }
                         HostOperation::UiSetVisible => {
                             let Value::Bool(value) = args["value"] else {
@@ -681,6 +700,12 @@ impl HostDispatcher for RuntimeUiHost {
                             .focus(node)
                             .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?,
                         _ => unreachable!(),
+                    }
+                    if let Some(msg) = non_finite_log {
+                        if self.logs.len() == 64 {
+                            self.logs.pop_front();
+                        }
+                        self.logs.push_back(msg.to_owned());
                     }
                     if operation == HostOperation::UiFocus {
                         let intent = self.input_lease(owner)?;

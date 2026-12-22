@@ -757,7 +757,8 @@ fn platform_process_state(process_id: u32) -> ProcessState {
         return classify_unix_probe_error(std::io::Error::last_os_error());
     }
     match unix_process_identity(process_id) {
-        Ok(identity) => ProcessState::Alive(identity),
+        Ok(Some(identity)) => ProcessState::Alive(identity),
+        Ok(None) => ProcessState::Dead,
         Err(message) => ProcessState::Unknown(message),
     }
 }
@@ -772,16 +773,24 @@ fn classify_unix_probe_error(error: std::io::Error) -> ProcessState {
 }
 
 #[cfg(target_os = "linux")]
-fn unix_process_identity(process_id: u32) -> Result<ProcessIdentity, String> {
+fn unix_process_identity(process_id: u32) -> Result<Option<ProcessIdentity>, String> {
     let stat = fs::read_to_string(format!("/proc/{process_id}/stat"))
         .map_err(|error| format!("read process start time: {error}"))?;
     let after_command = stat
         .rfind(')')
         .and_then(|index| stat.get(index + 1..))
         .ok_or_else(|| "process stat has no command terminator".to_owned())?;
-    let start_ticks = after_command
-        .split_whitespace()
-        .nth(19)
+    let mut fields = after_command.split_whitespace();
+    let state = fields
+        .next()
+        .ok_or_else(|| "process stat has no state field".to_owned())?;
+    // Zombie ('Z') or dead ('X'/'x') processes still respond to kill(pid, 0) on Linux
+    // until reaped by their parent, so treat them as dead to prevent stale lease deadlocks.
+    if matches!(state, "Z" | "X" | "x") {
+        return Ok(None);
+    }
+    let start_ticks = fields
+        .nth(18)
         .ok_or_else(|| "process stat has no start-time field".to_owned())?;
     let boot_id = fs::read_to_string("/proc/sys/kernel/random/boot_id")
         .map_err(|error| format!("read boot id: {error}"))?
@@ -790,14 +799,14 @@ fn unix_process_identity(process_id: u32) -> Result<ProcessIdentity, String> {
     if boot_id.is_empty() {
         return Err("boot id is empty".into());
     }
-    Ok(ProcessIdentity {
+    Ok(Some(ProcessIdentity {
         start_token: format!("linux-proc:{start_ticks}"),
         boot_id: Some(boot_id),
-    })
+    }))
 }
 
 #[cfg(target_os = "macos")]
-fn unix_process_identity(process_id: u32) -> Result<ProcessIdentity, String> {
+fn unix_process_identity(process_id: u32) -> Result<Option<ProcessIdentity>, String> {
     let mut info = unsafe { std::mem::zeroed::<libc::proc_bsdinfo>() };
     let expected = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
     let read = unsafe {
@@ -815,13 +824,16 @@ fn unix_process_identity(process_id: u32) -> Result<ProcessIdentity, String> {
             std::io::Error::last_os_error()
         ));
     }
-    Ok(ProcessIdentity {
+    if info.pbi_status == 5 {
+        return Ok(None);
+    }
+    Ok(Some(ProcessIdentity {
         start_token: format!(
             "macos-proc:{}:{}",
             info.pbi_start_tvsec, info.pbi_start_tvusec
         ),
         boot_id: macos_boot_id(),
-    })
+    }))
 }
 
 #[cfg(target_os = "macos")]
@@ -843,7 +855,7 @@ fn macos_boot_id() -> Option<String> {
 }
 
 #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
-fn unix_process_identity(_process_id: u32) -> Result<ProcessIdentity, String> {
+fn unix_process_identity(_process_id: u32) -> Result<Option<ProcessIdentity>, String> {
     Err("process start identity is unavailable on this Unix platform".into())
 }
 

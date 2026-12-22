@@ -11,6 +11,7 @@ pub enum RuntimeUiAutomationActionKind {
     Submit,
     Toggle,
     SetValue,
+    ScrollIntoView,
 }
 #[derive(Clone, PartialEq)]
 pub enum RuntimeUiAutomationAction {
@@ -20,6 +21,7 @@ pub enum RuntimeUiAutomationAction {
     Submit,
     Toggle,
     SetValue(UiValue),
+    ScrollIntoView,
 }
 impl fmt::Debug for RuntimeUiAutomationAction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -32,6 +34,7 @@ impl fmt::Debug for RuntimeUiAutomationAction {
                 Self::Activate => "Activate",
                 Self::Submit => "Submit",
                 Self::Toggle => "Toggle",
+                Self::ScrollIntoView => "ScrollIntoView",
                 _ => unreachable!(),
             }),
         }
@@ -46,6 +49,7 @@ impl RuntimeUiAutomationAction {
             Self::Submit => RuntimeUiAutomationActionKind::Submit,
             Self::Toggle => RuntimeUiAutomationActionKind::Toggle,
             Self::SetValue(_) => RuntimeUiAutomationActionKind::SetValue,
+            Self::ScrollIntoView => RuntimeUiAutomationActionKind::ScrollIntoView,
         }
     }
 }
@@ -257,6 +261,9 @@ impl<R: Clone> RuntimeUiInstance<R> {
                 && d.bounds.min.y < d.clip.max.y;
             let sensitive = state.sensitive || d.semantics.sensitive;
             let mut actions = Vec::new();
+            if d.visible && d.enabled && !blocked && self.gate == RuntimeInputGate::Running {
+                actions.push(RuntimeUiAutomationActionKind::ScrollIntoView);
+            }
             if visible && d.enabled && !blocked && self.gate == RuntimeInputGate::Running {
                 if d.focusable {
                     actions.push(RuntimeUiAutomationActionKind::Focus);
@@ -428,6 +435,7 @@ impl<R: Clone> RuntimeUiInstance<R> {
         let widget = self.built.widgets[&target.source];
         let semantic = match action {
             RuntimeUiAutomationAction::Focus => SemanticsAction::Focus,
+            RuntimeUiAutomationAction::ScrollIntoView => SemanticsAction::ScrollIntoView,
             RuntimeUiAutomationAction::Activate | RuntimeUiAutomationAction::Toggle => {
                 SemanticsAction::Activate
             }

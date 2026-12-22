@@ -171,7 +171,7 @@ pub(super) fn quickstart_recipes_value() -> Value {
     let plot_curve_obj = sv_obj(json!({
         "ui.version": json!({"kind": "integer", "value": 1}),
         "ui.target": sv_text("uinode:<plot-node-uuid>"),
-        "ui.behavior_slot": sv_text("bhslot:<slot-uuid>"),
+        "ui.behavior_slot": sv_text("bpslot:<slot-uuid>"),
         "ui.definition": sv_text("bpdef:<def-uuid>"),
         "ui.function": sv_text("bpexport:<func-uuid>"),
         "ui.x": sv_text("bpport:<x-port-uuid>"),
@@ -183,7 +183,7 @@ pub(super) fn quickstart_recipes_value() -> Value {
         "ui.domain": json!({"kind": "null"})
     }));
     let plot_curve_with_parameters = json!({
-        "notes": "Deterministic plot curves only sample pure scalar function closures (no GetVariable/SetVariable). Declare dynamic coefficients as function input ports and bind them in ui.plot_curve_create via ui.curve.ui.parameters as a SemanticValue list of {ui.port, ui.variable} objects (or {ui.map_entries: [{ui.key, ui.value}]} or empty object).",
+        "notes": "Deterministic plot curves only sample pure scalar function closures (no GetVariable/SetVariable). Use ui.behavior_slot with bpslot:<slot-uuid> (from attachment_record), ui.color as RGBA float list [r,g,b,a], and bind dynamic coefficients via ui.curve.ui.parameters as a SemanticValue list of {ui.port, ui.variable} objects. For Button click events use ui.activate (not ui.clicked); for ui.property_set use bare field names like text/visible (not ui.text).",
         "tool": "command.execute",
         "arguments": {
             "expected_revision": 3,

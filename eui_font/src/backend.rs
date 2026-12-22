@@ -883,9 +883,20 @@ impl BackendFace {
                 .saturating_add(work.points as u64);
             result?;
         }
-        let outline = outlines
-            .get(GlyphId::new(glyph))
-            .ok_or(BackendError::Invalid("missing or damaged glyph outline"))?;
+        let Some(outline) = outlines.get(GlyphId::new(glyph)) else {
+            if glyph == 0 || outlines.format().is_none() {
+                return Ok(GlyphOutline {
+                    path: BezPath::new(),
+                    ink: None,
+                    paint: None,
+                    source: self.source_key(),
+                    collection_index: self.collection_index(),
+                    #[cfg(test)]
+                    instance: instance.clone(),
+                });
+            }
+            return Err(BackendError::Invalid("missing or damaged glyph outline"));
+        };
         let scratch_size = outline.draw_memory_size(if instance.hint {
             Hinting::Embedded
         } else {
@@ -955,9 +966,9 @@ impl BackendFace {
                         {
                             return Err(BackendError::Budget("glyph hint execution"));
                         }
-                    } else if !error.is_invalid_cvt_index() {
-                        return Err(BackendError::Invalid("damaged hinted glyph"));
                     }
+                    // Non-budget hinting failures (e.g. CVT/zone quirks on system fallback fonts or .notdef)
+                    // gracefully retry unhinted instead of poisoning the entire UI font atlas.
                     if let Some(error) = pen.error {
                         return Err(error);
                     }

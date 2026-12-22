@@ -21,6 +21,7 @@ pub enum RuntimeUiAction {
     Activate,
     Submit,
     Toggle,
+    ScrollIntoView,
     SetText { value: String },
     SetValue { value: RuntimeUiScalar },
 }
@@ -31,6 +32,7 @@ impl std::fmt::Debug for RuntimeUiAction {
             Self::Activate => "Activate",
             Self::Submit => "Submit",
             Self::Toggle => "Toggle",
+            Self::ScrollIntoView => "ScrollIntoView",
             Self::SetText { .. } => "SetText([redacted])",
             Self::SetValue { .. } => "SetValue([redacted])",
         })

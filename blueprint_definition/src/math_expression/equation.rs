@@ -152,6 +152,13 @@ impl<'a> Lowerer<'a> {
             } else if self.take("*") || (self.command() == Some("cdot") && self.take(r"\cdot")) {
                 self.push(Token::Star)?;
                 self.latex.push_str(r"\cdot ");
+            } else if self.take(",") {
+                self.push(Token::Comma)?;
+                self.latex.push_str(", ");
+                divisor = false;
+                bare_function = false;
+                after_atom = false;
+                continue;
             } else {
                 if after_atom {
                     if bare_function {
@@ -264,7 +271,52 @@ impl<'a> Lowerer<'a> {
             self.push(Token::Number(std::f64::consts::PI))?;
             return Ok(false);
         }
-        if matches!(name, "sin" | "cos" | "tan" | "sqrt" | "ln" | "exp") {
+        let is_math_builtin = matches!(
+            name,
+            "sin"
+                | "cos"
+                | "tan"
+                | "asin"
+                | "arcsin"
+                | "acos"
+                | "arccos"
+                | "atan"
+                | "arctan"
+                | "atan2"
+                | "sind"
+                | "cosd"
+                | "tand"
+                | "radians"
+                | "d2r"
+                | "degrees"
+                | "r2d"
+                | "abs"
+                | "floor"
+                | "ceil"
+                | "fceil"
+                | "round"
+                | "trunc"
+                | "frac"
+                | "sign"
+                | "square"
+                | "sqrt"
+                | "exp"
+                | "ln"
+                | "loge"
+                | "log10"
+                | "log2"
+                | "saturate"
+                | "min"
+                | "max"
+                | "pow"
+                | "power"
+                | "fmod"
+                | "mod"
+                | "clamp"
+                | "lerp"
+                | "select"
+        );
+        if is_math_builtin {
             if command.is_some() {
                 self.take("\\");
             }
@@ -517,4 +569,16 @@ mod tests {
             assert!(MathExpression::parse(&source).is_err(), "{source}");
         }
     }
+    #[test]
+    fn builtins_and_comma_arguments_work_in_equations() {
+        check("y = abs(x)", &[("x", -3.5)], 3.5);
+        check("y = min(a, b)", &[("a", 4.0), ("b", -2.0)], -2.0);
+        check("y = max(a, b)", &[("a", 4.0), ("b", -2.0)], 4.0);
+        check("y = clamp(x, -1, 1)", &[("x", 2.5)], 1.0);
+        check("y = round(x)", &[("x", 2.6)], 3.0);
+        check("y = floor(x)", &[("x", 2.6)], 2.0);
+        check("y = ceil(x)", &[("x", 2.1)], 3.0);
+        check("y = pow(x, 3)", &[("x", 2.0)], 8.0);
+    }
+
 }

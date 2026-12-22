@@ -10,9 +10,9 @@ pub const INSTANCE_SCHEMA_ID: &str = "cell.automation_instance";
 
 pub const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_RESULT_BYTES: usize = 16 * 1024 * 1024;
-pub const MAX_OPERATIONS: usize = 128;
+pub const MAX_OPERATIONS: usize = 2048;
 pub const MAX_PREPARED: usize = 32;
-pub const MAX_TOMBSTONES: usize = 4096;
+pub const MAX_TOMBSTONES: usize = 8192;
 /// Complete terminal-body window; reserved startup facts have no TTL.
 pub const TOMBSTONE_TTL_SECONDS: u64 = 600;
 pub const MAX_TOMBSTONE_SUMMARY_BYTES: usize = 1024;

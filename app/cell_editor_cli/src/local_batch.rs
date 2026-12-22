@@ -25,7 +25,6 @@ use serde_json::{Map, Value, json};
 
 const MAX_UI_TREE_NODES: usize = 256;
 const MAX_UI_TREE_DEPTH: usize = 32;
-const MAX_PROPERTIES_PER_BATCH: usize = 256;
 const MAX_COMMAND_BATCH_STEPS: usize = 64;
 
 #[derive(Debug)]
@@ -644,6 +643,7 @@ async fn execute_ui_apply_tree(
     let mut aliases = Map::new();
     let mut pending_edits: Vec<(SemanticRef, String, SemanticValue)> = Vec::new();
     let mut created_widgets = 0usize;
+    let mut applied_steps = 0usize;
 
     // Iterative stack avoids async recursion boxing while preserving exact pre-order traversal.
     struct QueueItem {
@@ -660,6 +660,39 @@ async fn execute_ui_apply_tree(
             node,
         })
         .collect();
+
+    async fn rollback_ui_tree(
+        session: &ProjectDocumentProjectHandle,
+        mut baseline: ProjectDocumentBaseline,
+        steps: usize,
+        project_rev: &mut ProjectRevision,
+    ) -> String {
+        if steps == 0 {
+            return String::new();
+        }
+        let mut rolled_back = 0usize;
+        for _ in 0..steps {
+            match session
+                .prepare_document_command(baseline, next_command_id(), ProjectCommand::Undo)
+                .await
+            {
+                Ok(plan) => match session.apply_prepared_document_command(plan).await {
+                    Ok(receipt) => {
+                        *project_rev = receipt.result.revision;
+                        baseline = receipt.baseline;
+                        let _ = ack_step(session, receipt.result).await;
+                        rolled_back += 1;
+                    }
+                    Err(_) => break,
+                },
+                Err(_) => break,
+            }
+        }
+        format!(
+            " (atomic rollback reverted {rolled_back}/{steps} step(s) to project_revision {})",
+            project_rev.value()
+        )
+    }
 
     while let Some(item) = stack.pop() {
         let operation = if item.replace {
@@ -685,7 +718,7 @@ async fn execute_ui_apply_tree(
             }
         }
 
-        let (result, next_baseline) = run_semantic_step(
+        let (result, next_baseline) = match run_semantic_step(
             &session,
             request.asset,
             baseline,
@@ -694,18 +727,22 @@ async fn execute_ui_apply_tree(
             args,
         )
         .await
-        .map_err(|err| {
-            let label = item.node.id.as_deref().unwrap_or(&item.node.widget);
-            BridgeError::new(
-                &err.code,
-                format!(
-                    "ui.apply_tree failed creating `{label}` ({}) after {created_widgets} widget(s) at project_revision {}: {}",
-                    item.node.widget,
-                    project_rev.value(),
-                    err.message
-                ),
-            )
-        })?;
+        {
+            Ok(pair) => pair,
+            Err(err) => {
+                let note = rollback_ui_tree(&session, baseline, applied_steps, &mut project_rev).await;
+                let label = item.node.id.as_deref().unwrap_or(&item.node.widget);
+                return Err(BridgeError::new(
+                    &err.code,
+                    format!(
+                        "ui.apply_tree failed creating `{label}` ({}) after {created_widgets} widget(s) at project_revision {}: {}{note}",
+                        item.node.widget,
+                        project_rev.value(),
+                        err.message
+                    ),
+                ));
+            }
+        };
         project_rev = result.revision;
         baseline = next_baseline;
 
@@ -713,6 +750,7 @@ async fn execute_ui_apply_tree(
             extract_created_widget_ref(request.asset, &result, &item.parent)?;
         ack_step(&session, result).await?;
         created_widgets += 1;
+        applied_steps += 1;
 
         if let Some(alias) = &item.node.id {
             aliases.insert(
@@ -763,11 +801,17 @@ async fn execute_ui_apply_tree(
         }
     }
 
-    // Flush all collected property edits in atomic chunks of <= 256 using ui.properties_set.
+    // Flush all collected property edits in byte-budgeted chunks (<= 44 KiB JSON and <= 64 edits)
+    // so large UI trees never exceed the 64 KiB ui.properties_set command payload budget.
+    const MAX_PROPERTY_CHUNK_ITEMS: usize = 64;
+    const MAX_PROPERTY_CHUNK_BYTES: usize = 44 * 1024;
     let mut applied_property_edits = 0usize;
-    for chunk in pending_edits.chunks(MAX_PROPERTIES_PER_BATCH) {
-        let mut edits_list = Vec::with_capacity(chunk.len());
-        for (node_ref, prop_name, prop_val) in chunk {
+    let mut idx = 0usize;
+    while idx < pending_edits.len() {
+        let mut edits_list = Vec::new();
+        let mut chunk_bytes = 256usize;
+        while idx < pending_edits.len() && edits_list.len() < MAX_PROPERTY_CHUNK_ITEMS {
+            let (node_ref, prop_name, prop_val) = &pending_edits[idx];
             let mut entry = BTreeMap::new();
             entry.insert(
                 semantic_name("ui.node")?,
@@ -778,11 +822,19 @@ async fn execute_ui_apply_tree(
                 SemanticValue::Text(prop_name.clone()),
             );
             entry.insert(semantic_name("ui.property_value")?, prop_val.clone());
-            edits_list.push(SemanticValue::Object(entry));
+            let entry_val = SemanticValue::Object(entry);
+            let est_bytes = serde_json::to_vec(&entry_val).map(|v| v.len()).unwrap_or(512);
+            if !edits_list.is_empty() && chunk_bytes + est_bytes > MAX_PROPERTY_CHUNK_BYTES {
+                break;
+            }
+            chunk_bytes += est_bytes;
+            edits_list.push(entry_val);
+            idx += 1;
         }
+        let chunk_len = edits_list.len();
         let mut args = BTreeMap::new();
         args.insert(semantic_name("ui.edits")?, SemanticValue::List(edits_list));
-        let (result, next_baseline) = run_semantic_step(
+        let (result, next_baseline) = match run_semantic_step(
             &session,
             request.asset,
             baseline,
@@ -791,27 +843,32 @@ async fn execute_ui_apply_tree(
             args,
         )
         .await
-        .map_err(|err| {
-            BridgeError::new(
-                &err.code,
-                format!(
-                    "ui.apply_tree failed applying property batch after {created_widgets} widget(s) at project_revision {}: {}",
-                    project_rev.value(),
-                    err.message
-                ),
-            )
-        })?;
+        {
+            Ok(pair) => pair,
+            Err(err) => {
+                let note = rollback_ui_tree(&session, baseline, applied_steps, &mut project_rev).await;
+                return Err(BridgeError::new(
+                    &err.code,
+                    format!(
+                        "ui.apply_tree failed applying property batch after {created_widgets} widget(s) at project_revision {}: {}{note}",
+                        project_rev.value(),
+                        err.message
+                    ),
+                ));
+            }
+        };
         project_rev = result.revision;
         baseline = next_baseline;
         ack_step(&session, result).await?;
-        applied_property_edits += chunk.len();
+        applied_property_edits += chunk_len;
+        applied_steps += 1;
     }
 
     let mut stylesheet_applied = false;
     if let Some(css) = request.stylesheet {
         let mut args = BTreeMap::new();
         args.insert(semantic_name("ui.stylesheet")?, SemanticValue::Text(css));
-        let (result, next_baseline) = run_semantic_step(
+        let (result, next_baseline) = match run_semantic_step(
             &session,
             request.asset,
             baseline,
@@ -819,7 +876,21 @@ async fn execute_ui_apply_tree(
             "ui.stylesheet_set",
             args,
         )
-        .await?;
+        .await
+        {
+            Ok(pair) => pair,
+            Err(err) => {
+                let note = rollback_ui_tree(&session, baseline, applied_steps, &mut project_rev).await;
+                return Err(BridgeError::new(
+                    &err.code,
+                    format!(
+                        "ui.apply_tree failed applying stylesheet after {created_widgets} widget(s) at project_revision {}: {}{note}",
+                        project_rev.value(),
+                        err.message
+                    ),
+                ));
+            }
+        };
         project_rev = result.revision;
         baseline = next_baseline;
         ack_step(&session, result).await?;

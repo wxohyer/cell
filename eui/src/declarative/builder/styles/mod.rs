@@ -48,10 +48,12 @@ fn font_weight(
     property(element, style, "font-weight")
         .map(|value| match value {
             "regular" | "normal" | "400" => Ok(crate::FontWeight::REGULAR),
-            "semibold" | "600" => Ok(crate::FontWeight::SEMIBOLD),
+            "medium" | "500" | "semibold" | "600" | "bold" | "700" => {
+                Ok(crate::FontWeight::SEMIBOLD)
+            }
             _ => Err(build_error(
                 element,
-                "font-weight supports regular/400 or semibold/600",
+                "font-weight supports regular/400, medium/500, semibold/600, or bold/700",
             )),
         })
         .transpose()

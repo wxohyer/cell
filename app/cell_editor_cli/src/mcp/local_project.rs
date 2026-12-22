@@ -14,10 +14,13 @@ use crate::backend::{ReadRequest, Transport};
 use crate::local::LocalTransport;
 use cell_editor_host::automation::{
     Request,
-    mcp::{domain_query_schema, normalize_mcp_json_keys},
+    mcp::{
+        domain_query_schema, normalize_mcp_json_keys, project_catalog_query_schema,
+        project_entrypoint_query_schema, project_settings_query_schema,
+    },
 };
 use cell_editor_protocol::mcp::{
-    McpBackend, McpResourceSpec, McpServerInfo, McpToolCallError, tool_spec,
+    McpBackend, McpResourceSpec, McpServerInfo, McpToolCallError, tool_spec, with_output_schema,
 };
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -268,10 +271,7 @@ impl LocalProjectMcpBackend {
                 self.run_document_command(Command::DocumentResultAck, None, Some(conf))
             }
             "project.compact" => self.run_document_command(Command::ProjectCompact, None, None),
-            _ => Err(McpToolCallError::new(
-                "unsupported",
-                format!("unknown or unavailable MCP tool `{name}`"),
-            )),
+            _ => Err(McpToolCallError::unknown_tool(name)),
         }
     }
 }
@@ -369,6 +369,16 @@ impl McpBackend for LocalProjectMcpBackend {
         Some(LOCAL_INSTRUCTIONS)
     }
 
+    fn cache_ttl_ms(&self, uri: Option<&str>) -> u64 {
+        match uri {
+            None
+            | Some(
+                RECIPES_RESOURCE_URI | CATALOG_MATH_FUNCTIONS_URI | CATALOG_BLUEPRINT_NODES_URI,
+            ) => 60_000,
+            Some(_) => 0,
+        }
+    }
+
     fn list_tools(&mut self) -> Result<Vec<Value>, McpToolCallError> {
         let domain_query = domain_query_schema();
 
@@ -404,7 +414,20 @@ impl McpBackend for LocalProjectMcpBackend {
                 query_tool["inputSchema"] =
                     cell_editor_host::automation::agent_discovery::read_inputs()["agent.query"]
                         .clone();
-                query_tool
+                with_output_schema(
+                    query_tool,
+                    json!({
+                        "type": "object",
+                        "properties": {
+                            "asset": {"type": "string"},
+                            "project_revision": {"type": "integer"},
+                            "document_revision": {"type": "integer"},
+                            "nodes": {"type": "array"},
+                            "next_cursor": {"type": ["string", "null"]}
+                        },
+                        "required": ["nodes"]
+                    }),
+                )
             },
             {
                 let mut preview_tool = tool_spec(
@@ -418,16 +441,38 @@ impl McpBackend for LocalProjectMcpBackend {
                 );
                 preview_tool["inputSchema"] =
                     cell_editor_host::automation::headless_preview::tool_input_schema();
-                preview_tool
+                with_output_schema(
+                    preview_tool,
+                    json!({
+                        "type": "object",
+                        "properties": {
+                            "width": {"type": "integer"},
+                            "height": {"type": "integer"},
+                            "mime_type": {"type": "string"},
+                            "widgets": {"type": "array"}
+                        },
+                        "required": ["width", "height", "mime_type"]
+                    }),
+                )
             },
-            tool_spec(
-                "project.info",
-                "Read local project manifest, revision, source, and dirty status without launching GUI.",
-                json!({}),
-                &[],
-                true,
-                false,
-                true,
+            with_output_schema(
+                tool_spec(
+                    "project.info",
+                    "Read local project manifest, revision, source, and dirty status without launching GUI.",
+                    json!({}),
+                    &[],
+                    true,
+                    false,
+                    true,
+                ),
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "name": {"type": "string"},
+                        "project_revision": {"type": "integer"}
+                    }
+                }),
             ),
             tool_spec(
                 "asset.list",
@@ -444,21 +489,7 @@ impl McpBackend for LocalProjectMcpBackend {
             tool_spec(
                 "project.catalog",
                 "Enumerate authorized resource metadata with revision-bound pagination (compatible with GUI MCP).",
-                json!({
-                    "query": {
-                        "type": "object",
-                        "properties": {
-                            "schema_version": {"type": "integer", "const": cell_project::ASSET_QUERY_SCHEMA_VERSION},
-                            "project": {"type": "string"},
-                            "expected_revision": {"type": ["integer", "null"]},
-                            "kinds": {"type": "array", "maxItems": 64},
-                            "limit": {"type": "integer", "minimum": 1, "maximum": 4096},
-                            "cursor": {"type": ["string", "null"]}
-                        },
-                        "required": ["schema_version", "project", "expected_revision", "kinds", "limit", "cursor"],
-                        "additionalProperties": false
-                    }
-                }),
+                json!({"query": project_catalog_query_schema()}),
                 &["query"],
                 true,
                 false,
@@ -485,17 +516,7 @@ impl McpBackend for LocalProjectMcpBackend {
             tool_spec(
                 "project.settings",
                 "Read project settings at an exact revision.",
-                json!({
-                    "query": {
-                        "type": "object",
-                        "properties": {
-                            "project": {"type": "string"},
-                            "expected_revision": {"type": "integer", "minimum": 0}
-                        },
-                        "required": ["project", "expected_revision"],
-                        "additionalProperties": false
-                    }
-                }),
+                json!({"query": project_settings_query_schema()}),
                 &["query"],
                 true,
                 false,
@@ -504,18 +525,7 @@ impl McpBackend for LocalProjectMcpBackend {
             tool_spec(
                 "project.entrypoint",
                 "Read one authorized project entrypoint at an exact revision.",
-                json!({
-                    "query": {
-                        "type": "object",
-                        "properties": {
-                            "project": {"type": "string"},
-                            "expected_revision": {"type": "integer", "minimum": 0},
-                            "role": {"type": "string"}
-                        },
-                        "required": ["project", "expected_revision", "role"],
-                        "additionalProperties": false
-                    }
-                }),
+                json!({"query": project_entrypoint_query_schema()}),
                 &["query"],
                 true,
                 false,
@@ -561,7 +571,17 @@ impl McpBackend for LocalProjectMcpBackend {
                         false,
                     );
                     batch["inputSchema"] = crate::local_batch::command_batch_input_schema();
-                    batch
+                    with_output_schema(
+                        batch,
+                        json!({
+                            "type": "object",
+                            "properties": {
+                                "project_revision": {"type": "integer"},
+                                "steps": {"type": "array"}
+                            },
+                            "required": ["project_revision", "steps"]
+                        }),
+                    )
                 },
                 {
                     let mut ui_tree = tool_spec(
@@ -574,7 +594,17 @@ impl McpBackend for LocalProjectMcpBackend {
                         false,
                     );
                     ui_tree["inputSchema"] = crate::local_batch::ui_apply_tree_input_schema();
-                    ui_tree
+                    with_output_schema(
+                        ui_tree,
+                        json!({
+                            "type": "object",
+                            "properties": {
+                                "project_revision": {"type": "integer"},
+                                "aliases": {"type": "object"}
+                            },
+                            "required": ["project_revision", "aliases"]
+                        }),
+                    )
                 },
                 tool_spec(
                     "history.undo",
@@ -764,10 +794,7 @@ impl McpBackend for LocalProjectMcpBackend {
             | "history.undo" | "history.redo"
             | "project.save" | "command.result.get" | "command.result.ack"
             | "project.compact" => self.call_write_tool(name, &arguments, obj),
-            _ => Err(McpToolCallError::new(
-                "unsupported",
-                format!("unknown or unavailable MCP tool `{name}`"),
-            )),
+            _ => Err(McpToolCallError::unknown_tool(name)),
         }
     }
 

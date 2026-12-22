@@ -6,7 +6,7 @@ Usage:
   cell_editor_cli [--json] [--instance ID | --session ID | --project PATH [--source author|saved]] COMMAND [OPTIONS]
 
 Commands:
-  mcp                        Run standard MCP (2025-11-25) JSON-RPC stdio server (--instance, --session, or --project [--write])
+  mcp                        Run standard MCP (2026-07-28) JSON-RPC stdio server (--instance, --session, or --project [--write])
   instances                  List running GUI Editor instances
   session list               List running headless author sessions
   session serve              Serve --project PATH --write in the foreground

@@ -11,7 +11,7 @@ use super::{bridge_to_mcp_error, mcp_server_info};
 use cell_editor_host::automation::{
     self, BridgeError, HostKind, Instance, Request,
     mcp::{
-        await_screenshot_operation, normalize_mcp_json_keys, tool_request, tools as host_tools,
+        await_screenshot_operation, tool_request, tools as host_tools,
         wait_operation,
     },
 };
@@ -224,6 +224,19 @@ impl McpBackend for ConnectedMcpBackend {
         Some(CONNECTED_INSTRUCTIONS)
     }
 
+    fn tools_list_changed(&self) -> bool {
+        true
+    }
+
+    fn cache_ttl_ms(&self, uri: Option<&str>) -> u64 {
+        match uri {
+            Some(
+                RECIPES_RESOURCE_URI | CATALOG_MATH_FUNCTIONS_URI | CATALOG_BLUEPRINT_NODES_URI,
+            ) => 60_000,
+            _ => 0,
+        }
+    }
+
     fn list_tools(&mut self) -> Result<Vec<Value>, McpToolCallError> {
         let all = host_tools().as_array().cloned().unwrap_or_default();
         let Ok((instance, caps)) = self.fetch_capabilities() else {
@@ -250,7 +263,6 @@ impl McpBackend for ConnectedMcpBackend {
     }
 
     fn call_tool(&mut self, name: &str, arguments: Value) -> Result<Value, McpToolCallError> {
-        let arguments = normalize_mcp_json_keys(arguments);
         // Receipt tools MUST retain the requested operation ID on any transport/selection error.
         let receipt_operation = matches!(name, "operation.wait" | "operation.get" | "operation.ack")
             .then(|| {

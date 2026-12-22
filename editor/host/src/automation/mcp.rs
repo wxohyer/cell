@@ -1,12 +1,8 @@
-//! Newline JSON-RPC stdio adapter. stdout is reserved exclusively for protocol messages.
-use super::protocol::{MAX_MESSAGE_BYTES, MAX_RESULT_BYTES};
+//! Shared MCP tool descriptors, JSON schemas, request routing, and operation polling helpers.
+//! The active MCP 2026-07-28 JSON-RPC stdio transport lives in `cell_editor_protocol::mcp`.
 use super::{BridgeError, Instance, Reply, Request, instances, request};
 use serde_json::{Value, json};
-use std::{
-    io::{BufRead, Write},
-    time::{Duration, Instant},
-};
-const MCP_VERSION: &str = "2025-11-25";
+use std::time::{Duration, Instant};
 
 pub fn select_instance(id: Option<&str>) -> Result<Instance, BridgeError> {
     let available = instances()?;
@@ -73,6 +69,50 @@ pub fn domain_query_schema() -> Value {
     })
 }
 
+/// Shared JSON Schema for `project.catalog` query argument.
+pub fn project_catalog_query_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "schema_version": {"type": "integer", "const": cell_project::ASSET_QUERY_SCHEMA_VERSION},
+            "project": {"type": "string"},
+            "expected_revision": {"type": ["integer", "null"]},
+            "kinds": {"type": "array", "maxItems": 64},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 4096},
+            "cursor": {"type": ["string", "null"]}
+        },
+        "required": ["schema_version", "project", "expected_revision", "kinds", "limit", "cursor"],
+        "additionalProperties": false
+    })
+}
+
+/// Shared JSON Schema for `project.settings` query argument.
+pub fn project_settings_query_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "project": {"type": "string"},
+            "expected_revision": {"type": "integer", "minimum": 0, "description": "Exact project_revision from the authorized query; never replaced with latest."}
+        },
+        "required": ["project", "expected_revision"],
+        "additionalProperties": false
+    })
+}
+
+/// Shared JSON Schema for `project.entrypoint` query argument.
+pub fn project_entrypoint_query_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "project": {"type": "string"},
+            "expected_revision": {"type": "integer", "minimum": 0, "description": "Exact project_revision from the authorized query; never replaced with latest."},
+            "role": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,128}$"}
+        },
+        "required": ["project", "expected_revision", "role"],
+        "additionalProperties": false
+    })
+}
+
 pub fn tools() -> Value {
     let revision = json!({"type":"integer","minimum":0,"description":"Exact project_revision from the authorized query; never replaced with latest."});
     let asset = json!({"type":"string","description":"Typed AssetId from project.catalog."});
@@ -132,7 +172,7 @@ pub fn tools() -> Value {
         tool(
             "project.catalog",
             "Enumerate authorized resource metadata with revision-bound pagination.",
-            json!({"query":{"type":"object","properties":{"schema_version":{"type":"integer","const":cell_project::ASSET_QUERY_SCHEMA_VERSION},"project":{"type":"string"},"expected_revision":{"type":["integer","null"]},"kinds":{"type":"array","maxItems":64},"limit":{"type":"integer","minimum":1,"maximum":4096},"cursor":{"type":["string","null"]}},"required":["schema_version","project","expected_revision","kinds","limit","cursor"],"additionalProperties":false}}),
+            json!({"query": project_catalog_query_schema()}),
             &["query"],
             true
         ),
@@ -181,14 +221,14 @@ pub fn tools() -> Value {
         tool(
             "project.settings",
             "Read the original formal SettingsView including manifest_hash at exact project/revision; retains complete source context, no Catalog projection.",
-            json!({"query":{"type":"object","properties":{"project":{"type":"string"},"expected_revision":revision},"required":["project","expected_revision"],"additionalProperties":false}}),
+            json!({"query": project_settings_query_schema()}),
             &["query"],
             true
         ),
         tool(
             "project.entrypoint",
             "Read one current authorized entrypoint and its registered type policy at the exact project revision; does not use cached Manifest.",
-            json!({"query":{"type":"object","properties":{"project":{"type":"string"},"expected_revision":revision,"role":{"type":"string","pattern":"^[A-Za-z0-9_.-]{1,128}$"}},"required":["project","expected_revision","role"],"additionalProperties":false}}),
+            json!({"query": project_entrypoint_query_schema()}),
             &["query"],
             true
         ),
@@ -371,15 +411,6 @@ fn wait_operation_with_timing(
         }
     }
 }
-fn call(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
-    let receipt_operation = matches!(name, "operation.wait" | "operation.get" | "operation.ack")
-        .then(|| args["operation"].as_str().map(str::to_owned))
-        .flatten();
-    call_inner(name, args, selected).map_err(|error| match receipt_operation {
-        Some(operation) => error.with_operation(operation),
-        None => error,
-    })
-}
 /// Some LLM MCP tool-call bridges wrap JSON object keys containing dots (e.g. `ui.name`)
 /// in literal double quotes (`"\"ui.name\""`). Strip matching outer double quotes on object
 /// keys recursively when the unquoted key is non-empty and contains a dot.
@@ -478,7 +509,7 @@ pub fn tool_request(name: &str, args: Value) -> Result<Request, BridgeError> {
         "editor.view_intent" => "view",
         "preview.observe" => "preview_observe",
         "preview.perform" => "preview_perform",
-        _ => return Err(BridgeError::unsupported("unknown MCP tool")),
+        _ => return Err(BridgeError::new(cell_editor_protocol::mcp::MCP_ERR_CODE_UNKNOWN_TOOL, format!("Unknown tool: {name}"))),
     };
     let mut object = args
         .as_object()
@@ -530,200 +561,6 @@ pub fn await_screenshot_operation(instance: &Instance, typed: Request, timeout_m
     ))
 }
 
-fn call_inner(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
-    if !args.is_object() {
-        return Err(BridgeError::new(
-            "invalid_request",
-            "tool arguments must be an object",
-        ));
-    }
-    if name == "editor.instances" {
-        return instances().map(|v| json!({"instances":v}));
-    }
-    if name == "editor.attach" {
-        let id = args["instance"]
-            .as_str()
-            .ok_or_else(|| BridgeError::new("invalid_request", "instance required"))?;
-        let instance = select_instance(Some(id))?;
-        let result = request(&instance, Request::Attach)?;
-        *selected = Some(id.into());
-        return Ok(result);
-    }
-    let instance = select_instance(selected.as_deref())?;
-    if name == "operation.wait" {
-        let operation = args["operation"]
-            .as_str()
-            .ok_or_else(|| BridgeError::new("invalid_request", "operation required"))?;
-        return wait_operation(
-            &instance,
-            operation,
-            args["timeout_ms"].as_u64().unwrap_or(30000),
-        );
-    }
-    let typed = tool_request(name, args)?;
-    if name == "editor.screenshot" {
-        return await_screenshot_operation(&instance, typed, 15_000);
-    }
-    request(&instance, typed)
-}
-fn bounded_line(reader: &mut impl BufRead) -> Result<Option<Vec<u8>>, BridgeError> {
-    let mut output = Vec::new();
-    loop {
-        let bytes = reader.fill_buf()?;
-        if bytes.is_empty() {
-            return if output.is_empty() {
-                Ok(None)
-            } else {
-                Err(BridgeError::new(
-                    "invalid_request",
-                    "unterminated JSON-RPC line",
-                ))
-            };
-        }
-        let end = bytes.iter().position(|&v| v == b'\n');
-        let count = end.map_or(bytes.len(), |v| v + 1);
-        if output.len() + count > MAX_MESSAGE_BYTES {
-            return Err(BridgeError::new(
-                "budget_exceeded",
-                "JSON-RPC message too large",
-            ));
-        }
-        output.extend_from_slice(&bytes[..count]);
-        reader.consume(count);
-        if end.is_some() {
-            return Ok(Some(output));
-        }
-    }
-}
-/// `selected` is only an instance selector; credentials are negotiated with the Host per call.
-pub fn run(
-    reader: &mut impl BufRead,
-    writer: &mut impl Write,
-    mut selected: Option<String>,
-) -> Result<(), BridgeError> {
-    let mut initialized = false;
-    let mut ready = false;
-    while let Some(line) = bounded_line(reader)? {
-        let parsed = super::editor_ui_protocol::transport_json_value(&line);
-        let message = match parsed {
-            Ok(v) => v,
-            Err(_) => {
-                write_rpc(
-                    writer,
-                    json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}),
-                )?;
-                continue;
-            }
-        };
-        let id = message.get("id").cloned();
-        let method = message["method"].as_str().unwrap_or("");
-        if message["jsonrpc"] != "2.0" || method.is_empty() {
-            write_rpc(
-                writer,
-                json!({"jsonrpc":"2.0","id":id.unwrap_or(Value::Null),"error":{"code":-32600,"message":"Invalid Request"}}),
-            )?;
-            continue;
-        }
-        let Some(id) = id else {
-            if method == "notifications/initialized" && initialized {
-                ready = true;
-            }
-            continue;
-        };
-        let response = match method {
-            "initialize" if !initialized => {
-                let version = message["params"]["protocolVersion"].as_str();
-                if let Some(version) = version {
-                    initialized = true;
-                    let negotiated = if matches!(version, "2025-06-18" | "2025-11-25") {
-                        version
-                    } else {
-                        MCP_VERSION
-                    };
-                    Ok(
-                        json!({"protocolVersion":negotiated,"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"cell-editor-bridge","version":env!("CARGO_PKG_VERSION")},"instructions":"Connect to the running editor; wait each operation and review Diff before apply. Unknown never means retry-safe. Typed author operations are discovered on the owner asset. Arbitrary behavior attributes remain unavailable."}),
-                    )
-                } else {
-                    Err((-32602, "protocolVersion required"))
-                }
-            }
-            "ping" => Ok(json!({})),
-            "tools/list" if ready => Ok(json!({"tools":tools()})),
-            "tools/call" if ready => {
-                let name = message["params"]["name"].as_str();
-                match name {
-                    None => Err((-32602, "tool name required")),
-                    Some(name) => {
-                        let result = call(
-                            name,
-                            message["params"]
-                                .get("arguments")
-                                .cloned()
-                                .unwrap_or_else(|| json!({})),
-                            &mut selected,
-                        );
-                        Ok(match result {
-                            Ok(mut value) if name == "editor.screenshot" => {
-                                let base64 = value
-                                    .as_object_mut()
-                                    .and_then(|obj| obj.remove("data_base64"))
-                                    .and_then(|v| v.as_str().map(str::to_owned));
-                                let mut content = Vec::new();
-                                if let Some(data) = base64 {
-                                    content.push(json!({
-                                        "type": "image",
-                                        "data": data,
-                                        "mimeType": "image/png"
-                                    }));
-                                }
-                                content.push(json!({"type":"text","text":value.to_string()}));
-                                json!({"content":content,"structuredContent":value,"isError":false})
-                            }
-                            Ok(value) => {
-                                json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":false})
-                            }
-                            Err(error) => {
-                                let text = serde_json::to_string(&error).unwrap_or_else(|_| {
-                                    "{\"code\":\"internal\",\"message\":\"failed to serialize error\"}".into()
-                                });
-                                json!({"content":[{"type":"text","text":text}],"structuredContent":{"error":error},"isError":true})
-                            }
-                        })
-                    }
-                }
-            }
-            "tools/list" | "tools/call" => Err((
-                -32000,
-                "initialize and notifications/initialized are required",
-            )),
-            _ => Err((-32601, "Method not found")),
-        };
-        write_rpc(
-            writer,
-            match response {
-                Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
-                Err((code, message)) => {
-                    json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
-                }
-            },
-        )?;
-    }
-    Ok(())
-}
-fn write_rpc(writer: &mut impl Write, value: Value) -> Result<(), BridgeError> {
-    let bytes =
-        serde_json::to_vec(&value).map_err(|e| BridgeError::new("internal", e.to_string()))?;
-    if bytes.len() + 1 > MAX_RESULT_BYTES {
-        return Err(BridgeError::new(
-            "budget_exceeded",
-            "complete JSON-RPC response exceeds budget",
-        ));
-    }
-    writer.write_all(&bytes)?;
-    writer.write_all(b"\n")?;
-    writer.flush()?;
-    Ok(())
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -746,7 +583,7 @@ mod tests {
 
     #[test]
     fn mcp_keeps_its_standard_protocol_and_removes_domain_upgrade_tools() {
-        assert_eq!(MCP_VERSION, "2025-11-25");
+        assert_eq!(cell_editor_protocol::mcp::MCP_PROTOCOL_VERSION, "2026-07-28");
         assert!(tools().as_array().unwrap().iter().all(|tool| {
             !tool["name"]
                 .as_str()
@@ -916,22 +753,7 @@ mod tests {
             assert_eq!(result["operation"], operation);
         }
     }
-    #[test]
-    fn receipt_tools_keep_original_operation_when_instance_selection_fails() {
-        let operation = uuid::Uuid::new_v4().to_string();
-        let unavailable = uuid::Uuid::new_v4().to_string();
-        assert_ne!(operation, unavailable);
-        for tool in ["operation.wait", "operation.get", "operation.ack"] {
-            let error = call(
-                tool,
-                json!({"operation": operation}),
-                &mut Some(unavailable.clone()),
-            )
-            .unwrap_err();
-            assert_eq!(error.operation.as_deref(), Some(operation.as_str()));
-        }
-    }
-    #[test]
+        #[test]
     fn receipt_wait_read_fault_keeps_original_id_and_unknown_is_not_replayed() {
         let operation = uuid::Uuid::new_v4().to_string();
         let reader = uuid::Uuid::new_v4().to_string();
@@ -958,32 +780,7 @@ mod tests {
         assert_eq!(recovered["receipt"]["state"], "unknown");
         assert_eq!(recovered["retry_safe"], false);
     }
-    #[test]
-    fn initialization_tools_and_errors_are_protocol_only() {
-        let input = concat!(
-            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\"}}\n",
-            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}\n",
-            "garbage\n"
-        );
-        let mut out = Vec::new();
-        run(&mut input.as_bytes(), &mut out, None).unwrap();
-        let messages: Vec<Value> = std::str::from_utf8(&out)
-            .unwrap()
-            .lines()
-            .map(|v| serde_json::from_str(v).unwrap())
-            .collect();
-        assert_eq!(messages.len(), 4);
-        assert_eq!(messages[0]["error"]["code"], -32000);
-        assert_eq!(messages[1]["result"]["protocolVersion"], MCP_VERSION);
-        // Compare the actual JSON wire representation (finite f32 bounds may round in JSON parsing).
-        let expected: Value =
-            serde_json::from_slice(&serde_json::to_vec(&tools()).unwrap()).unwrap();
-        assert_eq!(messages[2]["result"]["tools"], expected);
-        assert_eq!(messages[3]["error"]["code"], -32700);
-    }
-    #[test]
+        #[test]
     fn schemas_have_types_and_no_business_binding() {
         for tool in tools().as_array().unwrap() {
             assert_eq!(tool["inputSchema"]["type"], "object");
@@ -1008,11 +805,7 @@ mod tests {
         let request: Request = serde_json::from_value(json!({"method":"capabilities"})).unwrap();
         assert!(matches!(request, Request::Capabilities));
     }
-    #[test]
-    fn over_budget_stdio_rejected() {
-        assert!(bounded_line(&mut &vec![b'a'; MAX_MESSAGE_BYTES + 1][..]).is_err());
-    }
-
+    
     #[test]
     fn normalize_mcp_json_keys_strips_outer_quotes_on_dotted_keys() {
         let input = json!({

@@ -1,7 +1,35 @@
 use super::*;
 use crate::args::ProjectSource;
 use cell_editor_host::automation::HostKind;
-use cell_editor_protocol::mcp::{MCP_PROTOCOL_VERSION, handle_message};
+use cell_editor_protocol::mcp::{
+    MCP_META_CLIENT_CAPABILITIES, MCP_META_PROTOCOL_VERSION, MCP_META_SERVER_INFO,
+    MCP_PROTOCOL_VERSION, McpBackend,
+};
+
+fn handle_message(backend: &mut dyn McpBackend, mut message: Value) -> Option<Value> {
+    if let Some(obj) = message.as_object_mut() {
+        let params = obj.entry("params".to_owned()).or_insert_with(|| json!({}));
+        if let Some(pobj) = params.as_object_mut() {
+            pobj.entry("_meta".to_owned()).or_insert_with(|| {
+                json!({
+                    MCP_META_PROTOCOL_VERSION: MCP_PROTOCOL_VERSION,
+                    MCP_META_CLIENT_CAPABILITIES: {}
+                })
+            });
+        }
+    }
+    cell_editor_protocol::mcp::handle_message(backend, message)
+}
+
+fn tool_error(reply: &Value) -> Value {
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    assert!(
+        reply["result"].get("structuredContent").is_none(),
+        "isError: true must not include structuredContent: {reply}"
+    );
+    let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+    serde_json::from_str(text).unwrap()
+}
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -16,12 +44,18 @@ fn local_mcp_readonly_hides_and_blocks_write_tools_while_writable_creates_and_re
     // 1. Read-only MCP backend must NOT advertise write tools and must deny write calls.
     let mut ro =
         LocalProjectMcpBackend::new(project_path.clone(), ProjectSource::Author, false);
-    let init = handle_message(
+    let discover = handle_message(
         &mut ro,
-        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+        json!({"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {}}),
     )
     .unwrap();
-    assert_eq!(init["result"]["protocolVersion"], MCP_PROTOCOL_VERSION);
+    assert_eq!(discover["result"]["resultType"], "complete");
+    assert_eq!(
+        discover["result"]["supportedVersions"],
+        json!([MCP_PROTOCOL_VERSION])
+    );
+    assert_eq!(discover["result"]["cacheScope"], "private");
+    assert!(discover["result"]["_meta"][MCP_META_SERVER_INFO]["name"].is_string());
 
     let ro_tools = handle_message(
         &mut ro,
@@ -53,7 +87,7 @@ fn local_mcp_readonly_hides_and_blocks_write_tools_while_writable_creates_and_re
     .unwrap();
     assert_eq!(denied["result"]["isError"], true);
     assert_eq!(
-        denied["result"]["structuredContent"]["error"]["code"],
+        tool_error(&denied)["code"],
         "permission_denied"
     );
 
@@ -750,14 +784,22 @@ fn connected_backend_retains_operation_id_on_receipt_errors_and_exposes_instruct
     let missing_instance = uuid::Uuid::new_v4().to_string();
     let mut backend = ConnectedMcpBackend::new(Some(missing_instance), Some(HostKind::Gui));
 
-    let init = handle_message(
+    let discover = handle_message(
         &mut backend,
-        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}),
+        json!({"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {}}),
     )
     .unwrap();
-    assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(discover["result"]["resultType"], "complete");
+    assert_eq!(
+        discover["result"]["supportedVersions"],
+        json!([MCP_PROTOCOL_VERSION])
+    );
+    assert_eq!(
+        discover["result"]["capabilities"]["tools"]["listChanged"],
+        true
+    );
     assert!(
-        init["result"]["instructions"]
+        discover["result"]["instructions"]
             .as_str()
             .is_some_and(|s| s.contains("cell://recipes/quickstart"))
     );
@@ -775,7 +817,7 @@ fn connected_backend_retains_operation_id_on_receipt_errors_and_exposes_instruct
         .unwrap();
         assert_eq!(reply["result"]["isError"], true, "{tool}: {reply}");
         assert_eq!(
-            reply["result"]["structuredContent"]["error"]["operation"], op_id,
+            tool_error(&reply)["operation"], op_id,
             "{tool} must preserve original operation ID on selection error"
         );
     }
@@ -1026,11 +1068,12 @@ fn local_mcp_compact_and_frame_invalid_request_error_code() {
     .unwrap();
     assert_eq!(frame_err["result"]["isError"], true, "{frame_err}");
     assert_eq!(
-        frame_err["result"]["structuredContent"]["error"]["code"],
+        tool_error(&frame_err)["code"],
         "invalid_request",
         "Frame child limit error must be invalid_request, not internal: {frame_err}"
     );
-    let frame_msg = frame_err["result"]["structuredContent"]["error"]["message"]
+    let frame_err_json = tool_error(&frame_err);
+    let frame_msg = frame_err_json["message"]
         .as_str()
         .unwrap_or("");
     assert!(
@@ -1072,7 +1115,7 @@ fn local_mcp_compact_and_frame_invalid_request_error_code() {
     .unwrap();
     assert_eq!(leaf_err["result"]["isError"], true, "{leaf_err}");
     assert_eq!(
-        leaf_err["result"]["structuredContent"]["error"]["code"],
+        tool_error(&leaf_err)["code"],
         "invalid_request",
         "Leaf widget child error must be invalid_request: {leaf_err}"
     );
@@ -1389,7 +1432,7 @@ fn local_mcp_command_batch_chains_revisions_symbolic_refs_and_rejects_forward_re
     .unwrap();
     assert_eq!(bad_batch["result"]["isError"], true, "{bad_batch}");
     assert_eq!(
-        bad_batch["result"]["structuredContent"]["error"]["code"],
+        tool_error(&bad_batch)["code"],
         "invalid_request"
     );
 

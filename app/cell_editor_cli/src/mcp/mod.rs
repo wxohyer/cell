@@ -1,4 +1,4 @@
-//! Unified standard Model Context Protocol (MCP 2025-11-25) stdio server for `cell_editor_cli`.
+//! Unified standard Model Context Protocol (MCP 2026-07-28) stateless stdio server for `cell_editor_cli`.
 //!
 //! Supports all three CLI targets through one protocol transport (`cell_editor_protocol::mcp`):
 //! - `--instance ID` (or default auto-select single running GUI Editor)
@@ -21,7 +21,7 @@ use cell_editor_host::automation::{BridgeError, HostKind};
 use cell_editor_protocol::mcp::{McpServerInfo, McpToolCallError, serve_stdio};
 use std::io::{BufRead, Write};
 
-/// Run the standard MCP stdio loop for the parsed CLI target.
+/// Run the standard MCP 2026-07-28 stdio loop for the parsed CLI target.
 /// stdout is strictly reserved for newline-delimited JSON-RPC 2.0 frames.
 pub fn run_stdio(
     args: &CliArgs,
@@ -55,5 +55,6 @@ pub(super) fn mcp_server_info(mode: &str) -> McpServerInfo {
     McpServerInfo {
         name: format!("cell-editor-cli-{mode}"),
         version: env!("CARGO_PKG_VERSION").into(),
+        description: Some(format!("Cell Editor MCP 2026-07-28 stdio server ({mode})")),
     }
 }

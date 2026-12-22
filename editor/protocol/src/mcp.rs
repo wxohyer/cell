@@ -1,4 +1,4 @@
-//! Standard Model Context Protocol (MCP 2025-11-25) JSON-RPC 2.0 stdio server.
+//! Standard Model Context Protocol (MCP 2026-07-28) stateless JSON-RPC 2.0 stdio server.
 //!
 //! stdout is reserved exclusively for newline-delimited JSON-RPC protocol frames.
 //! Any Host backend (`--instance`, `--session`, or `--project [--write]`) plugs into
@@ -11,12 +11,24 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 
-pub const MCP_PROTOCOL_VERSION: &str = "2025-11-25";
+pub const MCP_PROTOCOL_VERSION: &str = "2026-07-28";
+pub const MCP_META_PROTOCOL_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
+pub const MCP_META_CLIENT_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
+pub const MCP_META_CLIENT_INFO: &str = "io.modelcontextprotocol/clientInfo";
+pub const MCP_META_SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
+
+/// MCP 2026-07-28 standard error code for unsupported protocol version (SEP-2575).
+pub const MCP_ERR_UNSUPPORTED_PROTOCOL_VERSION: i64 = -32022;
+pub const MCP_ERR_CODE_UNKNOWN_TOOL: &str = "unknown_tool";
+
+const DISCOVER_TTL_MS: u64 = 60_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpServerInfo {
     pub name: String,
     pub version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 impl Default for McpServerInfo {
@@ -24,6 +36,7 @@ impl Default for McpServerInfo {
         Self {
             name: "cell-editor-cli".into(),
             version: env!("CARGO_PKG_VERSION").into(),
+            description: Some("Cell Editor MCP 2026-07-28 stdio server".into()),
         }
     }
 }
@@ -57,6 +70,9 @@ impl McpToolCallError {
             details: None,
         }
     }
+    pub fn unknown_tool(name: &str) -> Self {
+        Self::new(MCP_ERR_CODE_UNKNOWN_TOOL, format!("Unknown tool: {name}"))
+    }
     pub fn with_operation(mut self, operation: impl Into<String>) -> Self {
         self.operation = Some(operation.into());
         self
@@ -67,19 +83,27 @@ impl McpToolCallError {
     }
 }
 
-/// Pluggable backend for the unified MCP stdio server.
+/// Pluggable backend for the unified MCP 2026-07-28 stdio server.
 /// Implementations wrap a connected GUI instance, a headless session, or a local
 /// document project, exposing only the tools and resources actually authorized.
 pub trait McpBackend {
     fn server_info(&self) -> McpServerInfo {
         McpServerInfo::default()
     }
-    /// Optional concise server usage instructions surfaced during `initialize`.
+    /// Optional concise server usage instructions surfaced during `server/discover`.
     fn instructions(&self) -> Option<&'static str> {
         None
     }
+    /// Whether the backend's `tools/list` can change dynamically (e.g. after `editor.attach`).
+    fn tools_list_changed(&self) -> bool {
+        false
+    }
+    /// Cache freshness hint in milliseconds for `tools/list` (`uri = None`) or `resources/read`.
+    fn cache_ttl_ms(&self, _uri: Option<&str>) -> u64 {
+        0
+    }
     /// Full MCP tool list (each entry follows MCP Tool schema with `name`,
-    /// `description`, `inputSchema`, and optional `annotations`).
+    /// `description`, `inputSchema`, optional `outputSchema`, and optional `annotations`).
     fn list_tools(&mut self) -> Result<Vec<Value>, McpToolCallError>;
     /// Execute one named tool with JSON object arguments.
     fn call_tool(&mut self, name: &str, arguments: Value) -> Result<Value, McpToolCallError>;
@@ -123,44 +147,63 @@ pub fn tool_spec(
     })
 }
 
+/// Attach a JSON Schema 2020-12 `outputSchema` to a tool descriptor.
+pub fn with_output_schema(mut tool: Value, output_schema: Value) -> Value {
+    if let Some(obj) = tool.as_object_mut() {
+        obj.insert("outputSchema".into(), output_schema);
+    }
+    tool
+}
+
+enum BoundedLine {
+    Eof,
+    Line(String),
+    TooLarge,
+}
+
 fn read_bounded_line(
     input: &mut impl BufRead,
     max_bytes: usize,
-) -> Result<Option<String>, std::io::Error> {
+) -> Result<BoundedLine, std::io::Error> {
     let mut raw = Vec::new();
+    let mut exceeded = false;
     loop {
         let chunk = input.fill_buf()?;
         if chunk.is_empty() {
-            if raw.is_empty() {
-                return Ok(None);
+            if raw.is_empty() && !exceeded {
+                return Ok(BoundedLine::Eof);
             }
             break;
         }
         if let Some(pos) = chunk.iter().position(|&b| b == b'\n') {
-            if raw.len() + pos > max_bytes {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "MCP request exceeds maximum message byte budget",
-                ));
+            if !exceeded {
+                if raw.len() + pos > max_bytes {
+                    exceeded = true;
+                } else {
+                    raw.extend_from_slice(&chunk[..pos]);
+                }
             }
-            raw.extend_from_slice(&chunk[..pos]);
             input.consume(pos + 1);
             break;
         }
-        if raw.len() + chunk.len() > max_bytes {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "MCP request exceeds maximum message byte budget",
-            ));
-        }
         let len = chunk.len();
-        raw.extend_from_slice(chunk);
+        if !exceeded {
+            if raw.len() + len > max_bytes {
+                exceeded = true;
+                raw.clear();
+            } else {
+                raw.extend_from_slice(chunk);
+            }
+        }
         input.consume(len);
+    }
+    if exceeded {
+        return Ok(BoundedLine::TooLarge);
     }
     if raw.last() == Some(&b'\r') {
         raw.pop();
     }
-    String::from_utf8(raw).map(Some).map_err(|_| {
+    String::from_utf8(raw).map(BoundedLine::Line).map_err(|_| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "MCP request is not valid UTF-8",
@@ -188,7 +231,21 @@ fn write_json_line(output: &mut impl Write, payload: &Value) -> Result<(), std::
     output.flush()
 }
 
-fn jsonrpc_ok(id: Value, result: Value) -> Value {
+fn is_valid_request_id(id: &Value) -> bool {
+    id.is_string() || id.is_i64() || id.is_u64()
+}
+
+fn result_meta(info: &McpServerInfo) -> Value {
+    json!({ MCP_META_SERVER_INFO: info })
+}
+
+fn jsonrpc_ok(id: Value, mut result: Value, info: &McpServerInfo) -> Value {
+    if let Some(obj) = result.as_object_mut() {
+        obj.entry("resultType".to_owned())
+            .or_insert_with(|| json!("complete"));
+        obj.entry("_meta".to_owned())
+            .or_insert_with(|| result_meta(info));
+    }
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
 }
 
@@ -198,6 +255,55 @@ fn jsonrpc_err(id: Value, code: i64, message: impl Into<String>) -> Value {
         "id": id,
         "error": { "code": code, "message": message.into() }
     })
+}
+
+fn jsonrpc_err_with_data(id: Value, code: i64, message: impl Into<String>, data: Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": { "code": code, "message": message.into(), "data": data }
+    })
+}
+
+fn validate_request_meta(id: &Value, params: &Value) -> Result<(), Value> {
+    let Some(meta) = params.get("_meta").and_then(Value::as_object) else {
+        return Err(jsonrpc_err(
+            id.clone(),
+            -32602,
+            format!(
+                "MCP {MCP_PROTOCOL_VERSION} requests require params._meta with `{MCP_META_PROTOCOL_VERSION}` and `{MCP_META_CLIENT_CAPABILITIES}`"
+            ),
+        ));
+    };
+    let Some(version) = meta.get(MCP_META_PROTOCOL_VERSION).and_then(Value::as_str) else {
+        return Err(jsonrpc_err(
+            id.clone(),
+            -32602,
+            format!("params._meta[`{MCP_META_PROTOCOL_VERSION}`] must be a string"),
+        ));
+    };
+    if version != MCP_PROTOCOL_VERSION {
+        return Err(jsonrpc_err_with_data(
+            id.clone(),
+            MCP_ERR_UNSUPPORTED_PROTOCOL_VERSION,
+            "Unsupported protocol version",
+            json!({
+                "supported": [MCP_PROTOCOL_VERSION],
+                "requested": version
+            }),
+        ));
+    }
+    if !meta
+        .get(MCP_META_CLIENT_CAPABILITIES)
+        .is_some_and(Value::is_object)
+    {
+        return Err(jsonrpc_err(
+            id.clone(),
+            -32602,
+            format!("params._meta[`{MCP_META_CLIENT_CAPABILITIES}`] must be a JSON object"),
+        ));
+    }
+    Ok(())
 }
 
 fn tool_result_value(result: Result<Value, McpToolCallError>) -> Value {
@@ -241,23 +347,27 @@ fn tool_result_value(result: Result<Value, McpToolCallError>) -> Value {
             let text = serde_json::to_string(&err_json).unwrap_or_else(|_| err.message.clone());
             json!({
                 "content": [{ "type": "text", "text": text }],
-                "structuredContent": { "error": err_json },
                 "isError": true
             })
         }
     }
 }
 
-/// Handle one decoded JSON-RPC message; returns `None` for notifications.
+/// Handle one decoded JSON-RPC 2.0 message under MCP 2026-07-28; returns `None` for notifications.
 pub fn handle_message(backend: &mut dyn McpBackend, message: Value) -> Option<Value> {
     let Some(obj) = message.as_object() else {
-        return Some(jsonrpc_err(Value::Null, -32600, "Invalid Request"));
+        return Some(jsonrpc_err(
+            Value::Null,
+            -32600,
+            "Invalid Request: expected JSON-RPC object (batching is not supported)",
+        ));
     };
     let id = obj.get("id").cloned();
     let is_notification = id.is_none();
     if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        let err_id = id.filter(is_valid_request_id).unwrap_or(Value::Null);
         return Some(jsonrpc_err(
-            id.unwrap_or(Value::Null),
+            err_id,
             -32600,
             "Invalid Request: jsonrpc must be \"2.0\"",
         ));
@@ -270,52 +380,77 @@ pub fn handle_message(backend: &mut dyn McpBackend, message: Value) -> Option<Va
         return if is_notification {
             None
         } else {
-            Some(jsonrpc_err(
-                id.unwrap_or(Value::Null),
-                -32600,
-                "Missing method",
-            ))
+            let err_id = id.filter(is_valid_request_id).unwrap_or(Value::Null);
+            Some(jsonrpc_err(err_id, -32600, "Missing method"))
         };
     };
 
     if is_notification {
-        // Standard MCP notifications (`notifications/initialized`, `notifications/cancelled`, etc.)
+        // MCP 2026-07-28 notifications (e.g. `notifications/cancelled`) produce no response.
         return None;
     }
-    let id = id.unwrap_or(Value::Null);
-    let params = obj.get("params").cloned().unwrap_or_else(|| json!({}));
 
+    let id = match id {
+        Some(v) if is_valid_request_id(&v) => v,
+        _ => {
+            return Some(jsonrpc_err(
+                Value::Null,
+                -32600,
+                "Invalid Request: id must be a string or integer and must not be null",
+            ));
+        }
+    };
+
+    let params = match obj.get("params") {
+        None => json!({}),
+        Some(v) if v.is_object() => v.clone(),
+        Some(_) => {
+            return Some(jsonrpc_err(
+                id,
+                -32602,
+                "Invalid Params: params must be a JSON object",
+            ));
+        }
+    };
+
+    if let Err(err_reply) = validate_request_meta(&id, &params) {
+        return Some(err_reply);
+    }
+
+    let info = backend.server_info();
     let response = match method {
-        "initialize" => {
-            let info = backend.server_info();
-            let negotiated = params
-                .get("protocolVersion")
-                .and_then(Value::as_str)
-                .filter(|v| matches!(*v, "2025-06-18" | "2025-11-25"))
-                .unwrap_or(MCP_PROTOCOL_VERSION);
+        "server/discover" => {
             let has_resources = backend
                 .list_resources()
                 .map(|r| !r.is_empty())
                 .unwrap_or(false);
             let mut capabilities = json!({
-                "tools": { "listChanged": false }
+                "tools": { "listChanged": backend.tools_list_changed() }
             });
             if has_resources {
                 capabilities["resources"] = json!({ "subscribe": false, "listChanged": false });
             }
             let mut result = json!({
-                "protocolVersion": negotiated,
+                "supportedVersions": [MCP_PROTOCOL_VERSION],
                 "capabilities": capabilities,
-                "serverInfo": info
+                "ttlMs": DISCOVER_TTL_MS,
+                "cacheScope": "private"
             });
             if let Some(instructions) = backend.instructions() {
                 result["instructions"] = json!(instructions);
             }
-            jsonrpc_ok(id, result)
+            jsonrpc_ok(id, result, &info)
         }
-        "ping" => jsonrpc_ok(id, json!({})),
         "tools/list" => match backend.list_tools() {
-            Ok(tools) => jsonrpc_ok(id, json!({ "tools": tools })),
+            Ok(tools) => jsonrpc_ok(
+                id,
+                json!({
+                    "tools": tools,
+                    "ttlMs": backend.cache_ttl_ms(None),
+                    "cacheScope": "private"
+                }),
+                &info,
+            ),
             Err(err) => jsonrpc_err(id, -32603, err.message),
         },
         "tools/call" => {
@@ -333,11 +468,23 @@ pub fn handle_message(backend: &mut dyn McpBackend, message: Value) -> Option<Va
                     "tools/call `arguments` must be a JSON object",
                 ));
             }
-            let result = backend.call_tool(name, args);
-            jsonrpc_ok(id, tool_result_value(result))
+            match backend.call_tool(name, args) {
+                Err(err) if err.code == MCP_ERR_CODE_UNKNOWN_TOOL => {
+                    jsonrpc_err(id, -32602, format!("Unknown tool: {name}"))
+                }
+                result => jsonrpc_ok(id, tool_result_value(result), &info),
+            }
         }
         "resources/list" => match backend.list_resources() {
-            Ok(resources) => jsonrpc_ok(id, json!({ "resources": resources })),
+            Ok(resources) => jsonrpc_ok(
+                id,
+                json!({
+                    "resources": resources,
+                    "ttlMs": backend.cache_ttl_ms(None),
+                    "cacheScope": "private"
+                }),
+                &info,
+            ),
             Err(err) => jsonrpc_err(id, -32603, err.message),
         },
         "resources/read" => {
@@ -356,8 +503,11 @@ pub fn handle_message(backend: &mut dyn McpBackend, message: Value) -> Option<Va
                             "uri": uri,
                             "mimeType": mime_type,
                             "text": text
-                        }]
+                        }],
+                        "ttlMs": backend.cache_ttl_ms(Some(uri)),
+                        "cacheScope": "private"
                     }),
+                    &info,
                 ),
                 Err(err) => jsonrpc_err(id, -32602, err.message),
             }
@@ -367,27 +517,42 @@ pub fn handle_message(backend: &mut dyn McpBackend, message: Value) -> Option<Va
     Some(response)
 }
 
-/// Run the newline-delimited JSON-RPC 2.0 MCP loop until EOF on `input`.
+/// Run the newline-delimited JSON-RPC 2.0 MCP 2026-07-28 loop until EOF on `input`.
 pub fn serve_stdio(
     backend: &mut dyn McpBackend,
     input: &mut impl BufRead,
     output: &mut impl Write,
 ) -> Result<(), std::io::Error> {
-    while let Some(line) = read_bounded_line(input, MAX_MESSAGE_BYTES)? {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let reply = match serde_json::from_str::<Value>(trimmed) {
-            Ok(message) => handle_message(backend, message),
-            Err(err) => Some(jsonrpc_err(
-                Value::Null,
-                -32700,
-                format!("Parse error: {err}"),
-            )),
-        };
-        if let Some(payload) = reply {
-            write_json_line(output, &payload)?;
+    loop {
+        match read_bounded_line(input, MAX_MESSAGE_BYTES)? {
+            BoundedLine::Eof => break,
+            BoundedLine::TooLarge => {
+                write_json_line(
+                    output,
+                    &jsonrpc_err(
+                        Value::Null,
+                        -32600,
+                        "MCP request exceeds maximum message byte budget",
+                    ),
+                )?;
+            }
+            BoundedLine::Line(line) => {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let reply = match serde_json::from_str::<Value>(trimmed) {
+                    Ok(message) => handle_message(backend, message),
+                    Err(err) => Some(jsonrpc_err(
+                        Value::Null,
+                        -32700,
+                        format!("Parse error: {err}"),
+                    )),
+                };
+                if let Some(payload) = reply {
+                    write_json_line(output, &payload)?;
+                }
+            }
         }
     }
     Ok(())
@@ -398,23 +563,60 @@ mod tests {
     use super::*;
     use std::io::Cursor;
 
+    fn meta() -> Value {
+        json!({
+            MCP_META_PROTOCOL_VERSION: MCP_PROTOCOL_VERSION,
+            MCP_META_CLIENT_CAPABILITIES: {}
+        })
+    }
+
+    fn req(id: Value, method: &str, mut params: Value) -> Value {
+        if let Some(obj) = params.as_object_mut() {
+            obj.insert("_meta".into(), meta());
+        }
+        json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params
+        })
+    }
+
     struct EchoBackend;
     impl McpBackend for EchoBackend {
+        fn instructions(&self) -> Option<&'static str> {
+            Some("Read cell://capabilities first.")
+        }
+        fn cache_ttl_ms(&self, uri: Option<&str>) -> u64 {
+            if uri == Some("cell://capabilities") {
+                5_000
+            } else {
+                30_000
+            }
+        }
         fn list_tools(&mut self) -> Result<Vec<Value>, McpToolCallError> {
-            Ok(vec![tool_spec(
-                "capabilities.get",
-                "Read backend capabilities",
-                json!({}),
-                &[],
-                true,
-                false,
-                true,
+            Ok(vec![with_output_schema(
+                tool_spec(
+                    "capabilities.get",
+                    "Read backend capabilities",
+                    json!({}),
+                    &[],
+                    true,
+                    false,
+                    true,
+                ),
+                json!({
+                    "type": "object",
+                    "properties": { "mode": { "type": "string" } },
+                    "required": ["mode"]
+                }),
             )])
         }
         fn call_tool(&mut self, name: &str, arguments: Value) -> Result<Value, McpToolCallError> {
             match name {
                 "capabilities.get" => Ok(json!({ "mode": "local", "args": arguments })),
-                _ => Err(McpToolCallError::new("unsupported", "unknown tool")),
+                "fail.exec" => Err(McpToolCallError::new("invalid_request", "bad input")),
+                _ => Err(McpToolCallError::unknown_tool(name)),
             }
         }
         fn list_resources(&mut self) -> Result<Vec<McpResourceSpec>, McpToolCallError> {
@@ -435,22 +637,43 @@ mod tests {
     }
 
     #[test]
-    fn mcp_stdio_handles_initialize_tools_resources_and_errors() {
-        let requests = concat!(
-            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n",
-            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"capabilities.get\",\"arguments\":{}}}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"resources/list\"}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"resources/read\",\"params\":{\"uri\":\"cell://capabilities\"}}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"missing\",\"arguments\":{}}}\n",
-            "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}\n"
-        );
+    fn mcp_2026_07_28_discover_tools_resources_and_errors() {
+        let requests = [
+            req(json!("d-1"), "server/discover", json!({})),
+            req(json!(2), "tools/list", json!({})),
+            req(
+                json!(3),
+                "tools/call",
+                json!({"name": "capabilities.get", "arguments": {}}),
+            ),
+            req(json!(4), "resources/list", json!({})),
+            req(
+                json!(5),
+                "resources/read",
+                json!({"uri": "cell://capabilities"}),
+            ),
+            req(
+                json!(6),
+                "tools/call",
+                json!({"name": "missing", "arguments": {}}),
+            ),
+            req(
+                json!(7),
+                "tools/call",
+                json!({"name": "fail.exec", "arguments": {}}),
+            ),
+            req(json!(8), "initialize", json!({})),
+            req(json!(9), "ping", json!({})),
+        ];
+        let payload: String = requests
+            .iter()
+            .map(|r| format!("{}\n", serde_json::to_string(r).unwrap()))
+            .collect();
         let mut backend = EchoBackend;
         let mut out = Vec::new();
         serve_stdio(
             &mut backend,
-            &mut Cursor::new(requests.as_bytes()),
+            &mut Cursor::new(payload.as_bytes()),
             &mut out,
         )
         .unwrap();
@@ -459,26 +682,132 @@ mod tests {
             .lines()
             .map(|l| serde_json::from_str(l).unwrap())
             .collect();
-        assert_eq!(lines.len(), 7);
-        assert_eq!(lines[0]["result"]["protocolVersion"], MCP_PROTOCOL_VERSION);
+        assert_eq!(lines.len(), 9);
+
+        // server/discover
+        assert_eq!(lines[0]["id"], "d-1");
+        assert_eq!(lines[0]["result"]["resultType"], "complete");
+        assert_eq!(
+            lines[0]["result"]["supportedVersions"],
+            json!([MCP_PROTOCOL_VERSION])
+        );
         assert!(lines[0]["result"]["capabilities"]["resources"].is_object());
+        assert_eq!(lines[0]["result"]["cacheScope"], "private");
+        assert_eq!(lines[0]["result"]["ttlMs"], DISCOVER_TTL_MS);
+        assert_eq!(
+            lines[0]["result"]["instructions"],
+            "Read cell://capabilities first."
+        );
+        assert_eq!(
+            lines[0]["result"]["_meta"][MCP_META_SERVER_INFO]["name"],
+            "cell-editor-cli"
+        );
+
+        // tools/list
+        assert_eq!(lines[1]["result"]["resultType"], "complete");
+        assert_eq!(lines[1]["result"]["ttlMs"], 30_000);
+        assert_eq!(lines[1]["result"]["cacheScope"], "private");
         assert_eq!(lines[1]["result"]["tools"][0]["name"], "capabilities.get");
+        assert!(lines[1]["result"]["tools"][0]["outputSchema"].is_object());
+
+        // tools/call ok
+        assert_eq!(lines[2]["result"]["resultType"], "complete");
         assert_eq!(lines[2]["result"]["isError"], false);
         assert_eq!(lines[2]["result"]["structuredContent"]["mode"], "local");
+
+        // resources/list & resources/read
+        assert_eq!(lines[3]["result"]["resultType"], "complete");
         assert_eq!(
             lines[3]["result"]["resources"][0]["uri"],
             "cell://capabilities"
         );
+        assert_eq!(lines[4]["result"]["ttlMs"], 5_000);
         assert_eq!(
             lines[4]["result"]["contents"][0]["text"],
             r#"{"mode":"local"}"#
         );
-        assert_eq!(lines[5]["result"]["isError"], true);
-        assert_eq!(
-            lines[5]["result"]["structuredContent"]["error"]["code"],
-            "unsupported"
+
+        // unknown tool -> JSON-RPC -32602 protocol error (not isError: true)
+        assert_eq!(lines[5]["error"]["code"], -32602);
+        assert!(
+            lines[5]["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("Unknown tool")
         );
-        assert_eq!(lines[6]["result"], json!({}));
+
+        // execution error -> isError: true without structuredContent
+        assert_eq!(lines[6]["result"]["resultType"], "complete");
+        assert_eq!(lines[6]["result"]["isError"], true);
+        assert!(lines[6]["result"].get("structuredContent").is_none());
+
+        // removed 2025-11-25 methods -> -32601 Method not found
+        assert_eq!(lines[7]["error"]["code"], -32601);
+        assert_eq!(lines[8]["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn enforces_id_meta_version_and_survives_oversized_lines() {
+        let mut backend = EchoBackend;
+
+        // null / float / array id rejected with -32600
+        for bad_id in [Value::Null, json!(1.5), json!([1]), json!(true)] {
+            let reply = handle_message(&mut backend, req(bad_id, "tools/list", json!({}))).unwrap();
+            assert_eq!(reply["error"]["code"], -32600);
+        }
+
+        // batch array rejected with -32600
+        let batch = handle_message(&mut backend, json!([])).unwrap();
+        assert_eq!(batch["error"]["code"], -32600);
+
+        // missing _meta rejected with -32602
+        let no_meta = handle_message(
+            &mut backend,
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}),
+        )
+        .unwrap();
+        assert_eq!(no_meta["error"]["code"], -32602);
+
+        // legacy protocolVersion rejected with -32022 + supported/requested data
+        let old_ver = handle_message(
+            &mut backend,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "server/discover",
+                "params": {
+                    "_meta": {
+                        MCP_META_PROTOCOL_VERSION: "2025-11-25",
+                        MCP_META_CLIENT_CAPABILITIES: {}
+                    }
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(old_ver["error"]["code"], MCP_ERR_UNSUPPORTED_PROTOCOL_VERSION);
+        assert_eq!(
+            old_ver["error"]["data"]["supported"],
+            json!([MCP_PROTOCOL_VERSION])
+        );
+        assert_eq!(old_ver["error"]["data"]["requested"], "2025-11-25");
+
+        // oversized line returns -32600 and server keeps handling next valid request
+        let mut stream = vec![b'x'; MAX_MESSAGE_BYTES + 16];
+        stream.push(b'\n');
+        let next = serde_json::to_string(&req(json!(10), "server/discover", json!({}))).unwrap();
+        stream.extend_from_slice(next.as_bytes());
+        stream.push(b'\n');
+        let mut out = Vec::new();
+        serve_stdio(&mut backend, &mut Cursor::new(stream), &mut out).unwrap();
+        let replies: Vec<Value> = String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(replies.len(), 2);
+        assert_eq!(replies[0]["error"]["code"], -32600);
+        assert_eq!(replies[1]["id"], 10);
+        assert_eq!(replies[1]["result"]["resultType"], "complete");
     }
 
     #[test]
@@ -499,36 +828,5 @@ mod tests {
         assert_eq!(content[1]["type"], "text");
         assert!(result["structuredContent"].get("data_base64").is_none());
         assert_eq!(result["structuredContent"]["width"], 100);
-    }
-
-    #[test]
-    fn handle_message_enforces_jsonrpc_2_0_negotiates_version_and_surfaces_instructions() {
-        struct GuidedBackend;
-        impl McpBackend for GuidedBackend {
-            fn instructions(&self) -> Option<&'static str> {
-                Some("Read cell://recipes/quickstart first.")
-            }
-            fn list_tools(&mut self) -> Result<Vec<Value>, McpToolCallError> {
-                Ok(vec![])
-            }
-            fn call_tool(&mut self, _: &str, _: Value) -> Result<Value, McpToolCallError> {
-                Err(McpToolCallError::new("unsupported", "none"))
-            }
-        }
-
-        let mut backend = GuidedBackend;
-        let bad = handle_message(&mut backend, json!({"id": 1, "method": "ping"})).unwrap();
-        assert_eq!(bad["error"]["code"], -32600);
-
-        let init = handle_message(
-            &mut backend,
-            json!({"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}),
-        )
-        .unwrap();
-        assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
-        assert_eq!(
-            init["result"]["instructions"],
-            "Read cell://recipes/quickstart first."
-        );
     }
 }

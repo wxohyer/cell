@@ -914,21 +914,48 @@ fn sample_atlas(atlas: &UiAtlasPixels, uv: Vec2) -> [f32; 4] {
     if atlas.width == 0 || atlas.height == 0 || atlas.pixels.is_empty() {
         return [1.0; 4];
     }
-    let x = (uv.x.clamp(0.0, 1.0) * (atlas.width.saturating_sub(1)) as f32).round() as u32;
-    let y = (uv.y.clamp(0.0, 1.0) * (atlas.height.saturating_sub(1)) as f32).round() as u32;
     let channels = atlas.pixels.len() / (atlas.width * atlas.height) as usize;
-    let index = ((y * atlas.width + x) as usize) * channels;
-    if channels == 1 {
-        let coverage = atlas.pixels[index] as f32 / 255.0;
-        [coverage, coverage, coverage, coverage]
-    } else {
-        [
-            atlas.pixels[index] as f32 / 255.0,
-            atlas.pixels[index + 1] as f32 / 255.0,
-            atlas.pixels[index + 2] as f32 / 255.0,
-            atlas.pixels[index + 3] as f32 / 255.0,
-        ]
+    if channels == 0 {
+        return [1.0; 4];
     }
+    let max_x = atlas.width.saturating_sub(1) as f32;
+    let max_y = atlas.height.saturating_sub(1) as f32;
+    // Standard GPU texel-center bilinear sampling: texel i has center at (i + 0.5) / N.
+    let fx = (uv.x.clamp(0.0, 1.0) * atlas.width as f32 - 0.5).clamp(0.0, max_x);
+    let fy = (uv.y.clamp(0.0, 1.0) * atlas.height as f32 - 0.5).clamp(0.0, max_y);
+    let x0 = fx.floor() as u32;
+    let y0 = fy.floor() as u32;
+    let x1 = (x0 + 1).min(atlas.width - 1);
+    let y1 = (y0 + 1).min(atlas.height - 1);
+    let tx = fx - x0 as f32;
+    let ty = fy - y0 as f32;
+
+    let fetch = |x: u32, y: u32| -> [f32; 4] {
+        let index = ((y * atlas.width + x) as usize) * channels;
+        if channels == 1 {
+            let coverage = atlas.pixels[index] as f32 / 255.0;
+            [coverage, coverage, coverage, coverage]
+        } else {
+            [
+                atlas.pixels[index] as f32 / 255.0,
+                atlas.pixels[index + 1] as f32 / 255.0,
+                atlas.pixels[index + 2] as f32 / 255.0,
+                atlas.pixels[index + 3] as f32 / 255.0,
+            ]
+        }
+    };
+
+    let c00 = fetch(x0, y0);
+    let c10 = fetch(x1, y0);
+    let c01 = fetch(x0, y1);
+    let c11 = fetch(x1, y1);
+    let mut out = [0.0f32; 4];
+    for i in 0..4 {
+        let top = c00[i] * (1.0 - tx) + c10[i] * tx;
+        let bot = c01[i] * (1.0 - tx) + c11[i] * tx;
+        out[i] = top * (1.0 - ty) + bot * ty;
+    }
+    out
 }
 
 fn blend(destination: &mut [f32; 4], source: [f32; 4]) {
@@ -1119,6 +1146,23 @@ mod tests {
         assert_eq!(hsv_to_rgb(0.0, 1.0, 1.0), [1.0, 0.0, 0.0]);
         assert_eq!(hsv_to_rgb(1.0 / 3.0, 1.0, 1.0), [0.0, 1.0, 0.0]);
         assert_eq!(hsv_to_rgb(2.0 / 3.0, 1.0, 1.0), [0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn sample_atlas_preserves_one_pixel_tall_glyphs_with_texel_center_bilinear() {
+        // 8x8 1-channel atlas with a single 1px-tall horizontal bar at row y=2, x=2..6
+        let mut pixels = vec![0u8; 64];
+        for x in 2..6 {
+            pixels[2 * 8 + x] = 255;
+        }
+        let atlas = UiAtlasPixels { width: 8, height: 8, pixels };
+        // Center of texel (3, 2) is UV ((3.5)/8, (2.5)/8)
+        let sampled = sample_atlas(&atlas, Vec2::new(3.5 / 8.0, 2.5 / 8.0));
+        assert!(
+            sampled[3] > 0.99,
+            "1px-tall glyph at texel center should sample full coverage, got {}",
+            sampled[3]
+        );
     }
 
     #[test]

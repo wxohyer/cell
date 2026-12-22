@@ -884,7 +884,11 @@ impl BackendFace {
             result?;
         }
         let Some(outline) = outlines.get(GlyphId::new(glyph)) else {
-            if glyph == 0 || outlines.format().is_none() {
+            let has_non_outline_glyph_table = outlines.format().is_none()
+                || access.font.table_data(skrifa::Tag::new(b"CBDT")).is_some()
+                || access.font.table_data(skrifa::Tag::new(b"sbix")).is_some()
+                || access.font.table_data(skrifa::Tag::new(b"COLR")).is_some();
+            if glyph == 0 || has_non_outline_glyph_table {
                 return Ok(GlyphOutline {
                     path: BezPath::new(),
                     ink: None,

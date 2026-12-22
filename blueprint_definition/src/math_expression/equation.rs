@@ -159,6 +159,75 @@ impl<'a> Lowerer<'a> {
                 bare_function = false;
                 after_atom = false;
                 continue;
+            } else if self.take("<=")
+                || (self.command() == Some("le") && self.take(r"\le"))
+                || (self.command() == Some("leq") && self.take(r"\leq"))
+            {
+                self.push(Token::Le)?;
+                self.latex.push_str(r"\le ");
+                divisor = false;
+                bare_function = false;
+                after_atom = false;
+                continue;
+            } else if self.take(">=")
+                || (self.command() == Some("ge") && self.take(r"\ge"))
+                || (self.command() == Some("geq") && self.take(r"\geq"))
+            {
+                self.push(Token::Ge)?;
+                self.latex.push_str(r"\ge ");
+                divisor = false;
+                bare_function = false;
+                after_atom = false;
+                continue;
+            } else if self.take("==") {
+                self.push(Token::EqEq)?;
+                self.latex.push('=');
+                divisor = false;
+                bare_function = false;
+                after_atom = false;
+                continue;
+            } else if self.take("!=")
+                || (self.command() == Some("ne") && self.take(r"\ne"))
+                || (self.command() == Some("neq") && self.take(r"\neq"))
+            {
+                self.push(Token::BangEq)?;
+                self.latex.push_str(r"\ne ");
+                divisor = false;
+                bare_function = false;
+                after_atom = false;
+                continue;
+            } else if self.take("<") {
+                self.push(Token::Lt)?;
+                self.latex.push('<');
+                divisor = false;
+                bare_function = false;
+                after_atom = false;
+                continue;
+            } else if self.take(">") {
+                self.push(Token::Gt)?;
+                self.latex.push('>');
+                divisor = false;
+                bare_function = false;
+                after_atom = false;
+                continue;
+            } else if self.take("&&") {
+                self.push(Token::AndAnd)?;
+                self.latex.push_str(r"\&\&");
+                divisor = false;
+                bare_function = false;
+                after_atom = false;
+                continue;
+            } else if self.take("||") {
+                self.push(Token::OrOr)?;
+                self.latex.push_str("||");
+                divisor = false;
+                bare_function = false;
+                after_atom = false;
+                continue;
+            } else if !after_atom && self.take("!") {
+                self.push(Token::Bang)?;
+                self.latex.push('!');
+                continue;
             } else {
                 if after_atom {
                     if bare_function {
@@ -581,4 +650,22 @@ mod tests {
         check("y = pow(x, 3)", &[("x", 2.0)], 8.0);
     }
 
+
+    #[test]
+    fn comparison_operators_work_in_equations() {
+        let eval_eq = |source: &str, vars: &[(&str, f64)], expected: f64| {
+            let expr = MathExpression::parse(source).unwrap_or_else(|e| panic!("{source}: {e}"));
+            assert_eq!(expr.output_type(), MathExprType::Number);
+            let values: Vec<_> = vars.iter().map(|&(_, v)| MathValue::Number(v)).collect();
+            let MathValue::Number(actual) = expr.eval_with_values(&values, || Ok(())).unwrap() else {
+                panic!("{source}");
+            };
+            assert!((actual - expected).abs() < 1e-10, "{source}: got {actual}, want {expected}");
+        };
+        eval_eq("y = select(abs(a) < 0.001, 1, a)", &[("a", 0.0)], 1.0);
+        eval_eq("y = select(abs(a) < 0.001, 1, a)", &[("a", 2.5)], 2.5);
+        eval_eq("y = select(a == 0, b, a)", &[("a", 0.0), ("b", 7.0)], 7.0);
+        eval_eq("y = select(a >= b && b != 0, a, b)", &[("a", 5.0), ("b", 3.0)], 5.0);
+        eval_eq("y = select(a <= b || a > 10, 1, 0)", &[("a", 12.0), ("b", 3.0)], 1.0);
+    }
 }

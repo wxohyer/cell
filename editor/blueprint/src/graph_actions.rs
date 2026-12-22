@@ -116,6 +116,13 @@ impl LiveNode<'_> {
             Self::Editor(n) => n.pin(index).map(|p| p.id.as_ref()),
         }
     }
+    fn pin_flow_direction(&self, index: usize) -> Option<PinDirection> {
+        let pin = match self {
+            Self::Author(n) => n.pin(index)?,
+            Self::Editor(n) => n.pin(index)?,
+        };
+        (pin.data_type == PinType::Flow).then_some(pin.direction)
+    }
 }
 fn live_node<'a>(
     definition: &'a BlueprintDefinition,
@@ -249,11 +256,36 @@ fn resolve_from<'a>(
                 )
             } else if fields.contains_key(&key("behavior.pin_key")) {
                 let pin = text(fields, "behavior.pin_key")?;
-                Some(
-                    (0..current.pin_count())
-                        .find(|i| current.pin_key(*i).is_some_and(|key| key == pin))
-                        .ok_or_else(|| fail("graph alias pin key missing"))?,
-                )
+                let matched = (0..current.pin_count())
+                    .find(|i| current.pin_key(*i).is_some_and(|key| key == pin))
+                    .or_else(|| {
+                        // Accept standard flow aliases ("then" <-> unique Flow Output,
+                        // "exec" <-> unique Flow Input or event Flow Output) when exact key is absent.
+                        let unique_flow = |dir: PinDirection| -> Option<usize> {
+                            let mut matches = (0..current.pin_count())
+                                .filter(|i| current.pin_flow_direction(*i) == Some(dir));
+                            let first = matches.next()?;
+                            if matches.next().is_some() { None } else { Some(first) }
+                        };
+                        match pin {
+                            "then" => unique_flow(PinDirection::Output),
+                            "exec" => unique_flow(PinDirection::Input)
+                                .or_else(|| unique_flow(PinDirection::Output)),
+                            _ => None,
+                        }
+                    });
+                Some(matched.ok_or_else(|| {
+                    let available: Vec<&str> = (0..current.pin_count())
+                        .filter_map(|i| current.pin_key(i))
+                        .collect();
+                    ProjectCommandError::new(
+                        ProjectErrorCode::InvalidRequest,
+                        format!(
+                            "graph alias pin key missing: `{pin}` not in [{}]",
+                            available.join(", ")
+                        ),
+                    )
+                })?)
             } else {
                 None
             };

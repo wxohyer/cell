@@ -6,7 +6,7 @@ use super::AtomClass;
 pub(super) fn classify(character: char) -> AtomClass {
     match character {
         '+' | '-' | '−' | '±' | '∓' | '×' | '·' | '÷' | '⋅' => AtomClass::Binary,
-        '=' | '<' | '>' | '≤' | '≥' | '≠' | '≈' | '≡' | '∈' | '∉' | '→' | '↔' => {
+        '=' | '<' | '>' | '≤' | '≥' | '≠' | '≈' | '≡' | '∈' | '∉' | '→' | '↔' | '⇒' | '⇐' | '⇔' => {
             AtomClass::Relation
         }
         '(' | '[' | '{' => AtomClass::Open,
@@ -50,6 +50,9 @@ pub(super) fn command_symbol(command: &str) -> Option<char> {
         "notin" => '∉',
         "to" | "rightarrow" => '→',
         "leftrightarrow" => '↔',
+        "Rightarrow" | "implies" => '⇒',
+        "Leftarrow" => '⇐',
+        "Leftrightarrow" | "iff" => '⇔',
         "infty" => '∞',
         "partial" => '∂',
         "nabla" => '∇',
@@ -79,4 +82,21 @@ pub(super) fn command_space(command: &str) -> Option<f32> {
         "qquad" => 2.0,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arrow_implication_symbols_supported() {
+        assert_eq!(command_symbol("Rightarrow"), Some('⇒'));
+        assert_eq!(command_symbol("implies"), Some('⇒'));
+        assert_eq!(command_symbol("Leftarrow"), Some('⇐'));
+        assert_eq!(command_symbol("Leftrightarrow"), Some('⇔'));
+        assert_eq!(command_symbol("iff"), Some('⇔'));
+        assert_eq!(classify('⇒'), AtomClass::Relation);
+        assert_eq!(classify('⇐'), AtomClass::Relation);
+        assert_eq!(classify('⇔'), AtomClass::Relation);
+    }
 }

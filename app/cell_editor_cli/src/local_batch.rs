@@ -1334,10 +1334,120 @@ fn resolve_step_value(
     }
 }
 
+fn value_contains_step_ref(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => {
+            map.get("$ref").and_then(Value::as_str).is_some()
+                || map.values().any(value_contains_step_ref)
+        }
+        Value::Array(items) => items.iter().any(value_contains_step_ref),
+        _ => false,
+    }
+}
+
+fn preflight_step_refs(
+    value: &Value,
+    prior_ids: &BTreeSet<String>,
+    step_label: &str,
+) -> Result<(), BridgeError> {
+    match value {
+        Value::Object(map) => {
+            if let Some(target_id) = map.get("$ref").and_then(Value::as_str) {
+                if !prior_ids.contains(target_id) {
+                    return Err(invalid(format!(
+                        "step `{step_label}` preflight failed: `$ref` target `{target_id}` does not match any earlier step id"
+                    )));
+                }
+                return Ok(());
+            }
+            for v in map.values() {
+                preflight_step_refs(v, prior_ids, step_label)?;
+            }
+            Ok(())
+        }
+        Value::Array(items) => {
+            for item in items {
+                preflight_step_refs(item, prior_ids, step_label)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+fn prevalidate_command_batch_steps(steps: &[CommandBatchStep]) -> Result<(), BridgeError> {
+    if steps.len() > MAX_COMMAND_BATCH_STEPS {
+        return Err(invalid(format!(
+            "command.batch exceeds maximum step count: got={}, max={MAX_COMMAND_BATCH_STEPS}",
+            steps.len()
+        )));
+    }
+    let mut prior_ids: BTreeSet<String> = BTreeSet::new();
+    for (idx, step) in steps.iter().enumerate() {
+        let step_label = step
+            .id
+            .clone()
+            .unwrap_or_else(|| format!("step_{idx}"));
+        let cmd_name = step
+            .command
+            .get("command")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                invalid(format!(
+                    "step `{step_label}` preflight failed: `command` object must have a string `command` field"
+                ))
+            })?;
+        if !matches!(
+            cmd_name,
+            "create_asset"
+                | "create_folder"
+                | "rename_entry"
+                | "delete_entries"
+                | "set_entrypoint"
+                | "update_project_settings"
+                | "save_all"
+                | "apply_semantic_action"
+        ) {
+            return Err(invalid(format!(
+                "step `{step_label}` preflight failed: unsupported or unknown local command `{cmd_name}`"
+            )));
+        }
+        preflight_step_refs(&step.command, &prior_ids, &step_label)?;
+        if !value_contains_step_ref(&step.command) {
+            let mut probe = step.command.clone();
+            if cmd_name == "apply_semantic_action" {
+                if let Some(req_obj) = probe.get_mut("request").and_then(Value::as_object_mut) {
+                    if !req_obj.contains_key("request_id") || req_obj["request_id"].is_null() {
+                        req_obj.insert("request_id".into(), json!(next_request_id()));
+                    }
+                    if !req_obj.contains_key("expected_revision")
+                        || req_obj["expected_revision"].is_null()
+                    {
+                        req_obj.insert("expected_revision".into(), json!(0));
+                    }
+                    if !req_obj.contains_key("dry_run") {
+                        req_obj.insert("dry_run".into(), json!(false));
+                    }
+                }
+            }
+            let _: ProjectCommand = serde_json::from_value(probe).map_err(|err| {
+                invalid(format!(
+                    "step `{step_label}` preflight failed before execution: {err}"
+                ))
+            })?;
+        }
+        if let Some(id) = &step.id {
+            prior_ids.insert(id.clone());
+        }
+    }
+    Ok(())
+}
+
 async fn execute_command_batch(
     session: ProjectDocumentProjectHandle,
     request: CommandBatchRequest,
 ) -> Reply {
+    prevalidate_command_batch_steps(&request.steps)?;
     let mut project_rev = session.current_revision()?;
     if project_rev != ProjectRevision::new(request.expected_revision) {
         return Err(BridgeError::new(
@@ -1648,7 +1758,7 @@ fn semantic_name(raw: &str) -> Result<SemanticName, BridgeError> {
         .map_err(|err| invalid(format!("invalid semantic name `{raw}`: {err}")))
 }
 
-fn next_command_id() -> ProjectCommandId {
+pub(crate) fn next_command_id() -> ProjectCommandId {
     format!("projectcmd:{}", uuid::Uuid::new_v4())
         .parse()
         .expect("valid uuid command id")

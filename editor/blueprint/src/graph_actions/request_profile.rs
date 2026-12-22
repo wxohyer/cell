@@ -7,14 +7,31 @@ pub const MAX_REQUEST_BYTES: usize = 256 * 1024;
 fn budget_error() -> ProjectCommandError {
     ProjectCommandError::new(
         ProjectErrorCode::BudgetExceeded,
-        "behavior request exceeds its size or depth limit",
+        format!("behavior request exceeds its size or depth limit (max_bytes={MAX_REQUEST_BYTES})"),
+    )
+}
+fn budget_error_bytes(got: usize) -> ProjectCommandError {
+    ProjectCommandError::new(
+        ProjectErrorCode::BudgetExceeded,
+        format!(
+            "behavior request exceeds its size or depth limit (bytes: got={got}, max={MAX_REQUEST_BYTES})"
+        ),
+    )
+}
+fn budget_error_depth(depth: usize, limit: usize) -> ProjectCommandError {
+    ProjectCommandError::new(
+        ProjectErrorCode::BudgetExceeded,
+        format!(
+            "behavior request exceeds its size or depth limit (depth: got={depth}, max={limit})"
+        ),
     )
 }
 fn span(total: &mut usize, bytes: usize) -> Result<(), ProjectCommandError> {
-    *total = total
-        .checked_add(bytes)
-        .filter(|n| *n <= MAX_REQUEST_BYTES)
-        .ok_or_else(budget_error)?;
+    let next = total.saturating_add(bytes);
+    if total.checked_add(bytes).is_none() || next > MAX_REQUEST_BYTES {
+        return Err(budget_error_bytes(next));
+    }
+    *total = next;
     Ok(())
 }
 fn reference(total: &mut usize, r: &SemanticRef) -> Result<(), ProjectCommandError> {
@@ -34,7 +51,7 @@ fn check_typed(
     total: &mut usize,
 ) -> Result<(), ProjectCommandError> {
     if depth > limit {
-        return Err(budget_error());
+        return Err(budget_error_depth(depth, limit));
     }
     span(total, 1)?;
     match v {

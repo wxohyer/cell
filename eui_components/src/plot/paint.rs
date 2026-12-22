@@ -187,13 +187,14 @@ impl Plot {
                 number(self.view.y[0]),
                 number(self.view.y[1]),
             );
+            let max_text_w = (rect.width() - 30.).max(40.);
             let sz = r
-                .layout_text_with_role(&readout, 10.5, Vec2::ZERO, Some(rect.width() - 24.), FontRole::Monospace)
+                .layout_text_with_role(&readout, 11.5, Vec2::ZERO, Some(max_text_w), FontRole::Monospace)
                 .bounds
                 .size();
             let area = Rect::from_min_max(
                 Vec2::new(rect.min.x + 8., rect.max.y - sz.y - 12.),
-                Vec2::new((rect.min.x + 8. + sz.x + 14.).min(rect.max.x - 8.), rect.max.y - 6.),
+                Vec2::new((rect.min.x + 8. + sz.x + 16.).min(rect.max.x - 8.), rect.max.y - 6.),
             );
             r.draw_rounded_rect_aa(
                 area,
@@ -201,13 +202,14 @@ impl Plot {
                 Some(self.style.background.with_alpha(210)),
                 Some(StrokeStyle::new(self.style.grid.with_alpha(55), 1.)),
             );
-            draw_mono(
-                r,
-                area.min + Vec2::new(7., 3.),
+            let readout_layout = r.layout_text_with_role(
                 &readout,
-                self.style.text.with_alpha(150),
-                10.5,
+                11.5,
+                area.min + Vec2::new(7., 3.),
+                Some((area.width() - 12.).max(24.)),
+                FontRole::Monospace,
             );
+            let _ = r.draw_text_layout(&readout_layout, self.style.text.with_alpha(175));
         }
     }
 
@@ -631,7 +633,7 @@ impl Plot {
             } else {
                 tick_y + 7.
             };
-            draw_mono(r, Vec2::new(left, y), &label, label_color, 10.5);
+            draw_mono(r, Vec2::new(left, y), &label, label_color, 11.5);
         }
         for y in ys {
             // One origin label is enough when both axes cross inside the plot.
@@ -658,7 +660,7 @@ impl Plot {
             } else {
                 (rect.min.x - width - 8.).max(self.bounds.min.x + 4.)
             };
-            draw_mono(r, Vec2::new(left, p.y - 6.), &label, label_color, 10.5);
+            draw_mono(r, Vec2::new(left, p.y - 6.5), &label, label_color, 11.5);
         }
     }
 }

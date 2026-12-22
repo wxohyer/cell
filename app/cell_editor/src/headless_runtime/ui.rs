@@ -29,18 +29,112 @@ impl HeadlessRuntime {
             .map_err(rejected)?;
         let blocked = observation.interaction_blocked
             || live.run.observe().state != cell_runtime::RunState::Running;
-        let nodes=observation.nodes.into_iter().map(|node|{
-            let target=RuntimeObjectRef::from_ui(node.object)?;
-            let parent=node.parent.map(RuntimeObjectRef::from_ui).transpose()?;
-            let value=if node.sensitive {Value::Null}else{match node.value {
-                Some(eui::UiValue::Text(value))=>json!({"kind":"text","value":value}),
-                Some(eui::UiValue::Bool(value))=>json!({"kind":"boolean","value":value}),
-                Some(eui::UiValue::Number(value))=>json!({"kind":"number","value":value}),Some(eui::UiValue::Range{start,end})=>json!({"kind":"range","start":start,"end":end}),None=>Value::Null}};
-            let actions=if blocked||!node.enabled {vec![]}else if !node.visible {node.actions.into_iter().filter(|a| matches!(a, crate::runtime_ui_host::RuntimeUiAutomationActionKind::ScrollIntoView)).map(action_name).collect()}else{node.actions.into_iter().map(action_name).collect()};
-            Ok(json!({"source":node.source,"target":target,"input_generation":node.input_generation,"parent":parent,
-                "tag":node.tag,"label":node.label,"value":value,"sensitive":node.sensitive,"visible":node.visible,"enabled":node.enabled,"focused":node.focused,
-                "bounds":{"x":node.bounds.min.x,"y":node.bounds.min.y,"width":node.bounds.width(),"height":node.bounds.height()},"actions":actions}))
-        }).collect::<Result<Vec<_>,BridgeError>>()?;
+        let raw_nodes = observation.nodes;
+        let vp_w = observation.viewport.x;
+        let vp_h = observation.viewport.y;
+        let parent_map: std::collections::HashMap<_, _> = raw_nodes
+            .iter()
+            .filter_map(|n| n.parent.map(|p| (n.object, p)))
+            .collect();
+        let bounds_map: std::collections::HashMap<_, _> = raw_nodes
+            .iter()
+            .map(|n| (n.object, n.bounds))
+            .collect();
+        let is_ancestor = |anc, mut cur| -> bool {
+            while let Some(&p) = parent_map.get(&cur) {
+                if p == anc {
+                    return true;
+                }
+                cur = p;
+            }
+            false
+        };
+        let nodes = raw_nodes
+            .iter()
+            .map(|node| {
+                let target = RuntimeObjectRef::from_ui(node.object)?;
+                let parent = node.parent.map(RuntimeObjectRef::from_ui).transpose()?;
+                let value = if node.sensitive {
+                    Value::Null
+                } else {
+                    match &node.value {
+                        Some(eui::UiValue::Text(value)) => json!({"kind":"text","value":value}),
+                        Some(eui::UiValue::Bool(value)) => json!({"kind":"boolean","value":value}),
+                        Some(eui::UiValue::Number(value)) => json!({"kind":"number","value":value}),
+                        Some(eui::UiValue::Range { start, end }) => {
+                            json!({"kind":"range","start":start,"end":end})
+                        }
+                        None => Value::Null,
+                    }
+                };
+                let b = node.bounds;
+                let in_viewport = b.width() > 0.5
+                    && b.height() > 0.5
+                    && b.min.x >= -0.5
+                    && b.min.y >= -0.5
+                    && b.max.x <= vp_w + 0.5
+                    && b.max.y <= vp_h + 0.5;
+                let in_parent = node
+                    .parent
+                    .and_then(|pid| bounds_map.get(&pid))
+                    .map(|pb| {
+                        b.min.x >= pb.min.x - 1.0
+                            && b.min.y >= pb.min.y - 1.0
+                            && b.max.x <= pb.max.x + 1.0
+                            && b.max.y <= pb.max.y + 1.0
+                    })
+                    .unwrap_or(true);
+                let cx = (b.min.x + b.max.x) * 0.5;
+                let cy = (b.min.y + b.max.y) * 0.5;
+                let occluded = node.visible
+                    && b.width() > 0.5
+                    && b.height() > 0.5
+                    && raw_nodes.iter().any(|other| {
+                        other.object != node.object
+                            && other.visible
+                            && other.bounds.width() > 0.5
+                            && other.bounds.height() > 0.5
+                            && !is_ancestor(other.object, node.object)
+                            && !is_ancestor(node.object, other.object)
+                            && cx >= other.bounds.min.x
+                            && cx <= other.bounds.max.x
+                            && cy >= other.bounds.min.y
+                            && cy <= other.bounds.max.y
+                    });
+                let hit_testable = node.visible && node.enabled && in_viewport && in_parent && !occluded;
+                let actions = if blocked || !node.enabled {
+                    vec![]
+                } else if !node.visible {
+                    node.actions
+                        .iter()
+                        .copied()
+                        .filter(|a| matches!(a, crate::runtime_ui_host::RuntimeUiAutomationActionKind::ScrollIntoView))
+                        .map(action_name)
+                        .collect()
+                } else {
+                    node.actions.iter().copied().map(action_name).collect()
+                };
+                Ok(json!({
+                    "source": node.source,
+                    "target": target,
+                    "input_generation": node.input_generation,
+                    "parent": parent,
+                    "tag": node.tag,
+                    "label": node.label,
+                    "value": value,
+                    "sensitive": node.sensitive,
+                    "visible": node.visible,
+                    "enabled": node.enabled,
+                    "focused": node.focused,
+                    "in_viewport": in_viewport,
+                    "in_parent": in_parent,
+                    "occluded": occluded,
+                    "hit_testable": hit_testable,
+                    "bounds": {"x": b.min.x, "y": b.min.y, "width": b.width(), "height": b.height()},
+                    "actions": actions
+                }))
+            })
+            .collect::<Result<Vec<_>, BridgeError>>()?;
         Ok(
             json!({"owner":owner,"asset":observation.asset.asset,"generation":observation.generation,"region":observation.region,
             "region_generation":observation.region_generation,"viewport":{"width":observation.viewport.x,"height":observation.viewport.y},"interaction_blocked":blocked,"nodes":nodes,"private_widget_ids_available":false}),

@@ -244,7 +244,16 @@ impl LocalProjectMcpBackend {
                 .map_err(bridge_to_mcp_error)
             }
             "project.save" => {
-                self.run_document_command(Command::ProjectSave, None, Some(arguments))
+                let mut save_args = arguments.clone();
+                if let Some(map) = save_args.as_object_mut() {
+                    if !map.contains_key("command_id") || map["command_id"].is_null() {
+                        map.insert(
+                            "command_id".to_owned(),
+                            json!(crate::local_batch::next_command_id()),
+                        );
+                    }
+                }
+                self.run_document_command(Command::ProjectSave, None, Some(&save_args))
             }
             "command.result.get" => {
                 let req = obj.get("request").ok_or_else(|| {
@@ -596,9 +605,9 @@ impl McpBackend for LocalProjectMcpBackend {
                     "Explicitly save author changes through ProjectDocumentSession.",
                     json!({
                         "expected_revision": {"type": "integer", "minimum": 0},
-                        "command_id": {"type": "string"}
+                        "command_id": {"type": "string", "description": "Optional idempotency command_id (auto-generated if omitted)."}
                     }),
-                    &["expected_revision", "command_id"],
+                    &["expected_revision"],
                     false,
                     true,
                     false,

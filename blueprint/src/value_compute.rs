@@ -447,19 +447,59 @@ fn format_text(template: &str, replacements: &[String]) -> Result<String, String
     let mut result = String::new();
     let mut literal_start = 0;
     for (start, _) in template.match_indices('{') {
-        let tail = &template[start + 1..];
-        let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
-        if tail.as_bytes().get(digits) != Some(&b'}') || (digits > 1 && tail.starts_with('0')) {
+        if start < literal_start {
             continue;
         }
+        let tail = &template[start + 1..];
+        let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 || (digits > 1 && tail.starts_with('0')) {
+            continue;
+        }
+        let after_idx = &tail[digits..];
+        let (precision, closing_offset) = if after_idx.starts_with('}') {
+            (None, digits + 1)
+        } else if let Some(spec_tail) = after_idx.strip_prefix(":.") {
+            let p_digits = spec_tail.bytes().take_while(u8::is_ascii_digit).count();
+            let after_p = &spec_tail[p_digits..];
+            let (has_f, close_ch) = if let Some(rest) = after_p.strip_prefix('f') {
+                (1, rest.as_bytes().first().copied())
+            } else {
+                (0, after_p.as_bytes().first().copied())
+            };
+            if p_digits == 0 || close_ch != Some(b'}') {
+                continue;
+            }
+            let Ok(prec) = spec_tail[..p_digits].parse::<usize>() else {
+                continue;
+            };
+            (Some(prec.min(12)), digits + 2 + p_digits + has_f + 1)
+        } else {
+            continue;
+        };
         if let Some(replacement) = tail[..digits]
             .parse::<usize>()
             .ok()
             .and_then(|index| replacements.get(index))
         {
             append_format_text(&mut result, &template[literal_start..start])?;
-            append_format_text(&mut result, replacement)?;
-            literal_start = start + 1 + digits + 1;
+            if let Some(prec) = precision {
+                if let Ok(num) = replacement.trim().parse::<f64>() {
+                    if num.is_finite() {
+                        let factor = 10f64.powi(prec as i32);
+                        let rounded = (num * factor).round() / factor;
+                        let clean = if rounded == 0.0 { 0.0 } else { rounded };
+                        let formatted = format!("{clean:.prec$}");
+                        append_format_text(&mut result, &formatted)?;
+                    } else {
+                        append_format_text(&mut result, replacement)?;
+                    }
+                } else {
+                    append_format_text(&mut result, replacement)?;
+                }
+            } else {
+                append_format_text(&mut result, replacement)?;
+            }
+            literal_start = start + 1 + closing_offset;
         }
     }
     append_format_text(&mut result, &template[literal_start..])?;
@@ -477,4 +517,16 @@ fn append_format_text(result: &mut String, part: &str) -> Result<(), String> {
     }
     result.push_str(part);
     Ok(())
+}
+
+#[cfg(test)]
+mod format_text_tests {
+    use super::format_text;
+
+    #[test]
+    fn format_text_precision_specifiers() {
+        let args = ["3.1415926".to_owned(), "-0.0001".to_owned(), "abc".to_owned()];
+        assert_eq!(format_text("val={0:.2}, z={1:.2f}, s={2:.2}", &args).unwrap(), "val=3.14, z=0.00, s=abc");
+        assert_eq!(format_text("raw={0}, int={0:.0}", &args).unwrap(), "raw=3.1415926, int=3");
+    }
 }

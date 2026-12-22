@@ -391,6 +391,9 @@ impl MathExpression {
         };
         let root_ty = checker.infer(root)?;
         let output_type = root_ty.unwrap_or(MathExprType::Number);
+        if equation.is_some() && output_type != MathExprType::Number {
+            return Err("数学等式结果必须是数值".into());
+        }
         let input_types = checker.input_types;
         let inputs = parser
             .input_names
@@ -1136,11 +1139,7 @@ impl Parser<'_> {
     }
 
     fn parse_expression(&mut self, depth: usize) -> Result<usize, String> {
-        if self.equation {
-            self.parse_additive(depth)
-        } else {
-            self.parse_or(depth)
-        }
+        self.parse_or(depth)
     }
 
     // 等式只在实际进入子表达式时增加深度，程序式维持原来的预算。
@@ -1150,10 +1149,11 @@ impl Parser<'_> {
 
     fn parse_or(&mut self, depth: usize) -> Result<usize, String> {
         Self::check_depth(depth)?;
-        let mut lhs = self.parse_xor(depth + 1)?;
+        let next = self.precedence_depth(depth);
+        let mut lhs = self.parse_xor(next)?;
         while matches!(self.peek(), Some(Token::OrOr)) {
             self.pos += 1;
-            let rhs = self.parse_xor(depth + 1)?;
+            let rhs = self.parse_xor(next)?;
             lhs = self.push_node(ExprNode::Binary {
                 op: BinaryOp::Or,
                 lhs,
@@ -1165,10 +1165,11 @@ impl Parser<'_> {
 
     fn parse_xor(&mut self, depth: usize) -> Result<usize, String> {
         Self::check_depth(depth)?;
-        let mut lhs = self.parse_and(depth + 1)?;
+        let next = self.precedence_depth(depth);
+        let mut lhs = self.parse_and(next)?;
         while matches!(self.peek(), Some(Token::Caret)) {
             self.pos += 1;
-            let rhs = self.parse_and(depth + 1)?;
+            let rhs = self.parse_and(next)?;
             lhs = self.push_node(ExprNode::Binary {
                 op: BinaryOp::Xor,
                 lhs,
@@ -1180,10 +1181,11 @@ impl Parser<'_> {
 
     fn parse_and(&mut self, depth: usize) -> Result<usize, String> {
         Self::check_depth(depth)?;
-        let mut lhs = self.parse_equality(depth + 1)?;
+        let next = self.precedence_depth(depth);
+        let mut lhs = self.parse_equality(next)?;
         while matches!(self.peek(), Some(Token::AndAnd)) {
             self.pos += 1;
-            let rhs = self.parse_equality(depth + 1)?;
+            let rhs = self.parse_equality(next)?;
             lhs = self.push_node(ExprNode::Binary {
                 op: BinaryOp::And,
                 lhs,
@@ -1195,14 +1197,15 @@ impl Parser<'_> {
 
     fn parse_equality(&mut self, depth: usize) -> Result<usize, String> {
         Self::check_depth(depth)?;
-        let mut lhs = self.parse_relational(depth + 1)?;
+        let next = self.precedence_depth(depth);
+        let mut lhs = self.parse_relational(next)?;
         while let Some(op) = match self.peek() {
             Some(Token::EqEq) => Some(BinaryOp::Eq),
             Some(Token::BangEq) => Some(BinaryOp::Ne),
             _ => None,
         } {
             self.pos += 1;
-            let rhs = self.parse_relational(depth + 1)?;
+            let rhs = self.parse_relational(next)?;
             lhs = self.push_node(ExprNode::Binary { op, lhs, rhs })?;
         }
         Ok(lhs)
@@ -1210,7 +1213,8 @@ impl Parser<'_> {
 
     fn parse_relational(&mut self, depth: usize) -> Result<usize, String> {
         Self::check_depth(depth)?;
-        let mut lhs = self.parse_additive(depth + 1)?;
+        let next = self.precedence_depth(depth);
+        let mut lhs = self.parse_additive(next)?;
         while let Some(op) = match self.peek() {
             Some(Token::Lt) => Some(BinaryOp::Lt),
             Some(Token::Gt) => Some(BinaryOp::Gt),
@@ -1219,7 +1223,7 @@ impl Parser<'_> {
             _ => None,
         } {
             self.pos += 1;
-            let rhs = self.parse_additive(depth + 1)?;
+            let rhs = self.parse_additive(next)?;
             lhs = self.push_node(ExprNode::Binary { op, lhs, rhs })?;
         }
         Ok(lhs)

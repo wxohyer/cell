@@ -9,9 +9,9 @@ use eui::{UiFrame, UiRuntime};
 use math::Vec2;
 use render::{ActivityTransition, FramePolicy, FrameScheduler};
 use winit::dpi::{LogicalSize, PhysicalSize};
-use winit::window::CursorIcon as WinitCursorIcon;
 #[cfg(not(target_arch = "wasm32"))]
 use winit::event_loop::ControlFlow;
+use winit::window::CursorIcon as WinitCursorIcon;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
@@ -146,6 +146,7 @@ mod tests {
             fn process_frame(&mut self, frame: UiFrame, _: Vec2) -> FrameOutput {
                 FrameOutput {
                     mesh: frame.mesh,
+                    overlay_mesh: frame.overlay_mesh,
                     mesh_changed: frame.mesh_changed,
                 }
             }
@@ -388,6 +389,7 @@ mod tests {
             fn process_frame(&mut self, frame: UiFrame, _: Vec2) -> FrameOutput {
                 FrameOutput {
                     mesh: frame.mesh,
+                    overlay_mesh: frame.overlay_mesh,
                     mesh_changed: frame.mesh_changed,
                 }
             }

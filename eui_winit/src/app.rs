@@ -5,7 +5,9 @@ use std::sync::Arc;
 use eui::{SharedUiMesh, UiFrame, UiRuntime};
 use input::{InputConfig, InputFrame, UiInputFrame};
 use math::Vec2;
-use render::core::frame_resources::{FrameDemand, FrameResourceBudget, FrameResourceLimits, FrameResourceStats};
+use render::core::frame_resources::{
+    FrameDemand, FrameResourceBudget, FrameResourceLimits, FrameResourceStats,
+};
 use render::{FramePolicy, UiDebugMode, UiRenderStats};
 use wgpu::Color;
 
@@ -267,7 +269,10 @@ impl WindowSpec {
         self.title_bar_style_for(PlatformCapabilities::current())
     }
 
-    pub(crate) fn title_bar_style_for(&self, capabilities: PlatformCapabilities) -> WindowTitleBarStyle {
+    pub(crate) fn title_bar_style_for(
+        &self,
+        capabilities: PlatformCapabilities,
+    ) -> WindowTitleBarStyle {
         if self.title_bar_style == WindowTitleBarStyle::Overlay
             && !capabilities.supports_title_bar_overlay()
         {
@@ -744,4 +749,3 @@ pub(crate) fn route_accessibility_actions(
         app.perform_accessibility_action_after_input(request, event_count);
     }
 }
-

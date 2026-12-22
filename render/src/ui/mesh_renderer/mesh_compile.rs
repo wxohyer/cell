@@ -117,11 +117,15 @@ fn append_compiled_ui_mesh(out: &mut CompiledUiMesh, mesh: &UiMesh, image_base: 
             }
         } else {
             out.primitive_ranges
-                .extend(mesh.primitive_ranges().iter().map(|range| UiPrimitiveRange {
-                    kind: range.kind,
-                    index_start: range.index_start + index_offset,
-                    index_count: range.index_count,
-                }));
+                .extend(
+                    mesh.primitive_ranges()
+                        .iter()
+                        .map(|range| UiPrimitiveRange {
+                            kind: range.kind,
+                            index_start: range.index_start + index_offset,
+                            index_count: range.index_count,
+                        }),
+                );
             let glyph_count = mesh.glyphs.len() as u32 * 6;
             if glyph_count > 0 {
                 out.primitive_ranges.push(UiPrimitiveRange {
@@ -363,8 +367,6 @@ pub(super) fn atlas_region_bytes(
 pub(super) fn buffer_capacity(required: u64) -> u64 {
     required.max(256).next_power_of_two()
 }
-
-
 
 #[cfg(test)]
 mod live_region_tests {

@@ -854,9 +854,8 @@ impl UiMeshRenderer {
         if !Arc::ptr_eq(ctx.device_resources(), &self.scope.domain) {
             return Err(ResourceBudgetError::WrongDomain);
         }
-        let overlay = overlay.filter(|overlay| {
-            !overlay.is_empty() || !overlay.post_process.effects.is_empty()
-        });
+        let overlay = overlay
+            .filter(|overlay| !overlay.is_empty() || !overlay.post_process.effects.is_empty());
         if let Some(overlay) = overlay {
             if !overlay.post_process.effects.is_empty() {
                 let mut merged = mesh.post_process.clone();
@@ -1051,5 +1050,4 @@ impl UiMeshRenderer {
     pub fn vector_errors(&self) -> &[String] {
         &self.vector_errors
     }
-
 }

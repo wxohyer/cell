@@ -616,7 +616,7 @@ mod setup_and_uploads;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use mesh_compile::{CompiledUiMesh, compile_ui_mesh};
+pub(crate) use mesh_compile::{CompiledUiMesh, compile_ui_mesh, compile_ui_mesh_pair};
 use mesh_compile::{
     UiRenderPlanStats, atlas_region_bytes, buffer_capacity, ui_render_stats, write_buffer_delta,
 };

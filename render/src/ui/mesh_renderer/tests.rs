@@ -1,8 +1,8 @@
 //! UI 网格渲染器与网格编译的单元测试。
 
 use super::{
-    GpuVertex, ScreenUniform, UiDebugMode, UiPrimitiveKind, UiPrimitiveRange,
-    UiRenderPlanStats, buffer_capacity, compile_ui_mesh, surface_encoded_clear_color,
+    GpuVertex, ScreenUniform, UiDebugMode, UiPrimitiveKind, UiPrimitiveRange, UiRenderPlanStats,
+    buffer_capacity, compile_ui_mesh, compile_ui_mesh_pair, surface_encoded_clear_color,
     ui_render_stats,
 };
 use cell_graphics::{GlyphQuad, UiMeshBuilder, Vertex};
@@ -226,9 +226,6 @@ fn compile_ui_mesh_pair_matches_appended_mesh_compile() {
 
     // Every resolved triangle vertex position must match exactly in painter order.
     for (pair_idx, exp_idx) in paired.indices.iter().zip(&expected.indices) {
-        assert_eq!(
-            paired.vertices[*pair_idx as usize],
-            expected.vertices[*exp_idx as usize]
-        );
+        assert!(paired.vertices[*pair_idx as usize] == expected.vertices[*exp_idx as usize]);
     }
 }

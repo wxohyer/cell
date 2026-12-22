@@ -10,7 +10,10 @@ use crate::web_host::{clear_startup_status, set_startup_status};
 use super::HostState;
 
 impl<'a, U: EuiApplication> HostState<'a, U> {
-    pub(super) fn take_font_error(&mut self, input: Option<&InputFrame>) -> Option<eui::FontLoadError> {
+    pub(super) fn take_font_error(
+        &mut self,
+        input: Option<&InputFrame>,
+    ) -> Option<eui::FontLoadError> {
         ui_font_preparation::take_font_error(
             &mut self.app,
             input.map(InputFrame::ui),
@@ -125,5 +128,4 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         #[cfg(target_arch = "wasm32")]
         clear_startup_status();
     }
-
 }

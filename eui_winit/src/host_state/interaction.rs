@@ -7,21 +7,19 @@ use eui::CursorIcon;
 use input::InputFrame;
 use math::Vec2;
 use render::{UiDebugMode, frame_time_seconds};
-use winit::{
-    dpi::{LogicalPosition, LogicalSize},
-    event::WindowEvent,
-};
 #[cfg(not(target_arch = "wasm32"))]
 use winit::event::{ElementState, MouseButton};
 #[cfg(not(target_arch = "wasm32"))]
 use winit::event_loop::ControlFlow;
-
-use crate::app::{
-    EuiApplication, accessibility_changed, route_accessibility_actions,
+use winit::{
+    dpi::{LogicalPosition, LogicalSize},
+    event::WindowEvent,
 };
+
+use crate::app::{EuiApplication, accessibility_changed, route_accessibility_actions};
+use crate::frame_admission::map_cursor;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{app::WindowChromeHitTest, frame_admission::window_event_needs_ui_frame};
-use crate::frame_admission::map_cursor;
 use crate::{input_trace, ui_font_preparation};
 #[cfg(target_os = "macos")]
 use crate::{macos_drawable_recovery, macos_titlebar_zoom};
@@ -398,7 +396,6 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         log::debug!(target: "cell_host_trace", "window={:?} uploaded mesh_bytes={} atlas_bytes={}", self.window.id(), self.renderer.current_frame_stats(false).mesh_upload_bytes, self.renderer.current_frame_stats(false).atlas_upload_bytes);
     }
 
-
     pub(super) fn apply_cursor(&mut self, cursor: CursorIcon) {
         if self.cursor_icon == Some(cursor) {
             return;
@@ -426,5 +423,4 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             self.window.set_ime_allowed(false);
         }
     }
-
 }

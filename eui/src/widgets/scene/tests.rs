@@ -3148,3 +3148,82 @@ fn keyboard_context_query_reports_focus_scopes_without_redirecting_their_focused
     );
     assert_eq!(runtime.scene().focused_widget(), Some(field));
 }
+
+#[test]
+fn overlay_clear_and_updates_preserve_shared_base_mesh_without_corrupting_retained_frame() {
+    let mut root = Panel::new();
+    root.push(Button::new("Base button"));
+    let drawer = Drawer::new(Box::new(Button::new("Animated portal")));
+    let drawer_id = drawer.id();
+    root.push(drawer);
+    let mut scene = UiScene::new(root);
+    let size = Vec2::new(640.0, 360.0);
+    scene.update(size, UiInput::default());
+
+    scene
+        .widget_mut(drawer_id)
+        .and_then(|widget| widget.as_any_mut().downcast_mut::<Drawer>())
+        .expect("drawer")
+        .set_open(true);
+    let first = scene.update(
+        size,
+        UiInput {
+            delta_seconds: 1.0 / 60.0,
+            ..UiInput::default()
+        },
+    );
+    let base_ptr = Arc::clone(&scene.cached_base_mesh);
+    assert!(!first.timings.base_mesh_reused);
+    assert!(!Arc::ptr_eq(&first.mesh, &base_ptr));
+
+    let next = scene.update(
+        size,
+        UiInput {
+            delta_seconds: 1.0 / 60.0,
+            ..UiInput::default()
+        },
+    );
+    assert!(next.timings.base_mesh_reused);
+    assert!(Arc::ptr_eq(&scene.cached_base_mesh, &base_ptr));
+    assert!(!Arc::ptr_eq(&next.mesh, &first.mesh));
+    assert!(!Arc::ptr_eq(&next.mesh, &base_ptr));
+    assert!(next.mesh.vertices.len() >= base_ptr.vertices.len());
+}
+
+#[test]
+fn noop_pointer_move_inside_same_widget_does_not_dirty_widget_index() {
+    let mut root = Panel::new();
+    let button_id = root.push(Button::new("Target"));
+    let mut scene = UiScene::new(root);
+    let size = Vec2::new(320.0, 200.0);
+    scene.update(size, UiInput::default());
+    let bounds = scene.widget(button_id).expect("button exists").bounds();
+    let inside_a = bounds.min + Vec2::new(4.0, 4.0);
+    let inside_b = bounds.min + Vec2::new(8.0, 4.0);
+
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: inside_a,
+                pressed: false,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+    assert!(!scene.widget_index_dirty);
+
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: inside_b,
+                pressed: false,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+    assert!(!scene.widget_index_dirty);
+}

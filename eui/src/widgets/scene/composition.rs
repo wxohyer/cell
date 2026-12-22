@@ -607,7 +607,7 @@ impl UiScene {
             || exported_overlay_dirty
             || self.surface_composition_dirty
             || crate::renderer::validate_mesh(
-                &self.cached_mesh,
+                &self.cached_base_mesh,
                 self.resources.font.borrow().texture_version(),
                 Some(self.resources.images.borrow().texture_version()),
             )
@@ -705,9 +705,7 @@ impl UiScene {
             let (base_mesh, export_mesh) = renderer.into_surface_meshes();
             self.surfaces.set_root_export_base(export_mesh);
             self.cached_base_checkpoint = Some(base_mesh.checkpoint());
-            self.cached_mesh = Arc::new(base_mesh);
-        } else if let Some(checkpoint) = self.cached_base_checkpoint {
-            Arc::make_mut(&mut self.cached_mesh).truncate(checkpoint);
+            self.cached_base_mesh = Arc::new(base_mesh);
         }
 
         let mut exported_overlays = None;
@@ -729,28 +727,61 @@ impl UiScene {
             let overlay_mesh = renderer.into_mesh();
             let font_version = font.texture_version();
             let image_version = Some(images.texture_version());
-            let cached = Arc::make_mut(&mut self.cached_mesh);
-            if !crate::renderer::mesh_sampling_current(cached, font_version, image_version) {
-                crate::renderer::rebase_mesh(cached, font_version, image_version)
-                    .expect("base mesh was validated before composition");
-            }
-            cached.append(&overlay_mesh);
-            exported_overlays = Some(overlay_mesh);
-        } else {
-            let font_version = font.texture_version();
-            let image_version = Some(images.texture_version());
-            if !crate::renderer::mesh_sampling_current(
-                &self.cached_mesh,
+            let rebased_base = if !crate::renderer::mesh_sampling_current(
+                &self.cached_base_mesh,
                 font_version,
                 image_version,
             ) {
                 crate::renderer::rebase_mesh(
-                    Arc::make_mut(&mut self.cached_mesh),
+                    Arc::make_mut(&mut self.cached_base_mesh),
+                    font_version,
+                    image_version,
+                )
+                .expect("base mesh was validated before composition");
+                true
+            } else {
+                false
+            };
+            if overlay_mesh.is_empty() && overlay_mesh.post_process.effects.is_empty() {
+                self.cached_mesh = Arc::clone(&self.cached_base_mesh);
+            } else {
+                // Only reuse cached_mesh storage in place when it already holds the
+                // current un-rebased base mesh and is uniquely owned by the scene.
+                let reused_buffer = if !base_dirty
+                    && !rebased_base
+                    && !Arc::ptr_eq(&self.cached_mesh, &self.cached_base_mesh)
+                    && let Some(checkpoint) = self.cached_base_checkpoint
+                    && let Some(cached) = Arc::get_mut(&mut self.cached_mesh)
+                {
+                    cached.truncate(checkpoint);
+                    cached.append(&overlay_mesh);
+                    true
+                } else {
+                    false
+                };
+                if !reused_buffer {
+                    let mut composed = (*self.cached_base_mesh).clone();
+                    composed.append(&overlay_mesh);
+                    self.cached_mesh = Arc::new(composed);
+                }
+                exported_overlays = Some(overlay_mesh);
+            }
+        } else {
+            let font_version = font.texture_version();
+            let image_version = Some(images.texture_version());
+            if !crate::renderer::mesh_sampling_current(
+                &self.cached_base_mesh,
+                font_version,
+                image_version,
+            ) {
+                crate::renderer::rebase_mesh(
+                    Arc::make_mut(&mut self.cached_base_mesh),
                     font_version,
                     image_version,
                 )
                 .expect("base mesh was validated before composition");
             }
+            self.cached_mesh = Arc::clone(&self.cached_base_mesh);
         }
         self.root.mark_clean();
         self.cached_portal_owners = portal_owners;

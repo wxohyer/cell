@@ -162,19 +162,21 @@ impl<'a> Renderer<'a> {
     ) -> Result<(), StaleMeshError> {
         let (clip_min, clip_max) = clip_bounds(self.current_clip());
         let builder = &mut self.builder;
-        self.font.with_layout_pixel_uvs(layout, |view| {
-            view.for_each(|glyph, uv_min, uv_max| {
-                builder.add_glyph(GlyphQuad {
-                    min: glyph.rect.min,
-                    max: glyph.rect.max,
-                    uv_min,
-                    uv_max,
-                    color,
-                    clip_min,
-                    clip_max,
+        self.font
+            .with_layout_pixel_uvs(layout, |view| {
+                view.for_each(|glyph, uv_min, uv_max| {
+                    builder.add_glyph(GlyphQuad {
+                        min: glyph.rect.min,
+                        max: glyph.rect.max,
+                        uv_min,
+                        uv_max,
+                        color,
+                        clip_min,
+                        clip_max,
+                    });
                 });
-            });
-        }).map_err(StaleMeshError::from)
+            })
+            .map_err(StaleMeshError::from)
     }
 
     /// 按默认字体请求布局并提交文本；准备失败由图集错误锁存阻止整候选输出。
@@ -251,6 +253,11 @@ impl<'a> Renderer<'a> {
                 clip_max,
             });
         }
+    }
+
+    /// 返回当前字体上下文的逻辑测量戳，供控件复用 `MeasuredText`。
+    pub(crate) fn measurement_stamp(&self) -> crate::font::MeasurementStamp {
+        self.font.measurement_stamp()
     }
 
     /// 通过 Scene 持有的同一服务完成逻辑布局，不准备像素。

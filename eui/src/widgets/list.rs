@@ -633,8 +633,18 @@ impl Widget for ListView {
             );
         }
 
+        let cull = !renderer.is_recording_widgets();
+        let cull_margin = Vec2::splat(32.0);
         for (index, item) in self.items.iter().enumerate() {
             if let Some(rect) = self.item_bounds.get(index).copied() {
+                if cull
+                    && !renderer.is_rect_visible(Rect::from_min_max(
+                        rect.min - cull_margin,
+                        rect.max + cull_margin,
+                    ))
+                {
+                    continue;
+                }
                 let mut highlight = if self.selected == Some(index) {
                     Some(self.style.selected_color)
                 } else if self.hovered == Some(index) {
@@ -1125,5 +1135,30 @@ mod tests {
         list.advance_motion(0.06, MotionTheme::default());
         assert_eq!(list.invalidation(), WidgetInvalidation::Paint);
         assert!(list.needs_frame());
+    }
+
+    #[test]
+    fn list_view_culls_offscreen_rows_against_active_clip() {
+        let mut list = ListView::new();
+        let mut last_id = Uuid::nil();
+        for i in 0..40 {
+            last_id = list.add_item(ListItem::new(format!("Row {i}")));
+        }
+        list.layout(Vec2::ZERO, Vec2::new(240.0, 1600.0));
+        list.set_selected(Some(last_id));
+
+        let mut atlas = crate::FontAtlas::default();
+        let mut full_renderer = Renderer::new(&mut atlas, None);
+        list.render(&mut full_renderer);
+        let full_mesh = full_renderer.into_mesh();
+
+        let mut clipped_renderer = Renderer::new(&mut atlas, None);
+        clipped_renderer.push_clip(Rect::from_min_max(Vec2::ZERO, Vec2::new(240.0, 100.0)));
+        list.render(&mut clipped_renderer);
+        clipped_renderer.pop_clip();
+        let clipped_mesh = clipped_renderer.into_mesh();
+
+        assert!(clipped_mesh.glyphs.len() < full_mesh.glyphs.len());
+        assert!(clipped_mesh.vertices.len() < full_mesh.vertices.len());
     }
 }

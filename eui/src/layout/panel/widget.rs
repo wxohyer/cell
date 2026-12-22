@@ -832,12 +832,23 @@ impl Widget for Panel {
         let viewport_width = self.viewport.max.x - self.viewport.min.x;
         let viewport_height = self.viewport.max.y - self.viewport.min.y;
         let use_clip = viewport_width > 0.0 && viewport_height > 0.0;
+        let cull = use_clip && !renderer.is_recording_widgets();
+        let cull_margin = Vec2::splat(32.0);
         let paint_flow_children = |renderer: &mut Renderer| {
             for child in &self.children {
                 if !child.visibility().is_visible()
                     || child.layout_participation() == LayoutParticipation::Overlay
                 {
                     continue;
+                }
+                if cull {
+                    let bounds = child.bounds();
+                    if !renderer.is_rect_visible(Rect::from_min_max(
+                        bounds.min - cull_margin,
+                        bounds.max + cull_margin,
+                    )) {
+                        continue;
+                    }
                 }
                 renderer.render_widget(child.as_ref());
             }

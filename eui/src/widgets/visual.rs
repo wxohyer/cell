@@ -1,6 +1,59 @@
 //! 交互控件共享的内部视觉插值辅助函数。
 
+use crate::font::{FontLoadError, FontRequest, MeasuredText, TextLayoutOptions};
 use math::{Color32, CornerRadii, Rect, Rgba, Vec2};
+use std::{cell::RefCell, sync::Arc};
+
+/// 控件私有的单槽 `MeasuredText` 缓存；按文本、字号、字体请求、布局选项与测量戳校验命中。
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CachedMeasuredText {
+    entry: RefCell<Option<CachedMeasuredTextEntry>>,
+}
+
+#[derive(Clone, Debug)]
+struct CachedMeasuredTextEntry {
+    text: String,
+    font_size_bits: u32,
+    request: FontRequest,
+    options: TextLayoutOptions,
+    measured: Arc<MeasuredText>,
+}
+
+impl CachedMeasuredText {
+    pub(crate) fn get_or_measure(
+        &self,
+        renderer: &mut crate::Renderer,
+        text: &str,
+        font_size: f32,
+        options: TextLayoutOptions,
+        request: &FontRequest,
+    ) -> Result<Arc<MeasuredText>, FontLoadError> {
+        let stamp = renderer.measurement_stamp();
+        let font_size_bits = font_size.to_bits();
+        if let Some(cached) = self.entry.borrow().as_ref()
+            && cached.measured.stamp == stamp
+            && cached.font_size_bits == font_size_bits
+            && cached.text == text
+            && cached.options == options
+            && cached.request == *request
+        {
+            return Ok(Arc::clone(&cached.measured));
+        }
+        let measured = renderer.measure_text_with_request(text, font_size, options, request)?;
+        if measured.is_reusable() {
+            *self.entry.borrow_mut() = Some(CachedMeasuredTextEntry {
+                text: text.to_owned(),
+                font_size_bits,
+                request: request.clone(),
+                options,
+                measured: Arc::clone(&measured),
+            });
+        } else {
+            self.entry.borrow_mut().take();
+        }
+        Ok(measured)
+    }
+}
 
 pub(crate) fn lerp_color(from: Color32, to: Color32, amount: f32) -> Color32 {
     let from = Rgba::from(from).to_array();
@@ -90,5 +143,32 @@ mod tests {
         draw_focus_ring(&mut renderer, rect, radii, accent, 2.0, 2.0, 1.0);
         let mesh = renderer.into_mesh();
         assert!(!mesh.vertices.is_empty());
+    }
+
+    #[test]
+    fn cached_measured_text_reuses_arc_and_invalidates_on_key_change() {
+        let mut atlas = crate::FontAtlas::default();
+        let mut renderer = crate::Renderer::new(&mut atlas, None);
+        let cache = CachedMeasuredText::default();
+        let request = FontRequest::default();
+        let options = TextLayoutOptions::default();
+
+        let first = cache
+            .get_or_measure(&mut renderer, "Hello", 14.0, options, &request)
+            .expect("measure first");
+        let second = cache
+            .get_or_measure(&mut renderer, "Hello", 14.0, options, &request)
+            .expect("measure cached");
+        assert!(Arc::ptr_eq(&first, &second));
+
+        let resized = cache
+            .get_or_measure(&mut renderer, "Hello", 16.0, options, &request)
+            .expect("measure resized");
+        assert!(!Arc::ptr_eq(&first, &resized));
+
+        let changed = cache
+            .get_or_measure(&mut renderer, "World", 16.0, options, &request)
+            .expect("measure changed");
+        assert!(!Arc::ptr_eq(&resized, &changed));
     }
 }

@@ -44,6 +44,7 @@ pub struct Button {
     style: ButtonStyle,
     bounds: Rect,
     text_origin: Vec2,
+    label_cache: super::visual::CachedMeasuredText,
     interaction: PressableState,
     enabled: bool,
     loading: bool,
@@ -80,6 +81,7 @@ impl Button {
             style: ButtonStyle::from_theme(&Theme::default()),
             bounds: Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0)),
             text_origin: Vec2::new(0.0, 0.0),
+            label_cache: super::visual::CachedMeasuredText::default(),
             interaction: PressableState::default(),
             enabled: true,
             loading: false,
@@ -821,30 +823,34 @@ impl Widget for Button {
         } else if let Some(icon) = &self.icon {
             renderer.draw_icon(icon, self.icon_bounds, visual.text_color);
         }
-        let mut layout = renderer.layout_text_with_request(
-            &self.label,
-            self.style.font_size,
-            self.text_origin,
-            None,
-            &crate::FontRequest::default().with_weight(self.style.font_weight),
-        );
-        if let Some(first) = layout.glyphs.first() {
-            let mut min_y = first.rect.min.y;
-            let mut max_y = first.rect.max.y;
-            for glyph in &layout.glyphs {
-                min_y = min_y.min(glyph.rect.min.y);
-                max_y = max_y.max(glyph.rect.max.y);
+        if !self.label.is_empty() {
+            let request = crate::FontRequest::default().with_weight(self.style.font_weight);
+            if let Ok(measured) = self.label_cache.get_or_measure(
+                renderer,
+                &self.label,
+                self.style.font_size,
+                crate::font::TextLayoutOptions::default(),
+                &request,
+            ) {
+                let mut min_y = f32::INFINITY;
+                let mut max_y = f32::NEG_INFINITY;
+                for glyph in &measured.glyphs {
+                    if let Some(rect) = glyph.paint_rect {
+                        min_y = min_y.min(rect.min.y);
+                        max_y = max_y.max(rect.max.y);
+                    }
+                }
+                let origin = if min_y.is_finite() {
+                    Vec2::new(
+                        self.text_origin.x,
+                        (self.bounds.min.y + self.bounds.max.y - min_y - max_y) * 0.5,
+                    )
+                } else {
+                    self.text_origin
+                };
+                let _ = renderer.draw_measured_text(&measured, origin, visual.text_color);
             }
-            let dy = (self.bounds.min.y + self.bounds.max.y - min_y - max_y) * 0.5;
-            for glyph in &mut layout.glyphs {
-                glyph.rect.min.y += dy;
-                glyph.rect.max.y += dy;
-            }
-            layout.origin.y += dy;
-            layout.bounds.min.y += dy;
-            layout.bounds.max.y += dy;
         }
-        let _ = renderer.draw_text_layout(&layout, visual.text_color);
         renderer.pop_clip();
     }
 

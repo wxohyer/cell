@@ -145,6 +145,7 @@ pub struct UiScene {
     focus: FocusManager,
     overlays: OverlayManager,
     cached_mesh: SharedUiMesh,
+    cached_base_mesh: SharedUiMesh,
     cached_base_checkpoint: Option<UiMeshCheckpoint>,
     surfaces: crate::surface::UiSurfaces,
     surface_composition_dirty: bool,
@@ -369,6 +370,7 @@ impl UiScene {
     ) -> Self {
         let theme = Theme::default();
         let icon_dpr = font.borrow().scale_factor();
+        let empty_mesh = Arc::new(UiMesh::default());
         let mut scene = Self {
             root,
             widget_index: WidgetTreeIndex::default(),
@@ -377,7 +379,8 @@ impl UiScene {
             resources: SceneResourceCache::new(font, images, icon_dpr),
             focus: FocusManager::default(),
             overlays: OverlayManager::default(),
-            cached_mesh: Arc::new(UiMesh::default()),
+            cached_mesh: Arc::clone(&empty_mesh),
+            cached_base_mesh: empty_mesh,
             cached_base_checkpoint: None,
             surfaces: Default::default(),
             surface_composition_dirty: false,

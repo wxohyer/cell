@@ -1341,6 +1341,7 @@ fn value_contains_step_ref(value: &Value) -> bool {
                 || map.values().any(value_contains_step_ref)
         }
         Value::Array(items) => items.iter().any(value_contains_step_ref),
+        Value::String(s) => s.contains("${"),
         _ => false,
     }
 }

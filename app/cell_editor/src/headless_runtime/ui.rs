@@ -51,7 +51,8 @@ impl HeadlessRuntime {
         };
         let nodes = raw_nodes
             .iter()
-            .map(|node| {
+            .enumerate()
+            .map(|(idx, node)| {
                 let target = RuntimeObjectRef::from_ui(node.object)?;
                 let parent = node.parent.map(RuntimeObjectRef::from_ui).transpose()?;
                 let value = if node.sensitive {
@@ -89,7 +90,7 @@ impl HeadlessRuntime {
                 let occluded = node.visible
                     && b.width() > 0.5
                     && b.height() > 0.5
-                    && raw_nodes.iter().any(|other| {
+                    && raw_nodes[idx + 1..].iter().any(|other| {
                         other.object != node.object
                             && other.visible
                             && other.bounds.width() > 0.5

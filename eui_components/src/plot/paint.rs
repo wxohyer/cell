@@ -199,9 +199,10 @@ impl Plot {
                 if hovered {
                     r.draw_rounded_rect_aa(*btn, 7., Some(self.style.text.with_alpha(26)), None);
                 }
+                let font_size = if idx == 2 { 16.0 } else { 14.0 };
                 let layout = r.layout_text_with_role(
                     glyph,
-                    13.5,
+                    font_size,
                     Vec2::ZERO,
                     Some(28.),
                     FontRole::Monospace,
@@ -211,8 +212,13 @@ impl Plot {
                     btn.min.x + (btn.width() - sz.x) * 0.5,
                     btn.min.y + (btn.height() - sz.y) * 0.5 - 1.,
                 );
-                let positioned =
-                    r.layout_text_with_role(glyph, 13.5, origin, Some(28.), FontRole::Monospace);
+                let positioned = r.layout_text_with_role(
+                    glyph,
+                    font_size,
+                    origin,
+                    Some(28.),
+                    FontRole::Monospace,
+                );
                 let color = if hovered {
                     self.style.text
                 } else {
@@ -377,15 +383,17 @@ impl Plot {
                 let runs = screen_runs(segment, rect, self.view);
                 // 仅主曲线铺真顶点色纵向渐变填充（轴边 α 0.15 → ±300px 消散到 0.015）；
                 // 参数曲线（非 x 单调）跳过填充以防自交。
+                // 使用仅按 x 裁剪、y 钳到视口上下边的投影，避免曲线探出视口底部/顶部时出现垂直断崖。
                 if fill && morph::is_monotonic_x(segment) {
-                    for run in &runs {
-                        paint_area_fill(r, run, baseline, color);
+                    for run in area_fill_runs(segment, rect, self.view) {
+                        paint_area_fill(r, &run, baseline, color);
                     }
                 }
                 for run in &runs {
-                    // 深色主题曲线微光层：同路径 +5px、α ≈ 0.13。
+                    // 深色主题双层极柔和微光，模拟平滑光晕而非硬边轮廓。
                     if dark && glow {
-                        stroke_round(r, run, color.with_alpha(33), width + 5.0);
+                        stroke_round(r, run, color.with_alpha(8), width + 5.5);
+                        stroke_round(r, run, color.with_alpha(18), width + 2.4);
                     }
                     stroke_round(r, run, color, width);
                 }
@@ -613,21 +621,26 @@ impl Plot {
         };
         let row_texts: Vec<(Color32, String)> = probe_rows
             .iter()
-            .map(|(color, label, world, _)| (*color, format!("{label} = {}", number(world.y))))
+            .map(|(color, label, world, _)| {
+                let short = truncate_chars(label, 18);
+                (*color, format!("{short} = {}", number(world.y)))
+            })
             .collect();
+        let max_line_w = (rect.width() - 48.).clamp(120., 280.);
         let mut max_w = r
-            .layout_text_with_role(&header, 11., Vec2::ZERO, Some(220.), FontRole::Monospace)
+            .layout_text_with_role(&header, 11., Vec2::ZERO, None, FontRole::Monospace)
             .bounds
             .width();
         for (_, text) in &row_texts {
             max_w = max_w.max(
-                r.layout_text_with_role(text, 11., Vec2::ZERO, Some(220.), FontRole::Monospace)
+                r.layout_text_with_role(text, 11., Vec2::ZERO, None, FontRole::Monospace)
                     .bounds
                     .width(),
             );
         }
-        let w = max_w + 26.;
-        let line_h = 16.;
+        max_w = max_w.min(max_line_w);
+        let w = max_w + 30.;
+        let line_h = 17.;
         let h = 10. + line_h * (1 + row_texts.len()) as f32;
         // 卡片跟随光标（更稳定，避免多曲线跨度大时卡片远离视线），并自动翻面避开四边与浮层控件。
         let safe_top = if self.tick_placement == PlotTickPlacement::Axes && !self.series.is_empty()
@@ -646,7 +659,8 @@ impl Plot {
             (p.x - 16. - w).max(rect.min.x + 8.)
         } else {
             p.x + 16.
-        };
+        }
+        .min((rect.max.x - w - 8.).max(rect.min.x + 8.));
         let top = (p.y - h - 12.)
             .min((safe_bottom - h).max(safe_top))
             .max(safe_top);
@@ -657,6 +671,7 @@ impl Plot {
             Some(self.style.background.with_alpha(242)),
             Some(StrokeStyle::new(self.style.grid, 1.)),
         );
+        r.push_clip(area);
         if probe_rows.is_empty() {
             r.draw_circle(
                 Vec2::new(area.min.x + 10., area.min.y + h / 2.),
@@ -664,7 +679,7 @@ impl Plot {
                 Some(self.accent),
                 None,
             );
-            draw_mono(
+            draw_mono_unwrapped(
                 r,
                 area.min + Vec2::new(18., 5.),
                 &header,
@@ -672,7 +687,7 @@ impl Plot {
                 11.,
             );
         } else {
-            draw_mono(
+            draw_mono_unwrapped(
                 r,
                 area.min + Vec2::new(10., 5.),
                 &header,
@@ -687,7 +702,7 @@ impl Plot {
                     Some(*color),
                     None,
                 );
-                draw_mono(
+                draw_mono_unwrapped(
                     r,
                     Vec2::new(area.min.x + 20., ry),
                     text,
@@ -696,6 +711,7 @@ impl Plot {
                 );
             }
         }
+        r.pop_clip();
     }
 
     fn paint_tick_labels(&self, r: &mut Renderer, rect: Rect, xs: &[f64], ys: &[f64]) {
@@ -788,6 +804,21 @@ fn draw_mono(r: &mut Renderer, origin: Vec2, text: &str, color: Color32, size: f
     let _ = r.draw_text_layout(&layout, color);
 }
 
+fn draw_mono_unwrapped(r: &mut Renderer, origin: Vec2, text: &str, color: Color32, size: f32) {
+    let layout = r.layout_text_with_role(text, size, origin, None, FontRole::Monospace);
+    let _ = r.draw_text_layout(&layout, color);
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    let mut chars = text.chars();
+    let prefix: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{prefix}…")
+    } else {
+        prefix
+    }
+}
+
 fn draw_grid_line(r: &mut Renderer, rect: Rect, pos: f32, vertical: bool, color: Color32) {
     let aligned = pos.floor() + 0.5;
     let (a, b) = if vertical {
@@ -846,6 +877,90 @@ fn dashed_line(r: &mut Renderer, a: Vec2, b: Vec2, color: Color32) {
         );
         t += 9.;
     }
+}
+
+/// 面积填充专用投影：仅按 x 裁剪到视口，y 越界时在上下边精确插入交点并沿边界贴合，
+/// 彻底消除曲线探出视口底部/顶部时的垂直断崖。
+fn area_fill_runs(segment: &[PlotPoint], rect: Rect, view: PlotView) -> Vec<Vec<Vec2>> {
+    let x_span = view.x[1] - view.x[0];
+    let y_span = view.y[1] - view.y[0];
+    if x_span <= 0. || y_span <= 0. {
+        return Vec::new();
+    }
+    let project = |x: f64, y: f64| -> Vec2 {
+        let sx = rect.min.x + ((x - view.x[0]) / x_span) as f32 * rect.width();
+        let sy = (rect.max.y - ((y - view.y[0]) / y_span) as f32 * rect.height())
+            .clamp(rect.min.y, rect.max.y);
+        Vec2::new(sx, sy)
+    };
+    let mut runs = Vec::new();
+    let mut current: Vec<Vec2> = Vec::new();
+    for pair in segment.windows(2) {
+        let (mut a, mut b) = (pair[0], pair[1]);
+        if !a.x.is_finite() || !a.y.is_finite() || !b.x.is_finite() || !b.y.is_finite() {
+            if current.len() >= 2 {
+                runs.push(std::mem::take(&mut current));
+            } else {
+                current.clear();
+            }
+            continue;
+        }
+        if (a.x < view.x[0] && b.x < view.x[0]) || (a.x > view.x[1] && b.x > view.x[1]) {
+            if current.len() >= 2 {
+                runs.push(std::mem::take(&mut current));
+            } else {
+                current.clear();
+            }
+            continue;
+        }
+        let dx = b.x - a.x;
+        if dx.abs() > f64::EPSILON {
+            if a.x < view.x[0] {
+                let t = (view.x[0] - a.x) / dx;
+                a = PlotPoint::new(view.x[0], a.y + (b.y - a.y) * t);
+            } else if a.x > view.x[1] {
+                let t = (view.x[1] - a.x) / dx;
+                a = PlotPoint::new(view.x[1], a.y + (b.y - a.y) * t);
+            }
+            let dx2 = b.x - a.x;
+            if dx2.abs() > f64::EPSILON {
+                if b.x < view.x[0] {
+                    let t = (view.x[0] - a.x) / dx2;
+                    b = PlotPoint::new(view.x[0], a.y + (b.y - a.y) * t);
+                } else if b.x > view.x[1] {
+                    let t = (view.x[1] - a.x) / dx2;
+                    b = PlotPoint::new(view.x[1], a.y + (b.y - a.y) * t);
+                }
+            }
+        }
+        // 若 y 跨过视口上下边界，按 t 递增插入精确边界交点以保持斜率完全贴合曲线。
+        let mut ts = Vec::with_capacity(4);
+        ts.push(0.0f64);
+        let dy = b.y - a.y;
+        if dy.abs() > f64::EPSILON {
+            for edge in [view.y[0], view.y[1]] {
+                let t = (edge - a.y) / dy;
+                if t > 1e-6 && t < 1.0 - 1e-6 {
+                    ts.push(t);
+                }
+            }
+        }
+        ts.push(1.0f64);
+        ts.sort_by(|u, v| u.total_cmp(v));
+        for t in ts {
+            let pt = project(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+            if current
+                .last()
+                .is_none_or(|last| (*last - pt).length_squared() > 1e-4)
+            {
+                current.push(pt);
+            }
+        }
+    }
+    if current.len() >= 2 {
+        runs.push(current);
+    }
+    runs
 }
 
 /// 把一段采样曲线裁剪投影成连续屏幕折线段（断点处分开）。

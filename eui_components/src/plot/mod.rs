@@ -543,6 +543,9 @@ impl Plot {
         Ok(())
     }
     pub fn set_aspect(&mut self, aspect: PlotAspect) -> Result<(), PlotError> {
+        if self.aspect == aspect {
+            return Ok(());
+        }
         if aspect == PlotAspect::EqualUnits && matches!(self.zoom_axes, PlotAxes::X | PlotAxes::Y) {
             return Err(PlotError("single-axis zoom conflicts with equal units"));
         }

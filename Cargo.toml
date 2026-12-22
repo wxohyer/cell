@@ -83,6 +83,7 @@ members = [
     "examples/eui/workbench",
     "examples/eui/widgets",
     "examples/eui/plot",
+    "examples/plot_studio",
 ]
 resolver = "3"
 

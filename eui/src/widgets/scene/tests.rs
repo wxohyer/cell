@@ -3191,6 +3191,56 @@ fn overlay_clear_and_updates_preserve_shared_base_mesh_without_corrupting_retain
 }
 
 #[test]
+fn split_mesh_overlay_animation_reuses_base_arc_with_zero_clone() {
+    let mut root = Panel::new();
+    root.push(Button::new("Base button"));
+    let drawer = Drawer::new(Box::new(Button::new("Animated portal")));
+    let drawer_id = drawer.id();
+    root.push(drawer);
+    let mut scene = UiScene::new(root);
+    scene.set_split_mesh_output(true);
+    let size = Vec2::new(640.0, 360.0);
+    scene.update(size, UiInput::default());
+
+    scene
+        .widget_mut(drawer_id)
+        .and_then(|widget| widget.as_any_mut().downcast_mut::<Drawer>())
+        .expect("drawer")
+        .set_open(true);
+    let first = scene.update(
+        size,
+        UiInput {
+            delta_seconds: 1.0 / 60.0,
+            ..UiInput::default()
+        },
+    );
+    assert!(first.overlay_mesh.is_some());
+    assert!(!first.timings.base_mesh_reused);
+
+    // Hold `first` alive across the next overlay animation frame; `mesh` (base)
+    // must remain pointer-identical with zero CPU clone.
+    let next = scene.update(
+        size,
+        UiInput {
+            delta_seconds: 1.0 / 60.0,
+            ..UiInput::default()
+        },
+    );
+    assert!(next.timings.base_mesh_reused);
+    assert!(Arc::ptr_eq(&first.mesh, &next.mesh));
+    assert!(next.overlay_mesh.is_some());
+    assert!(!Arc::ptr_eq(
+        first.overlay_mesh.as_ref().unwrap(),
+        next.overlay_mesh.as_ref().unwrap()
+    ));
+
+    let composed = next.compose_mesh();
+    let expected_vertices =
+        next.mesh.vertices.len() + next.overlay_mesh.as_ref().unwrap().vertices.len();
+    assert_eq!(composed.vertices.len(), expected_vertices);
+}
+
+#[test]
 fn noop_pointer_move_inside_same_widget_does_not_dirty_widget_index() {
     let mut root = Panel::new();
     let button_id = root.push(Button::new("Target"));

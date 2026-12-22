@@ -4,7 +4,7 @@
 pub(super) struct UiFontPreparation {
     error: Option<eui::FontLoadError>,
     recovery_attempted: bool,
-    pub(super) deferred_upload: Option<eui::SharedUiMesh>,
+    pub(super) deferred_upload: Option<(eui::SharedUiMesh, Option<eui::SharedUiMesh>)>,
     replacement_prepared: bool,
 }
 impl UiFontPreparation {

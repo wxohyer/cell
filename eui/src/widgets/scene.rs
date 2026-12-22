@@ -146,6 +146,8 @@ pub struct UiScene {
     overlays: OverlayManager,
     cached_mesh: SharedUiMesh,
     cached_base_mesh: SharedUiMesh,
+    cached_overlay_mesh: Option<SharedUiMesh>,
+    split_mesh_output: bool,
     cached_base_checkpoint: Option<UiMeshCheckpoint>,
     surfaces: crate::surface::UiSurfaces,
     surface_composition_dirty: bool,
@@ -217,6 +219,8 @@ pub(crate) enum UiFocusRequest {
 #[derive(Clone, Debug, Default)]
 pub struct UiFrame {
     pub mesh: SharedUiMesh,
+    /// 拆分输出模式下独立携带的浮层网格；默认合并模式下为 `None`。
+    pub overlay_mesh: Option<SharedUiMesh>,
     /// `mesh` 是否已重建，而非直接共享场景缓存。
     pub mesh_changed: bool,
     /// 至少一个控件仍需后续帧完成过渡时为 true。
@@ -265,6 +269,19 @@ pub(super) struct FrameRoutingScratch {
 }
 
 impl UiFrame {
+    /// 返回包含基础层与浮层的合并网格；无独立浮层时零拷贝复用 `mesh`。
+    pub fn compose_mesh(&self) -> SharedUiMesh {
+        let Some(overlay) = &self.overlay_mesh else {
+            return Arc::clone(&self.mesh);
+        };
+        if overlay.is_empty() && overlay.post_process.effects.is_empty() {
+            return Arc::clone(&self.mesh);
+        }
+        let mut combined = (*self.mesh).clone();
+        combined.append(overlay);
+        Arc::new(combined)
+    }
+
     /// 仅在实际移除该受保护输入项的更新中为 true，也包括拒绝或取消的项。
     /// 这不表示作者修改已被接受。
     pub fn contains_semantics_dispatch(&self, ticket: &crate::SemanticsDispatchTicket) -> bool {
@@ -381,6 +398,8 @@ impl UiScene {
             overlays: OverlayManager::default(),
             cached_mesh: Arc::clone(&empty_mesh),
             cached_base_mesh: empty_mesh,
+            cached_overlay_mesh: None,
+            split_mesh_output: false,
             cached_base_checkpoint: None,
             surfaces: Default::default(),
             surface_composition_dirty: false,
@@ -839,6 +858,21 @@ impl UiScene {
         // 非整数 DPI 变化可能影响依赖字体的固有几何。
         self.last_size = None;
         true
+    }
+
+    /// 启用后，`UiFrame::mesh` 仅携带基础层，`UiFrame::overlay_mesh` 独立携带浮层，
+    /// 浮层动画帧无需在 CPU 侧克隆基础网格（需配合支持双网格的宿主/渲染器使用）。
+    pub fn set_split_mesh_output(&mut self, enabled: bool) {
+        if self.split_mesh_output != enabled {
+            self.split_mesh_output = enabled;
+            self.cached_final_composition = None;
+            self.dirty = true;
+        }
+    }
+
+    /// 查询是否启用基础/浮层双网格拆分输出。
+    pub fn split_mesh_output(&self) -> bool {
+        self.split_mesh_output
     }
 
     /// 读取图标准备和字体使用的设备像素倍率。

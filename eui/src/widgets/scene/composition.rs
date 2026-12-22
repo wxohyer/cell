@@ -743,8 +743,15 @@ impl UiScene {
                 false
             };
             if overlay_mesh.is_empty() && overlay_mesh.post_process.effects.is_empty() {
+                self.cached_overlay_mesh = None;
                 self.cached_mesh = Arc::clone(&self.cached_base_mesh);
+            } else if self.split_mesh_output {
+                let shared_overlay = Arc::new(overlay_mesh);
+                self.cached_overlay_mesh = Some(Arc::clone(&shared_overlay));
+                self.cached_mesh = Arc::clone(&self.cached_base_mesh);
+                exported_overlays = Some(shared_overlay);
             } else {
+                self.cached_overlay_mesh = None;
                 // Only reuse cached_mesh storage in place when it already holds the
                 // current un-rebased base mesh and is uniquely owned by the scene.
                 let reused_buffer = if !base_dirty
@@ -764,7 +771,7 @@ impl UiScene {
                     composed.append(&overlay_mesh);
                     self.cached_mesh = Arc::new(composed);
                 }
-                exported_overlays = Some(overlay_mesh);
+                exported_overlays = Some(Arc::new(overlay_mesh));
             }
         } else {
             let font_version = font.texture_version();
@@ -781,6 +788,7 @@ impl UiScene {
                 )
                 .expect("base mesh was validated before composition");
             }
+            self.cached_overlay_mesh = None;
             self.cached_mesh = Arc::clone(&self.cached_base_mesh);
         }
         self.root.mark_clean();
@@ -796,7 +804,7 @@ impl UiScene {
                 Rect::from_min_max(Vec2::ZERO, size),
                 surface_dpr,
                 &self.cached_mesh,
-                exported_overlays.as_ref(),
+                exported_overlays.as_deref(),
                 composition.font,
                 composition.images,
                 self.resources.paint_resource_revision,

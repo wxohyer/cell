@@ -148,6 +148,7 @@ impl UiScene {
             self.last_base_mesh_reused = true;
             let mut frame = UiFrame {
                 mesh: Arc::clone(&self.cached_mesh),
+                overlay_mesh: self.cached_overlay_mesh.clone(),
                 mesh_changed: false,
                 animations_active: false,
                 timings: UiFrameTimings {
@@ -1278,6 +1279,7 @@ impl UiScene {
             self.defer_embedded_paint(paint_owners, observation_current);
         } else {
             frame.mesh = self.render_after_layout(paint_owners);
+            frame.overlay_mesh = self.cached_overlay_mesh.clone();
         }
         frame.mesh_changed = input_mesh_changed || !self.last_mesh_reused;
         frame.timings.mesh_rebuilt = input_mesh_changed || (!defer_paint && frame.mesh_changed);

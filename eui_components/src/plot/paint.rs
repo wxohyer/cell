@@ -13,26 +13,34 @@ impl Plot {
             self.bounds,
             self.corner_radius,
             Some(self.style.background),
-            None,
+            Some(StrokeStyle::new(self.style.grid.with_alpha(55), 1.)),
         );
         let rect = self.plot_rect();
         if rect.width() <= 1. || rect.height() <= 1. {
             return;
         }
         r.push_clip(self.bounds);
-        self.paint_legend(r);
         let (xs, x_step) = ticks(self.view.x, rect.width() as f64);
         let (ys, y_step) = ticks(self.view.y, rect.height() as f64);
+        if self.tick_placement == PlotTickPlacement::Frame {
+            self.paint_legend(r, rect);
+        }
         r.push_clip(rect);
         self.paint_grid(r, rect, &xs, x_step, true);
         self.paint_grid(r, rect, &ys, y_step, false);
         self.paint_axes(r, rect);
         self.paint_curves(r, rect);
         self.paint_annotations(r, rect);
+        if self.tick_placement == PlotTickPlacement::Axes {
+            self.paint_tick_labels(r, rect, &xs, &ys);
+            self.paint_legend(r, rect);
+        }
         self.paint_overlay_controls(r, rect);
         self.paint_hover(r, rect);
         r.pop_clip();
-        self.paint_tick_labels(r, rect, &xs, &ys);
+        if self.tick_placement == PlotTickPlacement::Frame {
+            self.paint_tick_labels(r, rect, &xs, &ys);
+        }
         if self.series.is_empty() {
             r.draw_text(
                 rect.min + Vec2::new(18., 18.),
@@ -57,29 +65,57 @@ impl Plot {
     }
 
     /// 图例做成胶囊 chip：色段与曲线同色同宽，标签使用衬线数学字体（Cell Math），超出宽度自动换行（最多 4 行）。
-    fn paint_legend(&self, r: &mut Renderer) {
+    /// 不再在 Sampling 期间拼接“更新中”文案，彻底避免文字闪烁与布局抖动。
+    fn paint_legend(&self, r: &mut Renderer, rect: Rect) {
         const MAX_LEGEND_ROWS: usize = 4;
         const ROW_STEP: f32 = 26.;
-        let math_families = FontFamilyList::new([
-            FontFamily::named("Cell Math"),
-            FontFamily::SystemUi,
-        ]);
-        let left_margin = self.bounds.min.x + 12.;
-        let max_x = self.bounds.max.x - 8.;
+        let floating = self.tick_placement == PlotTickPlacement::Axes;
+        let math_families =
+            FontFamilyList::new([FontFamily::named("Cell Math"), FontFamily::SystemUi]);
+        let left_margin = if floating {
+            rect.min.x + 12.
+        } else {
+            self.bounds.min.x + 12.
+        };
+        let max_x = if floating {
+            // 为右上角竖排按钮留出安全避让区。
+            let btn_reserve = if self.overlay_button_rects().is_some() {
+                54.
+            } else {
+                12.
+            };
+            (rect.max.x - btn_reserve).max(left_margin + 40.)
+        } else {
+            self.bounds.max.x - 8.
+        };
+        let base_top = if floating {
+            rect.min.y + 12.
+        } else {
+            self.bounds.min.y + 8.
+        };
+        let chip_fill = if floating {
+            self.style.background.with_alpha(222)
+        } else {
+            self.style.text.with_alpha(13)
+        };
         let mut legend = left_margin;
         let mut row = 0usize;
         for s in self.series.iter().filter(|s| s.visible) {
             let badge = match &s.status {
-                PlotStatus::Ready => "",
+                PlotStatus::Ready | PlotStatus::Sampling => "",
                 PlotStatus::AwaitingRuntime => " · 运行时绘制",
-                PlotStatus::Sampling if s.curve.segments.is_empty() => " · 更新中",
-                PlotStatus::Sampling => " · 更新中（上次结果）",
                 PlotStatus::Limited => " · 采样受限",
                 PlotStatus::Error(_) => " · 错误",
             };
             let label = format!("{}{badge}", s.label);
             let text_w = r
-                .layout_text_with_families(&label, 12.5, Vec2::ZERO, Some(240.), math_families.clone())
+                .layout_text_with_families(
+                    &label,
+                    12.5,
+                    Vec2::ZERO,
+                    Some(240.),
+                    math_families.clone(),
+                )
                 .bounds
                 .width();
             let chip_w = 34. + text_w + 12.;
@@ -90,7 +126,7 @@ impl Plot {
                 }
                 legend = left_margin;
             }
-            let top = self.bounds.min.y + 8. + row as f32 * ROW_STEP;
+            let top = base_top + row as f32 * ROW_STEP;
             let chip = Rect::from_min_max(
                 Vec2::new(legend, top),
                 Vec2::new((legend + chip_w).min(max_x), top + 22.),
@@ -101,14 +137,20 @@ impl Plot {
             r.draw_rounded_rect_aa(
                 chip,
                 11.,
-                Some(self.style.text.with_alpha(13)),
+                Some(chip_fill),
                 Some(StrokeStyle::new(self.style.grid, 1.)),
             );
             let cy = top + 11.;
+            // 若异步采样罕见地超过 350ms，仅轻微柔化色段透明度，不改变布局也不闪文字。
+            let swatch = if matches!(s.status, PlotStatus::Sampling) && s.sampling_elapsed >= 0.35 {
+                s.color.with_alpha(130)
+            } else {
+                s.color
+            };
             r.draw_colored_polyline_aa(
                 &[
-                    (Vec2::new(legend + 10., cy), s.color),
-                    (Vec2::new(legend + 26., cy), s.color),
+                    (Vec2::new(legend + 10., cy), swatch),
+                    (Vec2::new(legend + 26., cy), swatch),
                 ],
                 self.style.curve_width,
                 false,
@@ -127,7 +169,7 @@ impl Plot {
         }
     }
 
-    /// 画布浮层控件：右上角 + / − / ⌂ 快捷缩放复位胶囊，左下角等宽视口范围读数。
+    /// 画布浮层控件：右上角竖排 + / − / ⌂ 快捷缩放复位胶囊，左下角等宽视口读数，右下角交互提示。
     fn paint_overlay_controls(&self, r: &mut Renderer, rect: Rect) {
         if let Some(btns) = self.overlay_button_rects() {
             let pill = Rect::from_min_max(
@@ -136,26 +178,32 @@ impl Plot {
             );
             r.draw_rounded_rect_aa(
                 pill,
-                8.,
+                10.,
                 Some(self.style.background.with_alpha(228)),
                 Some(StrokeStyle::new(self.style.grid, 1.)),
             );
             let glyphs = ["+", "−", "⌂"];
             for (idx, (btn, glyph)) in btns.iter().zip(glyphs.iter()).enumerate() {
+                if idx > 0 {
+                    let sep_y = (btn.min.y - 1.0).floor() + 0.5;
+                    r.draw_polyline(
+                        &[
+                            Vec2::new(btn.min.x + 5., sep_y),
+                            Vec2::new(btn.max.x - 5., sep_y),
+                        ],
+                        StrokeStyle::new(self.style.grid.with_alpha(55), 1.),
+                        false,
+                    );
+                }
                 let hovered = self.hovered_overlay == Some(idx);
                 if hovered {
-                    r.draw_rounded_rect_aa(
-                        *btn,
-                        6.,
-                        Some(self.style.text.with_alpha(26)),
-                        None,
-                    );
+                    r.draw_rounded_rect_aa(*btn, 7., Some(self.style.text.with_alpha(26)), None);
                 }
                 let layout = r.layout_text_with_role(
                     glyph,
-                    13.,
+                    13.5,
                     Vec2::ZERO,
-                    Some(26.),
+                    Some(28.),
                     FontRole::Monospace,
                 );
                 let sz = layout.bounds.size();
@@ -163,21 +211,17 @@ impl Plot {
                     btn.min.x + (btn.width() - sz.x) * 0.5,
                     btn.min.y + (btn.height() - sz.y) * 0.5 - 1.,
                 );
-                let positioned = r.layout_text_with_role(
-                    glyph,
-                    13.,
-                    origin,
-                    Some(26.),
-                    FontRole::Monospace,
-                );
+                let positioned =
+                    r.layout_text_with_role(glyph, 13.5, origin, Some(28.), FontRole::Monospace);
                 let color = if hovered {
                     self.style.text
                 } else {
-                    self.style.text.with_alpha(190)
+                    self.style.text.with_alpha(195)
                 };
                 let _ = r.draw_text_layout(&positioned, color);
             }
         }
+        let mut readout_right = rect.min.x;
         if rect.width() >= 260. && rect.height() >= 140. {
             let px_per_unit = (rect.width() as f64 / (self.view.x[1] - self.view.x[0])).round();
             let readout = format!(
@@ -189,27 +233,55 @@ impl Plot {
             );
             let max_text_w = (rect.width() - 30.).max(40.);
             let sz = r
-                .layout_text_with_role(&readout, 11.5, Vec2::ZERO, Some(max_text_w), FontRole::Monospace)
+                .layout_text_with_role(
+                    &readout,
+                    11.,
+                    Vec2::ZERO,
+                    Some(max_text_w),
+                    FontRole::Monospace,
+                )
                 .bounds
                 .size();
             let area = Rect::from_min_max(
-                Vec2::new(rect.min.x + 8., rect.max.y - sz.y - 12.),
-                Vec2::new((rect.min.x + 8. + sz.x + 16.).min(rect.max.x - 8.), rect.max.y - 6.),
+                Vec2::new(rect.min.x + 10., rect.max.y - sz.y - 14.),
+                Vec2::new(
+                    (rect.min.x + 10. + sz.x + 14.).min(rect.max.x - 10.),
+                    rect.max.y - 8.,
+                ),
             );
+            readout_right = area.max.x;
             r.draw_rounded_rect_aa(
                 area,
                 6.,
-                Some(self.style.background.with_alpha(210)),
-                Some(StrokeStyle::new(self.style.grid.with_alpha(55), 1.)),
+                Some(self.style.background.with_alpha(205)),
+                Some(StrokeStyle::new(self.style.grid.with_alpha(45), 1.)),
             );
             let readout_layout = r.layout_text_with_role(
                 &readout,
-                11.5,
+                11.,
                 area.min + Vec2::new(7., 3.),
                 Some((area.width() - 12.).max(24.)),
                 FontRole::Monospace,
             );
-            let _ = r.draw_text_layout(&readout_layout, self.style.text.with_alpha(175));
+            let _ = r.draw_text_layout(&readout_layout, self.style.text.with_alpha(165));
+        }
+        // 右下角极淡交互提示（仅在空间充裕、不会撞到左下角读数时显示）。
+        let hint = "拖动平移 · 滚轮缩放 · 双击复位";
+        if rect.width() >= 480. && rect.height() >= 180. {
+            let hint_sz = r
+                .layout_text(hint, 11., Vec2::ZERO, Some(220.))
+                .bounds
+                .size();
+            let hint_left = rect.max.x - hint_sz.x - 12.;
+            if hint_left > readout_right + 16. {
+                r.draw_text(
+                    Vec2::new(hint_left, rect.max.y - hint_sz.y - 11.),
+                    hint,
+                    self.style.text.with_alpha(105),
+                    11.,
+                    Some(220.),
+                );
+            }
         }
     }
 
@@ -255,8 +327,9 @@ impl Plot {
             && self.view.x[1] >= 0.
             && let Some(p) = self.world_to_screen(PlotPoint::new(0., self.view.y[0]))
         {
+            let x = p.x.floor() + 0.5;
             r.draw_polyline(
-                &[Vec2::new(p.x, rect.min.y), Vec2::new(p.x, rect.max.y)],
+                &[Vec2::new(x, rect.min.y), Vec2::new(x, rect.max.y)],
                 StrokeStyle::new(self.style.axis, 1.2),
                 false,
             );
@@ -265,8 +338,9 @@ impl Plot {
             && self.view.y[1] >= 0.
             && let Some(p) = self.world_to_screen(PlotPoint::new(self.view.x[0], 0.))
         {
+            let y = p.y.floor() + 0.5;
             r.draw_polyline(
-                &[Vec2::new(rect.min.x, p.y), Vec2::new(rect.max.x, p.y)],
+                &[Vec2::new(rect.min.x, y), Vec2::new(rect.max.x, y)],
                 StrokeStyle::new(self.style.axis, 1.2),
                 false,
             );
@@ -282,26 +356,13 @@ impl Plot {
             .unwrap_or(rect.max.y);
         let dark = is_dark_surface(self.style.background);
         let secondary_width = (self.style.curve_width - 0.3).max(1.5);
-        let curves = self
-            .series
-            .iter()
-            .filter(|s| s.visible)
-            .enumerate()
-            .map(|(idx, s)| {
-                let is_primary = idx == 0;
-                let width = if is_primary {
-                    self.style.curve_width
-                } else {
-                    secondary_width
-                };
-                (s.curve.as_ref(), s.color, width, is_primary, is_primary)
-            })
-            .chain(
-                self.traces
-                    .iter()
-                    .map(|s| (s.curve.as_ref(), s.color.with_alpha(165), 1.5, false, false)),
-            );
-        for (curve, color, width, fill, glow) in curves {
+        let y_span = (self.view.y[1] - self.view.y[0]).abs();
+        let draw_curve = |r: &mut Renderer,
+                          curve: &SampledCurve,
+                          color: Color32,
+                          width: f32,
+                          fill: bool,
+                          glow: bool| {
             for segment in &curve.segments {
                 if let [point] = segment.as_slice() {
                     if point.x >= self.view.x[0]
@@ -316,7 +377,7 @@ impl Plot {
                 let runs = screen_runs(segment, rect, self.view);
                 // 仅主曲线铺真顶点色纵向渐变填充（轴边 α 0.15 → ±300px 消散到 0.015）；
                 // 参数曲线（非 x 单调）跳过填充以防自交。
-                if fill && is_monotonic_x(segment) {
+                if fill && morph::is_monotonic_x(segment) {
                     for run in &runs {
                         paint_area_fill(r, run, baseline, color);
                     }
@@ -329,6 +390,26 @@ impl Plot {
                     stroke_round(r, run, color, width);
                 }
             }
+        };
+        for (idx, s) in self.series.iter().filter(|s| s.visible).enumerate() {
+            let is_primary = idx == 0;
+            let width = if is_primary {
+                self.style.curve_width
+            } else {
+                secondary_width
+            };
+            let curve = s.display_curve(y_span);
+            draw_curve(r, curve.as_ref(), s.color, width, is_primary, is_primary);
+        }
+        for trace in &self.traces {
+            draw_curve(
+                r,
+                trace.curve.as_ref(),
+                trace.color.with_alpha(165),
+                1.5,
+                false,
+                false,
+            );
         }
     }
 
@@ -390,13 +471,7 @@ impl Plot {
                             if let Some(area) = point_caption(rect, p, size, &occupied) {
                                 occupied.push(area);
                                 paint_capsule(r, area, self.style.background, self.style.grid);
-                                draw_mono(
-                                    r,
-                                    area.min + Vec2::new(9., 3.),
-                                    caption,
-                                    *color,
-                                    11.,
-                                );
+                                draw_mono(r, area.min + Vec2::new(9., 3.), caption, *color, 11.);
                             }
                         }
                     }
@@ -473,32 +548,49 @@ impl Plot {
         }
     }
 
-    /// hover：十字虚线探针 + 同时吸附所有可见曲线 + 自动翻面多曲线读数卡片。
+    /// hover：十字虚线探针 + 按当前精确 x 共线吸附所有可见曲线 + 自动避让边缘与浮层的读数卡片。
     fn paint_hover(&self, r: &mut Renderer, rect: Rect) {
         let Some(p) = self.hover else { return };
         if p.x < rect.min.x || p.x > rect.max.x || p.y < rect.min.y || p.y > rect.max.y {
             return;
         }
+        let Some(cursor_world) = self.screen_to_world(p) else {
+            return;
+        };
         let guide = self.style.axis.with_alpha(102);
         dashed_line(
             r,
-            Vec2::new(p.x, rect.min.y),
-            Vec2::new(p.x, rect.max.y),
+            Vec2::new(p.x.floor() + 0.5, rect.min.y),
+            Vec2::new(p.x.floor() + 0.5, rect.max.y),
             guide,
         );
         dashed_line(
             r,
-            Vec2::new(rect.min.x, p.y),
-            Vec2::new(rect.max.x, p.y),
+            Vec2::new(rect.min.x, p.y.floor() + 0.5),
+            Vec2::new(rect.max.x, p.y.floor() + 0.5),
             guide,
         );
 
+        let y_span = (self.view.y[1] - self.view.y[0]).abs();
         let mut probe_rows: Vec<(Color32, String, PlotPoint, Vec2)> = Vec::new();
         for s in self.series.iter().filter(|s| s.visible) {
+            let curve = s.display_curve(y_span);
+            // 优先在单调曲线上按精确 cursor_world.x 共线插值，使多曲线读数严格同 x、丝滑无跳格。
+            if let Some(y) = morph::eval_monotonic_y(&curve.segments, cursor_world.x) {
+                if y >= self.view.y[0] && y <= self.view.y[1] {
+                    let world = PlotPoint::new(cursor_world.x, y);
+                    if let Some(screen) = self.world_to_screen(world) {
+                        paint_key_point(r, screen, 4.6, s.color);
+                        probe_rows.push((s.color, s.label.clone(), world, screen));
+                        continue;
+                    }
+                }
+            }
+            // 参数曲线/非单调点列回退到 24px 邻域最近点吸附。
             let mut candidates: Vec<(Vec2, PlotPoint, Color32)> = Vec::new();
-            let total: usize = s.curve.segments.iter().map(Vec::len).sum();
+            let total: usize = curve.segments.iter().map(Vec::len).sum();
             let stride = (total / 8000).max(1);
-            for point in s.curve.segments.iter().flatten().step_by(stride) {
+            for point in curve.segments.iter().flatten().step_by(stride) {
                 if point.x >= self.view.x[0]
                     && point.x <= self.view.x[1]
                     && point.y >= self.view.y[0]
@@ -514,21 +606,10 @@ impl Plot {
             }
         }
 
-        let header_x = if let Some((_, _, world, _)) = probe_rows.first() {
-            world.x
-        } else {
-            let Some(world) = self.screen_to_world(p) else {
-                return;
-            };
-            world.x
-        };
         let header = if probe_rows.is_empty() {
-            let Some(world) = self.screen_to_world(p) else {
-                return;
-            };
-            format!("({}, {})", number(world.x), number(world.y))
+            format!("({}, {})", number(cursor_world.x), number(cursor_world.y))
         } else {
-            format!("x = {}", number(header_x))
+            format!("x = {}", number(cursor_world.x))
         };
         let row_texts: Vec<(Color32, String)> = probe_rows
             .iter()
@@ -548,18 +629,27 @@ impl Plot {
         let w = max_w + 26.;
         let line_h = 16.;
         let h = 10. + line_h * (1 + row_texts.len()) as f32;
-        let anchor = probe_rows
-            .first()
-            .map(|(_, _, _, screen)| *screen)
-            .unwrap_or(p);
-        let left = if anchor.x + 14. + w > rect.max.x - 4. {
-            (anchor.x - 14. - w).max(rect.min.x + 4.)
+        // 卡片跟随光标（更稳定，避免多曲线跨度大时卡片远离视线），并自动翻面避开四边与浮层控件。
+        let safe_top = if self.tick_placement == PlotTickPlacement::Axes && !self.series.is_empty()
+        {
+            rect.min.y + 42.
         } else {
-            anchor.x + 14.
+            rect.min.y + 8.
         };
-        let top = (anchor.y - h - 12.)
-            .min(rect.max.y - h - 4.)
-            .max(rect.min.y + 4.);
+        let safe_right = if self.overlay_button_rects().is_some() {
+            rect.max.x - 48.
+        } else {
+            rect.max.x - 8.
+        };
+        let safe_bottom = rect.max.y - 34.;
+        let left = if p.x + 16. + w > safe_right {
+            (p.x - 16. - w).max(rect.min.x + 8.)
+        } else {
+            p.x + 16.
+        };
+        let top = (p.y - h - 12.)
+            .min((safe_bottom - h).max(safe_top))
+            .max(safe_top);
         let area = Rect::from_min_max(Vec2::new(left, top), Vec2::new(left + w, top + h));
         r.draw_rounded_rect_aa(
             area,
@@ -591,8 +681,19 @@ impl Plot {
             );
             for (idx, (color, text)) in row_texts.iter().enumerate() {
                 let ry = area.min.y + 5. + (idx + 1) as f32 * line_h;
-                r.draw_circle(Vec2::new(area.min.x + 12., ry + 6.5), 3., Some(*color), None);
-                draw_mono(r, Vec2::new(area.min.x + 20., ry), text, self.style.text, 11.);
+                r.draw_circle(
+                    Vec2::new(area.min.x + 12., ry + 6.5),
+                    3.,
+                    Some(*color),
+                    None,
+                );
+                draw_mono(
+                    r,
+                    Vec2::new(area.min.x + 20., ry),
+                    text,
+                    self.style.text,
+                    11.,
+                );
             }
         }
     }
@@ -605,35 +706,44 @@ impl Plot {
                 0f64.clamp(self.view.y[0], self.view.y[1]),
             ))
             .unwrap_or(Vec2::new(rect.min.x, rect.max.y));
-        let tick_y = if on_axes { axis.y } else { rect.max.y };
-        let tick_x = if on_axes { axis.x } else { rect.min.x };
+        let tick_y = if on_axes {
+            axis.y.clamp(rect.min.y + 38., rect.max.y - 30.)
+        } else {
+            rect.max.y
+        };
+        let tick_x = if on_axes {
+            axis.x.clamp(rect.min.x + 4., rect.max.x - 46.)
+        } else {
+            rect.min.x
+        };
         let label_color = self.style.text.with_alpha(145);
         let tick_color = self.style.axis.with_alpha(130);
         for x in xs {
             let Some(p) = self.world_to_screen(PlotPoint::new(*x, self.view.y[0])) else {
                 continue;
             };
+            let px = p.x.floor() + 0.5;
             r.draw_polyline_aa(
-                &[Vec2::new(p.x, tick_y - 2.5), Vec2::new(p.x, tick_y + 2.5)],
+                &[Vec2::new(px, tick_y - 2.5), Vec2::new(px, tick_y + 2.5)],
                 StrokeStyle::new(tick_color, 1.),
             );
             let label = number(*x);
             let width = label.chars().count() as f32 * 6.3;
             let anchor = if on_axes && *x == 0. && self.view.x[0] <= 0. && self.view.x[1] >= 0. {
-                p.x - width - 7.
+                px - width - 7.
             } else {
-                p.x - width * 0.5
+                px - width * 0.5
             };
             let left = anchor.clamp(
-                self.bounds.min.x + 3.,
-                (self.bounds.max.x - width - 3.).max(self.bounds.min.x + 3.),
+                self.bounds.min.x + 6.,
+                (self.bounds.max.x - width - 6.).max(self.bounds.min.x + 6.),
             );
-            let y = if on_axes && tick_y + 20. > rect.max.y {
+            let y = if on_axes && tick_y + 20. > rect.max.y - 24. {
                 tick_y - 17.
             } else {
                 tick_y + 7.
             };
-            draw_mono(r, Vec2::new(left, y), &label, label_color, 11.5);
+            draw_mono(r, Vec2::new(left, y), &label, label_color, 11.);
         }
         for y in ys {
             // One origin label is enough when both axes cross inside the plot.
@@ -649,18 +759,26 @@ impl Plot {
             let Some(p) = self.world_to_screen(PlotPoint::new(self.view.x[0], *y)) else {
                 continue;
             };
+            let py = p.y.floor() + 0.5;
+            if on_axes && (py < rect.min.y + 38. || py > rect.max.y - 30.) {
+                continue;
+            }
             r.draw_polyline_aa(
-                &[Vec2::new(tick_x - 2.5, p.y), Vec2::new(tick_x + 2.5, p.y)],
+                &[Vec2::new(tick_x - 2.5, py), Vec2::new(tick_x + 2.5, py)],
                 StrokeStyle::new(tick_color, 1.),
             );
             let label = number(*y);
             let width = label.chars().count() as f32 * 6.3;
             let left = if on_axes {
-                (tick_x - width - 7.).max(self.bounds.min.x + 4.)
+                if tick_x - width - 8. < rect.min.x + 4. {
+                    tick_x + 7.
+                } else {
+                    tick_x - width - 7.
+                }
             } else {
                 (rect.min.x - width - 8.).max(self.bounds.min.x + 4.)
             };
-            draw_mono(r, Vec2::new(left, p.y - 6.5), &label, label_color, 11.5);
+            draw_mono(r, Vec2::new(left, py - 6.5), &label, label_color, 11.);
         }
     }
 }
@@ -671,10 +789,17 @@ fn draw_mono(r: &mut Renderer, origin: Vec2, text: &str, color: Color32, size: f
 }
 
 fn draw_grid_line(r: &mut Renderer, rect: Rect, pos: f32, vertical: bool, color: Color32) {
+    let aligned = pos.floor() + 0.5;
     let (a, b) = if vertical {
-        (Vec2::new(pos, rect.min.y), Vec2::new(pos, rect.max.y))
+        (
+            Vec2::new(aligned, rect.min.y),
+            Vec2::new(aligned, rect.max.y),
+        )
     } else {
-        (Vec2::new(rect.min.x, pos), Vec2::new(rect.max.x, pos))
+        (
+            Vec2::new(rect.min.x, aligned),
+            Vec2::new(rect.max.x, aligned),
+        )
     };
     r.draw_polyline(&[a, b], StrokeStyle::new(color, 1.), false);
 }
@@ -778,42 +903,47 @@ fn stroke_round(r: &mut Renderer, run: &[Vec2], color: Color32, width: f32) {
 }
 
 /// 曲线到 x 轴基线的真顶点色纵向渐变填充：轴边最浓（α ≈ 0.15），向外 ±300px 消散到 0.015。
+/// 跨过基线（零点）时自动切分为两个不自交的三角形，消除蝴蝶结伪影。
 fn paint_area_fill(r: &mut Renderer, run: &[Vec2], baseline: f32, color: Color32) {
     if run.len() < 2 {
         return;
-    }
-    let mut points: Vec<Vec2> = Vec::with_capacity(run.len().min(640));
-    for p in run {
-        match points.last() {
-            Some(last) if (p.x - last.x).abs() < 2. && points.len() > 1 => {
-                *points.last_mut().unwrap() = *p;
-            }
-            _ => points.push(*p),
-        }
     }
     let alpha_at = |y: f32| -> u8 {
         let t = ((y - baseline).abs() / 300.0).clamp(0.0, 1.0);
         (38.0 + (4.0 - 38.0) * t).round() as u8
     };
     let axis_color = color.with_alpha(38);
-    for pair in points.windows(2) {
+    for pair in run.windows(2) {
         let (a, b) = (pair[0], pair[1]);
         if (b.x - a.x).abs() <= f32::EPSILON {
             continue;
         }
+        let da = a.y - baseline;
+        let db = b.y - baseline;
         let ca = color.with_alpha(alpha_at(a.y));
         let cb = color.with_alpha(alpha_at(b.y));
-        r.draw_colored_polygon(&[
-            (a, ca),
-            (b, cb),
-            (Vec2::new(b.x, baseline), axis_color),
-            (Vec2::new(a.x, baseline), axis_color),
-        ]);
+        if da * db < 0.0 {
+            let t = (da / (da - db)).clamp(0.0, 1.0);
+            let cross = Vec2::new(a.x + (b.x - a.x) * t, baseline);
+            r.draw_colored_polygon(&[
+                (a, ca),
+                (cross, axis_color),
+                (Vec2::new(a.x, baseline), axis_color),
+            ]);
+            r.draw_colored_polygon(&[
+                (cross, axis_color),
+                (b, cb),
+                (Vec2::new(b.x, baseline), axis_color),
+            ]);
+        } else {
+            r.draw_colored_polygon(&[
+                (a, ca),
+                (b, cb),
+                (Vec2::new(b.x, baseline), axis_color),
+                (Vec2::new(a.x, baseline), axis_color),
+            ]);
+        }
     }
-}
-
-fn is_monotonic_x(segment: &[PlotPoint]) -> bool {
-    segment.windows(2).all(|pair| pair[1].x >= pair[0].x)
 }
 
 /// hover 吸附：横向距离最近的采样点，超过阈值不吸附。
@@ -958,13 +1088,13 @@ fn area_fill_only_for_monotonic_function_curves() {
         PlotPoint::new(0., 0.),
         PlotPoint::new(1., 1.),
     ];
-    assert!(is_monotonic_x(&f));
+    assert!(morph::is_monotonic_x(&f));
     let circle = [
         PlotPoint::new(1., 0.),
         PlotPoint::new(0., 1.),
         PlotPoint::new(-1., 0.),
     ];
-    assert!(!is_monotonic_x(&circle));
+    assert!(!morph::is_monotonic_x(&circle));
 }
 
 #[test]
@@ -993,14 +1123,10 @@ fn plot_supports_twelve_series_and_wraps_legend_rows() {
         )
         .expect("up to 12 series accepted");
     }
-    assert!(plot
-        .set_points(
-            "s12",
-            "Overflow",
-            Color32::from_rgb(255, 0, 0),
-            vec![],
-        )
-        .is_err());
+    assert!(
+        plot.set_points("s12", "Overflow", Color32::from_rgb(255, 0, 0), vec![],)
+            .is_err()
+    );
     assert!(plot.legend_row_count() >= 2);
     assert!(plot.plot_rect().min.y > base_top);
 }
@@ -1034,7 +1160,9 @@ fn overlay_buttons_hidden_on_tiny_canvas_and_available_on_normal_canvas() {
     plot.layout(Vec2::ZERO, Vec2::new(120., 90.));
     assert!(plot.overlay_button_rects().is_none());
     plot.layout(Vec2::ZERO, Vec2::new(480., 320.));
-    let btns = plot.overlay_button_rects().expect("overlay buttons visible");
+    let btns = plot
+        .overlay_button_rects()
+        .expect("overlay buttons visible");
     assert_eq!(btns.len(), 3);
-    assert!(btns[0].max.x < btns[1].min.x && btns[1].max.x < btns[2].min.x);
+    assert!(btns[0].max.y < btns[1].min.y && btns[1].max.y < btns[2].min.y);
 }

@@ -175,10 +175,23 @@ fn tangent_trace_key_points_and_formula_substitution_work() {
     let substituted = substitute_formula_latex(r"y = a \cdot \sin(b \cdot x) + c", &vars);
     assert_eq!(substituted, r"y = 0.5 \cdot \sin((-1) \cdot x) + (-1.5)");
 
-    // 3. Toggling formula mode updates MathFormula widget cleanly.
+    // 3. Toggling formula mode via SegmentedControl numeric index updates MathFormula widget cleanly.
     app.ui
         .view_model_mut()
-        .insert("ui.formula_mode".into(), UiValue::Text("value".into()));
+        .insert("ui.formula_mode".into(), UiValue::Number(1.0));
     app.reconcile_bindings();
     assert!(app.formula_numeric);
+    let hero_id = app.ui.output().id("hero-formula").unwrap();
+    app.ui
+        .runtime()
+        .scene()
+        .with_widget(hero_id, |w| {
+            let formula = w.as_any().downcast_ref::<MathFormula>().unwrap();
+            let text = formula.text().unwrap_or_default();
+            assert!(
+                text.contains("0.5"),
+                "expected substituted value in formula, got: {text}"
+            );
+        })
+        .unwrap();
 }

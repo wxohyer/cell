@@ -164,6 +164,8 @@ struct Series {
     morph: Option<morph::CurveMorph>,
     /// 本次采样是否由数据源/参数变更引起（区别于纯平移/缩放视口变化）。
     source_changed: bool,
+    /// 上一次替换数据源的时钟时刻（用于区分“离散切预设”与“高频连续拖滑杆”）。
+    last_source_replace: Option<f64>,
     /// 处于 Sampling 状态的累计时长（秒），仅长时间卡顿时才给极克制的提示。
     sampling_elapsed: f32,
     job: Option<FunctionSampler>,
@@ -789,22 +791,34 @@ impl Plot {
         // Retain one completed presentation while a replacement function is sampled.
         // It is explicitly marked Sampling and never reported as the new result.
         let y_span = (self.view.y[1] - self.view.y[0]).abs();
-        let (curve, render_curve, morph, source_changed) = if source.is_some() {
+        let now = self.clock_seconds;
+        let (curve, render_curve, morph, source_changed, last_source_replace) = if source.is_some()
+        {
             if let Some(idx) = i {
                 let prev = &self.series[idx];
+                // 若正在过渡中且间隔 < 0.12s（例如连续拖滑杆 / 参数自动播放），
+                // 直接即时更新曲线、不反复重置弹簧，避免曲线滞后探针点与零点标注。
+                let rapid = prev.morph.is_some()
+                    && prev.last_source_replace.is_some_and(|t0| now - t0 < 0.12);
+                let _ = y_span;
                 (
                     prev.curve.clone(),
                     prev.render_curve.clone(),
-                    prev.morph.as_ref().map(|m| morph::CurveMorph {
-                        from: m.from.clone(),
-                        progress: m.progress,
-                        velocity: m.velocity,
-                        omega: m.omega,
-                    }),
-                    !prev.render_curve.segments.is_empty(),
+                    if rapid {
+                        None
+                    } else {
+                        prev.morph.as_ref().map(|m| morph::CurveMorph {
+                            from: m.from.clone(),
+                            progress: m.progress,
+                            velocity: m.velocity,
+                            omega: m.omega,
+                        })
+                    },
+                    !rapid && !prev.render_curve.segments.is_empty(),
+                    Some(now),
                 )
             } else {
-                (curve.clone(), curve, None, false)
+                (curve.clone(), curve, None, false, Some(now))
             }
         } else {
             let morph = if self.curve_transition
@@ -813,12 +827,22 @@ impl Plot {
                 && !self.series[idx].render_curve.segments.is_empty()
                 && self.series[idx].curve.segments != curve.segments
             {
-                let from = Arc::new(self.series[idx].display_curve(y_span).into_owned());
-                Some(morph::CurveMorph::new(from, 12.0))
+                let rapid = self.series[idx].morph.is_some()
+                    && self.series[idx]
+                        .last_source_replace
+                        .is_some_and(|t0| now - t0 < 0.12);
+                if rapid {
+                    None
+                } else {
+                    Some(morph::CurveMorph::new(
+                        self.series[idx].render_curve.clone(),
+                        12.0,
+                    ))
+                }
             } else {
                 None
             };
-            (curve.clone(), curve, morph, false)
+            (curve.clone(), curve, morph, false, Some(now))
         };
         let s = Series {
             key: key.into(),
@@ -831,6 +855,7 @@ impl Plot {
             render_curve,
             morph,
             source_changed,
+            last_source_replace,
             sampling_elapsed: 0.0,
             job: None,
             status,
@@ -1131,8 +1156,9 @@ impl Plot {
                         && !s.render_curve.segments.is_empty()
                         && !full_curve.segments.is_empty()
                     {
-                        let from = Arc::new(s.display_curve(y_span).into_owned());
-                        s.morph = Some(morph::CurveMorph::new(from, 12.0));
+                        // 始终从纯净的 render_curve 出发做形变过渡，绝不递归烘焙半过渡曲线。
+                        let _ = y_span;
+                        s.morph = Some(morph::CurveMorph::new(s.render_curve.clone(), 13.0));
                     }
                     s.source_changed = false;
                     s.sampling_elapsed = 0.0;

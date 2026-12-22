@@ -305,9 +305,9 @@ impl PlotStudio {
         register_declarative_factories(&mut registry).expect("register eui_components factories");
         let preset = &presets::PRESETS[0];
         let model = BTreeMap::from([
-            ("ui.tick_mode".into(), UiValue::Text("axes".into())),
-            ("ui.theme_mode".into(), UiValue::Text("dark".into())),
-            ("ui.formula_mode".into(), UiValue::Text("symbol".into())),
+            ("ui.tick_mode".into(), UiValue::Number(0.0)),
+            ("ui.theme_mode".into(), UiValue::Number(0.0)),
+            ("ui.formula_mode".into(), UiValue::Number(0.0)),
             ("expr.f".into(), UiValue::Text(preset.expr_f.into())),
             ("expr.g".into(), UiValue::Text(preset.expr_g.into())),
             ("expr.h".into(), UiValue::Text(preset.expr_h.into())),
@@ -756,30 +756,60 @@ impl PlotStudio {
         let mut need_plot_sync = false;
         let vm = self.ui.view_model();
 
-        // 1. 刻度模式
-        if let Some(UiValue::Text(mode)) = vm.get("ui.tick_mode") {
-            let axes = mode != "frame";
-            if self.tick_axes != axes {
-                self.tick_axes = axes;
-                need_plot_sync = true;
+        // 1. 刻度模式（SegmentedControl 绑定值为选中下标 0/1）
+        match vm.get("ui.tick_mode") {
+            Some(UiValue::Number(idx)) => {
+                let axes = idx.round() as i64 == 0;
+                if self.tick_axes != axes {
+                    self.tick_axes = axes;
+                    need_plot_sync = true;
+                }
             }
+            Some(UiValue::Text(mode)) => {
+                let axes = mode != "frame";
+                if self.tick_axes != axes {
+                    self.tick_axes = axes;
+                    need_plot_sync = true;
+                }
+            }
+            _ => {}
         }
 
         // 2. 深浅主题 & 公式显示模式
         let mut switch_theme = None;
-        if let Some(UiValue::Text(mode)) = vm.get("ui.theme_mode") {
-            let dark = mode != "light";
-            if self.dark_theme != dark {
-                self.dark_theme = dark;
-                switch_theme = Some(if dark { Theme::dark() } else { Theme::light() });
+        match vm.get("ui.theme_mode") {
+            Some(UiValue::Number(idx)) => {
+                let dark = idx.round() as i64 == 0;
+                if self.dark_theme != dark {
+                    self.dark_theme = dark;
+                    switch_theme = Some(if dark { Theme::dark() } else { Theme::light() });
+                }
             }
+            Some(UiValue::Text(mode)) => {
+                let dark = mode != "light";
+                if self.dark_theme != dark {
+                    self.dark_theme = dark;
+                    switch_theme = Some(if dark { Theme::dark() } else { Theme::light() });
+                }
+            }
+            _ => {}
         }
-        if let Some(UiValue::Text(mode)) = vm.get("ui.formula_mode") {
-            let numeric = mode == "value";
-            if self.formula_numeric != numeric {
-                self.formula_numeric = numeric;
-                need_plot_sync = true;
+        match vm.get("ui.formula_mode") {
+            Some(UiValue::Number(idx)) => {
+                let numeric = idx.round() as i64 == 1;
+                if self.formula_numeric != numeric {
+                    self.formula_numeric = numeric;
+                    need_plot_sync = true;
+                }
             }
+            Some(UiValue::Text(mode)) => {
+                let numeric = mode == "value";
+                if self.formula_numeric != numeric {
+                    self.formula_numeric = numeric;
+                    need_plot_sync = true;
+                }
+            }
+            _ => {}
         }
 
         // 3. 三条表达式与显隐开关

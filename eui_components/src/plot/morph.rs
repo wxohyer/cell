@@ -107,8 +107,54 @@ pub(super) fn eval_monotonic_y(segments: &[Vec<PlotPoint>], x: f64) -> Option<f6
     None
 }
 
+/// 将所有 `x` 单调分段的有效有限点合并为严格按 `x` 递增的连续查找表（含 `FunctionSampler`
+/// 在视口外裁剪产生的单点极值），避免插值时因单点漏检导致锯齿回退。
+fn merge_monotonic_points(segments: &[Vec<PlotPoint>]) -> Vec<PlotPoint> {
+    let mut pts: Vec<PlotPoint> = segments
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|p| p.x.is_finite() && p.y.is_finite())
+        .collect();
+    if pts.len() < 2 {
+        return pts;
+    }
+    pts.sort_by(|a, b| a.x.total_cmp(&b.x));
+    pts.dedup_by(|b, a| (b.x - a.x).abs() <= f64::EPSILON);
+    pts
+}
+
+fn eval_sorted_y(pts: &[PlotPoint], x: f64, max_gap: f64) -> Option<f64> {
+    if pts.len() < 2 || !x.is_finite() {
+        return None;
+    }
+    if x < pts[0].x || x > pts.last().unwrap().x {
+        return None;
+    }
+    let idx = pts.partition_point(|p| p.x < x);
+    if idx == 0 {
+        return Some(pts[0].y);
+    }
+    if idx >= pts.len() {
+        return Some(pts.last().unwrap().y);
+    }
+    let a = pts[idx - 1];
+    let b = pts[idx];
+    let dx = b.x - a.x;
+    if dx > max_gap {
+        return None;
+    }
+    if dx.abs() <= f64::EPSILON {
+        return Some(b.y);
+    }
+    let t = ((x - a.x) / dx).clamp(0.0, 1.0);
+    let y = a.y + (b.y - a.y) * t;
+    y.is_finite().then_some(y)
+}
+
 /// 把 `from` 与 `to` 两条曲线按进度 `t` (0..=1) 平滑形变插值。
-/// - 对 `x` 单调函数曲线按同 `x` 坐标插值 `y`，并在大跳变（如渐近线）处避免飞线；
+/// - 对 `x` 单调函数曲线按同 `x` 坐标在合并后的连续样本表上插值 `y`，避免视口外裁剪
+///   导致的单点缺失回退锯齿，并在大跳变（如渐近线）处避免飞线；
 /// - 对参数曲线 / 折线在段数相同时按归一化索引插值 `(x, y)`。
 pub(super) fn interpolate_curve(
     from: &SampledCurve,
@@ -139,19 +185,39 @@ pub(super) fn interpolate_curve(
 
     let mut segments = Vec::with_capacity(to.segments.len());
     if to_monotonic && from_monotonic {
+        let from_pts = merge_monotonic_points(&from.segments);
+        if from_pts.len() < 2 {
+            return to.clone();
+        }
+        let span_x = (from_pts.last().unwrap().x - from_pts[0].x).abs();
+        let max_gap = if from_pts.len() >= 8 {
+            (span_x * 0.2).max(1e-3)
+        } else {
+            f64::INFINITY
+        };
         for seg in &to.segments {
             let mut out = Vec::with_capacity(seg.len());
+            let mut all_covered = true;
             for &p in seg {
-                let y = match eval_monotonic_y(&from.segments, p.x) {
-                    Some(y0) if (p.y - y0).abs() <= max_jump => y0 + (p.y - y0) * t,
-                    _ => p.y,
-                };
-                if y.is_finite() {
-                    out.push(PlotPoint::new(p.x, y));
+                match eval_sorted_y(&from_pts, p.x, max_gap) {
+                    Some(y0) if (p.y - y0).abs() <= max_jump => {
+                        let y = y0 + (p.y - y0) * t;
+                        if y.is_finite() {
+                            out.push(PlotPoint::new(p.x, y));
+                        }
+                    }
+                    _ => {
+                        all_covered = false;
+                        break;
+                    }
                 }
             }
-            if !out.is_empty() {
+            // 若该段在 from 中存在定义域缺失或跨渐近线跳变，整段直接使用目标曲线，
+            // 绝不在同一折线段内混用 from/to 顶点造成锯齿。
+            if all_covered && !out.is_empty() {
                 segments.push(out);
+            } else {
+                segments.push(seg.clone());
             }
         }
     } else if from.segments.len() == to.segments.len() {

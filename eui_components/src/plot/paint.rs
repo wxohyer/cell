@@ -367,7 +367,7 @@ impl Plot {
                           curve: &SampledCurve,
                           color: Color32,
                           width: f32,
-                          fill: bool,
+                          _fill: bool,
                           glow: bool| {
             for segment in &curve.segments {
                 if let [point] = segment.as_slice() {
@@ -381,14 +381,6 @@ impl Plot {
                     }
                 }
                 let runs = screen_runs(segment, rect, self.view);
-                // 仅主曲线铺真顶点色纵向渐变填充（轴边 α 0.15 → ±300px 消散到 0.015）；
-                // 参数曲线（非 x 单调）跳过填充以防自交。
-                // 使用仅按 x 裁剪、y 钳到视口上下边的投影，避免曲线探出视口底部/顶部时出现垂直断崖。
-                if fill && morph::is_monotonic_x(segment) {
-                    for run in area_fill_runs(segment, rect, self.view) {
-                        paint_area_fill(r, &run, baseline, color);
-                    }
-                }
                 for run in &runs {
                     // 深色主题双层极柔和微光，模拟平滑光晕而非硬边轮廓。
                     if dark && glow {
@@ -407,7 +399,47 @@ impl Plot {
                 secondary_width
             };
             let curve = s.display_curve(y_span);
-            draw_curve(r, curve.as_ref(), s.color, width, is_primary, is_primary);
+            if is_primary
+                && !curve.segments.is_empty()
+                && curve
+                    .segments
+                    .iter()
+                    .all(|seg| seg.len() < 2 || morph::is_monotonic_x(seg))
+            {
+                // 主曲线面积填充在所有 x 单调分段之间检查同侧越界（y <= y_min 或 y >= y_max），
+                // 跨过 FunctionSampler 裁剪的视口外区间时用视口边界水平桥接，消除垂直黑条断缝。
+                let mut prev_end: Option<PlotPoint> = None;
+                let mut prev_screen_end: Option<Vec2> = None;
+                for segment in &curve.segments {
+                    let seg_runs = area_fill_runs(segment, rect, self.view);
+                    if let (Some(p0), Some(s0)) =
+                        (segment.first(), seg_runs.first().and_then(|r| r.first()))
+                        && let (Some(p_prev), Some(s_prev)) = (prev_end, prev_screen_end)
+                    {
+                        let both_below = p_prev.y <= self.view.y[0] && p0.y <= self.view.y[0];
+                        let both_above = p_prev.y >= self.view.y[1] && p0.y >= self.view.y[1];
+                        if (both_below || both_above) && s0.x > s_prev.x + 0.1 {
+                            let edge_y = if both_below { rect.max.y } else { rect.min.y };
+                            paint_area_fill(
+                                r,
+                                &[Vec2::new(s_prev.x, edge_y), Vec2::new(s0.x, edge_y)],
+                                baseline,
+                                s.color,
+                            );
+                        }
+                    }
+                    for run in &seg_runs {
+                        paint_area_fill(r, run, baseline, s.color);
+                    }
+                    if let (Some(last_p), Some(last_s)) =
+                        (segment.last(), seg_runs.last().and_then(|r| r.last()))
+                    {
+                        prev_end = Some(*last_p);
+                        prev_screen_end = Some(*last_s);
+                    }
+                }
+            }
+            draw_curve(r, curve.as_ref(), s.color, width, false, is_primary);
         }
         for trace in &self.traces {
             draw_curve(
@@ -1267,6 +1299,63 @@ fn view_spring_converges_and_preserves_velocity_on_retarget() {
     assert!(!plot.is_view_animating());
     assert!((plot.view().x[0] - (-10.)).abs() < 1e-2);
     assert!((plot.view().y[1] - 6.).abs() < 1e-2);
+}
+
+#[test]
+fn rapid_function_replacement_keeps_display_curve_smooth_and_monotone() {
+    let mut plot = Plot::new();
+    plot.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(840., 700.)));
+    plot.set_view(PlotView::new([-8.574, 7.822], [-7.42, 6.634]).unwrap())
+        .unwrap();
+    // Simulate rapid dragging of slider `a` from 0.5 up to 2.1 in step=0.05 increments
+    let mut a = 0.5_f64;
+    let mut max_spikes = 0usize;
+    while a <= 2.101 {
+        let aa = a;
+        plot.set_function("f", "f(x)", Color32::white(), move |x| {
+            Sample::valid(aa * x * x - 2.7 * x - 5.0)
+        })
+        .unwrap();
+        plot.advance_sampling();
+        let _ = plot.series[0].morph.as_mut().map(|m| m.step(1. / 60.));
+        let y_span = plot.view().y[1] - plot.view().y[0];
+        let display = plot.series[0].display_curve(y_span);
+        let mut spikes = 0usize;
+        // Only check strictly to the right of the parabola's vertex x_v = 2.7 / (2*a),
+        // AND check for any alternating sawtooth reversal anywhere in the curve.
+        let vertex_x = 2.7 / (2.0 * aa);
+        for seg in &display.segments {
+            for w in seg.windows(2) {
+                if w[0].x > vertex_x + 0.1
+                    && w[1].x <= 3.5
+                    && w[0].y.abs() <= 8.0
+                    && w[1].y.abs() <= 8.0
+                    && w[1].y < w[0].y - 0.01
+                {
+                    eprintln!("BACKWARD DY at a={aa:.2}: {:?} -> {:?}", w[0], w[1]);
+                    spikes += 1;
+                }
+            }
+            for w in seg.windows(3) {
+                if w[0].x >= -2.0 && w[2].x <= 4.0 && w[1].y.abs() <= 8.0 {
+                    let d0 = w[1].y - w[0].y;
+                    let d1 = w[2].y - w[1].y;
+                    // A parabola can only change slope sign ONCE (at its vertex),
+                    // so two sharp opposing slopes (> 0.05) prove a sawtooth artifact.
+                    if d0 * d1 < 0.0 && d0.abs() > 0.05 && d1.abs() > 0.05 {
+                        eprintln!(
+                            "SAWTOOTH at a={aa:.2}: {:?} -> {:?} -> {:?}",
+                            w[0], w[1], w[2]
+                        );
+                        spikes += 1;
+                    }
+                }
+            }
+        }
+        max_spikes = max_spikes.max(spikes);
+        a += 0.1;
+    }
+    assert_eq!(max_spikes, 0, "found up to {max_spikes} sawtooth drops!");
 }
 
 #[test]

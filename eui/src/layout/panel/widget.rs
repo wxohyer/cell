@@ -885,8 +885,17 @@ impl Widget for Panel {
             }
         };
         if use_clip {
-            renderer.render_translated_clipped(
+            let r = self.style.corner_radii;
+            let clip_radius = (r
+                .top_left
+                .min(r.top_right)
+                .min(r.bottom_right)
+                .min(r.bottom_left)
+                - self.style.border_width)
+                .max(0.0);
+            renderer.render_translated_clipped_rounded(
                 self.viewport,
+                clip_radius,
                 Vec2::new(-self.horizontal.offset, -self.vertical.offset),
                 paint_flow_children,
             );

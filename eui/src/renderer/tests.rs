@@ -977,3 +977,56 @@ fn zoom_lod_tracks_device_density_and_reuses_samples_until_the_next_dpi_change()
     font.set_scale_factor(1.);
     assert_eq!(Renderer::new(&mut font, None).zoom_text_lod(14.5, 8.), 8.);
 }
+
+#[test]
+fn render_clipped_rounded_and_translated_clip_apply_radius_to_matching_geometry_and_glyphs() {
+    let mut font = FontAtlas::default();
+    let mut renderer = Renderer::new(&mut font, None);
+    let box_rect = Rect::from_min_max(Vec2::new(10.0, 20.0), Vec2::new(110.0, 60.0));
+    let inner_clip = Rect::from_min_max(Vec2::new(20.0, 24.0), Vec2::new(60.0, 52.0));
+
+    renderer.render_clipped_rounded(box_rect, 12.0, |r| {
+        r.draw_rect(box_rect, Some(Color32::white()), None);
+        r.draw_text(Vec2::new(16.0, 28.0), "Clip", Color32::white(), 12.0, None);
+        r.push_clip(inner_clip);
+        r.draw_rect(inner_clip, Some(Color32::white()), None);
+        r.pop_clip();
+    });
+    assert_eq!(renderer.clip_rect(), None);
+
+    let translated_viewport = Rect::from_min_max(Vec2::new(0.0, 80.0), Vec2::new(80.0, 120.0));
+    renderer.render_translated_clipped_rounded(
+        translated_viewport,
+        40.0,
+        Vec2::new(0.0, 80.0),
+        |r| {
+            r.draw_rect(
+                Rect::from_min_max(Vec2::ZERO, Vec2::new(80.0, 40.0)),
+                Some(Color32::white()),
+                None,
+            );
+            r.draw_text(Vec2::new(8.0, 8.0), "Scroll", Color32::white(), 12.0, None);
+        },
+    );
+
+    let mesh = renderer.into_mesh();
+    assert!(!mesh.glyphs.is_empty());
+    // First rect (vertices 0..4) matches box_rect -> radius 12.
+    assert!(mesh.vertices[0..4].iter().all(|v| v.clip_radius == 12.0));
+    // Inner tighter clipped rect (vertices 4..8) stays rectangular -> radius 0.
+    assert!(mesh.vertices[4..8].iter().all(|v| v.clip_radius == 0.0));
+    // Translated rect (vertices 8..12) clamps requested 40.0 to min(80, 40) * 0.5 = 20.0.
+    assert!(mesh.vertices[8..12].iter().all(|v| v.clip_radius == 20.0));
+    assert!(
+        mesh.glyphs
+            .iter()
+            .filter(|g| g.clip_min == box_rect.min)
+            .all(|g| g.clip_radius == 12.0)
+    );
+    assert!(
+        mesh.glyphs
+            .iter()
+            .filter(|g| g.clip_min == translated_viewport.min)
+            .all(|g| g.clip_radius == 20.0)
+    );
+}

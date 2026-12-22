@@ -80,6 +80,7 @@ fn renderer_draw_text_layout_respects_edited_rects_and_streams_consistent_uvs() 
             color,
             clip_min: clip.min,
             clip_max: clip.max,
+            clip_radius: 0.0,
         });
     }
     let mut renderer = Renderer::new(&mut atlas, None);
@@ -104,6 +105,7 @@ fn renderer_draw_text_layout_respects_edited_rects_and_streams_consistent_uvs() 
             color,
             clip_min: clip.min,
             clip_max: clip.max,
+            clip_radius: 0.0,
         });
     }
     let mut expected = expected.finish();

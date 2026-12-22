@@ -12,6 +12,7 @@ fn glyph(bounds: Rect, clip: Rect) -> GlyphQuad {
         color: Color32::white(),
         clip_min: clip.min,
         clip_max: clip.max,
+        clip_radius: 0.0,
     }
 }
 
@@ -384,4 +385,68 @@ fn clipping_keeps_actual_acute_miter_and_round_or_square_cap_ink() {
                 .all(|&index| (index as usize) < mesh.vertices.len())
         );
     }
+}
+
+#[test]
+fn apply_rounded_clip_since_clamps_radius_and_preserves_tighter_child_clips() {
+    let mut builder = UiMeshBuilder::new();
+    let outer = rect(10., 20., 40., 20.);
+    let inner = rect(14., 22., 12., 10.);
+    let pre_start = builder.checkpoint();
+    assert_eq!(pre_start.vertices, 0);
+
+    // Pre-existing vertex outside the checkpoint must stay rectangular.
+    builder.add_rect_with_clip(
+        rect(12., 22., 4., 4.),
+        Some(Color32::white()),
+        None,
+        Some(outer),
+    );
+    let vertex_start = builder.vertex_count();
+    assert_eq!(vertex_start, 4);
+    let glyph_start = builder.glyph_count();
+
+    // Matching clip, unbounded clip, and tighter child clip.
+    builder.add_rect_with_clip(outer, Some(Color32::white()), None, Some(outer));
+    builder.add_rect_with_clip(outer, Some(Color32::white()), None, None);
+    builder.add_rect_with_clip(inner, Some(Color32::white()), None, Some(inner));
+    builder.add_glyph(glyph(rect(12., 24., 6., 8.), outer));
+    builder.add_glyph(glyph(rect(15., 23., 6., 8.), inner));
+    builder.add_text_quad(glyph(
+        rect(18., 24., 6., 8.),
+        Rect::from_min_max(Vec2::splat(f32::NEG_INFINITY), Vec2::splat(f32::INFINITY)),
+    ));
+
+    // Requested radius 30 exceeds half of height (10), so it clamps to 10.
+    builder.apply_rounded_clip_since(vertex_start, glyph_start, outer, 30.);
+    // Verify anisotropic scaling propagates clip_radius by min(scale.x, scale.y).
+    builder
+        .scale_xy_translate_since(
+            vertex_start,
+            glyph_start,
+            Vec2::new(5., 7.),
+            Vec2::new(2., 3.),
+            None,
+        )
+        .unwrap();
+
+    let mesh = builder.finish();
+    // Pre-existing vertex untouched.
+    assert_eq!(mesh.vertices[0].clip_radius, 0.);
+    // Matching outer rect vertices (4..8) and unbounded vertices (8..12) got radius 10 * 2 = 20.
+    for v in &mesh.vertices[4..12] {
+        assert_eq!(v.clip_radius, 20.);
+        assert_eq!(v.clip_min, Vec2::new(25., 67.));
+        assert_eq!(v.clip_max, Vec2::new(105., 127.));
+    }
+    // Tighter inner rect vertices (12..16) were NOT widened or rounded.
+    for v in &mesh.vertices[12..16] {
+        assert_eq!(v.clip_radius, 0.);
+        assert_eq!(v.clip_min, Vec2::new(33., 73.));
+        assert_eq!(v.clip_max, Vec2::new(57., 103.));
+    }
+    // Glyphs: outer and unbounded got scaled radius 20; inner stayed 0.
+    assert_eq!(mesh.glyphs[0].clip_radius, 20.);
+    assert_eq!(mesh.glyphs[1].clip_radius, 0.);
+    assert_eq!(mesh.glyphs[2].clip_radius, 20.);
 }

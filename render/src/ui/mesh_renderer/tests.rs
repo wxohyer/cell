@@ -52,6 +52,7 @@ fn cached_srgb_channels_match_original_conversion_bits_for_every_byte() {
             color,
             clip_min: Vec2::ZERO,
             clip_max: Vec2::splat(100.),
+            clip_radius: 0.0,
         });
     }
     let compiled = compile_ui_mesh(&mesh);
@@ -160,6 +161,7 @@ fn interleaved_geometry_and_text_compile_to_one_ordered_index_stream() {
         color: Color32::from_rgb(255, 255, 255),
         clip_min: Vec2::ZERO,
         clip_max: Vec2::new(100.0, 100.0),
+        clip_radius: 0.0,
     });
     builder.add_rect(
         Rect::from_min_max(Vec2::new(2.0, 2.0), Vec2::new(8.0, 8.0)),
@@ -194,6 +196,7 @@ fn compile_ui_mesh_pair_matches_appended_mesh_compile() {
         color: Color32::from_rgb(255, 255, 255),
         clip_min: Vec2::ZERO,
         clip_max: Vec2::new(100.0, 100.0),
+        clip_radius: 0.0,
     };
 
     let mut base_builder = UiMeshBuilder::new();

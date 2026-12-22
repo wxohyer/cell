@@ -10,10 +10,7 @@ use uuid::Uuid;
 use super::{
     UiAction, UiActionKind, UiActionValue, UiOpenSource,
     menu::{Menu, MenuEntry, MenuError, MenuEvent},
-    widget::{
-        EventState, SemanticsRole, Widget, WidgetId, WidgetSemantics, WidgetUpdate,
-        estimate_text_size,
-    },
+    widget::{EventState, SemanticsRole, Widget, WidgetId, WidgetSemantics, WidgetUpdate},
 };
 use crate::{
     frame::Shadow,
@@ -92,6 +89,7 @@ impl DropdownEvent {
 pub struct Dropdown {
     id: WidgetId,
     label: String,
+    label_cache: super::visual::CachedMeasuredText,
     menu: Menu,
     style: DropdownStyle,
     trigger: DropdownTrigger,
@@ -133,6 +131,7 @@ impl Dropdown {
         Self {
             id: Uuid::new_v4(),
             label,
+            label_cache: super::visual::CachedMeasuredText::default(),
             menu,
             style,
             trigger: DropdownTrigger::Click,
@@ -522,7 +521,11 @@ impl Widget for Dropdown {
         self.id
     }
 
-    fn handle_event(&mut self, ctx: &mut super::widget::EventContext<'_>, event: &super::widget::UiEvent) {
+    fn handle_event(
+        &mut self,
+        ctx: &mut super::widget::EventContext<'_>,
+        event: &super::widget::UiEvent,
+    ) {
         if ctx.phase() == super::widget::UiEventPhase::Target
             && let Some(interaction) =
                 EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
@@ -572,26 +575,32 @@ impl Widget for Dropdown {
         } else {
             self.style.text_color
         };
-        renderer.draw_rounded_rect(
+        super::visual::draw_rounded_frame_inset_stroke(
+            renderer,
             self.trigger_bounds,
             self.style.corner_radii,
             Some(background),
             self.style
                 .border_color
                 .map(|color| StrokeStyle::new(color, self.style.border_width)),
-        );
-        let text_size = estimate_text_size(&self.label, self.style.font_size);
-        renderer.draw_text(
-            Vec2::new(
-                self.trigger_bounds.min.x + self.style.padding.x,
-                self.trigger_bounds.min.y
-                    + (self.trigger_bounds.height() - text_size.y).max(0.0) * 0.5,
-            ),
-            &self.label,
-            text_color,
-            self.style.font_size,
             None,
         );
+        if !self.label.is_empty()
+            && let Ok(measured) = self.label_cache.get_or_measure(
+                renderer,
+                &self.label,
+                self.style.font_size,
+                crate::font::TextLayoutOptions::default(),
+                &crate::FontRequest::default(),
+            )
+        {
+            let origin = Vec2::new(
+                self.trigger_bounds.min.x + self.style.padding.x,
+                self.trigger_bounds.min.y
+                    + (self.trigger_bounds.height() - measured.bounds.height()).max(0.0) * 0.5,
+            );
+            let _ = renderer.draw_measured_text(&measured, origin, text_color);
+        }
         draw_trigger_chevron(renderer, self.trigger_bounds, text_color, &self.style);
     }
 
@@ -617,7 +626,11 @@ impl Widget for Dropdown {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if !self.disabled { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if !self.disabled {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             enabled: !self.disabled,
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
@@ -631,13 +644,14 @@ impl Widget for Dropdown {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
 }
 
 impl crate::widgets::widget::OverlayWidget for Dropdown {
-
     fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
         self.popup_bounds().map(|bounds| {
             super::overlay::OverlayDescriptor::popup(super::overlay::OverlayKind::Dropdown, bounds)
@@ -680,7 +694,6 @@ impl crate::widgets::widget::OverlayWidget for Dropdown {
 }
 
 impl crate::widgets::widget::BoundedSemanticsWidget for Dropdown {
-
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics {
             role: SemanticsRole::Button,
@@ -970,8 +983,8 @@ impl Dropdown {
 
 #[cfg(test)]
 mod tests {
-    use crate::widgets::widget::WidgetExt;
     use super::*;
+    use crate::widgets::widget::WidgetExt;
     use crate::widgets::{NavigationSubMenu, PointerState};
 
     fn click(dropdown: &mut Dropdown, position: Vec2) -> DropdownEvent {

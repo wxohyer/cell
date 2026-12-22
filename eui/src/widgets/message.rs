@@ -935,20 +935,7 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 }
 
 impl Message {
-    fn apply_resolved_style(&mut self, style: MessageStyle) {
-        if self.style == style {
-            return;
-        }
-        self.layout_dirty |= !self.style.same_layout(&style);
-        self.style = style;
-        self.dirty = true;
-    }
-    /// 接纳已解析的声明式样式并记录其所有权，沿原样式差异检查更新绘制或布局。
-    pub(crate) fn set_declarative_style(&mut self, style: MessageStyle) {
-        self.theme_managed = false;
-        self.declarative_managed = true;
-        self.apply_resolved_style(style);
-    }
+    declarative_style_methods!(MessageStyle);
 }
 
 impl MessageStyle {

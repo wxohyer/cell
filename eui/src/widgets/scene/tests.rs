@@ -35,6 +35,7 @@ fn overlay_composition_preserves_geometry_and_text_paint_order() {
         color: Color32::from_rgb(255, 255, 255),
         clip_min: Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY),
         clip_max: Vec2::new(f32::INFINITY, f32::INFINITY),
+        clip_radius: 0.0,
     };
     let mut base_builder = UiMeshBuilder::new();
     base_builder.add_text_quad(glyph(12.0));

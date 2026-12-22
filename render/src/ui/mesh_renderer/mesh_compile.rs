@@ -77,22 +77,25 @@ fn append_compiled_ui_mesh(out: &mut CompiledUiMesh, mesh: &UiMesh, image_base: 
         let color = glyph.color;
         let clip_min = glyph.clip_min;
         let clip_max = glyph.clip_max;
+        let clip_radius = glyph.clip_radius;
         out.vertices.extend_from_slice(&[
-            GpuVertex::textured(min, color, glyph.uv_min, clip_min, clip_max),
+            GpuVertex::textured(min, color, glyph.uv_min, clip_min, clip_max, clip_radius),
             GpuVertex::textured(
                 Vec2::new(max.x, min.y),
                 color,
                 Vec2::new(glyph.uv_max.x, glyph.uv_min.y),
                 clip_min,
                 clip_max,
+                clip_radius,
             ),
-            GpuVertex::textured(max, color, glyph.uv_max, clip_min, clip_max),
+            GpuVertex::textured(max, color, glyph.uv_max, clip_min, clip_max, clip_radius),
             GpuVertex::textured(
                 Vec2::new(min.x, max.y),
                 color,
                 Vec2::new(glyph.uv_min.x, glyph.uv_max.y),
                 clip_min,
                 clip_max,
+                clip_radius,
             ),
         ]);
     }

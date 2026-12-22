@@ -81,16 +81,18 @@ fn color_paint_offset(point: Vec2, direction: Vec2, center: Vec2, extent: f32) -
     0.5 + (delta.x * direction.x + delta.y * direction.y) / extent
 }
 
-fn color_paint_clip(
+fn color_paint_clip_into(
     contour: &[Vec2],
+    output: &mut Vec<Vec2>,
     direction: Vec2,
     center: Vec2,
     extent: f32,
     boundary: f32,
     keep_upper: bool,
-) -> Vec<Vec2> {
+) {
+    output.clear();
     let Some(mut previous) = contour.last().copied() else {
-        return Vec::new();
+        return;
     };
     let mut previous_offset = color_paint_offset(previous, direction, center, extent);
     let mut previous_inside = if keep_upper {
@@ -98,7 +100,6 @@ fn color_paint_clip(
     } else {
         previous_offset <= boundary
     };
-    let mut output = Vec::with_capacity(contour.len() + 2);
     for &current in contour {
         let current_offset = color_paint_offset(current, direction, center, extent);
         let current_inside = if keep_upper {
@@ -118,7 +119,6 @@ fn color_paint_clip(
         previous_offset = current_offset;
         previous_inside = current_inside;
     }
-    output
 }
 
 impl<'a> Renderer<'a> {
@@ -362,6 +362,10 @@ impl<'a> Renderer<'a> {
         }
         let center = rect.min + rect.size() * 0.5;
         let contour = color_paint_contour(rect, radius);
+        let scratch_cap = contour.len + 4;
+        let mut poly_upper = Vec::with_capacity(scratch_cap);
+        let mut poly_band = Vec::with_capacity(scratch_cap);
+        let mut vertices = Vec::with_capacity(scratch_cap);
         let mut previous = (0.0, stops[0].1);
         for current in stops
             .iter()
@@ -369,31 +373,36 @@ impl<'a> Renderer<'a> {
             .chain(std::iter::once((1.0, stops[stops.len() - 1].1)))
         {
             if current.0 > previous.0 {
-                let polygon = color_paint_clip(
+                color_paint_clip_into(
                     contour.as_slice(),
+                    &mut poly_upper,
                     direction,
                     center,
                     extent,
                     previous.0,
                     true,
                 );
-                let polygon =
-                    color_paint_clip(&polygon, direction, center, extent, current.0, false);
+                color_paint_clip_into(
+                    &poly_upper,
+                    &mut poly_band,
+                    direction,
+                    center,
+                    extent,
+                    current.0,
+                    false,
+                );
                 let start = color_paint_premultiplied(previous.1);
                 let end = color_paint_premultiplied(current.1);
-                let vertices: Vec<_> = polygon
-                    .into_iter()
-                    .map(|position| {
-                        let offset = color_paint_offset(position, direction, center, extent);
-                        let t = ((offset - previous.0) / (current.0 - previous.0)).clamp(0.0, 1.0);
-                        let data = std::array::from_fn(|index| {
-                            start[index] + (end[index] - start[index]) * t
-                        });
-                        cell_graphics::Vertex::new(position, Color32::white())
-                            .with_mode(COLOR_LINEAR_GRADIENT_MODE)
-                            .with_data(data)
-                    })
-                    .collect();
+                vertices.clear();
+                vertices.extend(poly_band.iter().copied().map(|position| {
+                    let offset = color_paint_offset(position, direction, center, extent);
+                    let t = ((offset - previous.0) / (current.0 - previous.0)).clamp(0.0, 1.0);
+                    let data =
+                        std::array::from_fn(|index| start[index] + (end[index] - start[index]) * t);
+                    cell_graphics::Vertex::new(position, Color32::white())
+                        .with_mode(COLOR_LINEAR_GRADIENT_MODE)
+                        .with_data(data)
+                }));
                 self.builder
                     .add_convex_polygon_with_attributes(&vertices, self.current_clip());
             }

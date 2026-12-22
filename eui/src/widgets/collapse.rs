@@ -932,7 +932,6 @@ impl Collapse {
 }
 
 impl Widget for Collapse {
-
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -999,8 +998,6 @@ impl Widget for Collapse {
             }
         }
     }
-
-
 
     fn preferred_size(&self) -> Vec2 {
         Vec2::new(self.preferred_width(), self.preferred_height())
@@ -1240,12 +1237,14 @@ impl Widget for Collapse {
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
             focus_policy: if {
-
-        self.items
-            .iter()
-            .any(|item| item.trigger != CollapseTrigger::Disabled)
-    
-} { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+                self.items
+                    .iter()
+                    .any(|item| item.trigger != CollapseTrigger::Disabled)
+            } {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             layout_support: crate::layout::LayoutSupport::Slot,
             needs_frame: self.items.iter().any(|item| item.motion.is_active()),
             activation_focus_policy: crate::ActivationFocusPolicy::TargetPosition,
@@ -1255,7 +1254,9 @@ impl Widget for Collapse {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
     fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
@@ -1582,19 +1583,7 @@ impl Collapse {
         output
     }
 
-    fn apply_resolved_style(&mut self, style: CollapseStyle) {
-        if self.style == style {
-            return;
-        }
-        self.layout_dirty |= !self.style.same_layout(&style);
-        self.style = style;
-        self.dirty = true;
-    }
-    pub(crate) fn set_declarative_style(&mut self, style: CollapseStyle) {
-        self.theme_managed = false;
-        self.declarative_managed = true;
-        self.apply_resolved_style(style);
-    }
+    declarative_style_methods!(CollapseStyle);
 }
 
 impl CollapseStyle {

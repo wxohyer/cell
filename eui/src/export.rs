@@ -392,6 +392,7 @@ fn export_geometry(node: &UiMeshNode, viewport: Vec2) -> ExportGeometry {
                     mode: 1.0,
                     clip_min: glyph.clip_min,
                     clip_max: glyph.clip_max,
+                    clip_radius: glyph.clip_radius,
                     data: [0.0; 4],
                 },
                 node.paint_order,
@@ -684,6 +685,7 @@ fn glyph_vertex(position: Vec2, uv: Vec2, glyph: GlyphQuad) -> Vertex {
         mode: 1.0,
         clip_min: glyph.clip_min,
         clip_max: glyph.clip_max,
+        clip_radius: glyph.clip_radius,
         data: [0.0; 4],
     }
 }
@@ -783,7 +785,12 @@ fn raster_triangle(
                 let radius = data[2].max(0.0).min(data[3].max(0.0));
                 let rim_width = (radius * 0.12).clamp(0.5, 0.9);
                 let glow_extent = (radius * 0.42).clamp(1.5, 4.5);
-                let rim = 1.0 - smoothstep(rim_width, rim_width + fusion_aa * 0.65, fusion_distance.abs());
+                let rim = 1.0
+                    - smoothstep(
+                        rim_width,
+                        rim_width + fusion_aa * 0.65,
+                        fusion_distance.abs(),
+                    );
                 let glow = (1.0 - smoothstep(0.0, glow_extent, fusion_distance)) * (1.0 - coverage);
                 let mix_t = rim * 0.8;
                 [
@@ -801,9 +808,8 @@ fn raster_triangle(
                     (half_size.y - radius).max(0.0),
                 );
                 let q = Vec2::new(uv.x.abs(), uv.y.abs()) - inner;
-                let analytic_distance = Vec2::new(q.x.max(0.0), q.y.max(0.0)).length()
-                    + q.x.max(q.y).min(0.0)
-                    - radius;
+                let analytic_distance =
+                    Vec2::new(q.x.max(0.0), q.y.max(0.0)).length() + q.x.max(q.y).min(0.0) - radius;
                 let coverage = if mode < -2.5 {
                     let blur = data[3].max(analytic_aa);
                     1.0 - smoothstep(-blur, blur, analytic_distance)
@@ -1155,7 +1161,11 @@ mod tests {
         for x in 2..6 {
             pixels[2 * 8 + x] = 255;
         }
-        let atlas = UiAtlasPixels { width: 8, height: 8, pixels };
+        let atlas = UiAtlasPixels {
+            width: 8,
+            height: 8,
+            pixels,
+        };
         // Center of texel (3, 2) is UV ((3.5)/8, (2.5)/8)
         let sampled = sample_atlas(&atlas, Vec2::new(3.5 / 8.0, 2.5 / 8.0));
         assert!(

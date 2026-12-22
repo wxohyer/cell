@@ -173,6 +173,7 @@ impl<'a> Renderer<'a> {
                         color,
                         clip_min,
                         clip_max,
+                        clip_radius: 0.0,
                     });
                 });
             })
@@ -251,6 +252,7 @@ impl<'a> Renderer<'a> {
                 color,
                 clip_min,
                 clip_max,
+                clip_radius: 0.0,
             });
         }
     }
@@ -295,6 +297,7 @@ impl<'a> Renderer<'a> {
                 color,
                 clip_min,
                 clip_max,
+                clip_radius: 0.0,
             });
         }
         Ok(())

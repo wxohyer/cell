@@ -28,6 +28,7 @@ struct VSIn {
     @location(4) clip_min: vec2<f32>,
     @location(5) clip_max: vec2<f32>,
     @location(6) data: vec4<f32>,
+    @location(7) clip_radius: f32,
 };
 
 struct VSOut {
@@ -39,6 +40,7 @@ struct VSOut {
     @location(4) clip_max: vec2<f32>,
     @location(5) data: vec4<f32>,
     @location(6) screen_pos: vec2<f32>,
+    @location(7) clip_radius: f32,
 };
 
 @vertex
@@ -57,6 +59,7 @@ fn vs_main(input: VSIn) -> VSOut {
     out.clip_max = input.clip_max + screen.translation;
     out.data = input.data;
     out.screen_pos = position;
+    out.clip_radius = input.clip_radius;
     return out;
 }
 
@@ -93,6 +96,10 @@ fn linear_to_srgb(linear: vec3<f32>) -> vec3<f32> {
 fn encode_output(color: vec4<f32>) -> vec4<f32> {
     let encoded = linear_to_srgb(color.rgb);
     return vec4<f32>(mix(color.rgb, encoded, screen.output_encoding.x), color.a);
+}
+
+fn encode_clipped(color: vec4<f32>, clip_coverage: f32) -> vec4<f32> {
+    return encode_output(vec4<f32>(color.rgb, color.a * clip_coverage));
 }
 
 // Filter explicit straight-alpha raster sources in premultiplied linear space.
@@ -175,11 +182,30 @@ fn shade_ui(input: VSOut, decode_external_srgb: bool) -> vec4<f32> {
         - fusion_softness * fusion_blend * (1.0 - fusion_blend);
     let fusion_aa = max(fwidth(fusion_distance), 0.5);
 
+    let has_rounded_clip = input.clip_radius > 0.0
+        && input.clip_min.x > -1.0e20 && input.clip_max.x < 1.0e20
+        && input.clip_min.y > -1.0e20 && input.clip_max.y < 1.0e20;
+    let safe_clip_min = select(vec2<f32>(0.0), input.clip_min, has_rounded_clip);
+    let safe_clip_max = select(vec2<f32>(1.0), input.clip_max, has_rounded_clip);
+    let clip_half = (safe_clip_max - safe_clip_min) * 0.5;
+    let clip_center = (safe_clip_min + safe_clip_max) * 0.5;
+    let clip_r = select(0.0, min(input.clip_radius, min(clip_half.x, clip_half.y)), has_rounded_clip);
+    let clip_inner = max(clip_half - vec2<f32>(clip_r), vec2<f32>(0.0));
+    let clip_q = abs(input.screen_pos - clip_center) - clip_inner;
+    let clip_dist = length(max(clip_q, vec2<f32>(0.0)))
+        + min(max(clip_q.x, clip_q.y), 0.0) - clip_r;
+    let clip_aa = max(fwidth(clip_dist), 0.5);
+
     if (
         input.screen_pos.x < input.clip_min.x || input.screen_pos.x > input.clip_max.x ||
-        input.screen_pos.y < input.clip_min.y || input.screen_pos.y > input.clip_max.y
+        input.screen_pos.y < input.clip_min.y || input.screen_pos.y > input.clip_max.y ||
+        (clip_r > 0.0 && clip_dist > clip_aa)
     ) {
         discard;
+    }
+    var clip_coverage = 1.0;
+    if (clip_r > 0.0) {
+        clip_coverage = 1.0 - smoothstep(-clip_aa, clip_aa, clip_dist);
     }
 
     if (input.mode < -3.5) {
@@ -191,7 +217,7 @@ fn shade_ui(input: VSOut, decode_external_srgb: bool) -> vec4<f32> {
         let glow = (1.0 - smoothstep(0.0, glow_extent, fusion_distance)) * (1.0 - coverage);
         let color = mix(input.color.rgb, vec3<f32>(1.0), rim * 0.8);
         let alpha = input.color.a * max(coverage, max(rim * 0.85, glow * 0.22));
-        return encode_output(vec4<f32>(color, alpha));
+        return encode_clipped(vec4<f32>(color, alpha), clip_coverage);
     }
 
     if (input.mode < -0.5) {
@@ -213,7 +239,7 @@ fn shade_ui(input: VSOut, decode_external_srgb: bool) -> vec4<f32> {
                 abs(analytic_distance),
             );
         }
-        return encode_output(vec4<f32>(input.color.rgb, input.color.a * coverage));
+        return encode_clipped(vec4<f32>(input.color.rgb, input.color.a * coverage), clip_coverage);
     }
 
     // Procedural color paints do not sample an atlas. Keep these ahead of the
@@ -255,19 +281,19 @@ fn shade_ui(input: VSOut, decode_external_srgb: bool) -> vec4<f32> {
                 abs(d),
             );
         }
-        return encode_output(vec4<f32>(input.color.rgb, input.color.a * coverage));
+        return encode_clipped(vec4<f32>(input.color.rgb, input.color.a * coverage), clip_coverage);
     }
     if (input.mode > 12.5) {
         let alpha = clamp(input.data.a, 0.0, 1.0);
         // CSS gradient stops interpolate premultiplied encoded sRGB, while
         // encode_output consumes linear RGB like every other UI paint.
         let rgb = srgb_to_linear(input.data.rgb / max(alpha, 0.000001));
-        return encode_output(vec4<f32>(rgb, alpha));
+        return encode_clipped(vec4<f32>(rgb, alpha), clip_coverage);
     }
     if (input.mode > 11.5) {
         let cell = floor(input.uv);
         let parity = cell.x + cell.y - 2.0 * floor((cell.x + cell.y) * 0.5);
-        return encode_output(select(input.color, input.data, parity > 0.5));
+        return encode_clipped(select(input.color, input.data, parity > 0.5), clip_coverage);
     }
 
     if (input.mode > 8.5) {
@@ -279,7 +305,7 @@ fn shade_ui(input: VSOut, decode_external_srgb: bool) -> vec4<f32> {
             // Recover the straight value before converting and tinting.
             rgb = srgb_to_linear(rgb);
         }
-        return encode_output(vec4<f32>(rgb * input.color.rgb, sampled.a * input.color.a));
+        return encode_clipped(vec4<f32>(rgb * input.color.rgb, sampled.a * input.color.a), clip_coverage);
     }
 
     if (input.mode > 5.5) {
@@ -297,7 +323,7 @@ fn shade_ui(input: VSOut, decode_external_srgb: bool) -> vec4<f32> {
                 abs(sdf_distance_px),
             );
         }
-        return encode_output(vec4<f32>(input.color.rgb, input.color.a * coverage));
+        return encode_clipped(vec4<f32>(input.color.rgb, input.color.a * coverage), clip_coverage);
     }
 
     if (input.mode > 4.5) {
@@ -305,20 +331,20 @@ fn shade_ui(input: VSOut, decode_external_srgb: bool) -> vec4<f32> {
         let tint = input.color;
         let rgb = sampled.rgb * tint.rgb;
         let alpha = sampled.a * tint.a;
-        return encode_output(vec4<f32>(rgb, alpha));
+        return encode_clipped(vec4<f32>(rgb, alpha), clip_coverage);
     }
 
     if (input.mode > 3.5) {
         let t = clamp(input.uv.x, 0.0, 1.0);
         let hsv = hsv_to_rgb(input.data.x, input.data.y, input.data.z);
-        return encode_output(vec4<f32>(hsv, t));
+        return encode_clipped(vec4<f32>(hsv, t), clip_coverage);
     }
 
     if (input.mode > 2.5) {
         let hue = clamp(input.uv.x, 0.0, 1.0);
         let rgb = hsv_to_rgb(hue, 1.0, 1.0);
         let alpha = clamp(input.data.x, 0.0, 1.0);
-        return encode_output(vec4<f32>(rgb, alpha));
+        return encode_clipped(vec4<f32>(rgb, alpha), clip_coverage);
     }
 
     if (input.mode > 1.5) {
@@ -326,7 +352,7 @@ fn shade_ui(input: VSOut, decode_external_srgb: bool) -> vec4<f32> {
         let value = clamp(1.0 - input.uv.y, 0.0, 1.0);
         let rgb = hsv_to_rgb(input.data.x, saturation, value);
         let alpha = clamp(input.data.y, 0.0, 1.0);
-        return encode_output(vec4<f32>(rgb, alpha));
+        return encode_clipped(vec4<f32>(rgb, alpha), clip_coverage);
     }
 
     if (input.mode > 0.5) {
@@ -335,7 +361,7 @@ fn shade_ui(input: VSOut, decode_external_srgb: bool) -> vec4<f32> {
         // layout metrics or artificially expanding glyph geometry.
         let coverage = textureSampleLevel(glyph_texture, glyph_sampler, input.uv, 0.0).r;
         let alpha = pow(clamp(coverage, 0.0, 1.0), 0.72);
-        return encode_output(vec4<f32>(input.color.rgb, input.color.a * alpha));
+        return encode_clipped(vec4<f32>(input.color.rgb, input.color.a * alpha), clip_coverage);
     }
-    return encode_output(input.color);
+    return encode_clipped(input.color, clip_coverage);
 }

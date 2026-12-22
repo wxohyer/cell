@@ -37,6 +37,7 @@ pub struct RadioButton {
     bounds: Rect,
     circle_center: Vec2,
     text_origin: Vec2,
+    text_cache: super::visual::CachedMeasuredText,
     style: RadioButtonStyle,
     interaction_motion: InteractionMotion,
     selection_motion: SelectionMotion,
@@ -71,6 +72,7 @@ impl RadioButton {
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             circle_center: Vec2::ZERO,
             text_origin: Vec2::ZERO,
+            text_cache: super::visual::CachedMeasuredText::default(),
             style,
             interaction_motion: InteractionMotion::default(),
             selection_motion: SelectionMotion::default(),
@@ -367,14 +369,16 @@ impl Widget for RadioButton {
             }
         }
 
-        if !self.label.is_empty() {
-            renderer.draw_text(
-                self.text_origin,
+        if !self.label.is_empty()
+            && let Ok(measured) = self.text_cache.get_or_measure(
+                renderer,
                 &self.label,
-                visual.label_color,
                 self.style.font_size,
-                None,
-            );
+                crate::font::TextLayoutOptions::default(),
+                &crate::FontRequest::default(),
+            )
+        {
+            let _ = renderer.draw_measured_text(&measured, self.text_origin, visual.label_color);
         }
     }
 

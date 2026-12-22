@@ -20,6 +20,7 @@ pub struct Popover {
     style: PopoverStyle,
     content: String,
     text_origin: Vec2,
+    text_cache: super::visual::CachedMeasuredText,
     visible: bool,
     theme_managed: bool,
     declarative_managed: bool,
@@ -49,6 +50,7 @@ impl Popover {
             style,
             content,
             text_origin: Vec2::ZERO,
+            text_cache: super::visual::CachedMeasuredText::default(),
             visible: false,
             theme_managed,
             declarative_managed: false,
@@ -244,13 +246,20 @@ impl Widget for Popover {
             );
         }
 
-        renderer.draw_text(
-            self.text_origin,
-            &self.content,
-            self.style.text_color,
-            self.style.font_size,
-            Some(self.content_max_width()),
-        );
+        if !self.content.is_empty()
+            && let Ok(measured) = self.text_cache.get_or_measure(
+                renderer,
+                &self.content,
+                self.style.font_size,
+                crate::font::TextLayoutOptions {
+                    max_width: Some(self.content_max_width()),
+                    ..Default::default()
+                },
+                &crate::FontRequest::default(),
+            )
+        {
+            let _ = renderer.draw_measured_text(&measured, self.text_origin, self.style.text_color);
+        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -274,14 +283,12 @@ impl Widget for Popover {
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
             visibility: {
-
-        if self.visible {
-            WidgetVisibility::Visible
-        } else {
-            WidgetVisibility::Collapsed
-        }
-    
-},
+                if self.visible {
+                    WidgetVisibility::Visible
+                } else {
+                    WidgetVisibility::Collapsed
+                }
+            },
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
     }
@@ -294,13 +301,14 @@ impl Widget for Popover {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
 }
 
 impl crate::widgets::widget::OverlayWidget for Popover {
-
     fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
         self.visible.then_some(super::overlay::OverlayDescriptor {
             kind: super::overlay::OverlayKind::Popover,
@@ -324,7 +332,6 @@ impl crate::widgets::widget::OverlayWidget for Popover {
 }
 
 impl crate::widgets::widget::BoundedSemanticsWidget for Popover {
-
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics::with_role(SemanticsRole::Dialog).with_label(self.content.clone())
     }

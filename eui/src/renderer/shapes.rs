@@ -31,16 +31,16 @@ impl<'a> Renderer<'a> {
             }
         });
         let clip = self.current_clip();
+        let feather = COVERAGE_AA_FEATHER_PHYSICAL_PIXELS / self.paint_device_scale().max(1.0e-3);
         if let Some(radius) = uniform_corner_radius(rounded.normalized_radii()) {
-            let feather =
-                COVERAGE_AA_FEATHER_PHYSICAL_PIXELS / self.font.scale_factor().max(1.0e-3);
             self.builder
                 .add_analytic_rounded_rect_with_clip(rect, radius, feather, fill, stroke, clip);
             return;
         }
-        self.builder.add_rounded_rect_with_clip(
+        self.builder.add_rounded_rect_aa_with_clip(
             rounded,
             ROUNDED_RECT_SEGMENTS_PER_CORNER,
+            feather,
             fill,
             stroke,
             clip,
@@ -65,7 +65,7 @@ impl<'a> Renderer<'a> {
                 None
             }
         });
-        let feather = COVERAGE_AA_FEATHER_PHYSICAL_PIXELS / self.font.scale_factor().max(1.0e-3);
+        let feather = COVERAGE_AA_FEATHER_PHYSICAL_PIXELS / self.paint_device_scale().max(1.0e-3);
         let clip = self.current_clip();
         if let Some(radius) = uniform_corner_radius(rounded.normalized_radii()) {
             self.builder
@@ -123,7 +123,7 @@ impl<'a> Renderer<'a> {
                 None
             }
         });
-        let feather = COVERAGE_AA_FEATHER_PHYSICAL_PIXELS / self.font.scale_factor().max(1.0e-3);
+        let feather = COVERAGE_AA_FEATHER_PHYSICAL_PIXELS / self.paint_device_scale().max(1.0e-3);
         let clip = self.current_clip();
         self.builder
             .add_polygon_aa_with_clip(points, feather, fill, stroke, clip);
@@ -187,7 +187,7 @@ impl<'a> Renderer<'a> {
         }
 
         let stroke = Stroke::new(stroke.width, stroke.color);
-        let feather = COVERAGE_AA_FEATHER_PHYSICAL_PIXELS / self.font.scale_factor().max(1.0e-3);
+        let feather = COVERAGE_AA_FEATHER_PHYSICAL_PIXELS / self.paint_device_scale().max(1.0e-3);
         let clip = self.current_clip();
         self.builder
             .add_polyline_aa_with_clip(points, stroke, feather, clip);
@@ -205,7 +205,7 @@ impl<'a> Renderer<'a> {
         round_start: bool,
         round_end: bool,
     ) {
-        let feather = COVERAGE_AA_FEATHER_PHYSICAL_PIXELS / self.font.scale_factor().max(1.0e-3);
+        let feather = COVERAGE_AA_FEATHER_PHYSICAL_PIXELS / self.paint_device_scale().max(1.0e-3);
         let clip = self.current_clip();
         self.builder.add_colored_polyline_aa_with_clip(
             points,
@@ -263,16 +263,16 @@ impl<'a> Renderer<'a> {
             }
         });
         let clip = self.current_clip();
+        let feather = COVERAGE_AA_FEATHER_PHYSICAL_PIXELS / self.paint_device_scale().max(1.0e-3);
         if let Some(radius) = uniform_corner_radius(rounded.normalized_radii()) {
-            let feather =
-                COVERAGE_AA_FEATHER_PHYSICAL_PIXELS / self.font.scale_factor().max(1.0e-3);
             self.builder
                 .add_analytic_rounded_rect_with_clip(rect, radius, feather, fill, stroke, clip);
             return;
         }
-        self.builder.add_rounded_rect_with_clip(
+        self.builder.add_rounded_rect_aa_with_clip(
             rounded,
             ROUNDED_RECT_SEGMENTS_PER_CORNER,
+            feather,
             fill,
             stroke,
             clip,

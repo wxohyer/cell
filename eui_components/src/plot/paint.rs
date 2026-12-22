@@ -406,37 +406,10 @@ impl Plot {
                     .iter()
                     .all(|seg| seg.len() < 2 || morph::is_monotonic_x(seg))
             {
-                // 主曲线面积填充在所有 x 单调分段之间检查同侧越界（y <= y_min 或 y >= y_max），
-                // 跨过 FunctionSampler 裁剪的视口外区间时用视口边界水平桥接，消除垂直黑条断缝。
-                let mut prev_end: Option<PlotPoint> = None;
-                let mut prev_screen_end: Option<Vec2> = None;
-                for segment in &curve.segments {
-                    let seg_runs = area_fill_runs(segment, rect, self.view);
-                    if let (Some(p0), Some(s0)) =
-                        (segment.first(), seg_runs.first().and_then(|r| r.first()))
-                        && let (Some(p_prev), Some(s_prev)) = (prev_end, prev_screen_end)
-                    {
-                        let both_below = p_prev.y <= self.view.y[0] && p0.y <= self.view.y[0];
-                        let both_above = p_prev.y >= self.view.y[1] && p0.y >= self.view.y[1];
-                        if (both_below || both_above) && s0.x > s_prev.x + 0.1 {
-                            let edge_y = if both_below { rect.max.y } else { rect.min.y };
-                            paint_area_fill(
-                                r,
-                                &[Vec2::new(s_prev.x, edge_y), Vec2::new(s0.x, edge_y)],
-                                baseline,
-                                s.color,
-                            );
-                        }
-                    }
-                    for run in &seg_runs {
-                        paint_area_fill(r, run, baseline, s.color);
-                    }
-                    if let (Some(last_p), Some(last_s)) =
-                        (segment.last(), seg_runs.last().and_then(|r| r.last()))
-                    {
-                        prev_end = Some(*last_p);
-                        prev_screen_end = Some(*last_s);
-                    }
+                // 将所有有效有限点（含 FunctionSampler 视口外裁剪留下的单点）合并为连续的
+                // x 单调填充序列，仅在异侧渐近线跳变或大定义域缺口处断开，彻底消除竖向黑条断缝。
+                for run in unified_area_fill_runs(&curve.segments, rect, self.view) {
+                    paint_area_fill(r, &run, baseline, s.color);
                 }
             }
             draw_curve(r, curve.as_ref(), s.color, width, false, is_primary);
@@ -911,6 +884,48 @@ fn dashed_line(r: &mut Renderer, a: Vec2, b: Vec2, color: Color32) {
     }
 }
 
+/// 将 x 单调主曲线的所有有效有限点（包括 FunctionSampler 视口外裁剪产生的单点极值）
+/// 合并为连续填充段，仅在异侧渐近线跳变或内部定义域大缺口处断开，避免任何竖向黑条断缝。
+fn unified_area_fill_runs(
+    segments: &[Vec<PlotPoint>],
+    rect: Rect,
+    view: PlotView,
+) -> Vec<Vec<Vec2>> {
+    let mut pts: Vec<PlotPoint> = segments
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|p| p.x.is_finite() && p.y.is_finite())
+        .collect();
+    if pts.len() < 2 {
+        return Vec::new();
+    }
+    pts.sort_by(|a, b| a.x.total_cmp(&b.x));
+    pts.dedup_by(|b, a| (b.x - a.x).abs() <= f64::EPSILON);
+    if pts.len() < 2 {
+        return Vec::new();
+    }
+    let x_span = (view.x[1] - view.x[0]).abs();
+    let max_gap = (x_span * 0.15).max(1e-3);
+    let mut runs = Vec::new();
+    let mut chunk: Vec<PlotPoint> = vec![pts[0]];
+    for &p in &pts[1..] {
+        let prev = *chunk.last().unwrap();
+        let opposite_sides =
+            (prev.y <= view.y[0] && p.y >= view.y[1]) || (prev.y >= view.y[1] && p.y <= view.y[0]);
+        let same_side_outside =
+            (prev.y <= view.y[0] && p.y <= view.y[0]) || (prev.y >= view.y[1] && p.y >= view.y[1]);
+        let big_interior_gap = !same_side_outside && (p.x - prev.x) > max_gap;
+        if opposite_sides || big_interior_gap {
+            runs.extend(area_fill_runs(&chunk, rect, view));
+            chunk.clear();
+        }
+        chunk.push(p);
+    }
+    runs.extend(area_fill_runs(&chunk, rect, view));
+    runs
+}
+
 /// 面积填充专用投影：仅按 x 裁剪到视口，y 越界时在上下边精确插入交点并沿边界贴合，
 /// 彻底消除曲线探出视口底部/顶部时的垂直断崖。
 fn area_fill_runs(segment: &[PlotPoint], rect: Rect, view: PlotView) -> Vec<Vec<Vec2>> {
@@ -1299,6 +1314,71 @@ fn view_spring_converges_and_preserves_velocity_on_retarget() {
     assert!(!plot.is_view_animating());
     assert!((plot.view().x[0] - (-10.)).abs() < 1e-2);
     assert!((plot.view().y[1] - 6.).abs() < 1e-2);
+}
+
+#[test]
+fn steep_parabola_has_no_vertical_area_fill_gaps_near_top_edge() {
+    let mut plot = Plot::new();
+    plot.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(840., 700.)));
+    let mut failures = 0usize;
+    for ymax in [11.5_f64, 12.0, 12.5, 13.0, 13.5, 14.0, 15.0] {
+        plot.set_view(PlotView::new([-13.0, 11.0], [-5.0, ymax]).unwrap())
+            .unwrap();
+        let mut a = 1.5_f64;
+        while a <= 3.5 {
+            let aa = a;
+            plot.set_function("f", "f(x)", Color32::white(), move |x| {
+                Sample::valid(aa * x * x - 0.35 * x - 1.5)
+            })
+            .unwrap();
+            plot.advance_sampling();
+            let segs = &plot.series[0].render_curve.segments;
+            let rect = plot.plot_rect();
+            let view = plot.view();
+            let mut intervals: Vec<(f32, f32)> = unified_area_fill_runs(segs, rect, view)
+                .into_iter()
+                .filter_map(|run| Some((run.first()?.x, run.last()?.x)))
+                .collect();
+            intervals.sort_by(|x, y| x.0.total_cmp(&y.0));
+            let mut cur_max = rect.min.x;
+            for (x0, x1) in intervals {
+                if x0 > cur_max + 0.5 {
+                    eprintln!("GAP at ymax={ymax:.1} a={aa:.2}: screen_x [{cur_max:.1}, {x0:.1}]");
+                    failures += 1;
+                }
+                cur_max = cur_max.max(x1);
+            }
+            a += 0.05;
+        }
+    }
+    assert_eq!(failures, 0, "found {failures} unfilled vertical gaps");
+}
+
+#[test]
+fn reciprocal_asymptote_still_breaks_unified_area_fill() {
+    let mut plot = Plot::new();
+    plot.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(840., 700.)));
+    plot.set_view(PlotView::new([-6.0, 8.0], [-5.0, 5.0]).unwrap())
+        .unwrap();
+    plot.set_function("h", "h(x)", Color32::white(), |x| {
+        if (x - 1.0).abs() < 1e-6 {
+            Sample::gap()
+        } else {
+            Sample::from_finite(1.0 / (x - 1.0))
+        }
+    })
+    .unwrap();
+    plot.advance_sampling();
+    let runs = unified_area_fill_runs(
+        &plot.series[0].render_curve.segments,
+        plot.plot_rect(),
+        plot.view(),
+    );
+    assert!(
+        runs.len() >= 2,
+        "asymptote at x=1 must split fill runs, got {}",
+        runs.len()
+    );
 }
 
 #[test]

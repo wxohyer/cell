@@ -512,7 +512,6 @@ impl Widget for Checkbox {
         }
     }
 
-
     fn preferred_size(&self) -> Vec2 {
         self.measured_size(f32::INFINITY)
     }
@@ -566,17 +565,15 @@ impl Widget for Checkbox {
             visual = CheckboxVisual::lerp(visual, selected, selection);
         }
         let focus = self.interaction_motion.focus();
-        if self.enabled && focus > 0.0 && self.style.focus_ring_width > 0.0 {
-            let offset =
-                Vec2::splat(self.style.focus_ring_offset + self.style.focus_ring_width * 0.5);
-            renderer.draw_rounded_rect_aa(
-                Rect::from_min_max(self.box_rect.min - offset, self.box_rect.max + offset),
+        if self.enabled && focus > 0.0 {
+            crate::widgets::visual::draw_focus_ring(
+                renderer,
+                self.box_rect,
                 self.style.corner_radii,
-                None,
-                Some(StrokeStyle::new(
-                    multiply_alpha(self.style.focus_ring_color, focus),
-                    self.style.focus_ring_width,
-                )),
+                self.style.focus_ring_color,
+                self.style.focus_ring_width,
+                self.style.focus_ring_offset,
+                focus,
             );
         }
         renderer.push_clip(self.bounds);
@@ -721,23 +718,27 @@ impl Widget for Checkbox {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if self.enabled { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if self.enabled {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             enabled: self.enabled,
             layout_support: crate::layout::LayoutSupport::Slot,
             needs_frame: {
-
-        self.interaction_motion.is_active()
-            || self.selection_motion.is_active()
-            || self.mixed_motion.is_active()
-    
-},
+                self.interaction_motion.is_active()
+                    || self.selection_motion.is_active()
+                    || self.mixed_motion.is_active()
+            },
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
     }
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
     fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
@@ -980,9 +981,9 @@ impl Checkbox {
 
 #[cfg(test)]
 mod tests {
-    use crate::widgets::widget::{WidgetExt, WidgetSurface};
     use super::*;
     use crate::widgets::widget::PointerState;
+    use crate::widgets::widget::{WidgetExt, WidgetSurface};
 
     #[test]
     fn natural_metrics_match_constrained_layout_across_wrap_thresholds() {

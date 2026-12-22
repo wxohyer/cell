@@ -645,8 +645,7 @@ impl UiScene {
 
     /// 控件是否正在过渡，或目标已被外部修改、仍需下一次场景更新观察。
     pub fn needs_frame(&self) -> bool {
-        let summary = summarize_tree(self.root());
-        self.dirty
+        if self.dirty
             || self.has_pending_focus()
             || self.surface_composition_dirty
             || !self.clipboard_completions.is_empty()
@@ -657,8 +656,11 @@ impl UiScene {
                 i.borrow().stamp(self.resources.icon.dpr) != self.resources.icon.prepared.stamp
             })
             || self.animations_active
-            || summary.needs_frame
-            || summary.invalidation.needs_paint()
+        {
+            return true;
+        }
+        let summary = summarize_tree(self.root());
+        summary.needs_frame || summary.invalidation.needs_paint()
     }
 
     /// 返回上一帧从后向前排列的权威浮层栈。
@@ -820,7 +822,11 @@ impl UiScene {
         if !scale_factor.is_finite() || scale_factor <= 0.0 {
             return false;
         }
-        let changed = self.resources.font.borrow_mut().set_scale_factor(scale_factor);
+        let changed = self
+            .resources
+            .font
+            .borrow_mut()
+            .set_scale_factor(scale_factor);
         let icon_changed = self.resources.icon.dpr != scale_factor;
         if !changed && !icon_changed {
             return false;
@@ -840,7 +846,8 @@ impl UiScene {
     pub fn set_icon_resources(&mut self, icons: crate::SharedIconResources) {
         self.resources.icon.resources = Some(icons);
         self.resources.icon.prepared_once = false;
-        self.resources.paint_resource_revision = self.resources.paint_resource_revision.wrapping_add(1);
+        self.resources.paint_resource_revision =
+            self.resources.paint_resource_revision.wrapping_add(1);
         self.dirty = true;
         self.cached_base_checkpoint = None;
     }

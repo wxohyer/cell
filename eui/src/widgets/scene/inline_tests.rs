@@ -215,8 +215,8 @@ mod wheel_consumption_tests {
 
 #[cfg(test)]
 mod navigation_delegate_tests {
-    use crate::widgets::widget::WidgetExt;
     use super::super::*;
+    use crate::widgets::widget::WidgetExt;
     use std::any::Any;
     use std::cell::Cell;
     struct Delegate {
@@ -265,7 +265,11 @@ mod navigation_delegate_tests {
         }
         fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
             crate::widgets::widget::WidgetPolicy {
-                focus_policy: if true { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+                focus_policy: if true {
+                    crate::widgets::widget::FocusPolicy::Strong
+                } else {
+                    crate::widgets::widget::FocusPolicy::None
+                },
                 ..crate::widgets::widget::WidgetPolicy::DEFAULT
             }
         }
@@ -626,7 +630,7 @@ mod font_source_mesh_recovery_repro {
         }
     }
 
-impl crate::widgets::widget::OverlayWidget for PaintCounter {
+    impl crate::widgets::widget::OverlayWidget for PaintCounter {
         fn overlay_descriptor(&self) -> Option<crate::OverlayDescriptor> {
             self.portal.then(|| {
                 let mut descriptor =
@@ -635,7 +639,7 @@ impl crate::widgets::widget::OverlayWidget for PaintCounter {
                 descriptor
             })
         }
-}
+    }
     fn run(mode: &str, ax: bool, export: bool) {
         let fixture = crate::font::FontSourceRecoveryFixture::new("scene-source-mesh-recovery");
         let mut editor = crate::TextInput::new();

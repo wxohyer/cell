@@ -34,6 +34,32 @@ pub(crate) fn expand_radii(radii: CornerRadii, amount: f32) -> CornerRadii {
     )
 }
 
+/// 统一的抗锯齿焦点环绘制：外扩矩形与圆角同步增大 `gap + width * 0.5`，按 `amount` 缩放透明度。
+pub(crate) fn draw_focus_ring(
+    renderer: &mut crate::Renderer,
+    bounds: Rect,
+    radii: CornerRadii,
+    color: Color32,
+    width: f32,
+    gap: f32,
+    amount: f32,
+) {
+    let amount = amount.clamp(0.0, 1.0);
+    if amount <= 0.0 || width <= 0.0 {
+        return;
+    }
+    let extent = gap.max(0.0) + width * 0.5;
+    renderer.draw_rounded_rect_aa(
+        expand_rect(bounds, extent),
+        expand_radii(radii, extent),
+        None,
+        Some(crate::StrokeStyle::new(
+            multiply_alpha(color, amount),
+            width,
+        )),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -46,5 +72,23 @@ mod tests {
         assert_eq!(lerp_color(from, to, 2.0), to);
         assert_eq!(multiply_alpha(to, 0.0).a(), 0);
         assert_eq!(multiply_alpha(to, 2.0).a(), 255);
+    }
+
+    #[test]
+    fn focus_ring_expands_rect_and_radii_and_skips_zero_amount() {
+        let mut atlas = crate::FontAtlas::default();
+        let mut renderer = crate::Renderer::new(&mut atlas, None);
+        let rect = Rect::from_min_max(Vec2::new(10.0, 20.0), Vec2::new(110.0, 52.0));
+        let radii = CornerRadii::same(6.0);
+        let accent = Color32::from_rgb(0x85, 0xb6, 0xff);
+
+        draw_focus_ring(&mut renderer, rect, radii, accent, 2.0, 2.0, 0.0);
+        let empty = renderer.into_mesh();
+        assert!(empty.vertices.is_empty());
+
+        let mut renderer = crate::Renderer::new(&mut atlas, None);
+        draw_focus_ring(&mut renderer, rect, radii, accent, 2.0, 2.0, 1.0);
+        let mesh = renderer.into_mesh();
+        assert!(!mesh.vertices.is_empty());
     }
 }

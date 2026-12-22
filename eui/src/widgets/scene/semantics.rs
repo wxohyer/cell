@@ -104,7 +104,15 @@ impl UiScene {
         if !self.focus.accepts_path(&path) {
             return;
         }
-        self.dispatch_resolved_accessibility(request, &node, &path, None, frame, scratch, announced_focus);
+        self.dispatch_resolved_accessibility(
+            request,
+            &node,
+            &path,
+            None,
+            frame,
+            scratch,
+            announced_focus,
+        );
     }
 
     pub(super) fn dispatch_resolved_accessibility(
@@ -403,19 +411,27 @@ mod redirect_tests {
         }
         fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
             crate::widgets::widget::WidgetPolicy {
-                focus_policy: if true { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+                focus_policy: if true {
+                    crate::widgets::widget::FocusPolicy::Strong
+                } else {
+                    crate::widgets::widget::FocusPolicy::None
+                },
                 ..crate::widgets::widget::WidgetPolicy::DEFAULT
             }
         }
-        fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        fn as_bounded_semantics(
+            &self,
+        ) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
             Some(self)
         }
-        fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        fn as_bounded_semantics_mut(
+            &mut self,
+        ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
             Some(self)
         }
     }
 
-impl crate::widgets::widget::BoundedSemanticsWidget for RedirectOwner {
+    impl crate::widgets::widget::BoundedSemanticsWidget for RedirectOwner {
         fn semantics(&self) -> WidgetSemantics {
             WidgetSemantics {
                 actions: vec![SemanticsActionKind::Activate],
@@ -437,7 +453,7 @@ impl crate::widgets::widget::BoundedSemanticsWidget for RedirectOwner {
                 ..Default::default()
             })
         }
-}
+    }
     #[test]
     fn semantic_focus_redirect_accepts_enabled_descendant_and_rejects_disabled_or_unrelated() {
         for mode in 0..3 {
@@ -513,10 +529,14 @@ mod embedded_scroll_tests {
                 crate::widgets::widget::WidgetInvalidation::Clean
             }
         }
-        fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        fn as_bounded_semantics(
+            &self,
+        ) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
             Some(self)
         }
-        fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        fn as_bounded_semantics_mut(
+            &mut self,
+        ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
             Some(self)
         }
         fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
@@ -527,7 +547,7 @@ mod embedded_scroll_tests {
         }
     }
 
-impl crate::widgets::widget::BoundedSemanticsWidget for Owner {
+    impl crate::widgets::widget::BoundedSemanticsWidget for Owner {
         fn semantics_children(&self) -> Vec<SemanticsNode> {
             vec![SemanticsNode {
                 id: self.target,
@@ -556,9 +576,9 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Owner {
                 None
             }
         }
-}
+    }
 
-impl crate::widgets::widget::WidgetSurface for Owner {
+    impl crate::widgets::widget::WidgetSurface for Owner {
         fn hit_test_children_clip(&self) -> Option<Rect> {
             Some(self.bounds)
         }
@@ -570,7 +590,7 @@ impl crate::widgets::widget::WidgetSurface for Owner {
                 false
             }
         }
-}
+    }
     #[test]
     fn virtual_scroll_delegates_to_embedded_owner_or_preserves_outer_fallback() {
         for handles in [true, false] {
@@ -672,12 +692,12 @@ mod descendant_clear_tests {
         }
     }
 
-impl crate::widgets::widget::ClipboardWidget for LegacyOwner {
+    impl crate::widgets::widget::ClipboardWidget for LegacyOwner {
         fn descendant_semantics_edited(&mut self, source: WidgetId) -> WidgetUpdate {
             self.edited.borrow_mut().push(source);
             WidgetUpdate::default()
         }
-}
+    }
     struct ClearAwareOwner {
         id: WidgetId,
         child: LegacyOwner,
@@ -728,7 +748,7 @@ impl crate::widgets::widget::ClipboardWidget for LegacyOwner {
         }
     }
 
-impl crate::widgets::widget::ClipboardWidget for ClearAwareOwner {
+    impl crate::widgets::widget::ClipboardWidget for ClearAwareOwner {
         fn descendant_semantics_edited(&mut self, source: WidgetId) -> WidgetUpdate {
             self.edited.borrow_mut().push(source);
             WidgetUpdate::default()
@@ -737,7 +757,7 @@ impl crate::widgets::widget::ClipboardWidget for ClearAwareOwner {
             self.cleared.borrow_mut().push(source);
             WidgetUpdate::default()
         }
-}
+    }
 
     #[test]
     fn semantic_descendant_clear_preserves_intent_and_legacy_notification_once() {

@@ -206,6 +206,7 @@ Label.param-name-c {
 Label.param-val {
   font-size: 12;
   padding: 0;
+  min-width: 64;
   color: token(color.text);
 }
 Label.curve-tag-f {

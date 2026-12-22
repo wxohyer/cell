@@ -1,5 +1,5 @@
-use crate::widgets::widget::WidgetSurface;
 use super::*;
+use crate::widgets::widget::WidgetSurface;
 use crate::widgets::{Button, Label, Modal, Panel, ScrollView, SizeBox, VBox};
 fn center(rect: Rect) -> Vec2 {
     (rect.min + rect.max) * 0.5

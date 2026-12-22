@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::{
     UiAction, UiActionKind, UiActionValue,
-    visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
+    visual::{lerp_color, multiply_alpha},
     widget::{
         EventState, SemanticsRole, Widget, WidgetId, WidgetInvalidation, WidgetSemantics,
         WidgetUpdate, estimate_text_size,
@@ -608,15 +608,14 @@ impl Widget for ListView {
                 .and_then(|index| self.item_bounds.get(index))
                 .copied()
                 .unwrap_or(self.bounds);
-            let extent = self.style.focus_ring_gap + self.style.focus_ring_width * 0.5;
-            renderer.draw_rounded_rect_aa(
-                expand_rect(focus_bounds, extent),
-                expand_radii(self.style.corner_radii, extent),
-                None,
-                Some(StrokeStyle::new(
-                    multiply_alpha(self.style.focus_ring_color, self.motion.focus()),
-                    self.style.focus_ring_width,
-                )),
+            crate::widgets::visual::draw_focus_ring(
+                renderer,
+                focus_bounds,
+                self.style.corner_radii,
+                self.style.focus_ring_color,
+                self.style.focus_ring_width,
+                self.style.focus_ring_gap,
+                self.motion.focus(),
             );
         }
         if let Some(bg) = self.style.background {
@@ -774,7 +773,11 @@ impl Widget for ListView {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if self.enabled && self.items.iter().any(|item| item.enabled) { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if self.enabled && self.items.iter().any(|item| item.enabled) {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             enabled: self.enabled,
             needs_frame: self.motion.is_active(),
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
@@ -783,13 +786,14 @@ impl Widget for ListView {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
 }
 
 impl crate::widgets::widget::BoundedSemanticsWidget for ListView {
-
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics {
             role: SemanticsRole::List,
@@ -1060,9 +1064,9 @@ impl ListView {
 
 #[cfg(test)]
 mod tests {
-    use crate::widgets::widget::WidgetExt;
     use super::*;
     use crate::widgets::PointerState;
+    use crate::widgets::widget::WidgetExt;
 
     #[test]
     fn list_uses_theme_metrics_secondary_text_and_full_width_rows() {

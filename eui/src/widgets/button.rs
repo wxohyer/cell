@@ -465,7 +465,6 @@ impl Button {
 }
 
 impl Widget for Button {
-
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -608,7 +607,6 @@ impl Widget for Button {
             );
     }
 
-
     fn preferred_size(&self) -> Vec2 {
         let text_size = self.measure_label();
         if self.shape == ButtonShape::Circle {
@@ -724,16 +722,23 @@ impl Widget for Button {
         } else {
             CornerRadii::same(self.bounds.height() * 0.5)
         };
-        if self.interaction.focus_visible() && self.enabled {
-            let ring = Rect::from_min_max(
-                self.bounds.min - Vec2::splat(3.),
-                self.bounds.max + Vec2::splat(3.),
-            );
-            renderer.draw_rounded_rect(
-                ring,
+        let focus_amount = self
+            .motion
+            .focus()
+            .max(if self.interaction.focus_visible() {
+                1.0
+            } else {
+                0.0
+            });
+        if self.enabled && focus_amount > 0.0 {
+            crate::widgets::visual::draw_focus_ring(
+                renderer,
+                self.bounds,
                 radii,
-                None,
-                Some(StrokeStyle::new(self.theme.palette.accent, 2.)),
+                self.theme.palette.accent,
+                self.theme.metrics.focus_ring_width,
+                self.theme.metrics.focus_ring_gap,
+                focus_amount,
             );
         }
         renderer.draw_rounded_rect_with_shadow(
@@ -875,7 +880,11 @@ impl Widget for Button {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if self.enabled { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if self.enabled {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             activation_focus_policy: self.activation_focus_policy,
             enabled: self.enabled,
             layout_support: crate::layout::LayoutSupport::Slot,
@@ -886,7 +895,9 @@ impl Widget for Button {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
     fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
@@ -898,7 +909,6 @@ impl Widget for Button {
 }
 
 impl crate::widgets::widget::BoundedSemanticsWidget for Button {
-
     fn semantics(&self) -> WidgetSemantics {
         self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
             .expect("unlimited built-in semantics")
@@ -1207,8 +1217,8 @@ impl Button {
 
 #[cfg(test)]
 mod tests {
-    use crate::widgets::widget::{WidgetExt, WidgetSurface};
     use super::*;
+    use crate::widgets::widget::{WidgetExt, WidgetSurface};
     use math::Vec2;
 
     #[test]
@@ -1336,8 +1346,8 @@ mod tests {
 
 #[cfg(test)]
 mod icon_action_semantics_tests {
-    use crate::widgets::widget::BoundedSemanticsWidget;
     use super::*;
+    use crate::widgets::widget::BoundedSemanticsWidget;
     #[test]
     fn icon_action_has_an_independent_accessible_label() {
         let mut button = Button::new("");

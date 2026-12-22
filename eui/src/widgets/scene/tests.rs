@@ -1651,7 +1651,11 @@ impl Widget for EventOutputProbe {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if true { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if true {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
     }
@@ -1764,7 +1768,11 @@ fn pointer_leave_release_by_capture_owner_still_ends_its_drag() {
     };
     scene.update(size, pointer(start, true, false));
     assert_eq!(
-        scene.pointer_router.capture.as_ref().and_then(|path| path.last()),
+        scene
+            .pointer_router
+            .capture
+            .as_ref()
+            .and_then(|path| path.last()),
         Some(&owner)
     );
     scene.update(size, pointer(inside, false, false));
@@ -1915,7 +1923,10 @@ fn secondary_capture_survives_other_button_release_and_escape_clears_it() {
     };
     scene.update(size, input.clone());
     assert!(scene.pointer_router.capture.is_some());
-    assert_eq!(scene.pointer_router.capture_button, PointerButton::Secondary);
+    assert_eq!(
+        scene.pointer_router.capture_button,
+        PointerButton::Secondary
+    );
     input.secondary_pointer_pressed = false;
     input.pointer.as_mut().unwrap().position = Vec2::new(110., 70.);
     input.pointer.as_mut().unwrap().released = true;
@@ -1954,7 +1965,10 @@ fn secondary_capture_survives_other_button_release_and_escape_clears_it() {
             PointerEventKind::Down
         ]
     );
-    assert_eq!(scene.pointer_router.capture_button, PointerButton::Secondary);
+    assert_eq!(
+        scene.pointer_router.capture_button,
+        PointerButton::Secondary
+    );
 }
 
 struct CountingContainer {
@@ -2079,7 +2093,10 @@ fn select_popup_escapes_compact_scroll_container_and_only_scrolls_when_viewport_
         .and_then(|w| w.as_any().downcast_ref::<Select>())
         .map(|s| (s.popup_bounds().unwrap(), s.semantics_children().len()))
         .unwrap();
-    assert_eq!(tall_rows, 6, "popup should not collapse to 1 row inside a compact clipping container");
+    assert_eq!(
+        tall_rows, 6,
+        "popup should not collapse to 1 row inside a compact clipping container"
+    );
     assert!(
         tall_popup.height() > 180.0,
         "popup height should accommodate all 6 options, got {tall_popup:?}"
@@ -2092,7 +2109,10 @@ fn select_popup_escapes_compact_scroll_container_and_only_scrolls_when_viewport_
         .and_then(|w| w.as_any().downcast_ref::<Select>())
         .map(|s| (s.popup_bounds().unwrap(), s.semantics_children().len()))
         .unwrap();
-    assert!(short_rows < 6, "short viewport should clamp visible rows, got {short_rows}");
+    assert!(
+        short_rows < 6,
+        "short viewport should clamp visible rows, got {short_rows}"
+    );
     assert!(
         short_popup.max.y <= 140.0,
         "popup must fit inside short scene viewport, got {short_popup:?}"
@@ -2412,7 +2432,11 @@ impl Widget for EventProbe {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if true { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if true {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
     }
@@ -2425,7 +2449,6 @@ impl Widget for EventProbe {
 }
 
 impl crate::widgets::widget::OverlayWidget for EventProbe {
-
     fn prepare_overlay(&mut self, viewport: Rect) {
         *self.prepared_viewport.borrow_mut() = Some(viewport);
     }
@@ -2490,7 +2513,6 @@ impl Widget for WheelBlocker {
 }
 
 impl crate::widgets::widget::WidgetSurface for WheelBlocker {
-
     fn handle_scroll(&mut self, _delta: Vec2) -> bool {
         self.scroll_calls.set(self.scroll_calls.get() + 1);
         true

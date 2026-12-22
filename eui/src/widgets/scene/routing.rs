@@ -443,7 +443,17 @@ pub(super) fn dispatch_capture_phase(
         path[depth + 1],
         event,
         bounded_edge(scratch, path[depth], path[depth + 1]),
-        |child| dispatch_capture_phase(child, path, depth + 1, event, frame, scratch, child_translation),
+        |child| {
+            dispatch_capture_phase(
+                child,
+                path,
+                depth + 1,
+                event,
+                frame,
+                scratch,
+                child_translation,
+            )
+        },
     ) {
         return stopped;
     }
@@ -472,7 +482,17 @@ pub(super) fn dispatch_target_phase(
             path[depth + 1],
             event,
             bounded_edge(scratch, path[depth], path[depth + 1]),
-            |child| dispatch_target_phase(child, path, depth + 1, event, frame, scratch, child_translation),
+            |child| {
+                dispatch_target_phase(
+                    child,
+                    path,
+                    depth + 1,
+                    event,
+                    frame,
+                    scratch,
+                    child_translation,
+                )
+            },
         ) && halted
         {
             return true;
@@ -537,7 +557,17 @@ pub(super) fn dispatch_bubble_phase(
             path[depth + 1],
             event,
             bounded_edge(scratch, path[depth], path[depth + 1]),
-            |child| dispatch_bubble_phase(child, path, depth + 1, event, frame, scratch, child_translation),
+            |child| {
+                dispatch_bubble_phase(
+                    child,
+                    path,
+                    depth + 1,
+                    event,
+                    frame,
+                    scratch,
+                    child_translation,
+                )
+            },
         )
         .unwrap_or(false);
     }
@@ -603,7 +633,13 @@ pub(super) fn event_with_translation(event: &UiEvent, translation: Vec2) -> UiEv
     local
 }
 
-pub(super) fn merge_event_output(frame: &mut UiFrame, scratch: &mut FrameRoutingScratch, output: EventOutput, owner: WidgetId, event: &UiEvent) {
+pub(super) fn merge_event_output(
+    frame: &mut UiFrame,
+    scratch: &mut FrameRoutingScratch,
+    output: EventOutput,
+    owner: WidgetId,
+    event: &UiEvent,
+) {
     if crate::input_diagnostics::enabled() {
         for action in output.actions.iter().take(64) {
             crate::input_diagnostics::emit(
@@ -692,7 +728,12 @@ pub(super) fn dismiss_overlay_entry(
     true
 }
 
-pub(super) fn merge_widget_update(frame: &mut UiFrame, scratch: &mut FrameRoutingScratch, output: WidgetUpdate, widget_id: WidgetId) {
+pub(super) fn merge_widget_update(
+    frame: &mut UiFrame,
+    scratch: &mut FrameRoutingScratch,
+    output: WidgetUpdate,
+    widget_id: WidgetId,
+) {
     if scratch.clipboard_intents.is_empty()
         && let Some(text) = &output.clipboard_text
     {
@@ -932,7 +973,11 @@ fn hit_result(
     }
 }
 
-fn bounded_edge(scratch: &FrameRoutingScratch, parent: WidgetId, child: WidgetId) -> Option<Option<usize>> {
+fn bounded_edge(
+    scratch: &FrameRoutingScratch,
+    parent: WidgetId,
+    child: WidgetId,
+) -> Option<Option<usize>> {
     scratch.bounded_semantics_edges.as_ref().map(|edges| {
         edges
             .iter()
@@ -999,7 +1044,7 @@ mod overlay_dismissal_conformance_tests {
                 })
                 .unwrap();
             let mut output = UiFrame::default();
-        let mut scratch = FrameRoutingScratch::default();
+            let mut scratch = FrameRoutingScratch::default();
             assert!(!dismiss_overlay_entry(
                 scene.root.as_mut(),
                 &scene.widget_index,
@@ -1094,7 +1139,7 @@ mod overlay_dismissal_conformance_tests {
                 })
                 .unwrap();
             let mut output = UiFrame::default();
-        let mut scratch = FrameRoutingScratch::default();
+            let mut scratch = FrameRoutingScratch::default();
             assert!(!dismiss_overlay_entry(
                 scene.root.as_mut(),
                 &scene.widget_index,

@@ -1,6 +1,6 @@
 //! 真实场景事务覆盖外部根，不授予作者兄弟节点访问。
-use crate::widgets::widget::WidgetSurface;
 use super::*;
+use crate::widgets::widget::WidgetSurface;
 use crate::{
     ActivationFocusPolicy, Button, Modal, OverlayDescriptor, OverlayDismissPolicy,
     OverlayPointerPolicy, SemanticsAction, SemanticsActionRequest, TextInput, UiRuntime, Window,
@@ -113,14 +113,12 @@ impl Widget for ScopedWindow {
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
             visibility: {
-
-        if self.open {
-            crate::WidgetVisibility::Visible
-        } else {
-            crate::WidgetVisibility::Collapsed
-        }
-    
-},
+                if self.open {
+                    crate::WidgetVisibility::Visible
+                } else {
+                    crate::WidgetVisibility::Collapsed
+                }
+            },
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
     }

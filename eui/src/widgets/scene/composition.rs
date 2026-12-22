@@ -466,7 +466,8 @@ impl UiScene {
     }
 
     pub(super) fn refresh_resource_dirtiness(&mut self) {
-        self.dirty |= self.resources.images.borrow().limits_revision() != self.resources.observed_image_limits_revision;
+        self.dirty |= self.resources.images.borrow().limits_revision()
+            != self.resources.observed_image_limits_revision;
         self.dirty |= self.resources.icon.pending
             || self.resources.icon.resources.as_ref().is_some_and(|icons| {
                 icons.borrow().stamp(self.resources.icon.dpr) != self.resources.icon.prepared.stamp
@@ -487,7 +488,8 @@ impl UiScene {
 
     pub(super) fn prepare_icons_after_layout(&mut self) {
         let current_limits_revision = self.resources.images.borrow().limits_revision();
-        let limits_changed = self.resources.observed_image_limits_revision != current_limits_revision;
+        let limits_changed =
+            self.resources.observed_image_limits_revision != current_limits_revision;
         self.resources.observed_image_limits_revision = current_limits_revision;
         let Some(icons) = self.resources.icon.resources.clone() else {
             return;
@@ -495,7 +497,8 @@ impl UiScene {
         let Some(size) = self.last_size else {
             return;
         };
-        let source_stamp_changed = icons.borrow().stamp(self.resources.icon.dpr) != self.resources.icon.prepared.stamp;
+        let source_stamp_changed =
+            icons.borrow().stamp(self.resources.icon.dpr) != self.resources.icon.prepared.stamp;
         let viewport_changed = self.resources.icon.prepared_viewport != Some(size);
         // 静态帧（布局、内容、图标源和视口均未变化且无待续光栅）直接跳过全树图标收集。
         if !self.dirty
@@ -518,7 +521,8 @@ impl UiScene {
         let icons_changed = prepared != self.resources.icon.prepared;
         self.dirty |= icons_changed;
         if icons_changed {
-            self.resources.paint_resource_revision = self.resources.paint_resource_revision.wrapping_add(1);
+            self.resources.paint_resource_revision =
+                self.resources.paint_resource_revision.wrapping_add(1);
             if self.surfaces.has_boundaries() {
                 self.mark_surface_composition_dirty(true);
             }
@@ -631,7 +635,8 @@ impl UiScene {
         }
         self.last_mesh_reused = false;
         if base_dirty {
-            let resource_bindings_changed = self.resources.icon.cached_stamp != self.resources.icon.prepared.stamp;
+            let resource_bindings_changed =
+                self.resources.icon.cached_stamp != self.resources.icon.prepared.stamp;
             let portals_changed = portal_owners != self.cached_portal_owners;
             if portals_changed {
                 self.surface_hit_revision = self.surface_hit_revision.wrapping_add(1);

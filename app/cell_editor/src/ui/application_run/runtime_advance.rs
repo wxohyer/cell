@@ -649,9 +649,13 @@ impl CellEditor {
         let (effect_presentation, effect_presentation_error) =
             if input.entry == crate::run_compile::RunEntryKind::Effect && !quiet_once {
                 let prepared = host.prepared_input();
-                let presentation = prepared.effects.get(&prepared.frozen.root)
+                let presentation = prepared
+                    .effects
+                    .get(&prepared.frozen.root)
                     .ok_or_else(|| "冻结的特效资源未准备".to_string())
-                    .and_then(|asset| crate::runtime_effect_surface::RuntimeEffectPresentation::new(asset));
+                    .and_then(|asset| {
+                        crate::runtime_effect_surface::RuntimeEffectPresentation::new(asset)
+                    });
                 match presentation {
                     Ok(effect) => (Some(effect), None),
                     Err(error) => {
@@ -713,7 +717,10 @@ impl CellEditor {
         Ok(())
     }
 
-    pub(in super::super) fn apply_application_viewport_action(&mut self, action: &UiAction) -> bool {
+    pub(in super::super) fn apply_application_viewport_action(
+        &mut self,
+        action: &UiAction,
+    ) -> bool {
         let Some(view) = self.application_run_ui.view else {
             return false;
         };
@@ -744,7 +751,10 @@ impl CellEditor {
             }
         }
     }
-    pub(in super::super) fn encode_application_scene(&mut self, post: &mut eui_winit::UiSurfaceGpuFrame<'_>) {
+    pub(in super::super) fn encode_application_scene(
+        &mut self,
+        post: &mut eui_winit::UiSurfaceGpuFrame<'_>,
+    ) {
         for image in self.application_run_ui.retired_images.drain(..) {
             post.frame.images.unregister(image);
         }
@@ -756,11 +766,15 @@ impl CellEditor {
             if live.scene_presentation_owner.take().is_some() {
                 live.scene_presentation.release_image(&mut post.frame);
             }
-            if live.authorized && live.surface_visible
+            if live.authorized
+                && live.surface_visible
                 && let Some(effect) = live.effect_presentation.as_mut()
                 && !effect.failed()
             {
-                let rendered = live.host.effect_host.sample_frame(live.run.root_owner())
+                let rendered = live
+                    .host
+                    .effect_host
+                    .sample_frame(live.run.root_owner())
                     .and_then(|sample| effect.encode(&mut post.frame, live.bounds, sample));
                 match rendered {
                     Ok(true) => self.application_run_ui.request_runtime_progress(),
@@ -799,10 +813,8 @@ impl CellEditor {
         if live.scene_presentation_owner != Some(owner) {
             let initialized = live.scene_presentation.arrange(live.bounds).and_then(|_| {
                 let snapshot =
-                    cell_player::scene::execution::SceneRenderSource::render_snapshot(
-                        &source,
-                    )
-                    .ok_or("运行场景尚未就绪")?;
+                    cell_player::scene::execution::SceneRenderSource::render_snapshot(&source)
+                        .ok_or("运行场景尚未就绪")?;
                 let plan = cell_player::scene::camera::RunCameraPlan::from_source(
                     &snapshot.source.scene,
                     snapshot.projection,
@@ -881,4 +893,3 @@ impl CellEditor {
         }
     }
 }
-

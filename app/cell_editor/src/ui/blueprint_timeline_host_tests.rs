@@ -51,7 +51,8 @@ fn timeline_dock_survives_transient_invalid_dynamic_pin_edits_undo_and_save() {
     // 2. 通过真实宿主路径添加 Vector 轨道（会新增动态引脚并触发 reload_accepted_blueprint_owner）
     let mut def = TimelineDefinition::default();
     let (id, name) = def.next_track_identity("VectorTrack");
-    def.tracks.push(TimelineTrack::new_vector(id, name, def.length));
+    def.tracks
+        .push(TimelineTrack::new_vector(id, name, def.length));
     property(
         &mut app,
         timeline,

@@ -664,8 +664,13 @@ mod font_source_mesh_recovery_repro {
         let atlas = FontAtlas::with_manager(fixture.manager.clone());
         let mut scene = UiScene::from_boxed_with_font(root, atlas);
         fixture.hide();
-        let fallback_mesh = scene.render(Vec2::new(260.0, 80.0));
-        assert!(!fallback_mesh.glyphs.is_empty());
+        let (fallback_mesh, fallback_overlay) = scene.render_split(Vec2::new(260.0, 80.0));
+        assert!(
+            !fallback_mesh.glyphs.is_empty()
+                || fallback_overlay
+                    .as_ref()
+                    .is_some_and(|overlay| !overlay.glyphs.is_empty())
+        );
         assert_eq!(paints.get(), 1);
         let (size, padding, bounds) = scene
             .with_widget(editor_id, |widget| {

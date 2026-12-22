@@ -168,9 +168,10 @@ impl EuiApplication for Acceptance {
         }
         changed |= self.ui.apply_bindings();
         if changed {
-            FrameOutput::new(self.ui.runtime_mut().render(size), true)
+            let (base, overlay) = self.ui.runtime_mut().render_split(size);
+            FrameOutput::with_overlay(base, overlay, true)
         } else {
-            FrameOutput::new(frame.mesh, frame.mesh_changed)
+            FrameOutput::with_overlay(frame.mesh, frame.overlay_mesh, frame.mesh_changed)
         }
     }
 }

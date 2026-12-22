@@ -321,7 +321,6 @@ impl CellEditor {
     }
 }
 
-
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod missing_completion_tests {
     use super::*;

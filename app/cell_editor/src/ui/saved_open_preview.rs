@@ -519,7 +519,6 @@ impl Widget for SavedPreviewSurface {
 }
 
 impl eui::BoundedSemanticsWidget for SavedPreviewSurface {
-
     fn semantics(&self) -> eui::WidgetSemantics {
         eui::WidgetSemantics {
             role: eui::SemanticsRole::Group,

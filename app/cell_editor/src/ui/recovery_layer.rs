@@ -135,18 +135,16 @@ impl Widget for RecoveryLayer {
             layout_support: eui::layout::LayoutSupport::Slot,
             layout_participation: LayoutParticipation::Overlay,
             visibility: {
-
-        if self
-            .panel
-            .children()
-            .any(|child| child.visibility().is_visible())
-        {
-            WidgetVisibility::Visible
-        } else {
-            WidgetVisibility::Collapsed
-        }
-    
-},
+                if self
+                    .panel
+                    .children()
+                    .any(|child| child.visibility().is_visible())
+                {
+                    WidgetVisibility::Visible
+                } else {
+                    WidgetVisibility::Collapsed
+                }
+            },
             hit_test_behavior: HitTestBehavior::ChildrenOnly,
             ..eui::WidgetPolicy::DEFAULT
         }

@@ -261,7 +261,6 @@ fn live_cursor_busy_retires_input_and_diagnostic_without_staling_or_reauthorizin
     app.stop_application_run();
 }
 
-
 #[test]
 fn live_source_busy_retains_original_scene_request_and_later_completes_authorized_read() {
     let (_temporary, mut app, _, gate) = live_fixture(ProjectAssetTemplate::Scene);

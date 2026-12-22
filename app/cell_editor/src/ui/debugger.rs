@@ -483,7 +483,8 @@ impl CellEditor {
         }
     }
     fn refresh_runtime_debugger(&mut self, force: bool) -> Result<(), String> {
-        self.refresh_runtime_debugger_checking_changes(force).map(|_| ())
+        self.refresh_runtime_debugger_checking_changes(force)
+            .map(|_| ())
     }
     fn refresh_runtime_debugger_checking_changes(&mut self, force: bool) -> Result<bool, String> {
         let proof = self.authorize_debug_access(DebugAccess::Inspect)?;

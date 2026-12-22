@@ -346,12 +346,7 @@ impl BrowserLifecycleBridge {
                 .unwrap_or_else(|| json!("project.create_with_profile"));
             let operation = operation
                 .as_str()
-                .filter(|operation| {
-                    matches!(
-                        *operation,
-                        "project.create_with_profile"
-                    )
-                })
+                .filter(|operation| matches!(*operation, "project.create_with_profile"))
                 .ok_or_else(|| {
                     BridgeError::new("invalid_request", "unsupported browser lifecycle operation")
                 })?;

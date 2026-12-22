@@ -8,7 +8,10 @@ impl CellEditor {
         self.set_status_left(message);
     }
 
-    pub(in super::super) fn report_application_command_result(&mut self, result: Result<(), String>) {
+    pub(in super::super) fn report_application_command_result(
+        &mut self,
+        result: Result<(), String>,
+    ) {
         match result {
             Ok(()) => self.set_status_left(self.application_run_ui.status.clone()),
             Err(error) => self.show_application_prompt(error),
@@ -226,7 +229,10 @@ impl CellEditor {
     pub(in super::super) fn start_application_run_debug(&mut self) -> Result<(), String> {
         self.start_application_run_with_debug(true)
     }
-    pub(in super::super) fn start_application_run_with_debug(&mut self, debug: bool) -> Result<(), String> {
+    pub(in super::super) fn start_application_run_with_debug(
+        &mut self,
+        debug: bool,
+    ) -> Result<(), String> {
         self.start_application_target(
             super::ui_behavior_test::RunPurpose::Project,
             None,
@@ -262,7 +268,10 @@ impl CellEditor {
         )
     }
 
-    pub(in super::super) fn start_application_ui_test(&mut self, asset: db::AssetId) -> Result<(), String> {
+    pub(in super::super) fn start_application_ui_test(
+        &mut self,
+        asset: db::AssetId,
+    ) -> Result<(), String> {
         self.start_application_target(
             super::ui_behavior_test::RunPurpose::UiTest(asset),
             None,

@@ -352,11 +352,27 @@ impl UiScene {
     }
 
     /// 运行一次布局，并返回最终合成好的 Mesh
+    /// 使用给定尺寸渲染当前场景，返回包含基础层与浮层的合并网格。
     pub fn render(&mut self, size: Vec2) -> SharedUiMesh {
+        let (base, overlay) = self.render_split(size);
+        let Some(overlay) = overlay else {
+            return base;
+        };
+        if overlay.is_empty() && overlay.post_process.effects.is_empty() {
+            return base;
+        }
+        let mut combined = (*base).clone();
+        combined.append(&overlay);
+        Arc::new(combined)
+    }
+
+    /// 使用给定尺寸渲染当前场景，返回独立的基础层与可选浮层网格（无基础层克隆）。
+    pub fn render_split(&mut self, size: Vec2) -> (SharedUiMesh, Option<SharedUiMesh>) {
         let service = self.resources.font.borrow_mut().measurement_service();
-        crate::widgets::widget::with_font_measurement_service_context(service, || {
+        let base = crate::widgets::widget::with_font_measurement_service_context(service, || {
             self.render_in_font_context(size)
-        })
+        });
+        (base, self.cached_overlay_mesh.clone())
     }
     fn render_in_font_context(&mut self, size: Vec2) -> SharedUiMesh {
         self.refresh_resource_dirtiness();

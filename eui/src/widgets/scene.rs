@@ -399,7 +399,7 @@ impl UiScene {
             cached_mesh: Arc::clone(&empty_mesh),
             cached_base_mesh: empty_mesh,
             cached_overlay_mesh: None,
-            split_mesh_output: false,
+            split_mesh_output: true,
             cached_base_checkpoint: None,
             surfaces: Default::default(),
             surface_composition_dirty: false,

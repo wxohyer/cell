@@ -385,16 +385,15 @@ fn tiny_circle_hover_tooltip_is_bounded_pass_through_and_does_not_steal_focus() 
     assert_eq!(runtime.scene().focused_widget(), Some(button));
     assert!(hovered.actions.iter().all(|a| a.source != id));
     let tooltip_style = SliderStyle::from_theme(&Theme::light());
+    let hovered_mesh = hovered.compose_mesh();
     assert!(
-        hovered
-            .mesh
+        hovered_mesh
             .vertices
             .iter()
             .any(|v| v.color == tooltip_style.tooltip_background)
     );
     assert!(
-        hovered
-            .mesh
+        hovered_mesh
             .glyphs
             .iter()
             .any(|g| g.color == tooltip_style.tooltip_text_color)

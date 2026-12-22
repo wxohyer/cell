@@ -173,6 +173,7 @@ pub(crate) struct GlobalPreferences {
     pub ui_realtime_rendering: bool,
     pub scene_realtime_rendering: bool,
     pub ui_offscreen_rendering: bool,
+    pub ui_split_mesh_output: bool,
     pub model_preview_ray_tracing: bool,
     pub mcp_enabled: bool,
     pub mcp_allow_write: bool,
@@ -191,6 +192,7 @@ impl Default for GlobalPreferences {
             ui_realtime_rendering: false,
             scene_realtime_rendering: false,
             ui_offscreen_rendering: true,
+            ui_split_mesh_output: true,
             model_preview_ray_tracing: true,
             mcp_enabled: true,
             mcp_allow_write: false,
@@ -215,6 +217,15 @@ impl GlobalPreferences {
             Some("1") => true,
             Some("0") => false,
             _ => self.ui_offscreen_rendering,
+        }
+    }
+
+    /// 性能诊断可在单次启动通过 `CELL_UI_SPLIT_MESH=0/1` 覆盖 UI 双网格拆分输出偏好。
+    pub(crate) fn ui_split_mesh_enabled(&self, startup_override: Option<&str>) -> bool {
+        match startup_override {
+            Some("1") => true,
+            Some("0") => false,
+            _ => self.ui_split_mesh_output,
         }
     }
 }
@@ -412,6 +423,15 @@ mod tests {
         assert!(preferences.ui_surface_cache_enabled(Some("unknown")));
         assert!(!preferences.ui_surface_cache_enabled(Some("0")));
         assert!(GlobalPreferences::default().ui_surface_cache_enabled(Some("1")));
+        assert!(GlobalPreferences::default().ui_split_mesh_enabled(None));
+        assert!(GlobalPreferences::default().ui_split_mesh_enabled(Some("unknown")));
+        assert!(!GlobalPreferences::default().ui_split_mesh_enabled(Some("0")));
+        let disabled = GlobalPreferences {
+            ui_split_mesh_output: false,
+            ..Default::default()
+        };
+        assert!(!disabled.ui_split_mesh_enabled(None));
+        assert!(disabled.ui_split_mesh_enabled(Some("1")));
     }
 
     #[test]

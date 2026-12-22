@@ -65,7 +65,7 @@ impl EuiApplication for TreeGridExample {
         for action in frame.actions {
             println!("{:?} {:?}", action.kind, action.value);
         }
-        FrameOutput::new(frame.mesh, frame.mesh_changed)
+        FrameOutput::with_overlay(frame.mesh, frame.overlay_mesh, frame.mesh_changed)
     }
 }
 

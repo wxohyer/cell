@@ -401,11 +401,13 @@ fn library_picker_flow(missing_initial_projection: bool) {
     drop(session);
     drop(app);
     let provider = cell_project::DesktopProjectStoreProvider::new();
-    let reopened = pollster::block_on(crate::project_controller::document_project::open_v3_session(
-        &provider,
-        cell_project::ProjectLocator::DesktopPath(temp.path().join("blueprint.cell")),
-        cell_project::ProjectAccessMode::ReadOnly,
-    ))
+    let reopened = pollster::block_on(
+        crate::project_controller::document_project::open_v3_session(
+            &provider,
+            cell_project::ProjectLocator::DesktopPath(temp.path().join("blueprint.cell")),
+            cell_project::ProjectAccessMode::ReadOnly,
+        ),
+    )
     .unwrap();
     reopened
         .register_domain_adapter(std::sync::Arc::new(scene_editor::SceneProjectAdapter::new()))
@@ -671,11 +673,13 @@ fn library_roundtrip(temp: tempfile::TempDir, mut app: CellEditor, asset: db::As
     assert!(!saved.document.dirty);
     drop(app);
     let provider = cell_project::DesktopProjectStoreProvider::new();
-    let session = pollster::block_on(crate::project_controller::document_project::open_v3_session(
-        &provider,
-        cell_project::ProjectLocator::DesktopPath(temp.path().join("blueprint.cell")),
-        cell_project::ProjectAccessMode::ReadOnly,
-    ))
+    let session = pollster::block_on(
+        crate::project_controller::document_project::open_v3_session(
+            &provider,
+            cell_project::ProjectLocator::DesktopPath(temp.path().join("blueprint.cell")),
+            cell_project::ProjectAccessMode::ReadOnly,
+        ),
+    )
     .unwrap();
     session
         .register_domain_adapter(std::sync::Arc::new(

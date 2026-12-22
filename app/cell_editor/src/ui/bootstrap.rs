@@ -222,8 +222,14 @@ impl CellEditor {
             .ui_surface_cache_enabled(std::env::var("CELL_UI_SURFACE_CACHE").ok().as_deref());
         #[cfg(target_arch = "wasm32")]
         let surface_cache_enabled = preferences.ui_surface_cache_enabled(None);
+        #[cfg(not(target_arch = "wasm32"))]
+        let split_mesh_enabled =
+            preferences.ui_split_mesh_enabled(std::env::var("CELL_UI_SPLIT_MESH").ok().as_deref());
+        #[cfg(target_arch = "wasm32")]
+        let split_mesh_enabled = preferences.ui_split_mesh_enabled(None);
         let scene = declarative.runtime_mut().scene_mut();
         scene.set_surface_cache_enabled(surface_cache_enabled);
+        scene.set_split_mesh_output(split_mesh_enabled);
         // TitleBar and BottomBar are owned slots, not standalone XML controls.
         // Cache their normal paint separately from the live document canvas;
         // menus/portals, control hover and changing status text still invalidate.
@@ -331,6 +337,7 @@ impl CellEditor {
             realtime_rendering: Default::default(),
             render_quality: preferences.render_quality,
             ui_offscreen_rendering: surface_cache_enabled,
+            ui_split_mesh_output: split_mesh_enabled,
             authoring_observations: crate::authoring_diagnostics::UiObservations::from_environment(
             ),
             #[cfg(all(unix, not(target_arch = "wasm32")))]

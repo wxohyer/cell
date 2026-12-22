@@ -458,6 +458,14 @@ impl UiRuntime {
         // 场景内部会复用缓存；只有脏标记或窗口尺寸变化时才重新生成网格。
         self.scene.render(size)
     }
+
+    /// 以双网格拆分方式渲染当前场景，避免浮层存在时在 CPU 侧克隆基础网格。
+    pub fn render_split(
+        &mut self,
+        size: Vec2,
+    ) -> (crate::SharedUiMesh, Option<crate::SharedUiMesh>) {
+        self.scene.render_split(size)
+    }
 }
 
 /// 使用与 `UiRuntime::update_with_input` 完全相同的语义映射转换一个标准 Input 事件。

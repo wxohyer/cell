@@ -84,7 +84,8 @@ fn message_spinner_and_hover_only_paint_while_close_changes_geometry() {
     let animated = runtime.update(SIZE);
     assert_eq!(animated.timings.layout_passes, 0);
     assert_ne!(
-        first.mesh.vertices, animated.mesh.vertices,
+        first.compose_mesh().vertices,
+        animated.compose_mesh().vertices,
         "spinner must really redraw"
     );
     runtime.pointer_moved((bounds.min + bounds.max) * 0.5);

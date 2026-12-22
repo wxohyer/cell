@@ -564,7 +564,10 @@ impl CellEditor {
                     return Err(unsupported());
                 }
                 if nodes.len() > 256 {
-                    return Err(BridgeError::new("invalid_parameter", "最多同时选择 256 个控件"));
+                    return Err(BridgeError::new(
+                        "invalid_parameter",
+                        "最多同时选择 256 个控件",
+                    ));
                 }
                 let outcome = if nodes.is_empty() {
                     self.project_controller.ui_clear_selection()
@@ -590,14 +593,23 @@ impl CellEditor {
                 views.set_show_layout_bounds(enabled);
                 views.invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
             }
-            ViewIntent::SetCanvasSize { asset, width, height } => {
+            ViewIntent::SetCanvasSize {
+                asset,
+                width,
+                height,
+            } => {
                 if self.project_controller.active_document() != Some((asset, EditorKind::Ui)) {
                     return Err(unsupported());
                 }
                 let mode = match (width, height) {
                     (None, None) => ui_editor_frontend::author_view::UiCanvasSizeMode::Fullscreen,
-                    (Some(w), Some(h)) if (64..=16384).contains(&w) && (64..=16384).contains(&h) => {
-                        ui_editor_frontend::author_view::UiCanvasSizeMode::Fixed { width: w, height: h }
+                    (Some(w), Some(h))
+                        if (64..=16384).contains(&w) && (64..=16384).contains(&h) =>
+                    {
+                        ui_editor_frontend::author_view::UiCanvasSizeMode::Fixed {
+                            width: w,
+                            height: h,
+                        }
                     }
                     _ => {
                         return Err(BridgeError::new(

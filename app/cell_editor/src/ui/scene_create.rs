@@ -147,7 +147,9 @@ impl CellEditor {
         }
         let scene = self.declarative.runtime().scene();
         if scene.overlay_keyboard_owned()
-            || scene.focused_widget().is_some_and(|id| id != self.scene_ui.hierarchy)
+            || scene
+                .focused_widget()
+                .is_some_and(|id| id != self.scene_ui.hierarchy)
         {
             return;
         }
@@ -157,18 +159,24 @@ impl CellEditor {
         let Some(pointer) = input.pointer_position() else {
             return;
         };
-        let in_viewport = scene.with_widget(ids.viewport, |widget| {
-            let bounds = widget.bounds();
-            pointer.x >= bounds.min.x && pointer.x < bounds.max.x
-                && pointer.y >= bounds.min.y && pointer.y < bounds.max.y
-        }).unwrap_or(false);
-        if !in_viewport || scene.overlay_manager().topmost_blocking(pointer).is_some()
-        {
+        let in_viewport = scene
+            .with_widget(ids.viewport, |widget| {
+                let bounds = widget.bounds();
+                pointer.x >= bounds.min.x
+                    && pointer.x < bounds.max.x
+                    && pointer.y >= bounds.min.y
+                    && pointer.y < bounds.max.y
+            })
+            .unwrap_or(false);
+        if !in_viewport || scene.overlay_manager().topmost_blocking(pointer).is_some() {
             return;
         }
         // 从层级选中后，光标回到视口即可启动变换，属性输入框仍保留键盘焦点。
         if input.events().iter().any(starts_viewport_transform) {
-            self.declarative.runtime_mut().scene_mut().request_focus(ids.viewport);
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .request_focus(ids.viewport);
         }
     }
 
@@ -194,18 +202,15 @@ impl CellEditor {
         if !viewport_allowed {
             return false;
         }
-        let viewport_pointer = self
-            .editor_documents
-            .active_scene_ids()
-            .and_then(|ids| {
-                let bounds = self
-                    .declarative
-                    .runtime()
-                    .scene()
-                    .with_widget(ids.viewport, |w| w.bounds())?;
-                let p = input.pointer_position()?;
-                Some(p - bounds.min)
-            });
+        let viewport_pointer = self.editor_documents.active_scene_ids().and_then(|ids| {
+            let bounds = self
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(ids.viewport, |w| w.bounds())?;
+            let p = input.pointer_position()?;
+            Some(p - bounds.min)
+        });
 
         use input::{UiInputCommand, UiInputEventKind, UiInputKey};
         use scene_editor_frontend::parametric_gizmo::CurveModalOp;
@@ -287,10 +292,9 @@ impl CellEditor {
                         UiInputKey::Character(ch) => {
                             let lower = ch.to_ascii_lowercase();
                             if lower == "a" && mods.shift && !ctrl && !mods.alt {
-                                if self.open_scene_create_menu_at(
-                                    viewport_pointer,
-                                    SceneMenuMode::Add,
-                                ) {
+                                if self
+                                    .open_scene_create_menu_at(viewport_pointer, SceneMenuMode::Add)
+                                {
                                     handled_any = true;
                                 }
                                 continue;
@@ -307,9 +311,8 @@ impl CellEditor {
                                             handled_any = true;
                                         }
                                         "h" if self.project_controller.can_modify_project() => {
-                                            let selected = self
-                                                .project_controller
-                                                .scene_selected_entities();
+                                            let selected =
+                                                self.project_controller.scene_selected_entities();
                                             let to_hide: Vec<_> = self
                                                 .project_controller
                                                 .scene_snapshot()
@@ -360,13 +363,12 @@ impl CellEditor {
                                             }
                                         }
                                         "f" => {
-                                            let selected = self
-                                                .project_controller
-                                                .scene_selected_entities();
-                                            match self
-                                                .editor_documents
-                                                .frame_scene_entities(&mut self.declarative, &selected)
-                                            {
+                                            let selected =
+                                                self.project_controller.scene_selected_entities();
+                                            match self.editor_documents.frame_scene_entities(
+                                                &mut self.declarative,
+                                                &selected,
+                                            ) {
                                                 Ok(true) => handled_any = true,
                                                 Ok(false) => {}
                                                 Err(error) => {
@@ -425,9 +427,8 @@ impl CellEditor {
                                                 .scene_selected_entities()
                                                 .is_empty()
                                             {
-                                                let outcome = self
-                                                    .project_controller
-                                                    .clear_scene_selection();
+                                                let outcome =
+                                                    self.project_controller.clear_scene_selection();
                                                 self.apply_project_outcome(outcome);
                                                 handled_any = true;
                                             }
@@ -435,8 +436,7 @@ impl CellEditor {
                                         _ => {}
                                     }
                                 } else if ctrl && !mods.alt && !mods.shift && lower == "i" {
-                                    let current =
-                                        self.project_controller.scene_selected_entities();
+                                    let current = self.project_controller.scene_selected_entities();
                                     let inverted: Vec<_> = self
                                         .project_controller
                                         .scene_snapshot()
@@ -488,9 +488,8 @@ impl CellEditor {
                                     && let Some(c) = ch.chars().next()
                                     && (c.is_ascii_digit() || c == '.' || c == '-')
                                 {
-                                    handled_any |= self
-                                        .editor_documents
-                                        .scene_curve_modal_push_numeric(c);
+                                    handled_any |=
+                                        self.editor_documents.scene_curve_modal_push_numeric(c);
                                 }
                                 continue;
                             }
@@ -610,9 +609,8 @@ impl CellEditor {
                                     } else {
                                         CurveEditOp::DeleteVertices
                                     };
-                                    if let Some(outcome) = self
-                                        .editor_documents
-                                        .apply_scene_curve_edit_op(
+                                    if let Some(outcome) =
+                                        self.editor_documents.apply_scene_curve_edit_op(
                                             op,
                                             viewport_pointer,
                                             &mut self.project_controller,
@@ -633,7 +631,8 @@ impl CellEditor {
                                         self.editor_documents.scene_curve_invert_selection();
                                 }
                                 "l" if !ctrl && !mods.alt && !mods.shift => {
-                                    handled_any |= self.editor_documents.scene_curve_select_linked();
+                                    handled_any |=
+                                        self.editor_documents.scene_curve_select_linked();
                                 }
                                 _ => {}
                             }

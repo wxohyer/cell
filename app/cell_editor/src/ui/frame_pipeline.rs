@@ -1505,29 +1505,29 @@ impl CellEditor {
                 .expect("UI Inspector canvas projection");
         }
         let mesh_changed = changed || frame.mesh_changed;
-        let mesh = if changed {
+        let (mesh, overlay_mesh) = if changed {
             self.declarative.apply_bindings();
             let _render_observation = self.authoring_observations.spans(
                 cell_project::diagnostics::ProjectPerformanceStage::UiRenderFrame,
                 &self.project_controller,
             );
-            self.declarative.runtime_mut().render(size)
+            self.declarative.runtime_mut().render_split(size)
         } else {
-            frame.mesh.clone()
+            (frame.mesh.clone(), frame.overlay_mesh.clone())
         };
         #[cfg(all(unix, not(target_arch = "wasm32")))]
-        let (mesh, mesh_changed) = if self.editor_ui_after_frame(&frame) {
+        let (mesh, overlay_mesh, mesh_changed) = if self.editor_ui_after_frame(&frame) {
             self.declarative.apply_bindings();
-            let mesh = self.declarative.runtime_mut().render(size);
+            let (mesh, overlay_mesh) = self.declarative.runtime_mut().render_split(size);
             self.editor_ui_after_selection_render();
-            (mesh, true)
+            (mesh, overlay_mesh, true)
         } else {
-            (mesh, mesh_changed)
+            (mesh, overlay_mesh, mesh_changed)
         };
         self.sync_blueprint_palette();
         self.sync_basic_clipboard_offer();
         self.persist_workbench_layout(false);
         self.application_run_ui.library_advance.end_frame();
-        FrameOutput::new(mesh, mesh_changed)
+        FrameOutput::with_overlay(mesh, overlay_mesh, mesh_changed)
     }
 }

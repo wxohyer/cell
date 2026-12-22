@@ -38,7 +38,7 @@ mod tests {
                 unreachable!("no runtime needed for read-only default hint")
             }
             fn process_frame(&mut self, frame: eui::UiFrame, _: math::Vec2) -> super::FrameOutput {
-                super::FrameOutput::new(frame.mesh, frame.mesh_changed)
+                super::FrameOutput::with_overlay(frame.mesh, frame.overlay_mesh, frame.mesh_changed)
             }
         }
         use super::EuiApplication;
@@ -992,7 +992,7 @@ mod embedded_accessibility_tests {
                 .perform_semantics_action_after_input(request, event_count);
         }
         fn process_frame(&mut self, frame: UiFrame, _: Vec2) -> FrameOutput {
-            FrameOutput::new(frame.mesh, frame.mesh_changed)
+            FrameOutput::with_overlay(frame.mesh, frame.overlay_mesh, frame.mesh_changed)
         }
     }
     #[test]

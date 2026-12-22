@@ -324,7 +324,8 @@ impl CellEditor {
                                 env,
                             );
                         } else {
-                            loader.request(model.image(), EnvironmentSource::Preset(light, new_res));
+                            loader
+                                .request(model.image(), EnvironmentSource::Preset(light, new_res));
                         }
                     }
                     #[cfg(not(target_arch = "wasm32"))]

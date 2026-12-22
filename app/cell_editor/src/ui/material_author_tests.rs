@@ -526,21 +526,24 @@ fn full_material_workbench_optics_alpha_and_double_sided_confirm_once_and_reopen
     drop(app);
     drop(session);
     let provider = cell_project::DesktopProjectStoreProvider::new();
-    let reopened = pollster::block_on(crate::project_controller::document_project::open_v3_session(
-        &provider,
-        cell_project::ProjectLocator::DesktopPath(
-            dir.path().join("FullMaterialWorkbenchOptics.cell"),
+    let reopened = pollster::block_on(
+        crate::project_controller::document_project::open_v3_session(
+            &provider,
+            cell_project::ProjectLocator::DesktopPath(
+                dir.path().join("FullMaterialWorkbenchOptics.cell"),
+            ),
+            ProjectAccessMode::ReadOnly,
         ),
-        ProjectAccessMode::ReadOnly,
-    ))
+    )
     .unwrap();
     reopened
         .register_domain_adapter(std::sync::Arc::new(
             scene_editor::ThreeDResourceAdapter::new(),
         ))
         .unwrap();
-    let revision =
-        cell_project::ProjectRevision::new(reopened.current_explorer_snapshot().unwrap().generation);
+    let revision = cell_project::ProjectRevision::new(
+        reopened.current_explorer_snapshot().unwrap().generation,
+    );
     let reopened_author = pollster::block_on(reopened.read_author_document(
         ProjectAuthorDocumentRequest {
             project,

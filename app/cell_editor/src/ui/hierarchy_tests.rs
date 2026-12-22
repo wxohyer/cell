@@ -349,7 +349,6 @@ fn declared_ui_inspector_fields_commit_once_and_survive_save_reopen() {
     );
 }
 
-
 #[test]
 fn label_font_command_reuses_the_real_workbench_preview() {
     let (_temp, mut app, _asset) = fixture(ProjectAssetTemplate::Ui);
@@ -556,7 +555,6 @@ fn ui_node(
         .find(|id| !before.contains(id))
         .unwrap()
 }
-
 
 #[test]
 fn scene_tree_pointer_reparents_reorders_and_cancels_stale_or_readonly_drag() {

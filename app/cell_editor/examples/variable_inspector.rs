@@ -547,9 +547,10 @@ impl EuiApplication for Acceptance {
             processed = true;
         }
         if processed {
-            FrameOutput::new(self.runtime.render(size), true)
+            let (base, overlay) = self.runtime.render_split(size);
+            FrameOutput::with_overlay(base, overlay, true)
         } else {
-            FrameOutput::new(frame.mesh, frame.mesh_changed)
+            FrameOutput::with_overlay(frame.mesh, frame.overlay_mesh, frame.mesh_changed)
         }
     }
 }

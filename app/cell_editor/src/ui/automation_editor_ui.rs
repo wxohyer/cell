@@ -1025,6 +1025,3 @@ fn observation_value(observation: &Observation) -> serde_json::Value {
             observation.scope.context.asset.into_raw(),observation.scope.context.graph,observation.scope.node),
         "root":observation.scope.root,"window_focused":observation.snapshot.window_focused,"nodes":nodes,"options":options})
 }
-
-
-

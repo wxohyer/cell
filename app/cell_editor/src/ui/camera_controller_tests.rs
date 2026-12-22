@@ -4,8 +4,8 @@ use cell_3d::{
     camera_controller::CameraControllerKind,
     document::{SceneCamera, SceneComponentKind, SceneTransform},
 };
-use input::{UiInputCollector, UiInputKey};
 use cell_player::scene::execution::SceneRenderSource;
+use input::{UiInputCollector, UiInputKey};
 const SIZE: Vec2 = Vec2::new(1440., 1000.);
 pub(super) fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
     if let Some(outcome) = initial {

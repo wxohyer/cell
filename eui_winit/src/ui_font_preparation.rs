@@ -115,7 +115,7 @@ mod tests {
             &mut self.runtime
         }
         fn process_frame(&mut self, frame: eui::UiFrame, _: Vec2) -> crate::FrameOutput {
-            crate::FrameOutput::new(frame.mesh, frame.mesh_changed)
+            crate::FrameOutput::with_overlay(frame.mesh, frame.overlay_mesh, frame.mesh_changed)
         }
         fn suspended_ui_window_focus(&mut self, focused: bool) {
             self.focus.push(focused);

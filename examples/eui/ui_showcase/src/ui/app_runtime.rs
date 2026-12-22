@@ -198,7 +198,8 @@ impl EuiApplication for UiShowcase {
                 });
             crate::formula_lab::sync_status(&mut self.declarative);
             self.declarative.apply_bindings();
-            return FrameOutput::new(self.declarative.runtime_mut().render(size), true);
+            let (base, overlay) = self.declarative.runtime_mut().render_split(size);
+            return FrameOutput::with_overlay(base, overlay, true);
         }
         let dpr = self.declarative.runtime().scene().scale_factor();
         let mut icon_changed = false;
@@ -397,18 +398,18 @@ impl EuiApplication for UiShowcase {
         changed |= self.pending_model_sync;
         self.pending_model_sync = false;
         let mut mesh_changed = changed || frame.mesh_changed;
-        let mut mesh = if changed {
+        let (mut mesh, mut overlay_mesh) = if changed {
             self.declarative.apply_bindings();
-            self.declarative.runtime_mut().render(size)
+            self.declarative.runtime_mut().render_split(size)
         } else {
-            frame.mesh
+            (frame.mesh, frame.overlay_mesh)
         };
         if crate::formula_lab::sync_status(&mut self.declarative) {
             self.declarative.apply_bindings();
-            mesh = self.declarative.runtime_mut().render(size);
+            (mesh, overlay_mesh) = self.declarative.runtime_mut().render_split(size);
             mesh_changed = true;
         }
-        FrameOutput::new(mesh, mesh_changed)
+        FrameOutput::with_overlay(mesh, overlay_mesh, mesh_changed)
     }
 }
 

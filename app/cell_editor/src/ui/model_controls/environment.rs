@@ -150,9 +150,7 @@ async fn prepare(source: EnvironmentSource, flag: Arc<AtomicBool>) -> Reply {
                 resolution,
                 name: None,
                 environment: ModelEnvironment::sky_with_resolution(
-                    settings,
-                    resolution,
-                    &cancelled,
+                    settings, resolution, &cancelled,
                 )?,
             }));
         }

@@ -100,7 +100,6 @@ pub(super) fn retain_scene_render_failure(
     let _ = live.run.pause();
 }
 
-
 #[path = "application_run/debug_and_helpers.rs"]
 mod debug_and_helpers;
 #[path = "application_run/lifecycle_and_prep.rs"]
@@ -109,4 +108,3 @@ mod lifecycle_and_prep;
 mod runtime_advance;
 #[path = "application_run/start_and_gate.rs"]
 mod start_and_gate;
-

@@ -3157,6 +3157,7 @@ fn overlay_clear_and_updates_preserve_shared_base_mesh_without_corrupting_retain
     let drawer_id = drawer.id();
     root.push(drawer);
     let mut scene = UiScene::new(root);
+    scene.set_split_mesh_output(false);
     let size = Vec2::new(640.0, 360.0);
     scene.update(size, UiInput::default());
 
@@ -3198,7 +3199,7 @@ fn split_mesh_overlay_animation_reuses_base_arc_with_zero_clone() {
     let drawer_id = drawer.id();
     root.push(drawer);
     let mut scene = UiScene::new(root);
-    scene.set_split_mesh_output(true);
+    assert!(scene.split_mesh_output());
     let size = Vec2::new(640.0, 360.0);
     scene.update(size, UiInput::default());
 

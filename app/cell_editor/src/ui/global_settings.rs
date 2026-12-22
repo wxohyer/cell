@@ -113,6 +113,7 @@ enum Preference {
     UiRealtime,
     SceneRealtime,
     UiOffscreen,
+    UiSplitMesh,
     ModelRayTracing,
     McpEnabled,
     McpAllowWrite,
@@ -128,6 +129,7 @@ impl Preference {
             Self::UiRealtime => preferences.ui_realtime_rendering,
             Self::SceneRealtime => preferences.scene_realtime_rendering,
             Self::UiOffscreen => preferences.ui_offscreen_rendering,
+            Self::UiSplitMesh => preferences.ui_split_mesh_output,
             Self::ModelRayTracing => preferences.model_preview_ray_tracing,
             Self::McpEnabled => preferences.mcp_enabled,
             Self::McpAllowWrite => preferences.mcp_allow_write,
@@ -143,6 +145,7 @@ impl Preference {
             Self::UiRealtime => &mut preferences.ui_realtime_rendering,
             Self::SceneRealtime => &mut preferences.scene_realtime_rendering,
             Self::UiOffscreen => &mut preferences.ui_offscreen_rendering,
+            Self::UiSplitMesh => &mut preferences.ui_split_mesh_output,
             Self::ModelRayTracing => &mut preferences.model_preview_ray_tracing,
             Self::McpEnabled => &mut preferences.mcp_enabled,
             Self::McpAllowWrite => &mut preferences.mcp_allow_write,
@@ -175,6 +178,7 @@ impl Preference {
             Self::UiRealtime => "ui_realtime",
             Self::SceneRealtime => "scene_realtime",
             Self::UiOffscreen => "ui_offscreen",
+            Self::UiSplitMesh => "ui_split_mesh",
             Self::ModelRayTracing => "model_ray_tracing",
             Self::McpEnabled => "mcp_enabled",
             Self::McpAllowWrite => "mcp_allow_write",
@@ -247,7 +251,7 @@ impl Setting {
     }
 }
 
-const SETTINGS: [Setting; 10] = [
+const SETTINGS: [Setting; 11] = [
     Setting {
         preference: Preference::Fps,
         key: "fps",
@@ -309,6 +313,15 @@ const SETTINGS: [Setting; 10] = [
         title: "UI 离屏渲染",
         description: "将静态 UI 层和支持的面板离屏渲染到 GPU 纹理并在 3D 刷新时复用，立即生效。",
         aliases: "offscreen render GPU UI离屏渲染 离线渲染 缓存 贴图 web",
+        mode: None,
+    },
+    Setting {
+        preference: Preference::UiSplitMesh,
+        key: "ui-split-mesh",
+        category: Category::Render,
+        title: "UI 双网格拆分输出",
+        description: "将基础层与浮层拆分为独立网格输出，浮层动画时避免在 CPU 侧克隆基础网格，立即生效。",
+        aliases: "split mesh overlay zero copy 双网格 拆分 浮层 零拷贝 性能",
         mode: None,
     },
     Setting {
@@ -466,6 +479,7 @@ impl GlobalSettingsIds {
             eighth,
             ninth,
             tenth,
+            eleventh,
         ] = &SETTINGS;
         Ok(Self {
             modal: id("modal")?,
@@ -529,6 +543,7 @@ impl GlobalSettingsIds {
                 row(eighth)?,
                 row(ninth)?,
                 row(tenth)?,
+                row(eleventh)?,
             ],
             mcp_info: McpInfoIds {
                 visibility: id("mcp-info-visible")?,
@@ -549,7 +564,8 @@ impl GlobalSettingsIds {
             button.set_label(i18n::t("settings.done"));
         });
         update::<TreeView>(scene, self.navigation, |tree| {
-            let mut editor = TreeNode::new(Category::Editor.title()).with_key(Category::Editor.key());
+            let mut editor =
+                TreeNode::new(Category::Editor.title()).with_key(Category::Editor.key());
             editor.children = vec![
                 TreeNode::new(Category::Status.title()).with_key(Category::Status.key()),
                 TreeNode::new(Category::Accessibility.title())
@@ -559,20 +575,30 @@ impl GlobalSettingsIds {
             tree.set_roots(vec![
                 TreeNode::new(Category::All.title())
                     .with_key(Category::All.key())
-                    .with_icon(TreeNodeIcon::reference(IconRef::from_static("cell/navigation/list-view"))),
+                    .with_icon(TreeNodeIcon::reference(IconRef::from_static(
+                        "cell/navigation/list-view",
+                    ))),
                 TreeNode::new(Category::General.title())
                     .with_key(Category::General.key())
-                    .with_icon(TreeNodeIcon::reference(IconRef::from_static("cell/editor/settings"))),
+                    .with_icon(TreeNodeIcon::reference(IconRef::from_static(
+                        "cell/editor/settings",
+                    ))),
                 TreeNode::new(Category::Appearance.title())
                     .with_key(Category::Appearance.key())
-                    .with_icon(TreeNodeIcon::reference(IconRef::from_static("cell/widgets/color-picker"))),
+                    .with_icon(TreeNodeIcon::reference(IconRef::from_static(
+                        "cell/widgets/color-picker",
+                    ))),
                 editor,
                 TreeNode::new(Category::Render.title())
                     .with_key(Category::Render.key())
-                    .with_icon(TreeNodeIcon::reference(IconRef::from_static("cell/editor/view-trace"))),
+                    .with_icon(TreeNodeIcon::reference(IconRef::from_static(
+                        "cell/editor/view-trace",
+                    ))),
                 TreeNode::new(Category::Mcp.title())
                     .with_key(Category::Mcp.key())
-                    .with_icon(TreeNodeIcon::reference(IconRef::from_static("cell/editor/mcp"))),
+                    .with_icon(TreeNodeIcon::reference(IconRef::from_static(
+                        "cell/editor/mcp",
+                    ))),
             ]);
         });
 
@@ -822,7 +848,11 @@ impl GlobalSettingsState {
             ids.appearance.category_visibility,
             self.filtering() || self.category == Category::All,
         );
-        visible(scene, ids.appearance.restore_visibility, appearance_modified);
+        visible(
+            scene,
+            ids.appearance.restore_visibility,
+            appearance_modified,
+        );
         for (appearance, card_id) in Appearance::ALL.into_iter().zip(ids.appearance.cards) {
             update::<AppearanceCard>(scene, card_id, |card| {
                 card.set_selected(self.preferences.appearance == appearance);
@@ -987,7 +1017,11 @@ impl CellEditor {
             let (running, instance_id, endpoint) = match &self.automation {
                 Some(server) => {
                     let instance = server.instance();
-                    (true, Some(instance.instance.clone()), instance.socket.clone())
+                    (
+                        true,
+                        Some(instance.instance.clone()),
+                        instance.socket.clone(),
+                    )
                 }
                 None => {
                     let dir = std::env::var("CELL_EDITOR_AUTOMATION_DIR")
@@ -1104,11 +1138,9 @@ impl CellEditor {
                 self.change_global_language(locale, None);
                 return true;
             }
-            (
-                id,
-                UiActionKind::SelectionChanged,
-                UiActionValue::Selection { index, key },
-            ) if id == ids.render_quality.control => {
+            (id, UiActionKind::SelectionChanged, UiActionValue::Selection { index, key })
+                if id == ids.render_quality.control =>
+            {
                 let quality = match key {
                     Some(UiSelectionKey::Text(key)) => RenderQuality::from_key(key),
                     _ => RenderQuality::from_index(*index),
@@ -1143,7 +1175,8 @@ impl CellEditor {
             }
             _ => {
                 if action.kind == UiActionKind::Activated {
-                    for (appearance, card_id) in Appearance::ALL.into_iter().zip(ids.appearance.cards)
+                    for (appearance, card_id) in
+                        Appearance::ALL.into_iter().zip(ids.appearance.cards)
                     {
                         if action.source == card_id {
                             self.change_global_appearance(appearance, None);
@@ -1674,6 +1707,8 @@ mod tests {
     fn ui_offscreen_setting_is_available_and_live_on_desktop_and_web() {
         assert!(Preference::UiOffscreen.unavailable_reason().is_none());
         assert!(!Preference::UiOffscreen.requires_restart());
+        assert!(Preference::UiSplitMesh.unavailable_reason().is_none());
+        assert!(!Preference::UiSplitMesh.requires_restart());
     }
 
     #[test]
@@ -1729,10 +1764,12 @@ mod tests {
         );
 
         // 搜索关键词可命中外观行
-        assert!(app.handle_global_settings_action(
-            &UiAction::new(ids.search, UiActionKind::ValueChanged)
-                .with_value(UiActionValue::Text("深色".into()))
-        ));
+        assert!(
+            app.handle_global_settings_action(
+                &UiAction::new(ids.search, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Text("深色".into()))
+            )
+        );
         assert_eq!(
             app.declarative
                 .runtime()
@@ -1830,12 +1867,20 @@ mod tests {
             let scene = app.declarative.runtime().scene();
             let heading = scene
                 .with_widget(ids.heading, |w| {
-                    w.as_any().downcast_ref::<Label>().unwrap().text().to_owned()
+                    w.as_any()
+                        .downcast_ref::<Label>()
+                        .unwrap()
+                        .text()
+                        .to_owned()
                 })
                 .unwrap();
             let row_title = scene
                 .with_widget(ids.language.title, |w| {
-                    w.as_any().downcast_ref::<Label>().unwrap().text().to_owned()
+                    w.as_any()
+                        .downcast_ref::<Label>()
+                        .unwrap()
+                        .text()
+                        .to_owned()
                 })
                 .unwrap();
             assert_eq!(heading, "General");
@@ -1898,15 +1943,18 @@ mod tests {
                 "ui-realtime",
                 "scene-realtime",
                 "ui-offscreen",
+                "ui-split-mesh",
                 "model-ray-tracing"
             ]
         );
 
         // 搜索“渲染质量”可命中渲染质量行
-        assert!(app.handle_global_settings_action(
-            &UiAction::new(ids.search, UiActionKind::ValueChanged)
-                .with_value(UiActionValue::Text("渲染质量".into()))
-        ));
+        assert!(
+            app.handle_global_settings_action(
+                &UiAction::new(ids.search, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Text("渲染质量".into()))
+            )
+        );
         assert_eq!(
             app.declarative
                 .runtime()
@@ -1947,10 +1995,12 @@ mod tests {
                 Some(eui::WidgetVisibility::Visible)
             );
 
-            assert!(app.handle_global_settings_action(
-                &UiAction::new(ids.filter, UiActionKind::ValueChanged)
-                    .with_value(UiActionValue::Bool(true))
-            ));
+            assert!(
+                app.handle_global_settings_action(
+                    &UiAction::new(ids.filter, UiActionKind::ValueChanged)
+                        .with_value(UiActionValue::Bool(true))
+                )
+            );
             assert_eq!(
                 app.declarative
                     .runtime()

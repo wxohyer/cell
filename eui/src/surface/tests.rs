@@ -114,7 +114,6 @@ impl Widget for PaintProbe {
 }
 
 impl crate::widgets::widget::OverlayWidget for PaintProbe {
-
     fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
         self.portal.then(|| OverlayDescriptor {
             portal: true,

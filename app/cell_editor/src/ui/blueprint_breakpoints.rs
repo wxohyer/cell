@@ -234,7 +234,12 @@ impl CellEditor {
                 .shared_event_navigation
                 .views
                 .iter()
-                .chain(self.application_run_ui.graph_trial_canvas.iter().map(|canvas| &canvas.views))
+                .chain(
+                    self.application_run_ui
+                        .graph_trial_canvas
+                        .iter()
+                        .map(|canvas| &canvas.views),
+                )
                 .any(|views| views.debug_context() == Some(context));
             if !current {
                 return Err("断点画布来源已变化".into());
@@ -373,7 +378,10 @@ impl CellEditor {
                 &mut self.breakpoint_canvas.modal,
             ),
             (
-                self.application_run_ui.graph_trial_canvas.as_ref().map(|canvas| &canvas.views),
+                self.application_run_ui
+                    .graph_trial_canvas
+                    .as_ref()
+                    .map(|canvas| &canvas.views),
                 &mut self.breakpoint_canvas.trial,
             ),
         ] {

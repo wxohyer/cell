@@ -154,7 +154,11 @@ impl CellEditor {
         }
     }
 
-    pub(super) fn handle_explorer_action(&mut self, source_id: &str, action: ProjectExplorerAction) {
+    pub(super) fn handle_explorer_action(
+        &mut self,
+        source_id: &str,
+        action: ProjectExplorerAction,
+    ) {
         let function_package = source_id == "project"
             && match &action {
                 ProjectExplorerAction::OpenPreview { key }
@@ -910,15 +914,13 @@ impl CellEditor {
     }
 
     pub(super) fn show_author_hierarchy(&mut self, kind: crate::editor_registry::EditorKind) {
-        self.show_hierarchy(
-            if self.author_surface_is_blueprint() {
-                crate::editor_registry::EditorKind::Blueprint
-            } else if kind == EditorKind::Prefab {
-                EditorKind::Scene
-            } else {
-                kind
-            },
-        );
+        self.show_hierarchy(if self.author_surface_is_blueprint() {
+            crate::editor_registry::EditorKind::Blueprint
+        } else if kind == EditorKind::Prefab {
+            EditorKind::Scene
+        } else {
+            kind
+        });
     }
 
     pub(super) fn show_hierarchy(&mut self, kind: crate::editor_registry::EditorKind) {
@@ -997,7 +999,6 @@ impl CellEditor {
                 .scene_mut()
                 .with_widget_mut(host_id, |widget| {
                     let host = widget
-
                         .as_any_mut()
                         .downcast_mut::<eui_components::SideBarHost>()
                         .unwrap();

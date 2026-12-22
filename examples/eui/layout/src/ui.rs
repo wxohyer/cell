@@ -121,13 +121,13 @@ impl EuiApplication for LayoutDemo {
         }
 
         let mesh_changed = changed || frame.mesh_changed;
-        let mesh = if changed {
+        let (mesh, overlay_mesh) = if changed {
             self.declarative.apply_bindings();
-            self.declarative.runtime_mut().render(size)
+            self.declarative.runtime_mut().render_split(size)
         } else {
-            frame.mesh
+            (frame.mesh, frame.overlay_mesh)
         };
-        FrameOutput::new(mesh, mesh_changed)
+        FrameOutput::with_overlay(mesh, overlay_mesh, mesh_changed)
     }
 }
 

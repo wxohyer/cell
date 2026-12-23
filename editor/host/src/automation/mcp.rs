@@ -30,7 +30,21 @@ fn tool(
     required: &[&str],
     read_only: bool,
 ) -> Value {
-    json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},"annotations":{"readOnlyHint":read_only && name!="editor.view_intent","destructiveHint":matches!(name,"command.apply"|"history.undo"|"history.redo"|"project.save_all"|"document.save"),"idempotentHint":read_only || name=="operation.ack","openWorldHint":false}})
+    let read_only_hint = read_only && name != "editor.view_intent";
+    let destructive_hint = matches!(
+        name,
+        "command.apply" | "history.undo" | "history.redo" | "project.save_all" | "document.save"
+    );
+    let idempotent_hint = read_only || name == "operation.ack";
+    cell_editor_protocol::mcp::tool_spec(
+        name,
+        description,
+        properties,
+        required,
+        read_only_hint,
+        destructive_hint,
+        idempotent_hint,
+    )
 }
 /// Shared JSON Schema for `cell_semantics::SemanticQuery`, reused by both connected and local MCP backends.
 pub fn semantic_query_schema() -> Value {
@@ -783,6 +797,10 @@ mod tests {
         #[test]
     fn schemas_have_types_and_no_business_binding() {
         for tool in tools().as_array().unwrap() {
+            assert!(
+                cell_editor_protocol::mcp::is_valid_tool_name(tool["name"].as_str().unwrap()),
+                "invalid tool name: {}", tool["name"]
+            );
             assert_eq!(tool["inputSchema"]["type"], "object");
             assert_eq!(tool["inputSchema"]["additionalProperties"], false);
         }

@@ -2,10 +2,7 @@
 //! windowless session Host (`--session`).
 
 use super::recipes::{
-    CATALOG_BLUEPRINT_NODES_URI, CATALOG_MATH_FUNCTIONS_URI, RECIPES_RESOURCE_URI,
-    blueprint_nodes_catalog_resource_spec, blueprint_nodes_catalog_value,
-    math_functions_catalog_resource_spec, math_functions_catalog_value,
-    quickstart_recipes_value, recipes_resource_spec,
+    STATIC_RESOURCE_TTL_MS, is_static_resource, read_static_resource, static_resource_specs,
 };
 use super::{bridge_to_mcp_error, mcp_server_info};
 use cell_editor_host::automation::{
@@ -229,11 +226,10 @@ impl McpBackend for ConnectedMcpBackend {
     }
 
     fn cache_ttl_ms(&self, uri: Option<&str>) -> u64 {
-        match uri {
-            Some(
-                RECIPES_RESOURCE_URI | CATALOG_MATH_FUNCTIONS_URI | CATALOG_BLUEPRINT_NODES_URI,
-            ) => 60_000,
-            _ => 0,
+        if uri.is_some_and(is_static_resource) {
+            STATIC_RESOURCE_TTL_MS
+        } else {
+            0
         }
     }
 
@@ -284,7 +280,7 @@ impl McpBackend for ConnectedMcpBackend {
     }
 
     fn list_resources(&mut self) -> Result<Vec<McpResourceSpec>, McpToolCallError> {
-        Ok(vec![
+        let mut resources = vec![
             McpResourceSpec {
                 uri: "cell://capabilities".into(),
                 name: "Host Capabilities".into(),
@@ -305,20 +301,13 @@ impl McpBackend for ConnectedMcpBackend {
                 description: Some("Current view/session observation of the connected Host.".into()),
                 mime_type: Some("application/json".into()),
             },
-            recipes_resource_spec(),
-            math_functions_catalog_resource_spec(),
-            blueprint_nodes_catalog_resource_spec(),
-        ])
+        ];
+        resources.extend(static_resource_specs());
+        Ok(resources)
     }
 
     fn read_resource(&mut self, uri: &str) -> Result<(String, String), McpToolCallError> {
-        let static_resource = match uri {
-            RECIPES_RESOURCE_URI => Some(quickstart_recipes_value()),
-            CATALOG_MATH_FUNCTIONS_URI => Some(math_functions_catalog_value()),
-            CATALOG_BLUEPRINT_NODES_URI => Some(blueprint_nodes_catalog_value()),
-            _ => None,
-        };
-        if let Some(value) = static_resource {
+        if let Some(value) = read_static_resource(uri) {
             let text = serde_json::to_string_pretty(&value)
                 .map_err(|err| McpToolCallError::new("internal", err.to_string()))?;
             return Ok(("application/json".into(), text));

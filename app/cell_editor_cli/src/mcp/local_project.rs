@@ -3,10 +3,7 @@
 //! and `LocalTransport` without launching any GUI.
 
 use super::recipes::{
-    CATALOG_BLUEPRINT_NODES_URI, CATALOG_MATH_FUNCTIONS_URI, RECIPES_RESOURCE_URI,
-    blueprint_nodes_catalog_resource_spec, blueprint_nodes_catalog_value,
-    math_functions_catalog_resource_spec, math_functions_catalog_value,
-    quickstart_recipes_value, recipes_resource_spec,
+    STATIC_RESOURCE_TTL_MS, is_static_resource, read_static_resource, static_resource_specs,
 };
 use super::{bridge_to_mcp_error, mcp_server_info};
 use crate::args::{CliArgs, Command, InputSource, ProjectSource};
@@ -371,10 +368,8 @@ impl McpBackend for LocalProjectMcpBackend {
 
     fn cache_ttl_ms(&self, uri: Option<&str>) -> u64 {
         match uri {
-            None
-            | Some(
-                RECIPES_RESOURCE_URI | CATALOG_MATH_FUNCTIONS_URI | CATALOG_BLUEPRINT_NODES_URI,
-            ) => 60_000,
+            None => STATIC_RESOURCE_TTL_MS,
+            Some(u) if is_static_resource(u) => STATIC_RESOURCE_TTL_MS,
             Some(_) => 0,
         }
     }
@@ -615,7 +610,7 @@ impl McpBackend for LocalProjectMcpBackend {
                     }),
                     &["asset"],
                     false,
-                    false,
+                    true,
                     false,
                 ),
                 tool_spec(
@@ -627,7 +622,7 @@ impl McpBackend for LocalProjectMcpBackend {
                     }),
                     &["asset"],
                     false,
-                    false,
+                    true,
                     false,
                 ),
                 tool_spec(
@@ -799,7 +794,7 @@ impl McpBackend for LocalProjectMcpBackend {
     }
 
     fn list_resources(&mut self) -> Result<Vec<McpResourceSpec>, McpToolCallError> {
-        Ok(vec![
+        let mut resources = vec![
             McpResourceSpec {
                 uri: "cell://capabilities".into(),
                 name: "Local Project Capabilities".into(),
@@ -821,10 +816,9 @@ impl McpBackend for LocalProjectMcpBackend {
                 description: Some("Manifest, revision, and status of this local project.".into()),
                 mime_type: Some("application/json".into()),
             },
-            recipes_resource_spec(),
-            math_functions_catalog_resource_spec(),
-            blueprint_nodes_catalog_resource_spec(),
-        ])
+        ];
+        resources.extend(static_resource_specs());
+        Ok(resources)
     }
 
     fn read_resource(&mut self, uri: &str) -> Result<(String, String), McpToolCallError> {
@@ -843,15 +837,15 @@ impl McpBackend for LocalProjectMcpBackend {
                     self.run_document_command(Command::ProjectInfo, None, None)?
                 }
             }
-            RECIPES_RESOURCE_URI => quickstart_recipes_value(),
-            CATALOG_MATH_FUNCTIONS_URI => math_functions_catalog_value(),
-            CATALOG_BLUEPRINT_NODES_URI => blueprint_nodes_catalog_value(),
-            _ => {
-                return Err(McpToolCallError::new(
-                    "not_found",
-                    format!("unknown MCP resource `{uri}`"),
-                ));
-            }
+            other => match read_static_resource(other) {
+                Some(value) => value,
+                None => {
+                    return Err(McpToolCallError::new(
+                        "not_found",
+                        format!("unknown MCP resource `{uri}`"),
+                    ));
+                }
+            },
         };
         let text = serde_json::to_string_pretty(&value)
             .map_err(|err| McpToolCallError::new("internal", err.to_string()))?;

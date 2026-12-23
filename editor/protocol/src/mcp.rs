@@ -155,6 +155,14 @@ pub fn with_output_schema(mut tool: Value, output_schema: Value) -> Value {
     tool
 }
 
+/// Validate an MCP tool name against SEP-986 (1–64 ASCII chars from `A-Za-z0-9_.-/`).
+pub fn is_valid_tool_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'/'))
+}
+
 enum BoundedLine {
     Eof,
     Line(String),
@@ -442,15 +450,23 @@ pub fn handle_message(backend: &mut dyn McpBackend, message: Value) -> Option<Va
             jsonrpc_ok(id, result, &info)
         }
         "tools/list" => match backend.list_tools() {
-            Ok(tools) => jsonrpc_ok(
-                id,
-                json!({
-                    "tools": tools,
-                    "ttlMs": backend.cache_ttl_ms(None),
-                    "cacheScope": "private"
-                }),
-                &info,
-            ),
+            Ok(mut tools) => {
+                // MCP 2026-07-28: deterministic ordering improves client & prompt caching.
+                tools.sort_by(|a, b| {
+                    let na = a.get("name").and_then(Value::as_str).unwrap_or("");
+                    let nb = b.get("name").and_then(Value::as_str).unwrap_or("");
+                    na.cmp(nb)
+                });
+                jsonrpc_ok(
+                    id,
+                    json!({
+                        "tools": tools,
+                        "ttlMs": backend.cache_ttl_ms(None),
+                        "cacheScope": "private"
+                    }),
+                    &info,
+                )
+            }
             Err(err) => jsonrpc_err(id, -32603, err.message),
         },
         "tools/call" => {
@@ -476,15 +492,18 @@ pub fn handle_message(backend: &mut dyn McpBackend, message: Value) -> Option<Va
             }
         }
         "resources/list" => match backend.list_resources() {
-            Ok(resources) => jsonrpc_ok(
-                id,
-                json!({
-                    "resources": resources,
-                    "ttlMs": backend.cache_ttl_ms(None),
-                    "cacheScope": "private"
-                }),
-                &info,
-            ),
+            Ok(mut resources) => {
+                resources.sort_by(|a, b| a.uri.cmp(&b.uri));
+                jsonrpc_ok(
+                    id,
+                    json!({
+                        "resources": resources,
+                        "ttlMs": backend.cache_ttl_ms(None),
+                        "cacheScope": "private"
+                    }),
+                    &info,
+                )
+            }
             Err(err) => jsonrpc_err(id, -32603, err.message),
         },
         "resources/read" => {

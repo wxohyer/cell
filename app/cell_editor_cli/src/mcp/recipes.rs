@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 pub(super) const RECIPES_RESOURCE_URI: &str = "cell://recipes/quickstart";
 pub(super) const CATALOG_MATH_FUNCTIONS_URI: &str = "cell://catalog/math-functions";
 pub(super) const CATALOG_BLUEPRINT_NODES_URI: &str = "cell://catalog/blueprint-nodes";
+pub(super) const STATIC_RESOURCE_TTL_MS: u64 = 60_000;
 
 pub(super) fn recipes_resource_spec() -> McpResourceSpec {
     McpResourceSpec {
@@ -362,4 +363,28 @@ pub(super) fn quickstart_recipes_value() -> Value {
             "headless_ui_preview": headless_ui_preview
         }
     })
+}
+
+pub(super) fn is_static_resource(uri: &str) -> bool {
+    matches!(
+        uri,
+        RECIPES_RESOURCE_URI | CATALOG_MATH_FUNCTIONS_URI | CATALOG_BLUEPRINT_NODES_URI
+    )
+}
+
+pub(super) fn static_resource_specs() -> Vec<McpResourceSpec> {
+    vec![
+        recipes_resource_spec(),
+        math_functions_catalog_resource_spec(),
+        blueprint_nodes_catalog_resource_spec(),
+    ]
+}
+
+pub(super) fn read_static_resource(uri: &str) -> Option<Value> {
+    match uri {
+        RECIPES_RESOURCE_URI => Some(quickstart_recipes_value()),
+        CATALOG_MATH_FUNCTIONS_URI => Some(math_functions_catalog_value()),
+        CATALOG_BLUEPRINT_NODES_URI => Some(blueprint_nodes_catalog_value()),
+        _ => None,
+    }
 }

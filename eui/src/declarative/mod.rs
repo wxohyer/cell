@@ -36,6 +36,13 @@ impl UiDocument {
         eui_declarative::UiDocument::parse(source).map(Self::from)
     }
 
+    pub fn parse_with_includes<F>(source: &str, resolver: F) -> Result<Self, DeclarativeError>
+    where
+        F: FnMut(&str) -> Result<String, String>,
+    {
+        eui_declarative::UiDocument::parse_with_includes(source, resolver).map(Self::from)
+    }
+
     pub fn load(path: impl AsRef<std::path::Path>) -> Result<Self, DeclarativeError> {
         eui_declarative::UiDocument::load(path).map(Self::from)
     }

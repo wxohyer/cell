@@ -733,4 +733,24 @@ mod tests {
             assert!(child.widget.bounds().height() >= 0.0);
         }
     }
+
+    #[test]
+    fn set_columns_reflows_children_and_rejects_zero() {
+        let mut grid = UniformGridPanel::new();
+        grid.add_child(Label::new("0"), 0, 0);
+        grid.add_child(Label::new("1"), 0, 1);
+        grid.add_child(Label::new("2"), 1, 0);
+        grid.add_child(Label::new("3"), 1, 1);
+
+        assert!(grid.set_columns(0).is_err());
+        grid.set_columns(1).unwrap();
+        let positions_1col: Vec<(usize, usize)> =
+            grid.children.iter().map(|c| (c.row, c.column)).collect();
+        assert_eq!(positions_1col, vec![(0, 0), (1, 0), (2, 0), (3, 0)]);
+
+        grid.set_columns(2).unwrap();
+        let positions_2col: Vec<(usize, usize)> =
+            grid.children.iter().map(|c| (c.row, c.column)).collect();
+        assert_eq!(positions_2col, vec![(0, 0), (0, 1), (1, 0), (1, 1)]);
+    }
 }

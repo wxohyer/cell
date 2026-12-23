@@ -198,3 +198,96 @@ fn planned_page_navigation_does_not_enter_empty_page() {
     assert_eq!(studio.active_route(), "general/button");
     assert_eq!(active_tab_route(&studio), Some("general/button"));
 }
+
+#[test]
+fn modal_two_way_binding_opens_and_captures_dismissed() {
+    let mut studio = EuiStudio::new();
+    let modal_id = studio
+        .declarative()
+        .output()
+        .id("demo-modal-basic")
+        .expect("demo-modal-basic must exist");
+
+    let is_open = |s: &EuiStudio| {
+        s.declarative()
+            .runtime()
+            .scene()
+            .with_widget(modal_id, |w| {
+                w.as_any()
+                    .downcast_ref::<eui::Modal>()
+                    .map(eui::Modal::is_open)
+            })
+            .flatten()
+            .unwrap()
+    };
+
+    assert!(!is_open(&studio));
+    studio
+        .declarative_mut_for_test()
+        .view_model_mut()
+        .insert("modal.basic.open".into(), UiValue::Bool(true));
+    studio.declarative_mut_for_test().apply_bindings();
+    assert!(is_open(&studio));
+
+    let mut frame = studio.runtime_mut().update(Vec2::new(1440.0, 900.0));
+    frame.actions.push(eui::UiAction {
+        source: modal_id,
+        kind: eui::UiActionKind::Dismissed,
+        value: eui::UiActionValue::None,
+        sensitive: false,
+    });
+    assert!(studio.declarative_mut_for_test().capture_bindings(&frame));
+    assert_eq!(
+        studio.declarative().view_model().get("modal.basic.open"),
+        Some(&UiValue::Bool(false))
+    );
+}
+
+#[test]
+fn icon_gallery_size_updates_icons_dynamically() {
+    let mut studio = EuiStudio::new();
+    let icon0 = studio
+        .declarative()
+        .output()
+        .id("gallery-icon-0")
+        .expect("gallery-icon-0 must exist");
+
+    let current_size = |s: &EuiStudio| {
+        s.declarative()
+            .runtime()
+            .scene()
+            .with_widget(icon0, |w| {
+                w.as_any()
+                    .downcast_ref::<eui::Icon>()
+                    .map(eui::Icon::current_size)
+            })
+            .flatten()
+            .unwrap()
+    };
+
+    assert!((current_size(&studio) - 20.0).abs() < 1e-3);
+    assert!(studio.set_icon_gallery_size(32.0));
+    assert!((current_size(&studio) - 32.0).abs() < 1e-3);
+}
+
+#[test]
+fn system_theme_hook_updates_studio_when_choice_is_system() {
+    let mut studio = EuiStudio::new();
+    assert!(!studio.on_system_theme_changed(eui::ThemeMode::Light));
+    assert_eq!(
+        studio.declarative().view_model().get("tokens.color.canvas"),
+        Some(&UiValue::Text("#15181E".into()))
+    );
+
+    assert!(studio.set_appearance(ThemeChoice::System, ThemeDensity::Comfortable));
+    assert_eq!(
+        studio.declarative().view_model().get("tokens.color.canvas"),
+        Some(&UiValue::Text("#EDF1F6".into()))
+    );
+
+    assert!(studio.on_system_theme_changed(eui::ThemeMode::Dark));
+    assert_eq!(
+        studio.declarative().view_model().get("tokens.color.canvas"),
+        Some(&UiValue::Text("#15181E".into()))
+    );
+}

@@ -352,4 +352,39 @@ mod tests {
     fn rejects_multiple_roots() {
         assert!(UiDocument::parse("<Panel/><Panel/>").is_err());
     }
+
+    #[test]
+    fn parse_with_includes_expands_nested_fragments() {
+        let doc = UiDocument::parse_with_includes(
+            r#"<Panel id="root"><Include src="part/a.xml"/></Panel>"#,
+            |src| match src {
+                "part/a.xml" => Ok(r#"<VBox><Include src="part/b.xml"/></VBox>"#.into()),
+                "part/b.xml" => Ok(r#"<Label id="leaf">Hello</Label>"#.into()),
+                other => Err(format!("missing {other}")),
+            },
+        )
+        .unwrap();
+        assert_eq!(doc.root.tag, "Panel");
+        assert_eq!(doc.root.children.len(), 1);
+        assert_eq!(doc.root.children[0].tag, "VBox");
+        assert_eq!(doc.root.children[0].children[0].id(), Some("leaf"));
+        assert_eq!(doc.root.children[0].children[0].text, "Hello");
+    }
+
+    #[test]
+    fn parse_with_includes_rejects_cycles() {
+        let err = UiDocument::parse_with_includes(
+            r#"<Panel><Include src="a.xml"/></Panel>"#,
+            |src| match src {
+                "a.xml" => Ok(r#"<VBox><Include src="b.xml"/></VBox>"#.into()),
+                "b.xml" => Ok(r#"<HBox><Include src="a.xml"/></HBox>"#.into()),
+                other => Err(format!("missing {other}")),
+            },
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("cyclic <Include>"),
+            "unexpected error: {err}"
+        );
+    }
 }

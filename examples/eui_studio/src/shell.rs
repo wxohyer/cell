@@ -94,10 +94,11 @@ impl EuiStudio {
         )
         .with_icons(icons);
 
-        let theme = resolve_theme(theme_choice.resolved_mode(), density);
-        let document_xml = assemble_document();
-        let mut declarative = DeclarativeUi::with_shared_resources_and_theme(
-            &document_xml,
+        let system_mode = ThemeMode::Dark;
+        let theme = resolve_theme(theme_choice.resolved_mode(system_mode), density);
+        let document = assemble_document();
+        let mut declarative = DeclarativeUi::with_document_and_resources_and_theme(
+            document,
             STUDIO_CSS,
             &factories,
             default_view_model(),
@@ -108,7 +109,7 @@ impl EuiStudio {
 
         sync_theme_tokens(
             &mut declarative,
-            theme_choice.label(),
+            theme_choice.label(system_mode),
             density_label(density),
         );
         apply_plot_preset(&mut declarative, "hero-plot", "harmonic", 1.2, true, true);
@@ -120,6 +121,7 @@ impl EuiStudio {
             declarative,
             active_route: "overview/components",
             theme_choice,
+            system_mode,
             density,
             last_size: None,
             last_search_query: String::new(),
@@ -203,7 +205,7 @@ impl EuiStudio {
         if self.theme_choice == theme_choice && self.density == density {
             return false;
         }
-        let theme = resolve_theme(theme_choice.resolved_mode(), density);
+        let theme = resolve_theme(theme_choice.resolved_mode(self.system_mode), density);
         self.declarative
             .set_theme(theme)
             .expect("EUI Studio theme tokens must remain valid");
@@ -211,12 +213,39 @@ impl EuiStudio {
         self.density = density;
         sync_theme_tokens(
             &mut self.declarative,
-            theme_choice.label(),
+            theme_choice.label(self.system_mode),
             density_label(density),
         );
         self.sync_top_controls();
         self.declarative.apply_bindings();
         true
+    }
+
+    /// 动态调整图标画廊中全部 `<Icon>` 控件的像素尺寸（使用 `Icon::set_size`）。
+    pub fn set_icon_gallery_size(&mut self, size_px: f32) -> bool {
+        let mut updated = false;
+        for idx in 0..FEATURED_ICONS.len() {
+            let id_name = format!("gallery-icon-{idx}");
+            if let Some(id) = self.declarative.output().id(&id_name) {
+                let _ = self
+                    .declarative
+                    .runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut(id, |w| {
+                        if let Some(icon) = w.as_any_mut().downcast_mut::<Icon>() {
+                            icon.set_size(size_px);
+                            updated = true;
+                        }
+                    });
+            }
+        }
+        if updated {
+            self.declarative.view_model_mut().insert(
+                "demo.icon.selected".into(),
+                UiValue::Text(format!("当前预览尺寸：{} px（点击图标复制 icon-ref）", size_px as u32)),
+            );
+        }
+        updated
     }
 
     fn sync_top_controls(&mut self) {
@@ -287,18 +316,17 @@ impl EuiStudio {
         }
     }
 
-    fn set_modal_visible(&mut self, modal_id_name: &str, visible: bool) {
-        if let Some(id) = self.declarative.output().id(modal_id_name) {
-            let _ = self
-                .declarative
-                .runtime_mut()
-                .scene_mut()
-                .with_widget_mut(id, |w| {
-                    if let Some(modal) = w.as_any_mut().downcast_mut::<Modal>() {
-                        modal.set_visible(visible);
-                    }
-                });
-        }
+    fn set_modal_open(&mut self, which: &str, open: bool) -> bool {
+        let key = match which {
+            "basic" => "modal.basic.open",
+            "confirm" => "modal.confirm.open",
+            "locked" => "modal.locked.open",
+            _ => return false,
+        };
+        self.declarative
+            .view_model_mut()
+            .insert(key.into(), UiValue::Bool(open));
+        true
     }
 
     fn sync_checkbox_group_visual(&mut self) {
@@ -473,16 +501,12 @@ impl EuiStudio {
             let mut parts = modal_cmd.split(':');
             let verb = parts.next().unwrap_or("");
             let which = parts.next().unwrap_or("");
-            let modal_id = match which {
-                "basic" => "demo-modal-basic",
-                "confirm" => "demo-modal-confirm",
-                "locked" => "demo-modal-locked",
-                _ => return false,
-            };
             match verb {
                 "open" => {
+                    if !self.set_modal_open(which, true) {
+                        return false;
+                    }
                     self.modal_count += 1;
-                    self.set_modal_visible(modal_id, true);
                     self.declarative.view_model_mut().insert(
                         "demo.modal.readout".into(),
                         UiValue::Text(format!("已打开 {which} 对话框（累计 {} 次）", self.modal_count)),
@@ -490,11 +514,12 @@ impl EuiStudio {
                     return true;
                 }
                 "close" => {
-                    self.set_modal_visible(modal_id, false);
-                    return true;
+                    return self.set_modal_open(which, false);
                 }
                 "confirm" => {
-                    self.set_modal_visible(modal_id, false);
+                    if !self.set_modal_open(which, false) {
+                        return false;
+                    }
                     self.push_message(format!("已确认 {which} 对话框操作"), MessageKind::Success);
                     return true;
                 }
@@ -569,6 +594,27 @@ impl EuiApplication for EuiStudio {
         self.clipboard_pending.take()
     }
 
+    fn on_system_theme_changed(&mut self, mode: ThemeMode) -> bool {
+        if self.system_mode == mode {
+            return false;
+        }
+        self.system_mode = mode;
+        if self.theme_choice != ThemeChoice::System {
+            return false;
+        }
+        let theme = resolve_theme(self.theme_choice.resolved_mode(self.system_mode), self.density);
+        self.declarative
+            .set_theme(theme)
+            .expect("EUI Studio system theme tokens must remain valid");
+        sync_theme_tokens(
+            &mut self.declarative,
+            self.theme_choice.label(self.system_mode),
+            density_label(self.density),
+        );
+        self.declarative.apply_bindings();
+        true
+    }
+
     fn input_config() -> InputConfig {
         InputConfig::from_ron_str(
             r#"(
@@ -637,6 +683,7 @@ impl EuiApplication for EuiStudio {
         let mut changed = self.declarative.capture_bindings(&frame);
         let theme_seg_id = self.declarative.output().id("theme-selector");
         let density_seg_id = self.declarative.output().id("density-selector");
+        let icon_size_seg_id = self.declarative.output().id("icon-size-selector");
         let search_id = self.declarative.output().id("global-search");
 
         for action in &frame.actions {
@@ -663,6 +710,19 @@ impl EuiApplication for EuiStudio {
                     ThemeDensity::Comfortable
                 };
                 changed |= self.set_appearance(self.theme_choice, density);
+            }
+            // 图标画廊实时尺寸切换
+            if Some(action.source) == icon_size_seg_id
+                && action.kind == UiActionKind::SelectionChanged
+                && let UiActionValue::Selection { index, .. } = action.value
+            {
+                let px = match index {
+                    0 => 16.0,
+                    1 => 20.0,
+                    2 => 24.0,
+                    _ => 32.0,
+                };
+                changed |= self.set_icon_gallery_size(px);
             }
             // 搜索框按 Enter 立即跳转首个匹配页
             if Some(action.source) == search_id && action.kind == UiActionKind::Submitted {
@@ -783,7 +843,18 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
         ("demo.progress.value".into(), UiValue::Number(64.0)),
         ("demo.message.readout".into(), UiValue::Text("累计触发提示：0 次".into())),
         ("demo.modal.readout".into(), UiValue::Text("等待打开对话框".into())),
+        ("modal.basic.open".into(), UiValue::Bool(false)),
+        ("modal.confirm.open".into(), UiValue::Bool(false)),
+        ("modal.locked.open".into(), UiValue::Bool(false)),
     ])
+}
+
+/// 辅助供测试验证：可变访问内部 DeclarativeUi。
+#[cfg(test)]
+impl EuiStudio {
+    pub fn declarative_mut_for_test(&mut self) -> &mut DeclarativeUi {
+        &mut self.declarative
+    }
 }
 
 /// 辅助供测试验证：当前 TabView 选中索引与 active_route 一致。

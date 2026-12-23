@@ -109,9 +109,6 @@
             },
             "args": [],
             "cwd": "${workspaceFolder}",
-            "env": {
-                "CARGO_TARGET_DIR": "/Volumes/App/codex/eui-studio/target"
-            }
         },
         {
             "name": "Debug executable 'layout'",

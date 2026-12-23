@@ -174,7 +174,7 @@ fn theme_and_density_switch_preserves_active_page_and_tokens() {
     // 确认初始 Dark Token
     assert_eq!(
         studio.declarative().view_model().get("tokens.color.canvas"),
-        Some(&UiValue::Text("#15181E".into()))
+        Some(&UiValue::Text("#0B0E13".into()))
     );
 
     // 切换至 Light + Compact，确认当前页不丢失且 Token 实时更新
@@ -183,7 +183,7 @@ fn theme_and_density_switch_preserves_active_page_and_tokens() {
     assert_eq!(active_tab_route(&studio), Some("data-entry/text-input"));
     assert_eq!(
         studio.declarative().view_model().get("tokens.color.canvas"),
-        Some(&UiValue::Text("#EDF1F6".into()))
+        Some(&UiValue::Text("#F4F6F9".into()))
     );
     assert_eq!(
         studio.declarative().view_model().get("tokens.metric.spacing"),
@@ -277,19 +277,19 @@ fn system_theme_hook_updates_studio_when_choice_is_system() {
     assert!(!studio.on_system_theme_changed(eui::ThemeMode::Light));
     assert_eq!(
         studio.declarative().view_model().get("tokens.color.canvas"),
-        Some(&UiValue::Text("#15181E".into()))
+        Some(&UiValue::Text("#0B0E13".into()))
     );
 
     assert!(studio.set_appearance(ThemeChoice::System, ThemeDensity::Comfortable));
     assert_eq!(
         studio.declarative().view_model().get("tokens.color.canvas"),
-        Some(&UiValue::Text("#EDF1F6".into()))
+        Some(&UiValue::Text("#F4F6F9".into()))
     );
 
     assert!(studio.on_system_theme_changed(eui::ThemeMode::Dark));
     assert_eq!(
         studio.declarative().view_model().get("tokens.color.canvas"),
-        Some(&UiValue::Text("#15181E".into()))
+        Some(&UiValue::Text("#0B0E13".into()))
     );
 }
 
@@ -434,5 +434,51 @@ fn icon_gallery_lists_all_builtin_categories_in_wrapbox_and_copies_path() {
     assert!(
         copied.starts_with("cell/"),
         "拷贝内容应为完整 icon-ref 路径，实际：{copied}"
+    );
+}
+
+#[test]
+fn active_nav_highlight_tracks_navigation_and_theme_switch() {
+    let mut studio = EuiStudio::new();
+    let overview_btn = studio
+        .declarative()
+        .output()
+        .id("nav-btn-overview-components")
+        .expect("overview nav btn must exist");
+    let button_btn = studio
+        .declarative()
+        .output()
+        .id("nav-btn-general-button")
+        .expect("button nav btn must exist");
+
+    let btn_weight = |s: &EuiStudio, id: eui::WidgetId| {
+        s.declarative()
+            .runtime()
+            .scene()
+            .with_widget(id, |w| {
+                w.as_any()
+                    .downcast_ref::<eui::Button>()
+                    .map(|b| b.style().font_weight)
+            })
+            .flatten()
+            .unwrap()
+    };
+
+    assert_eq!(btn_weight(&studio, overview_btn), eui::FontWeight::SEMIBOLD);
+    assert_eq!(btn_weight(&studio, button_btn), eui::FontWeight::REGULAR);
+
+    assert!(studio.navigate_to_route("general/button"));
+    assert_eq!(btn_weight(&studio, overview_btn), eui::FontWeight::REGULAR);
+    assert_eq!(btn_weight(&studio, button_btn), eui::FontWeight::SEMIBOLD);
+
+    assert!(studio.set_appearance(ThemeChoice::Light, ThemeDensity::Comfortable));
+    assert_eq!(btn_weight(&studio, button_btn), eui::FontWeight::SEMIBOLD);
+    assert_eq!(
+        studio.declarative().view_model().get("tokens.color.accent"),
+        Some(&UiValue::Text("#2563EB".into()))
+    );
+    assert_eq!(
+        studio.declarative().view_model().get("tokens.metric.radius"),
+        Some(&UiValue::Text("8 px".into()))
     );
 }

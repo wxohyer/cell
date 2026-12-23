@@ -12,7 +12,7 @@
           <Label class="page-title-en" text="Design Language"/>
           <Label class="status-pill-ready" text="已就绪"/>
         </HBox>
-        <Label class="page-subtitle" text="所有色板、排版、圆角与控件密度数值均实时读取自当前生效的 eui::Theme，切换顶栏 Light / Dark 与 舒适 / 紧凑 即可即时观察变化。"/>
+        <Label class="page-subtitle" text="采用 Mica / Fluent 2 三层中性表面体系与单一克制主色，所有色板、排版、圆角与控件密度均实时读取自当前生效的 eui::Theme。"/>
       </VBox>
 
       <Frame class="when-to-use-card">
@@ -25,60 +25,116 @@
       <Label class="section-heading" text="语义色板（Semantic Palette）"/>
       <WrapBox class="demo-grid">
         <SizeBox class="swatch-card">
-          <VBox class="swatch-box swatch-canvas">
-            <Label class="demo-card-title" text="Canvas 画布底色"/>
-            <Label class="token-mono" text="token(color.canvas)"/>
-            <Label class="token-mono" bind="tokens.color.canvas"/>
-          </VBox>
+          <Frame class="swatch-frame">
+            <VBox class="swatch-col">
+              <SizeBox width="248" height="56">
+                <Frame class="swatch-color-bar swatch-canvas"><Label class="swatch-bar-label" text=" "/></Frame>
+              </SizeBox>
+              <VBox class="swatch-meta">
+                <Label class="demo-card-title" text="Canvas 画布底色"/>
+                <Label class="token-mono" text="token(color.canvas)"/>
+                <Label class="token-mono" bind="tokens.color.canvas"/>
+              </VBox>
+            </VBox>
+          </Frame>
         </SizeBox>
         <SizeBox class="swatch-card">
-          <VBox class="swatch-box swatch-surface">
-            <Label class="demo-card-title" text="Surface 容器表面"/>
-            <Label class="token-mono" text="token(color.surface)"/>
-            <Label class="token-mono" bind="tokens.color.surface"/>
-          </VBox>
+          <Frame class="swatch-frame">
+            <VBox class="swatch-col">
+              <SizeBox width="248" height="56">
+                <Frame class="swatch-color-bar swatch-surface"><Label class="swatch-bar-label" text=" "/></Frame>
+              </SizeBox>
+              <VBox class="swatch-meta">
+                <Label class="demo-card-title" text="Surface 容器表面"/>
+                <Label class="token-mono" text="token(color.surface)"/>
+                <Label class="token-mono" bind="tokens.color.surface"/>
+              </VBox>
+            </VBox>
+          </Frame>
         </SizeBox>
         <SizeBox class="swatch-card">
-          <VBox class="swatch-box swatch-elevated">
-            <Label class="demo-card-title" text="Elevated 浮起层"/>
-            <Label class="token-mono" text="token(color.elevated)"/>
-            <Label class="token-mono" bind="tokens.color.elevated"/>
-          </VBox>
+          <Frame class="swatch-frame">
+            <VBox class="swatch-col">
+              <SizeBox width="248" height="56">
+                <Frame class="swatch-color-bar swatch-elevated"><Label class="swatch-bar-label" text=" "/></Frame>
+              </SizeBox>
+              <VBox class="swatch-meta">
+                <Label class="demo-card-title" text="Elevated 浮起层"/>
+                <Label class="token-mono" text="token(color.elevated)"/>
+                <Label class="token-mono" bind="tokens.color.elevated"/>
+              </VBox>
+            </VBox>
+          </Frame>
         </SizeBox>
         <SizeBox class="swatch-card">
-          <VBox class="swatch-box swatch-field">
-            <Label class="demo-card-title" text="Field 输入区底色"/>
-            <Label class="token-mono" text="token(color.field)"/>
-            <Label class="token-mono" bind="tokens.color.field"/>
-          </VBox>
+          <Frame class="swatch-frame">
+            <VBox class="swatch-col">
+              <SizeBox width="248" height="56">
+                <Frame class="swatch-color-bar swatch-field"><Label class="swatch-bar-label" text=" "/></Frame>
+              </SizeBox>
+              <VBox class="swatch-meta">
+                <Label class="demo-card-title" text="Field 演练舞台"/>
+                <Label class="token-mono" text="token(color.field)"/>
+                <Label class="token-mono" bind="tokens.color.field"/>
+              </VBox>
+            </VBox>
+          </Frame>
         </SizeBox>
         <SizeBox class="swatch-card">
-          <VBox class="swatch-box swatch-accent">
-            <Label class="swatch-on-accent" text="Accent 品牌主色"/>
-            <Label class="swatch-on-accent" text="token(color.accent)"/>
-            <Label class="swatch-on-accent" bind="tokens.color.accent"/>
-          </VBox>
+          <Frame class="swatch-frame">
+            <VBox class="swatch-col">
+              <SizeBox width="248" height="56">
+                <Frame class="swatch-color-bar swatch-accent"><Label class="swatch-bar-label" text=" "/></Frame>
+              </SizeBox>
+              <VBox class="swatch-meta">
+                <Label class="demo-card-title" text="Accent 品牌主色"/>
+                <Label class="token-mono" text="token(color.accent)"/>
+                <Label class="token-mono" bind="tokens.color.accent"/>
+              </VBox>
+            </VBox>
+          </Frame>
         </SizeBox>
         <SizeBox class="swatch-card">
-          <VBox class="swatch-box swatch-success">
-            <Label class="swatch-on-accent" text="Success 成功态"/>
-            <Label class="swatch-on-accent" text="token(color.success)"/>
-            <Label class="swatch-on-accent" bind="tokens.color.success"/>
-          </VBox>
+          <Frame class="swatch-frame">
+            <VBox class="swatch-col">
+              <SizeBox width="248" height="56">
+                <Frame class="swatch-color-bar swatch-success"><Label class="swatch-bar-label" text=" "/></Frame>
+              </SizeBox>
+              <VBox class="swatch-meta">
+                <Label class="demo-card-title" text="Success 成功态"/>
+                <Label class="token-mono" text="token(color.success)"/>
+                <Label class="token-mono" bind="tokens.color.success"/>
+              </VBox>
+            </VBox>
+          </Frame>
         </SizeBox>
         <SizeBox class="swatch-card">
-          <VBox class="swatch-box swatch-warning">
-            <Label class="swatch-on-accent" text="Warning 警示态"/>
-            <Label class="swatch-on-accent" text="token(color.warning)"/>
-            <Label class="swatch-on-accent" bind="tokens.color.warning"/>
-          </VBox>
+          <Frame class="swatch-frame">
+            <VBox class="swatch-col">
+              <SizeBox width="248" height="56">
+                <Frame class="swatch-color-bar swatch-warning"><Label class="swatch-bar-label" text=" "/></Frame>
+              </SizeBox>
+              <VBox class="swatch-meta">
+                <Label class="demo-card-title" text="Warning 警示态"/>
+                <Label class="token-mono" text="token(color.warning)"/>
+                <Label class="token-mono" bind="tokens.color.warning"/>
+              </VBox>
+            </VBox>
+          </Frame>
         </SizeBox>
         <SizeBox class="swatch-card">
-          <VBox class="swatch-box swatch-danger">
-            <Label class="swatch-on-accent" text="Danger 危险态"/>
-            <Label class="swatch-on-accent" text="token(color.danger)"/>
-            <Label class="swatch-on-accent" bind="tokens.color.danger"/>
-          </VBox>
+          <Frame class="swatch-frame">
+            <VBox class="swatch-col">
+              <SizeBox width="248" height="56">
+                <Frame class="swatch-color-bar swatch-danger"><Label class="swatch-bar-label" text=" "/></Frame>
+              </SizeBox>
+              <VBox class="swatch-meta">
+                <Label class="demo-card-title" text="Danger 危险态"/>
+                <Label class="token-mono" text="token(color.danger)"/>
+                <Label class="token-mono" bind="tokens.color.danger"/>
+              </VBox>
+            </VBox>
+          </Frame>
         </SizeBox>
       </WrapBox>
 
@@ -88,7 +144,7 @@
           <Typography variant="title" level="1" text="Heading 1 · 页面主标题（28px）"/>
           <Typography variant="title" level="2" text="Heading 2 · 分组标题（22px）"/>
           <Typography variant="title" level="3" text="Heading 3 · 卡片标题（16px）"/>
-          <Typography variant="paragraph" text="Body · 正文说明文字（12-13px），用于组件介绍与操作指引，保持清晰对比度。"/>
+          <Typography variant="paragraph" text="Body · 正文说明文字（13-14px），用于组件介绍与操作指引，保持清晰对比度。"/>
           <Typography variant="text" type="secondary" text="Secondary · 辅助说明与次要元信息"/>
           <Typography variant="text" code="true" text="token(color.accent) · 等宽代码与属性标记"/>
         </VBox>

@@ -3,20 +3,38 @@
     <VBox class="page">
       <Frame class="hero-card">
         <VBox class="hero-content">
-          <Label class="hero-eyebrow" text="CELL ENGINE · DECLARATIVE UI STUDIO"/>
-          <Label class="hero-headline" text="EUI Studio — 声明式原生 UI 组件文档与演练场"/>
-          <Label class="page-subtitle" text="一套完全由 .eui.xml + .eui.css 声明式描述的实时组件库展示台：支持主题 / 密度实时切换、双栏示例卡片、可展开 XML / Rust 代码片段与真实原生渲染。"/>
+          <Label class="hero-eyebrow" text="CELL ENGINE · MICA DESIGN SYSTEM"/>
+          <Label class="hero-headline" text="EUI Studio 声明式组件库与演练场"/>
+          <Label class="hero-subtitle" text="一套完全由 .eui.xml + .eui.css 声明式描述的实时组件库展示台：支持 Light / Dark Mica 主题、密度切换、双栏演练卡片、XML / Rust 代码示例与真实原生渲染。"/>
+          <HBox class="hero-stats-row">
+            <VBox class="hero-stat-item">
+              <Label class="hero-stat-value" text="30"/>
+              <Label class="hero-stat-label" text="声明式页面"/>
+            </VBox>
+            <VBox class="hero-stat-item">
+              <Label class="hero-stat-value" text="9"/>
+              <Label class="hero-stat-label" text="组件分类"/>
+            </VBox>
+            <VBox class="hero-stat-item">
+              <Label class="hero-stat-value" bind="stats.icon_count"/>
+              <Label class="hero-stat-label" text="内置矢量图标"/>
+            </VBox>
+            <VBox class="hero-stat-item">
+              <Label class="hero-stat-value" text="2"/>
+              <Label class="hero-stat-label" text="Mica 主题模式"/>
+            </VBox>
+          </HBox>
           <HBox class="hero-actions">
             <Button type="primary" text="开始体验 Button" on-click="nav:general/button"/>
             <Button type="default" text="浏览设计语言" on-click="nav:overview/design-language"/>
-            <Button type="dashed" text="交互函数绘图 Plot" on-click="nav:data-display/plot"/>
+            <Button type="text" text="交互函数绘图 Plot →" on-click="nav:data-display/plot"/>
           </HBox>
 
           <Frame class="hero-plot-wrap">
-            <VBox class="demo-card-inner">
+            <VBox class="hero-plot-inner">
               <HBox class="demo-footer">
                 <Label class="demo-card-title" text="实时能力预览 · eui_components::Plot"/>
-                <Label class="muted-text" text="支持滚轮缩放、鼠标拖拽平移，右侧按钮切换数学预设"/>
+                <Label class="muted-text" text="支持滚轮缩放、拖拽平移与预设切换"/>
                 <Button type="text" size="small" text="谐波叠加" on-click="plot:hero:harmonic"/>
                 <Button type="text" size="small" text="阻尼振荡" on-click="plot:hero:damped"/>
                 <Button type="text" size="small" text="重置视图" on-click="plot:hero:reset"/>
@@ -35,7 +53,7 @@
           <Frame class="overview-card">
             <VBox class="overview-card-body">
               <Label class="overview-card-title" text="通用 · General"/>
-              <Label class="muted-text" text="Button、Icon 矢量图库、Typography 排版阶梯与 Divider 分割线。"/>
+              <Label class="muted-text" text="按钮、矢量图标、排版阶梯与分割线。"/>
               <WrapBox class="demo-wrap">
                 <Button type="link" size="small" text="Button →" on-click="nav:general/button"/>
                 <Button type="link" size="small" text="Icon →" on-click="nav:general/icon"/>
@@ -50,7 +68,7 @@
           <Frame class="overview-card">
             <VBox class="overview-card-body">
               <Label class="overview-card-title" text="布局 · Layout"/>
-              <Label class="muted-text" text="DockPanel 五区停靠、Flex/UniformGrid 动态切列与 Splitter 可拖分栏。"/>
+              <Label class="muted-text" text="五区停靠、弹性/网格切列与可拖分栏。"/>
               <WrapBox class="demo-wrap">
                 <Button type="link" size="small" text="DockPanel →" on-click="nav:layout/dock-panel"/>
                 <Button type="link" size="small" text="Flex &amp; Grid →" on-click="nav:layout/flex-grid"/>
@@ -64,7 +82,7 @@
           <Frame class="overview-card">
             <VBox class="overview-card-body">
               <Label class="overview-card-title" text="导航 · Navigation"/>
-              <Label class="muted-text" text="Breadcrumb 面包屑、TabView/Segmented 分段与 Dropdown/Menu 菜单。"/>
+              <Label class="muted-text" text="面包屑、标签分段与下拉菜单导航。"/>
               <WrapBox class="demo-wrap">
                 <Button type="link" size="small" text="Breadcrumb →" on-click="nav:navigation/breadcrumb"/>
                 <Button type="link" size="small" text="Tabs &amp; Segmented →" on-click="nav:navigation/tabs-segmented"/>
@@ -78,7 +96,7 @@
           <Frame class="overview-card">
             <VBox class="overview-card-body">
               <Label class="overview-card-title" text="数据录入 · Data Entry"/>
-              <Label class="muted-text" text="TextInput、Select、Checkbox、Switch、Slider 与日期/时间/取色器。"/>
+              <Label class="muted-text" text="文本输入、选择、开关、滑块与拾取器。"/>
               <WrapBox class="demo-wrap">
                 <Button type="link" size="small" text="TextInput →" on-click="nav:data-entry/text-input"/>
                 <Button type="link" size="small" text="Select →" on-click="nav:data-entry/select"/>
@@ -95,7 +113,7 @@
           <Frame class="overview-card">
             <VBox class="overview-card-body">
               <Label class="overview-card-title" text="数据展示 · Data Display"/>
-              <Label class="muted-text" text="Plot 实时函数绘图、Descriptions 动态描述列表、Collapse 与 Badge。"/>
+              <Label class="muted-text" text="函数绘图、描述列表、折叠面板与徽标。"/>
               <WrapBox class="demo-wrap">
                 <Button type="link" size="small" text="Plot →" on-click="nav:data-display/plot"/>
                 <Button type="link" size="small" text="Descriptions →" on-click="nav:data-display/descriptions"/>
@@ -109,7 +127,7 @@
           <Frame class="overview-card">
             <VBox class="overview-card-body">
               <Label class="overview-card-title" text="反馈 · Feedback"/>
-              <Label class="muted-text" text="Progress 进度条、Message 全局提示、Modal 对话框与 Drawer/Popover。"/>
+              <Label class="muted-text" text="进度条、全局提示、弹窗与侧边抽屉。"/>
               <WrapBox class="demo-wrap">
                 <Button type="link" size="small" text="Progress →" on-click="nav:feedback/progress"/>
                 <Button type="link" size="small" text="Message →" on-click="nav:feedback/message"/>
@@ -124,7 +142,7 @@
           <Frame class="overview-card">
             <VBox class="overview-card-body">
               <Label class="overview-card-title" text="编辑器组件 · Editor Components"/>
-              <Label class="muted-text" text="Workbench 工作台、Inspector 属性检视、ViewportTools 视口工具与控制台工程浏览。"/>
+              <Label class="muted-text" text="工作台、检视器、视口工具与控制台。"/>
               <WrapBox class="demo-wrap">
                 <Button type="link" size="small" text="Workbench →" on-click="nav:editor-components/workbench-shell"/>
                 <Button type="link" size="small" text="Inspector →" on-click="nav:editor-components/inspector-palette"/>
@@ -139,7 +157,7 @@
           <Frame class="overview-card">
             <VBox class="overview-card-body">
               <Label class="overview-card-title" text="实验室 · Labs"/>
-              <Label class="muted-text" text="LaTeX 数学公式、BorderBeam 流光边框以及虚拟化 TreeView / ListView 实验场。"/>
+              <Label class="muted-text" text="数学公式、流光边框与虚拟化树列表。"/>
               <WrapBox class="demo-wrap">
                 <Button type="link" size="small" text="Vectors &amp; Formulas →" on-click="nav:labs/vectors-formulas"/>
               </WrapBox>
@@ -154,7 +172,7 @@
           <Frame class="overview-card">
             <VBox class="overview-card-body">
               <Label class="overview-card-title" text="1. 声明式优先（XML + CSS）"/>
-              <Label class="muted-text" text="结构由 .eui.xml 描述，样式由 token(color.*) / token(metric.*) 驱动，Rust 仅负责状态模型与业务回调。"/>
+              <Label class="muted-text" text="XML 描述结构，CSS token 驱动外观。"/>
             </VBox>
           </Frame>
         </SizeBox>
@@ -162,7 +180,7 @@
           <Frame class="overview-card">
             <VBox class="overview-card-body">
               <Label class="overview-card-title" text="2. 真实渲染零假样例"/>
-              <Label class="muted-text" text="所有示例均直接实例化真实 eui / eui_components 控件，切换主题、密度或窗口尺寸时即时保持页面状态。"/>
+              <Label class="muted-text" text="全部为真实原生控件，切换主题不丢状态。"/>
             </VBox>
           </Frame>
         </SizeBox>
@@ -170,7 +188,7 @@
           <Frame class="overview-card">
             <VBox class="overview-card-body">
               <Label class="overview-card-title" text="3. 代码即文档"/>
-              <Label class="muted-text" text="每个 DemoCard 均附带可展开的声明式 XML 与 Rust 集成示例，支持一键复制到剪贴板。"/>
+              <Label class="muted-text" text="每个示例附带 XML / Rust 代码并支持复制。"/>
             </VBox>
           </Frame>
         </SizeBox>

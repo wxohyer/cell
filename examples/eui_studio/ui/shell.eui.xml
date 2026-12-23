@@ -1,16 +1,18 @@
 <OverlayPanel id="studio-overlay-root" class="studio-layer-root">
   <SizeBox id="studio-root" class="studio-root" width="1600" height="1000">
     <DockPanel id="studio-shell" class="app-shell">
-      <Top size="64">
+      <Top size="56">
         <Frame class="topbar-frame">
           <HBox class="topbar">
             <HBox class="brand-group">
-              <Icon class="brand-icon" icon-ref="cell/menu/sparkles" size="22"/>
+              <Frame class="brand-mark">
+                <Icon class="brand-icon" icon-ref="cell/menu/sparkles" size="18"/>
+              </Frame>
               <VBox class="brand-text-col">
                 <Label class="brand-title" text="EUI Studio"/>
-                <Label class="brand-sub" text="Declarative Showcase"/>
+                <Label class="brand-sub" text="cell 组件库设计系统"/>
               </VBox>
-              <Button id="brand-home-btn" type="text" size="small" text="v0.1" on-click="nav:overview/components"/>
+              <Button id="brand-home-btn" class="brand-version-btn" type="text" size="small" text="v0.1" on-click="nav:overview/components"/>
             </HBox>
 
             <TextInput
@@ -19,32 +21,41 @@
               bind="search.query"
               prefix-icon="cell/navigation/search"
               allow-clear="true"
-              placeholder="搜索组件、中文名或别名... (⌘K)"
+              placeholder="搜索组件、中文名或别名 (⌘K)"
             />
 
             <Label id="search-hint-label" class="search-hint" bind="search.hint"/>
 
-            <SegmentedControl id="theme-selector" class="theme-segment" size="small" shape="round" selected="1">
-              <Item key="light" text="Light"/>
-              <Item key="dark" text="Dark"/>
-              <Item key="system" text="跟随系统"/>
-            </SegmentedControl>
+            <SizeBox class="topbar-seg-theme-wrap">
+              <SegmentedControl id="theme-selector" class="theme-segment" size="small" shape="round" selected="1">
+                <Item key="light" text="Light"/>
+                <Item key="dark" text="Dark"/>
+                <Item key="system" text="跟随系统"/>
+              </SegmentedControl>
+            </SizeBox>
 
-            <SegmentedControl id="density-selector" class="density-segment" size="small" shape="round" selected="0">
-              <Item key="comfortable" text="舒适"/>
-              <Item key="compact" text="紧凑"/>
-            </SegmentedControl>
+            <SizeBox class="topbar-seg-density-wrap">
+              <SegmentedControl id="density-selector" class="density-segment" size="small" shape="round" selected="0">
+                <Item key="comfortable" text="舒适"/>
+                <Item key="compact" text="紧凑"/>
+              </SegmentedControl>
+            </SizeBox>
 
             <Label id="platform-badge" class="platform-badge" bind="runtime.platform"/>
           </HBox>
         </Frame>
       </Top>
 
-      <Left size="240" min-size="200" max-size="280" resizable="true">
+      <Left size="252" min-size="220" max-size="300" resizable="true">
         <Frame class="sidebar-frame">
           <ScrollView id="sidebar-scroll" class="sidebar-scroll">
             <VBox class="sidebar">
               <Include src="virtual/sidebar"/>
+              <Divider orientation="horizontal"/>
+              <VBox class="sidebar-footer">
+                <Label class="sidebar-footer-text" text="EUI Studio v0.1 · Mica"/>
+                <Label class="sidebar-footer-text" text="控件来自 eui / eui_components"/>
+              </VBox>
             </VBox>
           </ScrollView>
         </Frame>
@@ -88,7 +99,7 @@
   </SizeBox>
 
   <!-- 全局轻提示队列 -->
-  <Message id="studio-message" class="message-host" duration="3.2" max-count="5" top="76"/>
+  <Message id="studio-message" class="message-host" duration="3.2" max-count="5" top="68"/>
 
   <!-- Drawer / Popover / Popconfirm 二期演示浮层 -->
   <Drawer id="demo-drawer-right" title="右侧详情抽屉 · Drawer" placement="right" size="380" open="false" mask="true" mask-closable="true" keyboard="true">

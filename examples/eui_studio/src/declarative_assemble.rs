@@ -55,10 +55,17 @@ pub fn route_slug(route: &str) -> String {
 }
 
 fn xml_escape(raw: &str) -> String {
-    raw.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 fn icon_category_label(category: &str) -> String {
@@ -125,47 +132,48 @@ fn build_sidebar_xml() -> String {
 
 fn build_icon_gallery_xml() -> String {
     let pack = cell_icons::builtin::pack().expect("embedded builtin icon pack");
-    let mut grouped: std::collections::BTreeMap<String, Vec<String>> =
+    let mut grouped: std::collections::BTreeMap<&str, Vec<&str>> =
         std::collections::BTreeMap::new();
     for desc in &pack.icons {
         grouped
-            .entry(desc.category.clone())
+            .entry(desc.category.as_str())
             .or_default()
-            .push(desc.key.as_str().to_owned());
+            .push(desc.key.as_str());
     }
     for keys in grouped.values_mut() {
-        keys.sort();
+        keys.sort_unstable();
     }
 
-    let mut xml = String::with_capacity(pack.icons.len() * 260);
+    let mut xml = String::with_capacity(pack.icons.len() * 240);
     let mut global_idx = 0_usize;
     for (category, keys) in grouped {
-        let cat_label = xml_escape(&icon_category_label(&category));
-        let cat_slug = xml_escape(&category);
+        let cat_label = xml_escape(&icon_category_label(category));
+        let cat_slug = xml_escape(category);
         let count = keys.len();
         xml.push_str(&format!(
             r#"<Frame class="demo-card">
   <VBox class="demo-card-inner">
     <HBox class="icon-cat-header">
       <Label class="demo-card-title" text="{cat_label}"/>
-      <Label class="muted-text" text="{count} 个图标 · 点击复制路径"/>
+      <Label class="muted-text" text="{count} 个图标 · 点击名称复制完整 path"/>
     </HBox>
     <WrapBox id="icon-wrap-{cat_slug}" class="icon-wrap-grid">
 "#
         ));
         for key in keys {
-            let short = key.rsplit('/').next().unwrap_or(&key);
+            let short = key.rsplit('/').next().unwrap_or(key);
             let short_escaped = xml_escape(short);
-            let key_escaped = xml_escape(&key);
+            let key_escaped = xml_escape(key);
             xml.push_str(&format!(
                 r#"      <SizeBox class="icon-tile-wrap">
         <Frame class="icon-tile">
           <VBox class="icon-tile-body">
-            <HBox class="icon-tile-top">
-              <Icon id="gallery-icon-{global_idx}" class="icon-preview" icon-ref="{key_escaped}" size="20"/>
-              <Button id="copy-icon-btn-{global_idx}" class="icon-copy-btn" type="text" size="small" text="{short_escaped}" on-click="copy-icon:{key_escaped}"/>
-            </HBox>
-            <Label class="icon-path-label" text="{key_escaped}"/>
+            <SizeBox class="icon-center-wrap">
+              <HBox class="icon-center-row" distribution="center">
+                <Icon id="gallery-icon-{global_idx}" class="icon-preview" icon-ref="{key_escaped}" size="20"/>
+              </HBox>
+            </SizeBox>
+            <Button id="copy-icon-btn-{global_idx}" class="icon-copy-btn" type="text" size="small" text="{short_escaped}" on-click="copy-icon:{key_escaped}"/>
           </VBox>
         </Frame>
       </SizeBox>
@@ -187,7 +195,11 @@ pub fn assemble_document() -> UiDocument {
             return Ok(sidebar.clone());
         }
         if let Some((_, raw_page)) = PAGE_INCLUDES.iter().find(|(name, _)| *name == src) {
-            return Ok(raw_page.replace("<!--__ICON_GALLERY__-->", &icon_gallery));
+            return if src == "pages/icon.eui.xml" {
+                Ok(raw_page.replace("<!--__ICON_GALLERY__-->", &icon_gallery))
+            } else {
+                Ok((*raw_page).to_owned())
+            };
         }
         Err(format!("unknown studio include '{src}'"))
     })

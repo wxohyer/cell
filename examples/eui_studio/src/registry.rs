@@ -519,13 +519,15 @@ pub fn entries_in_category(category: CategoryId) -> impl Iterator<Item = &'stati
 
 /// 返回指定 Ready 页面的上一页 / 下一页（用于页面底部 Prev/Next 导航）。
 pub fn prev_next_ready(route: &str) -> (Option<&'static ComponentEntry>, Option<&'static ComponentEntry>) {
-    let list: Vec<&'static ComponentEntry> = ready_entries().collect();
-    let Some(pos) = list.iter().position(|entry| entry.route == route) else {
-        return (None, None);
-    };
-    let prev = pos.checked_sub(1).and_then(|i| list.get(i).copied());
-    let next = list.get(pos + 1).copied();
-    (prev, next)
+    let mut prev = None;
+    let mut iter = ready_entries();
+    while let Some(entry) = iter.next() {
+        if entry.route == route {
+            return (prev, iter.next());
+        }
+        prev = Some(entry);
+    }
+    (None, None)
 }
 
 /// 兼容旧 `UI_SHOWCASE_PAGE` 环境变量（大小写不敏感、自动裁剪空白）映射到新路由。
@@ -570,23 +572,38 @@ pub fn search_entries(query: &str) -> Vec<&'static ComponentEntry> {
         return Vec::new();
     }
     let mut scored: Vec<(u8, usize, &'static ComponentEntry)> = Vec::new();
+    let q_is_ascii = q.is_ascii();
+    let eq_ci = |s: &str| {
+        if q_is_ascii && s.is_ascii() {
+            s.eq_ignore_ascii_case(&q)
+        } else {
+            s.to_lowercase() == q
+        }
+    };
+    let contains_ci = |s: &str| {
+        if q_is_ascii && s.is_ascii() {
+            let qb = q.as_bytes();
+            s.as_bytes()
+                .windows(qb.len())
+                .any(|w| w.eq_ignore_ascii_case(qb))
+        } else {
+            s.to_lowercase().contains(&q)
+        }
+    };
     for (idx, entry) in ENTRIES.iter().enumerate() {
-        let title_zh = entry.title_zh.to_lowercase();
-        let title_en = entry.title_en.to_lowercase();
-        let route = entry.route.to_lowercase();
-        let rank = if title_zh == q
-            || title_en == q
-            || route == q
-            || entry.aliases.iter().any(|a| a.to_lowercase() == q)
+        let rank = if eq_ci(entry.title_zh)
+            || eq_ci(entry.title_en)
+            || eq_ci(entry.route)
+            || entry.aliases.iter().any(|a| eq_ci(a))
         {
             0
-        } else if title_zh.contains(&q)
-            || title_en.contains(&q)
-            || route.contains(&q)
-            || entry.aliases.iter().any(|a| a.to_lowercase().contains(&q))
+        } else if contains_ci(entry.title_zh)
+            || contains_ci(entry.title_en)
+            || contains_ci(entry.route)
+            || entry.aliases.iter().any(|a| contains_ci(a))
         {
             1
-        } else if entry.summary.to_lowercase().contains(&q) {
+        } else if contains_ci(entry.summary) {
             2
         } else {
             continue;

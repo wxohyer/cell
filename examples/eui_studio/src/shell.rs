@@ -3,10 +3,11 @@
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use eui::{
-    Button, Checkbox, Collapse, DeclarativeUi, DeclarativeUiResources, Drawer, FontAtlas, Icon,
-    Inspector, Message, MessageConfig, MessageKind, Popconfirm, Popover, SegmentedControl,
-    SizeBox, TabView, ThemeDefinition, ThemeDensity, ThemeMode, UiActionKind, UiActionValue,
-    UiFrame, UiRuntime, UiTextureAtlas, UiValue, UniformGridPanel, WidgetFactoryRegistry,
+    Button, Checkbox, Collapse, DeclarativeUi, DeclarativeUiResources, Drawer, FontAtlas,
+    FontWeight, Icon, Inspector, Message, MessageConfig, MessageKind, Popconfirm, Popover,
+    SegmentedControl, SizeBox, SrgbColor, TabView, ThemeDefinition, ThemeDensity, ThemeMetrics,
+    ThemeMode, ThemePaletteDefinition, UiActionKind, UiActionValue, UiFrame, UiRuntime,
+    UiTextureAtlas, UiValue, UniformGridPanel, WidgetFactoryRegistry, WidgetId,
 };
 use eui_components::{
     LogEntry, LogKind, LogView, ProjectBrowser, ProjectBrowserViewMode, Workbench, WorkbenchRegion,
@@ -16,11 +17,12 @@ use input::{InputConfig, InputFrame, UiInputEventKind, UiInputKey};
 use math::Vec2;
 
 use crate::{
-    declarative_assemble::{STUDIO_CSS, assemble_document, builtin_icon_count, snippet_for_key},
+    declarative_assemble::{
+        STUDIO_CSS, assemble_document, builtin_icon_count, route_slug, snippet_for_key,
+    },
     pages::{apply_plot_preset, sync_demo_readouts, sync_theme_tokens},
     registry::{
-        category_spec, entry_by_route, first_ready_search_match, resolve_legacy_showcase_page,
-        search_entries,
+        PageStatus, category_spec, entry_by_route, resolve_legacy_showcase_page, search_entries,
     },
 };
 
@@ -60,6 +62,8 @@ impl ThemeChoice {
 pub struct EuiStudio {
     declarative: DeclarativeUi,
     active_route: &'static str,
+    active_nav_btn_id: Option<WidgetId>,
+    icon_count: usize,
     theme_choice: ThemeChoice,
     system_mode: ThemeMode,
     density: ThemeDensity,
@@ -101,14 +105,17 @@ impl EuiStudio {
         )
         .with_icons(icons);
 
+        let icon_count = builtin_icon_count();
         let system_mode = ThemeMode::Dark;
         let theme = resolve_theme(theme_choice.resolved_mode(system_mode), density);
         let document = assemble_document();
+        let mut vm = default_view_model();
+        vm.insert("stats.icon_count".into(), UiValue::Text(format!("{icon_count}")));
         let mut declarative = DeclarativeUi::with_document_and_resources_and_theme(
             document,
             STUDIO_CSS,
             &factories,
-            default_view_model(),
+            vm,
             theme,
             resources,
         )
@@ -127,6 +134,8 @@ impl EuiStudio {
         let mut studio = Self {
             declarative,
             active_route: "overview/components",
+            active_nav_btn_id: None,
+            icon_count,
             theme_choice,
             system_mode,
             density,
@@ -148,6 +157,7 @@ impl EuiStudio {
         studio.seed_demo_logs();
         studio.sync_checkbox_group_visual();
         studio.expand_sidebar_for_route("overview/components");
+        studio.sync_active_nav_highlight();
         studio.sync_top_controls();
         studio.declarative.apply_bindings();
         studio
@@ -209,6 +219,7 @@ impl EuiStudio {
             });
         self.active_route = entry.route;
         self.expand_sidebar_for_route(entry.route);
+        self.sync_active_nav_highlight();
         true
     }
 
@@ -228,6 +239,7 @@ impl EuiStudio {
             theme_choice.label(self.system_mode),
             density_label(density),
         );
+        self.sync_active_nav_highlight();
         self.sync_top_controls();
         self.declarative.apply_bindings();
         true
@@ -236,7 +248,7 @@ impl EuiStudio {
     /// 动态调整图标画廊中全部 `<Icon>` 控件的像素尺寸（使用 `Icon::set_size`）。
     pub fn set_icon_gallery_size(&mut self, size_px: f32) -> bool {
         let mut updated = false;
-        let count = builtin_icon_count();
+        let count = self.icon_count;
         for idx in 0..count {
             let id_name = format!("gallery-icon-{idx}");
             if let Some(id) = self.declarative.output().id(&id_name) {
@@ -255,10 +267,66 @@ impl EuiStudio {
         if updated {
             self.declarative.view_model_mut().insert(
                 "demo.icon.selected".into(),
-                UiValue::Text(format!("当前预览尺寸：{} px（共 {count} 个图标，点击复制 path）", size_px as u32)),
+                UiValue::Text(format!(
+                    "当前预览尺寸：{} px（共 {count} 个图标，点击名称复制 path）",
+                    size_px as u32
+                )),
             );
         }
         updated
+    }
+
+    fn sync_active_nav_highlight(&mut self) {
+        let theme = self.declarative.theme();
+        let palette = theme.palette;
+        let nav_id_name = format!("nav-btn-{}", route_slug(self.active_route));
+        let next_id = self.declarative.output().id(&nav_id_name);
+
+        if let Some(prev_id) = self.active_nav_btn_id
+            && Some(prev_id) != next_id
+        {
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(prev_id, |w| {
+                    if let Some(btn) = w.as_any_mut().downcast_mut::<Button>() {
+                        let s = btn.style_mut();
+                        s.normal.background = palette.surface;
+                        s.normal.text_color = palette.muted;
+                        s.hover.background = palette.elevated;
+                        s.hover.text_color = palette.text;
+                        s.focus.background = palette.elevated;
+                        s.focus.text_color = palette.text;
+                        s.pressed.background = palette.elevated;
+                        s.pressed.text_color = palette.accent;
+                        s.font_weight = FontWeight::REGULAR;
+                    }
+                });
+        }
+
+        if let Some(id) = next_id {
+            let active_bg = palette.selection_surface();
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |w| {
+                    if let Some(btn) = w.as_any_mut().downcast_mut::<Button>() {
+                        let s = btn.style_mut();
+                        s.normal.background = active_bg;
+                        s.normal.text_color = palette.accent;
+                        s.hover.background = active_bg;
+                        s.hover.text_color = palette.accent;
+                        s.focus.background = active_bg;
+                        s.focus.text_color = palette.accent;
+                        s.pressed.background = active_bg;
+                        s.pressed.text_color = palette.accent;
+                        s.font_weight = FontWeight::SEMIBOLD;
+                    }
+                });
+        }
+        self.active_nav_btn_id = next_id;
     }
 
     fn sync_top_controls(&mut self) {
@@ -882,13 +950,14 @@ impl EuiStudio {
     }
 
     fn sync_search_query(&mut self, jump_on_match: bool) -> bool {
-        let query = match self.declarative.view_model().get("search.query") {
-            Some(UiValue::Text(q)) => q.clone(),
-            _ => String::new(),
+        let current = match self.declarative.view_model().get("search.query") {
+            Some(UiValue::Text(q)) => q.as_str(),
+            _ => "",
         };
-        if !jump_on_match && query == self.last_search_query {
+        if !jump_on_match && current == self.last_search_query {
             return false;
         }
+        let query = current.to_owned();
         self.last_search_query.clone_from(&query);
         let trimmed = query.trim();
         if trimmed.is_empty() {
@@ -899,7 +968,11 @@ impl EuiStudio {
             return true;
         }
         let matches = search_entries(trimmed);
-        if let Some(ready) = first_ready_search_match(trimmed) {
+        if let Some(ready) = matches
+            .iter()
+            .copied()
+            .find(|entry| entry.status == PageStatus::Ready)
+        {
             self.declarative.view_model_mut().insert(
                 "search.hint".into(),
                 UiValue::Text(format!("匹配 {} 项 → {}", matches.len(), ready.title_zh)),
@@ -919,6 +992,12 @@ impl EuiStudio {
             );
         }
         true
+    }
+}
+
+impl Default for EuiStudio {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -963,6 +1042,7 @@ impl EuiApplication for EuiStudio {
             self.theme_choice.label(self.system_mode),
             density_label(self.density),
         );
+        self.sync_active_nav_highlight();
         self.declarative.apply_bindings();
         true
     }
@@ -1096,16 +1176,7 @@ impl EuiApplication for EuiStudio {
             if (Some(action.source) == dd_click_id || Some(action.source) == dd_hover_id)
                 && action.kind == UiActionKind::SelectionChanged
             {
-                let selected = match &action.value {
-                    UiActionValue::Text(key) => key.clone(),
-                    UiActionValue::Selection {
-                        key: Some(eui::UiSelectionKey::Text(k)),
-                        ..
-                    } => k.clone(),
-                    UiActionValue::Selection { index, .. } => format!("#{index}"),
-                    UiActionValue::Item { key: Some(k), .. } => k.clone(),
-                    _ => "item".into(),
-                };
+                let selected = format_action_selection(&action.value, "item");
                 self.declarative.view_model_mut().insert(
                     "demo.dropdown.readout".into(),
                     UiValue::Text(format!("已触发下拉命令：{selected}")),
@@ -1116,16 +1187,7 @@ impl EuiApplication for EuiStudio {
             if Some(action.source) == inline_menu_id
                 && matches!(action.kind, UiActionKind::SelectionChanged | UiActionKind::Activated)
             {
-                let selected = match &action.value {
-                    UiActionValue::Text(key) => key.clone(),
-                    UiActionValue::Selection {
-                        key: Some(eui::UiSelectionKey::Text(k)),
-                        ..
-                    } => k.clone(),
-                    UiActionValue::Selection { index, .. } => format!("#{index}"),
-                    UiActionValue::Item { key: Some(k), .. } => k.clone(),
-                    _ => "menu-item".into(),
-                };
+                let selected = format_action_selection(&action.value, "menu-item");
                 self.declarative.view_model_mut().insert(
                     "demo.menu.readout".into(),
                     UiValue::Text(format!("当前选中菜单项：{selected}")),
@@ -1179,15 +1241,7 @@ impl EuiApplication for EuiStudio {
                 || Some(action.source) == anchor_id)
                 && matches!(action.kind, UiActionKind::SelectionChanged | UiActionKind::ValueChanged | UiActionKind::Activated)
             {
-                let label = match &action.value {
-                    UiActionValue::Text(t) => t.clone(),
-                    UiActionValue::Selection {
-                        key: Some(eui::UiSelectionKey::Text(k)),
-                        ..
-                    } => k.clone(),
-                    UiActionValue::Selection { index, .. } => format!("#{index}"),
-                    _ => "已更新".into(),
-                };
+                let label = format_action_selection(&action.value, "已更新");
                 self.declarative.view_model_mut().insert(
                     "demo.anchor.readout".into(),
                     UiValue::Text(format!("当前对齐/锚点选择：{label}")),
@@ -1250,14 +1304,78 @@ impl EuiApplication for EuiStudio {
     }
 }
 
-fn resolve_theme(mode: ThemeMode, density: ThemeDensity) -> eui::Theme {
-    match mode {
-        ThemeMode::Dark => ThemeDefinition::dark(),
-        ThemeMode::Light => ThemeDefinition::light(),
+fn format_action_selection(value: &UiActionValue, fallback: &str) -> String {
+    match value {
+        UiActionValue::Text(key) => key.clone(),
+        UiActionValue::Selection {
+            key: Some(eui::UiSelectionKey::Text(k)),
+            ..
+        } => k.clone(),
+        UiActionValue::Selection { index, .. } => format!("#{index}"),
+        UiActionValue::Item { key: Some(k), .. } => k.clone(),
+        _ => fallback.to_owned(),
     }
-    .with_density(density)
-    .resolve()
-    .expect("resolved theme must remain valid")
+}
+
+/// 解析对齐 `eui-showcase-prototype.vercel.app` 的 Mica / Fluent 2 Light/Dark 主题令牌。
+fn resolve_theme(mode: ThemeMode, density: ThemeDensity) -> eui::Theme {
+    let mut def = match mode {
+        ThemeMode::Dark => {
+            let mut d = ThemeDefinition::dark();
+            d.palette = ThemePaletteDefinition {
+                canvas: SrgbColor::rgb(0x0b, 0x0e, 0x13),
+                surface: SrgbColor::rgb(0x13, 0x17, 0x20),
+                elevated: SrgbColor::rgb(0x1a, 0x1f, 0x2a),
+                field: SrgbColor::rgb(0x10, 0x14, 0x1c),
+                border: SrgbColor::rgb(0x23, 0x2b, 0x3a),
+                text: SrgbColor::rgb(0xe8, 0xed, 0xf6),
+                muted: SrgbColor::rgb(0x9b, 0xa9, 0xbf),
+                accent: SrgbColor::rgb(0x3b, 0x82, 0xf6),
+                on_accent: SrgbColor::rgb(0x08, 0x12, 0x26),
+                success: SrgbColor::rgb(0x4a, 0xde, 0x80),
+                warning: SrgbColor::rgb(0xfb, 0xbf, 0x24),
+                danger: SrgbColor::rgb(0xf8, 0x71, 0x71),
+            };
+            d
+        }
+        ThemeMode::Light => {
+            let mut d = ThemeDefinition::light();
+            d.palette = ThemePaletteDefinition {
+                canvas: SrgbColor::rgb(0xf4, 0xf6, 0xf9),
+                surface: SrgbColor::rgb(0xff, 0xff, 0xff),
+                elevated: SrgbColor::rgb(0xee, 0xf2, 0xf7),
+                field: SrgbColor::rgb(0xfb, 0xfc, 0xfe),
+                border: SrgbColor::rgb(0xe2, 0xe8, 0xf2),
+                text: SrgbColor::rgb(0x17, 0x23, 0x3a),
+                muted: SrgbColor::rgb(0x51, 0x63, 0x7c),
+                accent: SrgbColor::rgb(0x25, 0x63, 0xeb),
+                on_accent: SrgbColor::rgb(0xff, 0xff, 0xff),
+                success: SrgbColor::rgb(0x16, 0xa3, 0x4a),
+                warning: SrgbColor::rgb(0xd9, 0x77, 0x06),
+                danger: SrgbColor::rgb(0xdc, 0x26, 0x26),
+            };
+            d
+        }
+    };
+    let base_metrics = ThemeMetrics::for_density(density);
+    def.density = density;
+    def.metrics = match density {
+        ThemeDensity::Compact => ThemeMetrics {
+            control_height: 30.0,
+            corner_radius: 8.0,
+            overlay_corner_radius: 12.0,
+            spacing: 8.0,
+            ..base_metrics
+        },
+        ThemeDensity::Comfortable => ThemeMetrics {
+            control_height: 36.0,
+            corner_radius: 8.0,
+            overlay_corner_radius: 12.0,
+            spacing: 10.0,
+            ..base_metrics
+        },
+    };
+    def.resolve().expect("resolved theme must remain valid")
 }
 
 fn density_label(density: ThemeDensity) -> &'static str {

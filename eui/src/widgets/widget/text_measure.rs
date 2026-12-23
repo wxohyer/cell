@@ -72,6 +72,11 @@ fn default_measurement_service() -> LogicalMeasurementService {
     LogicalMeasurementService::platform_default()
 }
 
+/// 当前布局测量上下文的戳，供控件校验自己保留的测量结果。
+pub(crate) fn layout_measurement_stamp() -> MeasurementStamp {
+    measurement_service().measurement_stamp()
+}
+
 fn measurement_service() -> LogicalMeasurementService {
     ACTIVE_FONT_CONTEXT
         .with(|active| active.borrow().as_ref().map(|c| c.service.clone()))
@@ -173,7 +178,7 @@ pub fn estimate_text_size_with_options(
         .map_or(Vec2::ZERO, |measured| measured.bounds.size())
 }
 
-fn measure_with_request(
+pub(crate) fn measure_with_request(
     text: &str,
     font_size: f32,
     request: &FontRequest,

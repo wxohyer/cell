@@ -97,6 +97,23 @@
             "args": []
         },
         {
+            "name": "Debug executable 'eui_studio'",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": [
+                    "run",
+                    "--bin=eui_studio",
+                    "--package=eui_studio"
+                ]
+            },
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "env": {
+                "CARGO_TARGET_DIR": "/Volumes/App/codex/eui-studio/target"
+            }
+        },
+        {
             "name": "Debug executable 'layout'",
             "type": "lldb",
             "request": "launch",

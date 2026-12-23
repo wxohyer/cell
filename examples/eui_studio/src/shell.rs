@@ -1,0 +1,799 @@
+//! EUI Studio 应用运行时与外壳状态机（三区 DockPanel：Top + Left + Center）。
+
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+
+use eui::{
+    Button, Checkbox, Collapse, DeclarativeUi, DeclarativeUiResources, FontAtlas, Message,
+    MessageConfig, MessageKind, Modal, SegmentedControl, SizeBox, TabView, ThemeDefinition,
+    ThemeDensity, ThemeMode, UiActionKind, UiActionValue, UiFrame, UiRuntime, UiTextureAtlas,
+    UiValue, WidgetFactoryRegistry,
+};
+use eui_winit::{EuiApplication, FrameOutput};
+use input::{InputConfig, InputFrame, UiInputEventKind, UiInputKey};
+use math::Vec2;
+
+use crate::{
+    declarative_assemble::{STUDIO_CSS, assemble_document, snippet_for_key},
+    pages::{apply_plot_preset, sync_demo_readouts, sync_theme_tokens},
+    registry::{
+        category_spec, entry_by_route, first_ready_search_match, resolve_legacy_showcase_page,
+        search_entries,
+    },
+};
+
+#[cfg(not(target_arch = "wasm32"))]
+const PLATFORM_LABEL: &str = "Desktop";
+#[cfg(target_arch = "wasm32")]
+const PLATFORM_LABEL: &str = "Web";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThemeChoice {
+    Light,
+    Dark,
+    System,
+}
+
+impl ThemeChoice {
+    pub fn resolved_mode(self) -> ThemeMode {
+        match self {
+            ThemeChoice::Light => ThemeMode::Light,
+            ThemeChoice::Dark | ThemeChoice::System => ThemeMode::Dark,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ThemeChoice::Light => "Light",
+            ThemeChoice::Dark => "Dark",
+            ThemeChoice::System => "跟随系统 (Dark)",
+        }
+    }
+}
+
+pub struct EuiStudio {
+    declarative: DeclarativeUi,
+    active_route: &'static str,
+    theme_choice: ThemeChoice,
+    density: ThemeDensity,
+    last_size: Option<Vec2>,
+    last_search_query: String,
+    clipboard_pending: Option<String>,
+    button_loading: bool,
+    plot_preset: &'static str,
+    plot_freq: f64,
+    plot_tick_axes: bool,
+    cb_all_prev: bool,
+    msg_count: usize,
+    modal_count: usize,
+}
+
+impl EuiStudio {
+    pub fn new() -> Self {
+        Self::build(ThemeChoice::Dark, ThemeDensity::Comfortable)
+    }
+
+    pub fn build(theme_choice: ThemeChoice, density: ThemeDensity) -> Self {
+        let mut factories = WidgetFactoryRegistry::new();
+        eui_components::register_declarative_factories(&mut factories)
+            .expect("register eui_components declarative factories");
+
+        let mut icon_registry = cell_icons::IconRegistry::default();
+        icon_registry
+            .register_pack(cell_icons::builtin::pack().expect("embedded builtin icon pack"))
+            .expect("register builtin icon pack");
+        let icons = eui::IconResourceContext::shared(icon_registry);
+
+        let resources = DeclarativeUiResources::new(
+            Rc::new(RefCell::new(FontAtlas::default())),
+            Rc::new(RefCell::new(UiTextureAtlas::default())),
+        )
+        .with_icons(icons);
+
+        let theme = resolve_theme(theme_choice.resolved_mode(), density);
+        let document_xml = assemble_document();
+        let mut declarative = DeclarativeUi::with_shared_resources_and_theme(
+            &document_xml,
+            STUDIO_CSS,
+            &factories,
+            default_view_model(),
+            theme,
+            resources,
+        )
+        .expect("EUI Studio declarative document must build cleanly");
+
+        sync_theme_tokens(
+            &mut declarative,
+            theme_choice.label(),
+            density_label(density),
+        );
+        apply_plot_preset(&mut declarative, "hero-plot", "harmonic", 1.2, true, true);
+        apply_plot_preset(&mut declarative, "demo-main-plot", "harmonic", 1.2, true, true);
+        sync_demo_readouts(&mut declarative);
+        declarative.apply_bindings();
+
+        let mut studio = Self {
+            declarative,
+            active_route: "overview/components",
+            theme_choice,
+            density,
+            last_size: None,
+            last_search_query: String::new(),
+            clipboard_pending: None,
+            button_loading: false,
+            plot_preset: "harmonic",
+            plot_freq: 1.2,
+            plot_tick_axes: true,
+            cb_all_prev: false,
+            msg_count: 0,
+            modal_count: 0,
+        };
+        studio.sync_checkbox_group_visual();
+        studio.expand_sidebar_for_route("overview/components");
+        studio.sync_top_controls();
+        studio.declarative.apply_bindings();
+        studio
+    }
+
+    pub fn active_route(&self) -> &'static str {
+        self.active_route
+    }
+
+    pub fn theme_choice(&self) -> ThemeChoice {
+        self.theme_choice
+    }
+
+    pub fn density(&self) -> ThemeDensity {
+        self.density
+    }
+
+    pub fn declarative(&self) -> &DeclarativeUi {
+        &self.declarative
+    }
+
+    pub fn navigate_to_route(&mut self, route: &str) -> bool {
+        let Some(entry) = entry_by_route(route) else {
+            return false;
+        };
+        let Some(tab_index) = entry.tab_index else {
+            // 规划中页面不进入空页，弹出轻提示
+            self.push_message(
+                format!("「{}」规划中，敬请期待", entry.title_zh),
+                MessageKind::Info,
+            );
+            return false;
+        };
+        let Some(tabs_id) = self.declarative.output().id("page-tabs") else {
+            return false;
+        };
+        let page_id = self
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(tabs_id, |w| {
+                w.as_any()
+                    .downcast_ref::<TabView>()
+                    .and_then(|tabs| tabs.pages().get(tab_index))
+                    .map(|p| p.id())
+            })
+            .flatten();
+        let Some(page_id) = page_id else {
+            return false;
+        };
+        let _ = self
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(tabs_id, |w| {
+                if let Some(tabs) = w.as_any_mut().downcast_mut::<TabView>() {
+                    tabs.set_active(page_id);
+                }
+            });
+        self.active_route = entry.route;
+        self.expand_sidebar_for_route(entry.route);
+        true
+    }
+
+    /// 切换主题或密度：保留当前页面路由与所有表单交互状态。
+    pub fn set_appearance(&mut self, theme_choice: ThemeChoice, density: ThemeDensity) -> bool {
+        if self.theme_choice == theme_choice && self.density == density {
+            return false;
+        }
+        let theme = resolve_theme(theme_choice.resolved_mode(), density);
+        self.declarative
+            .set_theme(theme)
+            .expect("EUI Studio theme tokens must remain valid");
+        self.theme_choice = theme_choice;
+        self.density = density;
+        sync_theme_tokens(
+            &mut self.declarative,
+            theme_choice.label(),
+            density_label(density),
+        );
+        self.sync_top_controls();
+        self.declarative.apply_bindings();
+        true
+    }
+
+    fn sync_top_controls(&mut self) {
+        let theme_idx = match self.theme_choice {
+            ThemeChoice::Light => 0,
+            ThemeChoice::Dark => 1,
+            ThemeChoice::System => 2,
+        };
+        if let Some(id) = self.declarative.output().id("theme-selector") {
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(id, |w| {
+                    if let Some(seg) = w.as_any_mut().downcast_mut::<SegmentedControl>()
+                        && let Some(item) = seg.segments().get(theme_idx)
+                    {
+                        seg.set_selected(item.id);
+                    }
+                });
+        }
+        let density_idx = usize::from(self.density == ThemeDensity::Compact);
+        if let Some(id) = self.declarative.output().id("density-selector") {
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(id, |w| {
+                    if let Some(seg) = w.as_any_mut().downcast_mut::<SegmentedControl>()
+                        && let Some(item) = seg.segments().get(density_idx)
+                    {
+                        seg.set_selected(item.id);
+                    }
+                });
+        }
+    }
+
+    fn expand_sidebar_for_route(&mut self, route: &str) {
+        let Some(entry) = entry_by_route(route) else {
+            return;
+        };
+        let cat_key = category_spec(entry.category).key;
+        if let Some(nav_id) = self.declarative.output().id("sidebar-navigation") {
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(nav_id, |w| {
+                    if let Some(collapse) = w.as_any_mut().downcast_mut::<Collapse>() {
+                        collapse.set_active_keys([cat_key]);
+                    }
+                });
+        }
+    }
+
+    fn push_message(&mut self, text: impl Into<String>, kind: MessageKind) {
+        let text = text.into();
+        if let Some(msg_id) = self.declarative.output().id("studio-message") {
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(msg_id, |w| {
+                    if let Some(messages) = w.as_any_mut().downcast_mut::<Message>() {
+                        messages.open(MessageConfig::new(text.clone(), kind).closable(true));
+                    }
+                });
+        }
+    }
+
+    fn set_modal_visible(&mut self, modal_id_name: &str, visible: bool) {
+        if let Some(id) = self.declarative.output().id(modal_id_name) {
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(id, |w| {
+                    if let Some(modal) = w.as_any_mut().downcast_mut::<Modal>() {
+                        modal.set_visible(visible);
+                    }
+                });
+        }
+    }
+
+    fn sync_checkbox_group_visual(&mut self) {
+        let vm = self.declarative.view_model();
+        let all_now = matches!(vm.get("demo.checkbox.all"), Some(UiValue::Bool(true)));
+        let mut macos = matches!(vm.get("demo.checkbox.macos"), Some(UiValue::Bool(true)));
+        let mut web = matches!(vm.get("demo.checkbox.web"), Some(UiValue::Bool(true)));
+        let mut linux = matches!(vm.get("demo.checkbox.linux"), Some(UiValue::Bool(true)));
+
+        if all_now != self.cb_all_prev {
+            macos = all_now;
+            web = all_now;
+            linux = all_now;
+            let vm_mut = self.declarative.view_model_mut();
+            vm_mut.insert("demo.checkbox.macos".into(), UiValue::Bool(macos));
+            vm_mut.insert("demo.checkbox.web".into(), UiValue::Bool(web));
+            vm_mut.insert("demo.checkbox.linux".into(), UiValue::Bool(linux));
+        }
+
+        let count = usize::from(macos) + usize::from(web) + usize::from(linux);
+        let checked = count == 3;
+        let indeterminate = count > 0 && count < 3;
+        self.cb_all_prev = checked;
+
+        let vm_mut = self.declarative.view_model_mut();
+        vm_mut.insert("demo.checkbox.all".into(), UiValue::Bool(checked));
+        vm_mut.insert(
+            "demo.checkbox.group_readout".into(),
+            UiValue::Text(format!("已选平台：{count} / 3")),
+        );
+
+        if let Some(cb_id) = self.declarative.output().id("demo-cb-all") {
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(cb_id, |w| {
+                    if let Some(cb) = w.as_any_mut().downcast_mut::<Checkbox>() {
+                        cb.set_checked(checked);
+                        cb.set_indeterminate(indeterminate);
+                    }
+                });
+        }
+    }
+
+    fn handle_command(&mut self, command: &str) -> bool {
+        if let Some(route) = command.strip_prefix("nav:") {
+            return self.navigate_to_route(route);
+        }
+        if let Some(snippet_key) = command.strip_prefix("copy:") {
+            if let Some(snippet) = snippet_for_key(snippet_key) {
+                self.clipboard_pending = Some(snippet.to_owned());
+                self.push_message("代码片段已复制到剪贴板", MessageKind::Success);
+                return true;
+            }
+            return false;
+        }
+        if let Some(icon_ref) = command.strip_prefix("copy-icon:") {
+            self.clipboard_pending = Some(icon_ref.to_owned());
+            self.declarative.view_model_mut().insert(
+                "demo.icon.selected".into(),
+                UiValue::Text(format!("已复制：{icon_ref}")),
+            );
+            self.push_message(format!("已复制图标引用：{icon_ref}"), MessageKind::Success);
+            return true;
+        }
+        if let Some(btn_label) = command.strip_prefix("demo:button:") {
+            if btn_label == "toggle-loading" {
+                self.button_loading = !self.button_loading;
+                if let Some(btn_id) = self.declarative.output().id("demo-loading-btn") {
+                    let loading = self.button_loading;
+                    let _ = self
+                        .declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut(btn_id, |w| {
+                            if let Some(btn) = w.as_any_mut().downcast_mut::<Button>() {
+                                btn.set_loading(loading);
+                            }
+                        });
+                }
+                self.declarative.view_model_mut().insert(
+                    "demo.button.loading_text".into(),
+                    UiValue::Text(if self.button_loading {
+                        "加载中（再次点击或切换重置）".into()
+                    } else {
+                        "加载状态：空闲".into()
+                    }),
+                );
+                return true;
+            }
+            self.declarative.view_model_mut().insert(
+                "demo.button.state".into(),
+                UiValue::Text(format!("最近点击：{btn_label}")),
+            );
+            return true;
+        }
+        if let Some(hero_cmd) = command.strip_prefix("plot:hero:") {
+            let preset = if hero_cmd == "reset" {
+                "harmonic"
+            } else {
+                hero_cmd
+            };
+            apply_plot_preset(&mut self.declarative, "hero-plot", preset, 1.2, true, true);
+            return true;
+        }
+        if let Some(main_cmd) = command.strip_prefix("plot:main:") {
+            let reset = main_cmd == "reset";
+            if !reset {
+                self.plot_preset = match main_cmd {
+                    "damped" => "damped",
+                    "gaussian" => "gaussian",
+                    _ => "harmonic",
+                };
+            }
+            apply_plot_preset(
+                &mut self.declarative,
+                "demo-main-plot",
+                self.plot_preset,
+                self.plot_freq,
+                self.plot_tick_axes,
+                true,
+            );
+            self.declarative.view_model_mut().insert(
+                "demo.plot.readout".into(),
+                UiValue::Text(format!(
+                    "预设：{} · ω = {:.1}",
+                    self.plot_preset, self.plot_freq
+                )),
+            );
+            return true;
+        }
+        if let Some(prog_cmd) = command.strip_prefix("demo:progress:") {
+            let current = match self.declarative.view_model().get("demo.progress.value") {
+                Some(UiValue::Number(v)) => *v,
+                _ => 64.0,
+            };
+            let next = match prog_cmd {
+                "dec" => (current - 10.0).clamp(0.0, 100.0),
+                "inc" => (current + 10.0).clamp(0.0, 100.0),
+                "full" => 100.0,
+                _ => current,
+            };
+            self.declarative
+                .view_model_mut()
+                .insert("demo.progress.value".into(), UiValue::Number(next));
+            sync_demo_readouts(&mut self.declarative);
+            return true;
+        }
+        if let Some(msg_cmd) = command.strip_prefix("demo:msg:") {
+            self.msg_count += 1;
+            let n = self.msg_count;
+            match msg_cmd {
+                "info" => self.push_message(format!("Info #{n} · 声明式通知已送达"), MessageKind::Info),
+                "success" => self.push_message(format!("Success #{n} · 配置已保存"), MessageKind::Success),
+                "warning" => self.push_message(format!("Warning #{n} · 检测到未提交修改"), MessageKind::Warning),
+                "error" => self.push_message(format!("Error #{n} · 模拟网络请求超时"), MessageKind::Error),
+                "burst" => {
+                    self.push_message("队列通知 1/3 · 正在校验 XML 节点", MessageKind::Info);
+                    self.push_message("队列通知 2/3 · Theme Token 解析完成", MessageKind::Warning);
+                    self.push_message("队列通知 3/3 · 渲染管线就绪", MessageKind::Success);
+                }
+                _ => {}
+            }
+            self.declarative.view_model_mut().insert(
+                "demo.message.readout".into(),
+                UiValue::Text(format!("累计触发提示：{} 次", self.msg_count)),
+            );
+            return true;
+        }
+        if let Some(modal_cmd) = command.strip_prefix("modal:") {
+            let mut parts = modal_cmd.split(':');
+            let verb = parts.next().unwrap_or("");
+            let which = parts.next().unwrap_or("");
+            let modal_id = match which {
+                "basic" => "demo-modal-basic",
+                "confirm" => "demo-modal-confirm",
+                "locked" => "demo-modal-locked",
+                _ => return false,
+            };
+            match verb {
+                "open" => {
+                    self.modal_count += 1;
+                    self.set_modal_visible(modal_id, true);
+                    self.declarative.view_model_mut().insert(
+                        "demo.modal.readout".into(),
+                        UiValue::Text(format!("已打开 {which} 对话框（累计 {} 次）", self.modal_count)),
+                    );
+                    return true;
+                }
+                "close" => {
+                    self.set_modal_visible(modal_id, false);
+                    return true;
+                }
+                "confirm" => {
+                    self.set_modal_visible(modal_id, false);
+                    self.push_message(format!("已确认 {which} 对话框操作"), MessageKind::Success);
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn sync_search_query(&mut self, jump_on_match: bool) -> bool {
+        let query = match self.declarative.view_model().get("search.query") {
+            Some(UiValue::Text(q)) => q.clone(),
+            _ => String::new(),
+        };
+        if !jump_on_match && query == self.last_search_query {
+            return false;
+        }
+        self.last_search_query.clone_from(&query);
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            self.declarative.view_model_mut().insert(
+                "search.hint".into(),
+                UiValue::Text("⌘K 聚焦搜索".into()),
+            );
+            return true;
+        }
+        let matches = search_entries(trimmed);
+        if let Some(ready) = first_ready_search_match(trimmed) {
+            self.declarative.view_model_mut().insert(
+                "search.hint".into(),
+                UiValue::Text(format!("匹配 {} 项 → {}", matches.len(), ready.title_zh)),
+            );
+            if jump_on_match || matches.len() == 1 {
+                self.navigate_to_route(ready.route);
+            }
+        } else if let Some(planned) = matches.first() {
+            self.declarative.view_model_mut().insert(
+                "search.hint".into(),
+                UiValue::Text(format!("{}（规划中）", planned.title_zh)),
+            );
+        } else {
+            self.declarative.view_model_mut().insert(
+                "search.hint".into(),
+                UiValue::Text("无匹配组件".into()),
+            );
+        }
+        true
+    }
+}
+
+impl EuiApplication for EuiStudio {
+    fn init() -> Self {
+        let mut studio = Self::new();
+        if let Ok(raw) = std::env::var("UI_SHOWCASE_PAGE")
+            && let Some(entry) = resolve_legacy_showcase_page(&raw)
+        {
+            studio.navigate_to_route(entry.route);
+            studio.declarative.apply_bindings();
+        }
+        studio
+    }
+
+    fn runtime(&self) -> &UiRuntime {
+        self.declarative.runtime()
+    }
+
+    fn runtime_mut(&mut self) -> &mut UiRuntime {
+        self.declarative.runtime_mut()
+    }
+
+    fn take_clipboard_text(&mut self) -> Option<String> {
+        self.clipboard_pending.take()
+    }
+
+    fn input_config() -> InputConfig {
+        InputConfig::from_ron_str(
+            r#"(
+                schema_id: "cell.input_config",
+                schema_version: 1,
+                contexts: [],
+            )"#,
+        )
+        .expect("eui studio input config")
+    }
+
+    fn process_input(&mut self, input: &InputFrame, _size: Vec2) {
+        let ui_input = input.ui();
+        let mods = ui_input.modifiers();
+        let search_id = self.declarative.output().id("global-search");
+
+        // ⌘K / Ctrl+K 聚焦顶部搜索框
+        let cmd_k = (mods.command || mods.control) && ui_input.events().iter().any(|ev| {
+            matches!(
+                ev.kind,
+                UiInputEventKind::Key {
+                    key: UiInputKey::Character(ref c),
+                    pressed: true,
+                    ..
+                } if c.eq_ignore_ascii_case("k")
+            )
+        });
+        if cmd_k && let Some(id) = search_id {
+            self.declarative.runtime_mut().focus_widget(id);
+        }
+
+        // Esc 在搜索框聚焦时清空搜索词
+        if ui_input.cancel_requested()
+            && self.declarative.runtime().scene().focused_widget() == search_id
+        {
+            self.declarative
+                .view_model_mut()
+                .insert("search.query".into(), UiValue::Text(String::new()));
+            self.sync_search_query(false);
+            self.declarative.apply_bindings();
+        }
+    }
+
+    fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        if self.last_size != Some(size) {
+            self.last_size = Some(size);
+            if let Some(root_id) = self.declarative.output().id("studio-root") {
+                let _ = self
+                    .declarative
+                    .runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(root_id, |w| {
+                        if let Some(root) = w.as_any_mut().downcast_mut::<SizeBox>() {
+                            root.set_width(Some(size.x));
+                            root.set_height(Some(size.y));
+                        }
+                    });
+            }
+        }
+        self.declarative
+            .runtime_mut()
+            .update_with_input(size, input)
+    }
+
+    fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
+        let mut changed = self.declarative.capture_bindings(&frame);
+        let theme_seg_id = self.declarative.output().id("theme-selector");
+        let density_seg_id = self.declarative.output().id("density-selector");
+        let search_id = self.declarative.output().id("global-search");
+
+        for action in &frame.actions {
+            // 顶部主题分段切换
+            if Some(action.source) == theme_seg_id
+                && action.kind == UiActionKind::SelectionChanged
+                && let UiActionValue::Selection { index, .. } = action.value
+            {
+                let choice = match index {
+                    0 => ThemeChoice::Light,
+                    1 => ThemeChoice::Dark,
+                    _ => ThemeChoice::System,
+                };
+                changed |= self.set_appearance(choice, self.density);
+            }
+            // 顶部密度分段切换
+            if Some(action.source) == density_seg_id
+                && action.kind == UiActionKind::SelectionChanged
+                && let UiActionValue::Selection { index, .. } = action.value
+            {
+                let density = if index == 1 {
+                    ThemeDensity::Compact
+                } else {
+                    ThemeDensity::Comfortable
+                };
+                changed |= self.set_appearance(self.theme_choice, density);
+            }
+            // 搜索框按 Enter 立即跳转首个匹配页
+            if Some(action.source) == search_id && action.kind == UiActionKind::Submitted {
+                changed |= self.sync_search_query(true);
+            }
+            // 面包屑点击导航
+            if action.kind == UiActionKind::Activated
+                && let UiActionValue::Text(key) = &action.value
+                && key.starts_with("nav:")
+            {
+                changed |= self.handle_command(key);
+            }
+            // 按钮命令
+            if action.kind == UiActionKind::Activated
+                && let Some(cmd) = self.declarative.command_for(action.source).map(str::to_owned)
+            {
+                changed |= self.handle_command(&cmd);
+            }
+        }
+
+        if changed {
+            self.sync_search_query(false);
+            self.sync_checkbox_group_visual();
+            // 检查 Plot 滑块与刻度开关是否变化
+            let freq = match self.declarative.view_model().get("demo.plot.freq") {
+                Some(UiValue::Number(v)) => *v,
+                _ => self.plot_freq,
+            };
+            let tick_axes = match self.declarative.view_model().get("demo.plot.tick_axes") {
+                Some(UiValue::Bool(b)) => *b,
+                _ => self.plot_tick_axes,
+            };
+            if (freq - self.plot_freq).abs() > 1e-4 || tick_axes != self.plot_tick_axes {
+                self.plot_freq = freq;
+                self.plot_tick_axes = tick_axes;
+                apply_plot_preset(
+                    &mut self.declarative,
+                    "demo-main-plot",
+                    self.plot_preset,
+                    self.plot_freq,
+                    self.plot_tick_axes,
+                    false,
+                );
+                self.declarative.view_model_mut().insert(
+                    "demo.plot.readout".into(),
+                    UiValue::Text(format!(
+                        "预设：{} · ω = {:.1}",
+                        self.plot_preset, self.plot_freq
+                    )),
+                );
+            }
+            sync_demo_readouts(&mut self.declarative);
+            self.declarative.apply_bindings();
+            let (base, overlay) = self.declarative.runtime_mut().render_split(size);
+            FrameOutput::with_overlay(base, overlay, true)
+        } else {
+            FrameOutput::with_overlay(frame.mesh, frame.overlay_mesh, frame.mesh_changed)
+        }
+    }
+}
+
+fn resolve_theme(mode: ThemeMode, density: ThemeDensity) -> eui::Theme {
+    match mode {
+        ThemeMode::Dark => ThemeDefinition::dark(),
+        ThemeMode::Light => ThemeDefinition::light(),
+    }
+    .with_density(density)
+    .resolve()
+    .expect("resolved theme must remain valid")
+}
+
+fn density_label(density: ThemeDensity) -> &'static str {
+    match density {
+        ThemeDensity::Comfortable => "舒适 (Comfortable)",
+        ThemeDensity::Compact => "紧凑 (Compact)",
+    }
+}
+
+fn default_view_model() -> BTreeMap<String, UiValue> {
+    BTreeMap::from([
+        ("runtime.platform".into(), UiValue::Text(PLATFORM_LABEL.into())),
+        ("search.query".into(), UiValue::Text(String::new())),
+        ("search.hint".into(), UiValue::Text("⌘K 聚焦搜索".into())),
+        ("demo.button.state".into(), UiValue::Text("等待点击按钮".into())),
+        ("demo.button.loading_text".into(), UiValue::Text("加载状态：空闲".into())),
+        ("demo.icon.selected".into(), UiValue::Text("点击任意图标复制 icon-ref".into())),
+        ("demo.input.basic".into(), UiValue::Text("EUI Studio".into())),
+        ("demo.input.filename".into(), UiValue::Text("shell".into())),
+        ("demo.input.secret".into(), UiValue::Text("cell-token-2026".into())),
+        ("demo.input.readonly".into(), UiValue::Text("只读配置：eui_declarative v1".into())),
+        (
+            "demo.input.notes".into(),
+            UiValue::Text("所有页面均由 .eui.xml + .eui.css 声明式描述。".into()),
+        ),
+        ("demo.select.backend".into(), UiValue::Text("metal".into())),
+        ("demo.select.preset".into(), UiValue::Text("dock".into())),
+        ("demo.checkbox.hotreload".into(), UiValue::Bool(true)),
+        ("demo.checkbox.focus".into(), UiValue::Bool(false)),
+        ("demo.checkbox.all".into(), UiValue::Bool(false)),
+        ("demo.checkbox.macos".into(), UiValue::Bool(true)),
+        ("demo.checkbox.web".into(), UiValue::Bool(true)),
+        ("demo.checkbox.linux".into(), UiValue::Bool(false)),
+        ("demo.switch.main".into(), UiValue::Bool(true)),
+        ("demo.switch.compact".into(), UiValue::Bool(false)),
+        ("demo.switch.labeled".into(), UiValue::Bool(true)),
+        ("demo.slider.single".into(), UiValue::Number(36.0)),
+        ("demo.slider.marks".into(), UiValue::Number(50.0)),
+        (
+            "demo.slider.range".into(),
+            UiValue::Range {
+                start: 20.0,
+                end: 75.0,
+            },
+        ),
+        ("demo.plot.freq".into(), UiValue::Number(1.2)),
+        ("demo.plot.tick_axes".into(), UiValue::Bool(true)),
+        ("demo.plot.readout".into(), UiValue::Text("预设：harmonic · ω = 1.2".into())),
+        ("demo.progress.value".into(), UiValue::Number(64.0)),
+        ("demo.message.readout".into(), UiValue::Text("累计触发提示：0 次".into())),
+        ("demo.modal.readout".into(), UiValue::Text("等待打开对话框".into())),
+    ])
+}
+
+/// 辅助供测试验证：当前 TabView 选中索引与 active_route 一致。
+#[cfg(test)]
+pub fn active_tab_route(studio: &EuiStudio) -> Option<&'static str> {
+    let tabs_id = studio.declarative.output().id("page-tabs")?;
+    let active_idx = studio
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(tabs_id, |w| {
+            let tabs = w.as_any().downcast_ref::<TabView>()?;
+            let active = tabs.active()?;
+            tabs.pages().iter().position(|p| p.id() == active)
+        })
+        .flatten()?;
+    crate::registry::entry_by_tab_index(active_idx).map(|e| e.route)
+}

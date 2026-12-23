@@ -1,0 +1,118 @@
+<Tab key="data-entry/checkbox" title="多选框">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-checkbox">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="data-entry" label="数据录入" enabled="false"/>
+        <BreadcrumbItem key="current" label="多选框 Checkbox" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="多选框"/>
+          <Label class="page-title-en" text="Checkbox"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="在一组可选项中进行多项选择，或表示单个布尔配置项的勾选、未勾选与半选（Indeterminate）状态。"/>
+      </VBox>
+
+      <Frame class="when-to-use-card">
+        <VBox class="when-to-use-body">
+          <Label class="demo-card-title" text="何时使用"/>
+          <Label class="muted-text" text="• 多项并列勾选、批量表格全选（含半选态），或在表单提交时才生效的布尔选项。"/>
+        </VBox>
+      </Frame>
+
+      <Label class="section-heading" text="代码演示"/>
+      <WrapBox class="demo-grid">
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="基础用法与禁用态"/>
+                <Label class="demo-card-desc" text="展示正常勾选、默认未选与禁用状态。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <WrapBox class="demo-wrap">
+                  <Checkbox text="启用实时热重载" bind="demo.checkbox.hotreload"/>
+                  <Checkbox text="保留焦点轨迹" bind="demo.checkbox.focus"/>
+                  <Checkbox text="禁用未勾选" disabled="true"/>
+                  <Checkbox text="禁用已勾选" checked="true" disabled="true"/>
+                </WrapBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="demo-state-readout" bind="demo.checkbox.basic_readout"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:checkbox-basic"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-cb-basic" label="查看代码" extra="XML / Rust">
+                  <TabView class="code-tabs" selected="0">
+                    <Tab key="xml" title="XML">
+                      <Label class="code-block" text="&lt;Checkbox text=&quot;启用实时热重载&quot; bind=&quot;opt.hotreload&quot;/&gt;&#10;&lt;Checkbox text=&quot;禁用已勾选&quot; checked=&quot;true&quot; disabled=&quot;true&quot;/&gt;"/>
+                    </Tab>
+                    <Tab key="rust" title="Rust">
+                      <Label class="code-block" text="// 勾选状态自动同步为 ViewModel 中的 UiValue::Bool"/>
+                    </Tab>
+                  </TabView>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="全选与半选（Indeterminate）联动"/>
+                <Label class="demo-card-desc" text="勾选部分子项时，顶部「全选」自动呈现半选横线态；点击全选可一键切换全部子项。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <Checkbox id="demo-cb-all" text="全选发布目标平台" bind="demo.checkbox.all"/>
+                <Divider orientation="horizontal"/>
+                <HBox class="demo-row">
+                  <Checkbox id="demo-cb-macos" text="macOS Metal" bind="demo.checkbox.macos"/>
+                  <Checkbox id="demo-cb-web" text="WebGPU" bind="demo.checkbox.web"/>
+                  <Checkbox id="demo-cb-linux" text="Linux Vulkan" bind="demo.checkbox.linux"/>
+                </HBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="demo-state-readout" bind="demo.checkbox.group_readout"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:checkbox-all"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-cb-all" label="查看代码" extra="XML / Rust">
+                  <TabView class="code-tabs" selected="0">
+                    <Tab key="xml" title="XML">
+                      <Label class="code-block" text="&lt;Checkbox id=&quot;cb-all&quot; text=&quot;全选&quot; indeterminate=&quot;true&quot;/&gt;&#10;&lt;Checkbox text=&quot;macOS&quot; bind=&quot;target.macos&quot;/&gt;&#10;&lt;Checkbox text=&quot;WebGPU&quot; bind=&quot;target.web&quot;/&gt;"/>
+                    </Tab>
+                    <Tab key="rust" title="Rust">
+                      <Label class="code-block" text="cb_all.set_checked(selected == total);&#10;cb_all.set_indeterminate(selected &gt; 0 &amp;&amp; selected &lt; total);"/>
+                    </Tab>
+                  </TabView>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="&lt;Checkbox&gt; 声明式属性" column="1" bordered="true" size="small">
+            <DescriptionItem key="text" label="text" text="多选框旁边的标签文字"/>
+            <DescriptionItem key="checked" label="checked / bind" text="初始勾选状态与 ViewModel 双向绑定键（UiValue::Bool）"/>
+            <DescriptionItem key="indeterminate" label="indeterminate" text="半选状态（仅影响视觉表现，常用于父级全选框）· bool"/>
+            <DescriptionItem key="disabled" label="disabled" text="是否禁用交互 · bool（默认 false）"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：选择器 (Select)" on-click="nav:data-entry/select"/>
+        <Button type="default" text="下一页：开关 (Switch) →" on-click="nav:data-entry/switch"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

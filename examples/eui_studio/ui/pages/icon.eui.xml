@@ -1,0 +1,78 @@
+<Tab key="general/icon" title="图标">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-icon">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="general" label="通用" enabled="false"/>
+        <BreadcrumbItem key="current" label="图标 Icon" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="图标"/>
+          <Label class="page-title-en" text="Icon"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="语义化矢量图标系统，统一由 cell_icons::builtin 提供光学尺寸变体（16 / 20 / 24 / 32px）与按需矢量光栅化缓存。"/>
+      </VBox>
+
+      <Frame class="when-to-use-card">
+        <VBox class="when-to-use-body">
+          <Label class="demo-card-title" text="何时使用"/>
+          <Label class="muted-text" text="• 直接在 XML 中通过 &lt;Icon icon-ref=&quot;cell/actions/save&quot; size=&quot;20&quot;/&gt; 或在 Button / TextInput 上引用。"/>
+          <Label class="muted-text" text="• 点击下方任意图标卡片即可将对应的 icon-ref 一键复制到系统剪贴板并弹出全局提示。"/>
+        </VBox>
+      </Frame>
+
+      <HBox class="demo-footer">
+        <Label class="section-heading" text="内置精选图标画廊（cell_icons::builtin）"/>
+        <SegmentedControl id="icon-size-selector" size="small" shape="round" selected="1">
+          <Item key="16" text="16px"/>
+          <Item key="20" text="20px"/>
+          <Item key="24" text="24px"/>
+          <Item key="32" text="32px"/>
+        </SegmentedControl>
+        <Label class="demo-state-readout" bind="demo.icon.selected"/>
+      </HBox>
+
+      <!-- 声明式图标画廊（由 declarative_assemble 从真实内置图标列表注入，避免手写重复节点） -->
+      <WrapBox class="demo-grid">
+        <!--__ICON_GALLERY__-->
+      </WrapBox>
+
+      <Frame class="demo-card">
+        <VBox class="demo-card-inner">
+          <Label class="demo-card-title" text="声明式与 Rust 注册示例"/>
+          <Collapse class="code-collapse" accordion="false" bordered="false">
+            <CollapseItem key="code-icon-usage" label="查看代码" extra="XML / Rust">
+              <TabView class="code-tabs" selected="0">
+                <Tab key="xml" title="XML">
+                  <Label class="code-block" text="&lt;Icon icon-ref=&quot;cell/menu/sparkles&quot; size=&quot;20&quot;/&gt;&#10;&lt;Button type=&quot;primary&quot; icon-ref=&quot;cell/actions/save&quot; text=&quot;保存&quot;/&gt;&#10;&lt;TextInput prefix-icon=&quot;cell/navigation/search&quot; placeholder=&quot;搜索...&quot;/&gt;"/>
+                </Tab>
+                <Tab key="rust" title="Rust">
+                  <Label class="code-block" text="let mut registry = cell_icons::IconRegistry::default();&#10;registry.register_pack(cell_icons::builtin::pack()?)?;&#10;let resources = DeclarativeUiResources::new(fonts, images)&#10;    .with_icons(eui::IconResourceContext::shared(registry));"/>
+                </Tab>
+              </TabView>
+            </CollapseItem>
+          </Collapse>
+        </VBox>
+      </Frame>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="&lt;Icon&gt; 声明式属性" column="1" bordered="true" size="small">
+            <DescriptionItem key="icon-ref" label="icon-ref" text="已注册图标引用路径，如 cell/actions/save、cell/navigation/search"/>
+            <DescriptionItem key="size" label="size" text="图标逻辑像素尺寸（自动匹配 16 / 20 / 24 / 32px 光学变体）"/>
+            <DescriptionItem key="color" label="CSS color" text="图标着色，推荐使用 token(color.text) 或 token(color.accent)"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：按钮 (Button)" on-click="nav:general/button"/>
+        <Button type="default" text="下一页：输入框 (TextInput) →" on-click="nav:data-entry/text-input"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

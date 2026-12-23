@@ -1,0 +1,129 @@
+<Tab key="overview/design-language" title="设计语言">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-design-language">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="current" label="设计语言" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="设计语言"/>
+          <Label class="page-title-en" text="Design Language"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="所有色板、排版、圆角与控件密度数值均实时读取自当前生效的 eui::Theme，切换顶栏 Light / Dark 与 舒适 / 紧凑 即可即时观察变化。"/>
+      </VBox>
+
+      <Frame class="when-to-use-card">
+        <VBox class="when-to-use-body">
+          <Label class="demo-card-title" text="当前生效主题快照"/>
+          <Label class="accent-text" bind="tokens.summary"/>
+        </VBox>
+      </Frame>
+
+      <Label class="section-heading" text="语义色板（Semantic Palette）"/>
+      <WrapBox class="demo-grid">
+        <SizeBox class="swatch-card">
+          <VBox class="swatch-box swatch-canvas">
+            <Label class="demo-card-title" text="Canvas 画布底色"/>
+            <Label class="token-mono" text="token(color.canvas)"/>
+            <Label class="token-mono" bind="tokens.color.canvas"/>
+          </VBox>
+        </SizeBox>
+        <SizeBox class="swatch-card">
+          <VBox class="swatch-box swatch-surface">
+            <Label class="demo-card-title" text="Surface 容器表面"/>
+            <Label class="token-mono" text="token(color.surface)"/>
+            <Label class="token-mono" bind="tokens.color.surface"/>
+          </VBox>
+        </SizeBox>
+        <SizeBox class="swatch-card">
+          <VBox class="swatch-box swatch-elevated">
+            <Label class="demo-card-title" text="Elevated 浮起层"/>
+            <Label class="token-mono" text="token(color.elevated)"/>
+            <Label class="token-mono" bind="tokens.color.elevated"/>
+          </VBox>
+        </SizeBox>
+        <SizeBox class="swatch-card">
+          <VBox class="swatch-box swatch-field">
+            <Label class="demo-card-title" text="Field 输入区底色"/>
+            <Label class="token-mono" text="token(color.field)"/>
+            <Label class="token-mono" bind="tokens.color.field"/>
+          </VBox>
+        </SizeBox>
+        <SizeBox class="swatch-card">
+          <VBox class="swatch-box swatch-accent">
+            <Label class="swatch-on-accent" text="Accent 品牌主色"/>
+            <Label class="swatch-on-accent" text="token(color.accent)"/>
+            <Label class="swatch-on-accent" bind="tokens.color.accent"/>
+          </VBox>
+        </SizeBox>
+        <SizeBox class="swatch-card">
+          <VBox class="swatch-box swatch-success">
+            <Label class="swatch-on-accent" text="Success 成功态"/>
+            <Label class="swatch-on-accent" text="token(color.success)"/>
+            <Label class="swatch-on-accent" bind="tokens.color.success"/>
+          </VBox>
+        </SizeBox>
+        <SizeBox class="swatch-card">
+          <VBox class="swatch-box swatch-warning">
+            <Label class="swatch-on-accent" text="Warning 警示态"/>
+            <Label class="swatch-on-accent" text="token(color.warning)"/>
+            <Label class="swatch-on-accent" bind="tokens.color.warning"/>
+          </VBox>
+        </SizeBox>
+        <SizeBox class="swatch-card">
+          <VBox class="swatch-box swatch-danger">
+            <Label class="swatch-on-accent" text="Danger 危险态"/>
+            <Label class="swatch-on-accent" text="token(color.danger)"/>
+            <Label class="swatch-on-accent" bind="tokens.color.danger"/>
+          </VBox>
+        </SizeBox>
+      </WrapBox>
+
+      <Label class="section-heading" text="排版阶梯（Typography Scale）"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Typography variant="title" level="1" text="Heading 1 · 页面主标题（28px）"/>
+          <Typography variant="title" level="2" text="Heading 2 · 分组标题（22px）"/>
+          <Typography variant="title" level="3" text="Heading 3 · 卡片标题（16px）"/>
+          <Typography variant="paragraph" text="Body · 正文说明文字（12-13px），用于组件介绍与操作指引，保持清晰对比度。"/>
+          <Typography variant="text" type="secondary" text="Secondary · 辅助说明与次要元信息"/>
+          <Typography variant="text" code="true" text="token(color.accent) · 等宽代码与属性标记"/>
+        </VBox>
+      </Frame>
+
+      <Label class="section-heading" text="布局度量与密度 Token（ThemeMetrics）"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="实时度量参数" column="2" bordered="true" size="small">
+            <DescriptionItem key="spacing" label="基础间距 spacing">
+              <Label class="token-mono" bind="tokens.metric.spacing"/>
+            </DescriptionItem>
+            <DescriptionItem key="radius" label="圆角 corner_radius">
+              <Label class="token-mono" bind="tokens.metric.radius"/>
+            </DescriptionItem>
+            <DescriptionItem key="overlay_radius" label="浮层圆角 overlay_corner_radius">
+              <Label class="token-mono" bind="tokens.metric.overlay_radius"/>
+            </DescriptionItem>
+            <DescriptionItem key="ctrl_compact" label="小控件高度 control_height_compact">
+              <Label class="token-mono" bind="tokens.metric.ctrl_compact"/>
+            </DescriptionItem>
+            <DescriptionItem key="ctrl_default" label="默认控件高度 control_height">
+              <Label class="token-mono" bind="tokens.metric.ctrl_default"/>
+            </DescriptionItem>
+            <DescriptionItem key="ctrl_large" label="大控件高度 control_height_emphasized">
+              <Label class="token-mono" bind="tokens.metric.ctrl_large"/>
+            </DescriptionItem>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：组件总览" on-click="nav:overview/components"/>
+        <Button type="default" text="下一页：按钮 (Button) →" on-click="nav:general/button"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

@@ -1,0 +1,14 @@
+[package]
+name = "eui_studio"
+version = "0.1.0"
+edition = "2024"
+description = "EUI Studio — 声明式 EUI 组件库文档、实时交互演练场与能力展示台"
+
+[dependencies]
+anyhow = { workspace = true }
+cell_icons = { workspace = true, features = ["builtin"] }
+eui = { path = "../../eui", default-features = false, features = ["all-widgets"] }
+eui_components = { workspace = true }
+eui_winit = { workspace = true }
+input = { path = "../../input" }
+math = { path = "../../math" }

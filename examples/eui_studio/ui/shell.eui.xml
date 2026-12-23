@@ -1,0 +1,110 @@
+<OverlayPanel id="studio-overlay-root" class="studio-layer-root">
+  <SizeBox id="studio-root" class="studio-root" width="1600" height="1000">
+    <DockPanel id="studio-shell" class="app-shell">
+      <Top size="64">
+        <Frame class="topbar-frame">
+          <HBox class="topbar">
+            <HBox class="brand-group">
+              <Icon class="brand-icon" icon-ref="cell/menu/sparkles" size="22"/>
+              <VBox class="brand-text-col">
+                <Label class="brand-title" text="EUI Studio"/>
+                <Label class="brand-sub" text="Declarative Showcase"/>
+              </VBox>
+              <Button id="brand-home-btn" type="text" size="small" text="v0.1" on-click="nav:overview/components"/>
+            </HBox>
+
+            <TextInput
+              id="global-search"
+              class="global-search"
+              bind="search.query"
+              prefix-icon="cell/navigation/search"
+              allow-clear="true"
+              placeholder="搜索组件、中文名或别名... (⌘K)"
+            />
+
+            <Label id="search-hint-label" class="search-hint" bind="search.hint"/>
+
+            <SegmentedControl id="theme-selector" class="theme-segment" size="small" shape="round" selected="1">
+              <Item key="light" text="Light"/>
+              <Item key="dark" text="Dark"/>
+              <Item key="system" text="跟随系统"/>
+            </SegmentedControl>
+
+            <SegmentedControl id="density-selector" class="density-segment" size="small" shape="round" selected="0">
+              <Item key="comfortable" text="舒适"/>
+              <Item key="compact" text="紧凑"/>
+            </SegmentedControl>
+
+            <Label id="platform-badge" class="platform-badge" bind="runtime.platform"/>
+          </HBox>
+        </Frame>
+      </Top>
+
+      <Left size="240" min-size="200" max-size="280" resizable="true">
+        <Frame class="sidebar-frame">
+          <ScrollView id="sidebar-scroll" class="sidebar-scroll">
+            <VBox class="sidebar">
+              <!--__SIDEBAR_NAV__-->
+            </VBox>
+          </ScrollView>
+        </Frame>
+      </Left>
+
+      <Center>
+        <TabView id="page-tabs" class="page-tabs" tab-bar="hidden" selected="0">
+          <!--__PAGE_TABS__-->
+        </TabView>
+      </Center>
+    </DockPanel>
+  </SizeBox>
+
+  <!-- 全局轻提示队列 -->
+  <Message id="studio-message" class="message-host" duration="3.2" max-count="5" top="76"/>
+
+  <!-- Modal 演示浮层（全部声明式定义，由反馈/对话框页面按钮控制显隐） -->
+  <Modal id="demo-modal-basic" open="false" dismiss-on-background="true" dismiss-on-escape="true">
+    <Frame class="modal-card">
+      <VBox class="modal-body">
+        <HBox class="modal-header">
+          <Label class="modal-title" text="基础对话框 · Modal"/>
+          <Button type="text" size="small" text="关闭" on-click="modal:close:basic"/>
+        </HBox>
+        <Divider orientation="horizontal"/>
+        <Label class="body-text" text="这是一个完全由声明式 XML 定义的阻塞式模态对话框。打开后会自动建立焦点域并阻断背景交互，支持点击遮罩或按 Escape 关闭。"/>
+        <Label class="muted-text" text="提示：切换顶部 Light / Dark 主题或紧凑密度时，对话框会自动继承当前 Theme Token。"/>
+        <HBox class="modal-footer">
+          <Button type="default" text="取消" on-click="modal:close:basic"/>
+          <Button type="primary" text="确认" on-click="modal:confirm:basic"/>
+        </HBox>
+      </VBox>
+    </Frame>
+  </Modal>
+
+  <Modal id="demo-modal-confirm" open="false" dismiss-on-background="true" dismiss-on-escape="true">
+    <Frame class="modal-card">
+      <VBox class="modal-body">
+        <HBox class="modal-header">
+          <Icon class="modal-warn-icon" icon-ref="cell/status/warning" size="20"/>
+          <Label class="modal-title" text="确认删除当前演练快照？"/>
+        </HBox>
+        <Label class="body-text" text="此操作用于演示危险确认对话框模式：危险主按钮搭配安全取消按钮，确认后会通过全局 Message 反馈执行结果。"/>
+        <HBox class="modal-footer">
+          <Button type="default" text="保留快照" on-click="modal:close:confirm"/>
+          <Button type="primary" danger="true" text="确认删除" on-click="modal:confirm:confirm"/>
+        </HBox>
+      </VBox>
+    </Frame>
+  </Modal>
+
+  <Modal id="demo-modal-locked" open="false" dismiss-on-background="false" dismiss-on-escape="false">
+    <Frame class="modal-card">
+      <VBox class="modal-body">
+        <Label class="modal-title" text="强制确认对话框（禁用背景与 Esc 关闭）"/>
+        <Label class="body-text" text="通过设置 dismiss-on-background=&quot;false&quot; 与 dismiss-on-escape=&quot;false&quot;，强制用户必须明确点击下方按钮才能退出当前模态流程。"/>
+        <HBox class="modal-footer">
+          <Button type="primary" text="我已知晓并关闭" on-click="modal:confirm:locked"/>
+        </HBox>
+      </VBox>
+    </Frame>
+  </Modal>
+</OverlayPanel>

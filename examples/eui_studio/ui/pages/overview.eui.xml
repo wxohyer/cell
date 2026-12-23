@@ -1,0 +1,145 @@
+<Tab key="overview/components" title="组件总览">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Frame class="hero-card">
+        <VBox class="hero-content">
+          <Label class="hero-eyebrow" text="CELL ENGINE · DECLARATIVE UI STUDIO"/>
+          <Label class="hero-headline" text="EUI Studio — 声明式原生 UI 组件文档与演练场"/>
+          <Label class="page-subtitle" text="一套完全由 .eui.xml + .eui.css 声明式描述的实时组件库展示台：支持主题 / 密度实时切换、双栏示例卡片、可展开 XML / Rust 代码片段与真实原生渲染。"/>
+          <HBox class="hero-actions">
+            <Button type="primary" text="开始体验 Button" on-click="nav:general/button"/>
+            <Button type="default" text="浏览设计语言" on-click="nav:overview/design-language"/>
+            <Button type="dashed" text="交互函数绘图 Plot" on-click="nav:data-display/plot"/>
+          </HBox>
+
+          <Frame class="hero-plot-wrap">
+            <VBox class="demo-card-inner">
+              <HBox class="demo-footer">
+                <Label class="demo-card-title" text="实时能力预览 · eui_components::Plot"/>
+                <Label class="muted-text" text="支持滚轮缩放、鼠标拖拽平移，右侧按钮切换数学预设"/>
+                <Button type="text" size="small" text="谐波叠加" on-click="plot:hero:harmonic"/>
+                <Button type="text" size="small" text="阻尼振荡" on-click="plot:hero:damped"/>
+                <Button type="text" size="small" text="重置视图" on-click="plot:hero:reset"/>
+              </HBox>
+              <SizeBox height="220">
+                <Plot id="hero-plot" tick-placement="axes"/>
+              </SizeBox>
+            </VBox>
+          </Frame>
+        </VBox>
+      </Frame>
+
+      <Label class="section-heading" text="第一期已上线组件（13 个页面）"/>
+      <WrapBox class="overview-grid">
+        <SizeBox class="overview-card-box">
+          <Frame class="overview-card">
+            <VBox class="overview-card-body">
+              <Label class="overview-card-title" text="概览 · Overview"/>
+              <Label class="muted-text" text="设计语言实时读取 eui::Theme 色板、排版与间距 Token。"/>
+              <HBox class="demo-footer">
+                <Button type="link" size="small" text="设计语言 →" on-click="nav:overview/design-language"/>
+              </HBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="overview-card-box">
+          <Frame class="overview-card">
+            <VBox class="overview-card-body">
+              <Label class="overview-card-title" text="通用 · General"/>
+              <Label class="muted-text" text="Button 五种类型/尺寸/危险/加载态，Icon 矢量图库与一键复制。"/>
+              <HBox class="demo-footer">
+                <Button type="link" size="small" text="Button →" on-click="nav:general/button"/>
+                <Button type="link" size="small" text="Icon →" on-click="nav:general/icon"/>
+              </HBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="overview-card-box">
+          <Frame class="overview-card">
+            <VBox class="overview-card-body">
+              <Label class="overview-card-title" text="数据录入 · Data Entry"/>
+              <Label class="muted-text" text="TextInput、Select、Checkbox、Switch、Slider 全状态双向绑定。"/>
+              <WrapBox class="demo-wrap">
+                <Button type="link" size="small" text="TextInput →" on-click="nav:data-entry/text-input"/>
+                <Button type="link" size="small" text="Select →" on-click="nav:data-entry/select"/>
+                <Button type="link" size="small" text="Checkbox →" on-click="nav:data-entry/checkbox"/>
+                <Button type="link" size="small" text="Switch →" on-click="nav:data-entry/switch"/>
+                <Button type="link" size="small" text="Slider →" on-click="nav:data-entry/slider"/>
+              </WrapBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="overview-card-box">
+          <Frame class="overview-card">
+            <VBox class="overview-card-body">
+              <Label class="overview-card-title" text="数据展示 · Data Display"/>
+              <Label class="muted-text" text="eui_components::Plot 实时曲线采样、双曲线对比与坐标轴切换。"/>
+              <HBox class="demo-footer">
+                <Button type="link" size="small" text="Plot 函数绘图 →" on-click="nav:data-display/plot"/>
+              </HBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="overview-card-box">
+          <Frame class="overview-card">
+            <VBox class="overview-card-body">
+              <Label class="overview-card-title" text="反馈 · Feedback"/>
+              <Label class="muted-text" text="Progress 线/环/仪表盘、Message 全局通知队列与 Modal 模态浮层。"/>
+              <WrapBox class="demo-wrap">
+                <Button type="link" size="small" text="Progress →" on-click="nav:feedback/progress"/>
+                <Button type="link" size="small" text="Message →" on-click="nav:feedback/message"/>
+                <Button type="link" size="small" text="Modal →" on-click="nav:feedback/modal"/>
+              </WrapBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="overview-card-box">
+          <Frame class="overview-card">
+            <VBox class="overview-card-body">
+              <Label class="overview-card-title" text="编辑器组件与实验室"/>
+              <Label class="muted-text" text="规划中：Workbench、Inspector、ConsoleDrawer、矢量与公式实验场。"/>
+              <Label class="accent-text" text="侧边栏已按 9 大分类完整建档并与 eui_components 导出对账"/>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <Label class="section-heading" text="EUI 三大设计原则"/>
+      <WrapBox class="overview-grid">
+        <SizeBox class="principle-box">
+          <Frame class="overview-card">
+            <VBox class="overview-card-body">
+              <Label class="overview-card-title" text="1. 声明式优先（XML + CSS）"/>
+              <Label class="muted-text" text="结构由 .eui.xml 描述，样式由 token(color.*) / token(metric.*) 驱动，Rust 仅负责状态模型与业务回调。"/>
+            </VBox>
+          </Frame>
+        </SizeBox>
+        <SizeBox class="principle-box">
+          <Frame class="overview-card">
+            <VBox class="overview-card-body">
+              <Label class="overview-card-title" text="2. 真实渲染零假样例"/>
+              <Label class="muted-text" text="所有示例均直接实例化真实 eui / eui_components 控件，切换主题、密度或窗口尺寸时即时保持页面状态。"/>
+            </VBox>
+          </Frame>
+        </SizeBox>
+        <SizeBox class="principle-box">
+          <Frame class="overview-card">
+            <VBox class="overview-card-body">
+              <Label class="overview-card-title" text="3. 代码即文档"/>
+              <Label class="muted-text" text="每个 DemoCard 均附带可展开的声明式 XML 与 Rust 集成示例，支持一键复制到剪贴板。"/>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="下一页：设计语言 (Design Language) →" on-click="nav:overview/design-language"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

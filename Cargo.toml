@@ -84,6 +84,7 @@ members = [
     "examples/eui/widgets",
     "examples/eui/plot",
     "examples/plot_studio",
+    "examples/eui_studio",
 ]
 resolver = "3"
 

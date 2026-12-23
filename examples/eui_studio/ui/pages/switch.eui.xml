@@ -1,0 +1,117 @@
+<Tab key="data-entry/switch" title="开关">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-switch">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="data-entry" label="数据录入" enabled="false"/>
+        <BreadcrumbItem key="current" label="开关 Switch" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="开关"/>
+          <Label class="page-title-en" text="Switch"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="用于表示两种互斥状态的即时切换，支持标准/小尺寸、内嵌文案或图标、加载态与只读/禁用态。"/>
+      </VBox>
+
+      <Frame class="when-to-use-card">
+        <VBox class="when-to-use-body">
+          <Label class="demo-card-title" text="何时使用"/>
+          <Label class="muted-text" text="• 切换后立即生效的系统开关（如实时渲染、自动保存、调试网格），区别于需要表单提交的 Checkbox。"/>
+        </VBox>
+      </Frame>
+
+      <Label class="section-heading" text="代码演示"/>
+      <WrapBox class="demo-grid">
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="基础开关与尺寸"/>
+                <Label class="demo-card-desc" text="支持 medium（默认）与 small 两种尺寸，点击实时更新绑定状态。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <HBox class="demo-row">
+                  <Switch size="medium" bind="demo.switch.main"/>
+                  <Label class="body-text" text="标准尺寸 (medium)"/>
+                  <Switch size="small" bind="demo.switch.compact"/>
+                  <Label class="body-text" text="小尺寸 (small)"/>
+                </HBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="demo-state-readout" bind="demo.switch.readout"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:switch-basic"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-sw-basic" label="查看代码" extra="XML / Rust">
+                  <TabView class="code-tabs" selected="0">
+                    <Tab key="xml" title="XML">
+                      <Label class="code-block" text="&lt;Switch size=&quot;medium&quot; bind=&quot;opt.enabled&quot;/&gt;&#10;&lt;Switch size=&quot;small&quot; checked=&quot;true&quot;/&gt;"/>
+                    </Tab>
+                    <Tab key="rust" title="Rust">
+                      <Label class="code-block" text="// Switch 通过 bind 双向同步 UiValue::Bool"/>
+                    </Tab>
+                  </TabView>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="内嵌文案、加载与禁用"/>
+                <Label class="demo-card-desc" text="支持 checked-text / unchecked-text、loading 异步指示与 disabled 禁用。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <WrapBox class="demo-wrap">
+                  <Switch checked-text="开" unchecked-text="关" bind="demo.switch.labeled"/>
+                  <Switch checked-text="ON" unchecked-text="OFF" checked="true" loading="true"/>
+                  <Switch checked="true" read-only="true"/>
+                  <Switch checked="false" disabled="true"/>
+                </WrapBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="加载态与禁用态自动阻止重复点击"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:switch-states"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-sw-states" label="查看代码" extra="XML / Rust">
+                  <TabView class="code-tabs" selected="0">
+                    <Tab key="xml" title="XML">
+                      <Label class="code-block" text="&lt;Switch checked-text=&quot;开&quot; unchecked-text=&quot;关&quot; bind=&quot;opt.mode&quot;/&gt;&#10;&lt;Switch checked=&quot;true&quot; loading=&quot;true&quot;/&gt;&#10;&lt;Switch disabled=&quot;true&quot;/&gt;"/>
+                    </Tab>
+                    <Tab key="rust" title="Rust">
+                      <Label class="code-block" text="switch_widget.set_loading(true);"/>
+                    </Tab>
+                  </TabView>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="&lt;Switch&gt; 声明式属性" column="1" bordered="true" size="small">
+            <DescriptionItem key="checked" label="checked / bind" text="开关状态与 ViewModel 双向绑定键（UiValue::Bool）"/>
+            <DescriptionItem key="size" label="size" text="尺寸 · medium | small（默认 medium）"/>
+            <DescriptionItem key="text" label="checked-text / unchecked-text" text="选中与未选中时轨道内部显示的短文案"/>
+            <DescriptionItem key="state" label="loading / read-only / disabled" text="加载中、只读与禁用状态 · bool"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：多选框 (Checkbox)" on-click="nav:data-entry/checkbox"/>
+        <Button type="default" text="下一页：滑动输入条 (Slider) →" on-click="nav:data-entry/slider"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

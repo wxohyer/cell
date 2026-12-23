@@ -1,0 +1,605 @@
+//! EUI Studio 组件与页面注册表（单一数据源）。
+//!
+//! 统一驱动：
+//! - 左侧 9 大固定导航分组（已实现页面可跳转，规划中页面禁用并标注「规划中」）
+//! - 顶部搜索栏的中英文与别名匹配
+//! - 旧环境变量 `UI_SHOWCASE_PAGE` 的 16 条路由兼容映射
+//! - 与 `eui_components/src/lib.rs` 公开导出的双向对账测试
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CategoryId {
+    Overview,
+    General,
+    Layout,
+    Navigation,
+    DataEntry,
+    DataDisplay,
+    Feedback,
+    EditorComponents,
+    Labs,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CategorySpec {
+    pub id: CategoryId,
+    pub key: &'static str,
+    pub label_zh: &'static str,
+    pub label_en: &'static str,
+    pub summary: &'static str,
+}
+
+pub const CATEGORIES: &[CategorySpec] = &[
+    CategorySpec {
+        id: CategoryId::Overview,
+        key: "overview",
+        label_zh: "概览",
+        label_en: "Overview",
+        summary: "组件库总览、实时演练入口与 Design Tokens 语言规范",
+    },
+    CategorySpec {
+        id: CategoryId::General,
+        key: "general",
+        label_zh: "通用",
+        label_en: "General",
+        summary: "按钮、图标、排版与分隔线等最高频基础原语",
+    },
+    CategorySpec {
+        id: CategoryId::Layout,
+        key: "layout",
+        label_zh: "布局",
+        label_en: "Layout",
+        summary: "DockPanel、Grid、Flex、Split、ScrollView 与自适应 Slot",
+    },
+    CategorySpec {
+        id: CategoryId::Navigation,
+        key: "navigation",
+        label_zh: "导航",
+        label_en: "Navigation",
+        summary: "面包屑、下拉菜单、标签页、分段控制器与侧边栏导航",
+    },
+    CategorySpec {
+        id: CategoryId::DataEntry,
+        key: "data-entry",
+        label_zh: "数据录入",
+        label_en: "Data Entry",
+        summary: "文本输入、选择器、多选框、开关、滑块与拾色器",
+    },
+    CategorySpec {
+        id: CategoryId::DataDisplay,
+        key: "data-display",
+        label_zh: "数据展示",
+        label_en: "Data Display",
+        summary: "函数绘图 Plot、描述列表、折叠面板、徽标与检视器",
+    },
+    CategorySpec {
+        id: CategoryId::Feedback,
+        key: "feedback",
+        label_zh: "反馈",
+        label_en: "Feedback",
+        summary: "进度条、全局提示 Message、对话框 Modal 与抽屉浮层",
+    },
+    CategorySpec {
+        id: CategoryId::EditorComponents,
+        key: "editor-components",
+        label_zh: "编辑器组件",
+        label_en: "Editor Components",
+        summary: "eui_components 提供的 IDE / 工作台级复合控件",
+    },
+    CategorySpec {
+        id: CategoryId::Labs,
+        key: "labs",
+        label_zh: "实验室",
+        label_en: "Labs",
+        summary: "二维矢量、数学公式、边框流光与运行时诊断实验场",
+    },
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageStatus {
+    /// Phase 1 已实现并可交互浏览
+    Ready,
+    /// Phase 2 / 3 规划中（侧边栏置灰并标注「规划中」，点击不进入空页）
+    Planned,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ComponentEntry {
+    pub route: &'static str,
+    pub category: CategoryId,
+    pub title_zh: &'static str,
+    pub title_en: &'static str,
+    pub status: PageStatus,
+    /// Phase 1 页面在 `<TabView id="page-tabs">` 中的稳定下标；Planned 为 None
+    pub tab_index: Option<usize>,
+    pub summary: &'static str,
+    pub aliases: &'static [&'static str],
+    /// 对应 `eui_components/src/lib.rs` 中由该条目承载（含合并展示）的公开模块/类型名
+    pub eui_component_exports: &'static [&'static str],
+}
+
+pub const ENTRIES: &[ComponentEntry] = &[
+    // ── 1. 概览 ──────────────────────────────────────────────────────────────
+    ComponentEntry {
+        route: "overview/components",
+        category: CategoryId::Overview,
+        title_zh: "组件总览",
+        title_en: "Overview",
+        status: PageStatus::Ready,
+        tab_index: Some(0),
+        summary: "EUI 声明式组件库入口、分类卡片墙与实时函数绘图展示",
+        aliases: &["overview", "home", "总览", "首页", "组件总览", "components"],
+        eui_component_exports: &[],
+    },
+    ComponentEntry {
+        route: "overview/design-language",
+        category: CategoryId::Overview,
+        title_zh: "设计语言",
+        title_en: "Design Language",
+        status: PageStatus::Ready,
+        tab_index: Some(1),
+        summary: "实时读取 eui::Theme 的语义色板、排版阶梯、间距与圆角 Token",
+        aliases: &["design-language", "foundations", "token", "tokens", "theme", "设计语言", "主题", "色板", "基础"],
+        eui_component_exports: &[],
+    },
+    // ── 2. 通用 ──────────────────────────────────────────────────────────────
+    ComponentEntry {
+        route: "general/button",
+        category: CategoryId::General,
+        title_zh: "按钮",
+        title_en: "Button",
+        status: PageStatus::Ready,
+        tab_index: Some(2),
+        summary: "Primary/Default/Dashed/Text/Link 类型、尺寸、危险态、加载态与图标按钮",
+        aliases: &["button", "btn", "按钮", "general", "border-beam", "borderbeam"],
+        eui_component_exports: &[],
+    },
+    ComponentEntry {
+        route: "general/icon",
+        category: CategoryId::General,
+        title_zh: "图标",
+        title_en: "Icon",
+        status: PageStatus::Ready,
+        tab_index: Some(3),
+        summary: "浏览 cell_icons::builtin 内置矢量图标库、切换尺寸并一键复制 icon-ref",
+        aliases: &["icon", "icons", "图标", "矢量图标", "cell_icons"],
+        eui_component_exports: &[],
+    },
+    ComponentEntry {
+        route: "general/typography",
+        category: CategoryId::General,
+        title_zh: "排版",
+        title_en: "Typography",
+        status: PageStatus::Planned,
+        tab_index: None,
+        summary: "标题层级、正文段落、代码样式与可复制文本（规划中）",
+        aliases: &["typography", "text", "label", "排版", "文字"],
+        eui_component_exports: &[],
+    },
+    ComponentEntry {
+        route: "general/divider",
+        category: CategoryId::General,
+        title_zh: "分割线",
+        title_en: "Divider",
+        status: PageStatus::Planned,
+        tab_index: None,
+        summary: "水平与垂直语义分隔线（规划中）",
+        aliases: &["divider", "分割线", "分隔线"],
+        eui_component_exports: &[],
+    },
+    // ── 3. 布局 ──────────────────────────────────────────────────────────────
+    ComponentEntry {
+        route: "layout/dock-panel",
+        category: CategoryId::Layout,
+        title_zh: "停靠面板",
+        title_en: "DockPanel",
+        status: PageStatus::Planned,
+        tab_index: None,
+        summary: "五区停靠布局容器（Studio 自身外壳即由 DockPanel 驱动）",
+        aliases: &["dock", "dockpanel", "停靠", "layout"],
+        eui_component_exports: &[],
+    },
+    ComponentEntry {
+        route: "layout/flex-grid",
+        category: CategoryId::Layout,
+        title_zh: "弹性与网格",
+        title_en: "Flex & Grid",
+        status: PageStatus::Planned,
+        tab_index: None,
+        summary: "HBox / VBox / WrapBox / GridPanel / UniformGridPanel（规划中）",
+        aliases: &["flex", "grid", "hbox", "vbox", "wrap", "网格", "布局"],
+        eui_component_exports: &[],
+    },
+    ComponentEntry {
+        route: "layout/splitter",
+        category: CategoryId::Layout,
+        title_zh: "可拖分栏",
+        title_en: "Splitter",
+        status: PageStatus::Planned,
+        tab_index: None,
+        summary: "支持拖拽调整比例与折叠的双向分隔容器（规划中）",
+        aliases: &["splitter", "分栏", "分隔"],
+        eui_component_exports: &[],
+    },
+    // ── 4. 导航 ──────────────────────────────────────────────────────────────
+    ComponentEntry {
+        route: "navigation/breadcrumb",
+        category: CategoryId::Navigation,
+        title_zh: "面包屑",
+        title_en: "Breadcrumb",
+        status: PageStatus::Planned,
+        tab_index: None,
+        summary: "层级路径指示与祖先快捷跳转（规划中）",
+        aliases: &["breadcrumb", "面包屑", "navigation"],
+        eui_component_exports: &[],
+    },
+    ComponentEntry {
+        route: "navigation/tabs-segmented",
+        category: CategoryId::Navigation,
+        title_zh: "标签页与分段",
+        title_en: "Tabs & Segmented",
+        status: PageStatus::Planned,
+        tab_index: None,
+        summary: "TabView 与 SegmentedControl 视图切换控件（规划中）",
+        aliases: &["tabs", "tabview", "segmented", "标签页", "分段"],
+        eui_component_exports: &[],
+    },
+    ComponentEntry {
+        route: "navigation/dropdown-menu",
+        category: CategoryId::Navigation,
+        title_zh: "下拉与菜单",
+        title_en: "Dropdown & Menu",
+        status: PageStatus::Planned,
+        tab_index: None,
+        summary: "下拉命令菜单与上下文右键菜单（规划中）",
+        aliases: &["dropdown", "menu", "contextmenu", "下拉", "菜单"],
+        eui_component_exports: &[],
+    },
+    // ── 5. 数据录入 ──────────────────────────────────────────────────────────
+    ComponentEntry {
+        route: "data-entry/text-input",
+        category: CategoryId::DataEntry,
+        title_zh: "输入框",
+        title_en: "TextInput",
+        status: PageStatus::Ready,
+        tab_index: Some(4),
+        summary: "变体样式、前后缀图标、清除按钮、字数统计、密码框与校验状态",
+        aliases: &["text-input", "textinput", "input", "输入框", "文本框", "data-entry"],
+        eui_component_exports: &[],
+    },
+    ComponentEntry {
+        route: "data-entry/select",
+        category: CategoryId::DataEntry,
+        title_zh: "选择器",
+        title_en: "Select",
+        status: PageStatus::Ready,
+        tab_index: Some(5),
+        summary: "单选下拉、可清空、搜索过滤、禁用选项与绑定状态同步",
+        aliases: &["select", "选择器", "下拉选择", "combobox"],
+        eui_component_exports: &[],
+    },
+    ComponentEntry {
+        route: "data-entry/checkbox",
+        category: CategoryId::DataEntry,
+        title_zh: "多选框",
+        title_en: "Checkbox",
+        status: PageStatus::Ready,
+        tab_index: Some(6),
+        summary: "基础勾选、禁用态与全选/半选（indeterminate）联动示例",
+        aliases: &["checkbox", "多选框", "复选框", "indeterminate"],
+        eui_component_exports: &[],
+    },
+    ComponentEntry {
+        route: "data-entry/switch",
+        category: CategoryId::DataEntry,
+        title_zh: "开关",
+        title_en: "Switch",
+        status: PageStatus::Ready,
+        tab_index: Some(7),
+        summary: "中/小尺寸、开关文案与图标、加载中与只读/禁用状态",
+        aliases: &["switch", "开关", "toggle"],
+        eui_component_exports: &[],
+    },
+    ComponentEntry {
+        route: "data-entry/slider",
+        category: CategoryId::DataEntry,
+        title_zh: "滑动输入条",
+        title_en: "Slider",
+        status: PageStatus::Ready,
+        tab_index: Some(8),
+        summary: "单值步进、双端范围选择、刻度标记、反向与气泡提示",
+        aliases: &["slider", "滑块", "滑动输入条", "range"],
+        eui_component_exports: &[],
+    },
+    ComponentEntry {
+        route: "data-entry/pickers",
+        category: CategoryId::DataEntry,
+        title_zh: "日期时间与取色",
+        title_en: "Date / Time / ColorPicker",
+        status: PageStatus::Planned,
+        tab_index: None,
+        summary: "DatePicker、TimePicker 与 ColorPicker 复合录入（规划中）",
+        aliases: &["datepicker", "timepicker", "colorpicker", "日期", "时间", "取色"],
+        eui_component_exports: &[],
+    },
+    // ── 6. 数据展示 ──────────────────────────────────────────────────────────
+    ComponentEntry {
+        route: "data-display/plot",
+        category: CategoryId::DataDisplay,
+        title_zh: "函数绘图",
+        title_en: "Plot",
+        status: PageStatus::Ready,
+        tab_index: Some(9),
+        summary: "eui_components::Plot 实时函数采样、缩放平移、多曲线对比与坐标刻度模式",
+        aliases: &["plot", "plots", "chart", "函数绘图", "绘图", "曲线", "data-display", "formulas"],
+        eui_component_exports: &["Plot"],
+    },
+    ComponentEntry {
+        route: "data-display/descriptions",
+        category: CategoryId::DataDisplay,
+        title_zh: "描述列表",
+        title_en: "Descriptions",
+        status: PageStatus::Planned,
+        tab_index: None,
+        summary: "键值网格、带边框样式与跨列展示（规划中）",
+        aliases: &["descriptions", "描述列表"],
+        eui_component_exports: &[],
+    },
+    ComponentEntry {
+        route: "data-display/collapse-badge",
+        category: CategoryId::DataDisplay,
+        title_zh: "折叠面板与徽标",
+        title_en: "Collapse & Badge",
+        status: PageStatus::Planned,
+        tab_index: None,
+        summary: "手风琴折叠容器与状态点/数字徽标（规划中）",
+        aliases: &["collapse", "badge", "折叠面板", "徽标"],
+        eui_component_exports: &[],
+    },
+    // ── 7. 反馈 ──────────────────────────────────────────────────────────────
+    ComponentEntry {
+        route: "feedback/progress",
+        category: CategoryId::Feedback,
+        title_zh: "进度条",
+        title_en: "Progress",
+        status: PageStatus::Ready,
+        tab_index: Some(10),
+        summary: "线形、环形、仪表盘三种形态，支持分段步骤、渐变色与异常/完成状态",
+        aliases: &["progress", "progressbar", "进度条", "进度", "feedback", "tooltip"],
+        eui_component_exports: &[],
+    },
+    ComponentEntry {
+        route: "feedback/message",
+        category: CategoryId::Feedback,
+        title_zh: "全局提示",
+        title_en: "Message",
+        status: PageStatus::Ready,
+        tab_index: Some(11),
+        summary: "Info / Success / Warning / Error 轻量顶部通知队列与自动关闭",
+        aliases: &["message", "toast", "全局提示", "通知", "提示"],
+        eui_component_exports: &["ScopedMessageHost"],
+    },
+    ComponentEntry {
+        route: "feedback/modal",
+        category: CategoryId::Feedback,
+        title_zh: "对话框",
+        title_en: "Modal",
+        status: PageStatus::Ready,
+        tab_index: Some(12),
+        summary: "阻塞式模态浮层、焦点域锁定、背景点击与 Escape 快捷键关闭策略",
+        aliases: &["modal", "dialog", "对话框", "弹窗", "模态"],
+        eui_component_exports: &[],
+    },
+    ComponentEntry {
+        route: "feedback/drawer-popover",
+        category: CategoryId::Feedback,
+        title_zh: "抽屉与气泡",
+        title_en: "Drawer & Popover",
+        status: PageStatus::Planned,
+        tab_index: None,
+        summary: "侧边抽屉 Drawer、Popover 与 Popconfirm 二次确认（规划中）",
+        aliases: &["drawer", "popover", "popconfirm", "抽屉", "气泡"],
+        eui_component_exports: &[],
+    },
+    // ── 8. 编辑器组件（覆盖 eui_components/src/lib.rs 全部公开导出）───────────
+    ComponentEntry {
+        route: "editor-components/workbench-shell",
+        category: CategoryId::EditorComponents,
+        title_zh: "工作台外壳",
+        title_en: "Workbench & Shell",
+        status: PageStatus::Planned,
+        tab_index: None,
+        summary: "工作台框架、活动栏、侧边栏宿主与标题/底栏（规划中）",
+        aliases: &["workbench", "activitybar", "sidebar", "editor-workspace", "工作台"],
+        eui_component_exports: &[
+            "ActivityBar",
+            "EditorWorkspaceShell",
+            "SideBarHost",
+            "Workbench",
+            "WorkbenchTitleBar",
+            "WorkbenchBottomBar",
+            "WorkbenchViewGrid",
+            "ViewNavigation",
+            "ViewSwitcher",
+        ],
+    },
+    ComponentEntry {
+        route: "editor-components/inspector-palette",
+        category: CategoryId::EditorComponents,
+        title_zh: "属性检视与素材板",
+        title_en: "Inspector & Palette",
+        status: PageStatus::Planned,
+        tab_index: None,
+        summary: "属性检视器、变量面板、对齐条、锚点选择器与素材网格（规划中）",
+        aliases: &["inspector", "palette", "anchor", "检视器", "属性面板"],
+        eui_component_exports: &[
+            "Inspector",
+            "AlignmentStripWidget",
+            "AnchorPresetPicker",
+            "VariableInspector",
+            "PaletteCardGrid",
+            "PaletteList",
+        ],
+    },
+    ComponentEntry {
+        route: "editor-components/viewport-tools",
+        category: CategoryId::EditorComponents,
+        title_zh: "视口与画布工具",
+        title_en: "Viewport & Canvas",
+        status: PageStatus::Planned,
+        tab_index: None,
+        summary: "图像视口、浮动工具栏、编辑工具条、画布超滚与变换输入（规划中）",
+        aliases: &["viewport", "canvas", "toolbar", "视口", "画布"],
+        eui_component_exports: &[
+            "CanvasOverscroll",
+            "EditToolbar",
+            "FloatingToolPanel",
+            "ImageViewport",
+            "ViewportTools",
+            "ViewportTransformInput",
+        ],
+    },
+    ComponentEntry {
+        route: "editor-components/console-project",
+        category: CategoryId::EditorComponents,
+        title_zh: "控制台与工程浏览",
+        title_en: "Console & Project",
+        status: PageStatus::Planned,
+        tab_index: None,
+        summary: "命令输入、控制台抽屉、日志视图、性能浮层与项目浏览器（规划中）",
+        aliases: &["console", "logview", "project", "statoverlay", "控制台", "日志", "工程"],
+        eui_component_exports: &[
+            "CommandInput",
+            "ConsoleDrawer",
+            "LogView",
+            "ProjectBrowser",
+            "ProjectExplorer",
+            "StatOverlay",
+        ],
+    },
+    // ── 9. 实验室 ────────────────────────────────────────────────────────────
+    ComponentEntry {
+        route: "labs/vectors-formulas",
+        category: CategoryId::Labs,
+        title_zh: "矢量与公式实验",
+        title_en: "Vectors & Formulas",
+        status: PageStatus::Planned,
+        tab_index: None,
+        summary: "二维矢量渲染、LaTeX 数学公式与运行时帧诊断（规划中）",
+        aliases: &["vectors", "formula", "diagnostics", "实验室", "矢量", "公式", "诊断"],
+        eui_component_exports: &[],
+    },
+];
+
+pub fn category_spec(id: CategoryId) -> &'static CategorySpec {
+    CATEGORIES
+        .iter()
+        .find(|c| c.id == id)
+        .expect("all CategoryId variants must exist in CATEGORIES")
+}
+
+pub fn ready_entries() -> impl Iterator<Item = &'static ComponentEntry> {
+    ENTRIES
+        .iter()
+        .filter(|entry| entry.status == PageStatus::Ready)
+}
+
+pub fn entry_by_route(route: &str) -> Option<&'static ComponentEntry> {
+    ENTRIES.iter().find(|entry| entry.route == route)
+}
+
+pub fn entry_by_tab_index(index: usize) -> Option<&'static ComponentEntry> {
+    ENTRIES.iter().find(|entry| entry.tab_index == Some(index))
+}
+
+pub fn entries_in_category(category: CategoryId) -> impl Iterator<Item = &'static ComponentEntry> {
+    ENTRIES
+        .iter()
+        .filter(move |entry| entry.category == category)
+}
+
+/// 返回指定 Ready 页面的上一页 / 下一页（用于页面底部 Prev/Next 导航）。
+pub fn prev_next_ready(route: &str) -> (Option<&'static ComponentEntry>, Option<&'static ComponentEntry>) {
+    let list: Vec<&'static ComponentEntry> = ready_entries().collect();
+    let Some(pos) = list.iter().position(|entry| entry.route == route) else {
+        return (None, None);
+    };
+    let prev = pos.checked_sub(1).and_then(|i| list.get(i).copied());
+    let next = list.get(pos + 1).copied();
+    (prev, next)
+}
+
+/// 兼容旧 `UI_SHOWCASE_PAGE` 环境变量（大小写不敏感、自动裁剪空白）映射到新路由。
+/// 完整覆盖 `EUI_SHOWCASE_DESIGN.md` 第 5 节的 16 个历史值。
+pub fn resolve_legacy_showcase_page(raw: &str) -> Option<&'static ComponentEntry> {
+    let normalized = raw.trim().to_ascii_lowercase();
+    if normalized.is_empty() {
+        return None;
+    }
+    if let Some(exact) = entry_by_route(&normalized)
+        && exact.status == PageStatus::Ready
+    {
+        return Some(exact);
+    }
+    let route = match normalized.as_str() {
+        "overview" => "overview/components",
+        "foundations" => "overview/design-language",
+        "general" => "general/button",
+        "navigation" => "overview/components",
+        "data-entry" => "data-entry/text-input",
+        "data-display" | "descriptions" => "data-display/plot",
+        "feedback" | "progress" | "tooltip" => "feedback/progress",
+        "layout" => "overview/components",
+        "composites" => "overview/components",
+        "diagnostics" => "overview/components",
+        "icons" => "general/icon",
+        "vectors" => "overview/components",
+        "slot-layout" => "overview/components",
+        "formulas" => "data-display/plot",
+        "plots" => "data-display/plot",
+        "border-beam" | "borderbeam" => "general/button",
+        _ => return None,
+    };
+    entry_by_route(route)
+}
+
+/// 搜索匹配（支持中文名、英文名、路由 ID 与别名），按相关度与就绪状态排序。
+pub fn search_entries(query: &str) -> Vec<&'static ComponentEntry> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let mut scored: Vec<(u8, usize, &'static ComponentEntry)> = Vec::new();
+    for (idx, entry) in ENTRIES.iter().enumerate() {
+        let title_zh = entry.title_zh.to_lowercase();
+        let title_en = entry.title_en.to_lowercase();
+        let route = entry.route.to_lowercase();
+        let rank = if title_zh == q
+            || title_en == q
+            || route == q
+            || entry.aliases.iter().any(|a| a.to_lowercase() == q)
+        {
+            0
+        } else if title_zh.contains(&q)
+            || title_en.contains(&q)
+            || route.contains(&q)
+            || entry.aliases.iter().any(|a| a.to_lowercase().contains(&q))
+        {
+            1
+        } else if entry.summary.to_lowercase().contains(&q) {
+            2
+        } else {
+            continue;
+        };
+        let status_bucket = u8::from(entry.status != PageStatus::Ready);
+        scored.push((status_bucket * 4 + rank, idx, entry));
+    }
+    scored.sort_by_key(|(score, idx, _)| (*score, *idx));
+    scored.into_iter().map(|(_, _, entry)| entry).collect()
+}
+
+/// 返回第一个可跳转的已实现匹配页面（用于搜索框实时过滤或按 Enter 跳转）。
+pub fn first_ready_search_match(query: &str) -> Option<&'static ComponentEntry> {
+    search_entries(query)
+        .into_iter()
+        .find(|entry| entry.status == PageStatus::Ready)
+}

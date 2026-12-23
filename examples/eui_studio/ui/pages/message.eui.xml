@@ -1,0 +1,115 @@
+<Tab key="feedback/message" title="全局提示">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-message">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="feedback" label="反馈" enabled="false"/>
+        <BreadcrumbItem key="current" label="全局提示 Message" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="全局提示"/>
+          <Label class="page-title-en" text="Message"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="从顶部居中轻盈浮现的操作反馈通知，不打断当前页面操作，支持 Info / Success / Warning / Error 四种语义与队列限流。"/>
+      </VBox>
+
+      <Frame class="when-to-use-card">
+        <VBox class="when-to-use-body">
+          <Label class="demo-card-title" text="何时使用"/>
+          <Label class="muted-text" text="• 复制成功、配置已保存、校验警告或网络请求失败等轻量即时反馈。"/>
+          <Label class="muted-text" text="• 在顶层 &lt;OverlayPanel&gt; 中放置单个 &lt;Message id=&quot;...&quot;/&gt; 宿主，全局各处均可推送通知。"/>
+        </VBox>
+      </Frame>
+
+      <Label class="section-heading" text="代码演示"/>
+      <WrapBox class="demo-grid">
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="四种语义通知"/>
+                <Label class="demo-card-desc" text="点击按钮向全局 &lt;Message id=&quot;studio-message&quot;/&gt; 推送真实通知卡片。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <WrapBox class="demo-wrap">
+                  <Button type="primary" text="Info 信息" on-click="demo:msg:info"/>
+                  <Button type="default" text="Success 成功" on-click="demo:msg:success"/>
+                  <Button type="dashed" text="Warning 警告" on-click="demo:msg:warning"/>
+                  <Button type="primary" danger="true" text="Error 错误" on-click="demo:msg:error"/>
+                </WrapBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="demo-state-readout" bind="demo.message.readout"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:message-basic"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-msg-basic" label="查看代码" extra="XML / Rust">
+                  <TabView class="code-tabs" selected="0">
+                    <Tab key="xml" title="XML">
+                      <Label class="code-block" text="&lt;OverlayPanel&gt;&#10;  &lt;!-- 主内容 --&gt;&#10;  &lt;Message id=&quot;studio-message&quot; duration=&quot;3.2&quot; max-count=&quot;5&quot; top=&quot;76&quot;/&gt;&#10;&lt;/OverlayPanel&gt;"/>
+                    </Tab>
+                    <Tab key="rust" title="Rust">
+                      <Label class="code-block" text="messages.open(MessageConfig::new(&quot;已保存到剪贴板&quot;, MessageKind::Success).closable(true));"/>
+                    </Tab>
+                  </TabView>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="连续队列与最大数量限制"/>
+                <Label class="demo-card-desc" text="连续发送多条消息时自动按 max-count=&quot;5&quot; 排队并依次淡出。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <HBox class="demo-row">
+                  <Button type="primary" text="连发 3 条通知" on-click="demo:msg:burst"/>
+                </HBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="鼠标悬停或点击关闭按钮可提前消除单条通知"/>
+                <Button type="text" size="small" text="复制 Rust" on-click="copy:message-burst"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-msg-burst" label="查看代码" extra="XML / Rust">
+                  <TabView class="code-tabs" selected="0">
+                    <Tab key="xml" title="XML">
+                      <Label class="code-block" text="&lt;Message id=&quot;studio-message&quot; duration=&quot;3.2&quot; max-count=&quot;5&quot; top=&quot;76&quot;/&gt;"/>
+                    </Tab>
+                    <Tab key="rust" title="Rust">
+                      <Label class="code-block" text="for (text, kind) in batch {&#10;    messages.open(MessageConfig::new(text, kind).closable(true));&#10;}"/>
+                    </Tab>
+                  </TabView>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="&lt;Message&gt; 声明式属性" column="1" bordered="true" size="small">
+            <DescriptionItem key="duration" label="duration" text="默认自动关闭时长（秒）· f32"/>
+            <DescriptionItem key="max-count" label="max-count" text="同屏最大显示条数，超出时自动淘汰最早消息 · usize"/>
+            <DescriptionItem key="top" label="top" text="距离视口顶部的偏移像素，建议避开顶部导航栏高度"/>
+            <DescriptionItem key="kind" label="MessageKind" text="Info | Success | Warning | Error 四种语义图标与色带"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：进度条 (Progress)" on-click="nav:feedback/progress"/>
+        <Button type="default" text="下一页：对话框 (Modal) →" on-click="nav:feedback/modal"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

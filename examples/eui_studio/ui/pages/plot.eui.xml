@@ -1,0 +1,90 @@
+<Tab key="data-display/plot" title="函数绘图">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-plot">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="data-display" label="数据展示" enabled="false"/>
+        <BreadcrumbItem key="current" label="函数绘图 Plot" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="函数绘图"/>
+          <Label class="page-title-en" text="Plot"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="由 eui_components::Plot 提供的高性能二维函数绘图控件，支持自适应采样、平滑缩放平移、多曲线对比与坐标刻度模式切换。"/>
+      </VBox>
+
+      <Frame class="when-to-use-card">
+        <VBox class="when-to-use-body">
+          <Label class="demo-card-title" text="何时使用"/>
+          <Label class="muted-text" text="• 函数表达式可视化、动画缓动曲线调试、物理/信号响应监控与多曲线对比。"/>
+          <Label class="muted-text" text="• 通过 eui_components::register_declarative_factories 注册后即可直接在 XML 中书写 &lt;Plot/&gt;。"/>
+        </VBox>
+      </Frame>
+
+      <Label class="section-heading" text="代码演示"/>
+      <SizeBox class="demo-card-wide">
+        <Frame class="demo-card">
+          <VBox class="demo-card-inner">
+            <VBox class="demo-card-header">
+              <Label class="demo-card-title" text="交互式多曲线函数舞台"/>
+              <Label class="demo-card-desc" text="支持鼠标滚轮缩放、左键拖拽平移；使用下方预设按钮、频率滑块与刻度开关实时调整曲线。"/>
+            </VBox>
+            <VBox class="demo-stage">
+              <HBox class="demo-row">
+                <Button type="primary" size="small" text="三角谐波" on-click="plot:main:harmonic"/>
+                <Button type="default" size="small" text="阻尼振荡" on-click="plot:main:damped"/>
+                <Button type="default" size="small" text="高斯与导数" on-click="plot:main:gaussian"/>
+                <Button type="dashed" size="small" text="重置视口" on-click="plot:main:reset"/>
+                <Switch size="small" checked-text="轴刻度" unchecked-text="框刻度" bind="demo.plot.tick_axes"/>
+              </HBox>
+              <HBox class="demo-row">
+                <Label class="muted-text" text="频率参数 ω："/>
+                <Slider class="slider-demo" min="0.5" max="4.0" step="0.1" bind="demo.plot.freq"/>
+                <Label class="demo-state-readout" bind="demo.plot.readout"/>
+              </HBox>
+              <SizeBox height="320">
+                <Plot id="demo-main-plot" tick-placement="axes"/>
+              </SizeBox>
+            </VBox>
+            <HBox class="demo-footer">
+              <Label class="muted-text" text="当前曲线自动适配 Light / Dark 主题底色与网格线"/>
+              <Button type="text" size="small" text="复制 XML" on-click="copy:plot-basic"/>
+            </HBox>
+            <Collapse class="code-collapse" accordion="false" bordered="false">
+              <CollapseItem key="code-plot-basic" label="查看代码" extra="XML / Rust">
+                <TabView class="code-tabs" selected="0">
+                  <Tab key="xml" title="XML">
+                    <Label class="code-block" text="&lt;SizeBox height=&quot;320&quot;&gt;&#10;  &lt;Plot id=&quot;demo-main-plot&quot; tick-placement=&quot;axes&quot;/&gt;&#10;&lt;/SizeBox&gt;"/>
+                  </Tab>
+                  <Tab key="rust" title="Rust">
+                    <Label class="code-block" text="eui_components::register_declarative_factories(&amp;mut factories)?;&#10;plot.set_function(&quot;f&quot;, &quot;sin(ωx)&quot;, color, move |x| Sample::from_finite((w * x).sin()))?;"/>
+                  </Tab>
+                </TabView>
+              </CollapseItem>
+            </Collapse>
+          </VBox>
+        </Frame>
+      </SizeBox>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="&lt;Plot&gt; 声明式与编程式接口" column="1" bordered="true" size="small">
+            <DescriptionItem key="tick" label="tick-placement" text="刻度位置 · axes（坐标轴内侧）| frame（外框边缘）"/>
+            <DescriptionItem key="func" label="set_function(key, label, color, f)" text="注册连续函数闭包，缩放平移时自动按视口重采样"/>
+            <DescriptionItem key="view" label="set_initial_view / animate_reset_view" text="设置初始坐标系范围或平滑动画复位"/>
+            <DescriptionItem key="aspect" label="set_aspect(PlotAspect)" text="Independent 独立缩放或 EqualUnits 等比例单位坐标"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：滑动输入条 (Slider)" on-click="nav:data-entry/slider"/>
+        <Button type="default" text="下一页：进度条 (Progress) →" on-click="nav:feedback/progress"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

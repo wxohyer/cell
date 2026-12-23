@@ -1,0 +1,293 @@
+Label { font-family: system-ui, sans-serif; }
+
+/* ── Root & 3-Region DockPanel Shell ─────────────────────────────────────── */
+.studio-layer-root { padding: 0; spacing: 0; background: token(color.canvas); border-color: none; }
+.studio-root { padding: 0; background: token(color.canvas); }
+.app-shell {
+  padding: 0;
+  background: token(color.canvas);
+  splitter-size: 3;
+  splitter-highlight-size: 3;
+  splitter-hit-extend: 3;
+  splitter-color: token(color.border);
+  splitter-hover-color: token(color.accent);
+  splitter-active-color: token(color.accent);
+}
+
+/* ── Topbar (64px) ───────────────────────────────────────────────────────── */
+.topbar-frame { padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 1; }
+.topbar { padding: 12 20; spacing: 14; background: token(color.surface); border-color: none; }
+.brand-group { padding: 0; spacing: 8; background: token(color.surface); border-color: none; }
+.brand-icon { size: 32; color: token(color.accent); background: token(color.elevated); border-color: token(color.border); border-width: 1; corner-radius: 8; }
+.brand-text-col { padding: 0; spacing: 1; background: token(color.surface); border-color: none; }
+.brand-title { color: token(color.text); font-size: 15; padding: 0; min-width: 84; }
+.brand-sub { color: token(color.muted); font-size: 9; padding: 0; min-width: 96; }
+.global-search {
+  width: 340;
+  height: 36;
+  padding: 6 12;
+  background: token(color.field);
+  color: token(color.text);
+  placeholder-color: token(color.muted);
+  border-color: token(color.border);
+  focus-border-color: token(color.accent);
+  font-size: 12;
+  corner-radius: 8;
+}
+.search-hint { color: token(color.muted); font-size: 11; padding: 8 4; min-width: 120; }
+.theme-segment {
+  width: 210;
+  height: 32;
+  block: true;
+  segment-padding: 2 0;
+  border-color: token(color.border);
+  color: token(color.muted);
+  selected-background: token(color.accent);
+  selected-color: token(color.on-accent);
+}
+.density-segment {
+  width: 118;
+  height: 32;
+  block: true;
+  segment-padding: 2 0;
+  border-color: token(color.border);
+  color: token(color.muted);
+  selected-background: token(color.accent);
+  selected-color: token(color.on-accent);
+}
+.platform-badge {
+  color: token(color.accent);
+  background: token(color.elevated);
+  border-color: token(color.border);
+  border-width: 1;
+  font-size: 10;
+  padding: 6 12;
+  min-width: 70;
+}
+
+/* ── Left Sidebar Navigation ─────────────────────────────────────────────── */
+.sidebar-frame { padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 1; }
+.sidebar-scroll { padding: 0; spacing: 0; background: token(color.surface); border-color: none; border-width: 0; }
+.sidebar { padding: 14 10; spacing: 6; background: token(color.surface); border-color: none; }
+.sidebar-collapse {
+  min-width: 216;
+  header-height: 32;
+  header-padding: 6 8;
+  body-padding: 4 2;
+  background: token(color.surface);
+  header-background: token(color.surface);
+  header-hover-background: token(color.elevated);
+  body-background: token(color.surface);
+  border-color: token(color.border);
+  border-width: 0;
+  corner-radius: 6;
+  color: token(color.muted);
+  extra-color: token(color.muted);
+  arrow-color: token(color.muted);
+  focus-color: token(color.accent);
+  arrow-size: 10;
+  arrow-gap: 6;
+  font-size: 11;
+  extra-font-size: 9;
+}
+.nav-group { padding: 0; spacing: 3; background: token(color.surface); border-color: none; }
+.nav-item-btn {
+  width: 204;
+  height: 32;
+  padding: 6 10;
+  background: token(color.surface);
+  hover-background: token(color.elevated);
+  color: token(color.text);
+  border-color: none;
+  corner-radius: 6;
+  font-size: 12;
+}
+.nav-item-planned {
+  width: 204;
+  height: 30;
+  padding: 5 10;
+  background: token(color.surface);
+  color: token(color.muted);
+  border-color: none;
+  corner-radius: 6;
+  font-size: 11;
+}
+
+/* ── Main Content Stage (Center) ─────────────────────────────────────────── */
+.page-tabs {
+  outer-padding: 0;
+  content-padding: 0;
+  tab-padding: 0;
+  tab-spacing: 0;
+  tab-min-width: 1;
+  tab-bar-height: 1;
+  bar-content-gap: 0;
+  bar-background: token(color.canvas);
+  active-tab-color: token(color.canvas);
+  inactive-tab-color: token(color.canvas);
+  hover-tab-color: token(color.canvas);
+  active-text-color: token(color.canvas);
+  inactive-text-color: token(color.canvas);
+  hover-text-color: token(color.canvas);
+  background: token(color.canvas);
+  border-color: none;
+  border-width: 0;
+}
+.page-scroll { padding: 0; spacing: 0; background: token(color.canvas); border-color: none; border-width: 0; }
+.page { padding: 28 36; spacing: 20; background: token(color.canvas); border-color: none; }
+
+/* ── Breadcrumb & PageHeader ─────────────────────────────────────────────── */
+.page-header { padding: 0; spacing: 8; background: token(color.canvas); border-color: none; }
+.title-row { padding: 0; spacing: 12; background: token(color.canvas); border-color: none; }
+.page-title-zh { color: token(color.text); font-size: 26; padding: 0; }
+.page-title-en { color: token(color.muted); font-size: 20; padding: 4 0; }
+.status-pill-ready {
+  color: token(color.success);
+  background: token(color.elevated);
+  border-color: token(color.border);
+  border-width: 1;
+  font-size: 10;
+  padding: 4 10;
+}
+.page-subtitle { color: token(color.text); font-size: 13; padding: 2 0; }
+.when-to-use-card { padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 8; }
+.when-to-use-body { padding: 12 16; spacing: 4; background: token(color.surface); border-color: none; }
+.section-heading { color: token(color.text); font-size: 16; padding: 4 0; }
+.body-text { color: token(color.text); font-size: 12; padding: 2 0; }
+.muted-text { color: token(color.muted); font-size: 11; padding: 1 0; }
+.accent-text { color: token(color.accent); font-size: 11; padding: 1 0; }
+
+/* ── Overview Hero & Category Wall ───────────────────────────────────────── */
+.hero-card { padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 12; }
+.hero-content { padding: 24 28; spacing: 14; background: token(color.surface); border-color: none; }
+.hero-eyebrow { color: token(color.accent); font-size: 11; padding: 0; }
+.hero-headline { color: token(color.text); font-size: 28; padding: 0; }
+.hero-actions { padding: 4 0; spacing: 10; background: token(color.surface); border-color: none; }
+.hero-plot-wrap { padding: 10; background: token(color.field); border-color: token(color.border); border-width: 1; corner-radius: 10; }
+.overview-grid { padding: 0; spacing: 14 14; }
+.overview-card { padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 10; }
+.overview-card-box { width: 340; }
+.overview-card-body { padding: 16 18; spacing: 8; background: token(color.surface); border-color: none; }
+.overview-card-title { color: token(color.text); font-size: 15; padding: 0; }
+.principle-box { width: 340; }
+
+/* ── DemoCard Grid & Structure ───────────────────────────────────────────── */
+.demo-grid { padding: 0; spacing: 16 16; }
+.demo-card-wrap { width: 520; }
+.demo-card-wide { width: 1056; }
+.demo-card { padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 10; }
+.demo-card-inner { padding: 16 18; spacing: 12; background: token(color.surface); border-color: none; }
+.demo-card-header { padding: 0; spacing: 4; background: token(color.surface); border-color: none; }
+.demo-card-title { color: token(color.text); font-size: 14; padding: 0; }
+.demo-card-desc { color: token(color.muted); font-size: 11; padding: 0; }
+.demo-stage { padding: 16; spacing: 12; background: token(color.field); border-color: token(color.border); border-width: 1; corner-radius: 8; }
+.demo-row { padding: 0; spacing: 10; background: token(color.field); border-color: none; }
+.demo-wrap { padding: 0; spacing: 10 10; }
+.demo-footer { padding: 0; spacing: 8; background: token(color.surface); border-color: none; }
+.demo-state-readout { color: token(color.accent); font-size: 11; padding: 4 0; }
+
+/* ── Code Drawer (XML / Rust Dual-Tab inside Collapse) ───────────────────── */
+.code-collapse {
+  header-height: 32;
+  header-padding: 5 10;
+  body-padding: 8 10;
+  background: token(color.elevated);
+  header-background: token(color.elevated);
+  header-hover-background: token(color.field);
+  body-background: token(color.field);
+  border-color: token(color.border);
+  border-width: 1;
+  corner-radius: 6;
+  color: token(color.muted);
+  extra-color: token(color.accent);
+  arrow-color: token(color.muted);
+  focus-color: token(color.accent);
+  arrow-size: 9;
+  arrow-gap: 6;
+  font-size: 11;
+  extra-font-size: 10;
+}
+.code-tabs {
+  outer-padding: 0;
+  content-padding: 8;
+  tab-padding: 4 10;
+  tab-spacing: 4;
+  tab-min-width: 68;
+  tab-bar-height: 28;
+  bar-content-gap: 4;
+  bar-background: token(color.elevated);
+  active-tab-color: token(color.surface);
+  inactive-tab-color: token(color.elevated);
+  hover-tab-color: token(color.field);
+  active-text-color: token(color.accent);
+  inactive-text-color: token(color.muted);
+  hover-text-color: token(color.text);
+  background: token(color.field);
+  border-color: token(color.border);
+  border-width: 1;
+}
+.code-block {
+  color: token(color.text);
+  background: token(color.field);
+  border-color: none;
+  font-size: 11;
+  font-family: monospace;
+  padding: 6 8;
+}
+
+/* ── Design Language Token Swatches ──────────────────────────────────────── */
+.swatch-card { width: 240; }
+.swatch-box { padding: 14; spacing: 4; border-color: token(color.border); border-width: 1; corner-radius: 8; }
+.swatch-canvas { background: token(color.canvas); }
+.swatch-surface { background: token(color.surface); }
+.swatch-elevated { background: token(color.elevated); }
+.swatch-field { background: token(color.field); }
+.swatch-accent { background: token(color.accent); }
+.swatch-success { background: token(color.success); }
+.swatch-warning { background: token(color.warning); }
+.swatch-danger { background: token(color.danger); }
+.swatch-on-accent { color: token(color.on-accent); font-size: 12; padding: 0; }
+.token-mono { color: token(color.muted); font-size: 10; font-family: monospace; padding: 0; }
+
+/* ── Icon Gallery ────────────────────────────────────────────────────────── */
+.icon-tile-wrap { width: 144; }
+.icon-tile { padding: 10; spacing: 6; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 8; }
+.icon-preview { color: token(color.text); background: token(color.field); border-color: token(color.border); border-width: 1; corner-radius: 6; }
+
+/* ── Widget Specific Helpers ─────────────────────────────────────────────── */
+.input-demo { width: 240; }
+.input-demo-wide { width: 420; }
+.input-demo-multi { width: 440; height: 76; }
+.select-demo { width: 220; }
+.slider-demo { width: 380; }
+.progress-line-demo { width: 340; }
+.ghost-stage { padding: 14; spacing: 10; background: token(color.elevated); border-color: token(color.border); border-width: 1; corner-radius: 8; }
+
+/* ── API Table & Footer Prev/Next ────────────────────────────────────────── */
+.api-card { padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 10; }
+.api-body { padding: 16 18; spacing: 10; background: token(color.surface); border-color: none; }
+.prev-next-bar { padding: 8 0; spacing: 12; background: token(color.canvas); border-color: none; }
+
+/* ── Overlays: Message & Modal ───────────────────────────────────────────── */
+.message-host {
+  min-width: 220;
+  max-width: 480;
+  height: 44;
+  gap: 10;
+  padding: 12;
+  background: token(color.elevated);
+  color: token(color.text);
+  border-color: token(color.border);
+  border-width: 1;
+  corner-radius: 8;
+  info-color: token(color.accent);
+  success-color: token(color.success);
+  warning-color: token(color.warning);
+  error-color: token(color.danger);
+}
+.modal-card { width: 460; padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 12; }
+.modal-body { padding: 20 24; spacing: 14; background: token(color.surface); border-color: none; }
+.modal-header { padding: 0; spacing: 10; background: token(color.surface); border-color: none; }
+.modal-title { color: token(color.text); font-size: 16; padding: 0; }
+.modal-warn-icon { size: 20; color: token(color.warning); }
+.modal-footer { padding: 4 0; spacing: 10; background: token(color.surface); border-color: none; }

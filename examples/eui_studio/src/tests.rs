@@ -1,0 +1,200 @@
+use std::collections::BTreeSet;
+
+use eui::{ThemeDensity, UiValue};
+use eui_winit::EuiApplication;
+use math::Vec2;
+
+use crate::{
+    registry::{
+        CATEGORIES, ENTRIES, PageStatus, first_ready_search_match, prev_next_ready, ready_entries,
+        resolve_legacy_showcase_page,
+    },
+    shell::{EuiStudio, ThemeChoice, active_tab_route},
+};
+
+#[test]
+fn declarative_document_builds_cleanly_and_renders_first_frame() {
+    let mut studio = EuiStudio::new();
+    let frame = studio.runtime_mut().update(Vec2::new(1600.0, 1000.0));
+    assert!(!frame.mesh.indices.is_empty(), "1600x1000 首帧应有有效渲染几何");
+    let narrow = studio.runtime_mut().update(Vec2::new(1024.0, 768.0));
+    assert!(!narrow.mesh.indices.is_empty(), "1024x768 窄屏也应正常布局渲染");
+    assert_eq!(studio.active_route(), "overview/components");
+    assert_eq!(active_tab_route(&studio), Some("overview/components"));
+}
+
+#[test]
+fn registry_has_9_categories_unique_routes_and_13_contiguous_phase1_tabs() {
+    assert_eq!(CATEGORIES.len(), 9, "导航应固定为 9 大分类");
+
+    let mut routes = BTreeSet::new();
+    let mut tabs = Vec::new();
+    for entry in ENTRIES {
+        assert!(
+            routes.insert(entry.route),
+            "重复路由 ID: {}",
+            entry.route
+        );
+        match entry.status {
+            PageStatus::Ready => {
+                let idx = entry.tab_index.expect("Ready 页面必须拥有 tab_index");
+                tabs.push(idx);
+            }
+            PageStatus::Planned => {
+                assert!(
+                    entry.tab_index.is_none(),
+                    "Planned 页面不得绑定 tab_index: {}",
+                    entry.route
+                );
+            }
+        }
+    }
+    tabs.sort_unstable();
+    assert_eq!(tabs, (0..13).collect::<Vec<_>>(), "Phase 1 应精确包含 13 个连续 Tab 页");
+    assert_eq!(ready_entries().count(), 13);
+
+    // 验证首尾 Prev/Next 链接
+    let (prev0, next0) = prev_next_ready("overview/components");
+    assert!(prev0.is_none());
+    assert_eq!(next0.map(|e| e.route), Some("overview/design-language"));
+}
+
+#[test]
+fn registry_reconciles_bidirectionally_with_eui_components_exports() {
+    let expected_exports: BTreeSet<&str> = [
+        "ActivityBar",
+        "AlignmentStripWidget",
+        "AnchorPresetPicker",
+        "CanvasOverscroll",
+        "CommandInput",
+        "ConsoleDrawer",
+        "EditToolbar",
+        "EditorWorkspaceShell",
+        "FloatingToolPanel",
+        "ImageViewport",
+        "Inspector",
+        "LogView",
+        "PaletteCardGrid",
+        "PaletteList",
+        "Plot",
+        "ProjectBrowser",
+        "ProjectExplorer",
+        "ScopedMessageHost",
+        "SideBarHost",
+        "StatOverlay",
+        "VariableInspector",
+        "ViewNavigation",
+        "ViewSwitcher",
+        "ViewportTools",
+        "ViewportTransformInput",
+        "Workbench",
+        "WorkbenchBottomBar",
+        "WorkbenchTitleBar",
+        "WorkbenchViewGrid",
+    ]
+    .into_iter()
+    .collect();
+
+    let registered_exports: BTreeSet<&str> = ENTRIES
+        .iter()
+        .flat_map(|entry| entry.eui_component_exports.iter().copied())
+        .collect();
+
+    let missing: Vec<_> = expected_exports.difference(&registered_exports).copied().collect();
+    let extra: Vec<_> = registered_exports.difference(&expected_exports).copied().collect();
+    assert!(
+        missing.is_empty() && extra.is_empty(),
+        "eui_components 导出对账失败: missing={missing:?}, extra={extra:?}"
+    );
+}
+
+#[test]
+fn legacy_ui_showcase_page_env_maps_all_16_routes() {
+    let cases = [
+        ("overview", "overview/components"),
+        ("  FOUNDATIONS ", "overview/design-language"),
+        ("general", "general/button"),
+        ("navigation", "overview/components"),
+        ("data-entry", "data-entry/text-input"),
+        ("data-display", "data-display/plot"),
+        ("descriptions", "data-display/plot"),
+        ("feedback", "feedback/progress"),
+        ("progress", "feedback/progress"),
+        ("tooltip", "feedback/progress"),
+        ("layout", "overview/components"),
+        ("composites", "overview/components"),
+        ("diagnostics", "overview/components"),
+        ("icons", "general/icon"),
+        ("vectors", "overview/components"),
+        ("slot-layout", "overview/components"),
+        ("formulas", "data-display/plot"),
+        ("plots", "data-display/plot"),
+        ("border-beam", "general/button"),
+        ("BorderBeam", "general/button"),
+    ];
+    for (legacy, expected_route) in cases {
+        let resolved = resolve_legacy_showcase_page(legacy)
+            .unwrap_or_else(|| panic!("旧路由 '{legacy}' 应能成功映射"));
+        assert_eq!(resolved.route, expected_route, "旧路由 '{legacy}' 映射不匹配");
+    }
+}
+
+#[test]
+fn search_supports_cn_en_and_aliases() {
+    assert_eq!(
+        first_ready_search_match("按钮").map(|e| e.route),
+        Some("general/button")
+    );
+    assert_eq!(
+        first_ready_search_match("slider").map(|e| e.route),
+        Some("data-entry/slider")
+    );
+    assert_eq!(
+        first_ready_search_match("函数绘图").map(|e| e.route),
+        Some("data-display/plot")
+    );
+    assert_eq!(
+        first_ready_search_match("toast").map(|e| e.route),
+        Some("feedback/message")
+    );
+    assert_eq!(
+        first_ready_search_match("弹窗").map(|e| e.route),
+        Some("feedback/modal")
+    );
+}
+
+#[test]
+fn theme_and_density_switch_preserves_active_page_and_tokens() {
+    let mut studio = EuiStudio::new();
+    assert!(studio.navigate_to_route("data-entry/text-input"));
+    assert_eq!(studio.active_route(), "data-entry/text-input");
+    assert_eq!(active_tab_route(&studio), Some("data-entry/text-input"));
+
+    // 确认初始 Dark Token
+    assert_eq!(
+        studio.declarative().view_model().get("tokens.color.canvas"),
+        Some(&UiValue::Text("#15181E".into()))
+    );
+
+    // 切换至 Light + Compact，确认当前页不丢失且 Token 实时更新
+    assert!(studio.set_appearance(ThemeChoice::Light, ThemeDensity::Compact));
+    assert_eq!(studio.active_route(), "data-entry/text-input");
+    assert_eq!(active_tab_route(&studio), Some("data-entry/text-input"));
+    assert_eq!(
+        studio.declarative().view_model().get("tokens.color.canvas"),
+        Some(&UiValue::Text("#EDF1F6".into()))
+    );
+    assert_eq!(
+        studio.declarative().view_model().get("tokens.metric.spacing"),
+        Some(&UiValue::Text("8 px".into()))
+    );
+}
+
+#[test]
+fn planned_page_navigation_does_not_enter_empty_page() {
+    let mut studio = EuiStudio::new();
+    assert!(studio.navigate_to_route("general/button"));
+    assert!(!studio.navigate_to_route("layout/splitter"));
+    assert_eq!(studio.active_route(), "general/button");
+    assert_eq!(active_tab_route(&studio), Some("general/button"));
+}

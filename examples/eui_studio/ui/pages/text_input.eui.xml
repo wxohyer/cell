@@ -1,0 +1,185 @@
+<Tab key="data-entry/text-input" title="输入框">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-text-input">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="data-entry" label="数据录入" enabled="false"/>
+        <BreadcrumbItem key="current" label="输入框 TextInput" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="输入框"/>
+          <Label class="page-title-en" text="TextInput"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="通过键盘输入单行或多行文本，支持四种视觉变体、前后缀图标、一键清除、字数统计、密码可见切换与校验态。"/>
+      </VBox>
+
+      <Frame class="when-to-use-card">
+        <VBox class="when-to-use-body">
+          <Label class="demo-card-title" text="何时使用"/>
+          <Label class="muted-text" text="• 表单项录入、实时搜索筛选或参数编辑；推荐通过 bind=&quot;...&quot; 直接与 ViewModel 双向同步。"/>
+        </VBox>
+      </Frame>
+
+      <Label class="section-heading" text="代码演示"/>
+      <WrapBox class="demo-grid">
+        <!-- Card 1: Variants -->
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="四种视觉变体"/>
+                <Label class="demo-card-desc" text="outlined（默认描边）、filled（填充）、borderless（无边框）与 underlined（底线）。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <WrapBox class="demo-wrap">
+                  <TextInput class="input-demo" variant="outlined" bind="demo.input.basic" allow-clear="true" placeholder="Outlined 描边输入"/>
+                  <TextInput class="input-demo" variant="filled" placeholder="Filled 填充输入"/>
+                  <TextInput class="input-demo" variant="borderless" placeholder="Borderless 无边框"/>
+                  <TextInput class="input-demo" variant="underlined" placeholder="Underlined 下划线"/>
+                </WrapBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="demo-state-readout" bind="demo.input.basic_readout"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:input-variants"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-input-variants" label="查看代码" extra="XML / Rust">
+                  <TabView class="code-tabs" selected="0">
+                    <Tab key="xml" title="XML">
+                      <Label class="code-block" text="&lt;TextInput variant=&quot;outlined&quot; bind=&quot;form.name&quot; allow-clear=&quot;true&quot; placeholder=&quot;请输入&quot;/&gt;&#10;&lt;TextInput variant=&quot;filled&quot; placeholder=&quot;填充风格&quot;/&gt;&#10;&lt;TextInput variant=&quot;borderless&quot; placeholder=&quot;无边框&quot;/&gt;&#10;&lt;TextInput variant=&quot;underlined&quot; placeholder=&quot;下划线&quot;/&gt;"/>
+                    </Tab>
+                    <Tab key="rust" title="Rust">
+                      <Label class="code-block" text="// 双向绑定自动在 capture_bindings(&amp;frame) 时回写 ViewModel&#10;let val = ui.view_model().get(&quot;form.name&quot;);"/>
+                    </Tab>
+                  </TabView>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <!-- Card 2: Prefix/Suffix, Count & Password -->
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="前后缀、字数统计与密码框"/>
+                <Label class="demo-card-desc" text="支持 prefix-icon / prefix / suffix、show-count 字数上限与密码明文切换。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <TextInput class="input-demo-wide" prefix-icon="cell/navigation/search" suffix=".eui.xml" allow-clear="true" show-count="true" max-length="32" bind="demo.input.filename" placeholder="输入声明式文件名"/>
+                <TextInput class="input-demo-wide" password="true" password-reveal="true" bind="demo.input.secret" placeholder="输入访问密钥（支持明文切换）"/>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="支持 Grapheme / UTF-16 计数模式"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:input-affix"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-input-affix" label="查看代码" extra="XML / Rust">
+                  <TabView class="code-tabs" selected="0">
+                    <Tab key="xml" title="XML">
+                      <Label class="code-block" text="&lt;TextInput prefix-icon=&quot;cell/navigation/search&quot; suffix=&quot;.eui.xml&quot; show-count=&quot;true&quot; max-length=&quot;32&quot;/&gt;&#10;&lt;TextInput password=&quot;true&quot; password-reveal=&quot;true&quot; placeholder=&quot;密码&quot;/&gt;"/>
+                    </Tab>
+                    <Tab key="rust" title="Rust">
+                      <Label class="code-block" text="if action.kind == UiActionKind::Submitted {&#10;    // 响应回车提交&#10;}"/>
+                    </Tab>
+                  </TabView>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <!-- Card 3: Status, Read-only & Disabled -->
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="校验状态与只读 / 禁用"/>
+                <Label class="demo-card-desc" text="status=&quot;error|warning&quot; 标识表单校验反馈，支持 read-only 与 disabled。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <WrapBox class="demo-wrap">
+                  <TextInput class="input-demo" status="error" placeholder="Error 校验错误态"/>
+                  <TextInput class="input-demo" status="warning" placeholder="Warning 警示态"/>
+                  <TextInput class="input-demo" read-only="true" bind="demo.input.readonly"/>
+                  <TextInput class="input-demo" disabled="true" placeholder="已禁用输入框"/>
+                </WrapBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="语义边框色自动读取 token(color.danger / warning)"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:input-status"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-input-status" label="查看代码" extra="XML / Rust">
+                  <TabView class="code-tabs" selected="0">
+                    <Tab key="xml" title="XML">
+                      <Label class="code-block" text="&lt;TextInput status=&quot;error&quot; placeholder=&quot;校验错误&quot;/&gt;&#10;&lt;TextInput status=&quot;warning&quot; placeholder=&quot;警示提示&quot;/&gt;&#10;&lt;TextInput read-only=&quot;true&quot;/&gt;&#10;&lt;TextInput disabled=&quot;true&quot;/&gt;"/>
+                    </Tab>
+                    <Tab key="rust" title="Rust">
+                      <Label class="code-block" text="input.set_status(TextInputStatus::Error);"/>
+                    </Tab>
+                  </TabView>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <!-- Card 4: Multiline -->
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="多行文本域"/>
+                <Label class="demo-card-desc" text="开启 multiline=&quot;true&quot; 即可作为备注、描述或脚本代码编辑区。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <TextInput class="input-demo-multi" multiline="true" show-count="true" max-length="160" bind="demo.input.notes" placeholder="输入多行说明文本..."/>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="支持方向键跨行移动与复制粘贴"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:input-multiline"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-input-multi" label="查看代码" extra="XML / Rust">
+                  <TabView class="code-tabs" selected="0">
+                    <Tab key="xml" title="XML">
+                      <Label class="code-block" text="&lt;TextInput multiline=&quot;true&quot; show-count=&quot;true&quot; max-length=&quot;160&quot; bind=&quot;demo.notes&quot;/&gt;"/>
+                    </Tab>
+                    <Tab key="rust" title="Rust">
+                      <Label class="code-block" text="// 配合 CSS height: 76 控制多行编辑区高度"/>
+                    </Tab>
+                  </TabView>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="&lt;TextInput&gt; 声明式属性" column="1" bordered="true" size="small">
+            <DescriptionItem key="variant" label="variant" text="视觉变体 · outlined | filled | borderless | underlined（默认 outlined）"/>
+            <DescriptionItem key="size" label="size" text="尺寸 · small | medium | large（默认 medium）"/>
+            <DescriptionItem key="status" label="status" text="校验状态 · none | error | warning"/>
+            <DescriptionItem key="affix" label="prefix / suffix / prefix-icon / suffix-icon" text="前后缀文本或内置图标引用"/>
+            <DescriptionItem key="clear" label="allow-clear / show-count / max-length" text="一键清空按钮与实时字数统计上限"/>
+            <DescriptionItem key="password" label="password / password-reveal / multiline" text="密码掩码、明文切换与多行输入模式"/>
+            <DescriptionItem key="bind" label="bind" text="ViewModel 双向绑定键（UiValue::Text）"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：图标 (Icon)" on-click="nav:general/icon"/>
+        <Button type="default" text="下一页：选择器 (Select) →" on-click="nav:data-entry/select"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

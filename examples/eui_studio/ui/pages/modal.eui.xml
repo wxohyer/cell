@@ -1,0 +1,112 @@
+<Tab key="feedback/modal" title="对话框">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-modal">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="feedback" label="反馈" enabled="false"/>
+        <BreadcrumbItem key="current" label="对话框 Modal" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="对话框"/>
+          <Label class="page-title-en" text="Modal"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="模态对话框浮层，打开时阻断背景指针交互并建立独立焦点域，支持背景点击与 Escape 快捷键关闭策略。"/>
+      </VBox>
+
+      <Frame class="when-to-use-card">
+        <VBox class="when-to-use-body">
+          <Label class="demo-card-title" text="何时使用"/>
+          <Label class="muted-text" text="• 需要用户立即处理事务、二次确认危险操作，且不希望跳转页面打断当前上下文时使用。"/>
+        </VBox>
+      </Frame>
+
+      <Label class="section-heading" text="代码演示"/>
+      <WrapBox class="demo-grid">
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="基础对话框与危险确认"/>
+                <Label class="demo-card-desc" text="弹窗内容完全在 shell.eui.xml 的 &lt;Modal&gt; 内声明式定义，点击按钮打开。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <HBox class="demo-row">
+                  <Button type="primary" text="打开基础对话框" on-click="modal:open:basic"/>
+                  <Button type="primary" danger="true" text="危险删除确认" on-click="modal:open:confirm"/>
+                </HBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="demo-state-readout" bind="demo.modal.readout"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:modal-basic"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-modal-basic" label="查看代码" extra="XML / Rust">
+                  <TabView class="code-tabs" selected="0">
+                    <Tab key="xml" title="XML">
+                      <Label class="code-block" text="&lt;Modal id=&quot;my-modal&quot; open=&quot;false&quot; dismiss-on-background=&quot;true&quot; dismiss-on-escape=&quot;true&quot;&gt;&#10;  &lt;Frame class=&quot;modal-card&quot;&gt;...&lt;/Frame&gt;&#10;&lt;/Modal&gt;"/>
+                    </Tab>
+                    <Tab key="rust" title="Rust">
+                      <Label class="code-block" text="if let Some(modal) = w.as_any_mut().downcast_mut::&lt;eui::Modal&gt;() {&#10;    modal.set_visible(true);&#10;}"/>
+                    </Tab>
+                  </TabView>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="强制确认（禁用遮罩与 Esc 关闭）"/>
+                <Label class="demo-card-desc" text="关闭 dismiss-on-background 与 dismiss-on-escape，确保用户必须明确点击操作按钮。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <HBox class="demo-row">
+                  <Button type="default" text="打开强制确认框" on-click="modal:open:locked"/>
+                </HBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="适合不可逆的发布、覆盖或合规声明流程"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:modal-locked"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-modal-locked" label="查看代码" extra="XML / Rust">
+                  <TabView class="code-tabs" selected="0">
+                    <Tab key="xml" title="XML">
+                      <Label class="code-block" text="&lt;Modal id=&quot;locked-modal&quot; open=&quot;false&quot;&#10;       dismiss-on-background=&quot;false&quot;&#10;       dismiss-on-escape=&quot;false&quot;&gt;&#10;  &lt;Frame&gt;...&lt;/Frame&gt;&#10;&lt;/Modal&gt;"/>
+                    </Tab>
+                    <Tab key="rust" title="Rust">
+                      <Label class="code-block" text="// Esc 或背景点击关闭时会发出 UiActionKind::Dismissed"/>
+                    </Tab>
+                  </TabView>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="&lt;Modal&gt; 声明式属性" column="1" bordered="true" size="small">
+            <DescriptionItem key="open" label="open" text="初始可见状态 · bool（默认 false，运行时通过 Modal::set_visible 切换）"/>
+            <DescriptionItem key="bg" label="dismiss-on-background" text="点击遮罩背景是否自动关闭 · bool（默认 true）"/>
+            <DescriptionItem key="esc" label="dismiss-on-escape" text="按 Escape 键是否自动关闭 · bool（默认 true）"/>
+            <DescriptionItem key="event" label="UiActionKind::Dismissed" text="用户通过遮罩或 Escape 关闭时触发的语义动作"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：全局提示 (Message)" on-click="nav:feedback/message"/>
+        <Button type="default" text="返回首页：组件总览 →" on-click="nav:overview/components"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

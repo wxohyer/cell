@@ -2043,6 +2043,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "eui_studio"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cell_icons",
+ "eui",
+ "eui_components",
+ "eui_winit",
+ "input",
+ "math",
+]
+
+[[package]]
 name = "eui_winit"
 version = "0.1.0"
 dependencies = [

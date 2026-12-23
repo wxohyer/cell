@@ -1,0 +1,125 @@
+<Tab key="data-entry/select" title="选择器">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-select">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="data-entry" label="数据录入" enabled="false"/>
+        <BreadcrumbItem key="current" label="选择器 Select" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="选择器"/>
+          <Label class="page-title-en" text="Select"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="下拉选择器，用于在有限枚举集合中单选一项，支持可清空、关键字搜索过滤与禁用项。"/>
+      </VBox>
+
+      <Frame class="when-to-use-card">
+        <VBox class="when-to-use-body">
+          <Label class="demo-card-title" text="何时使用"/>
+          <Label class="muted-text" text="• 选项超过 4 个且无需同时平铺展示时，使用 Select 替代单选框组以节省空间。"/>
+        </VBox>
+      </Frame>
+
+      <Label class="section-heading" text="代码演示"/>
+      <WrapBox class="demo-grid">
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="基础选择与禁用项"/>
+                <Label class="demo-card-desc" text="绑定 ViewModel 实时回显选中值，支持单条 Option 禁用与 allow-clear 清空。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <Select class="select-demo" bind="demo.select.backend" allow-clear="true" placeholder="选择渲染后端">
+                  <Option value="metal" label="Metal (macOS / iOS)"/>
+                  <Option value="vulkan" label="Vulkan (Desktop / Linux)"/>
+                  <Option value="webgpu" label="WebGPU (Browser)"/>
+                  <Option value="dx12" label="DirectX 12 (规划中)" disabled="true"/>
+                </Select>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="demo-state-readout" bind="demo.select.backend_readout"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:select-basic"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-select-basic" label="查看代码" extra="XML / Rust">
+                  <TabView class="code-tabs" selected="0">
+                    <Tab key="xml" title="XML">
+                      <Label class="code-block" text="&lt;Select bind=&quot;form.backend&quot; allow-clear=&quot;true&quot; placeholder=&quot;选择渲染后端&quot;&gt;&#10;  &lt;Option value=&quot;metal&quot; label=&quot;Metal&quot;/&gt;&#10;  &lt;Option value=&quot;webgpu&quot; label=&quot;WebGPU&quot;/&gt;&#10;  &lt;Option value=&quot;dx12&quot; label=&quot;DX12&quot; disabled=&quot;true&quot;/&gt;&#10;&lt;/Select&gt;"/>
+                    </Tab>
+                    <Tab key="rust" title="Rust">
+                      <Label class="code-block" text="// 选中值通过 bind 同步为 UiValue::Text&#10;if let Some(UiValue::Text(v)) = ui.view_model().get(&quot;form.backend&quot;) { ... }"/>
+                    </Tab>
+                  </TabView>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="带搜索过滤与整体禁用"/>
+                <Label class="demo-card-desc" text="启用 show-search=&quot;true&quot; 快速筛选长列表，或用 disabled=&quot;true&quot; 锁定选择。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <WrapBox class="demo-wrap">
+                  <Select class="select-demo" bind="demo.select.preset" show-search="true" allow-clear="true" placeholder="搜索 EUI 布局容器">
+                    <Option value="dock" label="DockPanel 停靠面板"/>
+                    <Option value="hbox" label="HBox 水平弹性盒"/>
+                    <Option value="vbox" label="VBox 垂直弹性盒"/>
+                    <Option value="wrap" label="WrapBox 自动换行流"/>
+                    <Option value="grid" label="GridPanel 网格面板"/>
+                    <Option value="splitter" label="Splitter 可拖分栏"/>
+                  </Select>
+                  <Select class="select-demo" value="locked" disabled="true" placeholder="已禁用选择器">
+                    <Option value="locked" label="已锁定配置项"/>
+                  </Select>
+                </WrapBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="demo-state-readout" bind="demo.select.preset_readout"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:select-search"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-select-search" label="查看代码" extra="XML / Rust">
+                  <TabView class="code-tabs" selected="0">
+                    <Tab key="xml" title="XML">
+                      <Label class="code-block" text="&lt;Select bind=&quot;form.layout&quot; show-search=&quot;true&quot; allow-clear=&quot;true&quot; placeholder=&quot;搜索布局&quot;&gt;&#10;  &lt;Option value=&quot;dock&quot; label=&quot;DockPanel&quot;/&gt;&#10;&lt;/Select&gt;"/>
+                    </Tab>
+                    <Tab key="rust" title="Rust">
+                      <Label class="code-block" text="// 切换主题/密度时，ViewModel 绑定的选中项会自动保持"/>
+                    </Tab>
+                  </TabView>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="&lt;Select&gt; 与 &lt;Option&gt; 声明式属性" column="1" bordered="true" size="small">
+            <DescriptionItem key="value" label="value / bind" text="当前选中的 Option value 及 ViewModel 双向绑定键"/>
+            <DescriptionItem key="clear" label="allow-clear" text="是否显示一键清空按钮 · bool（默认 false）"/>
+            <DescriptionItem key="search" label="show-search" text="是否允许输入关键字实时筛选选项 · bool（默认 false）"/>
+            <DescriptionItem key="disabled" label="disabled" text="整体或单个 &lt;Option&gt; 禁用状态 · bool"/>
+            <DescriptionItem key="placeholder" label="placeholder" text="未选择时的占位提示文案"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：输入框 (TextInput)" on-click="nav:data-entry/text-input"/>
+        <Button type="default" text="下一页：多选框 (Checkbox) →" on-click="nav:data-entry/checkbox"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

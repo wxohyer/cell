@@ -253,7 +253,10 @@ impl Validator<'_> {
                         child,
                         child_path,
                         depth + 1,
-                        if child.tag == "DescriptionItem" && child.attribute("text").is_some() {
+                        if child.tag == "DescriptionItem"
+                            && (child.attribute("text").is_some()
+                                || child.attribute("bind").is_some())
+                        {
                             WidgetChildPolicy::None
                         } else {
                             WidgetChildPolicy::Single

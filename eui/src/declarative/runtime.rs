@@ -189,7 +189,25 @@ impl DeclarativeUi {
         theme: Theme,
         resources: DeclarativeUiResources,
     ) -> Result<Self, DeclarativeError> {
-        let (root, mut output) = build_root_with_theme(xml, css, factories, theme)?;
+        let document = UiDocument::parse(xml)?;
+        Self::with_document_and_resources_and_theme(
+            document, css, factories, view_model, theme, resources,
+        )
+    }
+
+    /// 从已解析（含 `<Include>` 展开）的 `UiDocument`、主题与共享资源构建界面。
+    pub fn with_document_and_resources_and_theme(
+        document: UiDocument,
+        css: &str,
+        factories: &WidgetFactoryRegistry,
+        view_model: BTreeMap<String, UiValue>,
+        theme: Theme,
+        resources: DeclarativeUiResources,
+    ) -> Result<Self, DeclarativeError> {
+        theme.validate().map_err(theme_error)?;
+        let styles = StyleSheet::parse(css)?;
+        let mut output = document.build_with_theme(&styles, factories, &theme)?;
+        let root = FrameContainer::themed(crate::FrameRole::Canvas, output.take_root());
         let mut scene = UiScene::with_shared_resources(root, resources.font, resources.images);
         if let Some(icons) = resources.icons {
             scene.set_icon_resources(icons);

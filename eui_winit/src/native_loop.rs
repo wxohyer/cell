@@ -144,6 +144,9 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
     state
         .app
         .set_host_waker(application_waker(accessibility_proxy.clone(), window.id()));
+    if let Some(theme) = window.theme() {
+        let _ = state.app.on_system_theme_changed(map_winit_theme(theme));
+    }
     #[cfg(target_os = "macos")]
     state
         .accessibility
@@ -192,6 +195,11 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                 },
                 WindowEvent::Resized(size) => state.resize(size),
                 WindowEvent::ScaleFactorChanged { .. } => state.resize(window.inner_size()),
+                WindowEvent::ThemeChanged(theme) => {
+                    if state.app.on_system_theme_changed(map_winit_theme(theme)) {
+                        window.request_redraw();
+                    }
+                }
                 WindowEvent::RedrawRequested => {
                     if scheduler.is_active() {
                         state.begin_native_redraw();
@@ -339,6 +347,9 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
     state
         .app
         .set_host_waker(application_waker(accessibility_proxy.clone(), window.id()));
+    if let Some(theme) = window.theme() {
+        let _ = state.app.on_system_theme_changed(map_winit_theme(theme));
+    }
     #[cfg(target_os = "macos")]
     state
         .accessibility
@@ -422,6 +433,11 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                     WindowEvent::Resized(size) => host.state.resize(size),
                     WindowEvent::ScaleFactorChanged { .. } => {
                         host.state.resize(host.state.window.inner_size());
+                    }
+                    WindowEvent::ThemeChanged(theme) => {
+                        if host.state.app.on_system_theme_changed(map_winit_theme(theme)) {
+                            host.state.window.request_redraw();
+                        }
                     }
                     WindowEvent::RedrawRequested => {
                         if host.scheduler.is_active() {
@@ -701,5 +717,13 @@ fn render_native_window<U: EuiApplication>(
                 log::error!("render error: {error:?}");
             }
         },
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn map_winit_theme(theme: winit::window::Theme) -> eui::ThemeMode {
+    match theme {
+        winit::window::Theme::Light => eui::ThemeMode::Light,
+        winit::window::Theme::Dark => eui::ThemeMode::Dark,
     }
 }

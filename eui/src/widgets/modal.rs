@@ -132,6 +132,11 @@ impl Modal {
         self.visible
     }
 
+    /// 返回对话框是否打开（与 `Drawer::is_open` 及 XML `open` 属性对齐）。
+    pub fn is_open(&self) -> bool {
+        self.visible
+    }
+
     /// 静默切换可见性并清除背景按压标记，变化时重新布局。
     pub fn set_visible(&mut self, visible: bool) {
         if self.visible != visible {
@@ -140,6 +145,11 @@ impl Modal {
             self.layout_dirty = true;
             self.background_pressed = false;
         }
+    }
+
+    /// 静默切换对话框打开状态（与 `Drawer::set_open` 及 XML `open` 属性对齐）。
+    pub fn set_open(&mut self, open: bool) {
+        self.set_visible(open);
     }
 
     /// 静默覆盖背景点击关闭策略；保留其他主题字段，主题切换后仍保持该值。

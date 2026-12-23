@@ -98,24 +98,12 @@
       <Frame class="api-card">
         <VBox class="api-body">
           <Descriptions title="实时度量参数" column="2" bordered="true" size="small">
-            <DescriptionItem key="spacing" label="基础间距 spacing">
-              <Label class="token-mono" bind="tokens.metric.spacing"/>
-            </DescriptionItem>
-            <DescriptionItem key="radius" label="圆角 corner_radius">
-              <Label class="token-mono" bind="tokens.metric.radius"/>
-            </DescriptionItem>
-            <DescriptionItem key="overlay_radius" label="浮层圆角 overlay_corner_radius">
-              <Label class="token-mono" bind="tokens.metric.overlay_radius"/>
-            </DescriptionItem>
-            <DescriptionItem key="ctrl_compact" label="小控件高度 control_height_compact">
-              <Label class="token-mono" bind="tokens.metric.ctrl_compact"/>
-            </DescriptionItem>
-            <DescriptionItem key="ctrl_default" label="默认控件高度 control_height">
-              <Label class="token-mono" bind="tokens.metric.ctrl_default"/>
-            </DescriptionItem>
-            <DescriptionItem key="ctrl_large" label="大控件高度 control_height_emphasized">
-              <Label class="token-mono" bind="tokens.metric.ctrl_large"/>
-            </DescriptionItem>
+            <DescriptionItem key="spacing" label="基础间距 spacing" bind="tokens.metric.spacing"/>
+            <DescriptionItem key="radius" label="圆角 corner_radius" bind="tokens.metric.radius"/>
+            <DescriptionItem key="overlay_radius" label="浮层圆角 overlay_corner_radius" bind="tokens.metric.overlay_radius"/>
+            <DescriptionItem key="ctrl_compact" label="小控件高度 control_height_compact" bind="tokens.metric.ctrl_compact"/>
+            <DescriptionItem key="ctrl_default" label="默认控件高度 control_height" bind="tokens.metric.ctrl_default"/>
+            <DescriptionItem key="ctrl_large" label="大控件高度 control_height_emphasized" bind="tokens.metric.ctrl_large"/>
           </Descriptions>
         </VBox>
       </Frame>

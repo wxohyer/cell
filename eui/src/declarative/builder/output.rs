@@ -25,6 +25,7 @@ pub enum BindingProperty {
     Checked,
     Selected,
     IconRef,
+    Open,
 }
 
 /// 声明式 ViewModel 与控件之间传递的通用值，不携带项目写入权限。

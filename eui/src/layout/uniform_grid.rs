@@ -444,6 +444,31 @@ impl UniformGridPanel {
         }
     }
 
+    /// 按指定列数重排所有常规流子节点为顺序行列，支持响应式双列/单列切换。
+    pub fn set_columns(&mut self, columns: usize) -> Result<(), LayoutError> {
+        if columns == 0 || columns > 65535 {
+            return Err(LayoutError::new(
+                "columns",
+                "columns must be in 1..=65535",
+            ));
+        }
+        let mut flow_index = 0usize;
+        for child in &mut self.children {
+            if child.widget.layout_participation() == LayoutParticipation::Overlay {
+                continue;
+            }
+            let next_row = flow_index / columns;
+            let next_col = flow_index % columns;
+            if child.row != next_row || child.column != next_col {
+                child.row = next_row;
+                child.column = next_col;
+                self.dirty = true;
+            }
+            flow_index += 1;
+        }
+        Ok(())
+    }
+
     fn row_column_count(&self) -> (usize, usize) {
         let mut max_row = 0usize;
         let mut max_col = 0usize;

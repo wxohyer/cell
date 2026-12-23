@@ -92,75 +92,22 @@ pub struct UiDocument {
 impl UiDocument {
     /// 解析内存中的 XML；一个文档必须恰好包含一个根元素。
     pub fn parse(source: &str) -> Result<Self, DeclarativeError> {
-        let mut reader = Reader::from_str(source);
-        reader.config_mut().trim_text(false);
-        let mut stack = Vec::<UiElement>::new();
-        let mut root = None;
-        let mut element_count = 0usize;
+        let mut count = 0usize;
+        let mut root = parse_root_element(source, &mut count, 0)?;
+        assign_source_keys(&mut root)?;
+        Ok(Self { root })
+    }
 
-        loop {
-            match reader.read_event() {
-                Ok(Event::Start(event)) => {
-                    check_parse_budget(element_count, stack.len())?;
-                    element_count += 1;
-                    stack.push(parse_element(&reader, &event)?);
-                }
-                Ok(Event::Empty(event)) => {
-                    check_parse_budget(element_count, stack.len())?;
-                    element_count += 1;
-                    let element = parse_element(&reader, &event)?;
-                    append_element(&mut stack, &mut root, element)?;
-                }
-                Ok(Event::Text(event)) => {
-                    let decoded = event
-                        .decode()
-                        .map_err(|error| DeclarativeError::Xml(error.to_string()))?;
-                    let unescaped = quick_xml::escape::unescape(&decoded)
-                        .map_err(|error| DeclarativeError::Xml(error.to_string()))?;
-                    append_text(&mut stack, &unescaped)?;
-                }
-                Ok(Event::GeneralRef(event)) => {
-                    let reference = event
-                        .decode()
-                        .map_err(|error| DeclarativeError::Xml(error.to_string()))?;
-                    let resolved = resolve_reference(&reference)?;
-                    append_text(&mut stack, &resolved)?;
-                }
-                Ok(Event::End(event)) => {
-                    let Some(mut element) = stack.pop() else {
-                        return Err(DeclarativeError::Xml("unexpected closing tag".into()));
-                    };
-                    element.text = element.text.trim().to_string();
-                    let closing = String::from_utf8_lossy(event.name().as_ref()).into_owned();
-                    if element.tag != closing {
-                        return Err(DeclarativeError::Xml(format!(
-                            "closing tag </{closing}> does not match <{}>",
-                            element.tag
-                        )));
-                    }
-                    append_element(&mut stack, &mut root, element)?;
-                }
-                Ok(Event::Eof) => break,
-                Ok(Event::Decl(_) | Event::Comment(_) | Event::CData(_) | Event::DocType(_)) => {}
-                Ok(_) => {}
-                Err(error) => return Err(DeclarativeError::Xml(error.to_string())),
-            }
-        }
-
-        if !stack.is_empty() {
-            return Err(DeclarativeError::Xml("unclosed element".into()));
-        }
-        let mut root =
-            root.ok_or_else(|| DeclarativeError::Xml("document has no root element".into()))?;
-        let mut next_key = 0u64;
-        let mut pending = vec![&mut root];
-        while let Some(element) = pending.pop() {
-            element.source_key = Some(SourceElementKey::new(next_key));
-            next_key = next_key.checked_add(1).ok_or_else(|| {
-                DeclarativeError::Xml("source element key space exhausted".into())
-            })?;
-            pending.extend(element.children.iter_mut().rev());
-        }
+    /// 解析内存中的 XML 并展开 `<Include src="..."/>` 片段，统一执行节点数、深度与循环引用预算。
+    pub fn parse_with_includes<F>(source: &str, mut resolver: F) -> Result<Self, DeclarativeError>
+    where
+        F: FnMut(&str) -> Result<String, String>,
+    {
+        let mut count = 0usize;
+        let mut root = parse_root_element(source, &mut count, 0)?;
+        let mut active_stack = Vec::<String>::new();
+        expand_includes(&mut root, &mut resolver, &mut active_stack, &mut count, 0)?;
+        assign_source_keys(&mut root)?;
         Ok(Self { root })
     }
 
@@ -168,6 +115,135 @@ impl UiDocument {
     pub fn load(path: impl AsRef<Path>) -> Result<Self, DeclarativeError> {
         Self::parse(&fs::read_to_string(path)?)
     }
+}
+
+fn parse_root_element(
+    source: &str,
+    element_count: &mut usize,
+    base_depth: usize,
+) -> Result<UiElement, DeclarativeError> {
+    let mut reader = Reader::from_str(source);
+    reader.config_mut().trim_text(false);
+    let mut stack = Vec::<UiElement>::new();
+    let mut root = None;
+
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(event)) => {
+                check_parse_budget(*element_count, base_depth + stack.len())?;
+                *element_count += 1;
+                stack.push(parse_element(&reader, &event)?);
+            }
+            Ok(Event::Empty(event)) => {
+                check_parse_budget(*element_count, base_depth + stack.len())?;
+                *element_count += 1;
+                let element = parse_element(&reader, &event)?;
+                append_element(&mut stack, &mut root, element)?;
+            }
+            Ok(Event::Text(event)) => {
+                let decoded = event
+                    .decode()
+                    .map_err(|error| DeclarativeError::Xml(error.to_string()))?;
+                let unescaped = quick_xml::escape::unescape(&decoded)
+                    .map_err(|error| DeclarativeError::Xml(error.to_string()))?;
+                append_text(&mut stack, &unescaped)?;
+            }
+            Ok(Event::GeneralRef(event)) => {
+                let reference = event
+                    .decode()
+                    .map_err(|error| DeclarativeError::Xml(error.to_string()))?;
+                let resolved = resolve_reference(&reference)?;
+                append_text(&mut stack, &resolved)?;
+            }
+            Ok(Event::End(event)) => {
+                let Some(mut element) = stack.pop() else {
+                    return Err(DeclarativeError::Xml("unexpected closing tag".into()));
+                };
+                element.text = element.text.trim().to_string();
+                let closing = String::from_utf8_lossy(event.name().as_ref()).into_owned();
+                if element.tag != closing {
+                    return Err(DeclarativeError::Xml(format!(
+                        "closing tag </{closing}> does not match <{}>",
+                        element.tag
+                    )));
+                }
+                append_element(&mut stack, &mut root, element)?;
+            }
+            Ok(Event::Eof) => break,
+            Ok(Event::Decl(_) | Event::Comment(_) | Event::CData(_) | Event::DocType(_)) => {}
+            Ok(_) => {}
+            Err(error) => return Err(DeclarativeError::Xml(error.to_string())),
+        }
+    }
+
+    if !stack.is_empty() {
+        return Err(DeclarativeError::Xml("unclosed element".into()));
+    }
+    root.ok_or_else(|| DeclarativeError::Xml("document has no root element".into()))
+}
+
+fn expand_includes<F>(
+    element: &mut UiElement,
+    resolver: &mut F,
+    active_stack: &mut Vec<String>,
+    element_count: &mut usize,
+    depth: usize,
+) -> Result<(), DeclarativeError>
+where
+    F: FnMut(&str) -> Result<String, String>,
+{
+    if depth > MAX_DOCUMENT_DEPTH {
+        return Err(DeclarativeError::Xml(
+            "document node/depth budget exceeded".into(),
+        ));
+    }
+    if element.tag == "Include" {
+        if !element.children.is_empty() || !element.text.trim().is_empty() {
+            return Err(DeclarativeError::Xml(
+                "<Include> must be an empty element without children or text".into(),
+            ));
+        }
+        let src = element
+            .attribute("src")
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| DeclarativeError::Xml("<Include> requires a non-empty 'src' attribute".into()))?
+            .to_owned();
+        if active_stack.iter().any(|existing| existing == &src) {
+            return Err(DeclarativeError::Xml(format!(
+                "cyclic <Include> detected for '{src}'"
+            )));
+        }
+        let fragment = resolver(&src).map_err(|message| {
+            DeclarativeError::Xml(format!("failed to resolve <Include src=\"{src}\">: {message}"))
+        })?;
+        // 占位 <Include> 节点将被展开后的真实根节点替换，回收其 1 个节点计数。
+        *element_count = element_count.saturating_sub(1);
+        let mut included = parse_root_element(&fragment, element_count, depth)?;
+        active_stack.push(src);
+        let result = expand_includes(&mut included, resolver, active_stack, element_count, depth);
+        active_stack.pop();
+        result?;
+        *element = included;
+        return Ok(());
+    }
+    for child in &mut element.children {
+        expand_includes(child, resolver, active_stack, element_count, depth + 1)?;
+    }
+    Ok(())
+}
+
+fn assign_source_keys(root: &mut UiElement) -> Result<(), DeclarativeError> {
+    let mut next_key = 0u64;
+    let mut pending = vec![root];
+    while let Some(element) = pending.pop() {
+        element.source_key = Some(SourceElementKey::new(next_key));
+        next_key = next_key
+            .checked_add(1)
+            .ok_or_else(|| DeclarativeError::Xml("source element key space exhausted".into()))?;
+        pending.extend(element.children.iter_mut().rev());
+    }
+    Ok(())
 }
 
 /// 在接受新节点前检查节点数和栈深度，防止外部 XML 无界展开。

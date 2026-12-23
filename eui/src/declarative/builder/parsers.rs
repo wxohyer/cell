@@ -37,6 +37,7 @@ pub(super) fn parse_metadata<'a>(
             Some("checked") => BindingProperty::Checked,
             Some("selected") => BindingProperty::Selected,
             Some("icon-ref") => BindingProperty::IconRef,
+            Some("open") => BindingProperty::Open,
             Some(value) => {
                 return Err(build_error(
                     element,

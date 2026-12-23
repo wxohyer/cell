@@ -2,25 +2,27 @@
 //! 将 `ui/shell.eui.xml`、由 `registry.rs` 派生的 9 分组侧边栏导航 XML、
 //! 内置图标画廊片段以及 13 个独立的 `ui/pages/*.eui.xml` 页面装配为完整的 EUI 声明式文档。
 
+use eui::UiDocument;
+
 use crate::registry::{CATEGORIES, PageStatus, entries_in_category};
 
 pub const STUDIO_CSS: &str = include_str!("../ui/studio.eui.css");
 const SHELL_XML: &str = include_str!("../ui/shell.eui.xml");
 
-const PAGE_XMLS: &[(&str, &str)] = &[
-    ("overview/components", include_str!("../ui/pages/overview.eui.xml")),
-    ("overview/design-language", include_str!("../ui/pages/design_language.eui.xml")),
-    ("general/button", include_str!("../ui/pages/button.eui.xml")),
-    ("general/icon", include_str!("../ui/pages/icon.eui.xml")),
-    ("data-entry/text-input", include_str!("../ui/pages/text_input.eui.xml")),
-    ("data-entry/select", include_str!("../ui/pages/select.eui.xml")),
-    ("data-entry/checkbox", include_str!("../ui/pages/checkbox.eui.xml")),
-    ("data-entry/switch", include_str!("../ui/pages/switch.eui.xml")),
-    ("data-entry/slider", include_str!("../ui/pages/slider.eui.xml")),
-    ("data-display/plot", include_str!("../ui/pages/plot.eui.xml")),
-    ("feedback/progress", include_str!("../ui/pages/progress.eui.xml")),
-    ("feedback/message", include_str!("../ui/pages/message.eui.xml")),
-    ("feedback/modal", include_str!("../ui/pages/modal.eui.xml")),
+const PAGE_INCLUDES: &[(&str, &str)] = &[
+    ("pages/overview.eui.xml", include_str!("../ui/pages/overview.eui.xml")),
+    ("pages/design_language.eui.xml", include_str!("../ui/pages/design_language.eui.xml")),
+    ("pages/button.eui.xml", include_str!("../ui/pages/button.eui.xml")),
+    ("pages/icon.eui.xml", include_str!("../ui/pages/icon.eui.xml")),
+    ("pages/text_input.eui.xml", include_str!("../ui/pages/text_input.eui.xml")),
+    ("pages/select.eui.xml", include_str!("../ui/pages/select.eui.xml")),
+    ("pages/checkbox.eui.xml", include_str!("../ui/pages/checkbox.eui.xml")),
+    ("pages/switch.eui.xml", include_str!("../ui/pages/switch.eui.xml")),
+    ("pages/slider.eui.xml", include_str!("../ui/pages/slider.eui.xml")),
+    ("pages/plot.eui.xml", include_str!("../ui/pages/plot.eui.xml")),
+    ("pages/progress.eui.xml", include_str!("../ui/pages/progress.eui.xml")),
+    ("pages/message.eui.xml", include_str!("../ui/pages/message.eui.xml")),
+    ("pages/modal.eui.xml", include_str!("../ui/pages/modal.eui.xml")),
 ];
 
 /// 精选内置图标（全部来自 `cell_icons::builtin` 真实清单）
@@ -118,19 +120,20 @@ fn build_icon_gallery_xml() -> String {
     xml
 }
 
-/// 装配最终声明式 XML 文档（外壳 + 侧边栏 + 13 个页面 + 图标画廊）。
-pub fn assemble_document() -> String {
+/// 使用 `UiDocument::parse_with_includes` 装配声明式文档树（外壳 + 侧边栏 + 13 个页面 + 图标画廊）。
+pub fn assemble_document() -> UiDocument {
     let sidebar = build_sidebar_xml();
     let icon_gallery = build_icon_gallery_xml();
-    let mut pages = String::with_capacity(64 * 1024);
-    for (_, raw_page) in PAGE_XMLS {
-        let expanded = raw_page.replace("<!--__ICON_GALLERY__-->", &icon_gallery);
-        pages.push_str(&expanded);
-        pages.push('\n');
-    }
-    SHELL_XML
-        .replace("<!--__SIDEBAR_NAV__-->", &sidebar)
-        .replace("<!--__PAGE_TABS__-->", &pages)
+    UiDocument::parse_with_includes(SHELL_XML, |src| {
+        if src == "virtual/sidebar" {
+            return Ok(sidebar.clone());
+        }
+        if let Some((_, raw_page)) = PAGE_INCLUDES.iter().find(|(name, _)| *name == src) {
+            return Ok(raw_page.replace("<!--__ICON_GALLERY__-->", &icon_gallery));
+        }
+        Err(format!("unknown studio include '{src}'"))
+    })
+    .expect("EUI Studio declarative document includes must resolve cleanly")
 }
 
 /// 返回 DemoCard「复制 XML / 复制 Rust」按钮对应的完整片段。

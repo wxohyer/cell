@@ -681,6 +681,12 @@ pub trait EuiApplication: 'static {
         false
     }
 
+    /// Notifies the application when the host OS reports its initial or updated
+    /// light/dark appearance. Return `true` when the UI theme changed and needs redraw.
+    fn on_system_theme_changed(&mut self, _mode: eui::ThemeMode) -> bool {
+        false
+    }
+
     /// Returns a one-shot screenshot capture request to fulfill on the next rendered frame.
     #[cfg(not(target_arch = "wasm32"))]
     fn take_screenshot_request(&mut self) -> Option<HostScreenshotRequest> {

@@ -44,7 +44,7 @@
         <Frame class="sidebar-frame">
           <ScrollView id="sidebar-scroll" class="sidebar-scroll">
             <VBox class="sidebar">
-              <!--__SIDEBAR_NAV__-->
+              <Include src="virtual/sidebar"/>
             </VBox>
           </ScrollView>
         </Frame>
@@ -52,7 +52,19 @@
 
       <Center>
         <TabView id="page-tabs" class="page-tabs" tab-bar="hidden" selected="0">
-          <!--__PAGE_TABS__-->
+          <Include src="pages/overview.eui.xml"/>
+          <Include src="pages/design_language.eui.xml"/>
+          <Include src="pages/button.eui.xml"/>
+          <Include src="pages/icon.eui.xml"/>
+          <Include src="pages/text_input.eui.xml"/>
+          <Include src="pages/select.eui.xml"/>
+          <Include src="pages/checkbox.eui.xml"/>
+          <Include src="pages/switch.eui.xml"/>
+          <Include src="pages/slider.eui.xml"/>
+          <Include src="pages/plot.eui.xml"/>
+          <Include src="pages/progress.eui.xml"/>
+          <Include src="pages/message.eui.xml"/>
+          <Include src="pages/modal.eui.xml"/>
         </TabView>
       </Center>
     </DockPanel>
@@ -61,8 +73,8 @@
   <!-- 全局轻提示队列 -->
   <Message id="studio-message" class="message-host" duration="3.2" max-count="5" top="76"/>
 
-  <!-- Modal 演示浮层（全部声明式定义，由反馈/对话框页面按钮控制显隐） -->
-  <Modal id="demo-modal-basic" open="false" dismiss-on-background="true" dismiss-on-escape="true">
+  <!-- Modal 演示浮层（全部声明式定义，由 ViewModel 双向绑定控制显隐） -->
+  <Modal id="demo-modal-basic" open="false" bind="modal.basic.open" dismiss-on-background="true" dismiss-on-escape="true">
     <Frame class="modal-card">
       <VBox class="modal-body">
         <HBox class="modal-header">
@@ -70,7 +82,7 @@
           <Button type="text" size="small" text="关闭" on-click="modal:close:basic"/>
         </HBox>
         <Divider orientation="horizontal"/>
-        <Label class="body-text" text="这是一个完全由声明式 XML 定义的阻塞式模态对话框。打开后会自动建立焦点域并阻断背景交互，支持点击遮罩或按 Escape 关闭。"/>
+        <Label class="body-text" text="这是一个完全由声明式 XML 定义的阻塞式模态对话框。打开后会自动建立焦点域并阻断背景交互，支持点击遮罩或按 Escape 关闭并自动回写 ViewModel。"/>
         <Label class="muted-text" text="提示：切换顶部 Light / Dark 主题或紧凑密度时，对话框会自动继承当前 Theme Token。"/>
         <HBox class="modal-footer">
           <Button type="default" text="取消" on-click="modal:close:basic"/>
@@ -80,7 +92,7 @@
     </Frame>
   </Modal>
 
-  <Modal id="demo-modal-confirm" open="false" dismiss-on-background="true" dismiss-on-escape="true">
+  <Modal id="demo-modal-confirm" open="false" bind="modal.confirm.open" dismiss-on-background="true" dismiss-on-escape="true">
     <Frame class="modal-card">
       <VBox class="modal-body">
         <HBox class="modal-header">
@@ -96,7 +108,7 @@
     </Frame>
   </Modal>
 
-  <Modal id="demo-modal-locked" open="false" dismiss-on-background="false" dismiss-on-escape="false">
+  <Modal id="demo-modal-locked" open="false" bind="modal.locked.open" dismiss-on-background="false" dismiss-on-escape="false">
     <Frame class="modal-card">
       <VBox class="modal-body">
         <Label class="modal-title" text="强制确认对话框（禁用背景与 Esc 关闭）"/>

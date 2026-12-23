@@ -137,10 +137,28 @@ impl Icon {
     }
     /// 记录显式图标规格并更新逻辑尺寸，随后请求布局。
     pub fn size(mut self, size: crate::IconSize) -> Self {
-        self.explicit_size = Some(size.pixels() as f32);
-        self.style.size = size.pixels() as f32;
-        self.layout_dirty = true;
+        self.set_icon_size(size);
         self
+    }
+    /// 运行时设置显式图标逻辑边长（像素），变化时请求重新布局与绘制。
+    pub fn set_size(&mut self, size: f32) {
+        if !size.is_finite() || size <= 0.0 {
+            return;
+        }
+        self.explicit_size = Some(size);
+        if (self.style.size - size).abs() > f32::EPSILON {
+            self.style.size = size;
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+    /// 运行时按语义规格设置图标尺寸。
+    pub fn set_icon_size(&mut self, size: crate::IconSize) {
+        self.set_size(size.pixels() as f32);
+    }
+    /// 返回当前生效的图标逻辑尺寸（像素）。
+    pub fn current_size(&self) -> f32 {
+        self.style.size
     }
     /// 返回控件的稳定运行身份。
     pub fn id(&self) -> WidgetId {

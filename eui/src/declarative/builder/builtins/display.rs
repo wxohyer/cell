@@ -904,7 +904,7 @@ pub(in crate::declarative::builder) fn descriptions_parameters(
             return Err(build_error(item, "Descriptions item budget exceeded"));
         }
         for field in item.attributes.keys() {
-            if !matches!(field.as_str(), "key" | "label" | "text" | "span") {
+            if !matches!(field.as_str(), "key" | "label" | "text" | "bind" | "format" | "span") {
                 return Err(build_error(
                     item,
                     format!("unsupported DescriptionItem attribute '{field}'"),
@@ -929,13 +929,17 @@ pub(in crate::declarative::builder) fn descriptions_parameters(
             ));
         }
         let text = item.attribute("text");
-        if !item.text.trim().is_empty()
-            || (text.is_some() && !item.children.is_empty())
-            || (text.is_none() && item.children.len() != 1)
-        {
+        let bind = item.attribute("bind");
+        if bind.is_some_and(|path| path.trim().is_empty()) {
+            return Err(build_error(item, "DescriptionItem bind path must be nonempty"));
+        }
+        let sources = usize::from(text.is_some())
+            + usize::from(bind.is_some())
+            + usize::from(!item.children.is_empty());
+        if !item.text.trim().is_empty() || sources != 1 || (!item.children.is_empty() && item.children.len() != 1) {
             return Err(build_error(
                 item,
-                "DescriptionItem requires text or exactly one Widget child",
+                "DescriptionItem requires exactly one of text, bind, or a single Widget child",
             ));
         }
         bytes = bytes.saturating_add(key.len() + label.len() + text.map_or(0, str::len));
@@ -1009,6 +1013,21 @@ impl Builder<'_> {
             let label = item.attribute("label").unwrap_or("");
             let mut value = if let Some(text) = item.attribute("text") {
                 DescriptionItem::text(key, label, text)
+            } else if let Some(bind_path) = item.attribute("bind") {
+                let mut bound_label = Label::new("");
+                if let Some(format) = item.attribute("format") {
+                    bound_label
+                        .try_set_format(format)
+                        .map_err(|message| build_error(item, message))?;
+                }
+                let widget_id = bound_label.id();
+                self.bindings.push(UiBinding {
+                    widget: widget_id,
+                    path: bind_path.to_owned(),
+                    property: BindingProperty::Text,
+                });
+                self.binding_adapters.insert(widget_id, label_binding());
+                DescriptionItem::new(key, label, Box::new(bound_label))
             } else {
                 DescriptionItem::new(key, label, self.build_element(&item.children[0])?)
             };

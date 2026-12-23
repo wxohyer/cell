@@ -838,10 +838,10 @@ impl WidgetFactoryRegistry {
         );
         builtin!(
             "Modal",
-            None,
-            None,
+            Some(BindingProperty::Open),
+            Some(modal_binding()),
             build_modal,
-            &["open", "dismiss-on-background", "dismiss-on-escape"],
+            &["open", "bind", "dismiss-on-background", "dismiss-on-escape"],
             &[Dismissed],
             Single
         );

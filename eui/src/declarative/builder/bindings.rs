@@ -916,6 +916,46 @@ pub(super) fn segmented_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(apply_segmented_binding, standard_binding_value_from_action)
 }
 
+/// 将 Open 布尔模型值静默投影到 Modal；不触发 Dismissed。
+pub(super) fn apply_modal_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Open {
+        return false;
+    }
+    let Some(open) = value.as_bool() else {
+        return false;
+    };
+    let Some(modal) = widget.as_any_mut().downcast_mut::<Modal>() else {
+        return false;
+    };
+    if modal.is_open() == open {
+        return false;
+    }
+    modal.set_open(open);
+    true
+}
+
+/// 当用户通过遮罩点击或 Escape 关闭 Modal 时，将 false 回收写回 ViewModel。
+pub(super) fn modal_binding_value_from_action(
+    _widget: &dyn Widget,
+    property: BindingProperty,
+    action: &crate::widgets::UiAction,
+) -> Option<UiValue> {
+    if property == BindingProperty::Open && action.kind == UiActionKind::Dismissed {
+        Some(UiValue::Bool(false))
+    } else {
+        None
+    }
+}
+
+/// 组合 Modal 打开状态投影与 Dismissed 回收，实现浮层双向绑定。
+pub(super) fn modal_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(apply_modal_binding, modal_binding_value_from_action)
+}
+
 #[cfg(test)]
 mod text_input_tests {
     use crate::widgets::widget::{BoundedSemanticsWidget, ClipboardWidget};

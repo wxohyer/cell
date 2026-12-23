@@ -4,7 +4,7 @@
 pub(super) struct UiFontPreparation {
     error: Option<eui::FontLoadError>,
     recovery_attempted: bool,
-    pub(super) deferred_upload: Option<eui::SharedUiMesh>,
+    pub(super) deferred_upload: Option<(eui::SharedUiMesh, Option<eui::SharedUiMesh>)>,
     replacement_prepared: bool,
 }
 impl UiFontPreparation {
@@ -115,7 +115,7 @@ mod tests {
             &mut self.runtime
         }
         fn process_frame(&mut self, frame: eui::UiFrame, _: Vec2) -> crate::FrameOutput {
-            crate::FrameOutput::new(frame.mesh, frame.mesh_changed)
+            crate::FrameOutput::with_overlay(frame.mesh, frame.overlay_mesh, frame.mesh_changed)
         }
         fn suspended_ui_window_focus(&mut self, focused: bool) {
             self.focus.push(focused);

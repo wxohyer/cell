@@ -443,7 +443,17 @@ pub(super) fn dispatch_capture_phase(
         path[depth + 1],
         event,
         bounded_edge(scratch, path[depth], path[depth + 1]),
-        |child| dispatch_capture_phase(child, path, depth + 1, event, frame, scratch, child_translation),
+        |child| {
+            dispatch_capture_phase(
+                child,
+                path,
+                depth + 1,
+                event,
+                frame,
+                scratch,
+                child_translation,
+            )
+        },
     ) {
         return stopped;
     }
@@ -472,7 +482,17 @@ pub(super) fn dispatch_target_phase(
             path[depth + 1],
             event,
             bounded_edge(scratch, path[depth], path[depth + 1]),
-            |child| dispatch_target_phase(child, path, depth + 1, event, frame, scratch, child_translation),
+            |child| {
+                dispatch_target_phase(
+                    child,
+                    path,
+                    depth + 1,
+                    event,
+                    frame,
+                    scratch,
+                    child_translation,
+                )
+            },
         ) && halted
         {
             return true;
@@ -537,7 +557,17 @@ pub(super) fn dispatch_bubble_phase(
             path[depth + 1],
             event,
             bounded_edge(scratch, path[depth], path[depth + 1]),
-            |child| dispatch_bubble_phase(child, path, depth + 1, event, frame, scratch, child_translation),
+            |child| {
+                dispatch_bubble_phase(
+                    child,
+                    path,
+                    depth + 1,
+                    event,
+                    frame,
+                    scratch,
+                    child_translation,
+                )
+            },
         )
         .unwrap_or(false);
     }
@@ -603,7 +633,13 @@ pub(super) fn event_with_translation(event: &UiEvent, translation: Vec2) -> UiEv
     local
 }
 
-pub(super) fn merge_event_output(frame: &mut UiFrame, scratch: &mut FrameRoutingScratch, output: EventOutput, owner: WidgetId, event: &UiEvent) {
+pub(super) fn merge_event_output(
+    frame: &mut UiFrame,
+    scratch: &mut FrameRoutingScratch,
+    output: EventOutput,
+    owner: WidgetId,
+    event: &UiEvent,
+) {
     if crate::input_diagnostics::enabled() {
         for action in output.actions.iter().take(64) {
             crate::input_diagnostics::emit(
@@ -692,7 +728,12 @@ pub(super) fn dismiss_overlay_entry(
     true
 }
 
-pub(super) fn merge_widget_update(frame: &mut UiFrame, scratch: &mut FrameRoutingScratch, output: WidgetUpdate, widget_id: WidgetId) {
+pub(super) fn merge_widget_update(
+    frame: &mut UiFrame,
+    scratch: &mut FrameRoutingScratch,
+    output: WidgetUpdate,
+    widget_id: WidgetId,
+) {
     if scratch.clipboard_intents.is_empty()
         && let Some(text) = &output.clipboard_text
     {
@@ -868,6 +909,41 @@ fn hit_result(
     ancestor_disabled: bool,
     pending_surface: Option<(WidgetId, Rect)>,
 ) -> HitResult {
+    let mut path = Vec::new();
+    match hit_result_reversed(
+        widget,
+        position,
+        translation,
+        block_disabled,
+        ancestor_disabled,
+        pending_surface,
+        &mut path,
+    ) {
+        HitOutcome::Target => {
+            path.reverse();
+            HitResult::Target(path)
+        }
+        HitOutcome::Blocked => HitResult::Blocked,
+        HitOutcome::Miss => HitResult::Miss,
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum HitOutcome {
+    Miss,
+    Target,
+    Blocked,
+}
+
+fn hit_result_reversed(
+    widget: &dyn Widget,
+    position: Vec2,
+    translation: Vec2,
+    block_disabled: bool,
+    ancestor_disabled: bool,
+    pending_surface: Option<(WidgetId, Rect)>,
+    out_path: &mut Vec<WidgetId>,
+) -> HitOutcome {
     let state = widget.widget_state();
     let local_position = position - translation;
     let behavior = widget.hit_test_behavior();
@@ -876,63 +952,85 @@ fn hit_result(
         || behavior == crate::HitTestBehavior::None
         || !rect_contains(state.bounds, local_position)
     {
-        return HitResult::Miss;
+        return HitOutcome::Miss;
     }
     let block_disabled = block_disabled || widget.blocks_disabled_descendants();
     let disabled = ancestor_disabled || !state.enabled;
     if disabled && !block_disabled {
-        return HitResult::Miss;
+        return HitOutcome::Miss;
     }
     if disabled && behavior == crate::HitTestBehavior::SelfAndChildren {
-        return HitResult::Blocked;
+        return HitOutcome::Blocked;
     }
     if let Some((owner, surface)) = pending_surface
         && widget.id() == owner
     {
         return if rect_contains(surface, local_position) {
-            HitResult::Target(vec![owner])
+            out_path.push(owner);
+            HitOutcome::Target
         } else {
-            HitResult::Miss
+            HitOutcome::Miss
         };
     }
     if widget.captures_pointer_before_children(local_position) {
-        return HitResult::Target(vec![widget.id()]);
+        out_path.push(widget.id());
+        return HitOutcome::Target;
     }
 
-    let mut result = HitResult::Miss;
+    let mut outcome = HitOutcome::Miss;
+    let mut best_path = Vec::new();
+    let mut probe_path = Vec::new();
     if widget
         .hit_test_children_clip()
         .is_none_or(|clip| rect_contains(clip, local_position))
     {
         let child_translation = translation + widget.children_translation();
-        widget.visit_children(&mut |child| match hit_result(
-            child,
-            position,
-            child_translation,
-            block_disabled,
-            disabled,
-            pending_surface,
-        ) {
-            HitResult::Target(mut path) => {
-                path.insert(0, widget.id());
-                result = HitResult::Target(path);
+        widget.visit_children(&mut |child| {
+            probe_path.clear();
+            match hit_result_reversed(
+                child,
+                position,
+                child_translation,
+                block_disabled,
+                disabled,
+                pending_surface,
+                &mut probe_path,
+            ) {
+                HitOutcome::Target => {
+                    std::mem::swap(&mut best_path, &mut probe_path);
+                    outcome = HitOutcome::Target;
+                }
+                HitOutcome::Blocked => {
+                    best_path.clear();
+                    outcome = HitOutcome::Blocked;
+                }
+                HitOutcome::Miss => {}
             }
-            HitResult::Blocked => result = HitResult::Blocked,
-            HitResult::Miss => {}
         });
     }
-    if !matches!(result, HitResult::Miss) {
-        return result;
-    }
-
-    if behavior == crate::HitTestBehavior::ChildrenOnly {
-        HitResult::Miss
-    } else {
-        HitResult::Target(vec![widget.id()])
+    match outcome {
+        HitOutcome::Target => {
+            out_path.append(&mut best_path);
+            out_path.push(widget.id());
+            HitOutcome::Target
+        }
+        HitOutcome::Blocked => HitOutcome::Blocked,
+        HitOutcome::Miss => {
+            if behavior == crate::HitTestBehavior::ChildrenOnly {
+                HitOutcome::Miss
+            } else {
+                out_path.push(widget.id());
+                HitOutcome::Target
+            }
+        }
     }
 }
 
-fn bounded_edge(scratch: &FrameRoutingScratch, parent: WidgetId, child: WidgetId) -> Option<Option<usize>> {
+fn bounded_edge(
+    scratch: &FrameRoutingScratch,
+    parent: WidgetId,
+    child: WidgetId,
+) -> Option<Option<usize>> {
     scratch.bounded_semantics_edges.as_ref().map(|edges| {
         edges
             .iter()
@@ -999,7 +1097,7 @@ mod overlay_dismissal_conformance_tests {
                 })
                 .unwrap();
             let mut output = UiFrame::default();
-        let mut scratch = FrameRoutingScratch::default();
+            let mut scratch = FrameRoutingScratch::default();
             assert!(!dismiss_overlay_entry(
                 scene.root.as_mut(),
                 &scene.widget_index,
@@ -1094,7 +1192,7 @@ mod overlay_dismissal_conformance_tests {
                 })
                 .unwrap();
             let mut output = UiFrame::default();
-        let mut scratch = FrameRoutingScratch::default();
+            let mut scratch = FrameRoutingScratch::default();
             assert!(!dismiss_overlay_entry(
                 scene.root.as_mut(),
                 &scene.widget_index,

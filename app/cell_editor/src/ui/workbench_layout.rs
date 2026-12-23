@@ -62,10 +62,21 @@ impl LayoutRestore {
             };
         }
         Some(merge!(
-            primary_side, panel_position, title_bar_visible, activity_bar_visible,
-            primary_side_bar_visible, secondary_side_bar_visible, panel_visible,
-            panel_maximized, status_bar_visible, layout_controls_visible, centered_layout,
-            primary_side_bar_size, secondary_side_bar_size, panel_size, centered_editor_width,
+            primary_side,
+            panel_position,
+            title_bar_visible,
+            activity_bar_visible,
+            primary_side_bar_visible,
+            secondary_side_bar_visible,
+            panel_visible,
+            panel_maximized,
+            status_bar_visible,
+            layout_controls_visible,
+            centered_layout,
+            primary_side_bar_size,
+            secondary_side_bar_size,
+            panel_size,
+            centered_editor_width,
         ))
     }
 }
@@ -89,13 +100,18 @@ impl LayoutWrites {
         // The initial write and one automatic retry may run during editing.
         // A final close attempt may retry the same still-unsaved layout once.
         let limit = if closing { 3 } else { 2 };
-        !self.failed.as_ref().is_some_and(|(failed, attempts)| {
-            failed == layout && *attempts >= limit
-        })
+        !self
+            .failed
+            .as_ref()
+            .is_some_and(|(failed, attempts)| failed == layout && *attempts >= limit)
     }
 
     fn queued(&mut self, generation: u64, layout: WorkbenchLayoutState) {
-        if self.failed.as_ref().is_some_and(|(failed, _)| failed != &layout) {
+        if self
+            .failed
+            .as_ref()
+            .is_some_and(|(failed, _)| failed != &layout)
+        {
             self.failed = None;
         }
         // An earlier coalesced write may already have reached storage.
@@ -104,7 +120,9 @@ impl LayoutWrites {
     }
 
     fn record_failure(&mut self, layout: WorkbenchLayoutState) {
-        let attempts = self.failed.as_ref()
+        let attempts = self
+            .failed
+            .as_ref()
             .filter(|(failed, _)| failed == &layout)
             .map_or(1, |(_, attempts)| attempts.saturating_add(1));
         self.failed = Some((layout, attempts));
@@ -116,7 +134,11 @@ impl LayoutWrites {
         }
         let (_, layout) = self.pending.take().unwrap();
         if success {
-            if self.failed.as_ref().is_some_and(|(failed, _)| failed == &layout) {
+            if self
+                .failed
+                .as_ref()
+                .is_some_and(|(failed, _)| failed == &layout)
+            {
                 self.failed = None;
             }
             self.confirmed = Some(layout);
@@ -266,7 +288,8 @@ impl CellEditor {
     }
 
     fn collect_workbench_layout_write(&mut self) {
-        if let Some((generation, success)) = self.project_controller.take_workbench_layout_completion()
+        if let Some((generation, success)) =
+            self.project_controller.take_workbench_layout_completion()
         {
             self.workbench_layout.writes.complete(generation, success);
         }
@@ -275,9 +298,12 @@ impl CellEditor {
     pub(super) fn flush_workbench_layout_on_close(&mut self) -> bool {
         self.poll_workbench_layout();
         if self.workbench_layout.reading
-            && self.project_controller.project_write_access_for_presentation()
+            && self
+                .project_controller
+                .project_write_access_for_presentation()
             && self.application_run_ui.graph_trial_canvas.is_none()
-            && self.workbench_layout_snapshot()
+            && self
+                .workbench_layout_snapshot()
                 .as_ref()
                 .zip(self.workbench_layout.restore.baseline.as_ref())
                 .is_some_and(|(current, baseline)| current != baseline)
@@ -288,13 +314,15 @@ impl CellEditor {
         self.persist_workbench_layout(false);
         #[cfg(not(target_arch = "wasm32"))]
         if self.workbench_layout.writes.pending.is_some() {
-            self.project_controller.flush_workspace_preferences_for_close();
+            self.project_controller
+                .flush_workspace_preferences_for_close();
         }
         self.persist_workbench_layout(true);
         self.project_controller.request_workspace_preference_flush();
         #[cfg(not(target_arch = "wasm32"))]
         if self.workbench_layout.writes.pending.is_some() {
-            self.project_controller.flush_workspace_preferences_for_close();
+            self.project_controller
+                .flush_workspace_preferences_for_close();
             self.collect_workbench_layout_write();
         }
         true
@@ -432,12 +460,16 @@ mod tests {
             let deadline = Instant::now() + Duration::from_secs(5);
             loop {
                 app.poll_workbench_layout();
-                if app.workbench_layout.binding == Some(app.project_controller.application_session_generation())
+                if app.workbench_layout.binding
+                    == Some(app.project_controller.application_session_generation())
                     && !app.workbench_layout.reading
                 {
                     return;
                 }
-                assert!(Instant::now() < deadline, "project layout read did not settle");
+                assert!(
+                    Instant::now() < deadline,
+                    "project layout read did not settle"
+                );
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
@@ -446,10 +478,11 @@ mod tests {
         let root = temp.path().join("Layout.cell");
         let open = || ProjectSelection::NativePath(root.to_string_lossy().into_owned());
         let editor = || {
-            let mut app = CellEditor::new_with_platform(
-                PlatformCapabilities::for_platform(PlatformKind::Windows),
-            );
-            app.project_controller.set_user_state_root_for_test(temp.path().join("state"));
+            let mut app = CellEditor::new_with_platform(PlatformCapabilities::for_platform(
+                PlatformKind::Windows,
+            ));
+            app.project_controller
+                .set_user_state_root_for_test(temp.path().join("state"));
             app
         };
         let mut app = editor();
@@ -469,7 +502,10 @@ mod tests {
         for _ in 0..2 {
             app.persist_workbench_layout(false);
             assert!(app.workbench_layout.writes.pending.is_some());
-            assert!(app.project_controller.flush_workspace_preferences_for_close());
+            assert!(
+                app.project_controller
+                    .flush_workspace_preferences_for_close()
+            );
         }
         app.persist_workbench_layout(false);
         assert!(app.workbench_layout.writes.pending.is_none());
@@ -487,7 +523,10 @@ mod tests {
         settle(&mut reopened, Some(opened));
         wait_for_layout(&mut reopened);
         assert_eq!(
-            reopened.workbench_layout_snapshot().unwrap().centered_layout,
+            reopened
+                .workbench_layout_snapshot()
+                .unwrap()
+                .centered_layout,
             centered
         );
     }

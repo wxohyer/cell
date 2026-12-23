@@ -1020,7 +1020,7 @@ impl super::EuiApplication for ImageRetirementProbe {
         &mut self.runtime
     }
     fn process_frame(&mut self, frame: eui::UiFrame, _: Vec2) -> super::FrameOutput {
-        super::FrameOutput::new(frame.mesh, frame.mesh_changed)
+        super::FrameOutput::with_overlay(frame.mesh, frame.overlay_mesh, frame.mesh_changed)
     }
     fn retire_external_images(
         &mut self,

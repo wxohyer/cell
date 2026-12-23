@@ -254,15 +254,15 @@ async fn read_blueprint_reference(
     }
     // 按宿主资源类型解析当前蓝图槽位的资源绑定，支持纯蓝图及 UI/场景/预制体内嵌蓝图
     let reference = match owner_kind {
-        EditorKind::Blueprint => blueprint_editor::program_document::decode_program(
-            &own.document.bytes,
-        )
-        .map_err(|e| e.to_string())?
-        .attachment
-        .slot
-        .resources
-        .get(&binding)
-        .cloned(),
+        EditorKind::Blueprint => {
+            blueprint_editor::program_document::decode_program(&own.document.bytes)
+                .map_err(|e| e.to_string())?
+                .attachment
+                .slot
+                .resources
+                .get(&binding)
+                .cloned()
+        }
         EditorKind::Ui => ui_editor::UiProjectAdapter::new()
             .decode_layout(&own.document.bytes)
             .map_err(|e| e.to_string())?
@@ -411,7 +411,10 @@ async fn read_blueprint_reference(
             let prefab = scene_editor::PrefabProjectAdapter::new()
                 .decode(&target.1)
                 .map_err(|e| e.to_string())?;
-            let attachment = prefab.scene.attachment.ok_or("目标预制体尚未配置蓝图逻辑")?;
+            let attachment = prefab
+                .scene
+                .attachment
+                .ok_or("目标预制体尚未配置蓝图逻辑")?;
             let main = attachment
                 .inline_definition()
                 .and_then(|definition| definition.main_event_graph);
@@ -608,7 +611,11 @@ impl CellEditor {
                 .runtime_mut()
                 .scene_mut()
                 .with_widget_mut(modal, |widget| {
-                    widget.as_any_mut().downcast_mut::<eui::Modal>().unwrap().set_visible(false);
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::Modal>()
+                        .unwrap()
+                        .set_visible(false);
                 });
         }
         self.shared_event_navigation.views = None;
@@ -657,7 +664,12 @@ impl CellEditor {
                 return Err("暂停游标属于其他调用".into());
             }
             let source = target.code_source.ok_or("暂停调用没有冻结代码来源")?;
-            (source, target.endpoint_source, cursor.source, cursor.runtime_node)
+            (
+                source,
+                target.endpoint_source,
+                cursor.source,
+                cursor.runtime_node,
+            )
         };
         let node = location.node.ok_or("暂停位置没有作者节点")?;
         if let Some(canvas) = &self.application_run_ui.graph_trial_canvas
@@ -856,9 +868,12 @@ impl CellEditor {
             }) == Some(true)
         });
         let valid_surface = if navigation.trial_canvas {
-            self.application_run_ui.graph_trial_canvas.as_ref().is_some_and(|canvas| {
-                canvas.views.debug_canvas_widget() == navigation.views.debug_canvas_widget()
-            })
+            self.application_run_ui
+                .graph_trial_canvas
+                .as_ref()
+                .is_some_and(|canvas| {
+                    canvas.views.debug_canvas_widget() == navigation.views.debug_canvas_widget()
+                })
         } else if let Some(context) = navigation.author_context {
             self.project_controller.blueprint_edit_context() == Some(context)
                 && self.debug_author_canvas_visible()

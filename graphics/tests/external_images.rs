@@ -41,6 +41,7 @@ fn glyph(builder: &mut UiMeshBuilder) {
         color: Color32::white(),
         clip_min: Vec2::ZERO,
         clip_max: Vec2::splat(20.0),
+        clip_radius: 0.0,
     });
 }
 

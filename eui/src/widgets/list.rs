@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::{
     UiAction, UiActionKind, UiActionValue,
-    visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
+    visual::{lerp_color, multiply_alpha},
     widget::{
         EventState, SemanticsRole, Widget, WidgetId, WidgetInvalidation, WidgetSemantics,
         WidgetUpdate, estimate_text_size,
@@ -85,6 +85,12 @@ pub struct ListViewEvent {
     pub menu_requested: Option<ListItemId>,
 }
 
+#[derive(Clone, Debug, Default)]
+struct RowMeasuredText {
+    primary: super::visual::CachedMeasuredText,
+    secondary: super::visual::CachedMeasuredText,
+}
+
 /// 垂直排列的列表控件，支持选择、高亮与禁用项。
 #[derive(Clone, Debug)]
 pub struct ListView {
@@ -95,6 +101,7 @@ pub struct ListView {
     item_bounds: Vec<Rect>,
     text_origins: Vec<Vec2>,
     secondary_origins: Vec<Option<Vec2>>,
+    row_text_cache: std::cell::RefCell<Vec<RowMeasuredText>>,
     hovered: Option<usize>,
     selected: Option<usize>,
     pressed: bool,
@@ -137,6 +144,7 @@ impl ListView {
             item_bounds: Vec::new(),
             text_origins: Vec::new(),
             secondary_origins: Vec::new(),
+            row_text_cache: std::cell::RefCell::new(Vec::new()),
             hovered: None,
             selected: None,
             pressed: false,
@@ -608,15 +616,14 @@ impl Widget for ListView {
                 .and_then(|index| self.item_bounds.get(index))
                 .copied()
                 .unwrap_or(self.bounds);
-            let extent = self.style.focus_ring_gap + self.style.focus_ring_width * 0.5;
-            renderer.draw_rounded_rect_aa(
-                expand_rect(focus_bounds, extent),
-                expand_radii(self.style.corner_radii, extent),
-                None,
-                Some(StrokeStyle::new(
-                    multiply_alpha(self.style.focus_ring_color, self.motion.focus()),
-                    self.style.focus_ring_width,
-                )),
+            crate::widgets::visual::draw_focus_ring(
+                renderer,
+                focus_bounds,
+                self.style.corner_radii,
+                self.style.focus_ring_color,
+                self.style.focus_ring_width,
+                self.style.focus_ring_gap,
+                self.motion.focus(),
             );
         }
         if let Some(bg) = self.style.background {
@@ -634,8 +641,24 @@ impl Widget for ListView {
             );
         }
 
+        let mut row_cache = self.row_text_cache.borrow_mut();
+        if row_cache.len() != self.items.len() {
+            row_cache.resize_with(self.items.len(), RowMeasuredText::default);
+        }
+        let default_request = crate::FontRequest::default();
+        let default_options = crate::font::TextLayoutOptions::default();
+        let cull = !renderer.is_recording_widgets();
+        let cull_margin = Vec2::splat(32.0);
         for (index, item) in self.items.iter().enumerate() {
             if let Some(rect) = self.item_bounds.get(index).copied() {
+                if cull
+                    && !renderer.is_rect_visible(Rect::from_min_max(
+                        rect.min - cull_margin,
+                        rect.max + cull_margin,
+                    ))
+                {
+                    continue;
+                }
                 let mut highlight = if self.selected == Some(index) {
                     Some(self.style.selected_color)
                 } else if self.hovered == Some(index) {
@@ -720,24 +743,40 @@ impl Widget for ListView {
                         Vec2::new(menu.min.x, rect.max.y),
                     ));
                 }
-                renderer.draw_text(origin, &item.label, text_color, self.style.font_size, None);
+                if !item.label.is_empty()
+                    && let Ok(measured) = row_cache[index].primary.get_or_measure(
+                        renderer,
+                        &item.label,
+                        self.style.font_size,
+                        default_options,
+                        &default_request,
+                    )
+                {
+                    let _ = renderer.draw_measured_text(&measured, origin, text_color);
+                }
                 if menu.is_some() {
                     renderer.pop_clip();
                 }
                 if !item.menu
                     && let (Some(text), Some(origin)) =
                         (item.secondary.as_deref(), self.secondary_origins[index])
-                {
-                    renderer.draw_text(
-                        origin,
+                    && !text.is_empty()
+                    && let Ok(measured) = row_cache[index].secondary.get_or_measure(
+                        renderer,
                         text,
+                        self.style.secondary_font_size,
+                        default_options,
+                        &default_request,
+                    )
+                {
+                    let _ = renderer.draw_measured_text(
+                        &measured,
+                        origin,
                         if item.enabled {
                             self.style.secondary_text_color
                         } else {
                             self.style.disabled_text_color
                         },
-                        self.style.secondary_font_size,
-                        None,
                     );
                 }
             }
@@ -774,7 +813,11 @@ impl Widget for ListView {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if self.enabled && self.items.iter().any(|item| item.enabled) { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if self.enabled && self.items.iter().any(|item| item.enabled) {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             enabled: self.enabled,
             needs_frame: self.motion.is_active(),
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
@@ -783,13 +826,14 @@ impl Widget for ListView {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
 }
 
 impl crate::widgets::widget::BoundedSemanticsWidget for ListView {
-
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics {
             role: SemanticsRole::List,
@@ -1060,9 +1104,9 @@ impl ListView {
 
 #[cfg(test)]
 mod tests {
-    use crate::widgets::widget::WidgetExt;
     use super::*;
     use crate::widgets::PointerState;
+    use crate::widgets::widget::WidgetExt;
 
     #[test]
     fn list_uses_theme_metrics_secondary_text_and_full_width_rows() {
@@ -1121,5 +1165,30 @@ mod tests {
         list.advance_motion(0.06, MotionTheme::default());
         assert_eq!(list.invalidation(), WidgetInvalidation::Paint);
         assert!(list.needs_frame());
+    }
+
+    #[test]
+    fn list_view_culls_offscreen_rows_against_active_clip() {
+        let mut list = ListView::new();
+        let mut last_id = Uuid::nil();
+        for i in 0..40 {
+            last_id = list.add_item(ListItem::new(format!("Row {i}")));
+        }
+        list.layout(Vec2::ZERO, Vec2::new(240.0, 1600.0));
+        list.set_selected(Some(last_id));
+
+        let mut atlas = crate::FontAtlas::default();
+        let mut full_renderer = Renderer::new(&mut atlas, None);
+        list.render(&mut full_renderer);
+        let full_mesh = full_renderer.into_mesh();
+
+        let mut clipped_renderer = Renderer::new(&mut atlas, None);
+        clipped_renderer.push_clip(Rect::from_min_max(Vec2::ZERO, Vec2::new(240.0, 100.0)));
+        list.render(&mut clipped_renderer);
+        clipped_renderer.pop_clip();
+        let clipped_mesh = clipped_renderer.into_mesh();
+
+        assert!(clipped_mesh.glyphs.len() < full_mesh.glyphs.len());
+        assert!(clipped_mesh.vertices.len() < full_mesh.vertices.len());
     }
 }

@@ -210,9 +210,7 @@ impl TreeNode {
     pub fn same_row_action(&self, other: &Self) -> bool {
         match (&self.action, &other.action) {
             (None, None) => true,
-            (Some(a), Some(b)) => {
-                a.icon == b.icon && a.label == b.label && a.enabled == b.enabled
-            }
+            (Some(a), Some(b)) => a.icon == b.icon && a.label == b.label && a.enabled == b.enabled,
             _ => false,
         }
     }
@@ -253,6 +251,13 @@ pub struct TreeViewEvent {
     pub hover_changed: bool,
 }
 
+#[derive(Clone, Debug, Default)]
+struct TreeRowMeasuredText {
+    badge: super::visual::CachedMeasuredText,
+    secondary: super::visual::CachedMeasuredText,
+    label: super::visual::CachedMeasuredText,
+}
+
 /// 拥有节点展示树、选择集合、展开状态和按压草稿的树控件；行几何为派生缓存，应用业务对象仍由宿主维护。
 #[derive(Clone, Debug)]
 pub struct TreeView {
@@ -261,6 +266,7 @@ pub struct TreeView {
     style: TreeViewStyle,
     bounds: Rect,
     rows: Vec<RowInfo>,
+    row_text_cache: std::cell::RefCell<Vec<TreeRowMeasuredText>>,
     hovered: Option<TreeNodeId>,
     pointer_inside: bool,
     active_guide_owners: BTreeSet<TreeNodeId>,
@@ -332,6 +338,7 @@ impl TreeView {
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             rows: Vec::new(),
+            row_text_cache: std::cell::RefCell::new(Vec::new()),
             hovered: None,
             pointer_inside: false,
             active_guide_owners: BTreeSet::new(),
@@ -1194,7 +1201,6 @@ fn tree_selection_value(rows: &[RowInfo], id: Option<TreeNodeId>) -> UiActionVal
 }
 
 impl Widget for TreeView {
-
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -1323,7 +1329,14 @@ impl Widget for TreeView {
             );
         }
 
-        for row in &self.rows {
+        let mut row_cache = self.row_text_cache.borrow_mut();
+        if row_cache.len() != self.rows.len() {
+            row_cache.resize_with(self.rows.len(), TreeRowMeasuredText::default);
+        }
+        let default_request = crate::FontRequest::default();
+        let default_options = crate::font::TextLayoutOptions::default();
+
+        for (row_index, row) in self.rows.iter().enumerate() {
             // 父 Panel/ScrollView 已经设置裁剪区域。保留完整 rows 供布局和命中测试使用，
             // 但完全位于视口外的行无需生成背景、图标和字形。
             if !renderer.is_rect_visible(row.bounds) {
@@ -1402,17 +1415,28 @@ impl Widget for TreeView {
                     Some(self.style.badge_background),
                     None,
                 );
-                renderer.draw_text(
-                    badge_rect.min
-                        + Vec2::new(
-                            self.style.badge_padding,
-                            (badge_rect.height() - self.style.badge_font_size) * 0.5,
-                        ),
-                    badge,
-                    self.style.badge_text_color,
-                    self.style.badge_font_size,
-                    Some(text_width),
-                );
+                if !badge.is_empty()
+                    && let Ok(measured) = row_cache[row_index].badge.get_or_measure(
+                        renderer,
+                        badge,
+                        self.style.badge_font_size,
+                        crate::font::TextLayoutOptions {
+                            max_width: Some(text_width),
+                            ..default_options
+                        },
+                        &default_request,
+                    )
+                {
+                    let _ = renderer.draw_measured_text(
+                        &measured,
+                        badge_rect.min
+                            + Vec2::new(
+                                self.style.badge_padding,
+                                (badge_rect.height() - self.style.badge_font_size) * 0.5,
+                            ),
+                        self.style.badge_text_color,
+                    );
+                }
                 trailing_x = badge_rect.min.x - self.style.trailing_gap;
             }
             if let Some(secondary) = &row.secondary {
@@ -1420,26 +1444,36 @@ impl Widget for TreeView {
                 let text = ellipsize_text(secondary, self.style.secondary_font_size, available);
                 if !text.is_empty() {
                     let width = estimate_text_size(&text, self.style.secondary_font_size).x;
-                    renderer.draw_text(
-                        Vec2::new(trailing_x - width, row.secondary_text_y),
+                    if let Ok(measured) = row_cache[row_index].secondary.get_or_measure(
+                        renderer,
                         &text,
-                        self.style.secondary_text_color,
                         self.style.secondary_font_size,
-                        None,
-                    );
+                        default_options,
+                        &default_request,
+                    ) {
+                        let _ = renderer.draw_measured_text(
+                            &measured,
+                            Vec2::new(trailing_x - width, row.secondary_text_y),
+                            self.style.secondary_text_color,
+                        );
+                    }
                     trailing_x -= width + self.style.trailing_gap;
                 }
             }
             if self.inline_edit_key.as_deref() != Some(row.key.as_str()) {
                 let available = (trailing_x - row.text_origin.x).max(0.0);
                 let label = ellipsize_text(&row.label, self.style.font_size, available);
-                renderer.draw_text(
-                    row.text_origin,
-                    &label,
-                    text_color,
-                    self.style.font_size,
-                    None,
-                );
+                if !label.is_empty()
+                    && let Ok(measured) = row_cache[row_index].label.get_or_measure(
+                        renderer,
+                        &label,
+                        self.style.font_size,
+                        default_options,
+                        &default_request,
+                    )
+                {
+                    let _ = renderer.draw_measured_text(&measured, row.text_origin, text_color);
+                }
             }
         }
 
@@ -1509,7 +1543,9 @@ impl Widget for TreeView {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
     fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
@@ -1521,7 +1557,6 @@ impl Widget for TreeView {
 }
 
 impl crate::widgets::widget::BoundedSemanticsWidget for TreeView {
-
     fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
         fn branch(
             tree: &TreeView,

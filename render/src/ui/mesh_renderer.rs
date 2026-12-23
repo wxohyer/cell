@@ -1,7 +1,9 @@
 //! UI 网格渲染器门面：定义 GPU 顶点/统一缓冲结构、管线创建与渲染器状态，并聚合初始化上传、图像表面与帧通道子模块。
 
 use super::external_image::{ExternalImageEncoding, ExternalImageRegistry, ExternalImageTarget};
-use super::post_process::{UiPostProcessFrameInfo, UiPostProcessPass, UiPostProcessStack, UiPostProcessStats};
+use super::post_process::{
+    UiPostProcessFrameInfo, UiPostProcessPass, UiPostProcessStack, UiPostProcessStats,
+};
 use super::resources::UiResourceScope;
 use super::retained_layer::{
     MAX_RETAINED_SEGMENTS, RetainedCompositeStep, RetainedSegmentPlan, RetainedUiKey,
@@ -37,8 +39,6 @@ use crate::{core::context::RenderContext, ui::grid::UiGridRenderer};
 #[path = "mesh_renderer_translation_tests.rs"]
 mod translation_tests;
 
-
-
 /// GPU side vertex representation for UI rendering.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Pod, Zeroable)]
@@ -50,6 +50,7 @@ pub(crate) struct GpuVertex {
     clip_min: [f32; 2],
     clip_max: [f32; 2],
     data: [f32; 4],
+    clip_radius: f32,
 }
 
 impl GpuVertex {
@@ -93,6 +94,11 @@ impl GpuVertex {
                     shader_location: 6,
                     format: wgpu::VertexFormat::Float32x4,
                 },
+                wgpu::VertexAttribute {
+                    offset: 68,
+                    shader_location: 7,
+                    format: wgpu::VertexFormat::Float32,
+                },
             ],
         }
     }
@@ -106,10 +112,18 @@ impl GpuVertex {
             clip_min: [vertex.clip_min.x, vertex.clip_min.y],
             clip_max: [vertex.clip_max.x, vertex.clip_max.y],
             data: vertex.data,
+            clip_radius: vertex.clip_radius,
         }
     }
 
-    fn textured(pos: Vec2, color: Color32, uv: Vec2, clip_min: Vec2, clip_max: Vec2) -> Self {
+    fn textured(
+        pos: Vec2,
+        color: Color32,
+        uv: Vec2,
+        clip_min: Vec2,
+        clip_max: Vec2,
+        clip_radius: f32,
+    ) -> Self {
         Self {
             position: [pos.x, pos.y],
             color: linear_gpu_color(color),
@@ -118,6 +132,7 @@ impl GpuVertex {
             clip_min: [clip_min.x, clip_min.y],
             clip_max: [clip_max.x, clip_max.y],
             data: [0.0; 4],
+            clip_radius,
         }
     }
 }
@@ -616,7 +631,7 @@ mod setup_and_uploads;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use mesh_compile::{CompiledUiMesh, compile_ui_mesh};
+pub(crate) use mesh_compile::{CompiledUiMesh, compile_ui_mesh, compile_ui_mesh_pair};
 use mesh_compile::{
     UiRenderPlanStats, atlas_region_bytes, buffer_capacity, ui_render_stats, write_buffer_delta,
 };

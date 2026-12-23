@@ -703,9 +703,8 @@ impl CellEditor {
                 ));
             }
             let single = batch.sources[0];
-            let intent = scene_editor_frontend::hierarchy_intent::plan_drop(
-                doc, single, target, placement,
-            )?;
+            let intent =
+                scene_editor_frontend::hierarchy_intent::plan_drop(doc, single, target, placement)?;
             return Some(self.project_controller.scene_move_entity(
                 intent.source,
                 intent.parent,

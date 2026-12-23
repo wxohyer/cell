@@ -6,7 +6,7 @@ use uuid::Uuid;
 use super::{
     UiActionKind, UiActionValue,
     pressable::{PressableResponse, PressableState},
-    visual::{lerp_color, multiply_alpha},
+    visual::{draw_focus_ring, lerp_color, multiply_alpha},
     widget::{
         CheckedState, EventContext, EventState, SemanticsRole, UiEvent, Widget, WidgetId,
         WidgetInvalidation, WidgetSemantics, estimate_text_size,
@@ -37,6 +37,7 @@ pub struct RadioButton {
     bounds: Rect,
     circle_center: Vec2,
     text_origin: Vec2,
+    text_cache: super::visual::CachedMeasuredText,
     style: RadioButtonStyle,
     interaction_motion: InteractionMotion,
     selection_motion: SelectionMotion,
@@ -71,6 +72,7 @@ impl RadioButton {
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             circle_center: Vec2::ZERO,
             text_origin: Vec2::ZERO,
+            text_cache: super::visual::CachedMeasuredText::default(),
             style,
             interaction_motion: InteractionMotion::default(),
             selection_motion: SelectionMotion::default(),
@@ -243,7 +245,6 @@ impl Widget for RadioButton {
         }
     }
 
-
     fn preferred_size(&self) -> Vec2 {
         let label_size = self.measure_label();
         let diameter = self.style.circle_radius * 2.0;
@@ -325,25 +326,22 @@ impl Widget for RadioButton {
             );
             visual = RadioVisual::lerp(visual, selected, selection);
         }
-        let focus = self.interaction_motion.focus();
-        if self.enabled && focus > 0.0 && self.style.focus_ring_width > 0.0 {
-            let radius = self.style.circle_radius
-                + self.style.focus_ring_offset
-                + self.style.focus_ring_width * 0.5;
-            renderer.draw_rounded_rect_aa(
-                Rect::from_center_size(self.circle_center, Vec2::splat(radius * 2.0)),
-                CornerRadii::same(radius),
-                None,
-                Some(StrokeStyle::new(
-                    multiply_alpha(self.style.focus_ring_color, focus),
-                    self.style.focus_ring_width,
-                )),
-            );
-        }
         let circle_bounds = Rect::from_center_size(
             self.circle_center,
             Vec2::splat(self.style.circle_radius * 2.0),
         );
+        let focus = self.interaction_motion.focus();
+        if self.enabled && focus > 0.0 && self.style.focus_ring_width > 0.0 {
+            draw_focus_ring(
+                renderer,
+                circle_bounds,
+                CornerRadii::same(self.style.circle_radius),
+                self.style.focus_ring_color,
+                self.style.focus_ring_width,
+                self.style.focus_ring_offset,
+                focus,
+            );
+        }
         renderer.draw_rounded_rect_aa(
             circle_bounds,
             CornerRadii::same(self.style.circle_radius),
@@ -371,14 +369,16 @@ impl Widget for RadioButton {
             }
         }
 
-        if !self.label.is_empty() {
-            renderer.draw_text(
-                self.text_origin,
+        if !self.label.is_empty()
+            && let Ok(measured) = self.text_cache.get_or_measure(
+                renderer,
                 &self.label,
-                visual.label_color,
                 self.style.font_size,
-                None,
-            );
+                crate::font::TextLayoutOptions::default(),
+                &crate::FontRequest::default(),
+            )
+        {
+            let _ = renderer.draw_measured_text(&measured, self.text_origin, visual.label_color);
         }
     }
 
@@ -412,7 +412,11 @@ impl Widget for RadioButton {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if self.enabled { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if self.enabled {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             enabled: self.enabled,
             needs_frame: self.interaction_motion.is_active() || self.selection_motion.is_active(),
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
@@ -421,13 +425,14 @@ impl Widget for RadioButton {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
 }
 
 impl crate::widgets::widget::BoundedSemanticsWidget for RadioButton {
-
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics {
             role: SemanticsRole::RadioButton,
@@ -603,9 +608,9 @@ impl RadioButton {
 
 #[cfg(test)]
 mod tests {
-    use crate::widgets::widget::WidgetExt;
     use super::*;
     use crate::widgets::widget::PointerState;
+    use crate::widgets::widget::WidgetExt;
 
     #[test]
     fn radio_button_selects_once() {

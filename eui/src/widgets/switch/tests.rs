@@ -1,5 +1,5 @@
-use crate::widgets::widget::{BoundedSemanticsWidget, WidgetExt, WidgetSurface};
 use super::*;
+use crate::widgets::widget::{BoundedSemanticsWidget, WidgetExt, WidgetSurface};
 use crate::{Button, SemanticsAction, SemanticsActionRequest, UiFrame, UiRuntime, UiScene, VBox};
 use input::{UiInputCollector, UiInputKey};
 
@@ -527,8 +527,15 @@ fn loading_motion_is_finite_respects_reduced_motion_and_sleeps_after_completion(
     fn advance_frame(w: &mut Switch, delta_seconds: f32, motion_theme: MotionTheme) {
         let id = w.id();
         let path = [id];
-        let mut ctx =
-            EventContext::new_for_scene(UiEventPhase::Target, id, id, &path, None, false, motion_theme);
+        let mut ctx = EventContext::new_for_scene(
+            UiEventPhase::Target,
+            id,
+            id,
+            &path,
+            None,
+            false,
+            motion_theme,
+        );
         w.handle_event(
             &mut ctx,
             &UiEvent {
@@ -549,7 +556,11 @@ fn loading_motion_is_finite_respects_reduced_motion_and_sleeps_after_completion(
         advance_frame(&mut w, dt, MotionTheme::default());
         assert_eq!(w.spinner_phase, phase);
     }
-    advance_frame(&mut w, 0.1, MotionTheme::default().with_reduced_motion(true));
+    advance_frame(
+        &mut w,
+        0.1,
+        MotionTheme::default().with_reduced_motion(true),
+    );
     assert!(!w.needs_frame());
     advance_frame(&mut w, 0.1, MotionTheme::disabled());
     assert!(!w.needs_frame());

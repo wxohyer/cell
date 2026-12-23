@@ -943,21 +943,7 @@ fn darken(color: Color32, factor: f32) -> Color32 {
 }
 
 impl Badge {
-    fn apply_resolved_style(&mut self, style: BadgeStyle) {
-        if self.style == style {
-            return;
-        }
-        self.layout_dirty |= !self.style.same_layout(&style);
-        self.style = style;
-        self.dirty = true;
-    }
-    /// 接纳已解析的声明式样式并记录其所有权，沿原样式差异检查更新绘制或布局。
-    pub(crate) fn set_declarative_style(&mut self, style: BadgeStyle) {
-        self.theme_managed = false;
-        self.declarative_managed = true;
-        self.declarative_managed = true;
-        self.apply_resolved_style(style);
-    }
+    declarative_style_methods!(BadgeStyle);
 }
 
 impl BadgeStyle {

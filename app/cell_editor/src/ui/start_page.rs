@@ -6,11 +6,10 @@ use eui::{
     BoundedSemanticsWidget, CursorIcon, DeclarativeError, EventContext, FocusPolicy, FontRequest,
     FontRole, FontWeight, IconRef, IconRequestCollector, LayoutConstraints, LayoutParticipation,
     PointerButton, PointerEventKind, Renderer, SemanticsAction, SemanticsBudget,
-    SemanticsSnapshotError, StrokeStyle, Theme, ThemePalette,
-    UiAction, UiActionKind, UiActionValue, UiEvent, UiEventKind, UiEventPhase, UiKey, Widget,
-    WidgetFactoryRegistry, WidgetId, WidgetInvalidation, WidgetLayoutCapability,
-    WidgetLayoutDescriptor, WidgetPolicy, WidgetSemantics, WidgetSurface, WidgetUpdate,
-    WidgetVisibility,
+    SemanticsSnapshotError, StrokeStyle, Theme, ThemePalette, UiAction, UiActionKind,
+    UiActionValue, UiEvent, UiEventKind, UiEventPhase, UiKey, Widget, WidgetFactoryRegistry,
+    WidgetId, WidgetInvalidation, WidgetLayoutCapability, WidgetLayoutDescriptor, WidgetPolicy,
+    WidgetSemantics, WidgetSurface, WidgetUpdate, WidgetVisibility,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 use std::any::Any;
@@ -131,10 +130,7 @@ impl StartPage {
         recent: Vec<StartPageRecentItem>,
         can_dismiss: bool,
     ) -> bool {
-        if self.actions == actions
-            && self.recent == recent
-            && self.can_dismiss == can_dismiss
-        {
+        if self.actions == actions && self.recent == recent && self.can_dismiss == can_dismiss {
             return false;
         }
         self.actions = actions;
@@ -559,8 +555,18 @@ impl Widget for StartPage {
 
     fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         constraints.constrain(Vec2::new(
-            constraints.max.x.is_finite().then_some(constraints.max.x).unwrap_or(640.0),
-            constraints.max.y.is_finite().then_some(constraints.max.y).unwrap_or(480.0),
+            constraints
+                .max
+                .x
+                .is_finite()
+                .then_some(constraints.max.x)
+                .unwrap_or(640.0),
+            constraints
+                .max
+                .y
+                .is_finite()
+                .then_some(constraints.max.y)
+                .unwrap_or(480.0),
         ))
     }
 
@@ -626,7 +632,11 @@ impl Widget for StartPage {
                 row_radii,
                 Some(fill),
                 Some(StrokeStyle::new(
-                    if is_hovered { palette.accent } else { palette.border },
+                    if is_hovered {
+                        palette.accent
+                    } else {
+                        palette.border
+                    },
                     1.0,
                 )),
             );
@@ -637,8 +647,8 @@ impl Widget for StartPage {
                 None,
                 &medium_font,
             );
-            let dx = rect.min.x + (rect.width() - btn_text.bounds.width()) * 0.5
-                - btn_text.bounds.min.x;
+            let dx =
+                rect.min.x + (rect.width() - btn_text.bounds.width()) * 0.5 - btn_text.bounds.min.x;
             let dy = rect.min.y + (rect.height() - btn_text.bounds.height()) * 0.5
                 - btn_text.bounds.min.y;
             for glyph in &mut btn_text.glyphs {
@@ -647,7 +657,11 @@ impl Widget for StartPage {
             }
             let _ = renderer.draw_text_layout(
                 &btn_text,
-                if is_hovered { palette.text } else { palette.muted },
+                if is_hovered {
+                    palette.text
+                } else {
+                    palette.muted
+                },
             );
         }
 
@@ -752,13 +766,8 @@ impl Widget for StartPage {
                 };
                 let text_y = rect.min.y + (rect.height() - 16.0) * 0.5;
                 let max_name_width = (layout.content_width * 0.42).max(120.0);
-                let display_name = truncate_to_width(
-                    renderer,
-                    &item.name,
-                    13.0,
-                    &medium_font,
-                    max_name_width,
-                );
+                let display_name =
+                    truncate_to_width(renderer, &item.name, 13.0, &medium_font, max_name_width);
                 let name_layout = renderer.layout_text_with_request(
                     &display_name,
                     13.0,
@@ -840,7 +849,10 @@ impl Widget for StartPage {
                 let more_layout = renderer.layout_text_with_request(
                     more_label,
                     13.0,
-                    Vec2::new(layout.content_left, rect.min.y + (rect.height() - 16.0) * 0.5),
+                    Vec2::new(
+                        layout.content_left,
+                        rect.min.y + (rect.height() - 16.0) * 0.5,
+                    ),
                     None,
                     &medium_font,
                 );
@@ -1020,14 +1032,14 @@ impl CellEditor {
             .scene()
             .with_widget(self.ids.start_page_layer, |w| w.visibility());
         if current_state != Some(target_state) {
-            self.declarative
-                .runtime_mut()
-                .scene_mut()
-                .with_widget_mut(self.ids.start_page_layer, |w| {
+            self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                self.ids.start_page_layer,
+                |w| {
                     if let Some(vis) = w.as_any_mut().downcast_mut::<eui::Visibility>() {
                         vis.set_visibility(target_state);
                     }
-                });
+                },
+            );
             changed = true;
         }
         let can_dismiss = has_views && self.start_page_pinned;
@@ -1084,7 +1096,9 @@ impl CellEditor {
                 command: CellEditorCommand::NewProject.id().into(),
                 label: "创建项目…".into(),
                 icon: "cell/actions/file-new",
-                shortcut: CellEditorCommand::NewProject.title_shortcut().map(str::to_owned),
+                shortcut: CellEditorCommand::NewProject
+                    .title_shortcut()
+                    .map(str::to_owned),
                 enabled: self.command_enabled(CellEditorCommand::NewProject, &context),
             },
             StartPageActionItem {
@@ -1092,7 +1106,9 @@ impl CellEditor {
                 command: CellEditorCommand::OpenProject.id().into(),
                 label: "打开项目…".into(),
                 icon: "cell/navigation/folder-open",
-                shortcut: CellEditorCommand::OpenProject.title_shortcut().map(str::to_owned),
+                shortcut: CellEditorCommand::OpenProject
+                    .title_shortcut()
+                    .map(str::to_owned),
                 enabled: self.command_enabled(CellEditorCommand::OpenProject, &context),
             },
         ];
@@ -1489,13 +1505,20 @@ mod tests {
             .flatten()
             .expect("settings link");
         click_point(&mut app, settings_point);
-        let modal_id = app.declarative.output().id("global-settings-modal").unwrap();
+        let modal_id = app
+            .declarative
+            .output()
+            .id("global-settings-modal")
+            .unwrap();
         let modal_open = app
             .declarative
             .runtime()
             .scene()
             .with_widget(modal_id, |w| {
-                w.as_any().downcast_ref::<eui::Modal>().unwrap().is_visible()
+                w.as_any()
+                    .downcast_ref::<eui::Modal>()
+                    .unwrap()
+                    .is_visible()
             })
             .unwrap();
         assert!(modal_open);

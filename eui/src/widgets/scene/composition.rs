@@ -352,11 +352,27 @@ impl UiScene {
     }
 
     /// 运行一次布局，并返回最终合成好的 Mesh
+    /// 使用给定尺寸渲染当前场景，返回包含基础层与浮层的合并网格。
     pub fn render(&mut self, size: Vec2) -> SharedUiMesh {
+        let (base, overlay) = self.render_split(size);
+        let Some(overlay) = overlay else {
+            return base;
+        };
+        if overlay.is_empty() && overlay.post_process.effects.is_empty() {
+            return base;
+        }
+        let mut combined = (*base).clone();
+        combined.append(&overlay);
+        Arc::new(combined)
+    }
+
+    /// 使用给定尺寸渲染当前场景，返回独立的基础层与可选浮层网格（无基础层克隆）。
+    pub fn render_split(&mut self, size: Vec2) -> (SharedUiMesh, Option<SharedUiMesh>) {
         let service = self.resources.font.borrow_mut().measurement_service();
-        crate::widgets::widget::with_font_measurement_service_context(service, || {
+        let base = crate::widgets::widget::with_font_measurement_service_context(service, || {
             self.render_in_font_context(size)
-        })
+        });
+        (base, self.cached_overlay_mesh.clone())
     }
     fn render_in_font_context(&mut self, size: Vec2) -> SharedUiMesh {
         self.refresh_resource_dirtiness();
@@ -466,7 +482,8 @@ impl UiScene {
     }
 
     pub(super) fn refresh_resource_dirtiness(&mut self) {
-        self.dirty |= self.resources.images.borrow().limits_revision() != self.resources.observed_image_limits_revision;
+        self.dirty |= self.resources.images.borrow().limits_revision()
+            != self.resources.observed_image_limits_revision;
         self.dirty |= self.resources.icon.pending
             || self.resources.icon.resources.as_ref().is_some_and(|icons| {
                 icons.borrow().stamp(self.resources.icon.dpr) != self.resources.icon.prepared.stamp
@@ -487,7 +504,8 @@ impl UiScene {
 
     pub(super) fn prepare_icons_after_layout(&mut self) {
         let current_limits_revision = self.resources.images.borrow().limits_revision();
-        let limits_changed = self.resources.observed_image_limits_revision != current_limits_revision;
+        let limits_changed =
+            self.resources.observed_image_limits_revision != current_limits_revision;
         self.resources.observed_image_limits_revision = current_limits_revision;
         let Some(icons) = self.resources.icon.resources.clone() else {
             return;
@@ -495,7 +513,8 @@ impl UiScene {
         let Some(size) = self.last_size else {
             return;
         };
-        let source_stamp_changed = icons.borrow().stamp(self.resources.icon.dpr) != self.resources.icon.prepared.stamp;
+        let source_stamp_changed =
+            icons.borrow().stamp(self.resources.icon.dpr) != self.resources.icon.prepared.stamp;
         let viewport_changed = self.resources.icon.prepared_viewport != Some(size);
         // 静态帧（布局、内容、图标源和视口均未变化且无待续光栅）直接跳过全树图标收集。
         if !self.dirty
@@ -518,7 +537,8 @@ impl UiScene {
         let icons_changed = prepared != self.resources.icon.prepared;
         self.dirty |= icons_changed;
         if icons_changed {
-            self.resources.paint_resource_revision = self.resources.paint_resource_revision.wrapping_add(1);
+            self.resources.paint_resource_revision =
+                self.resources.paint_resource_revision.wrapping_add(1);
             if self.surfaces.has_boundaries() {
                 self.mark_surface_composition_dirty(true);
             }
@@ -603,7 +623,7 @@ impl UiScene {
             || exported_overlay_dirty
             || self.surface_composition_dirty
             || crate::renderer::validate_mesh(
-                &self.cached_mesh,
+                &self.cached_base_mesh,
                 self.resources.font.borrow().texture_version(),
                 Some(self.resources.images.borrow().texture_version()),
             )
@@ -631,7 +651,8 @@ impl UiScene {
         }
         self.last_mesh_reused = false;
         if base_dirty {
-            let resource_bindings_changed = self.resources.icon.cached_stamp != self.resources.icon.prepared.stamp;
+            let resource_bindings_changed =
+                self.resources.icon.cached_stamp != self.resources.icon.prepared.stamp;
             let portals_changed = portal_owners != self.cached_portal_owners;
             if portals_changed {
                 self.surface_hit_revision = self.surface_hit_revision.wrapping_add(1);
@@ -700,9 +721,7 @@ impl UiScene {
             let (base_mesh, export_mesh) = renderer.into_surface_meshes();
             self.surfaces.set_root_export_base(export_mesh);
             self.cached_base_checkpoint = Some(base_mesh.checkpoint());
-            self.cached_mesh = Arc::new(base_mesh);
-        } else if let Some(checkpoint) = self.cached_base_checkpoint {
-            Arc::make_mut(&mut self.cached_mesh).truncate(checkpoint);
+            self.cached_base_mesh = Arc::new(base_mesh);
         }
 
         let mut exported_overlays = None;
@@ -724,28 +743,69 @@ impl UiScene {
             let overlay_mesh = renderer.into_mesh();
             let font_version = font.texture_version();
             let image_version = Some(images.texture_version());
-            let cached = Arc::make_mut(&mut self.cached_mesh);
-            if !crate::renderer::mesh_sampling_current(cached, font_version, image_version) {
-                crate::renderer::rebase_mesh(cached, font_version, image_version)
-                    .expect("base mesh was validated before composition");
-            }
-            cached.append(&overlay_mesh);
-            exported_overlays = Some(overlay_mesh);
-        } else {
-            let font_version = font.texture_version();
-            let image_version = Some(images.texture_version());
-            if !crate::renderer::mesh_sampling_current(
-                &self.cached_mesh,
+            let rebased_base = if !crate::renderer::mesh_sampling_current(
+                &self.cached_base_mesh,
                 font_version,
                 image_version,
             ) {
                 crate::renderer::rebase_mesh(
-                    Arc::make_mut(&mut self.cached_mesh),
+                    Arc::make_mut(&mut self.cached_base_mesh),
+                    font_version,
+                    image_version,
+                )
+                .expect("base mesh was validated before composition");
+                true
+            } else {
+                false
+            };
+            if overlay_mesh.is_empty() && overlay_mesh.post_process.effects.is_empty() {
+                self.cached_overlay_mesh = None;
+                self.cached_mesh = Arc::clone(&self.cached_base_mesh);
+            } else if self.split_mesh_output {
+                let shared_overlay = Arc::new(overlay_mesh);
+                self.cached_overlay_mesh = Some(Arc::clone(&shared_overlay));
+                self.cached_mesh = Arc::clone(&self.cached_base_mesh);
+                exported_overlays = Some(shared_overlay);
+            } else {
+                self.cached_overlay_mesh = None;
+                // Only reuse cached_mesh storage in place when it already holds the
+                // current un-rebased base mesh and is uniquely owned by the scene.
+                let reused_buffer = if !base_dirty
+                    && !rebased_base
+                    && !Arc::ptr_eq(&self.cached_mesh, &self.cached_base_mesh)
+                    && let Some(checkpoint) = self.cached_base_checkpoint
+                    && let Some(cached) = Arc::get_mut(&mut self.cached_mesh)
+                {
+                    cached.truncate(checkpoint);
+                    cached.append(&overlay_mesh);
+                    true
+                } else {
+                    false
+                };
+                if !reused_buffer {
+                    let mut composed = (*self.cached_base_mesh).clone();
+                    composed.append(&overlay_mesh);
+                    self.cached_mesh = Arc::new(composed);
+                }
+                exported_overlays = Some(Arc::new(overlay_mesh));
+            }
+        } else {
+            let font_version = font.texture_version();
+            let image_version = Some(images.texture_version());
+            if !crate::renderer::mesh_sampling_current(
+                &self.cached_base_mesh,
+                font_version,
+                image_version,
+            ) {
+                crate::renderer::rebase_mesh(
+                    Arc::make_mut(&mut self.cached_base_mesh),
                     font_version,
                     image_version,
                 )
                 .expect("base mesh was validated before composition");
             }
+            self.cached_overlay_mesh = None;
+            self.cached_mesh = Arc::clone(&self.cached_base_mesh);
         }
         self.root.mark_clean();
         self.cached_portal_owners = portal_owners;
@@ -760,7 +820,7 @@ impl UiScene {
                 Rect::from_min_max(Vec2::ZERO, size),
                 surface_dpr,
                 &self.cached_mesh,
-                exported_overlays.as_ref(),
+                exported_overlays.as_deref(),
                 composition.font,
                 composition.images,
                 self.resources.paint_resource_revision,

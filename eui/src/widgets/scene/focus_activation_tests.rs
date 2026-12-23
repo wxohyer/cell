@@ -75,17 +75,19 @@ impl Widget for FocusNode {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if true { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if true {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             enabled: self.enabled,
             visibility: {
-
-        if self.hidden {
-            crate::WidgetVisibility::Hidden
-        } else {
-            crate::WidgetVisibility::Visible
-        }
-    
-},
+                if self.hidden {
+                    crate::WidgetVisibility::Hidden
+                } else {
+                    crate::WidgetVisibility::Visible
+                }
+            },
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
     }

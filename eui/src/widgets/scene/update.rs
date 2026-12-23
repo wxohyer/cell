@@ -148,6 +148,7 @@ impl UiScene {
             self.last_base_mesh_reused = true;
             let mut frame = UiFrame {
                 mesh: Arc::clone(&self.cached_mesh),
+                overlay_mesh: self.cached_overlay_mesh.clone(),
                 mesh_changed: false,
                 animations_active: false,
                 timings: UiFrameTimings {
@@ -254,7 +255,11 @@ impl UiScene {
                     .semantic
                     .as_ref()
                     .is_some_and(|events| !events.is_empty())
-                || !input_is_idle(input, self.pointer_router.last_position, self.window_focused);
+                || !input_is_idle(
+                    input,
+                    self.pointer_router.last_position,
+                    self.window_focused,
+                );
             // A continued resize only reaches the already captured surface.
             // The settled geometry and normal preparation gate are required
             // for every other transaction.
@@ -537,7 +542,8 @@ impl UiScene {
                 };
                 let previous_hover_path = std::mem::take(&mut self.pointer_router.hover_path);
                 let moved = self
-                    .pointer_router.last_position
+                    .pointer_router
+                    .last_position
                     .map(|last| last.x != pointer.position.x || last.y != pointer.position.y)
                     .unwrap_or(true);
                 // `None` 表示保留当前平台光标。只有真实指针事务从 Default 开始，
@@ -553,20 +559,23 @@ impl UiScene {
                     frame.cursor_icon = Some(CursorIcon::Default);
                 }
                 scratch.boundary_release_owner = self
-                    .pointer_router.capture
+                    .pointer_router
+                    .capture
                     .as_ref()
                     .filter(|_| self.pointer_router.capture_button == PointerButton::Primary)
                     .and_then(|path| path.last().copied());
                 let index_was_dirty = self.widget_index_dirty;
-                dispatch_pointer_boundary_events(
-                    self.root_mut_for_input(),
-                    &previous_hover_path,
-                    &hover_path,
-                    pointer,
-                    input.modifiers,
-                    &mut frame,
-                    &mut scratch,
-                );
+                if previous_hover_path != hover_path {
+                    dispatch_pointer_boundary_events(
+                        self.root_mut_for_input(),
+                        &previous_hover_path,
+                        &hover_path,
+                        pointer,
+                        input.modifiers,
+                        &mut frame,
+                        &mut scratch,
+                    );
+                }
                 self.pointer_router.hover_path = hover_path.clone();
 
                 if input.pointer_pressed {
@@ -610,7 +619,8 @@ impl UiScene {
                         || self.pointer_router.capture_button == PointerButton::Primary)
                 {
                     let path = self
-                        .pointer_router.capture
+                        .pointer_router
+                        .capture
                         .take()
                         .unwrap_or_else(|| hover_path.clone());
                     dispatch_pointer_event_on_path(
@@ -638,7 +648,8 @@ impl UiScene {
                     && input.middle_pointer.is_none()
                 {
                     let path = self
-                        .pointer_router.capture
+                        .pointer_router
+                        .capture
                         .clone()
                         .unwrap_or_else(|| hover_path.clone());
                     let button = if self.pointer_router.capture.is_some() {
@@ -730,7 +741,8 @@ impl UiScene {
                             || self.pointer_router.capture_button == button)
                     {
                         let path = self
-                            .pointer_router.capture
+                            .pointer_router
+                            .capture
                             .take()
                             .unwrap_or_else(|| hover_path.clone());
                         dispatch_pointer_event_on_path(
@@ -919,7 +931,9 @@ impl UiScene {
             let cancel_consumed = cancel_consumed
                 || escape_overlay
                     .as_ref()
-                    .filter(|entry| entry.pointer_policy == crate::OverlayPointerPolicy::PassThrough)
+                    .filter(|entry| {
+                        entry.pointer_policy == crate::OverlayPointerPolicy::PassThrough
+                    })
                     .is_some_and(|entry| {
                         dismiss_overlay_entry(
                             self.root.as_mut(),
@@ -1019,7 +1033,12 @@ impl UiScene {
             );
 
             if let Some(request) = &transaction.accessibility {
-                self.dispatch_queued_accessibility(request, &mut frame, &mut scratch, &mut announced_focus);
+                self.dispatch_queued_accessibility(
+                    request,
+                    &mut frame,
+                    &mut scratch,
+                    &mut announced_focus,
+                );
             }
             if !scratch.clipboard_intents.is_empty() && self.overlay_keyboard_owner.is_some() {
                 self.refresh_overlay_keyboard_owner();
@@ -1038,7 +1057,8 @@ impl UiScene {
                     && self.overlays.entries().is_empty()
                     && self.pointer_router.capture_button == PointerButton::Primary
                     && scratch.pointer_capture_request.is_none()
-                    && self.pointer_router.capture.as_deref() == Some(self.pointer_router.hover_path.as_slice())
+                    && self.pointer_router.capture.as_deref()
+                        == Some(self.pointer_router.hover_path.as_slice())
                     && self.pointer_router.hover_path.last() == Some(&surface.0)
                     && inputs.get(transaction_index + 1).is_some_and(|next| {
                         next.pointer_move
@@ -1135,7 +1155,12 @@ impl UiScene {
             )
         } else {
             self.active_widgets.clear();
-            advance_widget_frames(self.root.as_mut(), &mut frame, &mut scratch, &mut self.active_widgets)
+            advance_widget_frames(
+                self.root.as_mut(),
+                &mut frame,
+                &mut scratch,
+                &mut self.active_widgets,
+            )
         };
         frame.animations_active = advanced_tree.needs_frame;
         self.animations_active = frame.animations_active;
@@ -1254,6 +1279,7 @@ impl UiScene {
             self.defer_embedded_paint(paint_owners, observation_current);
         } else {
             frame.mesh = self.render_after_layout(paint_owners);
+            frame.overlay_mesh = self.cached_overlay_mesh.clone();
         }
         frame.mesh_changed = input_mesh_changed || !self.last_mesh_reused;
         frame.timings.mesh_rebuilt = input_mesh_changed || (!defer_paint && frame.mesh_changed);
@@ -1449,7 +1475,8 @@ fn advance_widget_frames(
     // 状态变化可能在 `needs_frame()` 为 true 前改变动画目标，
     // 例如 reduced-motion Drawer 从稳定状态开始关闭。
     // 先推进脏控件一次以观察新目标；之后纯动画帧仍跳过干净且不活动的控件。
-    if widget.needs_frame() || widget.invalidation().needs_paint() || scratch.event_paint_requested {
+    if widget.needs_frame() || widget.invalidation().needs_paint() || scratch.event_paint_requested
+    {
         dispatch_widget_frame(widget, frame, scratch);
         widgets_advanced = 1;
     }

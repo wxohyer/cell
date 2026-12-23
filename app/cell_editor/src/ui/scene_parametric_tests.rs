@@ -652,5 +652,3 @@ fn parametric_dimension_gizmo_updates_draft_and_confirms_one_command() {
         original
     );
 }
-
-

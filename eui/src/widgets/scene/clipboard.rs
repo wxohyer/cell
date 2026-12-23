@@ -52,7 +52,11 @@ impl UiScene {
         })
     }
 
-    pub(super) fn resolve_clipboard_intents(&mut self, frame: &mut UiFrame, scratch: &mut FrameRoutingScratch) {
+    pub(super) fn resolve_clipboard_intents(
+        &mut self,
+        frame: &mut UiFrame,
+        scratch: &mut FrameRoutingScratch,
+    ) {
         for intent in std::mem::take(&mut scratch.clipboard_intents) {
             let target = self.clipboard_target().filter(|target| {
                 target.widget == intent.source && target.edit_revision == intent.edit_revision
@@ -84,7 +88,11 @@ impl UiScene {
         }
     }
 
-    pub(super) fn apply_clipboard_completions(&mut self, frame: &mut UiFrame, scratch: &mut FrameRoutingScratch) {
+    pub(super) fn apply_clipboard_completions(
+        &mut self,
+        frame: &mut UiFrame,
+        scratch: &mut FrameRoutingScratch,
+    ) {
         frame
             .clipboard_reports
             .extend(self.clipboard.take_reports());
@@ -93,7 +101,12 @@ impl UiScene {
         }
     }
 
-    fn apply_clipboard_completion(&mut self, completion: ClipboardCompletion, frame: &mut UiFrame, scratch: &mut FrameRoutingScratch) {
+    fn apply_clipboard_completion(
+        &mut self,
+        completion: ClipboardCompletion,
+        frame: &mut UiFrame,
+        scratch: &mut FrameRoutingScratch,
+    ) {
         let current = self.clipboard_target();
         let mut decision = self.clipboard.complete(completion, current);
         if let Some((target, text)) = decision.copied

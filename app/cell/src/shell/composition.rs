@@ -58,6 +58,7 @@ struct PartKey {
     identity: RuntimeUiRenderable,
     bounds: Rect,
     mesh: MeshIdentity,
+    overlay: Option<MeshIdentity>,
 }
 impl PartialEq for PartKey {
     fn eq(&self, other: &Self) -> bool {
@@ -68,6 +69,7 @@ impl PartialEq for PartKey {
             && self.identity.mount_generation == other.identity.mount_generation
             && self.bounds == other.bounds
             && self.mesh == other.mesh
+            && self.overlay == other.overlay
     }
 }
 
@@ -88,6 +90,7 @@ impl RegionKey {
                     identity: identity.clone(),
                     bounds: part.bounds,
                     mesh: MeshIdentity(part.frame.mesh.clone()),
+                    overlay: part.frame.overlay_mesh.clone().map(MeshIdentity),
                 })
             })
             .collect::<Option<Vec<_>>>()?;
@@ -99,6 +102,7 @@ impl RegionKey {
 struct ShellKey {
     surface: SurfaceKey,
     base: MeshIdentity,
+    overlay: Option<MeshIdentity>,
     scene: Option<(OwnerHandle, ExternalImageId)>,
     outputs: u64,
     diagnostics: (u64, usize),
@@ -110,7 +114,7 @@ struct ShellKey {
 pub(super) struct CompositionCaches {
     regions: Option<(RegionKey, SharedUiMesh)>,
     shell: Option<(ShellKey, SharedUiMesh)>,
-    last_output: Option<SharedUiMesh>,
+    last_output: Option<(SharedUiMesh, Option<SharedUiMesh>)>,
 }
 impl CompositionCaches {
     pub fn clear(&mut self) {
@@ -151,6 +155,14 @@ impl CompositionCaches {
                 ) {
                     eprintln!("Cell UI frame will refresh: {error:?}");
                     complete = false;
+                }
+                if let Some(overlay) = &part.frame.overlay_mesh {
+                    if let Err(error) =
+                        renderer.draw_mesh_translated_clipped(overlay, part.bounds, part.bounds.min)
+                    {
+                        eprintln!("Cell UI overlay frame will refresh: {error:?}");
+                        complete = false;
+                    }
                 }
             }
             combined.mesh = Arc::new(renderer.into_mesh());
@@ -195,6 +207,7 @@ impl CompositionCaches {
             Some(ShellKey {
                 surface,
                 base: MeshIdentity(frame.mesh.clone()),
+                overlay: frame.overlay_mesh.clone().map(MeshIdentity),
                 scene: scene.map(|owner| (owner, image)),
                 outputs: if outputs.is_empty() { 0 } else { output_epoch? },
                 diagnostics: (watermark, diagnostic_lines.len()),
@@ -207,6 +220,7 @@ impl CompositionCaches {
                 .map(|(_, mesh)| mesh.clone())
         }) {
             frame.mesh = mesh;
+            frame.overlay_mesh = None;
             frame.mesh_changed = false;
             return frame;
         }
@@ -222,6 +236,11 @@ impl CompositionCaches {
         }
         if renderer.draw_mesh(&frame.mesh).is_err() {
             return frame;
+        }
+        if let Some(overlay) = &frame.overlay_mesh {
+            if renderer.draw_mesh(overlay).is_err() {
+                return frame;
+            }
         }
         for (index, (message, _)) in outputs.iter().enumerate() {
             let rgba = message
@@ -262,6 +281,7 @@ impl CompositionCaches {
             }
         }
         frame.mesh = Arc::new(renderer.into_mesh());
+        frame.overlay_mesh = None;
         frame.mesh_changed = true;
         if font.last_error().is_none() {
             if let Some(mut key) = key {
@@ -277,8 +297,15 @@ impl CompositionCaches {
         frame.mesh_changed |= self
             .last_output
             .as_ref()
-            .is_none_or(|previous| !Arc::ptr_eq(previous, &frame.mesh));
-        self.last_output = Some(frame.mesh.clone());
+            .is_none_or(|(prev_base, prev_ov)| {
+                !Arc::ptr_eq(prev_base, &frame.mesh)
+                    || match (prev_ov.as_ref(), frame.overlay_mesh.as_ref()) {
+                        (None, None) => false,
+                        (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
+                        _ => true,
+                    }
+            });
+        self.last_output = Some((frame.mesh.clone(), frame.overlay_mesh.clone()));
         frame
     }
 }

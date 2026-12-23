@@ -3,11 +3,11 @@ use super::blueprint_tests::{create_asset, fixture, open, settle};
 use super::camera_controller_tests::settle as settle_scene_preview;
 use super::*;
 use crate::project_controller::ProjectAssetTemplate;
+use cell_player::scene::execution::SceneRenderSource;
 use cell_project::{ProjectAuthorDocumentRequest, ProjectSessionHandle};
 use cell_runtime::RunState;
 use cell_storage::OperationContext;
 use eui::{UiAction, UiActionKind, UiActionValue, UiSelectionKey};
-use cell_player::scene::execution::SceneRenderSource;
 use std::{
     sync::{Arc, mpsc},
     time::Duration,
@@ -294,8 +294,16 @@ fn blueprint_graph_trial_routes_only_fresh_focused_input_edges() {
     assert_eq!(deliver(&mut app, &mut input), 2);
     frame(&mut app);
     frame(&mut app);
-    let trace = app.application_run_ui.graph_trial_canvas.as_ref().unwrap().last_trace;
-    assert!(trace.is_some(), "the visible graph projects actual execution");
+    let trace = app
+        .application_run_ui
+        .graph_trial_canvas
+        .as_ref()
+        .unwrap()
+        .last_trace;
+    assert!(
+        trace.is_some(),
+        "the visible graph projects actual execution"
+    );
 
     input.modifiers_changed(M::CONTROL | M::SHIFT);
     input.key_input(key.clone(), true, false);
@@ -362,12 +370,20 @@ fn blueprint_graph_trial_routes_only_fresh_focused_input_edges() {
     input.pointer_moved(node_center);
     input.secondary_pressed();
     input.secondary_released();
-    assert_eq!(deliver(&mut app, &mut input), 2, "right click on a trial node");
+    assert_eq!(
+        deliver(&mut app, &mut input),
+        2,
+        "right click on a trial node"
+    );
     frame(&mut app);
     input.secondary_pressed();
     input.pointer_moved(node_center + Vec2::new(64., 32.));
     input.secondary_released();
-    assert_eq!(deliver(&mut app, &mut input), 0, "drag starting on a trial node");
+    assert_eq!(
+        deliver(&mut app, &mut input),
+        0,
+        "drag starting on a trial node"
+    );
     let overlays = app.declarative.runtime().scene().overlay_manager();
     assert!(overlays.focus_scopes().next().is_none());
     input.pointer_moved(point);
@@ -376,7 +392,11 @@ fn blueprint_graph_trial_routes_only_fresh_focused_input_edges() {
     app.pause_application_run().unwrap();
     app.resume_application_run().unwrap();
     input.secondary_released();
-    assert_eq!(deliver(&mut app, &mut input), 0, "a pause retires the buffered press");
+    assert_eq!(
+        deliver(&mut app, &mut input),
+        0,
+        "a pause retires the buffered press"
+    );
     let zoom = |app: &CellEditor| {
         app.application_run_ui
             .graph_trial_canvas
@@ -409,8 +429,14 @@ fn blueprint_graph_trial_routes_only_fresh_focused_input_edges() {
     app.stop_application_run();
     frame(&mut app);
     assert!(app.application_run_ui.graph_trial_canvas.is_none());
-    assert_eq!(app.blueprint_views.debug_canvas_widget(), Some(author_canvas));
-    assert_eq!(app.project_controller.active_document(), Some((asset, EditorKind::Blueprint)));
+    assert_eq!(
+        app.blueprint_views.debug_canvas_widget(),
+        Some(author_canvas)
+    );
+    assert_eq!(
+        app.project_controller.active_document(),
+        Some((asset, EditorKind::Blueprint))
+    );
     let after = author(&session, asset);
     assert_eq!(after.document.revision, before.document.revision);
     assert_eq!(after.document.bytes, before.document.bytes);
@@ -423,14 +449,18 @@ fn standalone_graph_trial_focuses_real_debug_pause_in_its_canvas() {
     let (debug_region, debug_host, _) = app.tool_view_owner("debugger").unwrap();
     let (output_region, output_host, _) = app.tool_view_owner("run-output").unwrap();
     let selected_tool = |app: &CellEditor, host| {
-        app.declarative.runtime().scene().with_widget(host, |widget| {
-            widget
-                .as_any()
-                .downcast_ref::<eui_components::SideBarHost>()
-                .unwrap()
-                .active_key()
-                .map(str::to_owned)
-        }).flatten()
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(host, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui_components::SideBarHost>()
+                    .unwrap()
+                    .active_key()
+                    .map(str::to_owned)
+            })
+            .flatten()
     };
     let previous_debug = selected_tool(&app, debug_host);
     let previous_output = selected_tool(&app, output_host);
@@ -468,7 +498,12 @@ fn standalone_graph_trial_focuses_real_debug_pause_in_its_canvas() {
         .unwrap()
         .pause;
     assert_eq!(canvas.graph, pause.cursor.source.graph);
-    assert!(canvas.views.debug_node_ids().contains(&pause.cursor.source.node.unwrap()));
+    assert!(
+        canvas
+            .views
+            .debug_node_ids()
+            .contains(&pause.cursor.source.node.unwrap())
+    );
     drop(shared);
     assert!(app.runtime_debugger_visible());
     assert!(app.shared_event_navigation.close.is_none());
@@ -481,7 +516,10 @@ fn standalone_graph_trial_focuses_real_debug_pause_in_its_canvas() {
     app.stop_application_run();
     frame(&mut app);
     assert!(app.application_run_ui.view.is_none());
-    assert_eq!(app.project_controller.active_document(), Some((asset, EditorKind::Blueprint)));
+    assert_eq!(
+        app.project_controller.active_document(),
+        Some((asset, EditorKind::Blueprint))
+    );
     assert_eq!(selected_tool(&app, debug_host), previous_debug);
     assert_eq!(selected_tool(&app, output_host), previous_output);
     app.with_workbench_mut(|workbench| {

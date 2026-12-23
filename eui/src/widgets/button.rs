@@ -44,6 +44,7 @@ pub struct Button {
     style: ButtonStyle,
     bounds: Rect,
     text_origin: Vec2,
+    label_cache: super::visual::CachedMeasuredText,
     interaction: PressableState,
     enabled: bool,
     loading: bool,
@@ -80,6 +81,7 @@ impl Button {
             style: ButtonStyle::from_theme(&Theme::default()),
             bounds: Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0)),
             text_origin: Vec2::new(0.0, 0.0),
+            label_cache: super::visual::CachedMeasuredText::default(),
             interaction: PressableState::default(),
             enabled: true,
             loading: false,
@@ -465,7 +467,6 @@ impl Button {
 }
 
 impl Widget for Button {
-
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -608,7 +609,6 @@ impl Widget for Button {
             );
     }
 
-
     fn preferred_size(&self) -> Vec2 {
         let text_size = self.measure_label();
         if self.shape == ButtonShape::Circle {
@@ -724,19 +724,27 @@ impl Widget for Button {
         } else {
             CornerRadii::same(self.bounds.height() * 0.5)
         };
-        if self.interaction.focus_visible() && self.enabled {
-            let ring = Rect::from_min_max(
-                self.bounds.min - Vec2::splat(3.),
-                self.bounds.max + Vec2::splat(3.),
-            );
-            renderer.draw_rounded_rect(
-                ring,
+        let focus_amount = self
+            .motion
+            .focus()
+            .max(if self.interaction.focus_visible() {
+                1.0
+            } else {
+                0.0
+            });
+        if self.enabled && focus_amount > 0.0 {
+            crate::widgets::visual::draw_focus_ring(
+                renderer,
+                self.bounds,
                 radii,
-                None,
-                Some(StrokeStyle::new(self.theme.palette.accent, 2.)),
+                self.theme.palette.accent,
+                self.theme.metrics.focus_ring_width,
+                self.theme.metrics.focus_ring_gap,
+                focus_amount,
             );
         }
-        renderer.draw_rounded_rect_with_shadow(
+        crate::widgets::visual::draw_rounded_frame_inset_stroke(
+            renderer,
             self.bounds,
             radii,
             Some(visual.background),
@@ -816,30 +824,34 @@ impl Widget for Button {
         } else if let Some(icon) = &self.icon {
             renderer.draw_icon(icon, self.icon_bounds, visual.text_color);
         }
-        let mut layout = renderer.layout_text_with_request(
-            &self.label,
-            self.style.font_size,
-            self.text_origin,
-            None,
-            &crate::FontRequest::default().with_weight(self.style.font_weight),
-        );
-        if let Some(first) = layout.glyphs.first() {
-            let mut min_y = first.rect.min.y;
-            let mut max_y = first.rect.max.y;
-            for glyph in &layout.glyphs {
-                min_y = min_y.min(glyph.rect.min.y);
-                max_y = max_y.max(glyph.rect.max.y);
+        if !self.label.is_empty() {
+            let request = crate::FontRequest::default().with_weight(self.style.font_weight);
+            if let Ok(measured) = self.label_cache.get_or_measure(
+                renderer,
+                &self.label,
+                self.style.font_size,
+                crate::font::TextLayoutOptions::default(),
+                &request,
+            ) {
+                let mut min_y = f32::INFINITY;
+                let mut max_y = f32::NEG_INFINITY;
+                for glyph in &measured.glyphs {
+                    if let Some(rect) = glyph.paint_rect {
+                        min_y = min_y.min(rect.min.y);
+                        max_y = max_y.max(rect.max.y);
+                    }
+                }
+                let origin = if min_y.is_finite() {
+                    Vec2::new(
+                        self.text_origin.x,
+                        (self.bounds.min.y + self.bounds.max.y - min_y - max_y) * 0.5,
+                    )
+                } else {
+                    self.text_origin
+                };
+                let _ = renderer.draw_measured_text(&measured, origin, visual.text_color);
             }
-            let dy = (self.bounds.min.y + self.bounds.max.y - min_y - max_y) * 0.5;
-            for glyph in &mut layout.glyphs {
-                glyph.rect.min.y += dy;
-                glyph.rect.max.y += dy;
-            }
-            layout.origin.y += dy;
-            layout.bounds.min.y += dy;
-            layout.bounds.max.y += dy;
         }
-        let _ = renderer.draw_text_layout(&layout, visual.text_color);
         renderer.pop_clip();
     }
 
@@ -875,7 +887,11 @@ impl Widget for Button {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if self.enabled { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if self.enabled {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             activation_focus_policy: self.activation_focus_policy,
             enabled: self.enabled,
             layout_support: crate::layout::LayoutSupport::Slot,
@@ -886,7 +902,9 @@ impl Widget for Button {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
     fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
@@ -898,7 +916,6 @@ impl Widget for Button {
 }
 
 impl crate::widgets::widget::BoundedSemanticsWidget for Button {
-
     fn semantics(&self) -> WidgetSemantics {
         self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
             .expect("unlimited built-in semantics")
@@ -1207,8 +1224,8 @@ impl Button {
 
 #[cfg(test)]
 mod tests {
-    use crate::widgets::widget::{WidgetExt, WidgetSurface};
     use super::*;
+    use crate::widgets::widget::{WidgetExt, WidgetSurface};
     use math::Vec2;
 
     #[test]
@@ -1336,8 +1353,8 @@ mod tests {
 
 #[cfg(test)]
 mod icon_action_semantics_tests {
-    use crate::widgets::widget::BoundedSemanticsWidget;
     use super::*;
+    use crate::widgets::widget::BoundedSemanticsWidget;
     #[test]
     fn icon_action_has_an_independent_accessible_label() {
         let mut button = Button::new("");

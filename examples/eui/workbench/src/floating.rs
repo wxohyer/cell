@@ -78,7 +78,7 @@ impl EuiApplication for FloatingViewDemo {
         self.close_requested = self
             .auto_close_after
             .is_some_and(|target| self.frames >= target);
-        FrameOutput::new(frame.mesh, frame.mesh_changed)
+        FrameOutput::with_overlay(frame.mesh, frame.overlay_mesh, frame.mesh_changed)
     }
 
     fn needs_continuous_redraw(&self) -> bool {

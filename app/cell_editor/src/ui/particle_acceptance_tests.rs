@@ -56,9 +56,6 @@ pub(in crate::ui) fn reopen_effect_project(path: &Path, effect: db::AssetId) -> 
     app
 }
 
-
-
-
 // Generate a distinctive new checker image, embedded on a triangle so the normal
 // importer creates a Texture dependency (a loose PNG would create an Image).
 pub(in crate::ui) fn checker_glb() -> Vec<u8> {

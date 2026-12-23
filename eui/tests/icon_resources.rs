@@ -341,7 +341,7 @@ fn detached_portal_and_snapshot_use_the_same_prepared_icon() {
     let mut scene = UiScene::new(root);
     scene.set_icon_resources(resources.clone());
     let frame = scene.update(SIZE, UiInput::default());
-    assert_eq!(image_vertices(&frame.mesh), 4);
+    assert_eq!(image_vertices(&frame.compose_mesh()), 4);
     assert_eq!(image_vertices(&scene.mesh_snapshot(SIZE).combined_mesh), 4);
     assert_eq!(
         resources
@@ -623,8 +623,8 @@ fn scrolled_non_portal_preview_translates_mesh_and_keeps_normal_child_requests()
     assert_eq!(entry.bounds.min, Vec2::ZERO);
     assert_eq!(resources.borrow().stats().bindings, 1);
     assert_eq!(resources.borrow().stats().failures, 1);
-    let image_positions: Vec<_> = frame
-        .mesh
+    let frame_mesh = frame.compose_mesh();
+    let image_positions: Vec<_> = frame_mesh
         .vertices
         .iter()
         .filter(|v| v.mode == 5.0)
@@ -668,8 +668,8 @@ fn viewport_fixed_modal_keeps_icon_position_under_scrolled_ancestor() {
     let mut scene = UiScene::new(scroll);
     scene.set_icon_resources(resources);
     let before = scene.update(SIZE, UiInput::default());
-    let positions: Vec<_> = before
-        .mesh
+    let before_mesh = before.compose_mesh();
+    let positions: Vec<_> = before_mesh
         .vertices
         .iter()
         .filter(|v| v.mode == 5.0)
@@ -698,7 +698,7 @@ fn viewport_fixed_modal_keeps_icon_position_under_scrolled_ancestor() {
     );
     assert_eq!(
         after
-            .mesh
+            .compose_mesh()
             .vertices
             .iter()
             .filter(|v| v.mode == 5.0)
@@ -742,10 +742,10 @@ fn a_portal_popup_preserves_its_scrolled_anchor_coordinates() {
         .unwrap();
     assert!(entry.portal);
     assert_eq!(entry.bounds.min, Vec2::ZERO);
-    assert_eq!(image_vertices(&frame.mesh), 4);
+    let frame_mesh = frame.compose_mesh();
+    assert_eq!(image_vertices(&frame_mesh), 4);
     assert!(
-        frame
-            .mesh
+        frame_mesh
             .vertices
             .iter()
             .filter(|v| v.mode == 5.0)
@@ -823,7 +823,6 @@ impl Widget for SurfaceIconProbe {
 }
 
 impl eui::WidgetSurface for SurfaceIconProbe {
-
     fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
         self.collections.set(self.collections.get() + 1);
         if self.request {

@@ -127,8 +127,7 @@ fn rejected_svg_rolls_back_only_its_own_mesh() {
     );
     assert_eq!(builder.mesh.vertices.len(), before.vertices.len());
     assert!(
-        SvgIcon::parse(r#"<svg viewBox="0 0 1 1"><path d="M0 0 Q1e300 1 1 1"/></svg>"#)
-            .is_err()
+        SvgIcon::parse(r#"<svg viewBox="0 0 1 1"><path d="M0 0 Q1e300 1 1 1"/></svg>"#).is_err()
     );
 }
 
@@ -175,6 +174,7 @@ fn subtree_zoom_preserves_image_sampling_and_glyphs_and_old_geometry() {
         color: Color32::white(),
         clip_min: Vec2::splat(f32::NEG_INFINITY),
         clip_max: Vec2::splat(f32::INFINITY),
+        clip_radius: 0.0,
     };
     builder.add_text_quad(glyph);
     let viewport = Rect::from_min_max(Vec2::ZERO, Vec2::splat(200.0));
@@ -315,6 +315,7 @@ fn draw_ranges_preserve_geometry_and_glyph_interleaving_through_split_and_append
         color: Color32::white(),
         clip_min: Vec2::splat(f32::NEG_INFINITY),
         clip_max: Vec2::splat(f32::INFINITY),
+        clip_radius: 0.0,
     };
     let mut builder = UiMeshBuilder::new();
     builder.add_text_quad(glyph);
@@ -629,13 +630,7 @@ fn rounded_rect_fill_with_shadow_to_obj() {
     let spread = 12.0;
     let blur = 18.0;
     let shadow_color = Color32::from_rgba_unmultiplied(0, 0, 0, 140);
-    assert!(builder.tessellate_convex_polygon_shadow(
-        &points,
-        offset,
-        spread,
-        blur,
-        shadow_color,
-    ));
+    assert!(builder.tessellate_convex_polygon_shadow(&points, offset, spread, blur, shadow_color,));
 
     builder.add_rounded_rect_shadow(rounded, 8, offset, spread, blur, shadow_color);
     let mesh = builder.finish();
@@ -897,7 +892,6 @@ fn svg_icon_paths_generate_geometry() {
     assert!(!mesh.vertices.is_empty());
     assert!(!mesh.indices.is_empty());
 }
-
 
 #[test]
 fn live_region_splits_draw_ranges_and_propagates_through_append() {

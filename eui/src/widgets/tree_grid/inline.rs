@@ -44,7 +44,10 @@ impl TreeGrid {
             .max(self.style.row_height)
             .min(body.height());
         // Include the additional height in the scroll limit before revealing the last row.
-        self.inline.as_mut().unwrap().height = height;
+        let Some(editor) = self.inline.as_mut() else {
+            return;
+        };
+        editor.height = height;
         let body = self.row_viewport();
         // Keep the anchor in view as a signature grows or the dock shrinks.
         // A retired row stays cancellable at the top, never on a different ID.
@@ -69,7 +72,9 @@ impl TreeGrid {
         } else {
             body.min.y
         };
-        let editor = self.inline.as_mut().unwrap();
+        let Some(editor) = self.inline.as_mut() else {
+            return;
+        };
         editor.root.arrange(Rect::from_min_max(
             Vec2::new(body.min.x, y),
             Vec2::new(body.max.x, y + height),

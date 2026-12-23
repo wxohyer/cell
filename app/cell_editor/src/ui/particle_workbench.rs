@@ -718,9 +718,7 @@ impl CellEditor {
 
         if visual && let Some(sound) = self.particle_workbench.inspector.selected_sound() {
             let panel = &self.particle_workbench.inspector;
-            let scope = self
-                .project_controller
-                .audio_reference_version(sound.clip);
+            let scope = self.project_controller.audio_reference_version(sound.clip);
             let auditioning = self.audio_preview.auditioning_effect()
                 && self
                     .effect_audio
@@ -2546,4 +2544,3 @@ impl CellEditor {
         }
     }
 }
-

@@ -81,6 +81,7 @@ mod tests {
                 color: Color32::from_rgb(255, 255, 255),
                 clip_min: Vec2::ZERO,
                 clip_max: Vec2::new(100.0, 100.0),
+                clip_radius: 0.0,
             }],
             ..UiMesh::default()
         };

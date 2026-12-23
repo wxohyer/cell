@@ -558,7 +558,7 @@ impl EuiApplication for PlayerShell {
         frame
     }
     fn process_frame(&mut self, frame: UiFrame, _: Vec2) -> FrameOutput {
-        FrameOutput::new(frame.mesh, frame.mesh_changed)
+        FrameOutput::with_overlay(frame.mesh, frame.overlay_mesh, frame.mesh_changed)
     }
     fn retire_external_images(
         &mut self,

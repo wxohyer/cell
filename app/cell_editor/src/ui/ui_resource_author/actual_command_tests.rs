@@ -145,8 +145,7 @@ fn show(app: &mut CellEditor) {
         .with_widget(app.ids.activity_bar, |widget| {
             let activity = widget.as_any().downcast_ref::<ActivityBar>().unwrap();
             (
-                activity.active_key() == Some("ui-resource-author")
-                    && activity.sidebar_visible(),
+                activity.active_key() == Some("ui-resource-author") && activity.sidebar_visible(),
                 activity
                     .item_bounds_for_key("ui-resource-author")
                     .expect("formal UI resource activity item"),
@@ -579,9 +578,8 @@ fn real_resource_form_stages_slot_name_and_inserts_one_instance_through_project_
     settle(&mut app, Some(outcome));
     drop(session);
     drop(app);
-    let mut reopened = CellEditor::new_with_platform(PlatformCapabilities::for_platform(
-        PlatformKind::Windows,
-    ));
+    let mut reopened =
+        CellEditor::new_with_platform(PlatformCapabilities::for_platform(PlatformKind::Windows));
     reopened
         .project_controller
         .set_user_state_root_for_test(temp.path().join("user-state"));
@@ -844,15 +842,15 @@ mod busy_qualification_tests {
             &mut app.project_controller,
             provider.clone(),
         );
-        let created = app.project_controller.create_project(
-            crate::command::ProjectSelection::NativePath(
-                temporary
-                    .path()
-                    .join("resource-gate.cell")
-                    .to_string_lossy()
-                    .into_owned(),
-            ),
-        );
+        let created =
+            app.project_controller
+                .create_project(crate::command::ProjectSelection::NativePath(
+                    temporary
+                        .path()
+                        .join("resource-gate.cell")
+                        .to_string_lossy()
+                        .into_owned(),
+                ));
         settle(&mut app, Some(created));
         let gate = {
             let sessions = provider.sessions.lock().unwrap();
@@ -905,9 +903,7 @@ mod busy_qualification_tests {
             })
             .unwrap()
     }
-    fn capture_real_dock_selection(
-        app: &mut CellEditor,
-    ) -> (UiAction, input::UiInputCollector) {
+    fn capture_real_dock_selection(app: &mut CellEditor) -> (UiAction, input::UiInputCollector) {
         let id = app.ui_resource_author.id("resource-dock").unwrap();
         semantic(app, id, SemanticsAction::ScrollIntoView);
         let bounds = app

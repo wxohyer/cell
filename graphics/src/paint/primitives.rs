@@ -457,6 +457,67 @@ impl UiMeshBuilder {
         self.mesh.checkpoint()
     }
 
+    /// 对自检查点以来尚未携带更内层圆角裁剪、且裁剪框等于 `rect`（或无界）的顶点与字形
+    /// 写入统一的圆角裁剪半径，不扩大任何子节点已有的更紧矩形裁剪。
+    pub fn apply_rounded_clip_since(
+        &mut self,
+        vertex_start: usize,
+        glyph_start: usize,
+        rect: Rect,
+        radius: f32,
+    ) {
+        if !radius.is_finite() || radius <= 0.0 {
+            return;
+        }
+        if !finite_paint_point(rect.min)
+            || !finite_paint_point(rect.max)
+            || rect.max.x <= rect.min.x
+            || rect.max.y <= rect.min.y
+        {
+            return;
+        }
+        let max_radius = rect.width().min(rect.height()) * 0.5;
+        let radius = radius.min(max_radius);
+        if radius <= 0.0 {
+            return;
+        }
+        let eps = 1.0e-3;
+        let matches_or_unbounded = |min: Vec2, max: Vec2| -> bool {
+            let unbounded = min.x.is_infinite()
+                && max.x.is_infinite()
+                && min.y.is_infinite()
+                && max.y.is_infinite();
+            if unbounded {
+                return true;
+            }
+            (min.x - rect.min.x).abs() <= eps
+                && (min.y - rect.min.y).abs() <= eps
+                && (max.x - rect.max.x).abs() <= eps
+                && (max.y - rect.max.y).abs() <= eps
+        };
+        if let Some(vertices) = self.mesh.vertices.get_mut(vertex_start..) {
+            for vertex in vertices {
+                if vertex.clip_radius <= 0.0
+                    && matches_or_unbounded(vertex.clip_min, vertex.clip_max)
+                {
+                    vertex.clip_min = rect.min;
+                    vertex.clip_max = rect.max;
+                    vertex.clip_radius = radius;
+                }
+            }
+        }
+        if let Some(glyphs) = self.mesh.glyphs.get_mut(glyph_start..) {
+            for glyph in glyphs {
+                if glyph.clip_radius <= 0.0 && matches_or_unbounded(glyph.clip_min, glyph.clip_max)
+                {
+                    glyph.clip_min = rect.min;
+                    glyph.clip_max = rect.max;
+                    glyph.clip_radius = radius;
+                }
+            }
+        }
+    }
+
     pub fn truncate(&mut self, checkpoint: UiMeshCheckpoint) {
         self.mesh.truncate(checkpoint);
     }

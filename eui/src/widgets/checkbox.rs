@@ -512,7 +512,6 @@ impl Widget for Checkbox {
         }
     }
 
-
     fn preferred_size(&self) -> Vec2 {
         self.measured_size(f32::INFINITY)
     }
@@ -566,37 +565,29 @@ impl Widget for Checkbox {
             visual = CheckboxVisual::lerp(visual, selected, selection);
         }
         let focus = self.interaction_motion.focus();
-        if self.enabled && focus > 0.0 && self.style.focus_ring_width > 0.0 {
-            let offset =
-                Vec2::splat(self.style.focus_ring_offset + self.style.focus_ring_width * 0.5);
-            renderer.draw_rounded_rect_aa(
-                Rect::from_min_max(self.box_rect.min - offset, self.box_rect.max + offset),
+        if self.enabled && focus > 0.0 {
+            crate::widgets::visual::draw_focus_ring(
+                renderer,
+                self.box_rect,
                 self.style.corner_radii,
-                None,
-                Some(StrokeStyle::new(
-                    multiply_alpha(self.style.focus_ring_color, focus),
-                    self.style.focus_ring_width,
-                )),
+                self.style.focus_ring_color,
+                self.style.focus_ring_width,
+                self.style.focus_ring_offset,
+                focus,
             );
         }
         renderer.push_clip(self.bounds);
-        let stroke = StrokeStyle::new(visual.border_color, self.style.border_width);
-        if self.style.shadow.is_some() {
-            renderer.draw_rounded_rect_with_shadow(
-                self.box_rect,
-                self.style.corner_radii,
-                Some(visual.background),
-                Some(stroke),
-                self.style.shadow,
-            );
-        } else {
-            renderer.draw_rounded_rect_aa(
-                self.box_rect,
-                self.style.corner_radii,
-                Some(visual.background),
-                Some(stroke),
-            );
-        }
+        crate::widgets::visual::draw_rounded_frame_inset_stroke(
+            renderer,
+            self.box_rect,
+            self.style.corner_radii,
+            Some(visual.background),
+            Some(StrokeStyle::new(
+                visual.border_color,
+                self.style.border_width,
+            )),
+            self.style.shadow,
+        );
 
         if self.indeterminate {
             let inset = Vec2::new(self.box_rect.width() * 0.25, self.box_rect.height() * 0.25);
@@ -642,10 +633,9 @@ impl Widget for Checkbox {
                     self.box_rect.max.x - width * 0.18,
                     self.box_rect.min.y + height * 0.28,
                 );
-                renderer.draw_polyline(
+                renderer.draw_polyline_aa(
                     &[start, mid, end],
                     StrokeStyle::new(check_color, self.style.check_stroke_width),
-                    false,
                 );
             }
         }
@@ -721,23 +711,27 @@ impl Widget for Checkbox {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if self.enabled { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if self.enabled {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             enabled: self.enabled,
             layout_support: crate::layout::LayoutSupport::Slot,
             needs_frame: {
-
-        self.interaction_motion.is_active()
-            || self.selection_motion.is_active()
-            || self.mixed_motion.is_active()
-    
-},
+                self.interaction_motion.is_active()
+                    || self.selection_motion.is_active()
+                    || self.mixed_motion.is_active()
+            },
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
     }
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
     fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
@@ -980,9 +974,9 @@ impl Checkbox {
 
 #[cfg(test)]
 mod tests {
-    use crate::widgets::widget::{WidgetExt, WidgetSurface};
     use super::*;
     use crate::widgets::widget::PointerState;
+    use crate::widgets::widget::{WidgetExt, WidgetSurface};
 
     #[test]
     fn natural_metrics_match_constrained_layout_across_wrap_thresholds() {

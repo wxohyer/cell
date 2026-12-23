@@ -1,14 +1,6 @@
 use super::*;
 use crate::hierarchy_views::HierarchyKind;
 
-
-
-
-
-
-
-
-
 /// UI interaction timing only: no document, revision, history or save ticket.
 /// Sampling an idle frame does not extend the quiet window. The temporary
 /// pre-action frame fence in the shell must not be sampled as a real Draft.
@@ -37,7 +29,6 @@ impl AuthorPublicationQuiet {
             .is_some_and(|since| now.saturating_duration_since(since) < idle)
     }
 }
-
 
 impl CellEditor {
     pub(super) fn has_blueprint_member_draft(&self) -> bool {
@@ -74,15 +65,8 @@ impl CellEditor {
     }
 
     pub(super) fn recovery_prompt_needs_frame(&self) -> bool {
-        {
-            false
-        }
+        { false }
     }
 
-
-
-
-    pub(super) fn poll_recovery_prompt(&mut self) {
-    }
+    pub(super) fn poll_recovery_prompt(&mut self) {}
 }
-

@@ -532,10 +532,7 @@ impl CellEditor {
                 self.apply_project_outcome(outcome);
                 changed = true;
             }
-            if matches!(
-                progress,
-                SettingsProgress::Pending
-            ) {
+            if matches!(progress, SettingsProgress::Pending) {
                 self.project_settings.retired_writes.push(write);
             }
         }
@@ -564,10 +561,7 @@ impl CellEditor {
                     !cell_project::ProjectSessionHandle::ptr_eq(&source, &write.source)
                 })
         {
-            if matches!(
-                progress,
-                SettingsProgress::Pending
-            ) {
+            if matches!(progress, SettingsProgress::Pending) {
                 self.project_settings.retired_writes.push(write);
             }
             return true;

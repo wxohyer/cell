@@ -18,9 +18,7 @@ impl CellEditor {
         intent.validate()?;
         let output_bytes = intent.output_bytes();
         // Private reads deliberately require the independent explicit write capability too.
-        if !self.project_controller.has_project_write_access()
-            || !self.automation_write_enabled()
-        {
+        if !self.project_controller.has_project_write_access() || !self.automation_write_enabled() {
             return Err(BridgeError::new(
                 "permission_denied",
                 "explicit private-debug Host write grant is required",

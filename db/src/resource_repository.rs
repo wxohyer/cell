@@ -50,7 +50,7 @@ where
         mut ids: G,
         project_name: impl Into<String>,
     ) -> Result<Self, ResourceError> {
-        ensure_unmanaged_with_schema(&storage).await?;
+        ensure_unmanaged_and_catalog_absent(&storage).await?;
         let catalog = ResourceCatalog::new(ids.generate::<ProjectId>(), project_name);
         let repository = Self {
             storage,
@@ -526,29 +526,24 @@ async fn ensure_unmanaged<S: AsyncStorage>(storage: &S) -> Result<(), ResourceEr
     }
 }
 
-async fn ensure_unmanaged_with_schema<S: AsyncStorage>(storage: &S) -> Result<(), ResourceError> {
+/// Creation must never replace an existing catalog with an empty one.
+///
+/// Any existing `catalog.json` — current schema, unsupported schema, or even
+/// unreadable — blocks creation; callers must `open` the repository instead.
+/// Checking metadata only also avoids reading an unbounded catalog body here.
+/// Note this is a check-then-write sequence: the storage contract has no
+/// exclusive-create operation, so concurrent creators are not serialized here.
+async fn ensure_unmanaged_and_catalog_absent<S: AsyncStorage>(
+    storage: &S,
+) -> Result<(), ResourceError> {
     ensure_unmanaged(storage).await?;
-    match storage
-        .read_async(&catalog_path()?, &OperationContext::default())
-        .await
-    {
-        Ok(bytes) => {
-            #[derive(serde::Deserialize)]
-            struct Version {
-                schema_version: u32,
-            }
-            let version: Version = serde_json::from_slice(&bytes)?;
-            if version.schema_version != CATALOG_SCHEMA_VERSION {
-                return Err(ResourceError::UnsupportedSchema {
-                    expected: CATALOG_SCHEMA_VERSION,
-                    actual: version.schema_version,
-                });
-            }
-        }
-        Err(StorageError::NotFound(_)) => {}
-        Err(error) => return Err(error.into()),
+    match storage.metadata_async(&catalog_path()?).await {
+        Ok(_) => Err(ResourceError::InconsistentCatalog(
+            "resource catalog already exists; open the repository instead of creating it".into(),
+        )),
+        Err(StorageError::NotFound(_)) => Ok(()),
+        Err(error) => Err(error.into()),
     }
-    Ok(())
 }
 
 fn catalog_path() -> Result<VirtualPath, StorageError> {
@@ -991,6 +986,144 @@ mod tests {
                 )
                 .await
                 .is_err()
+            );
+        });
+    }
+
+    /// Shared handle so a test can inspect storage after a failed `create`
+    /// consumes its argument.
+    #[derive(Clone)]
+    struct SharedMemoryStorage(std::sync::Arc<MemoryStorage>);
+
+    impl Storage for SharedMemoryStorage {
+        fn capabilities(
+            &self,
+            scheme: StorageScheme,
+        ) -> Result<cell_storage::StorageCapabilities, StorageError> {
+            self.0.capabilities(scheme)
+        }
+        fn read(
+            &self,
+            path: &VirtualPath,
+            context: &OperationContext,
+        ) -> Result<Vec<u8>, StorageError> {
+            self.0.read(path, context)
+        }
+        fn read_range(
+            &self,
+            path: &VirtualPath,
+            range: cell_storage::ByteRange,
+            context: &OperationContext,
+        ) -> Result<Vec<u8>, StorageError> {
+            self.0.read_range(path, range, context)
+        }
+        fn write_atomic(
+            &self,
+            path: &VirtualPath,
+            bytes: &[u8],
+            context: &OperationContext,
+        ) -> Result<(), StorageError> {
+            self.0.write_atomic(path, bytes, context)
+        }
+        fn metadata(
+            &self,
+            path: &VirtualPath,
+        ) -> Result<cell_storage::StorageMetadata, StorageError> {
+            self.0.metadata(path)
+        }
+        fn list(
+            &self,
+            directory: &VirtualPath,
+        ) -> Result<Vec<cell_storage::StorageMetadata>, StorageError> {
+            self.0.list(directory)
+        }
+        fn copy(
+            &self,
+            source: &VirtualPath,
+            destination: &VirtualPath,
+            context: &OperationContext,
+        ) -> Result<(), StorageError> {
+            self.0.copy(source, destination, context)
+        }
+        fn move_path(
+            &self,
+            source: &VirtualPath,
+            destination: &VirtualPath,
+            context: &OperationContext,
+        ) -> Result<(), StorageError> {
+            self.0.move_path(source, destination, context)
+        }
+        fn remove(&self, path: &VirtualPath) -> Result<(), StorageError> {
+            self.0.remove(path)
+        }
+        fn flush(&self, scheme: StorageScheme) -> Result<(), StorageError> {
+            self.0.flush(scheme)
+        }
+    }
+
+    #[test]
+    fn create_refuses_to_overwrite_existing_catalog() {
+        pollster::block_on(async {
+            let storage = SharedMemoryStorage(std::sync::Arc::new(MemoryStorage::default()));
+            let mut author_ids = SequenceIdGenerator::new(10_000);
+            let author = principal(&mut author_ids);
+            let mut repository = ResourceRepository::create(
+                storage.clone(),
+                SequenceIdGenerator::default(),
+                "Course",
+            )
+            .await
+            .unwrap();
+            let asset = repository
+                .create_asset(
+                    AssetKind::Binary,
+                    AssetPath::new("files/a.bin").unwrap(),
+                    "A",
+                )
+                .await
+                .unwrap();
+            repository
+                .commit_revision(
+                    asset,
+                    b"precious bytes",
+                    author,
+                    "initial",
+                    &OperationContext::default(),
+                )
+                .await
+                .unwrap();
+            let original_catalog = repository.catalog().clone();
+            let original_bytes = storage
+                .read(&catalog_path().unwrap(), &OperationContext::default())
+                .unwrap();
+            drop(repository);
+
+            // Regression: creation over an existing catalog used to persist a
+            // fresh empty catalog, silently discarding every asset/revision.
+            let result = ResourceRepository::create(
+                storage.clone(),
+                SequenceIdGenerator::new(50_000),
+                "Overwrite attempt",
+            )
+            .await;
+            assert!(matches!(result, Err(ResourceError::InconsistentCatalog(_))));
+
+            assert_eq!(
+                storage
+                    .read(&catalog_path().unwrap(), &OperationContext::default())
+                    .unwrap(),
+                original_bytes
+            );
+            let reopened = ResourceRepository::open(storage, SequenceIdGenerator::new(60_000))
+                .await
+                .unwrap();
+            assert_eq!(reopened.catalog(), &original_catalog);
+            assert_eq!(
+                reopened
+                    .load_current(asset, &OperationContext::default())
+                    .await
+                    .unwrap(),
+                b"precious bytes"
             );
         });
     }

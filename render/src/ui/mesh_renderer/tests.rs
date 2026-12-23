@@ -1,8 +1,8 @@
 //! UI 网格渲染器与网格编译的单元测试。
 
 use super::{
-    GpuVertex, ScreenUniform, UiDebugMode, UiPrimitiveKind, UiPrimitiveRange,
-    UiRenderPlanStats, buffer_capacity, compile_ui_mesh, surface_encoded_clear_color,
+    GpuVertex, ScreenUniform, UiDebugMode, UiPrimitiveKind, UiPrimitiveRange, UiRenderPlanStats,
+    buffer_capacity, compile_ui_mesh, compile_ui_mesh_pair, surface_encoded_clear_color,
     ui_render_stats,
 };
 use cell_graphics::{GlyphQuad, UiMeshBuilder, Vertex};
@@ -52,6 +52,7 @@ fn cached_srgb_channels_match_original_conversion_bits_for_every_byte() {
             color,
             clip_min: Vec2::ZERO,
             clip_max: Vec2::splat(100.),
+            clip_radius: 0.0,
         });
     }
     let compiled = compile_ui_mesh(&mesh);
@@ -160,6 +161,7 @@ fn interleaved_geometry_and_text_compile_to_one_ordered_index_stream() {
         color: Color32::from_rgb(255, 255, 255),
         clip_min: Vec2::ZERO,
         clip_max: Vec2::new(100.0, 100.0),
+        clip_radius: 0.0,
     });
     builder.add_rect(
         Rect::from_min_max(Vec2::new(2.0, 2.0), Vec2::new(8.0, 8.0)),
@@ -182,4 +184,51 @@ fn interleaved_geometry_and_text_compile_to_one_ordered_index_stream() {
             .iter()
             .all(|index| *index < glyph_vertex_start)
     );
+}
+
+#[test]
+fn compile_ui_mesh_pair_matches_appended_mesh_compile() {
+    let glyph = |x| GlyphQuad {
+        min: Vec2::new(x, 1.0),
+        max: Vec2::new(x + 4.0, 8.0),
+        uv_min: Vec2::ZERO,
+        uv_max: Vec2::new(0.5, 0.5),
+        color: Color32::from_rgb(255, 255, 255),
+        clip_min: Vec2::ZERO,
+        clip_max: Vec2::new(100.0, 100.0),
+        clip_radius: 0.0,
+    };
+
+    let mut base_builder = UiMeshBuilder::new();
+    base_builder.add_rect(
+        Rect::from_min_max(Vec2::ZERO, Vec2::new(10.0, 10.0)),
+        Some(Color32::from_rgb(255, 0, 0)),
+        None,
+    );
+    base_builder.add_glyph(glyph(1.0));
+    let base = base_builder.finish();
+
+    let mut overlay_builder = UiMeshBuilder::new();
+    overlay_builder.add_rect(
+        Rect::from_min_max(Vec2::new(20.0, 20.0), Vec2::new(40.0, 40.0)),
+        Some(Color32::from_rgb(0, 255, 0)),
+        None,
+    );
+    overlay_builder.add_glyph(glyph(22.0));
+    let overlay = overlay_builder.finish();
+
+    let mut appended = base.clone();
+    appended.append(&overlay);
+    let expected = compile_ui_mesh(&appended);
+    let paired = compile_ui_mesh_pair(&base, &overlay);
+
+    assert_eq!(paired.vertices.len(), expected.vertices.len());
+    assert_eq!(paired.indices.len(), expected.indices.len());
+    assert_eq!(paired.primitive_ranges, expected.primitive_ranges);
+    assert_eq!(paired.live_index_ranges, expected.live_index_ranges);
+
+    // Every resolved triangle vertex position must match exactly in painter order.
+    for (pair_idx, exp_idx) in paired.indices.iter().zip(&expected.indices) {
+        assert!(paired.vertices[*pair_idx as usize] == expected.vertices[*exp_idx as usize]);
+    }
 }

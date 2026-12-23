@@ -19,6 +19,33 @@ macro_rules! theme_style_setter {
     };
 }
 
+/// 统一生成 `apply_resolved_style` 与 `set_declarative_style`，按 `same_layout` 区分 Layout 与 Paint 失效。
+macro_rules! declarative_style_methods {
+    ($style:ty) => {
+        fn apply_resolved_style(&mut self, style: $style) {
+            if self.style == style {
+                return;
+            }
+            self.layout_dirty |= !self.style.same_layout(&style);
+            self.style = style;
+            self.dirty = true;
+        }
+        /// 接纳已解析的声明式样式并记录其所有权，沿样式差异检查更新绘制或布局。
+        pub(crate) fn set_declarative_style(&mut self, style: $style) {
+            self.theme_managed = false;
+            self.declarative_managed = true;
+            self.apply_resolved_style(style);
+        }
+    };
+    ($style:ty, owned) => {
+        declarative_style_methods!($style);
+        /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
+        pub(crate) fn declarative_style_owned(&self) -> bool {
+            !self.theme_managed && !self.declarative_managed
+        }
+    };
+}
+
 pub mod action;
 pub mod application_layer_host;
 pub mod auto_complete;
@@ -83,7 +110,7 @@ pub mod tooltip;
 pub mod tree;
 pub mod tree_grid;
 pub mod typography;
-mod visual;
+pub(crate) mod visual;
 pub mod widget;
 #[cfg(feature = "floating-window")]
 pub mod window;

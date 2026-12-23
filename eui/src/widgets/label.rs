@@ -31,6 +31,7 @@ pub struct Label {
     style: LabelStyle,
     bounds: Rect,
     text_origin: Vec2,
+    text_cache: super::visual::CachedMeasuredText,
     dirty: bool,
     layout_dirty: bool,
     theme_style: Option<fn(&crate::Theme, &mut LabelStyle)>,
@@ -56,6 +57,7 @@ impl Label {
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             text_origin: Vec2::ZERO,
+            text_cache: super::visual::CachedMeasuredText::default(),
             dirty: true,
             layout_dirty: true,
             theme_managed: false,
@@ -272,35 +274,47 @@ impl Widget for Label {
 
     fn render(&self, renderer: &mut Renderer) {
         if let Some(bg) = self.style.background {
-            let stroke = self
-                .style
-                .border_color
-                .map(|color| StrokeStyle::new(color, self.style.border_width));
-            renderer.draw_rect(self.bounds, Some(bg), stroke);
-        } else if let Some(color) = self.style.border_color {
-            renderer.draw_rect(
-                self.bounds,
-                None,
-                Some(StrokeStyle::new(color, self.style.border_width)),
+            renderer.draw_rect(self.bounds, Some(bg), None);
+        }
+        if let Some(color) = self.style.border_color
+            && self.style.border_width > 0.0
+            && color.a() > 0
+        {
+            let half = self.style.border_width * 0.5;
+            let inner = Rect::from_min_max(
+                self.bounds.min + Vec2::splat(half),
+                self.bounds.max - Vec2::splat(half),
             );
+            if inner.max.x > inner.min.x && inner.max.y > inner.min.y {
+                renderer.draw_rect(
+                    inner,
+                    None,
+                    Some(StrokeStyle::new(color, self.style.border_width)),
+                );
+            }
         }
 
+        if self.text.is_empty() {
+            return;
+        }
         let request = FontRequest {
             families: self.style.font_families.clone(),
             weight: self.style.font_weight,
             ..FontRequest::role(self.style.font_role)
         };
-        renderer.draw_text_with_request_and_options(
-            self.text_origin,
+        let options = TextLayoutOptions {
+            line_height: self.style.line_height,
+            ..TextLayoutOptions::default()
+        };
+        if let Ok(measured) = self.text_cache.get_or_measure(
+            renderer,
             &self.text,
-            self.style.text_color,
             self.style.font_size,
-            TextLayoutOptions {
-                line_height: self.style.line_height,
-                ..TextLayoutOptions::default()
-            },
+            options,
             &request,
-        );
+        ) {
+            let _ = renderer.draw_measured_text(&measured, self.text_origin, self.style.text_color);
+        }
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -334,7 +348,9 @@ impl Widget for Label {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
     fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
@@ -346,7 +362,6 @@ impl Widget for Label {
 }
 
 impl crate::widgets::widget::BoundedSemanticsWidget for Label {
-
     fn semantics(&self) -> WidgetSemantics {
         self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
             .expect("unlimited built-in semantics")
@@ -364,7 +379,6 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Label {
 }
 
 impl crate::widgets::widget::WidgetSurface for Label {
-
     fn arrange_in_slot(&mut self, rect: Rect) {
         self.set_layout_rect(rect);
         self.layout_dirty = false;
@@ -468,8 +482,8 @@ impl Label {
 
 #[cfg(test)]
 mod tests {
-    use crate::widgets::widget::{WidgetExt, WidgetSurface};
     use super::*;
+    use crate::widgets::widget::{WidgetExt, WidgetSurface};
 
     #[test]
     fn numeric_labels_default_to_one_fractional_digit_and_support_format() {

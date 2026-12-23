@@ -22,13 +22,9 @@ pub(super) struct BlueprintTimelineDock {
 impl BlueprintTimelineDock {
     pub(super) fn new() -> Self {
         let handle = BlueprintTimelineHandle::new();
-        let page = SideBarPage::new(
-            BLUEPRINT_TIMELINE_PAGE,
-            "时间轴",
-            Box::new(handle.widget()),
-        )
-        .with_icon(ActivityIcon::reference(cell_icons::builtin::editor::DELAY))
-        .with_movable(false);
+        let page = SideBarPage::new(BLUEPRINT_TIMELINE_PAGE, "时间轴", Box::new(handle.widget()))
+            .with_icon(ActivityIcon::reference(cell_icons::builtin::editor::DELAY))
+            .with_movable(false);
         Self {
             handle,
             detached: Some(page),
@@ -51,11 +47,7 @@ impl BlueprintTimelineDock {
 
 impl CellEditor {
     /// 打开并聚焦底部面板中的「时间轴」编辑页签。
-    pub(super) fn open_blueprint_timeline(
-        &mut self,
-        context: BlueprintEditContext,
-        node: NodeId,
-    ) {
+    pub(super) fn open_blueprint_timeline(&mut self, context: BlueprintEditContext, node: NodeId) {
         let Some((resolved_ctx, title, serialized, read_only)) = self
             .blueprint_views
             .timeline_node_snapshot(context.view_key(), node)

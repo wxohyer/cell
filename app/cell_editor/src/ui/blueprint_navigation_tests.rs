@@ -163,7 +163,6 @@ fn author(app: &CellEditor) -> (BlueprintDefinition, u64, bool) {
     )
 }
 
-
 // Both project ports reject standalone binding_create. Import a complete
 // owner through the document command, keeping the reference and all reads real.
 fn bind_reference<L>(
@@ -577,7 +576,6 @@ fn blueprint_reference_navigation_repeated_request_preserves_the_first_read_leas
     open(&mut app, parent);
     assert_eq!(author(&app), before);
 }
-
 
 #[test]
 fn blueprint_reference_navigation_late_busy_retries_only_the_original_read_stage() {

@@ -9,9 +9,9 @@ use eui::{UiFrame, UiRuntime};
 use math::Vec2;
 use render::{ActivityTransition, FramePolicy, FrameScheduler};
 use winit::dpi::{LogicalSize, PhysicalSize};
-use winit::window::CursorIcon as WinitCursorIcon;
 #[cfg(not(target_arch = "wasm32"))]
 use winit::event_loop::ControlFlow;
+use winit::window::CursorIcon as WinitCursorIcon;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
@@ -38,7 +38,7 @@ mod tests {
                 unreachable!("no runtime needed for read-only default hint")
             }
             fn process_frame(&mut self, frame: eui::UiFrame, _: math::Vec2) -> super::FrameOutput {
-                super::FrameOutput::new(frame.mesh, frame.mesh_changed)
+                super::FrameOutput::with_overlay(frame.mesh, frame.overlay_mesh, frame.mesh_changed)
             }
         }
         use super::EuiApplication;
@@ -146,6 +146,7 @@ mod tests {
             fn process_frame(&mut self, frame: UiFrame, _: Vec2) -> FrameOutput {
                 FrameOutput {
                     mesh: frame.mesh,
+                    overlay_mesh: frame.overlay_mesh,
                     mesh_changed: frame.mesh_changed,
                 }
             }
@@ -388,6 +389,7 @@ mod tests {
             fn process_frame(&mut self, frame: UiFrame, _: Vec2) -> FrameOutput {
                 FrameOutput {
                     mesh: frame.mesh,
+                    overlay_mesh: frame.overlay_mesh,
                     mesh_changed: frame.mesh_changed,
                 }
             }
@@ -990,7 +992,7 @@ mod embedded_accessibility_tests {
                 .perform_semantics_action_after_input(request, event_count);
         }
         fn process_frame(&mut self, frame: UiFrame, _: Vec2) -> FrameOutput {
-            FrameOutput::new(frame.mesh, frame.mesh_changed)
+            FrameOutput::with_overlay(frame.mesh, frame.overlay_mesh, frame.mesh_changed)
         }
     }
     #[test]

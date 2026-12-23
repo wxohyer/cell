@@ -145,6 +145,9 @@ pub struct UiScene {
     focus: FocusManager,
     overlays: OverlayManager,
     cached_mesh: SharedUiMesh,
+    cached_base_mesh: SharedUiMesh,
+    cached_overlay_mesh: Option<SharedUiMesh>,
+    split_mesh_output: bool,
     cached_base_checkpoint: Option<UiMeshCheckpoint>,
     surfaces: crate::surface::UiSurfaces,
     surface_composition_dirty: bool,
@@ -216,6 +219,8 @@ pub(crate) enum UiFocusRequest {
 #[derive(Clone, Debug, Default)]
 pub struct UiFrame {
     pub mesh: SharedUiMesh,
+    /// 拆分输出模式下独立携带的浮层网格；默认合并模式下为 `None`。
+    pub overlay_mesh: Option<SharedUiMesh>,
     /// `mesh` 是否已重建，而非直接共享场景缓存。
     pub mesh_changed: bool,
     /// 至少一个控件仍需后续帧完成过渡时为 true。
@@ -264,6 +269,19 @@ pub(super) struct FrameRoutingScratch {
 }
 
 impl UiFrame {
+    /// 返回包含基础层与浮层的合并网格；无独立浮层时零拷贝复用 `mesh`。
+    pub fn compose_mesh(&self) -> SharedUiMesh {
+        let Some(overlay) = &self.overlay_mesh else {
+            return Arc::clone(&self.mesh);
+        };
+        if overlay.is_empty() && overlay.post_process.effects.is_empty() {
+            return Arc::clone(&self.mesh);
+        }
+        let mut combined = (*self.mesh).clone();
+        combined.append(overlay);
+        Arc::new(combined)
+    }
+
     /// 仅在实际移除该受保护输入项的更新中为 true，也包括拒绝或取消的项。
     /// 这不表示作者修改已被接受。
     pub fn contains_semantics_dispatch(&self, ticket: &crate::SemanticsDispatchTicket) -> bool {
@@ -369,6 +387,7 @@ impl UiScene {
     ) -> Self {
         let theme = Theme::default();
         let icon_dpr = font.borrow().scale_factor();
+        let empty_mesh = Arc::new(UiMesh::default());
         let mut scene = Self {
             root,
             widget_index: WidgetTreeIndex::default(),
@@ -377,7 +396,10 @@ impl UiScene {
             resources: SceneResourceCache::new(font, images, icon_dpr),
             focus: FocusManager::default(),
             overlays: OverlayManager::default(),
-            cached_mesh: Arc::new(UiMesh::default()),
+            cached_mesh: Arc::clone(&empty_mesh),
+            cached_base_mesh: empty_mesh,
+            cached_overlay_mesh: None,
+            split_mesh_output: true,
             cached_base_checkpoint: None,
             surfaces: Default::default(),
             surface_composition_dirty: false,
@@ -645,8 +667,7 @@ impl UiScene {
 
     /// 控件是否正在过渡，或目标已被外部修改、仍需下一次场景更新观察。
     pub fn needs_frame(&self) -> bool {
-        let summary = summarize_tree(self.root());
-        self.dirty
+        if self.dirty
             || self.has_pending_focus()
             || self.surface_composition_dirty
             || !self.clipboard_completions.is_empty()
@@ -657,8 +678,11 @@ impl UiScene {
                 i.borrow().stamp(self.resources.icon.dpr) != self.resources.icon.prepared.stamp
             })
             || self.animations_active
-            || summary.needs_frame
-            || summary.invalidation.needs_paint()
+        {
+            return true;
+        }
+        let summary = summarize_tree(self.root());
+        summary.needs_frame || summary.invalidation.needs_paint()
     }
 
     /// 返回上一帧从后向前排列的权威浮层栈。
@@ -820,7 +844,11 @@ impl UiScene {
         if !scale_factor.is_finite() || scale_factor <= 0.0 {
             return false;
         }
-        let changed = self.resources.font.borrow_mut().set_scale_factor(scale_factor);
+        let changed = self
+            .resources
+            .font
+            .borrow_mut()
+            .set_scale_factor(scale_factor);
         let icon_changed = self.resources.icon.dpr != scale_factor;
         if !changed && !icon_changed {
             return false;
@@ -832,6 +860,21 @@ impl UiScene {
         true
     }
 
+    /// 启用后，`UiFrame::mesh` 仅携带基础层，`UiFrame::overlay_mesh` 独立携带浮层，
+    /// 浮层动画帧无需在 CPU 侧克隆基础网格（需配合支持双网格的宿主/渲染器使用）。
+    pub fn set_split_mesh_output(&mut self, enabled: bool) {
+        if self.split_mesh_output != enabled {
+            self.split_mesh_output = enabled;
+            self.cached_final_composition = None;
+            self.dirty = true;
+        }
+    }
+
+    /// 查询是否启用基础/浮层双网格拆分输出。
+    pub fn split_mesh_output(&self) -> bool {
+        self.split_mesh_output
+    }
+
     /// 读取图标准备和字体使用的设备像素倍率。
     pub fn scale_factor(&self) -> f32 {
         self.resources.icon.dpr
@@ -840,7 +883,8 @@ impl UiScene {
     pub fn set_icon_resources(&mut self, icons: crate::SharedIconResources) {
         self.resources.icon.resources = Some(icons);
         self.resources.icon.prepared_once = false;
-        self.resources.paint_resource_revision = self.resources.paint_resource_revision.wrapping_add(1);
+        self.resources.paint_resource_revision =
+            self.resources.paint_resource_revision.wrapping_add(1);
         self.dirty = true;
         self.cached_base_checkpoint = None;
     }

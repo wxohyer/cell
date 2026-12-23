@@ -304,7 +304,11 @@ impl UiScene {
         }) {
             return;
         }
-        let path = self.pointer_router.capture.take().expect("capture was checked");
+        let path = self
+            .pointer_router
+            .capture
+            .take()
+            .expect("capture was checked");
         dispatch_pointer_event_on_path(
             self.root.as_mut(),
             PointerState {

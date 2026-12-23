@@ -7,21 +7,19 @@ use eui::CursorIcon;
 use input::InputFrame;
 use math::Vec2;
 use render::{UiDebugMode, frame_time_seconds};
-use winit::{
-    dpi::{LogicalPosition, LogicalSize},
-    event::WindowEvent,
-};
 #[cfg(not(target_arch = "wasm32"))]
 use winit::event::{ElementState, MouseButton};
 #[cfg(not(target_arch = "wasm32"))]
 use winit::event_loop::ControlFlow;
-
-use crate::app::{
-    EuiApplication, accessibility_changed, route_accessibility_actions,
+use winit::{
+    dpi::{LogicalPosition, LogicalSize},
+    event::WindowEvent,
 };
+
+use crate::app::{EuiApplication, accessibility_changed, route_accessibility_actions};
+use crate::frame_admission::map_cursor;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{app::WindowChromeHitTest, frame_admission::window_event_needs_ui_frame};
-use crate::frame_admission::map_cursor;
 use crate::{input_trace, ui_font_preparation};
 #[cfg(target_os = "macos")]
 use crate::{macos_drawable_recovery, macos_titlebar_zoom};
@@ -316,9 +314,14 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                     .window_chrome_interactive_regions(self.logical_size),
             );
         }
+        let overlay_vertices = output.overlay_mesh.as_ref().map_or(0, |m| m.vertices.len());
+        let overlay_indices = output.overlay_mesh.as_ref().map_or(0, |m| m.indices.len());
+        let overlay_glyphs = output.overlay_mesh.as_ref().map_or(0, |m| m.glyphs.len());
         log::debug!(target: "cell_host_trace", "window={:?} update_ui input_events={} mesh_changed={} vertices={} indices={} glyphs={} ui_ms={:.3} layout_passes={} base_mesh_reused={} layout_ms={:.3} interaction_ms={:.3} mesh_ms={:.3}",
             self.window.id(), input.ui().events().len(), output.mesh_changed,
-            output.mesh.vertices.len(), output.mesh.indices.len(), output.mesh.glyphs.len(),
+            output.mesh.vertices.len() + overlay_vertices,
+            output.mesh.indices.len() + overlay_indices,
+            output.mesh.glyphs.len() + overlay_glyphs,
             ui_started.map_or(0., |start| (frame_time_seconds() - start).max(0.) * 1000.),
             ui_timings.layout_passes, ui_timings.base_mesh_reused,
             ui_timings.layout.as_secs_f64() * 1000., ui_timings.interaction.as_secs_f64() * 1000.,
@@ -337,16 +340,20 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         self.mesh_provenance
             .observe_cpu(output.mesh_changed, self.input_trace.batch);
         let mesh = (output.mesh_changed || !self.has_uploaded_mesh).then_some(output.mesh.as_ref());
+        let overlay = (output.mesh_changed || !self.has_uploaded_mesh)
+            .then_some(output.overlay_mesh.as_deref())
+            .flatten();
         let had_pending_frames = self
             .bootstrap
             .context
             .device_resources()
             .has_pending_frames();
-        match self.renderer.prepare_frame(
+        match self.renderer.prepare_frame_with_overlay(
             &self.bootstrap.context,
             &self.app.runtime().font_atlas(),
             &self.app.runtime().image_atlas(),
             mesh,
+            overlay,
         ) {
             Ok(()) => {
                 self.has_uploaded_mesh = true;
@@ -389,7 +396,6 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         log::debug!(target: "cell_host_trace", "window={:?} uploaded mesh_bytes={} atlas_bytes={}", self.window.id(), self.renderer.current_frame_stats(false).mesh_upload_bytes, self.renderer.current_frame_stats(false).atlas_upload_bytes);
     }
 
-
     pub(super) fn apply_cursor(&mut self, cursor: CursorIcon) {
         if self.cursor_icon == Some(cursor) {
             return;
@@ -417,5 +423,4 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             self.window.set_ime_allowed(false);
         }
     }
-
 }

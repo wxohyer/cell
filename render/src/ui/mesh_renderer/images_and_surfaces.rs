@@ -6,7 +6,7 @@ impl UiMeshRenderer {
     pub(super) fn prepare_image_batches(
         &mut self,
         ctx: &RenderContext,
-        mesh: &UiMesh,
+        paint_images: &[cell_graphics::paint_image::PaintImage],
         vertices: &[GpuVertex],
         indices: &[u32],
         live_index_ranges: &[Range<u32>],
@@ -15,7 +15,7 @@ impl UiMeshRenderer {
         self.draw_ranges.clear();
         self.live_draw_mask.clear();
         self.vector_errors.clear();
-        if mesh.paint_images.is_empty() {
+        if paint_images.is_empty() {
             if !indices.is_empty() {
                 self.draw_ranges.push(0..indices.len() as u32);
                 self.draw_images.push(DrawImage::Atlas);
@@ -35,7 +35,7 @@ impl UiMeshRenderer {
             ctx,
             vertices,
             indices,
-            &mesh.paint_images,
+            paint_images,
             scale,
             "render.ui.raster-batch",
             false,
@@ -61,8 +61,7 @@ impl UiMeshRenderer {
         for (range, image) in old_ranges.into_iter().zip(old_images) {
             let mut pos = range.start;
             let end = range.end;
-            while live_cursor < live_index_ranges.len()
-                && live_index_ranges[live_cursor].end <= pos
+            while live_cursor < live_index_ranges.len() && live_index_ranges[live_cursor].end <= pos
             {
                 live_cursor += 1;
             }
@@ -128,7 +127,10 @@ impl UiMeshRenderer {
         (&mut self.external_images, &self.surface_targets)
     }
 
-    pub(super) fn resolve_image_target(&self, id: ExternalImageId) -> Option<&Arc<ExternalImageTarget>> {
+    pub(super) fn resolve_image_target(
+        &self,
+        id: ExternalImageId,
+    ) -> Option<&Arc<ExternalImageTarget>> {
         self.surface_targets
             .get(id)
             .or_else(|| self.external_images.get(id))
@@ -392,9 +394,7 @@ impl UiMeshRenderer {
             let same = draw_images
                 .last()
                 .is_some_and(|old| old.same_binding(&image));
-            if same
-                && let Some(last) = draw_ranges.last_mut().filter(|r| r.end == start)
-            {
+            if same && let Some(last) = draw_ranges.last_mut().filter(|r| r.end == start) {
                 last.end += 3;
             } else {
                 draw_ranges.push(start..start + 3);
@@ -585,5 +585,4 @@ impl UiMeshRenderer {
             _ => true,
         }
     }
-
 }

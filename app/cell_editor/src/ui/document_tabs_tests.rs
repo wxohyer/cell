@@ -1956,7 +1956,6 @@ fn browser_delete_menu(app: &mut CellEditor, asset: db::AssetId, enabled: bool) 
     settle(app, None);
 }
 
-
 #[test]
 fn document_browser_project_edits_cannot_consume_document_history() {
     let mut fixture = Fixture::new();

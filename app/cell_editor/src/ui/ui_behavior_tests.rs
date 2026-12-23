@@ -407,13 +407,6 @@ fn controls(app: &mut CellEditor, ui: db::AssetId) -> Controls {
     }
 }
 
-
-
-
-
-
-
-
 #[test]
 fn current_ui_test_without_main_or_event_selection_keeps_events_alive_across_author_pages() {
     let (_temporary, mut app, ui) = empty_ui();

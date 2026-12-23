@@ -123,6 +123,8 @@ pub struct Vertex {
     pub clip_min: Vec2,
     /// 裁剪区域的最大角坐标。
     pub clip_max: Vec2,
+    /// 裁剪区域的圆角半径（`0.0` 表示普通轴对齐矩形裁剪）。
+    pub clip_radius: f32,
     /// 额外的着色器数据通道，按需使用。
     pub data: [f32; 4],
 }
@@ -136,6 +138,7 @@ impl Vertex {
             mode: 0.0,
             clip_min: Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY),
             clip_max: Vec2::new(f32::INFINITY, f32::INFINITY),
+            clip_radius: 0.0,
             data: [0.0; 4],
         }
     }
@@ -155,6 +158,15 @@ impl Vertex {
             self.clip_min = rect.min;
             self.clip_max = rect.max;
         }
+        self
+    }
+
+    pub fn with_clip_radius(mut self, radius: f32) -> Self {
+        self.clip_radius = if radius.is_finite() {
+            radius.max(0.0)
+        } else {
+            0.0
+        };
         self
     }
 
@@ -181,6 +193,8 @@ pub struct GlyphQuad {
     pub clip_min: Vec2,
     /// 字形可见区域的裁剪最大坐标。
     pub clip_max: Vec2,
+    /// 字形裁剪区域的圆角半径（`0.0` 表示普通轴对齐矩形裁剪）。
+    pub clip_radius: f32,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

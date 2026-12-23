@@ -1,5 +1,5 @@
-use crate::widgets::widget::BoundedSemanticsWidget;
 use super::*;
+use crate::widgets::widget::BoundedSemanticsWidget;
 use crate::{
     Button, GuardedSemanticsAction, Label, Select, SelectOption, SemanticsAction,
     SemanticsActionRequest, SemanticsDispatchStatus as Status, SemanticsDispatchTicket,
@@ -375,7 +375,9 @@ impl Widget for Unknown {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
 }
@@ -448,7 +450,9 @@ impl Widget for Sensitive {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
 }
@@ -524,7 +528,9 @@ impl Widget for Ancestor {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
     fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
@@ -647,14 +653,12 @@ impl Widget for PassThroughFocusMask {
         crate::widgets::widget::WidgetPolicy {
             layout_participation: crate::LayoutParticipation::Overlay,
             visibility: {
-
-        if self.open.get() {
-            crate::WidgetVisibility::Visible
-        } else {
-            crate::WidgetVisibility::Hidden
-        }
-    
-},
+                if self.open.get() {
+                    crate::WidgetVisibility::Visible
+                } else {
+                    crate::WidgetVisibility::Hidden
+                }
+            },
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
     }
@@ -945,14 +949,20 @@ impl Widget for InertButton {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if true { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if true {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
     }
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
 }

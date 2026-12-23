@@ -1,0 +1,12 @@
+[package]
+name = "plot_studio"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = { workspace = true }
+blueprint_definition = { path = "../../blueprint_definition" }
+eui = { path = "../../eui", default-features = false, features = ["all-widgets"] }
+eui_components = { path = "../../eui_components" }
+eui_winit = { workspace = true }
+math = { path = "../../math" }

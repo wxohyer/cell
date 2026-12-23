@@ -538,6 +538,29 @@
                       </HBox>
                     </VBox>
                   </Visibility>
+                  <Visibility id="global-settings-ui-split-mesh-row" slot-cross-align="stretch">
+                    <VBox padding="0" spacing="0">
+                      <Frame class="ce-global-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                      <HBox padding="12 8 12 0" spacing="8" slot-cross-align="stretch">
+                        <Visibility id="global-settings-ui-split-mesh-modified-marker" state="hidden" slot-width="2px" slot-cross-align="stretch">
+                          <Frame class="ce-global-modified-marker"><SizeBox padding="0"/></Frame>
+                        </Visibility>
+                        <VBox padding="0" spacing="4" slot-grow="1">
+                          <HBox padding="0" spacing="8">
+                            <Visibility slot-cross-align="center" id="global-settings-ui-split-mesh-category-visible"><Label id="global-settings-ui-split-mesh-category" class="ce-global-category"/></Visibility>
+                            <Label slot-cross-align="center" id="global-settings-ui-split-mesh-title" class="ce-global-row-title"/>
+                          </HBox>
+                          <Typography id="global-settings-ui-split-mesh-description" class="ce-global-description" variant="paragraph" slot-cross-align="stretch"/>
+                        </VBox>
+                        <HBox padding="0" spacing="7">
+                          <Visibility id="global-settings-ui-split-mesh-restore-visible" state="collapsed" slot-cross-align="center">
+                            <Tooltip title="恢复默认" placement="top"><Button id="global-settings-ui-split-mesh-restore" class="ce-global-restore" icon-ref="cell/actions/reset"/></Tooltip>
+                          </Visibility>
+                          <Switch slot-cross-align="center" id="global-settings-ui-split-mesh" class="ce-global-switch"/>
+                        </HBox>
+                      </HBox>
+                    </VBox>
+                  </Visibility>
                   <Visibility id="global-settings-model-ray-tracing-row" slot-cross-align="stretch">
                     <VBox padding="0" spacing="0">
                       <Frame class="ce-global-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>

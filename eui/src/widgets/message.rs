@@ -660,7 +660,7 @@ impl Message {
                 let angle = self.spinner_phase + index as f32 * std::f32::consts::TAU / 8.0;
                 points.push(center + Vec2::new(angle.cos(), angle.sin()) * radius);
             }
-            renderer.draw_polyline(&points, StrokeStyle::new(color, 2.0), false);
+            renderer.draw_polyline_aa(&points, StrokeStyle::new(color, 2.0));
             return;
         }
         renderer.draw_circle(center, self.style.icon_size * 0.5, Some(color), None);
@@ -683,21 +683,19 @@ impl Message {
 
     fn render_close(&self, renderer: &mut Renderer, bounds: Rect) {
         let inset = 4.0;
-        renderer.draw_polyline(
+        renderer.draw_polyline_aa(
             &[
                 bounds.min + Vec2::splat(inset),
                 bounds.max - Vec2::splat(inset),
             ],
             StrokeStyle::new(self.style.close_color, 1.3),
-            false,
         );
-        renderer.draw_polyline(
+        renderer.draw_polyline_aa(
             &[
                 Vec2::new(bounds.max.x - inset, bounds.min.y + inset),
                 Vec2::new(bounds.min.x + inset, bounds.max.y - inset),
             ],
             StrokeStyle::new(self.style.close_color, 1.3),
-            false,
         );
     }
 }
@@ -778,12 +776,10 @@ impl Widget for Message {
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
             needs_frame: {
-
-        self.items
-            .iter()
-            .any(|item| item.remaining.is_some() || item.kind == MessageKind::Loading)
-    
-},
+                self.items
+                    .iter()
+                    .any(|item| item.remaining.is_some() || item.kind == MessageKind::Loading)
+            },
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
     }
@@ -796,13 +792,14 @@ impl Widget for Message {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
 }
 
 impl crate::widgets::widget::OverlayWidget for Message {
-
     fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
         self.overlay_bounds()
             .map(|bounds| super::overlay::OverlayDescriptor {
@@ -827,7 +824,6 @@ impl crate::widgets::widget::OverlayWidget for Message {
 }
 
 impl crate::widgets::widget::BoundedSemanticsWidget for Message {
-
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics {
             role: SemanticsRole::Alert,
@@ -939,20 +935,7 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 }
 
 impl Message {
-    fn apply_resolved_style(&mut self, style: MessageStyle) {
-        if self.style == style {
-            return;
-        }
-        self.layout_dirty |= !self.style.same_layout(&style);
-        self.style = style;
-        self.dirty = true;
-    }
-    /// 接纳已解析的声明式样式并记录其所有权，沿原样式差异检查更新绘制或布局。
-    pub(crate) fn set_declarative_style(&mut self, style: MessageStyle) {
-        self.theme_managed = false;
-        self.declarative_managed = true;
-        self.apply_resolved_style(style);
-    }
+    declarative_style_methods!(MessageStyle);
 }
 
 impl MessageStyle {

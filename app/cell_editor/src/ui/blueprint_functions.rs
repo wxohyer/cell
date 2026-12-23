@@ -349,7 +349,6 @@ impl CellEditor {
         }
     }
 
-
     pub(super) fn attach_declaration_editor(&mut self, key: &str) {
         if let Some(index) = self
             .detached_declarations

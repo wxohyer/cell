@@ -690,10 +690,12 @@ mod tests {
             "selection must never autoplay"
         );
 
-
         let floating = app.audio_asset_version().unwrap();
         assert!(floating.pinned.is_none());
-        let session = app.project_controller.audio_asset_session(floating).unwrap();
+        let session = app
+            .project_controller
+            .audio_asset_session(floating)
+            .unwrap();
         let metadata = pollster::block_on(session.read_asset_metadata(
             floating.project,
             floating.asset,

@@ -3,7 +3,12 @@
 use super::*;
 
 impl UiMeshBuilder {
-    pub(super) fn tessellate_convex_polygon(&mut self, points: &[Vec2], color: Color32, clip: Option<Rect>) {
+    pub(super) fn tessellate_convex_polygon(
+        &mut self,
+        points: &[Vec2],
+        color: Color32,
+        clip: Option<Rect>,
+    ) {
         let unique_points = normalize_polygon(points);
         if unique_points.len() < 3 || points_outside_clip(unique_points.iter().copied(), clip) {
             return;
@@ -636,6 +641,9 @@ pub(super) fn scaled_vertex(
         scale,
         destination_clip,
     )?;
+    if vertex.clip_radius > 0.0 {
+        vertex.clip_radius *= scale.x.min(scale.y);
+    }
     Ok(vertex)
 }
 
@@ -657,6 +665,9 @@ pub(super) fn scaled_glyph(
         scale,
         destination_clip,
     )?;
+    if glyph.clip_radius > 0.0 {
+        glyph.clip_radius *= scale.x.min(scale.y);
+    }
     Ok(glyph)
 }
 
@@ -774,4 +785,3 @@ pub(super) fn polyline_join_miter(previous: Vec2, current: Vec2, next: Vec2) -> 
     let scale = (1.0 / miter.dot(previous_normal).abs().max(1.0e-3)).min(4.0);
     miter * scale
 }
-

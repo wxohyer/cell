@@ -35,6 +35,7 @@ fn overlay_composition_preserves_geometry_and_text_paint_order() {
         color: Color32::from_rgb(255, 255, 255),
         clip_min: Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY),
         clip_max: Vec2::new(f32::INFINITY, f32::INFINITY),
+        clip_radius: 0.0,
     };
     let mut base_builder = UiMeshBuilder::new();
     base_builder.add_text_quad(glyph(12.0));
@@ -1651,7 +1652,11 @@ impl Widget for EventOutputProbe {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if true { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if true {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
     }
@@ -1764,7 +1769,11 @@ fn pointer_leave_release_by_capture_owner_still_ends_its_drag() {
     };
     scene.update(size, pointer(start, true, false));
     assert_eq!(
-        scene.pointer_router.capture.as_ref().and_then(|path| path.last()),
+        scene
+            .pointer_router
+            .capture
+            .as_ref()
+            .and_then(|path| path.last()),
         Some(&owner)
     );
     scene.update(size, pointer(inside, false, false));
@@ -1915,7 +1924,10 @@ fn secondary_capture_survives_other_button_release_and_escape_clears_it() {
     };
     scene.update(size, input.clone());
     assert!(scene.pointer_router.capture.is_some());
-    assert_eq!(scene.pointer_router.capture_button, PointerButton::Secondary);
+    assert_eq!(
+        scene.pointer_router.capture_button,
+        PointerButton::Secondary
+    );
     input.secondary_pointer_pressed = false;
     input.pointer.as_mut().unwrap().position = Vec2::new(110., 70.);
     input.pointer.as_mut().unwrap().released = true;
@@ -1954,7 +1966,10 @@ fn secondary_capture_survives_other_button_release_and_escape_clears_it() {
             PointerEventKind::Down
         ]
     );
-    assert_eq!(scene.pointer_router.capture_button, PointerButton::Secondary);
+    assert_eq!(
+        scene.pointer_router.capture_button,
+        PointerButton::Secondary
+    );
 }
 
 struct CountingContainer {
@@ -2079,7 +2094,10 @@ fn select_popup_escapes_compact_scroll_container_and_only_scrolls_when_viewport_
         .and_then(|w| w.as_any().downcast_ref::<Select>())
         .map(|s| (s.popup_bounds().unwrap(), s.semantics_children().len()))
         .unwrap();
-    assert_eq!(tall_rows, 6, "popup should not collapse to 1 row inside a compact clipping container");
+    assert_eq!(
+        tall_rows, 6,
+        "popup should not collapse to 1 row inside a compact clipping container"
+    );
     assert!(
         tall_popup.height() > 180.0,
         "popup height should accommodate all 6 options, got {tall_popup:?}"
@@ -2092,7 +2110,10 @@ fn select_popup_escapes_compact_scroll_container_and_only_scrolls_when_viewport_
         .and_then(|w| w.as_any().downcast_ref::<Select>())
         .map(|s| (s.popup_bounds().unwrap(), s.semantics_children().len()))
         .unwrap();
-    assert!(short_rows < 6, "short viewport should clamp visible rows, got {short_rows}");
+    assert!(
+        short_rows < 6,
+        "short viewport should clamp visible rows, got {short_rows}"
+    );
     assert!(
         short_popup.max.y <= 140.0,
         "popup must fit inside short scene viewport, got {short_popup:?}"
@@ -2412,7 +2433,11 @@ impl Widget for EventProbe {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if true { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if true {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
     }
@@ -2425,7 +2450,6 @@ impl Widget for EventProbe {
 }
 
 impl crate::widgets::widget::OverlayWidget for EventProbe {
-
     fn prepare_overlay(&mut self, viewport: Rect) {
         *self.prepared_viewport.borrow_mut() = Some(viewport);
     }
@@ -2490,7 +2514,6 @@ impl Widget for WheelBlocker {
 }
 
 impl crate::widgets::widget::WidgetSurface for WheelBlocker {
-
     fn handle_scroll(&mut self, _delta: Vec2) -> bool {
         self.scroll_calls.set(self.scroll_calls.get() + 1);
         true
@@ -3125,4 +3148,134 @@ fn keyboard_context_query_reports_focus_scopes_without_redirecting_their_focused
             .any(|a| a.source == field && a.kind == UiActionKind::ValueChanged)
     );
     assert_eq!(runtime.scene().focused_widget(), Some(field));
+}
+
+#[test]
+fn overlay_clear_and_updates_preserve_shared_base_mesh_without_corrupting_retained_frame() {
+    let mut root = Panel::new();
+    root.push(Button::new("Base button"));
+    let drawer = Drawer::new(Box::new(Button::new("Animated portal")));
+    let drawer_id = drawer.id();
+    root.push(drawer);
+    let mut scene = UiScene::new(root);
+    scene.set_split_mesh_output(false);
+    let size = Vec2::new(640.0, 360.0);
+    scene.update(size, UiInput::default());
+
+    scene
+        .widget_mut(drawer_id)
+        .and_then(|widget| widget.as_any_mut().downcast_mut::<Drawer>())
+        .expect("drawer")
+        .set_open(true);
+    let first = scene.update(
+        size,
+        UiInput {
+            delta_seconds: 1.0 / 60.0,
+            ..UiInput::default()
+        },
+    );
+    let base_ptr = Arc::clone(&scene.cached_base_mesh);
+    assert!(!first.timings.base_mesh_reused);
+    assert!(!Arc::ptr_eq(&first.mesh, &base_ptr));
+
+    let next = scene.update(
+        size,
+        UiInput {
+            delta_seconds: 1.0 / 60.0,
+            ..UiInput::default()
+        },
+    );
+    assert!(next.timings.base_mesh_reused);
+    assert!(Arc::ptr_eq(&scene.cached_base_mesh, &base_ptr));
+    assert!(!Arc::ptr_eq(&next.mesh, &first.mesh));
+    assert!(!Arc::ptr_eq(&next.mesh, &base_ptr));
+    assert!(next.mesh.vertices.len() >= base_ptr.vertices.len());
+}
+
+#[test]
+fn split_mesh_overlay_animation_reuses_base_arc_with_zero_clone() {
+    let mut root = Panel::new();
+    root.push(Button::new("Base button"));
+    let drawer = Drawer::new(Box::new(Button::new("Animated portal")));
+    let drawer_id = drawer.id();
+    root.push(drawer);
+    let mut scene = UiScene::new(root);
+    assert!(scene.split_mesh_output());
+    let size = Vec2::new(640.0, 360.0);
+    scene.update(size, UiInput::default());
+
+    scene
+        .widget_mut(drawer_id)
+        .and_then(|widget| widget.as_any_mut().downcast_mut::<Drawer>())
+        .expect("drawer")
+        .set_open(true);
+    let first = scene.update(
+        size,
+        UiInput {
+            delta_seconds: 1.0 / 60.0,
+            ..UiInput::default()
+        },
+    );
+    assert!(first.overlay_mesh.is_some());
+    assert!(!first.timings.base_mesh_reused);
+
+    // Hold `first` alive across the next overlay animation frame; `mesh` (base)
+    // must remain pointer-identical with zero CPU clone.
+    let next = scene.update(
+        size,
+        UiInput {
+            delta_seconds: 1.0 / 60.0,
+            ..UiInput::default()
+        },
+    );
+    assert!(next.timings.base_mesh_reused);
+    assert!(Arc::ptr_eq(&first.mesh, &next.mesh));
+    assert!(next.overlay_mesh.is_some());
+    assert!(!Arc::ptr_eq(
+        first.overlay_mesh.as_ref().unwrap(),
+        next.overlay_mesh.as_ref().unwrap()
+    ));
+
+    let composed = next.compose_mesh();
+    let expected_vertices =
+        next.mesh.vertices.len() + next.overlay_mesh.as_ref().unwrap().vertices.len();
+    assert_eq!(composed.vertices.len(), expected_vertices);
+}
+
+#[test]
+fn noop_pointer_move_inside_same_widget_does_not_dirty_widget_index() {
+    let mut root = Panel::new();
+    let button_id = root.push(Button::new("Target"));
+    let mut scene = UiScene::new(root);
+    let size = Vec2::new(320.0, 200.0);
+    scene.update(size, UiInput::default());
+    let bounds = scene.widget(button_id).expect("button exists").bounds();
+    let inside_a = bounds.min + Vec2::new(4.0, 4.0);
+    let inside_b = bounds.min + Vec2::new(8.0, 4.0);
+
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: inside_a,
+                pressed: false,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+    assert!(!scene.widget_index_dirty);
+
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: inside_b,
+                pressed: false,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+    assert!(!scene.widget_index_dirty);
 }

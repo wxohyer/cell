@@ -1,5 +1,5 @@
-use crate::widgets::widget::{BoundedSemanticsWidget, OverlayWidget, WidgetExt};
 use super::*;
+use crate::widgets::widget::{BoundedSemanticsWidget, OverlayWidget, WidgetExt};
 use crate::{UiKey, UiRuntime, UiScene};
 use input::{UiInputCollector, UiInputCommand, UiInputKey};
 const SIZE: Vec2 = Vec2::new(600., 500.);
@@ -395,7 +395,10 @@ fn context_menu_select_all_copy_cut_paste_and_read_only_in_runtime() {
         out.clipboard_requests[0].operation,
         crate::ClipboardOperation::Copy
     );
-    assert_eq!(out.clipboard_requests[0].text.as_deref(), Some("2026-10-24"));
+    assert_eq!(
+        out.clipboard_requests[0].text.as_deref(),
+        Some("2026-10-24")
+    );
 
     // 右键 -> 剪切 -> 确认
     input.pointer_moved(Vec2::new(40.0, 16.0));

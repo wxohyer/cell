@@ -10,7 +10,10 @@ use crate::web_host::{clear_startup_status, set_startup_status};
 use super::HostState;
 
 impl<'a, U: EuiApplication> HostState<'a, U> {
-    pub(super) fn take_font_error(&mut self, input: Option<&InputFrame>) -> Option<eui::FontLoadError> {
+    pub(super) fn take_font_error(
+        &mut self,
+        input: Option<&InputFrame>,
+    ) -> Option<eui::FontLoadError> {
         ui_font_preparation::take_font_error(
             &mut self.app,
             input.map(InputFrame::ui),
@@ -47,14 +50,12 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     pub(super) fn try_font_recovery(&mut self) {
         let resources = self.bootstrap.context.device_resources();
         let had_pending_frames = resources.has_pending_frames();
-        let (mesh, retry) = if self.ui_font_preparation.deferred_upload.is_some() {
+        let (mesh, overlay, retry) = if self.ui_font_preparation.deferred_upload.is_some() {
             if had_pending_frames || !resources.budget().is_valid() {
                 return;
             }
-            (
-                self.ui_font_preparation.deferred_upload.take().unwrap(),
-                true,
-            )
+            let (base, overlay) = self.ui_font_preparation.deferred_upload.take().unwrap();
+            (base, overlay, true)
         } else {
             if !self.ui_font_preparation.begin_recovery() {
                 return;
@@ -62,18 +63,19 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             let Some(output) = self.app.ui_preparation_recovery_frame(self.logical_size) else {
                 return;
             };
-            (output.mesh, false)
+            (output.mesh, output.overlay_mesh, false)
         };
         if let Some(error) = self.take_font_error(None) {
             self.reject_font_candidate(error);
             return;
         }
         self.renderer.begin_frame();
-        match self.renderer.prepare_frame(
+        match self.renderer.prepare_frame_with_overlay(
             &self.bootstrap.context,
             &self.app.runtime().font_atlas(),
             &self.app.runtime().image_atlas(),
             Some(mesh.as_ref()),
+            overlay.as_deref(),
         ) {
             Ok(()) => {
                 self.ui_preparation_retry.prepared();
@@ -88,7 +90,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                 self.ui_preparation_retry
                     .rejected(error, had_pending_frames && !retry);
                 if self.ui_preparation_retry.pending() {
-                    self.ui_font_preparation.deferred_upload = Some(mesh);
+                    self.ui_font_preparation.deferred_upload = Some((mesh, overlay));
                     #[cfg(target_arch = "wasm32")]
                     self.arm_resource_completion_wake();
                     return;
@@ -126,5 +128,4 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         #[cfg(target_arch = "wasm32")]
         clear_startup_status();
     }
-
 }

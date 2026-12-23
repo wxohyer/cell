@@ -1275,7 +1275,6 @@ fn scene_toolbar_save_does_not_publish_other_pending_assets() {
     assert_eq!(translation(app, fixture.first), [4., 0., 0.]);
 }
 
-
 fn undo(app: &mut CellEditor) {
     let outcome = app
         .project_controller

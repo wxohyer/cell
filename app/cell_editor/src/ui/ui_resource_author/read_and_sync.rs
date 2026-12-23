@@ -47,7 +47,11 @@ impl CellEditor {
         self.ui_resource_author.properties = None;
         Ok(())
     }
-    pub(super) fn replace_resource_panel(&mut self, id: WidgetId, root: eui::WidgetRef) -> Result<(), String> {
+    pub(super) fn replace_resource_panel(
+        &mut self,
+        id: WidgetId,
+        root: eui::WidgetRef,
+    ) -> Result<(), String> {
         let mut result = Err("资源面板已退休".into());
         self.declarative
             .runtime_mut()

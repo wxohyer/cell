@@ -158,8 +158,32 @@ struct Series {
     source: Option<Rc<dyn Fn(f64) -> Sample>>,
     domain: Option<[f64; 2]>,
     curve: Arc<SampledCurve>,
+    /// 带左右各 50% 屏宽过采样（Overscan）的渲染与探针曲线缓存，拖动/缩放时消除边缘裁剪。
+    render_curve: Arc<SampledCurve>,
+    /// 函数源或快照替换时的平滑形变过渡状态（临界阻尼弹簧）。
+    morph: Option<morph::CurveMorph>,
+    /// 本次采样是否由数据源/参数变更引起（区别于纯平移/缩放视口变化）。
+    source_changed: bool,
+    /// 上一次替换数据源的时钟时刻（用于区分“离散切预设”与“高频连续拖滑杆”）。
+    last_source_replace: Option<f64>,
+    /// 处于 Sampling 状态的累计时长（秒），仅长时间卡顿时才给极克制的提示。
+    sampling_elapsed: f32,
     job: Option<FunctionSampler>,
     status: PlotStatus,
+}
+impl Series {
+    pub(super) fn display_curve(&self, y_span: f64) -> std::borrow::Cow<'_, SampledCurve> {
+        if let Some(morph) = &self.morph {
+            std::borrow::Cow::Owned(morph::interpolate_curve(
+                &morph.from,
+                &self.render_curve,
+                morph.progress,
+                y_span,
+            ))
+        } else {
+            std::borrow::Cow::Borrowed(self.render_curve.as_ref())
+        }
+    }
 }
 struct TraceSeries {
     key: String,
@@ -246,6 +270,9 @@ pub struct Plot {
     view_spring: Option<ViewSpring>,
     pending_view: Option<PlotView>,
     evaluation_slice: usize,
+    curve_transition: bool,
+    clock_seconds: f64,
+    last_click: Option<(f64, Vec2)>,
     notify_view: bool,
     accepted_pixels: Option<Vec2>,
 }
@@ -271,7 +298,7 @@ impl Plot {
             annotations: Vec::new(),
             style: PlotStyle::default(),
             accent: Color32::from_rgb(0x85, 0xb6, 0xff),
-            corner_radius: 10.,
+            corner_radius: 14.,
             tick_placement: PlotTickPlacement::default(),
             dirty: true,
             drag: None,
@@ -279,7 +306,10 @@ impl Plot {
             hovered_overlay: None,
             view_spring: None,
             pending_view: None,
-            evaluation_slice: 256,
+            evaluation_slice: 2048,
+            curve_transition: true,
+            clock_seconds: 0.0,
+            last_click: None,
             notify_view: false,
             accepted_pixels: None,
         }
@@ -405,11 +435,27 @@ impl Plot {
     pub fn is_view_animating(&self) -> bool {
         self.view_spring.is_some()
     }
+    /// 开启或关闭曲线数据/参数变更时的平滑形变过渡动画（默认开启）。
+    pub fn set_curve_transition(&mut self, enabled: bool) {
+        self.curve_transition = enabled;
+        if !enabled {
+            for s in &mut self.series {
+                s.morph = None;
+            }
+        }
+    }
+    pub fn is_curve_animating(&self) -> bool {
+        self.series.iter().any(|s| s.visible && s.morph.is_some())
+    }
     pub(super) fn step_view_spring(&mut self, dt: f64) -> bool {
         let Some(mut spring) = self.view_spring.take() else {
             return false;
         };
-        let dt = if dt.is_finite() { dt.clamp(0.0, 0.05) } else { 0.0 };
+        let dt = if dt.is_finite() {
+            dt.clamp(0.0, 0.05)
+        } else {
+            0.0
+        };
         if dt <= 0.0 {
             self.view_spring = Some(spring);
             return false;
@@ -429,12 +475,16 @@ impl Plot {
         let settled = (0..4)
             .all(|i| (cur[i] - tgt[i]).abs() <= pos_eps[i] && spring.vel[i].abs() <= vel_eps[i]);
         if settled {
-            return self.install_view_inner(spring.target, false).unwrap_or(false);
+            return self
+                .install_view_inner(spring.target, false)
+                .unwrap_or(false);
         }
         let next = match log_state_to_view(cur).and_then(|v| self.normalized_view(v)) {
             Ok(v) => v,
             Err(_) => {
-                return self.install_view_inner(spring.target, false).unwrap_or(false);
+                return self
+                    .install_view_inner(spring.target, false)
+                    .unwrap_or(false);
             }
         };
         self.view_spring = Some(spring);
@@ -495,6 +545,9 @@ impl Plot {
         Ok(())
     }
     pub fn set_aspect(&mut self, aspect: PlotAspect) -> Result<(), PlotError> {
+        if self.aspect == aspect {
+            return Ok(());
+        }
         if aspect == PlotAspect::EqualUnits && matches!(self.zoom_axes, PlotAxes::X | PlotAxes::Y) {
             return Err(PlotError("single-axis zoom conflicts with equal units"));
         }
@@ -515,10 +568,8 @@ impl Plot {
         let mut cursor = 0.0f32;
         for s in self.series.iter().filter(|s| s.visible) {
             let badge_chars = match &s.status {
-                PlotStatus::Ready => 0,
+                PlotStatus::Ready | PlotStatus::Sampling => 0,
                 PlotStatus::AwaitingRuntime => 8,
-                PlotStatus::Sampling if s.curve.segments.is_empty() => 6,
-                PlotStatus::Sampling => 12,
                 PlotStatus::Limited => 7,
                 PlotStatus::Error(_) => 5,
             };
@@ -546,6 +597,16 @@ impl Plot {
     }
     pub fn plot_rect(&self) -> Rect {
         let b = self.bounds;
+        if self.tick_placement == PlotTickPlacement::Axes {
+            // 沿轴刻度模式下画布全铺满卡片（对齐原型无边界数学画布，图例与按钮浮于画布上）。
+            return Rect::from_min_max(
+                b.min + Vec2::new(4., 4.),
+                Vec2::new(
+                    (b.max.x - 4.).max(b.min.x + 4.),
+                    (b.max.y - 4.).max(b.min.y + 4.),
+                ),
+            );
+        }
         let top = 32. + self.legend_row_count().saturating_sub(1) as f32 * 26.;
         Rect::from_min_max(
             b.min + Vec2::new(54., top),
@@ -555,30 +616,34 @@ impl Plot {
             ),
         )
     }
-    /// 右上角画布浮层按钮矩形：[放大 +, 缩小 −, 复位 ⌂]；画布过小时隐藏。
+    /// 右上角竖排画布浮层按钮矩形：[放大 +, 缩小 −, 复位 ⌂]；画布过小时隐藏。
     pub(super) fn overlay_button_rects(&self) -> Option<[Rect; 3]> {
         let rect = self.plot_rect();
         if rect.width() < 180. || rect.height() < 120. {
             return None;
         }
-        let btn = 26.0f32;
+        let btn = 28.0f32;
         let gap = 2.0f32;
-        let right = rect.max.x - 10.;
-        let top = rect.min.y + 10.;
-        let x2 = right - btn;
-        let x1 = x2 - gap - btn;
-        let x0 = x1 - gap - btn;
+        let x0 = rect.max.x - 12. - btn;
+        let y0 = rect.min.y + 12.;
+        let y1 = y0 + btn + gap;
+        let y2 = y1 + btn + gap;
         Some([
-            Rect::from_min_max(Vec2::new(x0, top), Vec2::new(x0 + btn, top + btn)),
-            Rect::from_min_max(Vec2::new(x1, top), Vec2::new(x1 + btn, top + btn)),
-            Rect::from_min_max(Vec2::new(x2, top), Vec2::new(x2 + btn, top + btn)),
+            Rect::from_min_max(Vec2::new(x0, y0), Vec2::new(x0 + btn, y0 + btn)),
+            Rect::from_min_max(Vec2::new(x0, y1), Vec2::new(x0 + btn, y1 + btn)),
+            Rect::from_min_max(Vec2::new(x0, y2), Vec2::new(x0 + btn, y2 + btn)),
         ])
     }
     fn overlay_button_at(&self, p: Vec2) -> Option<usize> {
         let rects = self.overlay_button_rects()?;
         rects.iter().position(|r| contains(*r, p))
     }
-    fn animate_zoom_at(&mut self, factor: f64, anchor: Vec2, omega: f64) -> Result<bool, PlotError> {
+    fn animate_zoom_at(
+        &mut self,
+        factor: f64,
+        anchor: Vec2,
+        omega: f64,
+    ) -> Result<bool, PlotError> {
         if !factor.is_finite() || factor <= 0. {
             return Err(PlotError("invalid zoom factor"));
         }
@@ -586,7 +651,11 @@ impl Plot {
         if r.width() <= 0. || r.height() <= 0. || !finite(anchor) {
             return Ok(false);
         }
-        let base = self.view_spring.as_ref().map(|s| s.target).unwrap_or(self.view);
+        let base = self
+            .view_spring
+            .as_ref()
+            .map(|s| s.target)
+            .unwrap_or(self.view);
         let ax = base.x[0] + ((anchor.x - r.min.x) / r.width()) as f64 * (base.x[1] - base.x[0]);
         let ay = base.y[0] + ((r.max.y - anchor.y) / r.height()) as f64 * (base.y[1] - base.y[0]);
         let mut v = base;
@@ -721,10 +790,59 @@ impl Plot {
         };
         // Retain one completed presentation while a replacement function is sampled.
         // It is explicitly marked Sampling and never reported as the new result.
-        let curve = if source.is_some() {
-            i.map(|i| self.series[i].curve.clone()).unwrap_or(curve)
+        let y_span = (self.view.y[1] - self.view.y[0]).abs();
+        let now = self.clock_seconds;
+        let (curve, render_curve, morph, source_changed, last_source_replace) = if source.is_some()
+        {
+            if let Some(idx) = i {
+                let prev = &self.series[idx];
+                // 若正在过渡中且间隔 < 0.12s（例如连续拖滑杆 / 参数自动播放），
+                // 直接即时更新曲线、不反复重置弹簧，避免曲线滞后探针点与零点标注。
+                let rapid = prev.morph.is_some()
+                    && prev.last_source_replace.is_some_and(|t0| now - t0 < 0.12);
+                let _ = y_span;
+                (
+                    prev.curve.clone(),
+                    prev.render_curve.clone(),
+                    if rapid {
+                        None
+                    } else {
+                        prev.morph.as_ref().map(|m| morph::CurveMorph {
+                            from: m.from.clone(),
+                            progress: m.progress,
+                            velocity: m.velocity,
+                            omega: m.omega,
+                        })
+                    },
+                    !rapid && !prev.render_curve.segments.is_empty(),
+                    Some(now),
+                )
+            } else {
+                (curve.clone(), curve, None, false, Some(now))
+            }
         } else {
-            curve
+            let morph = if self.curve_transition
+                && !curve.segments.is_empty()
+                && let Some(idx) = i
+                && !self.series[idx].render_curve.segments.is_empty()
+                && self.series[idx].curve.segments != curve.segments
+            {
+                let rapid = self.series[idx].morph.is_some()
+                    && self.series[idx]
+                        .last_source_replace
+                        .is_some_and(|t0| now - t0 < 0.12);
+                if rapid {
+                    None
+                } else {
+                    Some(morph::CurveMorph::new(
+                        self.series[idx].render_curve.clone(),
+                        12.0,
+                    ))
+                }
+            } else {
+                None
+            };
+            (curve.clone(), curve, morph, false, Some(now))
         };
         let s = Series {
             key: key.into(),
@@ -734,6 +852,11 @@ impl Plot {
             source,
             domain,
             curve,
+            render_curve,
+            morph,
+            source_changed,
+            last_source_replace,
+            sampling_elapsed: 0.0,
             job: None,
             status,
         };
@@ -761,6 +884,10 @@ impl Plot {
         s.domain = domain;
         s.job = None;
         s.curve = Arc::new(SampledCurve::default());
+        s.render_curve = Arc::new(SampledCurve::default());
+        s.morph = None;
+        s.source_changed = false;
+        s.sampling_elapsed = 0.0;
         s.status = PlotStatus::Sampling;
         self.start_jobs();
         self.dirty = true;
@@ -914,6 +1041,7 @@ impl Plot {
         for s in &mut self.series {
             if s.source.is_some() {
                 s.job = None;
+                s.sampling_elapsed = 0.0;
                 s.status = PlotStatus::Sampling;
             }
         }
@@ -925,6 +1053,8 @@ impl Plot {
         if r.width() <= 0. || r.height() <= 0. {
             return;
         }
+        let vis_span = self.view.x[1] - self.view.x[0];
+        let overscan_pad = vis_span * 0.5;
         for s in &mut self.series {
             if s.source.is_none()
                 || !s.visible
@@ -933,20 +1063,41 @@ impl Plot {
             {
                 continue;
             }
-            let x = if let Some(d) = s.domain {
+            let vis_x = if let Some(d) = s.domain {
                 [self.view.x[0].max(d[0]), self.view.x[1].min(d[1])]
             } else {
                 self.view.x
             };
-            if x[0] >= x[1] {
+            if vis_x[0] >= vis_x[1] {
                 s.curve = Arc::new(SampledCurve::default());
+                s.render_curve = Arc::new(SampledCurve::default());
+                s.morph = None;
+                s.source_changed = false;
+                s.sampling_elapsed = 0.0;
                 s.status = PlotStatus::Ready;
                 continue;
             }
+            // 左右各扩展 50% 屏宽过采样（受定义域与有限范围约束），平移/缩放时曲线边缘无缝衔接。
+            let mut sample_x = [
+                (self.view.x[0] - overscan_pad).max(-1e150),
+                (self.view.x[1] + overscan_pad).min(1e150),
+            ];
+            if let Some(d) = s.domain {
+                sample_x = [sample_x[0].max(d[0]), sample_x[1].min(d[1])];
+            }
+            if !sample_x[0].is_finite() || !sample_x[1].is_finite() || sample_x[0] >= sample_x[1] {
+                sample_x = vis_x;
+            }
+            let sample_span = sample_x[1] - sample_x[0];
+            let width_scale = if vis_span > 0. {
+                (sample_span / vis_span).clamp(1.0, 2.5)
+            } else {
+                1.0
+            };
             let config = SamplingConfig {
-                x,
+                x: sample_x,
                 y: self.view.y,
-                pixels: [r.width() as f64, r.height() as f64],
+                pixels: [r.width() as f64 * width_scale, r.height() as f64],
                 ..Default::default()
             };
             match FunctionSampler::new(config) {
@@ -968,6 +1119,9 @@ impl Plot {
     }
     pub fn advance_sampling(&mut self) -> usize {
         let mut count = 0;
+        let y_span = (self.view.y[1] - self.view.y[0]).abs();
+        let curve_transition = self.curve_transition;
+        let view_x = self.view.x;
         for s in &mut self.series {
             while count < self.evaluation_slice && s.visible {
                 let Some(job) = s.job.as_mut() else {
@@ -981,17 +1135,40 @@ impl Plot {
                     if let Err(e) = job.submit(f(x)) {
                         s.job = None;
                         s.curve = Arc::new(SampledCurve::default());
+                        s.render_curve = Arc::new(SampledCurve::default());
+                        s.morph = None;
+                        s.source_changed = false;
+                        s.sampling_elapsed = 0.0;
                         s.status = PlotStatus::Error(e.to_string());
                         break;
                     }
                 } else if let Some(job) = s.job.take() {
-                    let curve = job.finish().expect("finished sampler");
-                    s.status = if curve.limited {
+                    let full_curve = Arc::new(job.finish().expect("finished sampler"));
+                    let vis_x = if let Some(d) = s.domain {
+                        [view_x[0].max(d[0]), view_x[1].min(d[1])]
+                    } else {
+                        view_x
+                    };
+                    let visible_curve =
+                        Arc::new(morph::filter_curve_to_x_range(&full_curve, vis_x));
+                    if curve_transition
+                        && s.source_changed
+                        && !s.render_curve.segments.is_empty()
+                        && !full_curve.segments.is_empty()
+                    {
+                        // 始终从纯净的 render_curve 出发做形变过渡，绝不递归烘焙半过渡曲线。
+                        let _ = y_span;
+                        s.morph = Some(morph::CurveMorph::new(s.render_curve.clone(), 13.0));
+                    }
+                    s.source_changed = false;
+                    s.sampling_elapsed = 0.0;
+                    s.status = if full_curve.limited {
                         PlotStatus::Limited
                     } else {
                         PlotStatus::Ready
                     };
-                    s.curve = Arc::new(curve);
+                    s.curve = visible_curve;
+                    s.render_curve = full_curve;
                     self.dirty = true;
                     break;
                 } else {
@@ -1153,11 +1330,42 @@ impl Widget for Plot {
         }
         match &e.kind {
             UiEventKind::Frame { delta_seconds } => {
-                if self.step_view_spring(*delta_seconds as f64) {
+                let dt = if delta_seconds.is_finite() {
+                    delta_seconds.clamp(0.0, 0.05)
+                } else {
+                    0.0
+                };
+                self.clock_seconds += dt as f64;
+                if self.step_view_spring(dt as f64) {
                     self.notify_view = true;
                     ctx.request_paint();
                 }
                 self.advance_sampling();
+                let mut anim_dirty = false;
+                for s in &mut self.series {
+                    if !s.visible {
+                        continue;
+                    }
+                    if matches!(s.status, PlotStatus::Sampling) {
+                        let prev_slow = s.sampling_elapsed >= 0.35;
+                        s.sampling_elapsed += dt;
+                        if !prev_slow && s.sampling_elapsed >= 0.35 {
+                            anim_dirty = true;
+                        }
+                    } else {
+                        s.sampling_elapsed = 0.0;
+                    }
+                    if let Some(morph) = &mut s.morph {
+                        anim_dirty = true;
+                        if !morph.step(dt) {
+                            s.morph = None;
+                        }
+                    }
+                }
+                if anim_dirty {
+                    self.dirty = true;
+                    ctx.request_paint();
+                }
                 if std::mem::take(&mut self.notify_view) {
                     ctx.emit_action(UiActionKind::ViewChanged);
                 }
@@ -1203,9 +1411,26 @@ impl Widget for Plot {
                         if point.is_none() && self.pan_axes == PlotAxes::None {
                             return;
                         }
-                        if point.is_some() {
-                            ctx.set_cursor_icon(CursorIcon::Grabbing);
+                        // 双击画布平滑复位视口（对齐原型：双击复位）。
+                        if p.button == PointerButton::Primary && point.is_none() {
+                            if let Some((t0, pos0)) = self.last_click
+                                && (self.clock_seconds - t0) <= 0.35
+                                && (p.position - pos0).length() <= 6.0
+                            {
+                                self.last_click = None;
+                                if self.animate_reset_view() == Ok(true) {
+                                    ctx.request_paint();
+                                    if self.mode == PlotViewMode::Controlled {
+                                        self.emit_view(ctx, self.pending_view.unwrap_or(self.view));
+                                    }
+                                }
+                                ctx.request_focus();
+                                ctx.stop_propagation();
+                                return;
+                            }
+                            self.last_click = Some((self.clock_seconds, p.position));
                         }
+                        ctx.set_cursor_icon(CursorIcon::Grabbing);
                         self.drag = Some(Drag {
                             origin: p.position,
                             initial: self.view,
@@ -1253,6 +1478,9 @@ impl Widget for Plot {
                             );
                         }
                     } else {
+                        if p.kind == PointerEventKind::Move {
+                            ctx.set_cursor_icon(CursorIcon::Grabbing);
+                        }
                         let changed = self
                             .pan_candidate(d.initial, p.position - d.origin)
                             .and_then(|v| self.request_view(v));
@@ -1262,6 +1490,11 @@ impl Widget for Plot {
                         }
                     }
                     if p.kind == PointerEventKind::Up {
+                        if contains(self.plot_rect(), p.position) {
+                            ctx.set_cursor_icon(CursorIcon::Crosshair);
+                        } else {
+                            ctx.set_cursor_icon(CursorIcon::Default);
+                        }
                         ctx.release_pointer();
                         ctx.emit_action(UiActionKind::Released);
                         ctx.request_paint();
@@ -1279,6 +1512,8 @@ impl Widget for Plot {
                         self.hovered_overlay = None;
                         if self.point_at(p.position).is_some() {
                             ctx.set_cursor_icon(CursorIcon::Pointer);
+                        } else {
+                            ctx.set_cursor_icon(CursorIcon::Crosshair);
                         }
                         self.hover = Some(p.position);
                     }
@@ -1286,6 +1521,7 @@ impl Widget for Plot {
                     ctx.request_paint();
                 }
                 PointerEventKind::Leave => {
+                    ctx.set_cursor_icon(CursorIcon::Default);
                     self.hover = None;
                     self.hovered_overlay = None;
                     self.dirty = true;
@@ -1294,16 +1530,31 @@ impl Widget for Plot {
                 _ => {}
             },
             UiEventKind::Zoom { position, factor } if self.accepts_wheel_input_at(*position) => {
-                if self.zoom_at(*factor, *position) == Ok(true) {
-                    self.emit_view(ctx, self.pending_view.unwrap_or(self.view));
+                let changed = if self.mode == PlotViewMode::Autonomous {
+                    self.animate_zoom_at(*factor, *position, 18.0)
+                } else {
+                    self.zoom_at(*factor, *position)
+                };
+                if changed == Ok(true) {
+                    ctx.request_paint();
+                    if self.mode == PlotViewMode::Controlled {
+                        self.emit_view(ctx, self.pending_view.unwrap_or(self.view));
+                    }
                 }
                 ctx.stop_propagation();
             }
             UiEventKind::Wheel(w) if self.accepts_wheel_input_at(w.position) && finite(w.delta) => {
-                if self.zoom_at((-w.delta.y as f64 * 0.002).clamp(-2., 2.).exp(), w.position)
-                    == Ok(true)
-                {
-                    self.emit_view(ctx, self.pending_view.unwrap_or(self.view));
+                let factor = (-w.delta.y as f64 * 0.002).clamp(-2., 2.).exp();
+                let changed = if self.mode == PlotViewMode::Autonomous {
+                    self.animate_zoom_at(factor, w.position, 18.0)
+                } else {
+                    self.zoom_at(factor, w.position)
+                };
+                if changed == Ok(true) {
+                    ctx.request_paint();
+                    if self.mode == PlotViewMode::Controlled {
+                        self.emit_view(ctx, self.pending_view.unwrap_or(self.view));
+                    }
                 }
                 ctx.stop_propagation();
             }
@@ -1312,8 +1563,17 @@ impl Widget for Plot {
             {
                 let factor = if text.text == "-" { 0.8 } else { 1.25 };
                 let rect = self.plot_rect();
-                if self.zoom_at(factor, (rect.min + rect.max) * 0.5) == Ok(true) {
-                    self.emit_view(ctx, self.pending_view.unwrap_or(self.view));
+                let center = (rect.min + rect.max) * 0.5;
+                let changed = if self.mode == PlotViewMode::Autonomous {
+                    self.animate_zoom_at(factor, center, 16.0)
+                } else {
+                    self.zoom_at(factor, center)
+                };
+                if changed == Ok(true) {
+                    ctx.request_paint();
+                    if self.mode == PlotViewMode::Controlled {
+                        self.emit_view(ctx, self.pending_view.unwrap_or(self.view));
+                    }
                 }
                 ctx.stop_propagation();
             }
@@ -1370,7 +1630,10 @@ impl Widget for Plot {
             layout_support: LayoutSupport::Slot,
             needs_frame: self.notify_view
                 || self.view_spring.is_some()
-                || self.series.iter().any(|s| s.visible && s.job.is_some()),
+                || self
+                    .series
+                    .iter()
+                    .any(|s| s.visible && (s.job.is_some() || s.morph.is_some())),
             ..eui::WidgetPolicy::DEFAULT
         }
     }
@@ -1462,6 +1725,7 @@ impl eui::WidgetSurface for Plot {
         self.accepts_wheel_input() && contains(self.plot_rect(), p)
     }
 }
+mod morph;
 mod paint;
 
 mod declarative;

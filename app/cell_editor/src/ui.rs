@@ -1,15 +1,15 @@
 //! 编辑器主 UI 壳体入口模块：管理工作台布局、前端视图、命令注册与宿主事件路由。
 
 // 核心拆分模块：初始化、浏览器与结果、场景与检视器、命令与弹窗、宿主接口、每帧管线
+mod blueprint_spawn_input;
 mod bootstrap;
 mod browser_and_outcomes;
 mod commands_and_dialogs;
 mod effect_alias_import;
 mod frame_pipeline;
-mod blueprint_spawn_input;
-mod workbench_layout;
 mod host_application;
 mod scene_and_inspector;
+mod workbench_layout;
 
 #[path = "ui/appearance_card.rs"]
 mod appearance_card;
@@ -27,6 +27,9 @@ mod application_run_query_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/application_run_tests.rs"]
 mod application_run_tests;
+mod audio_drop;
+#[path = "ui/audio_inspector.rs"]
+mod audio_inspector;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "ui/automation_breakpoints.rs"]
 mod automation_breakpoints;
@@ -48,8 +51,6 @@ mod behavior_reuse;
 #[path = "ui/blueprint.rs"]
 mod blueprint;
 mod blueprint_breakpoints;
-#[path = "ui/blueprint_timeline.rs"]
-mod blueprint_timeline;
 #[path = "ui/blueprint_functions.rs"]
 mod blueprint_functions;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -63,6 +64,8 @@ mod blueprint_sidebar_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/blueprint_tests.rs"]
 mod blueprint_tests;
+#[path = "ui/blueprint_timeline.rs"]
+mod blueprint_timeline;
 #[path = "ui/blueprint_variables.rs"]
 mod blueprint_variables;
 #[path = "ui/breakpoint_binding.rs"]
@@ -84,9 +87,6 @@ mod debugger_host;
 mod effect_logic_preview;
 #[path = "ui/effects.rs"]
 mod effects;
-mod audio_drop;
-#[path = "ui/audio_inspector.rs"]
-mod audio_inspector;
 #[path = "ui/inspector_host.rs"]
 mod inspector_host;
 #[cfg(all(test, feature = "pathtrace", not(target_arch = "wasm32")))]
@@ -193,11 +193,11 @@ use std::collections::BTreeMap;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 #[path = "ui/automation_editor_ui.rs"]
 mod automation_editor_ui;
+#[path = "ui/automation_host.rs"]
+mod automation_host;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 #[path = "ui/automation_screenshot.rs"]
 mod automation_screenshot;
-#[path = "ui/automation_host.rs"]
-mod automation_host;
 #[cfg(all(test, unix, not(target_arch = "wasm32")))]
 #[path = "ui/preview_clipboard_tests.rs"]
 mod preview_clipboard_tests;
@@ -313,6 +313,7 @@ pub struct CellEditor {
     realtime_rendering: crate::editor_documents::RealtimeRendering,
     render_quality: crate::global_preferences::RenderQuality,
     ui_offscreen_rendering: bool,
+    ui_split_mesh_output: bool,
     #[cfg(any(not(target_arch = "wasm32"), feature = "read-scale-benchmark"))]
     automation_lifecycle: automation_lifecycle::AutomationLifecycleState,
     #[cfg(all(target_arch = "wasm32", feature = "read-scale-benchmark"))]
@@ -456,12 +457,9 @@ pub struct CellEditor {
 #[path = "ui/scene_tests.rs"]
 mod scene_tests;
 
-
-
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/document_tabs_tests.rs"]
 mod document_tabs_tests;
-
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/tests.rs"]

@@ -7,7 +7,6 @@ use eui_components::SideBarHost;
 use input::UiInputCollector;
 use std::sync::Arc;
 
-
 const SIZE: Vec2 = Vec2::new(1440.0, 1000.0);
 const FUNCTIONS: &str = "function-declarations";
 const VARIABLES: &str = "variable-declarations";
@@ -45,7 +44,6 @@ fn author_state(app: &CellEditor) -> AuthorState {
         ),
     }
 }
-
 
 fn active_key(app: &CellEditor) -> String {
     app.declarative
@@ -267,7 +265,6 @@ fn sidebar_menu_and_pointer_keep_the_same_form_and_author_state() {
     }
 }
 
-
 fn declaration_source(app: &mut CellEditor, page: &str, key: &str) -> WidgetId {
     let form = match page {
         FUNCTIONS => app.blueprint_functions.as_mut().unwrap(),
@@ -292,19 +289,6 @@ fn declaration_action(
     app.process_frame(frame, SIZE);
     settle(app, None);
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 #[test]
 fn hidden_declaration_pages_defer_projection_and_restore_the_existing_draft_on_show() {
@@ -391,4 +375,3 @@ fn hidden_declaration_pages_defer_projection_and_restore_the_existing_draft_on_s
         assert_eq!(author_state(&app), before);
     }
 }
-

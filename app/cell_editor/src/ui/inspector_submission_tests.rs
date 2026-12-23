@@ -469,4 +469,3 @@ fn cancelling_inspector_preserves_a_real_pending_project_request_and_receipt() {
         "Pending survives cancellation"
     );
 }
-

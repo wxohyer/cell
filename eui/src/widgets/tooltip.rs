@@ -73,6 +73,7 @@ pub struct Tooltip {
     id: WidgetId,
     child: WidgetRef,
     title: String,
+    title_cache: super::visual::CachedMeasuredText,
     bounds: Rect,
     popup: Rect,
     viewport: Rect,
@@ -110,6 +111,7 @@ impl Tooltip {
             id: Uuid::new_v4(),
             child,
             title: String::new(),
+            title_cache: super::visual::CachedMeasuredText::default(),
             bounds: zero_rect(),
             popup: zero_rect(),
             viewport: zero_rect(),
@@ -693,7 +695,9 @@ impl Widget for Tooltip {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
     fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
@@ -802,13 +806,20 @@ impl crate::widgets::widget::OverlayWidget for Tooltip {
             finite(self.style.padding.y, 6., 0., 64.),
         );
         r.push_clip(self.popup);
-        r.draw_text(
-            self.popup.min + padding,
-            &self.title,
-            fg,
-            finite(self.style.font_size, 14., 1., 96.),
-            Some((self.popup.width() - padding.x * 2.).max(1.)),
-        );
+        if !self.title.is_empty()
+            && let Ok(measured) = self.title_cache.get_or_measure(
+                r,
+                &self.title,
+                finite(self.style.font_size, 14., 1., 96.),
+                crate::font::TextLayoutOptions {
+                    max_width: Some((self.popup.width() - padding.x * 2.).max(1.)),
+                    ..Default::default()
+                },
+                &crate::FontRequest::default(),
+            )
+        {
+            let _ = r.draw_measured_text(&measured, self.popup.min + padding, fg);
+        }
         r.pop_clip();
     }
 }

@@ -183,8 +183,8 @@ fn selected_and_mixed_mesh_use_distinct_fill_and_mark_colors() {
         assert!(
             mesh.vertices
                 .iter()
-                .any(|v| v.color == math::Color32::white()),
-            "white checkmark"
+                .any(|v| v.color == theme.palette.on_accent),
+            "contrast checkmark"
         );
         c.set_indeterminate(true);
         let mut renderer = Renderer::new(&mut font, None);

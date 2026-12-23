@@ -100,7 +100,9 @@ impl CellEditor {
         self.run_output.stop();
         self.publish_application_run_diagnostic(None);
         if let Some(canvas) = self.application_run_ui.graph_trial_canvas.take() {
-            self.application_run_ui.retired_images.push(canvas.views.grid_image());
+            self.application_run_ui
+                .retired_images
+                .push(canvas.views.grid_image());
             self.restore_graph_trial_auxiliary(canvas.auxiliary);
         }
         if self.application_run_ui.view.take().is_some() {

@@ -649,8 +649,6 @@ fn effect_logic_drag_never_drops_the_active_graph_during_delivery() {
     }
 }
 
-
-
 #[test]
 fn palette_drag_toolbar_history_run_and_save_reopen_use_the_same_author_graph() {
     let (temporary, mut editor, asset) = published_fixture();
@@ -833,7 +831,6 @@ fn declared_inspector_title_uses_the_host_command_and_survives_save_reopen() {
         "Cylinder Cycle"
     );
 }
-
 
 #[test]
 fn real_graph_trial_stop_and_frozen_author_or_document_changes_keep_explicit_target() {

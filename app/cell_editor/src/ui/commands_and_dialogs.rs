@@ -177,7 +177,10 @@ impl CellEditor {
         &mut self,
         destination: Option<&ProjectBrowserEntryRef>,
     ) {
-        if self.package_picker.is_pending() || self.project_switch_pending() || self.effect_alias_import.is_some() {
+        if self.package_picker.is_pending()
+            || self.project_switch_pending()
+            || self.effect_alias_import.is_some()
+        {
             return;
         }
         match self
@@ -480,7 +483,9 @@ impl CellEditor {
                     match purpose {
                         ProjectSelectionPurpose::Create => context.new_project = Some(selection),
                         ProjectSelectionPurpose::Open => context.open_project = Some(selection),
-                        ProjectSelectionPurpose::SaveAs => context.save_project_as = Some(selection),
+                        ProjectSelectionPurpose::SaveAs => {
+                            context.save_project_as = Some(selection)
+                        }
                     }
                     execution =
                         self.commands
@@ -1367,6 +1372,18 @@ impl CellEditor {
                 .runtime_mut()
                 .scene_mut()
                 .set_surface_cache_enabled(offscreen);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let split_mesh =
+            preferences.ui_split_mesh_enabled(std::env::var("CELL_UI_SPLIT_MESH").ok().as_deref());
+        #[cfg(target_arch = "wasm32")]
+        let split_mesh = preferences.ui_split_mesh_enabled(None);
+        if self.ui_split_mesh_output != split_mesh {
+            self.ui_split_mesh_output = split_mesh;
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .set_split_mesh_output(split_mesh);
         }
         #[cfg(feature = "pathtrace")]
         if self

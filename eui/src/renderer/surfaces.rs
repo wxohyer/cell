@@ -499,6 +499,56 @@ impl<'a> Renderer<'a> {
         self.clip_stack.pop();
     }
 
+    /// 在源坐标中绘制保留几何并平移到 `viewport`，同时对仍使用 `viewport` 裁剪框的顶点与字形
+    /// 应用抗锯齿圆角裁剪。`radius <= 0.0` 时等价于 `render_translated_clipped`。
+    pub fn render_translated_clipped_rounded(
+        &mut self,
+        viewport: Rect,
+        radius: f32,
+        delta: Vec2,
+        paint: impl FnOnce(&mut Self),
+    ) {
+        let capture = self.begin_capture();
+        self.render_translated_clipped(viewport, delta, paint);
+        if radius.is_finite() && radius > 0.0 {
+            let destination_clip = self
+                .current_clip()
+                .map(|current| intersect_rect(current, viewport))
+                .unwrap_or(viewport);
+            self.builder.apply_rounded_clip_since(
+                capture.vertex_start,
+                capture.glyph_start,
+                destination_clip,
+                radius,
+            );
+        }
+    }
+
+    /// 以作用域方式压入抗锯齿圆角裁剪，保证退出时自动弹出且不遗留状态。
+    pub fn render_clipped_rounded(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        paint: impl FnOnce(&mut Self),
+    ) {
+        let destination_clip = self
+            .current_clip()
+            .map(|current| intersect_rect(current, rect))
+            .unwrap_or(rect);
+        let capture = self.begin_capture();
+        self.push_clip(rect);
+        paint(self);
+        self.pop_clip();
+        if radius.is_finite() && radius > 0.0 {
+            self.builder.apply_rounded_clip_since(
+                capture.vertex_start,
+                capture.glyph_start,
+                destination_clip,
+                radius,
+            );
+        }
+    }
+
     /// 按正的等比缩放和平移绘制源坐标：`destination = source * scale + delta`。
     /// 裁剪和解析图形尺寸跟随变换，纹理与字形采样坐标保持不变。
     /// 参数非法时不调用 `paint`；输出无法表示时丢弃本次绘制。
@@ -671,8 +721,14 @@ impl<'a> Renderer<'a> {
         };
         let transform = |rect: Rect| {
             Rect::from_min_max(
-                Vec2::new(rect.min.x * scale.x + delta.x, rect.min.y * scale.y + delta.y),
-                Vec2::new(rect.max.x * scale.x + delta.x, rect.max.y * scale.y + delta.y),
+                Vec2::new(
+                    rect.min.x * scale.x + delta.x,
+                    rect.min.y * scale.y + delta.y,
+                ),
+                Vec2::new(
+                    rect.max.x * scale.x + delta.x,
+                    rect.max.y * scale.y + delta.y,
+                ),
             )
         };
         for sample in &mut pending.samples[start..] {

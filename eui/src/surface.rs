@@ -620,6 +620,13 @@ impl UiSurfaces {
             {
                 candidate.append(overlays);
             }
+            let final_mesh = candidate.unwrap_or_else(|| {
+                let mut combined = mesh.clone();
+                if let Some(overlays) = overlays {
+                    combined.append(overlays);
+                }
+                combined
+            });
             self.capture(
                 registration,
                 SurfacePlacement {
@@ -630,7 +637,7 @@ impl UiSurfaces {
                     paint_bounds: None,
                 },
                 Vec::new(),
-                candidate.unwrap_or_else(|| mesh.clone()),
+                final_mesh,
                 font,
                 images,
                 resource_revision,

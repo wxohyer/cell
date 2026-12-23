@@ -3788,6 +3788,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "plot_studio"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blueprint_definition",
+ "eui",
+ "eui_components",
+ "eui_winit",
+ "math",
+]
+
+[[package]]
 name = "plotters"
 version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"

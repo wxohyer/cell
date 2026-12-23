@@ -7,7 +7,7 @@ use uuid::Uuid;
 use super::{
     UiAction, UiActionKind, UiActionValue,
     pressable::{PressableResponse, PressableState},
-    visual::{lerp_color, multiply_alpha},
+    visual::{draw_focus_ring, lerp_color, multiply_alpha},
     widget::{
         CheckedState, EventContext, EventState, LayoutConstraints, PointerEventKind, SemanticsRole,
         UiEvent, UiEventKind, UiEventPhase, UiFocusEventKind, UiKey, Widget, WidgetId,
@@ -97,6 +97,7 @@ pub struct Switch {
     theme_style: Option<fn(&crate::Theme, &mut SwitchStyle)>,
     theme_managed: bool,
     declarative_managed: bool,
+    text_cache: super::visual::CachedMeasuredText,
     dirty: bool,
     layout_dirty: bool,
 }
@@ -147,6 +148,7 @@ impl Switch {
             theme_managed,
             theme_style: None,
             declarative_managed: false,
+            text_cache: super::visual::CachedMeasuredText::default(),
             dirty: true,
             layout_dirty: true,
         }
@@ -732,7 +734,6 @@ impl Widget for Switch {
         }
     }
 
-
     fn preferred_size(&self) -> Vec2 {
         self.natural_size()
     }
@@ -761,20 +762,14 @@ impl Widget for Switch {
             && self.interaction_motion.focus() > 0.
             && self.style.focus_ring_width > 0.
         {
-            let outset = nonnegative(self.style.focus_ring_gap)
-                + nonnegative(self.style.focus_ring_width) * 0.5;
-            let rect = Rect::from_min_max(
-                self.control_bounds.min - Vec2::splat(outset),
-                self.control_bounds.max + Vec2::splat(outset),
-            );
-            renderer.draw_rounded_rect_aa(
-                rect,
-                CornerRadii::same(rect.height() * 0.5),
-                None,
-                Some(StrokeStyle::new(
-                    multiply_alpha(self.style.focus_ring_color, self.interaction_motion.focus()),
-                    self.style.focus_ring_width,
-                )),
+            draw_focus_ring(
+                renderer,
+                self.control_bounds,
+                CornerRadii::same(self.control_bounds.height() * 0.5),
+                self.style.focus_ring_color,
+                self.style.focus_ring_width,
+                nonnegative(self.style.focus_ring_gap),
+                self.interaction_motion.focus(),
             );
         }
         renderer.push_clip(self.bounds);
@@ -830,29 +825,32 @@ impl Widget for Switch {
                 renderer.draw_icon(icon, self.icon_bounds(self.checked), color);
             }
             if !text.is_empty() {
-                let mut layout = renderer.layout_text_with_request(
+                let request = FontRequest::role(FontRole::Ui);
+                if let Ok(measured) = self.text_cache.get_or_measure(
+                    renderer,
                     text,
                     self.style.content_font_size,
-                    Vec2::new(start + icon_width + gap, area.min.y),
-                    None,
-                    &FontRequest::role(FontRole::Ui),
-                );
-                if let Some(first) = layout.glyphs.first() {
-                    let (mut min_y, mut max_y) = (first.rect.min.y, first.rect.max.y);
-                    for glyph in &layout.glyphs {
-                        min_y = min_y.min(glyph.rect.min.y);
-                        max_y = max_y.max(glyph.rect.max.y);
+                    crate::font::TextLayoutOptions::default(),
+                    &request,
+                ) {
+                    let mut min_y = f32::INFINITY;
+                    let mut max_y = f32::NEG_INFINITY;
+                    for glyph in &measured.glyphs {
+                        if let Some(rect) = glyph.paint_rect {
+                            min_y = min_y.min(rect.min.y);
+                            max_y = max_y.max(rect.max.y);
+                        }
                     }
-                    let dy = (area.min.y + area.max.y - min_y - max_y) * 0.5;
-                    for glyph in &mut layout.glyphs {
-                        glyph.rect.min.y += dy;
-                        glyph.rect.max.y += dy;
-                    }
-                    layout.origin.y += dy;
-                    layout.bounds.min.y += dy;
-                    layout.bounds.max.y += dy;
+                    let origin = if min_y.is_finite() {
+                        Vec2::new(
+                            start + icon_width + gap,
+                            (area.min.y + area.max.y - min_y - max_y) * 0.5,
+                        )
+                    } else {
+                        Vec2::new(start + icon_width + gap, area.min.y)
+                    };
+                    let _ = renderer.draw_measured_text(&measured, origin, color);
                 }
-                let _ = renderer.draw_text_layout(&layout, color);
             }
             renderer.pop_clip();
         }
@@ -948,23 +946,27 @@ impl Widget for Switch {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if self.enabled && !self.loading { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if self.enabled && !self.loading {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             enabled: self.enabled,
             layout_support: crate::layout::LayoutSupport::Slot,
             needs_frame: {
-
-        self.interaction_motion.is_active()
-            || self.selection_motion.is_active()
-            || (self.loading && !self.reduced_motion)
-    
-},
+                self.interaction_motion.is_active()
+                    || self.selection_motion.is_active()
+                    || (self.loading && !self.reduced_motion)
+            },
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
     }
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
     fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
@@ -976,7 +978,6 @@ impl Widget for Switch {
 }
 
 impl crate::widgets::widget::BoundedSemanticsWidget for Switch {
-
     fn semantics(&self) -> WidgetSemantics {
         self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
             .expect("unlimited built-in semantics")
@@ -1151,25 +1152,7 @@ impl Default for SwitchStyle {
 }
 
 impl Switch {
-    /// 应用已解析样式；相同值保持不动，按布局字段差异区分 Layout 与 Paint 失效。
-    fn apply_resolved_style(&mut self, style: SwitchStyle) {
-        if self.style == style {
-            return;
-        }
-        self.layout_dirty |= !self.style.same_layout(&style);
-        self.style = style;
-        self.dirty = true;
-    }
-    /// 应用声明式解析样式并标记声明式所有权；变更始终重绘，仅布局字段变化时请求 Layout。
-    pub(crate) fn set_declarative_style(&mut self, style: SwitchStyle) {
-        self.theme_managed = false;
-        self.declarative_managed = true;
-        self.apply_resolved_style(style);
-    }
-    /// 查询声明式样式重算时是否应将当前样式作为已有覆盖保留。
-    pub(crate) fn declarative_style_owned(&self) -> bool {
-        !self.theme_managed && !self.declarative_managed
-    }
+    declarative_style_methods!(SwitchStyle, owned);
 }
 
 fn nonnegative(value: f32) -> f32 {

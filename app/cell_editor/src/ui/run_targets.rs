@@ -99,7 +99,11 @@ impl CellEditor {
         use crate::application_run_surface::ApplicationRunSurface;
 
         if !show_canvas
-            && let Some(error) = self.application_run_ui.shared.borrow().as_ref()
+            && let Some(error) = self
+                .application_run_ui
+                .shared
+                .borrow()
+                .as_ref()
                 .and_then(|live| live.effect_presentation_error.clone())
         {
             return Err(error);

@@ -316,7 +316,11 @@ fn visual_graph_trial_keeps_late_ui_mount_across_canvas_switches() {
     let live = shared.as_ref().unwrap();
     assert_eq!(live.run.observe().run, run);
     assert_eq!(
-        live.host.driver(owner).unwrap().get_text(text_node).unwrap(),
+        live.host
+            .driver(owner)
+            .unwrap()
+            .get_text(text_node)
+            .unwrap(),
         "visible",
     );
 }

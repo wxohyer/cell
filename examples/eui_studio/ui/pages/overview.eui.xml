@@ -29,7 +29,7 @@
         </VBox>
       </Frame>
 
-      <Label class="section-heading" text="已上线组件（25 个页面 · 一期 + 二期核心组件全覆盖）"/>
+      <Label class="section-heading" text="已上线组件（30 个页面 · 9 大分类全覆盖）"/>
       <WrapBox class="overview-grid">
         <SizeBox class="overview-card-box">
           <Frame class="overview-card">
@@ -115,6 +115,33 @@
                 <Button type="link" size="small" text="Message →" on-click="nav:feedback/message"/>
                 <Button type="link" size="small" text="Modal →" on-click="nav:feedback/modal"/>
                 <Button type="link" size="small" text="Drawer &amp; Popover →" on-click="nav:feedback/drawer-popover"/>
+              </WrapBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="overview-card-box">
+          <Frame class="overview-card">
+            <VBox class="overview-card-body">
+              <Label class="overview-card-title" text="编辑器组件 · Editor Components"/>
+              <Label class="muted-text" text="Workbench 工作台、Inspector 属性检视、ViewportTools 视口工具与控制台工程浏览。"/>
+              <WrapBox class="demo-wrap">
+                <Button type="link" size="small" text="Workbench →" on-click="nav:editor-components/workbench-shell"/>
+                <Button type="link" size="small" text="Inspector →" on-click="nav:editor-components/inspector-palette"/>
+                <Button type="link" size="small" text="Viewport →" on-click="nav:editor-components/viewport-tools"/>
+                <Button type="link" size="small" text="Console &amp; Project →" on-click="nav:editor-components/console-project"/>
+              </WrapBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="overview-card-box">
+          <Frame class="overview-card">
+            <VBox class="overview-card-body">
+              <Label class="overview-card-title" text="实验室 · Labs"/>
+              <Label class="muted-text" text="LaTeX 数学公式、BorderBeam 流光边框以及虚拟化 TreeView / ListView 实验场。"/>
+              <WrapBox class="demo-wrap">
+                <Button type="link" size="small" text="Vectors &amp; Formulas →" on-click="nav:labs/vectors-formulas"/>
               </WrapBox>
             </VBox>
           </Frame>

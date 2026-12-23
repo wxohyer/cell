@@ -1,0 +1,118 @@
+<Tab key="editor-components/inspector-palette" title="属性检视与素材板">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-inspector-palette">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="editor-components" label="编辑器组件" enabled="false"/>
+        <BreadcrumbItem key="current" label="属性检视与素材板 Inspector &amp; Palette" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="属性检视与素材板"/>
+          <Label class="page-title-en" text="Inspector &amp; Palette"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="面向 3D/UI 编辑器的属性检视器、三轴数值行、对齐条与锚点预设选择器，全部支持声明式构建与主题热切换。"/>
+      </VBox>
+
+      <Frame class="when-to-use-card">
+        <VBox class="when-to-use-body">
+          <Label class="demo-card-title" text="何时使用"/>
+          <Label class="muted-text" text="• 编辑选中对象的分组属性、过滤已修改项/收藏项、快速设置 XYZ 坐标与锚点对齐。"/>
+          <Label class="muted-text" text="• 覆盖导出：Inspector、AlignmentStripWidget、AnchorPresetPicker、VariableInspector、PaletteCardGrid、PaletteList。"/>
+        </VBox>
+      </Frame>
+
+      <WrapBox class="demo-grid">
+        <!-- Card 1: Inspector -->
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="声明式属性检视器 Inspector"/>
+                <Label class="demo-card-desc" text="支持分类折叠、搜索过滤、收藏星标与锁定只读态。"/>
+              </VBox>
+              <SizeBox height="260">
+                <Inspector id="demo-inspector" title="节点属性" subtitle="CameraRig (MainCamera)" show-advanced="true">
+                  <InspectorCategory key="transform" label="变换 Transform">
+                    <InspectorProperty key="transform.position" label="位置 Position" type="vector2" value="120 80" default="0 0" favorite="true"/>
+                    <InspectorProperty key="transform.fov" label="视场角 FOV" type="number" value="60" default="60"/>
+                  </InspectorCategory>
+                  <InspectorCategory key="render" label="渲染 Render">
+                    <InspectorProperty key="render.name" label="节点名称" type="text" value="MainCamera" default="Camera"/>
+                    <InspectorProperty key="render.hdr" label="启用 HDR" type="boolean" value="true" default="true"/>
+                  </InspectorCategory>
+                </Inspector>
+              </SizeBox>
+              <HBox class="demo-footer">
+                <Button type="default" size="small" text="切换锁定态" on-click="demo:inspector:toggle-lock"/>
+                <Label class="demo-state-readout" bind="demo.inspector.readout"/>
+                <Button type="text" size="small" icon-ref="cell/actions/copy" text="复制 XML" on-click="copy:inspector-basic"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-inspector-basic" label="查看代码" extra="XML">
+                  <Label class="code-block" text="&lt;Inspector title=&quot;节点属性&quot; subtitle=&quot;MainCamera&quot;&gt;&#10;  &lt;InspectorCategory key=&quot;transform&quot; label=&quot;变换&quot;&gt;&#10;    &lt;InspectorProperty key=&quot;pos&quot; label=&quot;位置&quot; type=&quot;vector2&quot; value=&quot;120 80&quot;/&gt;&#10;  &lt;/InspectorCategory&gt;&#10;&lt;/Inspector&gt;"/>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <!-- Card 2: AxisTripleField, AlignmentStrip & AnchorPresetPicker -->
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="三轴输入、对齐条与锚点预设"/>
+                <Label class="demo-card-desc" text="AxisTripleField（内嵌彩色 XYZ 标签）、AlignmentStrip 与 AnchorPresetPicker。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <Label class="muted-text" text="AxisTripleField (labels=&quot;inside&quot;)"/>
+                <AxisTripleField labels="inside">
+                  <X><InputNumber id="demo-axis-x" value="12.5"/></X>
+                  <Y><InputNumber id="demo-axis-y" value="24.0"/></Y>
+                  <Z><InputNumber id="demo-axis-z" value="-8.0"/></Z>
+                </AxisTripleField>
+                <Divider orientation="horizontal"/>
+                <Label class="muted-text" text="AlignmentStrip (horizontal / vertical)"/>
+                <HBox class="demo-row">
+                  <AlignmentStrip id="demo-align-h" axis="horizontal" selected="center"/>
+                  <AlignmentStrip id="demo-align-v" axis="vertical" selected="start"/>
+                </HBox>
+                <Divider orientation="horizontal"/>
+                <Label class="muted-text" text="AnchorPresetPicker"/>
+                <AnchorPresetPicker id="demo-anchor-picker" value="左上"/>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="demo-state-readout" bind="demo.anchor.readout"/>
+                <Button type="text" size="small" icon-ref="cell/actions/copy" text="复制 XML" on-click="copy:inspector-helpers"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-inspector-helpers" label="查看代码" extra="XML">
+                  <Label class="code-block" text="&lt;AxisTripleField labels=&quot;inside&quot;&gt;&#10;  &lt;X&gt;&lt;InputNumber value=&quot;12.5&quot;/&gt;&lt;/X&gt;&#10;  &lt;Y&gt;&lt;InputNumber value=&quot;24.0&quot;/&gt;&lt;/Y&gt;&#10;  &lt;Z&gt;&lt;InputNumber value=&quot;-8.0&quot;/&gt;&lt;/Z&gt;&#10;&lt;/AxisTripleField&gt;&#10;&lt;AlignmentStrip axis=&quot;horizontal&quot; selected=&quot;center&quot;/&gt;&#10;&lt;AnchorPresetPicker value=&quot;左上&quot;/&gt;"/>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="属性检视与排版辅助控件属性" column="1" bordered="true" size="small">
+            <DescriptionItem key="inspector" label="Inspector" text="title / subtitle / search / filter（all | modified | favorites）/ show-advanced / locked"/>
+            <DescriptionItem key="axis" label="AxisTripleField" text="labels（inside | outside），子节点必须包含 X / Y / Z 三个槽位"/>
+            <DescriptionItem key="align" label="AlignmentStrip / AnchorPresetPicker" text="axis（horizontal | vertical | cross）、selected、value、disabled"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：工作台外壳 (Workbench &amp; Shell)" on-click="nav:editor-components/workbench-shell"/>
+        <Button type="default" text="下一页：视口与画布工具 (Viewport &amp; Canvas) →" on-click="nav:editor-components/viewport-tools"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

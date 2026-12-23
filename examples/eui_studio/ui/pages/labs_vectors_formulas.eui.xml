@@ -1,0 +1,148 @@
+<Tab key="labs/vectors-formulas" title="矢量与公式实验">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-labs-vectors-formulas">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="labs" label="实验室" enabled="false"/>
+        <BreadcrumbItem key="current" label="矢量与公式实验 Vectors &amp; Formulas" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="矢量与公式实验"/>
+          <Label class="page-title-en" text="Vectors &amp; Formulas"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="展示 EUI 原生 LaTeX 数学公式排版（MathFormula）、动态流光边框（BorderBeam）以及树/列表数据诊断实验场。"/>
+      </VBox>
+
+      <Frame class="when-to-use-card">
+        <VBox class="when-to-use-body">
+          <Label class="demo-card-title" text="何时使用"/>
+          <Label class="muted-text" text="• MathFormula 直接在 GPU 管线中排版数学公式，支持 display / text 风格与实时源码绑定。"/>
+          <Label class="muted-text" text="• BorderBeam 为任意卡片或高亮容器添加可配置渐变色、束数与悬停触发的流光边框。"/>
+        </VBox>
+      </Frame>
+
+      <WrapBox class="demo-grid">
+        <!-- Card 1: MathFormula Interactive Lab -->
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="LaTeX 数学公式实时排版 MathFormula"/>
+                <Label class="demo-card-desc" text="切换预设或直接编辑下方 LaTeX 源码，公式视图实时重排。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <HBox class="demo-row">
+                  <Button type="default" size="small" text="高斯积分" on-click="demo:formula:gaussian"/>
+                  <Button type="default" size="small" text="欧拉恒等式" on-click="demo:formula:euler"/>
+                  <Button type="default" size="small" text="求根公式" on-click="demo:formula:quadratic"/>
+                </HBox>
+                <TextInput class="input-demo-wide" placeholder="输入 LaTeX 公式源码..." bind="demo.lab.formula"/>
+                <Frame class="demo-dock-center">
+                  <MathFormula id="demo-live-formula" math-style="display" bind="demo.lab.formula" text="\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}"/>
+                </Frame>
+                <HBox class="demo-row">
+                  <Label class="muted-text" text="行内公式 (text)："/>
+                  <MathFormula math-style="text" text="E = mc^2"/>
+                </HBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="由 eui::MathFormula 原生排版，无外部浏览器依赖"/>
+                <Button type="text" size="small" icon-ref="cell/actions/copy" text="复制 XML" on-click="copy:math-formula"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-math-formula" label="查看代码" extra="XML">
+                  <Label class="code-block" text="&lt;MathFormula math-style=&quot;display&quot; bind=&quot;demo.lab.formula&quot;&#10;             text=&quot;\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}&quot;/&gt;"/>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <!-- Card 2: BorderBeam Effects -->
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="流光边框特效 BorderBeam"/>
+                <Label class="demo-card-desc" text="支持主题主色、多段 HEX 渐变、多光束数量与 hover-only 悬停激活。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <BorderBeam id="demo-beam-gradient" color-gradient="0:#4C91FF,50:#A855F7,100:#46C994" count="2" duration="4.0" line-width="2" border-radius="10">
+                  <Frame class="demo-dock-center">
+                    <VBox class="demo-card-header">
+                      <Label class="demo-card-title" text="双光束渐变流光 (count=2)"/>
+                      <Label class="muted-text" text="color-gradient=&quot;0:#4C91FF,50:#A855F7,100:#46C994&quot;"/>
+                    </VBox>
+                  </Frame>
+                </BorderBeam>
+                <BorderBeam color="theme" count="1" duration="3.0" line-width="1.5" hover-only="true" border-radius="10">
+                  <Frame class="demo-dock-pane">
+                    <VBox class="demo-card-header">
+                      <Label class="demo-card-title" text="悬停触发主题流光 (hover-only=true)"/>
+                      <Label class="muted-text" text="鼠标移入时沿圆角边框流动，自动跟随 Light / Dark 主题色"/>
+                    </VBox>
+                  </Frame>
+                </BorderBeam>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="纯声明式装饰包装器，不改变子控件语义与焦点"/>
+                <Button type="text" size="small" icon-ref="cell/actions/copy" text="复制 XML" on-click="copy:border-beam"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-border-beam" label="查看代码" extra="XML">
+                  <Label class="code-block" text="&lt;BorderBeam color-gradient=&quot;0:#4C91FF,50:#A855F7,100:#46C994&quot;&#10;            count=&quot;2&quot; duration=&quot;4.0&quot; line-width=&quot;2&quot; border-radius=&quot;10&quot;&gt;&#10;  &lt;Frame&gt;...&lt;/Frame&gt;&#10;&lt;/BorderBeam&gt;"/>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <!-- Card 3: TreeView & ListView Data Structure Lab -->
+      <Frame class="demo-card">
+        <VBox class="demo-card-inner">
+          <VBox class="demo-card-header">
+            <Label class="demo-card-title" text="层级树 TreeView 与列表 ListView"/>
+            <Label class="demo-card-desc" text="用于大纲层级、场景树与命令列表的高密度结构化视图。"/>
+          </VBox>
+          <HBox class="demo-row">
+            <SizeBox width="360" height="170">
+              <TreeView id="demo-lab-tree" compact="true">
+                <TreeNode key="world" label="WorldRoot" icon-ref="cell/navigation/folder" secondary="Scene" expanded="true">
+                  <TreeNode key="cam" label="MainCamera" icon-ref="cell/widgets/dock-panel" badge="Active"/>
+                  <TreeNode key="light" label="SunLight" icon-ref="cell/menu/sparkles"/>
+                </TreeNode>
+              </TreeView>
+            </SizeBox>
+            <SizeBox width="360" height="170">
+              <ListView id="demo-lab-list" selected="pass-ui">
+                <ListItem key="pass-geo" label="GeometryPass" secondary="1.4 ms"/>
+                <ListItem key="pass-ui" label="EuiOverlayPass" secondary="0.4 ms"/>
+                <ListItem key="pass-post" label="ToneMappingPass" secondary="0.3 ms"/>
+              </ListView>
+            </SizeBox>
+          </HBox>
+        </VBox>
+      </Frame>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="实验室特效与公式控件属性" column="1" bordered="true" size="small">
+            <DescriptionItem key="formula" label="MathFormula" text="text / bind（LaTeX 源码）、math-style（display | text）、font-size、formula-align"/>
+            <DescriptionItem key="beam" label="BorderBeam" text="color（theme | #HEX）、color-gradient、count、duration、line-width、hover-only、border-radius"/>
+            <DescriptionItem key="tree" label="TreeView / ListView" text="TreeNode（key / label / icon-ref / secondary / badge / expanded）、ListItem（key / label / secondary / disabled）"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：控制台与工程浏览 (Console &amp; Project)" on-click="nav:editor-components/console-project"/>
+        <Button type="default" text="返回组件总览 (Overview) →" on-click="nav:overview/components"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

@@ -1,0 +1,137 @@
+<Tab key="editor-components/workbench-shell" title="工作台外壳">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-workbench-shell">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="editor-components" label="编辑器组件" enabled="false"/>
+        <BreadcrumbItem key="current" label="工作台外壳 Workbench &amp; Shell" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="工作台外壳"/>
+          <Label class="page-title-en" text="Workbench &amp; Shell"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="eui_components 提供的 IDE 级工作台组合：Workbench、ActivityBar、SideBarHost 与 WorkbenchViewGrid 多分组多视图停靠网格。"/>
+      </VBox>
+
+      <Frame class="when-to-use-card">
+        <VBox class="when-to-use-body">
+          <Label class="demo-card-title" text="何时使用"/>
+          <Label class="muted-text" text="• 构建完整桌面/Web 编辑器外壳（活动栏 + 主/副侧边栏 + 底部面板 + 多分组编辑区）。"/>
+          <Label class="muted-text" text="• 覆盖导出：Workbench、EditorWorkspaceShell、ActivityBar、SideBarHost、WorkbenchTitleBar、WorkbenchBottomBar、WorkbenchViewGrid、ViewNavigation、ViewSwitcher。"/>
+        </VBox>
+      </Frame>
+
+      <!-- Card 1: Full Declarative Workbench Sandbox -->
+      <Frame class="demo-card">
+        <VBox class="demo-card-inner">
+          <VBox class="demo-card-header">
+            <Label class="demo-card-title" text="声明式 Workbench 迷你工作台"/>
+            <Label class="demo-card-desc" text="直接在 XML 中声明 TitleBar、ActivityBarSlot、PrimarySideBar、EditorArea、SecondarySideBar、PanelRegion 与 BottomBar。"/>
+          </VBox>
+          <HBox class="demo-row">
+            <Button type="default" size="small" text="切换主侧边栏" on-click="demo:wb:toggle-primary"/>
+            <Button type="default" size="small" text="切换副侧边栏" on-click="demo:wb:toggle-secondary"/>
+            <Button type="default" size="small" text="切换底部面板" on-click="demo:wb:toggle-panel"/>
+            <Label class="demo-state-readout" bind="demo.workbench.readout"/>
+          </HBox>
+          <SizeBox height="380">
+            <Workbench id="demo-workbench" secondary-visible="true" panel-size="110">
+              <TitleBar>
+                <LeadingSlot>
+                  <Label class="muted-text" text="Cell Mini Workbench"/>
+                </LeadingSlot>
+              </TitleBar>
+              <ActivityBarSlot>
+                <ActivityBar selected-key="explorer">
+                  <ActivityItem key="explorer" label="资源" icon-ref="cell/navigation/folder" badge="3"/>
+                  <ActivityItem key="search" label="搜索" icon-ref="cell/navigation/search"/>
+                  <ActivityItem key="settings" label="设置" icon-ref="cell/editor/settings" group="global"/>
+                </ActivityBar>
+              </ActivityBarSlot>
+              <PrimarySideBar>
+                <SideBarHost selected-key="explorer">
+                  <SideBarPage key="explorer" title="EXPLORER" icon-ref="cell/navigation/folder">
+                    <VBox class="demo-dock-pane">
+                      <Label class="body-text" text="scene.cell"/>
+                      <Label class="muted-text" text="materials/pbr.mat"/>
+                      <Label class="muted-text" text="ui/hud.eui.xml"/>
+                    </VBox>
+                  </SideBarPage>
+                </SideBarHost>
+              </PrimarySideBar>
+              <EditorArea>
+                <WorkbenchViewGrid id="demo-view-grid">
+                  <ViewGroup key="main" selected-key="scene">
+                    <View key="scene" title="scene.cell" icon-ref="cell/widgets/dock-panel" pinned="true">
+                      <VBox class="demo-dock-center">
+                        <Label class="demo-card-title" text="主编辑视口 (Pinned)"/>
+                        <Label class="muted-text" text="支持标签页拖拽分屏、预览页签与锁定分组。"/>
+                      </VBox>
+                    </View>
+                    <View key="shader" title="pbr.wgsl" icon-ref="cell/menu/sparkles" preview="true" closable="true">
+                      <VBox class="demo-dock-center">
+                        <Label class="body-text" text="fn fs_main() -&gt; vec4&lt;f32&gt;"/>
+                      </VBox>
+                    </View>
+                  </ViewGroup>
+                  <ViewGroup key="aside" target="main" placement="right" ratio="0.62">
+                    <View key="preview" title="预览" icon-ref="cell/actions/play">
+                      <VBox class="demo-dock-pane">
+                        <Label class="body-text" text="实时预览分组"/>
+                        <Label class="muted-text" text="ratio = 0.62"/>
+                      </VBox>
+                    </View>
+                  </ViewGroup>
+                </WorkbenchViewGrid>
+              </EditorArea>
+              <SecondarySideBar>
+                <VBox class="demo-dock-pane">
+                  <Label class="demo-card-title" text="大纲 / 属性"/>
+                  <Label class="muted-text" text="SecondarySideBar"/>
+                </VBox>
+              </SecondarySideBar>
+              <PanelRegion>
+                <VBox class="demo-dock-pane">
+                  <Label class="muted-text" text="Output · Workbench PanelRegion 已就绪"/>
+                </VBox>
+              </PanelRegion>
+              <BottomBar>
+                <RightSlot>
+                  <Label class="muted-text" text="UTF-8 · EUI Declarative"/>
+                </RightSlot>
+              </BottomBar>
+            </Workbench>
+          </SizeBox>
+          <HBox class="demo-footer">
+            <Label class="muted-text" text="拖拽分隔条可实时调整各区尺寸"/>
+            <Button type="text" size="small" icon-ref="cell/actions/copy" text="复制 XML" on-click="copy:workbench-basic"/>
+          </HBox>
+          <Collapse class="code-collapse" accordion="false" bordered="false">
+            <CollapseItem key="code-workbench-basic" label="查看代码" extra="XML">
+              <Label class="code-block" text="&lt;Workbench secondary-visible=&quot;true&quot; panel-size=&quot;110&quot;&gt;&#10;  &lt;ActivityBarSlot&gt;&lt;ActivityBar selected-key=&quot;explorer&quot;&gt;...&lt;/ActivityBar&gt;&lt;/ActivityBarSlot&gt;&#10;  &lt;PrimarySideBar&gt;&lt;SideBarHost&gt;...&lt;/SideBarHost&gt;&lt;/PrimarySideBar&gt;&#10;  &lt;EditorArea&gt;&lt;WorkbenchViewGrid&gt;...&lt;/WorkbenchViewGrid&gt;&lt;/EditorArea&gt;&#10;&lt;/Workbench&gt;"/>
+            </CollapseItem>
+          </Collapse>
+        </VBox>
+      </Frame>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="&lt;Workbench&gt; 与 &lt;WorkbenchViewGrid&gt; 声明式槽位" column="1" bordered="true" size="small">
+            <DescriptionItem key="slots" label="Workbench 子槽位" text="TitleBar / ActivityBarSlot / PrimarySideBar / EditorArea / SecondarySideBar / PanelRegion / BottomBar"/>
+            <DescriptionItem key="activity" label="ActivityBar / SideBarHost" text="selected-key、icon-ref、badge（dot 或数字）、group（primary / global）"/>
+            <DescriptionItem key="grid" label="WorkbenchViewGrid" text="ViewGroup（key / target / placement / ratio / locked）与 View（pinned / preview / closable / split-visible）"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：抽屉与气泡 (Drawer &amp; Popover)" on-click="nav:feedback/drawer-popover"/>
+        <Button type="default" text="下一页：属性检视与素材板 (Inspector &amp; Palette) →" on-click="nav:editor-components/inspector-palette"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

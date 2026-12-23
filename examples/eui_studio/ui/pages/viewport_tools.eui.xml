@@ -1,0 +1,85 @@
+<Tab key="editor-components/viewport-tools" title="视口与画布工具">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-viewport-tools">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="editor-components" label="编辑器组件" enabled="false"/>
+        <BreadcrumbItem key="current" label="视口与画布工具 Viewport &amp; Canvas" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="视口与画布工具"/>
+          <Label class="page-title-en" text="Viewport &amp; Canvas"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="ViewportTools 将底层 ImageViewport 与顶层 AnchorPanel 浮动工具条解耦组合，适用于 3D 视口、纹理预览与节点画布。"/>
+      </VBox>
+
+      <Frame class="when-to-use-card">
+        <VBox class="when-to-use-body">
+          <Label class="demo-card-title" text="何时使用"/>
+          <Label class="muted-text" text="• 在 GPU 渲染视口或画布之上叠加可拖拽浮动工具条（FloatingToolPanel + EditToolbar）与锚点浮层按钮。"/>
+          <Label class="muted-text" text="• 覆盖导出：ViewportTools、ImageViewport、FloatingToolPanel、EditToolbar、CanvasOverscroll、ViewportTransformInput。"/>
+        </VBox>
+      </Frame>
+
+      <!-- Card 1: ViewportTools Sandbox -->
+      <Frame class="demo-card">
+        <VBox class="demo-card-inner">
+          <VBox class="demo-card-header">
+            <Label class="demo-card-title" text="ViewportTools 视口与浮动编辑工具条"/>
+            <Label class="demo-card-desc" text="点击浮动工具栏中的变换工具按钮，观察当前激活工具与视口状态同步反馈。"/>
+          </VBox>
+          <SizeBox height="320">
+            <ViewportTools id="demo-viewport-tools">
+              <Content>
+                <ImageViewport id="demo-image-viewport" alt="Cell 3D 渲染视口（无外部纹理时显示语义占位）"/>
+              </Content>
+              <ToolLayer>
+                <AnchorPanel>
+                  <FloatingToolPanel>
+                    <EditToolbar width="360">
+                      <HBox class="demo-row">
+                        <EditToolbarButton text="平移" icon-ref="cell/navigation/layout-grid" on-click="demo:vp:move"/>
+                        <EditToolbarButton text="旋转" icon-ref="cell/navigation/refresh" on-click="demo:vp:rotate"/>
+                        <EditToolbarButton text="缩放" icon-ref="cell/actions/add" on-click="demo:vp:scale"/>
+                        <EditToolbarButton text="重置" icon-ref="cell/actions/reset" on-click="demo:vp:reset"/>
+                      </HBox>
+                    </EditToolbar>
+                  </FloatingToolPanel>
+                  <Button type="primary" size="small" icon-ref="cell/actions/play" text="渲染帧" on-click="demo:vp:render" slot-x="point(1, -14px)" slot-y="point(0, 14px)" slot-pivot-x="1"/>
+                </AnchorPanel>
+              </ToolLayer>
+            </ViewportTools>
+          </SizeBox>
+          <HBox class="demo-footer">
+            <Label class="demo-state-readout" bind="demo.viewport.readout"/>
+            <Button type="text" size="small" icon-ref="cell/actions/copy" text="复制 XML" on-click="copy:viewport-tools"/>
+          </HBox>
+          <Collapse class="code-collapse" accordion="false" bordered="false">
+            <CollapseItem key="code-viewport-tools" label="查看代码" extra="XML">
+              <Label class="code-block" text="&lt;ViewportTools&gt;&#10;  &lt;Content&gt;&lt;ImageViewport alt=&quot;Preview&quot;/&gt;&lt;/Content&gt;&#10;  &lt;ToolLayer&gt;&lt;AnchorPanel&gt;&#10;    &lt;FloatingToolPanel&gt;&#10;      &lt;EditToolbar width=&quot;360&quot;&gt;...&lt;/EditToolbar&gt;&#10;    &lt;/FloatingToolPanel&gt;&#10;  &lt;/AnchorPanel&gt;&lt;/ToolLayer&gt;&#10;&lt;/ViewportTools&gt;"/>
+            </CollapseItem>
+          </Collapse>
+        </VBox>
+      </Frame>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="视口与浮动工具栏声明式结构" column="1" bordered="true" size="small">
+            <DescriptionItem key="vt" label="ViewportTools" text="包含 Content（主视口）与 ToolLayer（AnchorPanel 承载的浮动工具层）两个槽位"/>
+            <DescriptionItem key="iv" label="ImageViewport" text="alt 语义替代文本；GPU 外部纹理句柄由宿主运行时动态注入"/>
+            <DescriptionItem key="tb" label="FloatingToolPanel / EditToolbar" text="支持拖拽停靠的浮动工具面板，内置 EditToolbarButton（icon-ref + text + on-click）"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：属性检视与素材板 (Inspector &amp; Palette)" on-click="nav:editor-components/inspector-palette"/>
+        <Button type="default" text="下一页：控制台与工程浏览 (Console &amp; Project) →" on-click="nav:editor-components/console-project"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

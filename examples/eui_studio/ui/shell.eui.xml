@@ -77,6 +77,11 @@
           <Include src="pages/descriptions.eui.xml"/>
           <Include src="pages/collapse_badge.eui.xml"/>
           <Include src="pages/drawer_popover.eui.xml"/>
+          <Include src="pages/workbench_shell.eui.xml"/>
+          <Include src="pages/inspector_palette.eui.xml"/>
+          <Include src="pages/viewport_tools.eui.xml"/>
+          <Include src="pages/console_project.eui.xml"/>
+          <Include src="pages/labs_vectors_formulas.eui.xml"/>
         </TabView>
       </Center>
     </DockPanel>

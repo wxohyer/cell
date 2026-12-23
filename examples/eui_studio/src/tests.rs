@@ -24,7 +24,7 @@ fn declarative_document_builds_cleanly_and_renders_first_frame() {
 }
 
 #[test]
-fn registry_has_9_categories_unique_routes_and_25_contiguous_ready_tabs() {
+fn registry_has_9_categories_unique_routes_and_30_contiguous_ready_tabs() {
     assert_eq!(CATEGORIES.len(), 9, "导航应固定为 9 大分类");
 
     let mut routes = BTreeSet::new();
@@ -50,8 +50,9 @@ fn registry_has_9_categories_unique_routes_and_25_contiguous_ready_tabs() {
         }
     }
     tabs.sort_unstable();
-    assert_eq!(tabs, (0..25).collect::<Vec<_>>(), "Phase 1 + 2 应精确包含 25 个连续 Tab 页");
-    assert_eq!(ready_entries().count(), 25);
+    assert_eq!(tabs, (0..30).collect::<Vec<_>>(), "全部三期完成后应精确包含 30 个连续 Tab 页");
+    assert_eq!(ready_entries().count(), 30);
+    assert_eq!(ENTRIES.len(), 30);
 
     // 验证首尾 Prev/Next 链接
     let (prev0, next0) = prev_next_ready("overview/components");
@@ -122,15 +123,15 @@ fn legacy_ui_showcase_page_env_maps_all_16_routes() {
         ("progress", "feedback/progress"),
         ("tooltip", "feedback/progress"),
         ("layout", "layout/dock-panel"),
-        ("composites", "overview/components"),
-        ("diagnostics", "overview/components"),
+        ("composites", "editor-components/workbench-shell"),
+        ("diagnostics", "editor-components/console-project"),
         ("icons", "general/icon"),
-        ("vectors", "overview/components"),
+        ("vectors", "labs/vectors-formulas"),
         ("slot-layout", "layout/flex-grid"),
-        ("formulas", "data-display/plot"),
+        ("formulas", "labs/vectors-formulas"),
         ("plots", "data-display/plot"),
-        ("border-beam", "general/button"),
-        ("BorderBeam", "general/button"),
+        ("border-beam", "labs/vectors-formulas"),
+        ("BorderBeam", "labs/vectors-formulas"),
     ];
     for (legacy, expected_route) in cases {
         let resolved = resolve_legacy_showcase_page(legacy)
@@ -191,10 +192,10 @@ fn theme_and_density_switch_preserves_active_page_and_tokens() {
 }
 
 #[test]
-fn planned_page_navigation_does_not_enter_empty_page() {
+fn unknown_route_navigation_does_not_change_active_page() {
     let mut studio = EuiStudio::new();
     assert!(studio.navigate_to_route("general/button"));
-    assert!(!studio.navigate_to_route("editor-components/workbench-shell"));
+    assert!(!studio.navigate_to_route("nonexistent/page"));
     assert_eq!(studio.active_route(), "general/button");
     assert_eq!(active_tab_route(&studio), Some("general/button"));
 }
@@ -319,6 +320,34 @@ fn phase2_pages_are_navigable_and_interactive() {
     assert!(studio.set_drawer_open("right", false));
     assert!(studio.set_popconfirm_open(true));
     assert!(studio.set_popconfirm_open(false));
+}
+
+#[test]
+fn phase3_pages_are_navigable_and_interactive() {
+    let mut studio = EuiStudio::new();
+    let phase3_routes = [
+        "editor-components/workbench-shell",
+        "editor-components/inspector-palette",
+        "editor-components/viewport-tools",
+        "editor-components/console-project",
+        "labs/vectors-formulas",
+    ];
+    for route in phase3_routes {
+        assert!(studio.navigate_to_route(route), "三期路由 {route} 应可导航");
+        assert_eq!(studio.active_route(), route);
+        assert_eq!(active_tab_route(&studio), Some(route));
+    }
+    assert!(studio.toggle_workbench_region("primary"));
+    assert!(studio.toggle_workbench_region("panel"));
+    assert!(studio.toggle_inspector_lock());
+    assert!(studio.append_demo_log(eui_components::LogKind::Info, "test log"));
+    assert!(studio.set_project_view_mode(eui_components::ProjectBrowserViewMode::List));
+    assert!(studio.set_project_view_mode(eui_components::ProjectBrowserViewMode::Tiles));
+    assert!(studio.set_lab_formula("euler"));
+    assert_eq!(
+        studio.declarative().view_model().get("demo.lab.formula"),
+        Some(&UiValue::Text(r"e^{i\pi} + 1 = 0".into()))
+    );
 }
 
 #[test]

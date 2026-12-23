@@ -4,9 +4,12 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use eui::{
     Button, Checkbox, Collapse, DeclarativeUi, DeclarativeUiResources, Drawer, FontAtlas, Icon,
-    Message, MessageConfig, MessageKind, Popconfirm, Popover, SegmentedControl, SizeBox, TabView,
-    ThemeDefinition, ThemeDensity, ThemeMode, UiActionKind, UiActionValue, UiFrame, UiRuntime,
-    UiTextureAtlas, UiValue, UniformGridPanel, WidgetFactoryRegistry,
+    Inspector, Message, MessageConfig, MessageKind, Popconfirm, Popover, SegmentedControl,
+    SizeBox, TabView, ThemeDefinition, ThemeDensity, ThemeMode, UiActionKind, UiActionValue,
+    UiFrame, UiRuntime, UiTextureAtlas, UiValue, UniformGridPanel, WidgetFactoryRegistry,
+};
+use eui_components::{
+    LogEntry, LogKind, LogView, ProjectBrowser, ProjectBrowserViewMode, Workbench, WorkbenchRegion,
 };
 use eui_winit::{EuiApplication, FrameOutput};
 use input::{InputConfig, InputFrame, UiInputEventKind, UiInputKey};
@@ -70,6 +73,10 @@ pub struct EuiStudio {
     cb_all_prev: bool,
     msg_count: usize,
     modal_count: usize,
+    wb_primary_visible: bool,
+    wb_secondary_visible: bool,
+    wb_panel_visible: bool,
+    log_seq: u64,
 }
 
 impl EuiStudio {
@@ -133,7 +140,12 @@ impl EuiStudio {
             cb_all_prev: false,
             msg_count: 0,
             modal_count: 0,
+            wb_primary_visible: true,
+            wb_secondary_visible: true,
+            wb_panel_visible: true,
+            log_seq: 0,
         };
+        studio.seed_demo_logs();
         studio.sync_checkbox_group_visual();
         studio.expand_sidebar_for_route("overview/components");
         studio.sync_top_controls();
@@ -437,6 +449,160 @@ impl EuiStudio {
         updated
     }
 
+    fn seed_demo_logs(&mut self) {
+        let _ = self.append_demo_log(LogKind::Info, "EUI Studio Phase 3 控制台已就绪");
+        let _ = self.append_demo_log(LogKind::Success, "eui_components 声明式工厂注册完成");
+        let _ = self.append_demo_log(LogKind::Pending, "shader.compile: pbr_standard.wgsl (12ms)");
+    }
+
+    /// 切换示例 Workbench 区域显隐（调用 `Workbench::set_region_visible`）。
+    pub fn toggle_workbench_region(&mut self, which: &str) -> bool {
+        let (region, next, label) = match which {
+            "primary" => {
+                self.wb_primary_visible = !self.wb_primary_visible;
+                (WorkbenchRegion::PrimarySideBar, self.wb_primary_visible, "主侧栏")
+            }
+            "secondary" => {
+                self.wb_secondary_visible = !self.wb_secondary_visible;
+                (WorkbenchRegion::SecondarySideBar, self.wb_secondary_visible, "次侧栏")
+            }
+            "panel" => {
+                self.wb_panel_visible = !self.wb_panel_visible;
+                (WorkbenchRegion::Panel, self.wb_panel_visible, "底部面板")
+            }
+            _ => return false,
+        };
+        let Some(wb_id) = self.declarative.output().id("demo-workbench") else {
+            return false;
+        };
+        let mut updated = false;
+        let _ = self
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(wb_id, |w| {
+                if let Some(wb) = w.as_any_mut().downcast_mut::<Workbench>() {
+                    wb.set_region_visible(region, next);
+                    updated = true;
+                }
+            });
+        if updated {
+            self.declarative.view_model_mut().insert(
+                "demo.workbench.readout".into(),
+                UiValue::Text(format!(
+                    "{label}：{}（主={} · 次={} · 底={}）",
+                    if next { "已展开" } else { "已折叠" },
+                    if self.wb_primary_visible { "开" } else { "关" },
+                    if self.wb_secondary_visible { "开" } else { "关" },
+                    if self.wb_panel_visible { "开" } else { "关" },
+                )),
+            );
+        }
+        updated
+    }
+
+    /// 切换示例 Inspector 只读锁定状态（调用 `Inspector::set_locked`）。
+    pub fn toggle_inspector_lock(&mut self) -> bool {
+        let Some(id) = self.declarative.output().id("demo-inspector") else {
+            return false;
+        };
+        let mut locked = false;
+        let mut updated = false;
+        let _ = self
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(id, |w| {
+                if let Some(insp) = w.as_any_mut().downcast_mut::<Inspector>() {
+                    locked = !insp.is_locked();
+                    insp.set_locked(locked);
+                    updated = true;
+                }
+            });
+        if updated {
+            self.declarative.view_model_mut().insert(
+                "demo.inspector.readout".into(),
+                UiValue::Text(if locked {
+                    "Inspector 已锁定（只读保护模式）".into()
+                } else {
+                    "Inspector 已解锁（可编辑属性）".into()
+                }),
+            );
+        }
+        updated
+    }
+
+    /// 向控制台示例 LogView 追加一条日志记录。
+    pub fn append_demo_log(&mut self, kind: LogKind, message: impl Into<String>) -> bool {
+        let Some(id) = self.declarative.output().id("demo-log-view") else {
+            return false;
+        };
+        self.log_seq += 1;
+        let seq = self.log_seq;
+        let text = message.into();
+        let mut updated = false;
+        let _ = self
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(id, |w| {
+                if let Some(lv) = w.as_any_mut().downcast_mut::<LogView>() {
+                    lv.append(LogEntry::new(seq, kind, text.clone()));
+                    updated = true;
+                }
+            });
+        if updated {
+            self.declarative.view_model_mut().insert(
+                "demo.console.readout".into(),
+                UiValue::Text(format!("日志总数：{seq} · 最新：{text}")),
+            );
+        }
+        updated
+    }
+
+    /// 切换 ProjectBrowser 的 Tiles / List 视图模式。
+    pub fn set_project_view_mode(&mut self, mode: ProjectBrowserViewMode) -> bool {
+        let Some(id) = self.declarative.output().id("demo-project-browser") else {
+            return false;
+        };
+        let mut updated = false;
+        let _ = self
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(id, |w| {
+                if let Some(pb) = w.as_any_mut().downcast_mut::<ProjectBrowser>() {
+                    pb.set_view_mode(mode);
+                    updated = true;
+                }
+            });
+        if updated {
+            let label = match mode {
+                ProjectBrowserViewMode::Tiles => "网格视图 (Tiles)",
+                ProjectBrowserViewMode::List => "列表视图 (List)",
+            };
+            self.declarative.view_model_mut().insert(
+                "demo.project.readout".into(),
+                UiValue::Text(format!("当前视图模式：{label}")),
+            );
+        }
+        updated
+    }
+
+    /// 切换实验室页 MathFormula 绑定的 LaTeX 公式预设。
+    pub fn set_lab_formula(&mut self, preset: &str) -> bool {
+        let tex = match preset {
+            "gaussian" => r"\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}",
+            "euler" => r"e^{i\pi} + 1 = 0",
+            "quadratic" => r"x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}",
+            _ => return false,
+        };
+        self.declarative
+            .view_model_mut()
+            .insert("demo.lab.formula".into(), UiValue::Text(tex.into()));
+        true
+    }
+
     fn sync_checkbox_group_visual(&mut self) {
         let vm = self.declarative.view_model();
         let all_now = matches!(vm.get("demo.checkbox.all"), Some(UiValue::Bool(true)));
@@ -674,6 +840,44 @@ impl EuiStudio {
         if command == "overlay:open:popconfirm" {
             return self.set_popconfirm_open(true);
         }
+        if let Some(wb_cmd) = command.strip_prefix("demo:wb:toggle-") {
+            return self.toggle_workbench_region(wb_cmd);
+        }
+        if command == "demo:inspector:toggle-lock" {
+            return self.toggle_inspector_lock();
+        }
+        if let Some(vp_cmd) = command.strip_prefix("demo:vp:") {
+            let desc = match vp_cmd {
+                "move" => "当前工具：平移 Gizmo (W)",
+                "rotate" => "当前工具：旋转 Gizmo (E)",
+                "scale" => "当前工具：缩放 Gizmo (R)",
+                "reset" => "视口相机已重置至默认视角",
+                "render" => "已触发视口单帧渲染快照",
+                _ => return false,
+            };
+            self.declarative
+                .view_model_mut()
+                .insert("demo.viewport.readout".into(), UiValue::Text(desc.into()));
+            return true;
+        }
+        if let Some(log_cmd) = command.strip_prefix("demo:log:") {
+            return match log_cmd {
+                "info" => self.append_demo_log(LogKind::Info, "scene.sync: 节点树同步完成"),
+                "warn" => self.append_demo_log(LogKind::Pending, "texture.mip: 正在后台生成 Mipmap"),
+                "error" => self.append_demo_log(LogKind::Error, "asset.load: 未找到 material_fallback.mat"),
+                _ => false,
+            };
+        }
+        if let Some(proj_cmd) = command.strip_prefix("demo:project:") {
+            return match proj_cmd {
+                "tiles" => self.set_project_view_mode(ProjectBrowserViewMode::Tiles),
+                "list" => self.set_project_view_mode(ProjectBrowserViewMode::List),
+                _ => false,
+            };
+        }
+        if let Some(formula_cmd) = command.strip_prefix("demo:formula:") {
+            return self.set_lab_formula(formula_cmd);
+        }
         false
     }
 
@@ -838,6 +1042,10 @@ impl EuiApplication for EuiStudio {
         let inline_menu_id = self.declarative.output().id("demo-inline-menu");
         let popconfirm_id = self.declarative.output().id("demo-popconfirm");
         let search_id = self.declarative.output().id("global-search");
+        let cmd_input_id = self.declarative.output().id("demo-command-input");
+        let align_h_id = self.declarative.output().id("demo-align-h");
+        let align_v_id = self.declarative.output().id("demo-align-v");
+        let anchor_id = self.declarative.output().id("demo-anchor-picker");
 
         for action in &frame.actions {
             // 顶部主题分段切换
@@ -950,6 +1158,41 @@ impl EuiApplication for EuiStudio {
             // 搜索框按 Enter 立即跳转首个匹配页
             if Some(action.source) == search_id && action.kind == UiActionKind::Submitted {
                 changed |= self.sync_search_query(true);
+            }
+            // 控制台 CommandInput 提交命令并写入 LogView
+            if Some(action.source) == cmd_input_id && action.kind == UiActionKind::Submitted {
+                let submitted = match &action.value {
+                    UiActionValue::Text(t) if !t.trim().is_empty() => t.trim().to_owned(),
+                    _ => match self.declarative.view_model().get("demo.console.command") {
+                        Some(UiValue::Text(t)) if !t.trim().is_empty() => t.trim().to_owned(),
+                        _ => "help".into(),
+                    },
+                };
+                changed |= self.append_demo_log(LogKind::Command, format!("> {submitted}"));
+                self.declarative
+                    .view_model_mut()
+                    .insert("demo.console.command".into(), UiValue::Text(String::new()));
+            }
+            // AlignmentStrip / AnchorPresetPicker 选择反馈
+            if (Some(action.source) == align_h_id
+                || Some(action.source) == align_v_id
+                || Some(action.source) == anchor_id)
+                && matches!(action.kind, UiActionKind::SelectionChanged | UiActionKind::ValueChanged | UiActionKind::Activated)
+            {
+                let label = match &action.value {
+                    UiActionValue::Text(t) => t.clone(),
+                    UiActionValue::Selection {
+                        key: Some(eui::UiSelectionKey::Text(k)),
+                        ..
+                    } => k.clone(),
+                    UiActionValue::Selection { index, .. } => format!("#{index}"),
+                    _ => "已更新".into(),
+                };
+                self.declarative.view_model_mut().insert(
+                    "demo.anchor.readout".into(),
+                    UiValue::Text(format!("当前对齐/锚点选择：{label}")),
+                );
+                changed = true;
             }
             // 面包屑点击导航或演练反馈
             if action.kind == UiActionKind::Activated
@@ -1083,6 +1326,17 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
         ("demo.badge.count".into(), UiValue::Number(5.0)),
         ("demo.drawer.readout".into(), UiValue::Text("等待打开侧边抽屉".into())),
         ("demo.popover.readout".into(), UiValue::Text("等待触发 Popover / Popconfirm".into())),
+        ("demo.workbench.readout".into(), UiValue::Text("工作台三区已展开（主=开 · 次=开 · 底=开）".into())),
+        ("demo.inspector.readout".into(), UiValue::Text("Inspector 已解锁（可编辑属性）".into())),
+        ("demo.anchor.readout".into(), UiValue::Text("当前对齐/锚点选择：左上".into())),
+        ("demo.viewport.readout".into(), UiValue::Text("当前工具：平移 Gizmo (W)".into())),
+        ("demo.console.command".into(), UiValue::Text(String::new())),
+        ("demo.console.readout".into(), UiValue::Text("日志总数：3 · 控制台已就绪".into())),
+        ("demo.project.readout".into(), UiValue::Text("当前视图模式：网格视图 (Tiles)".into())),
+        (
+            "demo.lab.formula".into(),
+            UiValue::Text(r"\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}".into()),
+        ),
     ])
 }
 

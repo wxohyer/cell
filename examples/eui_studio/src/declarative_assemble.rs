@@ -1,6 +1,6 @@
 //! 声明式 UI 文档装配器：
 //! 将 `ui/shell.eui.xml`、由 `registry.rs` 派生的 9 分组侧边栏导航 XML、
-//! 内置图标画廊片段以及 25 个独立的 `ui/pages/*.eui.xml` 页面装配为完整的 EUI 声明式文档。
+//! 内置图标画廊片段以及 30 个独立的 `ui/pages/*.eui.xml` 页面装配为完整的 EUI 声明式文档。
 
 use eui::UiDocument;
 
@@ -35,6 +35,11 @@ const PAGE_INCLUDES: &[(&str, &str)] = &[
     ("pages/descriptions.eui.xml", include_str!("../ui/pages/descriptions.eui.xml")),
     ("pages/collapse_badge.eui.xml", include_str!("../ui/pages/collapse_badge.eui.xml")),
     ("pages/drawer_popover.eui.xml", include_str!("../ui/pages/drawer_popover.eui.xml")),
+    ("pages/workbench_shell.eui.xml", include_str!("../ui/pages/workbench_shell.eui.xml")),
+    ("pages/inspector_palette.eui.xml", include_str!("../ui/pages/inspector_palette.eui.xml")),
+    ("pages/viewport_tools.eui.xml", include_str!("../ui/pages/viewport_tools.eui.xml")),
+    ("pages/console_project.eui.xml", include_str!("../ui/pages/console_project.eui.xml")),
+    ("pages/labs_vectors_formulas.eui.xml", include_str!("../ui/pages/labs_vectors_formulas.eui.xml")),
 ];
 
 /// 返回内置图标包中的图标总数（供运行时批量切换预览尺寸等使用）。
@@ -173,7 +178,7 @@ fn build_icon_gallery_xml() -> String {
     xml
 }
 
-/// 使用 `UiDocument::parse_with_includes` 装配声明式文档树（外壳 + 侧边栏 + 25 个页面 + 全量分类图标画廊）。
+/// 使用 `UiDocument::parse_with_includes` 装配声明式文档树（外壳 + 侧边栏 + 30 个页面 + 全量分类图标画廊）。
 pub fn assemble_document() -> UiDocument {
     let sidebar = build_sidebar_xml();
     let icon_gallery = build_icon_gallery_xml();
@@ -240,6 +245,14 @@ pub fn snippet_for_key(key: &str) -> Option<&'static str> {
         "badge-basic" => "<Badge bind=\"demo.badge.count\"><Button text=\"通知\"/></Badge>\n<Badge status=\"success\" text=\"运行中\"/>",
         "drawer-basic" => "<Drawer id=\"detail-drawer\" title=\"节点属性抽屉\" placement=\"right\" size=\"380\" open=\"false\">\n  <VBox>...</VBox>\n</Drawer>",
         "popconfirm-basic" => "<Popconfirm id=\"confirm\" text=\"确定重置当前演练状态？\" confirm-text=\"确定重置\" cancel-text=\"取消\"/>",
+        "workbench-basic" => "<Workbench id=\"demo-workbench\">\n  <TitleBar title=\"Cell Studio\" command-center=\"Search...\"/>\n  <ActivityBarSlot><ActivityBar>...</ActivityBar></ActivityBarSlot>\n  <PrimarySideBar><SideBarHost>...</SideBarHost></PrimarySideBar>\n  <EditorArea><WorkbenchViewGrid>...</WorkbenchViewGrid></EditorArea>\n  <PanelRegion>...</PanelRegion>\n  <BottomBar left=\"main\" right=\"UTF-8\"/>\n</Workbench>",
+        "inspector-basic" => "<Inspector id=\"demo-inspector\" title=\"Transform\" subtitle=\"Camera_Main\">\n  <InspectorCategory key=\"transform\" title=\"变换 Transform\">\n    <InspectorProperty key=\"pos_x\" label=\"位置 X\" kind=\"float\" value=\"1.25\"/>\n  </InspectorCategory>\n</Inspector>",
+        "inspector-helpers" => "<AxisTripleField labels=\"inside\">\n  <X><InputNumber value=\"0.0\"/></X>\n  <Y><InputNumber value=\"1.5\"/></Y>\n  <Z><InputNumber value=\"-3.2\"/></Z>\n</AxisTripleField>\n<AlignmentStrip axis=\"horizontal\"/>\n<AnchorPresetPicker value=\"左上\"/>",
+        "viewport-tools" => "<ViewportTools>\n  <Content><ImageViewport/></Content>\n  <ToolLayer>\n    <AnchorPanel>\n      <FloatingToolPanel><EditToolbar width=\"360\">...</EditToolbar></FloatingToolPanel>\n    </AnchorPanel>\n  </ToolLayer>\n</ViewportTools>",
+        "console-log" => "<CommandInput bind=\"console.cmd\" placeholder=\"输入命令...\">\n  <Suggestion command=\"scene.reload\" detail=\"重载当前场景\"/>\n</CommandInput>\n<LogView id=\"demo-log-view\"/>\n<StatOverlay fps=\"true\" drawcalls=\"true\"/>",
+        "project-browser" => "<ProjectBrowser id=\"demo-project-browser\"/>\n<ProjectExplorer id=\"demo-project-explorer\"/>",
+        "math-formula" => "<MathFormula math-style=\"display\" bind=\"demo.lab.formula\"/>\n<MathFormula math-style=\"text\" text=\"E = mc^2\"/>",
+        "border-beam" => "<BorderBeam color-gradient=\"#4C91FF,#46C994,#F2B04A\" duration=\"4.0\" line-width=\"2.0\">\n  <Frame>...</Frame>\n</BorderBeam>",
         _ => return None,
     })
 }

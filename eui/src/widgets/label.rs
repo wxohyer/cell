@@ -3,9 +3,7 @@
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
-use super::widget::{
-    SemanticsRole, Widget, WidgetId, WidgetSemantics, estimate_text_size_with_options,
-};
+use super::widget::{SemanticsRole, Widget, WidgetId, WidgetSemantics};
 use crate::{
     font::{FontFamilyList, FontRequest, FontRole, FontWeight, TextLayoutOptions},
     renderer::{Renderer, StrokeStyle},
@@ -175,22 +173,33 @@ impl Label {
         &mut self.style
     }
 
-    fn update_text_origin(&mut self) {
-        let padding = self.style.padding;
-        let text_width = estimate_text_size_with_options(
+    fn font_request(&self) -> FontRequest {
+        FontRequest {
+            families: self.style.font_families.clone(),
+            weight: self.style.font_weight,
+            ..FontRequest::role(self.style.font_role)
+        }
+    }
+
+    fn text_options(&self) -> TextLayoutOptions {
+        TextLayoutOptions {
+            line_height: self.style.line_height,
+            ..TextLayoutOptions::default()
+        }
+    }
+
+    fn text_size(&self) -> Vec2 {
+        self.text_cache.layout_size(
             &self.text,
             self.style.font_size,
-            &FontRequest {
-                families: self.style.font_families.clone(),
-                weight: self.style.font_weight,
-                ..FontRequest::role(self.style.font_role)
-            },
-            TextLayoutOptions {
-                line_height: self.style.line_height,
-                ..Default::default()
-            },
+            self.text_options(),
+            &self.font_request(),
         )
-        .x;
+    }
+
+    fn update_text_origin(&mut self) {
+        let padding = self.style.padding;
+        let text_width = self.text_size().x;
         let spare = (self.bounds.width() - padding.x * 2.0 - text_width).max(0.0);
         let offset = match self.style.text_align {
             crate::widgets::HorizontalAlignment::Left => 0.0,
@@ -238,19 +247,7 @@ impl Widget for Label {
     }
 
     fn preferred_size(&self) -> Vec2 {
-        let text_size = estimate_text_size_with_options(
-            &self.text,
-            self.style.font_size,
-            &FontRequest {
-                families: self.style.font_families.clone(),
-                weight: self.style.font_weight,
-                ..FontRequest::role(self.style.font_role)
-            },
-            TextLayoutOptions {
-                line_height: self.style.line_height,
-                ..TextLayoutOptions::default()
-            },
-        );
+        let text_size = self.text_size();
         let mut size = Vec2::new(
             text_size.x + self.style.padding.x * 2.0,
             text_size.y + self.style.padding.y * 2.0,
@@ -297,15 +294,8 @@ impl Widget for Label {
         if self.text.is_empty() {
             return;
         }
-        let request = FontRequest {
-            families: self.style.font_families.clone(),
-            weight: self.style.font_weight,
-            ..FontRequest::role(self.style.font_role)
-        };
-        let options = TextLayoutOptions {
-            line_height: self.style.line_height,
-            ..TextLayoutOptions::default()
-        };
+        let request = self.font_request();
+        let options = self.text_options();
         if let Ok(measured) = self.text_cache.get_or_measure(
             renderer,
             &self.text,
@@ -552,5 +542,31 @@ mod tests {
         label.style_mut().font_weight = FontWeight::SEMIBOLD;
         label.arrange_in_slot(bounds);
         assert!(label.invalidation() != crate::WidgetInvalidation::Clean);
+    }
+    #[test]
+    fn relayout_reuses_measurements_beyond_the_shared_layout_cache_capacity() {
+        let mut root = crate::layout::VBox::new();
+        // 超过共享排版缓存的 4096 条上限。
+        let ids: Vec<_> = (0..4500)
+            .map(|index| root.push(Label::new(format!("row {index}"))))
+            .collect();
+        let atlas = std::rc::Rc::new(std::cell::RefCell::new(crate::FontAtlas::default()));
+        let mut scene = crate::widgets::UiScene::from_boxed_with_shared_resources(
+            Box::new(root),
+            atlas.clone(),
+            crate::UiTextureAtlas::default_shared(),
+        );
+        let size = Vec2::new(800.0, 600.0);
+        scene.update(size, Default::default());
+        let misses = atlas.borrow().text_layout_cache_stats().1;
+
+        scene.with_widget_mut_preserving_structure(ids[0], |widget| {
+            let label = widget.as_any_mut().downcast_mut::<Label>().unwrap();
+            label.set_text("changed");
+        });
+        scene.update(size, Default::default());
+
+        let added = atlas.borrow().text_layout_cache_stats().1 - misses;
+        assert!(added <= 2, "unchanged labels were measured again: {added}");
     }
 }

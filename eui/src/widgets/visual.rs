@@ -1,6 +1,7 @@
 //! 交互控件共享的内部视觉插值辅助函数。
 
-use crate::font::{FontLoadError, FontRequest, MeasuredText, TextLayoutOptions};
+use crate::font::{FontLoadError, FontRequest, MeasuredText, MeasurementStamp, TextLayoutOptions};
+use crate::widgets::widget::text_measure::{layout_measurement_stamp, measure_with_request};
 use math::{Color32, CornerRadii, Rect, Rgba, Vec2};
 use std::{cell::RefCell, sync::Arc};
 
@@ -29,29 +30,72 @@ impl CachedMeasuredText {
         request: &FontRequest,
     ) -> Result<Arc<MeasuredText>, FontLoadError> {
         let stamp = renderer.measurement_stamp();
-        let font_size_bits = font_size.to_bits();
-        if let Some(cached) = self.entry.borrow().as_ref()
-            && cached.measured.stamp == stamp
-            && cached.font_size_bits == font_size_bits
-            && cached.text == text
-            && cached.options == options
-            && cached.request == *request
-        {
-            return Ok(Arc::clone(&cached.measured));
+        if let Some(measured) = self.lookup(stamp, text, font_size, options, request) {
+            return Ok(measured);
         }
         let measured = renderer.measure_text_with_request(text, font_size, options, request)?;
-        if measured.is_reusable() {
-            *self.entry.borrow_mut() = Some(CachedMeasuredTextEntry {
-                text: text.to_owned(),
-                font_size_bits,
-                request: request.clone(),
-                options,
-                measured: Arc::clone(&measured),
-            });
-        } else {
-            self.entry.borrow_mut().take();
-        }
+        self.store(text, font_size, options, request, &measured);
         Ok(measured)
+    }
+
+    /// 布局阶段的文本尺寸。命中控件保留结果时不访问共享 LRU，
+    /// 避免文本数量超过其容量后每次重排都全部重新测量。
+    pub(crate) fn layout_size(
+        &self,
+        text: &str,
+        font_size: f32,
+        options: TextLayoutOptions,
+        request: &FontRequest,
+    ) -> Vec2 {
+        if text.is_empty() {
+            return Vec2::ZERO;
+        }
+        let stamp = layout_measurement_stamp();
+        if let Some(measured) = self.lookup(stamp, text, font_size, options, request) {
+            return measured.bounds.size();
+        }
+        measure_with_request(text, font_size, request, options).map_or(Vec2::ZERO, |measured| {
+            self.store(text, font_size, options, request, &measured);
+            measured.bounds.size()
+        })
+    }
+
+    fn lookup(
+        &self,
+        stamp: MeasurementStamp,
+        text: &str,
+        font_size: f32,
+        options: TextLayoutOptions,
+        request: &FontRequest,
+    ) -> Option<Arc<MeasuredText>> {
+        self.entry
+            .borrow()
+            .as_ref()
+            .filter(|cached| {
+                cached.measured.stamp == stamp
+                    && cached.font_size_bits == font_size.to_bits()
+                    && cached.text == text
+                    && cached.options == options
+                    && cached.request == *request
+            })
+            .map(|cached| Arc::clone(&cached.measured))
+    }
+
+    fn store(
+        &self,
+        text: &str,
+        font_size: f32,
+        options: TextLayoutOptions,
+        request: &FontRequest,
+        measured: &Arc<MeasuredText>,
+    ) {
+        *self.entry.borrow_mut() = measured.is_reusable().then(|| CachedMeasuredTextEntry {
+            text: text.to_owned(),
+            font_size_bits: font_size.to_bits(),
+            request: request.clone(),
+            options,
+            measured: Arc::clone(measured),
+        });
     }
 }
 

@@ -12,7 +12,7 @@ const ARCHIVE_BYTES: u64 = 16 * 1024 * 1024;
 
 impl Automation {
     fn function_request_source(
-        &self,
+        &mut self,
         operation: &str,
         id: &str,
         ctx: &HostContext<'_>,

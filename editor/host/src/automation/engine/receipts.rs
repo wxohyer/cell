@@ -23,6 +23,7 @@ pub(super) struct Receipt {
 pub(super) struct Tombstone {
     pub(super) generation: u64,
     pub(super) acknowledged: bool,
+    pub(super) seq: u64,
     #[cfg(test)]
     #[allow(dead_code)]
     pub(super) terminal_at: Instant,
@@ -291,7 +292,7 @@ pub(super) fn require_runtime_delivery_project(
 
 impl Automation {
     /// Enforce operation-ID uniqueness and receipt/tombstone capacity bounds in one place.
-    pub(super) fn ensure_operation_slot(&self, operation_id: &str) -> Result<(), BridgeError> {
+    pub(super) fn ensure_operation_slot(&mut self, operation_id: &str) -> Result<(), BridgeError> {
         if self.receipts.contains_key(operation_id) || self.tombstones.contains_key(operation_id) {
             return Err(BridgeError::new(
                 "already_submitted",
@@ -299,6 +300,7 @@ impl Automation {
             )
             .with_operation(operation_id.to_owned()));
         }
+        self.reclaim_receipt_capacity();
         self.ensure_receipt_capacity()
     }
 

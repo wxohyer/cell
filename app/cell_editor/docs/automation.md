@@ -498,8 +498,10 @@ notifications/initialized、ping、tools/list、tools/call。JSON-RPC 每行一�
   不等于已有 Windows/Web engine 或 IPC。独立 Host/serve 属于后续 C3/C4。
 
 请求最多 4 MiB、完整响应最多 16 MiB、监听并发客户端 8、请求队列 32、后台 Session 任务 1、
-operation registry 128（总回执预算 64 MiB，开始任务前预留完整响应空间）、prepared handles 32（总 review 预算 32 MiB）。Prepared 5 分钟过期，确定终态回执保留 10 分钟。
-ack 的 tombstone 不占这 128 个活跃槽，独立上限 4096 个、摘要最多 512 bytes；
+operation registry 2048（`MAX_OPERATIONS = 2048`，总回执预算 64 MiB，开始任务前预留完整响应空间）、prepared handles 32（总 review 预算 32 MiB）。Prepared 5 分钟过期，确定终态回执保留 10 分钟（`TOMBSTONE_TTL_SECONDS = 600`）。
+tombstone 上限 8192 个（`MAX_TOMBSTONES = 8192`）、摘要最多 1024 bytes（`MAX_TOMBSTONE_SUMMARY_BYTES = 1024`）；
+字节预算吃紧时先触发 TTL 过期并按最旧可确认终态回执提前退休为 tombstone 摘要；
+达到 `MAX_TOMBSTONES` 时仅按 FIFO 淘汰最旧的已 `acknowledged` tombstone，未确认/不确定终态事实不会被自动淘汰。
 任务入场为未来 tombstone 预留位置，容量不足施加背压。客户端应及时消费已知终态，
 不能以重启、未知结果重放或无限提高预算代替回执管理。
 Pending 及尚不确定的写结果不被自动淘汰，容量满明确拒绝新任务。Diff 超预算不得分页截断为

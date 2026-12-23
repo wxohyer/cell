@@ -100,11 +100,13 @@ fn full_fact_registry_backpressures_without_evicting_the_oldest_expired_fact() {
     old_receipt(&mut app, &oldest);
     app.expire_result_bodies();
     for index in 1..MAX_TOMBSTONES {
+        let seq = app.next_tombstone_seq();
         app.tombstones.insert(
             format!("retained-{index}"),
             Tombstone {
                 generation: 0,
-                acknowledged: true,
+                acknowledged: false,
+                seq,
                 terminal_at: Instant::now() - Duration::from_secs(TOMBSTONE_TTL_SECONDS + 1),
                 summary: json!({}),
             },
@@ -125,5 +127,83 @@ fn full_fact_registry_backpressures_without_evicting_the_oldest_expired_fact() {
         lookup(&mut app, &oldest)["receipt"]["state"],
         "payload_expired"
     );
+}
+
+#[test]
+fn evicts_oldest_acknowledged_tombstone_fifo_at_max_tombstones() {
+    let mut app = host();
+    let oldest_ack = "ack-oldest".to_owned();
+    let seq0 = app.next_tombstone_seq();
+    app.tombstones.insert(
+        oldest_ack.clone(),
+        Tombstone {
+            generation: 0,
+            acknowledged: true,
+            seq: seq0,
+            terminal_at: Instant::now(),
+            summary: json!({}),
+        },
+    );
+    let second_ack = "ack-second".to_owned();
+    let seq1 = app.next_tombstone_seq();
+    app.tombstones.insert(
+        second_ack.clone(),
+        Tombstone {
+            generation: 0,
+            acknowledged: true,
+            seq: seq1,
+            terminal_at: Instant::now(),
+            summary: json!({}),
+        },
+    );
+    for index in 2..MAX_TOMBSTONES {
+        let seq = app.next_tombstone_seq();
+        app.tombstones.insert(
+            format!("unack-{index}"),
+            Tombstone {
+                generation: 0,
+                acknowledged: false,
+                seq,
+                terminal_at: Instant::now(),
+                summary: json!({}),
+            },
+        );
+    }
+    let fresh = uuid::Uuid::new_v4().to_string();
+    assert!(app.ensure_operation_slot(&fresh).is_ok());
+    assert!(!app.tombstones.contains_key(&oldest_ack));
+    assert!(app.tombstones.contains_key(&second_ack));
+    assert_eq!(app.tombstones.len(), MAX_TOMBSTONES - 1);
+}
+
+#[test]
+fn byte_budget_pressure_retires_oldest_acknowledgeable_receipt_body() {
+    let mut app = host();
+    let old_id = uuid::Uuid::new_v4().to_string();
+    let newer_id = uuid::Uuid::new_v4().to_string();
+    let half = MAX_RECEIPT_BYTES / 2;
+    app.receipts.insert(
+        old_id.clone(),
+        Receipt {
+            bytes: half,
+            generation: 0,
+            state: OperationState::Completed { result: json!({}) },
+            changed: Instant::now() - Duration::from_secs(10),
+        },
+    );
+    app.receipts.insert(
+        newer_id.clone(),
+        Receipt {
+            bytes: half,
+            generation: 0,
+            state: OperationState::Completed { result: json!({}) },
+            changed: Instant::now() - Duration::from_secs(2),
+        },
+    );
+    let fresh = uuid::Uuid::new_v4().to_string();
+    assert!(app.ensure_operation_slot(&fresh).is_ok());
+    assert!(!app.receipts.contains_key(&old_id));
+    assert!(app.tombstones.contains_key(&old_id));
+    assert!(app.receipts.contains_key(&newer_id));
 }
 

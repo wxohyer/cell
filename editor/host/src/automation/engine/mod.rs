@@ -74,6 +74,7 @@ pub struct Automation {
     publication_delivery_held: bool,
     publication_active: Option<(SourceLease, cell_storage::OperationContext)>,
     tombstones: HashMap<String, Tombstone>,
+    tombstone_seq: u64,
     prepared: HashMap<String, Prepared>,
     tx: SyncSender<Completion>,
     rx: Receiver<Completion>,
@@ -143,6 +144,7 @@ impl Automation {
             publication_delivery_held: false,
             publication_active: None,
             tombstones: HashMap::new(),
+            tombstone_seq: 0,
             prepared: HashMap::new(),
             tx,
             rx,
@@ -1229,11 +1231,13 @@ impl Automation {
         self.private_debug_receipts.remove(operation);
         self.private_editor_ui_receipts.remove(operation);
         let summary = terminal_summary(&receipt.state);
+        let seq = self.next_tombstone_seq();
         self.tombstones.insert(
             operation.to_owned(),
             Tombstone {
                 generation,
                 acknowledged: true,
+                seq,
                 #[cfg(test)]
                 terminal_at: receipt.changed,
                 summary,

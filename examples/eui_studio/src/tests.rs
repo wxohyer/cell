@@ -320,3 +320,90 @@ fn phase2_pages_are_navigable_and_interactive() {
     assert!(studio.set_popconfirm_open(true));
     assert!(studio.set_popconfirm_open(false));
 }
+
+#[test]
+fn icon_gallery_lists_all_builtin_categories_in_wrapbox_and_copies_path() {
+    let mut studio = EuiStudio::new();
+    let pack = cell_icons::builtin::pack().expect("embedded builtin icon pack");
+    let total = pack.icons.len();
+    assert!(total >= 200, "内置图标包应包含全部图标，实际 {total}");
+
+    // 确认所有分类的 WrapBox 容器均存在
+    for cat in ["actions", "editor", "menu", "navigation", "resources", "status", "widgets"] {
+        let wrap_id = studio
+            .declarative()
+            .output()
+            .id(&format!("icon-wrap-{cat}"))
+            .unwrap_or_else(|| panic!("应存在分类 WrapBox: icon-wrap-{cat}"));
+        let child_count = studio
+            .declarative()
+            .runtime()
+            .scene()
+            .with_widget(wrap_id, |w| {
+                w.as_any()
+                    .downcast_ref::<eui::WrapBox>()
+                    .map(|wb| wb.children().len())
+            })
+            .flatten()
+            .unwrap_or(0);
+        assert!(child_count > 0, "分类 {cat} 下应有图标节点");
+    }
+
+    // 确认全部 0..total 个图标控件均已实例化
+    assert!(
+        studio
+            .declarative()
+            .output()
+            .id(&format!("gallery-icon-{}", total - 1))
+            .is_some()
+    );
+
+    // 导航至图标页，验证宽屏与窄屏下 WrapBox 自动换行（窄屏行数增多、高度增大）
+    assert!(studio.navigate_to_route("general/icon"));
+    let input = eui::UiInputFrame::default();
+    let _ = EuiApplication::update(&mut studio, &input, Vec2::new(1600.0, 1000.0));
+    let actions_wrap = studio
+        .declarative()
+        .output()
+        .id("icon-wrap-actions")
+        .unwrap();
+    let wide_h = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(actions_wrap, |w| w.bounds().height())
+        .unwrap();
+    let _ = EuiApplication::update(&mut studio, &input, Vec2::new(960.0, 1000.0));
+    let narrow_h = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(actions_wrap, |w| w.bounds().height())
+        .unwrap();
+    assert!(
+        narrow_h > wide_h,
+        "WrapBox 在窄屏下应自动换行并增高：wide={wide_h}, narrow={narrow_h}"
+    );
+
+    // 验证点击图标按钮拷贝完整 icon-ref path 到剪贴板
+    let copy_btn = studio
+        .declarative()
+        .output()
+        .id("copy-icon-btn-0")
+        .expect("copy-icon-btn-0 must exist");
+    let mut frame = studio.runtime_mut().update(Vec2::new(1440.0, 900.0));
+    frame.actions.push(eui::UiAction {
+        source: copy_btn,
+        kind: eui::UiActionKind::Activated,
+        value: eui::UiActionValue::None,
+        sensitive: false,
+    });
+    let _ = studio.process_frame(frame, Vec2::new(1440.0, 900.0));
+    let copied = studio
+        .take_clipboard_text()
+        .expect("点击图标按钮应将完整路径写入剪贴板");
+    assert!(
+        copied.starts_with("cell/"),
+        "拷贝内容应为完整 icon-ref 路径，实际：{copied}"
+    );
+}

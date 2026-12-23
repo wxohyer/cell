@@ -25,7 +25,7 @@
       </Frame>
 
       <HBox class="demo-footer">
-        <Label class="section-heading" text="内置精选图标画廊（cell_icons::builtin）"/>
+        <Label class="section-heading" text="全部内置图标分类画廊（cell_icons::builtin · WrapBox 自动换行）"/>
         <SegmentedControl id="icon-size-selector" size="small" shape="round" selected="1">
           <Item key="16" text="16px"/>
           <Item key="20" text="20px"/>
@@ -35,10 +35,10 @@
         <Label class="demo-state-readout" bind="demo.icon.selected"/>
       </HBox>
 
-      <!-- 声明式图标画廊（由 declarative_assemble 从真实内置图标列表注入，避免手写重复节点） -->
-      <WrapBox class="demo-grid">
+      <!-- 全量分类图标画廊：每个分类内部使用 WrapBox 自动换行，点击图标按钮复制完整 icon-ref 路径 -->
+      <VBox class="icon-categories-stack">
         <!--__ICON_GALLERY__-->
-      </WrapBox>
+      </VBox>
 
       <Frame class="demo-card">
         <VBox class="demo-card-inner">

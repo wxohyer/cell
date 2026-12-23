@@ -13,7 +13,7 @@ use input::{InputConfig, InputFrame, UiInputEventKind, UiInputKey};
 use math::Vec2;
 
 use crate::{
-    declarative_assemble::{FEATURED_ICONS, STUDIO_CSS, assemble_document, snippet_for_key},
+    declarative_assemble::{STUDIO_CSS, assemble_document, builtin_icon_count, snippet_for_key},
     pages::{apply_plot_preset, sync_demo_readouts, sync_theme_tokens},
     registry::{
         category_spec, entry_by_route, first_ready_search_match, resolve_legacy_showcase_page,
@@ -224,7 +224,8 @@ impl EuiStudio {
     /// 动态调整图标画廊中全部 `<Icon>` 控件的像素尺寸（使用 `Icon::set_size`）。
     pub fn set_icon_gallery_size(&mut self, size_px: f32) -> bool {
         let mut updated = false;
-        for idx in 0..FEATURED_ICONS.len() {
+        let count = builtin_icon_count();
+        for idx in 0..count {
             let id_name = format!("gallery-icon-{idx}");
             if let Some(id) = self.declarative.output().id(&id_name) {
                 let _ = self
@@ -242,7 +243,7 @@ impl EuiStudio {
         if updated {
             self.declarative.view_model_mut().insert(
                 "demo.icon.selected".into(),
-                UiValue::Text(format!("当前预览尺寸：{} px（点击图标复制 icon-ref）", size_px as u32)),
+                UiValue::Text(format!("当前预览尺寸：{} px（共 {count} 个图标，点击复制 path）", size_px as u32)),
             );
         }
         updated
@@ -495,9 +496,9 @@ impl EuiStudio {
             self.clipboard_pending = Some(icon_ref.to_owned());
             self.declarative.view_model_mut().insert(
                 "demo.icon.selected".into(),
-                UiValue::Text(format!("已复制：{icon_ref}")),
+                UiValue::Text(format!("已复制路径：{icon_ref}")),
             );
-            self.push_message(format!("已复制图标引用：{icon_ref}"), MessageKind::Success);
+            self.push_message(format!("已复制图标路径：{icon_ref}"), MessageKind::Success);
             return true;
         }
         if let Some(btn_label) = command.strip_prefix("demo:button:") {

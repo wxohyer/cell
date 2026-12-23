@@ -133,7 +133,7 @@ Label { font-family: system-ui, sans-serif; }
   border-color: none;
   border-width: 0;
 }
-.page-scroll { padding: 0; spacing: 0; background: token(color.canvas); border-color: none; border-width: 0; }
+.page-scroll { padding: 0; spacing: 0; horizontal-scroll: false; background: token(color.canvas); border-color: none; border-width: 0; }
 .page { padding: 28 36; spacing: 20; background: token(color.canvas); border-color: none; }
 
 /* ── Breadcrumb & PageHeader ─────────────────────────────────────────────── */
@@ -250,9 +250,16 @@ Label { font-family: system-ui, sans-serif; }
 .token-mono { color: token(color.muted); font-size: 10; font-family: monospace; padding: 0; }
 
 /* ── Icon Gallery ────────────────────────────────────────────────────────── */
-.icon-tile-wrap { width: 144; }
-.icon-tile { padding: 10; spacing: 6; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 8; }
-.icon-preview { color: token(color.text); background: token(color.field); border-color: token(color.border); border-width: 1; corner-radius: 6; }
+.icon-categories-stack { padding: 0; spacing: 16; background: token(color.canvas); border-color: none; }
+.icon-cat-header { padding: 0; spacing: 10; background: token(color.surface); border-color: none; }
+.icon-wrap-grid { padding: 0; spacing: 10 10; }
+.icon-tile-wrap { width: 204; }
+.icon-tile { padding: 10; background: token(color.field); border-color: token(color.border); border-width: 1; corner-radius: 8; }
+.icon-tile-body { padding: 0; spacing: 6; background: token(color.field); border-color: none; }
+.icon-tile-top { padding: 0; spacing: 8; background: token(color.field); border-color: none; }
+.icon-preview { color: token(color.text); background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 6; }
+.icon-copy-btn { padding: 2 6; font-size: 12; color: token(color.text); }
+.icon-path-label { color: token(color.muted); font-size: 10; font-family: monospace; padding: 0; }
 
 /* ── Widget Specific Helpers ─────────────────────────────────────────────── */
 .input-demo { width: 240; }

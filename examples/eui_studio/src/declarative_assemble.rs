@@ -37,33 +37,13 @@ const PAGE_INCLUDES: &[(&str, &str)] = &[
     ("pages/drawer_popover.eui.xml", include_str!("../ui/pages/drawer_popover.eui.xml")),
 ];
 
-/// 精选内置图标（全部来自 `cell_icons::builtin` 真实清单）
-pub const FEATURED_ICONS: &[(&str, &str)] = &[
-    ("add", "cell/actions/add"),
-    ("save", "cell/actions/save"),
-    ("copy", "cell/actions/copy"),
-    ("play", "cell/actions/play"),
-    ("pause", "cell/actions/pause"),
-    ("reset", "cell/actions/reset"),
-    ("trash", "cell/actions/trash"),
-    ("lock", "cell/actions/lock"),
-    ("search", "cell/navigation/search"),
-    ("refresh", "cell/navigation/refresh"),
-    ("folder", "cell/navigation/folder"),
-    ("layout-grid", "cell/navigation/layout-grid"),
-    ("sparkles", "cell/menu/sparkles"),
-    ("rocket", "cell/menu/rocket"),
-    ("library", "cell/menu/library"),
-    ("bolt", "cell/menu/bolt"),
-    ("success", "cell/status/success"),
-    ("warning", "cell/status/warning"),
-    ("error", "cell/status/error"),
-    ("info", "cell/status/info"),
-    ("button", "cell/widgets/button"),
-    ("slider", "cell/widgets/slider"),
-    ("dock-panel", "cell/widgets/dock-panel"),
-    ("settings", "cell/editor/settings"),
-];
+/// 返回内置图标包中的图标总数（供运行时批量切换预览尺寸等使用）。
+pub fn builtin_icon_count() -> usize {
+    cell_icons::builtin::pack()
+        .expect("embedded builtin icon pack")
+        .icons
+        .len()
+}
 
 pub fn route_slug(route: &str) -> String {
     route.replace('/', "-")
@@ -74,6 +54,19 @@ fn xml_escape(raw: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+}
+
+fn icon_category_label(category: &str) -> String {
+    match category {
+        "actions" => "操作 Actions".into(),
+        "editor" => "编辑器 Editor".into(),
+        "menu" => "菜单 Menu".into(),
+        "navigation" => "导航 Navigation".into(),
+        "resources" => "资源 Resources".into(),
+        "status" => "状态 Status".into(),
+        "widgets" => "控件 Widgets".into(),
+        other => other.to_owned(),
+    }
 }
 
 fn build_sidebar_xml() -> String {
@@ -126,24 +119,61 @@ fn build_sidebar_xml() -> String {
 }
 
 fn build_icon_gallery_xml() -> String {
-    let mut xml = String::with_capacity(3072);
-    for (idx, (short, icon_ref)) in FEATURED_ICONS.iter().enumerate() {
+    let pack = cell_icons::builtin::pack().expect("embedded builtin icon pack");
+    let mut grouped: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for desc in &pack.icons {
+        grouped
+            .entry(desc.category.clone())
+            .or_default()
+            .push(desc.key.as_str().to_owned());
+    }
+    for keys in grouped.values_mut() {
+        keys.sort();
+    }
+
+    let mut xml = String::with_capacity(pack.icons.len() * 260);
+    let mut global_idx = 0_usize;
+    for (category, keys) in grouped {
+        let cat_label = xml_escape(&icon_category_label(&category));
+        let cat_slug = xml_escape(&category);
+        let count = keys.len();
         xml.push_str(&format!(
-            r#"<SizeBox class="icon-tile-wrap">
-  <Frame class="icon-tile">
-    <VBox class="demo-card-header">
-      <Icon id="gallery-icon-{idx}" class="icon-preview" icon-ref="{icon_ref}" size="20"/>
-      <Button type="text" size="small" text="{short}" on-click="copy-icon:{icon_ref}"/>
-    </VBox>
-  </Frame>
-</SizeBox>
+            r#"<Frame class="demo-card">
+  <VBox class="demo-card-inner">
+    <HBox class="icon-cat-header">
+      <Label class="demo-card-title" text="{cat_label}"/>
+      <Label class="muted-text" text="{count} 个图标 · 点击复制路径"/>
+    </HBox>
+    <WrapBox id="icon-wrap-{cat_slug}" class="icon-wrap-grid">
 "#
         ));
+        for key in keys {
+            let short = key.rsplit('/').next().unwrap_or(&key);
+            let short_escaped = xml_escape(short);
+            let key_escaped = xml_escape(&key);
+            xml.push_str(&format!(
+                r#"      <SizeBox class="icon-tile-wrap">
+        <Frame class="icon-tile">
+          <VBox class="icon-tile-body">
+            <HBox class="icon-tile-top">
+              <Icon id="gallery-icon-{global_idx}" class="icon-preview" icon-ref="{key_escaped}" size="20"/>
+              <Button id="copy-icon-btn-{global_idx}" class="icon-copy-btn" type="text" size="small" text="{short_escaped}" on-click="copy-icon:{key_escaped}"/>
+            </HBox>
+            <Label class="icon-path-label" text="{key_escaped}"/>
+          </VBox>
+        </Frame>
+      </SizeBox>
+"#
+            ));
+            global_idx += 1;
+        }
+        xml.push_str("    </WrapBox>\n  </VBox>\n</Frame>\n");
     }
     xml
 }
 
-/// 使用 `UiDocument::parse_with_includes` 装配声明式文档树（外壳 + 侧边栏 + 13 个页面 + 图标画廊）。
+/// 使用 `UiDocument::parse_with_includes` 装配声明式文档树（外壳 + 侧边栏 + 25 个页面 + 全量分类图标画廊）。
 pub fn assemble_document() -> UiDocument {
     let sidebar = build_sidebar_xml();
     let icon_gallery = build_icon_gallery_xml();

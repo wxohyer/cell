@@ -15,6 +15,7 @@ cell_graphics = { workspace = true }
 eui = { path = "../eui", default-features = false }
 math = { path = "../math" }
 serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 uuid = { workspace = true, features = ["v4", "js"] }
 web-time = { workspace = true }
@@ -22,7 +23,6 @@ web-time = { workspace = true }
 [dev-dependencies]
 criterion = { workspace = true }
 input = { path = "../input", default-features = false }
-serde_json = { workspace = true }
 
 [[bench]]
 name = "log_view"

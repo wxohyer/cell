@@ -287,6 +287,29 @@ pub fn render_ui_document_preview(
     let viewport = Vec2::new(width as f32, height as f32);
     built.scene.update(viewport, UiInput::default());
 
+    let mut applied_static_annotations = false;
+    for (node_id, node) in &document.nodes {
+        if node.tag != "Plot" {
+            continue;
+        }
+        let Some(raw) = node.attributes.get("annotations") else {
+            continue;
+        };
+        let Some(&widget_id) = built.widgets.get(node_id) else {
+            continue;
+        };
+        if let Ok(items) = cell_ui_eui::plot::parse_annotations_attr(raw) {
+            if !items.is_empty() {
+                applied_static_annotations |= built
+                    .scene
+                    .with_widget_mut(widget_id, |widget| {
+                        cell_ui_eui::plot::set_annotations(widget, items).is_ok()
+                    })
+                    .unwrap_or(false);
+            }
+        }
+    }
+
     let plot_curves_evaluated = evaluate_inline_plot_curves(
         asset,
         document_revision,
@@ -295,7 +318,7 @@ pub fn render_ui_document_preview(
         &prepared,
         &mut built,
     );
-    if !prepared.plot_curves.is_empty() {
+    if !prepared.plot_curves.is_empty() || applied_static_annotations {
         built.scene.update(viewport, UiInput::default());
     }
 
@@ -686,15 +709,35 @@ fn evaluate_inline_plot_curves(
             let applied = built
                 .scene
                 .with_widget_mut(widget_id, |widget| {
+                    let key = curve.id.to_string();
                     cell_ui_eui::plot::set_curve(
                         widget,
-                        &curve.id.to_string(),
+                        &key,
                         &curve.label,
                         color,
                         std::sync::Arc::new(sampled),
                         true,
                         status,
                     )
+                    .and_then(|()| {
+                        let line_style = match curve.line_style {
+                            cell_ui::plot::PlotLineStyle::Solid => {
+                                cell_ui_eui::plot::LineStyle::Solid
+                            }
+                            cell_ui::plot::PlotLineStyle::Dashed => {
+                                cell_ui_eui::plot::LineStyle::Dashed
+                            }
+                            cell_ui::plot::PlotLineStyle::Dotted => {
+                                cell_ui_eui::plot::LineStyle::Dotted
+                            }
+                        };
+                        cell_ui_eui::plot::set_curve_style(
+                            widget,
+                            &key,
+                            curve.stroke_width,
+                            line_style,
+                        )
+                    })
                     .is_ok()
                 })
                 .unwrap_or(false);
@@ -920,6 +963,8 @@ mod tests {
             label: "y = x".into(),
             color: [1.0, 0.2, 0.2, 1.0],
             domain: None,
+            stroke_width: None,
+            line_style: Default::default(),
         });
 
         let encoded_bytes = adapter.encode_layout(&doc).unwrap();

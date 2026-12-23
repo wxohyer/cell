@@ -14,6 +14,19 @@ pub enum RuntimeUiScalar {
     Integer(i64),
     Number(f64),
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimePointerButton {
+    #[default]
+    Primary,
+    Secondary,
+    Middle,
+}
+
+fn default_drag_steps() -> u8 {
+    4
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RuntimeUiAction {
@@ -22,8 +35,25 @@ pub enum RuntimeUiAction {
     Submit,
     Toggle,
     ScrollIntoView,
-    SetText { value: String },
-    SetValue { value: RuntimeUiScalar },
+    SetText {
+        value: String,
+    },
+    SetValue {
+        value: RuntimeUiScalar,
+    },
+    PointerDrag {
+        from: [f32; 2],
+        to: [f32; 2],
+        #[serde(default)]
+        button: RuntimePointerButton,
+        #[serde(default = "default_drag_steps")]
+        steps: u8,
+    },
+    PointerWheel {
+        #[serde(default)]
+        position: Option<[f32; 2]>,
+        delta: [f32; 2],
+    },
 }
 impl std::fmt::Debug for RuntimeUiAction {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -35,6 +65,8 @@ impl std::fmt::Debug for RuntimeUiAction {
             Self::ScrollIntoView => "ScrollIntoView",
             Self::SetText { .. } => "SetText([redacted])",
             Self::SetValue { .. } => "SetValue([redacted])",
+            Self::PointerDrag { .. } => "PointerDrag",
+            Self::PointerWheel { .. } => "PointerWheel",
         })
     }
 }
@@ -60,6 +92,35 @@ impl RuntimeUiAction {
                 "invalid_request",
                 "runtime numeric input must be finite",
             ));
+        }
+        if let Self::PointerDrag {
+            from, to, steps, ..
+        } = self
+        {
+            if !from.iter().chain(to.iter()).all(|v| v.is_finite()) {
+                return Err(BridgeError::new(
+                    "invalid_request",
+                    "pointer_drag coordinates must be finite",
+                ));
+            }
+            if !(1..=32).contains(steps) {
+                return Err(BridgeError::new(
+                    "invalid_request",
+                    "pointer_drag steps must be in 1..=32",
+                ));
+            }
+        }
+        if let Self::PointerWheel { position, delta } = self {
+            if !delta.iter().all(|v| v.is_finite())
+                || position
+                    .as_ref()
+                    .is_some_and(|p| !p.iter().all(|v| v.is_finite()))
+            {
+                return Err(BridgeError::new(
+                    "invalid_request",
+                    "pointer_wheel coordinates and delta must be finite",
+                ));
+            }
         }
         Ok(())
     }

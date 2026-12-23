@@ -17,6 +17,7 @@ pub(crate) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
         "tick-placement",
         "show-range-pill",
         "curve-width",
+        "annotations",
         WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE,
     ]
     .into_iter()
@@ -66,6 +67,9 @@ impl eui::AuthoringLeaf for Plot {
             }
             None => None,
         };
+        if let Some(raw) = attributes.get("annotations") {
+            parse_annotations(raw).map_err(error)?;
+        }
         Ok((
             author_values(attributes)?,
             parse_tick(attributes)?,
@@ -95,14 +99,10 @@ impl eui::AuthoringLeaf for Plot {
     }
 
     fn factory_upper(bytes: u64) -> Option<eui::declarative::AuthoringValidationUpper> {
-        // The projected view, axes, style and tick are inline. The initial
-        // series/annotations/traces Vecs are empty. The only extra Strings
-        // are bounded error messages with static field names (under 128 B).
-        // At most eight parameter lookups and four decimal parses. Charge
-        // each a scan of all input bytes and the scalar view checks.
+        // Bound declarative Plot parsing linearly in input bytes (covers optional JSON annotations).
         Some(eui::declarative::AuthoringValidationUpper {
-            staged_bytes: 2 * (128 + 32),
-            work_units: bytes.checked_add(128)?.checked_mul(12)?,
+            staged_bytes: bytes.checked_mul(4)?.checked_add(512)?,
+            work_units: bytes.checked_add(128)?.checked_mul(16)?,
         })
     }
 }
@@ -180,4 +180,137 @@ fn parse_tick(
             message: "tick-placement must be axes or frame".into(),
         }),
     }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum AnnotationColor {
+    Rgba([f32; 4]),
+    Hex(String),
+}
+
+impl AnnotationColor {
+    fn to_color32(self) -> Result<Color32, String> {
+        match self {
+            Self::Rgba([r, g, b, a]) => {
+                if ![r, g, b, a]
+                    .iter()
+                    .all(|v| v.is_finite() && (0.0..=1.0).contains(v))
+                {
+                    return Err("annotation color RGBA channels must be in 0..=1".into());
+                }
+                Ok(Color32::from_rgba_unmultiplied(
+                    (r * 255.0).round() as u8,
+                    (g * 255.0).round() as u8,
+                    (b * 255.0).round() as u8,
+                    (a * 255.0).round() as u8,
+                ))
+            }
+            Self::Hex(raw) => {
+                let hex = raw.trim().strip_prefix('#').unwrap_or(raw.trim());
+                let byte = |i: usize| {
+                    u8::from_str_radix(&hex[i..i + 2], 16)
+                        .map_err(|_| "invalid hex annotation color".to_owned())
+                };
+                match hex.len() {
+                    6 => Ok(Color32::from_rgb(byte(0)?, byte(2)?, byte(4)?)),
+                    8 => Ok(Color32::from_rgba_unmultiplied(
+                        byte(0)?,
+                        byte(2)?,
+                        byte(4)?,
+                        byte(6)?,
+                    )),
+                    _ => Err("hex annotation color must be #RRGGBB or #RRGGBBAA".into()),
+                }
+            }
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum DeclarativePlotAnnotation {
+    Point {
+        x: f64,
+        y: f64,
+        #[serde(default)]
+        label: String,
+        #[serde(default)]
+        color: Option<AnnotationColor>,
+    },
+    Vertical {
+        x: f64,
+        #[serde(default)]
+        label: String,
+        #[serde(default)]
+        color: Option<AnnotationColor>,
+    },
+    Horizontal {
+        y: f64,
+        #[serde(default)]
+        label: String,
+        #[serde(default)]
+        color: Option<AnnotationColor>,
+    },
+}
+
+pub fn parse_annotations(raw: &str) -> Result<Vec<PlotAnnotation>, String> {
+    if raw.len() > 32 * 1024 {
+        return Err("annotations JSON exceeds 32 KiB".into());
+    }
+    let items: Vec<DeclarativePlotAnnotation> =
+        serde_json::from_str(raw).map_err(|e| format!("invalid Plot annotations JSON: {e}"))?;
+    if items.len() > 128 {
+        return Err("Plot annotations cannot exceed 128 items".into());
+    }
+    let default_color = Color32::from_rgb(0x85, 0xb6, 0xff);
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        match item {
+            DeclarativePlotAnnotation::Point { x, y, label, color } => {
+                if !x.is_finite() || !y.is_finite() || x.abs() > 1e150 || y.abs() > 1e150 {
+                    return Err("annotation point coordinates must be finite".into());
+                }
+                if label.len() > 256 {
+                    return Err("annotation label exceeds 256 bytes".into());
+                }
+                let color = match color {
+                    Some(c) => c.to_color32()?,
+                    None => default_color,
+                };
+                out.push(PlotAnnotation::Point {
+                    position: PlotPoint::new(x, y),
+                    label,
+                    color,
+                });
+            }
+            DeclarativePlotAnnotation::Vertical { x, label, color } => {
+                if !x.is_finite() || x.abs() > 1e150 {
+                    return Err("annotation vertical x must be finite".into());
+                }
+                if label.len() > 256 {
+                    return Err("annotation label exceeds 256 bytes".into());
+                }
+                let color = match color {
+                    Some(c) => c.to_color32()?,
+                    None => default_color,
+                };
+                out.push(PlotAnnotation::Vertical { x, label, color });
+            }
+            DeclarativePlotAnnotation::Horizontal { y, label, color } => {
+                if !y.is_finite() || y.abs() > 1e150 {
+                    return Err("annotation horizontal y must be finite".into());
+                }
+                if label.len() > 256 {
+                    return Err("annotation label exceeds 256 bytes".into());
+                }
+                let color = match color {
+                    Some(c) => c.to_color32()?,
+                    None => default_color,
+                };
+                out.push(PlotAnnotation::Horizontal { y, label, color });
+            }
+        }
+    }
+    Ok(out)
 }

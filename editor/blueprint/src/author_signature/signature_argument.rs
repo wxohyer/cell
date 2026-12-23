@@ -34,7 +34,7 @@ impl<'a> SignatureArgument<'a> {
             }),
             Self::Wire(value) => Some(match field(value, "kind", 0)?.as_str()? {
                 "null" => SemanticValueKind::Null,
-                "bool" => SemanticValueKind::Bool,
+                "boolean" => SemanticValueKind::Bool,
                 "integer" => SemanticValueKind::Integer,
                 "number" => SemanticValueKind::Number,
                 "text" => SemanticValueKind::Text,

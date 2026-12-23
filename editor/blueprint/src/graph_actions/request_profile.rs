@@ -263,7 +263,7 @@ fn raw_semantic(v: &Value, depth: usize, limit: usize) -> Result<(), ProjectComm
     let value = m.get("value");
     let valid = match m.get("kind").and_then(Value::as_str) {
         Some("null") => value.is_none() && m.len() == 1,
-        Some("bool") => value.is_some_and(Value::is_boolean),
+        Some("boolean") => value.is_some_and(Value::is_boolean),
         Some("integer") => value.and_then(Value::as_i64).is_some(),
         Some("number") => value.and_then(Value::as_f64).is_some_and(f64::is_finite),
         Some("text") => value.is_some_and(Value::is_string),

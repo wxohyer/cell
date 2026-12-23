@@ -105,6 +105,8 @@ fn fixture() -> (
         label: "曲线".into(),
         color: [0.2, 0.4, 0.8, 1.],
         domain: Some([-2., 2.]),
+        stroke_width: None,
+        line_style: Default::default(),
     };
     (d, c, BTreeMap::from([(node.id, node)]))
 }

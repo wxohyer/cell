@@ -147,15 +147,16 @@ impl Plot {
             } else {
                 s.color
             };
-            r.draw_colored_polyline_aa(
-                &[
-                    (Vec2::new(legend + 10., cy), swatch),
-                    (Vec2::new(legend + 26., cy), swatch),
-                ],
-                self.style.curve_width,
-                false,
-                true,
-                true,
+            let swatch_width = s
+                .stroke_width
+                .unwrap_or(self.style.curve_width)
+                .clamp(1.0, 4.0);
+            stroke_styled(
+                r,
+                &[Vec2::new(legend + 10., cy), Vec2::new(legend + 26., cy)],
+                swatch,
+                swatch_width,
+                s.line_style,
             );
             let text_layout = r.layout_text_with_families(
                 &label,
@@ -367,6 +368,7 @@ impl Plot {
                           curve: &SampledCurve,
                           color: Color32,
                           width: f32,
+                          line_style: PlotLineStyle,
                           _fill: bool,
                           glow: bool| {
             for segment in &curve.segments {
@@ -383,21 +385,21 @@ impl Plot {
                 let runs = screen_runs(segment, rect, self.view);
                 for run in &runs {
                     // 深色主题双层极柔和微光，模拟平滑光晕而非硬边轮廓。
-                    if dark && glow {
+                    if dark && glow && matches!(line_style, PlotLineStyle::Solid) {
                         stroke_round(r, run, color.with_alpha(8), width + 5.5);
                         stroke_round(r, run, color.with_alpha(18), width + 2.4);
                     }
-                    stroke_round(r, run, color, width);
+                    stroke_styled(r, run, color, width, line_style);
                 }
             }
         };
         for (idx, s) in self.series.iter().filter(|s| s.visible).enumerate() {
             let is_primary = idx == 0;
-            let width = if is_primary {
+            let width = s.stroke_width.unwrap_or(if is_primary {
                 self.style.curve_width
             } else {
                 secondary_width
-            };
+            });
             let curve = s.display_curve(y_span);
             if is_primary
                 && !curve.segments.is_empty()
@@ -412,7 +414,15 @@ impl Plot {
                     paint_area_fill(r, &run, baseline, s.color);
                 }
             }
-            draw_curve(r, curve.as_ref(), s.color, width, false, is_primary);
+            draw_curve(
+                r,
+                curve.as_ref(),
+                s.color,
+                width,
+                s.line_style,
+                false,
+                is_primary,
+            );
         }
         for trace in &self.traces {
             draw_curve(
@@ -420,6 +430,7 @@ impl Plot {
                 trace.curve.as_ref(),
                 trace.color.with_alpha(165),
                 1.5,
+                PlotLineStyle::Solid,
                 false,
                 false,
             );
@@ -1045,6 +1056,90 @@ fn screen_runs(segment: &[PlotPoint], rect: Rect, view: PlotView) -> Vec<Vec<Vec
         runs.push(screen);
     }
     runs
+}
+
+/// 按曲线线型描边：实线复用圆头批量 API；虚线/点线沿屏幕折线弧长采样。
+fn stroke_styled(
+    r: &mut Renderer,
+    run: &[Vec2],
+    color: Color32,
+    width: f32,
+    style: PlotLineStyle,
+) {
+    if run.len() < 2 {
+        return;
+    }
+    match style {
+        PlotLineStyle::Solid => stroke_round(r, run, color, width),
+        PlotLineStyle::Dashed => {
+            let dash = (width * 4.0).max(8.0);
+            let gap = (width * 2.5).max(5.0);
+            let period = dash + gap;
+            let mut dist = 0.0f32;
+            let mut current: Vec<Vec2> = Vec::new();
+            for pair in run.windows(2) {
+                let a = pair[0];
+                let b = pair[1];
+                let seg_len = (b - a).length();
+                if seg_len <= 1e-4 {
+                    continue;
+                }
+                let dir = (b - a) / seg_len;
+                let mut t = 0.0f32;
+                while t < seg_len {
+                    let phase = dist % period;
+                    if phase < dash {
+                        let remain_dash = dash - phase;
+                        let step = remain_dash.min(seg_len - t);
+                        let p0 = a + dir * t;
+                        let p1 = a + dir * (t + step);
+                        if current.is_empty() {
+                            current.push(p0);
+                        }
+                        current.push(p1);
+                        t += step;
+                        dist += step;
+                        if (dist % period) >= dash - 1e-4 || (dist % period) < 1e-4 {
+                            if current.len() >= 2 {
+                                stroke_round(r, &current, color, width);
+                            }
+                            current.clear();
+                        }
+                    } else {
+                        let remain_gap = period - phase;
+                        let step = remain_gap.min(seg_len - t);
+                        t += step;
+                        dist += step;
+                    }
+                }
+            }
+            if current.len() >= 2 {
+                stroke_round(r, &current, color, width);
+            }
+        }
+        PlotLineStyle::Dotted => {
+            let step = (width * 2.4).max(5.0);
+            let radius = (width * 0.55).max(1.2);
+            let mut next_dot = 0.0f32;
+            let mut dist = 0.0f32;
+            for pair in run.windows(2) {
+                let a = pair[0];
+                let b = pair[1];
+                let seg_len = (b - a).length();
+                if seg_len <= 1e-4 {
+                    continue;
+                }
+                let dir = (b - a) / seg_len;
+                while next_dot <= dist + seg_len {
+                    let local = (next_dot - dist).max(0.0);
+                    let pt = a + dir * local;
+                    r.draw_circle(pt, radius, Some(color), None);
+                    next_dot += step;
+                }
+                dist += seg_len;
+            }
+        }
+    }
 }
 
 /// 圆头曲线描边；逐点色 API 上限 2048 点，长折线分块并共享端点。

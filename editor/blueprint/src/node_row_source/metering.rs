@@ -238,7 +238,7 @@ impl<L: SchemaContainerLayout, E, F: FnMut(SchemaPreparationCost) -> Result<(), 
             ValueSource::Null => result.compact = "{\"kind\":\"null\"}".len() as u64,
             ValueSource::Bool(v) => {
                 result.compact = value_envelope(
-                    "bool",
+                    "boolean",
                     if self.schema_walk {
                         5
                     } else {

@@ -44,6 +44,7 @@ pub(super) struct PlotState {
     pixels: [u32; 2],
     pixel_size: Vec2,
     curves: BTreeMap<PlotSeriesId, Curve>,
+    static_annotations: Vec<display::Annotation>,
     annotations: Vec<display::Annotation>,
     annotations_pending: bool,
     traces: BTreeMap<PlotSeriesId, Trace>,
@@ -122,9 +123,18 @@ pub(super) fn supports(operation: HostOperation) -> bool {
             | HostOperation::UiPlotClearTrace
     )
 }
+fn map_line_style(style: cell_ui::plot::PlotLineStyle) -> display::LineStyle {
+    match style {
+        cell_ui::plot::PlotLineStyle::Solid => display::LineStyle::Solid,
+        cell_ui::plot::PlotLineStyle::Dashed => display::LineStyle::Dashed,
+        cell_ui::plot::PlotLineStyle::Dotted => display::LineStyle::Dotted,
+    }
+}
+
 impl PlotState {
     fn new(
         config: display::Configuration,
+        static_annotations: Vec<display::Annotation>,
         bindings: impl Iterator<Item = PlotCurveBinding>,
     ) -> Self {
         Self {
@@ -155,6 +165,7 @@ impl PlotState {
                     )
                 })
                 .collect(),
+            static_annotations,
             annotations: Vec::new(),
             annotations_pending: false,
             traces: BTreeMap::new(),
@@ -213,18 +224,28 @@ impl RuntimeUiHost {
         driver: &mut RuntimeUiInstance,
     ) -> Result<BTreeMap<UiNodeId, PlotState>> {
         let bindings = driver.plot_bindings();
+        let mut all_static_annotations = driver
+            .plot_static_annotations()
+            .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
         let mut plots = BTreeMap::new();
         for (node, config) in driver
             .plot_configurations()
             .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?
         {
+            let static_annotations = all_static_annotations.remove(&node).unwrap_or_default();
             driver
-                .project_plot(node, |w| display::apply_view(w, config))
+                .project_plot(node, |w| {
+                    if !static_annotations.is_empty() {
+                        display::set_annotations(w, static_annotations.clone())?;
+                    }
+                    display::apply_view(w, config)
+                })
                 .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
             plots.insert(
                 node,
                 PlotState::new(
                     config,
+                    static_annotations,
                     bindings.iter().filter(|b| b.target == node).cloned(),
                 ),
             );
@@ -661,6 +682,12 @@ impl RuntimeUiHost {
                                         c.geometry.clone(),
                                         c.visible,
                                         c.status.clone(),
+                                    )?;
+                                    display::set_curve_style(
+                                        w,
+                                        &b.id.to_string(),
+                                        b.stroke_width,
+                                        map_line_style(b.line_style),
                                     )
                                 })
                                 .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
@@ -837,7 +864,8 @@ impl RuntimeUiHost {
                         .curves
                         .values()
                         .any(|c| c.visible && matches!(c.status, display::Status::Sampling));
-                    let items = p.annotations.clone();
+                    let mut items = p.static_annotations.clone();
+                    items.extend(p.annotations.iter().cloned());
                     record
                         .driver
                         .project_plot(*node, |w| {
@@ -864,6 +892,12 @@ impl RuntimeUiHost {
                                 c.geometry.clone(),
                                 c.visible,
                                 c.status.clone(),
+                            )?;
+                            display::set_curve_style(
+                                w,
+                                &b.id.to_string(),
+                                b.stroke_width,
+                                map_line_style(b.line_style),
                             )
                         })
                         .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;

@@ -41,7 +41,7 @@ pub(crate) fn validate_property_value(
         "visible" => {
             if !matches!(value, SemanticValue::Bool(_)) {
                 return Err(invalid(
-                    "属性 'visible' 需要 Bool 字面量 ({\"kind\":\"bool\",\"value\":true})".into(),
+                    "属性 'visible' 需要 Bool 字面量 ({\"kind\":\"boolean\",\"value\":true})".into(),
                 ));
             }
         }

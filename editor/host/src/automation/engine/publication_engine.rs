@@ -121,8 +121,11 @@ impl Automation {
                     (self.wake)();
                     return;
                 }
-                let mut value =
-                    publication_delivery::result_value(&built.publication.report, delivery);
+                let mut value = publication_delivery::result_value(
+                    &built.publication.report,
+                    &built.publication.lints,
+                    delivery,
+                );
                 value["context"] = serde_json::to_value(source.context(&self.instance().instance))
                     .expect("typed context");
                 terminal(Ok(value))

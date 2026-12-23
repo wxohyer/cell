@@ -1453,7 +1453,13 @@ impl<R: Clone> RuntimeUiInstance<R> {
                 ..Default::default()
             };
         }
-        if accepts_input && (semantic.is_some() || event.is_some() || input.text_edit.is_some()) {
+        if accepts_input
+            && (semantic.is_some()
+                || event.is_some()
+                || input.text_edit.is_some()
+                || input.pointer.is_some()
+                || input.scroll_delta.length_squared() > f32::EPSILON)
+        {
             self.automation_epoch = self.automation_epoch.checked_add(1).ok_or_else(|| {
                 error(
                     "runtime.automation.epoch",

@@ -249,7 +249,7 @@ fn defs() -> Map<String, Value> {
     d.insert("ProjectEntryRef".into(), entry);
     d.insert("AssetKind".into(),json!({"description":"Creatable kinds in document projects: \"scene\", \"blueprint\", \"effect\", \"prefab\", \"material\", {\"custom\": \"ui\"}, {\"custom\": \"blueprint_library\"}, {\"custom\": \"cell.render_recipe\"}. Do not use \"document\" for UI; UI assets use {\"custom\": \"ui\"}.","oneOf":[{"enum":["document","blueprint","scene","prefab","effect","model","material","texture","animation","audio","font","image","presentation","binary"]},object(json!({"custom":{"type":"string","minLength":1}}),&["custom"])]}));
     d.insert("SemanticRef".into(),object(json!({"kind":reference("SemanticName"),"identity":{"oneOf":[variant("identity","persistent",json!({"id":reference("RawCellId")}),&["id"]),variant("identity","runtime",json!({"session":reference("SemanticSessionId"),"local":{"type":"string"}}),&["session","local"]),variant("identity","document_path",json!({"document":reference("RawCellId"),"path":{"type":"string","minLength":1,"description":"Exact current SemanticPath; use the complete reference returned by query."}}),&["document","path"])]}}),&["kind","identity"]));
-    d.insert("SemanticValue".into(),json!({"oneOf":[variant("kind","null",json!({}),&[]),scalar("bool",json!({"type":"boolean"})),scalar("integer",json!({"type":"integer","minimum":i64::MIN,"maximum":i64::MAX})),scalar("number",json!({"type":"number","description":"Finite f64; NaN and infinities are unavailable in JSON."})),scalar("text",json!({"type":"string"})),scalar("list",array(reference("SemanticValue"))),scalar("object",json!({"type":"object","propertyNames":reference("SemanticName"),"additionalProperties":reference("SemanticValue")})),scalar("reference",reference("SemanticRef"))]}));
+    d.insert("SemanticValue".into(),json!({"oneOf":[variant("kind","null",json!({}),&[]),scalar("boolean",json!({"type":"boolean"})),scalar("integer",json!({"type":"integer","minimum":i64::MIN,"maximum":i64::MAX})),scalar("number",json!({"type":"number","description":"Finite f64; NaN and infinities are unavailable in JSON."})),scalar("text",json!({"type":"string"})),scalar("list",array(reference("SemanticValue"))),scalar("object",json!({"type":"object","propertyNames":reference("SemanticName"),"additionalProperties":reference("SemanticValue")})),scalar("reference",reference("SemanticRef"))]}));
     d.insert("SemanticActionRequest".into(),object(json!({"request_id":reference("SemanticRequestId"),"target":reference("SemanticRef"),"operation":reference("SemanticName"),"arguments":{"type":"object","propertyNames":reference("SemanticName"),"properties":{"ui.slot":reference("SlotValueStoredSlot")},"additionalProperties":reference("SemanticValue")},"expected_revision":nullable(reference("ProjectRevision")),"dry_run":{"type":"boolean"}}),&["request_id","target","operation","arguments","expected_revision","dry_run"]));
     d.insert("ProjectImportFile".into(),object(json!({"name":{"type":"string"},"bytes":{"type":"array","items":{"type":"integer","minimum":0,"maximum":255},"description":"Encoded request still obeys the bridge 4 MiB limit."}}),&["name","bytes"]));
     d.insert(
@@ -422,7 +422,7 @@ fn behavior_arguments(d: &mut Map<String, Value>) {
     let number = scalar("number", json!({"type":"number"}));
     d.insert("BehaviorAuthorValueArgument".into(),json!({"oneOf":[
         leaf("integer",scalar("integer",json!({"type":"integer","minimum":i64::MIN,"maximum":i64::MAX}))),
-        leaf("number",number.clone()),leaf("boolean",scalar("bool",json!({"type":"boolean"}))),
+        leaf("number",number.clone()),leaf("boolean",scalar("boolean",json!({"type":"boolean"}))),
         leaf("string",scalar("text",json!({"type":"string"}))),leaf("text",scalar("text",json!({"type":"string"}))),leaf("name",scalar("text",json!({"type":"string"}))),
         leaf("color",scalar("list",vector(number.clone(),4))),leaf("vector",scalar("list",vector(number,3))),
         leaf("array",behavior_object(json!({"behavior.type":reference("BehaviorNominalTypeArgument"),"behavior.items":scalar("list",json!({"type":"array","maxItems":4096,"items":reference("BehaviorAuthorValueArgument")}))}),&["behavior.type","behavior.items"])),
@@ -514,7 +514,7 @@ fn slot_value(raw: &Value) -> Value {
         return variant("kind", "null", json!({}), &[]);
     }
     if raw["type"] == "boolean" {
-        return scalar("bool", raw.clone());
+        return scalar("boolean", raw.clone());
     }
     if raw["type"] == "number" {
         let mut integer = raw.clone();

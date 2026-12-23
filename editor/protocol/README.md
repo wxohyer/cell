@@ -5,7 +5,7 @@
 ## 职责边界
 
 - **负责**：
-  - 标准 **MCP (2025-11-25)** JSON-RPC 2.0 stdio 服务端骨架（`McpBackend` trait、`serve_stdio`、`handle_message`、`tool_spec`、4 MiB 请求 / 16 MiB 响应有界预算）。
+  - 标准 **MCP (2026-07-28)** JSON-RPC 2.0 stdio 服务端骨架（`McpBackend` trait、`serve_stdio`、`handle_message`、`tool_spec`、4 MiB 请求 / 16 MiB 响应有界预算）。
   - 跨 Host 共享线格式与值类型（`PublicationProfile`、`ResourcePackageSource`、`NativeOutputSpec`、`SceneAnimatorAccess`、`PublicNumberAccess`）。
   - 格式注册表清单（`format_registry::current_inventory`）。
 - **不负责**：

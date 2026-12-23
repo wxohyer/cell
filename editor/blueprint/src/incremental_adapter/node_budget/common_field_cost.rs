@@ -69,7 +69,7 @@ fn buffer(bytes: u64) -> Result<u64, ProjectCommandError> {
     add(mul(bytes, 4)?, 256)
 }
 const TEXT_VALUE: u64 = r#"{"kind":"text","value":}"#.len() as u64;
-const BOOL_VALUE: u64 = r#"{"kind":"bool","value":}"#.len() as u64;
+const BOOL_VALUE: u64 = r#"{"kind":"boolean","value":}"#.len() as u64;
 const NUMBER_VALUE: u64 = r#"{"kind":"number","value":}"#.len() as u64;
 const PROPERTY_CHANGE: u64 =
     r#"{"change":"property_changed","target":,"property":,"before":,"after":}"#.len() as u64;

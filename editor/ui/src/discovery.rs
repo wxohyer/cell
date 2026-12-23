@@ -71,7 +71,7 @@ const OPERATIONS: &[Operation] = &[
             "ui.curve",
             Some(Object),
             true,
-            "PlotCurveBinding object with ui.-prefixed keys (omit ui.id): ui.function (FunctionId text), ui.x (input PortId text), ui.y (output PortId text), optional ui.valid (bool PortId text or null), ui.label (Text), ui.color (Text hex/rgba), ui.visible (Bool), optional ui.domain ([min, max] or null), ui.parameters (List of {ui.port, ui.variable} or {ui.map_entries: [{ui.key, ui.value}]} or {})",
+            "PlotCurveBinding object with ui.-prefixed keys (omit ui.id): ui.function (FunctionId text), ui.x (input PortId text), ui.y (output PortId text), optional ui.valid (bool PortId text or null), ui.label (Text), ui.color (RGBA float list [r,g,b,a]), optional ui.domain ([min, max] or null), optional ui.stroke_width (Number 0.5..=12.0 or null), optional ui.line_style (\"solid\"|\"dashed\"|\"dotted\"), ui.parameters (List of {ui.port, ui.variable} or {ui.map_entries: [{ui.key, ui.value}]} or {})",
         )],
     ),
     op(
@@ -82,7 +82,7 @@ const OPERATIONS: &[Operation] = &[
             "ui.curve",
             Some(Object),
             true,
-            "PlotCurveBinding DTO with ui.-prefixed keys: ui.id (PlotSeriesId text), ui.function (FunctionId text), ui.x (input PortId text), ui.y (output PortId text), optional ui.valid (bool PortId text or null), ui.label (Text), ui.color (Text hex/rgba), ui.visible (Bool), optional ui.domain ([min, max] or null), ui.parameters (List of {ui.port, ui.variable} or {ui.map_entries: [{ui.key, ui.value}]} or {})",
+            "PlotCurveBinding DTO with ui.-prefixed keys: ui.id (PlotSeriesId text), ui.function (FunctionId text), ui.x (input PortId text), ui.y (output PortId text), optional ui.valid (bool PortId text or null), ui.label (Text), ui.color (RGBA float list [r,g,b,a]), optional ui.domain ([min, max] or null), optional ui.stroke_width (Number 0.5..=12.0 or null), optional ui.line_style (\"solid\"|\"dashed\"|\"dotted\"), ui.parameters (List of {ui.port, ui.variable} or {ui.map_entries: [{ui.key, ui.value}]} or {})",
         )],
     ),
     op(

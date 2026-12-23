@@ -4,7 +4,8 @@ use eui::{UiAction, UiActionKind, UiActionValue, UiElement, Widget};
 use eui_components::plot::{Plot, PlotViewMode};
 pub use eui_components::plot::{
     PlotAnnotation as Annotation, PlotAspect as Aspect, PlotAxes as Axes,
-    PlotConfiguration as Configuration, PlotStatus as Status, PlotView as View,
+    PlotConfiguration as Configuration, PlotLineStyle as LineStyle, PlotStatus as Status,
+    PlotView as View,
 };
 use math::plot::SampledCurve;
 use math::{Color32, Vec2};
@@ -136,6 +137,47 @@ pub fn set_saved_curve_legend(
         .map_err(|error| error.to_string())?;
     plot.set_external_status(key, Status::AwaitingRuntime)
         .map_err(|error| error.to_string())
+}
+
+pub fn set_curve_style_from_dto(
+    widget: &mut dyn Widget,
+    key: &str,
+    stroke_width: Option<f32>,
+    line_style: cell_ui::plot::PlotLineStyle,
+) -> Result<(), String> {
+    let style = match line_style {
+        cell_ui::plot::PlotLineStyle::Solid => LineStyle::Solid,
+        cell_ui::plot::PlotLineStyle::Dashed => LineStyle::Dashed,
+        cell_ui::plot::PlotLineStyle::Dotted => LineStyle::Dotted,
+    };
+    set_curve_style(widget, key, stroke_width, style)
+}
+
+pub fn set_curve_style(
+    widget: &mut dyn Widget,
+    key: &str,
+    stroke_width: Option<f32>,
+    line_style: LineStyle,
+) -> Result<(), String> {
+    plot(widget)?
+        .set_series_style(key, stroke_width, line_style)
+        .map_err(|e| e.to_string())
+}
+
+pub use eui_components::plot::parse_annotations_attr;
+
+pub fn static_annotations(element: &eui::UiElement) -> Result<Vec<Annotation>, String> {
+    match element.attributes.get("annotations") {
+        Some(raw) => eui_components::plot::parse_annotations_attr(raw),
+        None => Ok(Vec::new()),
+    }
+}
+
+pub fn annotations(widget: &dyn Widget) -> Option<Vec<Annotation>> {
+    widget
+        .as_any()
+        .downcast_ref::<Plot>()
+        .map(|p| p.annotations().to_vec())
 }
 
 pub fn set_annotations(widget: &mut dyn Widget, items: Vec<Annotation>) -> Result<(), String> {

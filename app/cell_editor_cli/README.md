@@ -1,6 +1,6 @@
 # Cell Editor CLI
 
-`cell_editor_cli` 连接运行中的 Editor/无窗口 Host，也可直接读写本地文档工程，并提供标准 **MCP (2025-11-25)** stdio 服务。不启动 GUI 即可创建工程、查询作者或保存来源、执行受支持的 Project Command。连接能力取决于原 Host、当前会话、来源和授权，使用 `capabilities` 或 `agent capabilities` 查询。
+`cell_editor_cli` 连接运行中的 Editor/无窗口 Host，也可直接读写本地文档工程，并提供标准 **MCP (2026-07-28)** stdio 服务。不启动 GUI 即可创建工程、查询作者或保存来源、执行受支持的 Project Command。连接能力取决于原 Host、当前会话、来源和授权，使用 `capabilities` 或 `agent capabilities` 查询。
 
 默认构建仅依赖无界面核心 [`cell_editor_protocol`](../../editor/protocol/README.md) 与 [`cell_editor_host`](../../editor/host/README.md)，不引入 `cell_editor`、`wgpu`、`render`、`pathtrace`、`eui_winit`、`rfd`、`cell_audio`、`frontend/*` 或 `wasmtime`。原独立桥接二进制 `cell_editor_bridge` 已退役，统一收敛到 `cell_editor_cli mcp`。
 
@@ -10,7 +10,7 @@
 cargo run --locked -p cell_editor_cli -- --help
 ```
 
-- 标准 MCP (2025-11-25) stdio 服务：
+- 标准 MCP (2026-07-28) stdio 服务：
   - 连接运行中的 GUI Editor：`cell_editor_cli mcp` 或 `cell_editor_cli --instance ID mcp`
   - 连接运行中的无窗口长会话：`cell_editor_cli --session ID mcp`
   - 直接操作本地文档工程（无 GUI）：`cell_editor_cli --project /absolute/Demo.cell [--source author|saved] [--write] mcp`

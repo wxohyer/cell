@@ -5,6 +5,7 @@ pub mod catalog;
 pub mod compile;
 pub mod dynamic;
 pub mod input;
+pub mod lint;
 
 pub mod legacy_release;
 

@@ -707,6 +707,8 @@ fn automation_action(
         Kind::Toggle => "toggle",
         Kind::SetValue => "set_value",
         Kind::ScrollIntoView => "scroll_into_view",
+        Kind::PointerDrag => "pointer_drag",
+        Kind::PointerWheel => "pointer_wheel",
     }
 }
 impl super::CellEditor {
@@ -888,6 +890,8 @@ impl CellEditor {
             RuntimeUiAction::Toggle => "toggle",
             RuntimeUiAction::SetValue { .. } => "set_value",
             RuntimeUiAction::ScrollIntoView => "scroll_into_view",
+            RuntimeUiAction::PointerDrag { .. } => "pointer_drag",
+            RuntimeUiAction::PointerWheel { .. } => "pointer_wheel",
         };
         if !node
             .actions
@@ -943,6 +947,26 @@ impl CellEditor {
         }
         let host_action = match action {
             RuntimeUiAction::ScrollIntoView => RuntimeUiAutomationAction::ScrollIntoView,
+            RuntimeUiAction::PointerWheel { position, delta } => {
+                RuntimeUiAutomationAction::PointerWheel { position, delta }
+            }
+            RuntimeUiAction::PointerDrag {
+                from,
+                to,
+                button,
+                steps,
+            } => RuntimeUiAutomationAction::PointerDrag {
+                from,
+                to,
+                button: match button {
+                    crate::automation::RuntimePointerButton::Primary => eui::PointerButton::Primary,
+                    crate::automation::RuntimePointerButton::Secondary => {
+                        eui::PointerButton::Secondary
+                    }
+                    crate::automation::RuntimePointerButton::Middle => eui::PointerButton::Middle,
+                },
+                steps,
+            },
             RuntimeUiAction::Focus => {
                 if let Some(previous) = live.focused.filter(|previous| *previous != owner.into()) {
                     live.host.blur_owner(previous).map_err(runtime_error)?;
@@ -976,7 +1000,10 @@ impl CellEditor {
                             RuntimeUiScalar::Number(value) => eui::UiValue::Number(value),
                         })
                     }
-                    RuntimeUiAction::Focus | RuntimeUiAction::ScrollIntoView => unreachable!(),
+                    RuntimeUiAction::Focus
+                    | RuntimeUiAction::ScrollIntoView
+                    | RuntimeUiAction::PointerDrag { .. }
+                    | RuntimeUiAction::PointerWheel { .. } => unreachable!(),
                 }
             }
         };

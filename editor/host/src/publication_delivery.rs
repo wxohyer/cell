@@ -184,7 +184,7 @@ mod tests {
         let mut error = DeliveryError::new("sync", "directory sync failed after install");
         error.delivered = true;
         error.durability_unknown = true;
-        let result = result_value(&report, Err(error));
+        let result = result_value(&report, &[], Err(error));
         assert_eq!(result["status"], "failed");
         assert_eq!(result["build"]["status"], "completed");
         assert_eq!(result["delivery"]["error"]["delivered"], true);
@@ -371,18 +371,19 @@ pub async fn verify_staged_source(
 /// visible together; known installed output is never reported as not written.
 pub fn result_value(
     report: &cell_publish::build::PublicationReport,
+    lints: &[cell_publish::lint::SemanticLintIssue],
     delivery: Result<Option<DeliveryReceipt>, DeliveryError>,
 ) -> serde_json::Value {
     use serde_json::json;
     match delivery {
         Ok(Some(receipt)) => {
-            json!({"status":"completed","source_policy":"saved_published","build":{"status":"completed","report":report},"delivery":{"status":"completed","receipt":receipt},"retry_safe":false})
+            json!({"status":"completed","source_policy":"saved_published","build":{"status":"completed","report":report},"lints":lints,"delivery":{"status":"completed","receipt":receipt},"retry_safe":false})
         }
         Ok(None) => {
-            json!({"status":"completed","source_policy":"saved_published","build":{"status":"completed","report":report},"delivery":{"status":"not_requested"},"retry_safe":false})
+            json!({"status":"completed","source_policy":"saved_published","build":{"status":"completed","report":report},"lints":lints,"delivery":{"status":"not_requested"},"retry_safe":false})
         }
         Err(error) => {
-            json!({"status":"failed","source_policy":"saved_published","build":{"status":"completed","report":report},"delivery":{"status":"failed","error":error},"diagnostics":[{"code":error.code,"message":error.message}],"retry_safe":false})
+            json!({"status":"failed","source_policy":"saved_published","build":{"status":"completed","report":report},"lints":lints,"delivery":{"status":"failed","error":error},"diagnostics":[{"code":error.code,"message":error.message}],"retry_safe":false})
         }
     }
 }
@@ -454,5 +455,9 @@ pub fn run_current_saved(
         }
         break delivery;
     };
-    Ok(result_value(&built.publication.report, delivery))
+    Ok(result_value(
+        &built.publication.report,
+        &built.publication.lints,
+        delivery,
+    ))
 }

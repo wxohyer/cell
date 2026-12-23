@@ -132,7 +132,7 @@ pub(super) fn quickstart_recipes_value() -> Value {
     });
 
     let variable_initial_value = json!({
-        "notes": "Target the blueprint.variable SemanticRef (document_path identity `behavior/bpdef:<def>/variables/bpvariable:<var>`, created via behavior.variable_create on the blueprint.definition ref). Use \"behavior.type\": \"number\" (not \"float\"), \"boolean\" (not \"bool\"), \"integer\", \"string\", \"text\", etc., and pass default values via \"behavior.value\" (not \"behavior.initial_value\") as {\"behavior.kind\": {\"kind\": \"text\", \"value\": \"number\"}, \"behavior.value\": {\"kind\": \"number\", \"value\": 1.0}}.",
+        "notes": "Target the blueprint.variable SemanticRef (document_path identity `behavior/bpdef:<def>/variables/bpvariable:<var>`, created via behavior.variable_create on the blueprint.definition ref). Use \"behavior.type\": \"number\" (not \"float\"), \"boolean\", \"integer\", \"string\", \"text\", etc., and pass default values via \"behavior.value\" (not \"behavior.initial_value\") as {\"behavior.kind\": {\"kind\": \"text\", \"value\": \"number\"}, \"behavior.value\": {\"kind\": \"number\", \"value\": 1.0}}.",
         "tool": "command.execute",
         "arguments": {
             "expected_revision": 2,

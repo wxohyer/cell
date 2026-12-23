@@ -105,6 +105,8 @@ fn fixture_with_domain(
             label: format!("curve{index}"),
             color: [0.2, 0.4, 0.8, 1.],
             domain,
+            stroke_width: None,
+            line_style: Default::default(),
         })
         .collect();
     let series = curves.iter().map(|curve| curve.id).collect();

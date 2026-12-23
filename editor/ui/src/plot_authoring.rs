@@ -67,6 +67,8 @@ impl PlotBindingDraft {
             label: function.name.clone(),
             color: [0.22, 0.52, 0.96, 1.],
             domain: None,
+            stroke_width: None,
+            line_style: Default::default(),
         };
         catalog.validate_curve(&curve)?;
         Ok(curve)

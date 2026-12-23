@@ -160,7 +160,7 @@ fn property_default(tag: &str, key: &str) -> &'static str {
 fn is_literal_text_property(tag: &str, key: &str) -> bool {
     matches!(
         (tag, key),
-        ("Plot", "x-min" | "x-max" | "y-min" | "y-max")
+        ("Plot", "x-min" | "x-max" | "y-min" | "y-max" | "annotations")
             | ("MathFormula", "semantics-label")
             | ("TextInput" | "TimePicker", "placeholder" | "prefix-icon" | "suffix-icon")
             | ("TextInput", "error")

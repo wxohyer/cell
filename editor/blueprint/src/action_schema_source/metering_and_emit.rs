@@ -541,7 +541,7 @@ impl Serialize for SchemaValueSource<'_> {
             "kind",
             match self {
                 Self::Null => "null",
-                Self::Bool(_) => "bool",
+                Self::Bool(_) => "boolean",
                 Self::Integer(_) => "integer",
                 Self::Number(_) => "number",
                 Self::Text(_) => "text",

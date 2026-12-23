@@ -140,6 +140,8 @@ fn ordinary_numeric_function_connection_and_command_allocated_plot_series_roundt
         label: "Identity".into(),
         color: [0.2, 0.6, 0.9, 1.0],
         domain: None,
+        stroke_width: None,
+        line_style: Default::default(),
     };
     let (body, _) = command(
         &body,

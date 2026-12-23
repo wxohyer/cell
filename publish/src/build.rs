@@ -47,6 +47,8 @@ pub struct PublishOptions<'a> {
 pub struct RuntimePublication {
     pub cellapp: Vec<u8>,
     pub report: PublicationReport,
+    /// Non-blocking semantic warnings computed from the frozen source.
+    pub lints: Vec<crate::lint::SemanticLintIssue>,
     /// Original in-process source identity; never serialized into the report/package.
     pub source: PublicationSourceEvidence,
 }
@@ -888,9 +890,11 @@ pub(crate) async fn build_from_compiled_with_dynamic(
     report.json()?;
     drop(reader);
     let source = PublicationSourceEvidence::from_frozen(input)?;
+    let lints = crate::lint::lint_compiled_input(compiled);
     Ok(RuntimePublication {
         cellapp,
         report,
+        lints,
         source,
     })
 }

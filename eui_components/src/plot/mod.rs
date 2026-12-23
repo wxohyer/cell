@@ -111,6 +111,16 @@ impl Default for PlotStyle {
         }
     }
 }
+pub use declarative::parse_annotations as parse_annotations_attr;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlotLineStyle {
+    #[default]
+    Solid,
+    Dashed,
+    Dotted,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlotAnnotation {
     Point {
@@ -155,6 +165,8 @@ struct Series {
     label: String,
     color: Color32,
     visible: bool,
+    stroke_width: Option<f32>,
+    line_style: PlotLineStyle,
     source: Option<Rc<dyn Fn(f64) -> Sample>>,
     domain: Option<[f64; 2]>,
     curve: Arc<SampledCurve>,
@@ -790,7 +802,7 @@ impl Plot {
         if i.is_none() && self.series.len() >= 12 {
             return Err(PlotError("at most twelve curve series"));
         }
-        let (visible, domain) = i
+        let (visible, domain, stroke_width, line_style) = i
             .map(|i| {
                 (
                     self.series[i].visible,
@@ -799,9 +811,11 @@ impl Plot {
                     } else {
                         None
                     },
+                    self.series[i].stroke_width,
+                    self.series[i].line_style,
                 )
             })
-            .unwrap_or((true, None));
+            .unwrap_or((true, None, None, PlotLineStyle::Solid));
         let status = if source.is_some() {
             PlotStatus::Sampling
         } else if curve.limited {
@@ -870,6 +884,8 @@ impl Plot {
             label: label.into(),
             color,
             visible,
+            stroke_width,
+            line_style,
             source,
             domain,
             curve,
@@ -1018,6 +1034,29 @@ impl Plot {
             .iter()
             .find(|s| s.key == key)
             .map(|s| s.curve.as_ref())
+    }
+    pub fn set_series_style(
+        &mut self,
+        key: &str,
+        stroke_width: Option<f32>,
+        line_style: PlotLineStyle,
+    ) -> Result<(), PlotError> {
+        if let Some(w) = stroke_width {
+            if !w.is_finite() || !(0.5..=12.).contains(&w) {
+                return Err(PlotError("invalid curve width"));
+            }
+        }
+        let s = self
+            .series
+            .iter_mut()
+            .find(|s| s.key == key)
+            .ok_or(PlotError("unknown curve"))?;
+        if s.stroke_width != stroke_width || s.line_style != line_style {
+            s.stroke_width = stroke_width;
+            s.line_style = line_style;
+            self.dirty = true;
+        }
+        Ok(())
     }
     pub fn set_annotations(&mut self, items: Vec<PlotAnnotation>) -> Result<(), PlotError> {
         if items.len() > 128

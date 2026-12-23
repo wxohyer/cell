@@ -206,11 +206,18 @@ impl PreviewCanvas {
             preview
                 .with_scene_mut(|scene| {
                     scene.with_widget_mut_preserving_structure(widget, |widget| {
+                        let key = curve.id.to_string();
                         cell_ui_eui::plot::set_saved_curve_legend(
                             widget,
-                            &curve.id.to_string(),
+                            &key,
                             &curve.label,
                             curve.color,
+                        )?;
+                        cell_ui_eui::plot::set_curve_style_from_dto(
+                            widget,
+                            &key,
+                            curve.stroke_width,
+                            curve.line_style,
                         )
                     })
                 })

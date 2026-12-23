@@ -8,6 +8,7 @@ use crate::{SemanticName, SemanticRef};
 #[serde(rename_all = "snake_case")]
 pub enum SemanticValueKind {
     Null,
+    #[serde(rename = "boolean")]
     Bool,
     Integer,
     Number,
@@ -21,6 +22,7 @@ pub enum SemanticValueKind {
 #[serde(rename_all = "snake_case", tag = "kind", content = "value")]
 pub enum SemanticValue {
     Null,
+    #[serde(rename = "boolean")]
     Bool(bool),
     Integer(i64),
     Number(f64),

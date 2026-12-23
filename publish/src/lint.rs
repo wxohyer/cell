@@ -1,0 +1,151 @@
+//! Non-blocking semantic lints computed during validate/publish without altering
+//! the fixed-schema scalar `PublicationReport` embedded in `.cellapp` outputs.
+
+use std::collections::BTreeSet;
+
+use blueprint_editor::{BlueprintDefinition, NodeTemplate};
+use db::AssetKind;
+use serde::Serialize;
+
+use crate::compile::CompiledRunInput;
+
+/// One non-blocking semantic warning reported alongside `validate` / `publish`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SemanticLintIssue {
+    pub severity: &'static str,
+    pub code: &'static str,
+    pub asset: db::AssetId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    pub message: String,
+}
+
+fn inline_definition<R>(
+    attachment: &blueprint_editor::BehaviorAttachment<R, cell_ui::UiBehaviorTarget>,
+) -> Option<&BlueprintDefinition> {
+    match &attachment.source {
+        blueprint_editor::BehaviorSource::Inline { definition } => Some(definition),
+        blueprint_editor::BehaviorSource::Shared { .. } => None,
+    }
+}
+
+/// Inspects the compiled frozen closure and emits non-blocking author-facing warnings.
+pub fn lint_compiled_input(compiled: &CompiledRunInput) -> Vec<SemanticLintIssue> {
+    let mut issues = Vec::new();
+    for (key, asset) in &compiled.frozen.assets {
+        match &asset.kind {
+            AssetKind::Custom(name) if name == "ui" => {
+                let adapter = ui_editor::UiProjectAdapter::new();
+                let Ok(doc) = adapter.decode_layout(&asset.bytes) else {
+                    continue;
+                };
+                let curve_targets: BTreeSet<_> = doc.plot_curves.iter().map(|c| c.target).collect();
+                let def = doc.attachment.as_ref().and_then(inline_definition);
+                let handler_targets: BTreeSet<_> = doc
+                    .attachment
+                    .as_ref()
+                    .zip(def)
+                    .map(|(att, def)| {
+                        def.handlers
+                            .iter()
+                            .filter_map(|h| h.target)
+                            .filter_map(|binding_id| att.slot.targets.get(&binding_id))
+                            .map(|t| t.node())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let has_plot_ops = def.is_some_and(|def| {
+                    def.graphs.iter().any(|g| {
+                        g.data.nodes.iter().any(|n| {
+                            matches!(n.template, NodeTemplate::HostCommand)
+                                && n.title.contains("plot")
+                        })
+                    })
+                });
+                for (node_id, node) in &doc.nodes {
+                    let target_label = if node.name.is_empty() {
+                        node_id.to_string()
+                    } else {
+                        format!("{} ({node_id})", node.name)
+                    };
+                    if node.tag == "Plot" && !curve_targets.contains(node_id) && !has_plot_ops {
+                        issues.push(SemanticLintIssue {
+                            severity: "warning",
+                            code: "plot_without_curves",
+                            asset: key.asset,
+                            target: Some(node_id.to_string()),
+                            message: format!("Plot `{target_label}` has no bound curves"),
+                        });
+                    } else if node.tag == "Slider" && !handler_targets.contains(node_id) {
+                        issues.push(SemanticLintIssue {
+                            severity: "warning",
+                            code: "slider_without_handler",
+                            asset: key.asset,
+                            target: Some(node_id.to_string()),
+                            message: format!(
+                                "Slider `{target_label}` has no attached event handler"
+                            ),
+                        });
+                    }
+                }
+                if let Some(def) = def {
+                    collect_unconnected_nodes(key.asset, def, &mut issues);
+                }
+            }
+            AssetKind::Blueprint => {
+                if let Ok(doc) = blueprint_editor::decode_program(&asset.bytes) {
+                    if let blueprint_editor::BehaviorSource::Inline { definition } =
+                        &doc.attachment.source
+                    {
+                        collect_unconnected_nodes(key.asset, definition, &mut issues);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    issues
+}
+
+fn collect_unconnected_nodes(
+    asset: db::AssetId,
+    definition: &BlueprintDefinition,
+    issues: &mut Vec<SemanticLintIssue>,
+) {
+    for graph in &definition.graphs {
+        let mut connected = BTreeSet::new();
+        for conn in &graph.data.connections {
+            connected.insert(conn.from_node);
+            connected.insert(conn.to_node);
+        }
+        let isolated: Vec<String> = graph
+            .data
+            .nodes
+            .iter()
+            .filter(|node| !connected.contains(&node.id) && !node.template.is_event_entry())
+            .map(|node| node.id.to_string())
+            .collect();
+        if !isolated.is_empty() {
+            let preview = if isolated.len() > 8 {
+                format!(
+                    "{} (+{} more)",
+                    isolated[..8].join(", "),
+                    isolated.len() - 8
+                )
+            } else {
+                isolated.join(", ")
+            };
+            issues.push(SemanticLintIssue {
+                severity: "warning",
+                code: "unconnected_blueprint_nodes",
+                asset,
+                target: Some(graph.id.to_string()),
+                message: format!(
+                    "Graph `{}` has {} unconnected node(s): {preview}",
+                    graph.name,
+                    isolated.len()
+                ),
+            });
+        }
+    }
+}

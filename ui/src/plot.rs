@@ -102,6 +102,21 @@ pub fn numeric_function_candidates(
     })
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlotLineStyle {
+    #[default]
+    Solid,
+    Dashed,
+    Dotted,
+}
+
+impl PlotLineStyle {
+    pub const fn is_solid(&self) -> bool {
+        matches!(self, Self::Solid)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlotCurveBinding<I = PlotSeriesId> {
@@ -119,6 +134,10 @@ pub struct PlotCurveBinding<I = PlotSeriesId> {
     pub label: String,
     pub color: [f32; 4],
     pub domain: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<f32>,
+    #[serde(default, skip_serializing_if = "PlotLineStyle::is_solid")]
+    pub line_style: PlotLineStyle,
 }
 /// A confirmed editor intent has all curve fields but no persistent SeriesId.
 /// The Project command assigns that identity on the original author source.
@@ -133,6 +152,9 @@ impl<I> PlotCurveBinding<I> {
                 .color
                 .iter()
                 .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
+            || self
+                .stroke_width
+                .is_some_and(|w| !w.is_finite() || !(0.5..=12.0).contains(&w))
             || self.domain.is_some_and(|r| {
                 !r.iter().all(|v| v.is_finite() && v.abs() <= 1e150)
                     || r[0] >= r[1]

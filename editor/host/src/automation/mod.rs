@@ -28,7 +28,7 @@ pub mod runtime_protocol;
 pub mod runtime_schema;
 pub use runtime_protocol::{
     RuntimeAccess, RuntimeInstanceRef, RuntimeIntent, RuntimeObjectRef, RuntimeOwnerRef,
-    RuntimeUiAction, RuntimeUiScalar,
+    RuntimePointerButton, RuntimeUiAction, RuntimeUiScalar,
 };
 pub mod schema;
 pub mod screenshot_protocol;

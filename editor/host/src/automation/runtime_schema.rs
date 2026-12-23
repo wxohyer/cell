@@ -43,7 +43,14 @@ pub fn target() -> Value {
 }
 pub fn action() -> Value {
     let scalar = json!({"oneOf":[object(json!({"kind":{"const":"boolean"},"value":{"type":"boolean"}}),&["kind","value"]),object(json!({"kind":{"const":"integer"},"value":{"type":"integer","minimum":-9_007_199_254_740_991_i64,"maximum":9_007_199_254_740_991_i64}}),&["kind","value"]),object(json!({"kind":{"const":"number"},"value":{"type":"number"}}),&["kind","value"])]});
-    json!({"oneOf":[object(json!({"action":{"enum":["focus","activate","submit","toggle","scroll_into_view"]}}),&["action"]),object(json!({"action":{"const":"set_text"},"value":{"type":"string","maxLength":16384}}),&["action","value"]),object(json!({"action":{"const":"set_value"},"value":scalar}),&["action","value"])]})
+    let point2 = json!({"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2});
+    json!({"oneOf":[
+        object(json!({"action":{"enum":["focus","activate","submit","toggle","scroll_into_view"]}}),&["action"]),
+        object(json!({"action":{"const":"set_text"},"value":{"type":"string","maxLength":16384}}),&["action","value"]),
+        object(json!({"action":{"const":"set_value"},"value":scalar}),&["action","value"]),
+        object(json!({"action":{"const":"pointer_drag"},"from":point2,"to":point2,"button":{"enum":["primary","secondary","middle"]},"steps":{"type":"integer","minimum":1,"maximum":32}}),&["action","from","to"]),
+        object(json!({"action":{"const":"pointer_wheel"},"position":{"oneOf":[point2,{"type":"null"}]},"delta":point2}),&["action","delta"])
+    ]})
 }
 pub fn inputs() -> Vec<(&'static str, &'static str, Value, bool)> {
     let run = typed_id::<blueprint::RunId>();

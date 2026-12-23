@@ -548,7 +548,7 @@ fn slot_value_to_semantic(value: &Value) -> Result<SemanticValue, BridgeError> {
             .is_some_and(|k| {
                 matches!(
                     k,
-                    "null" | "bool" | "integer" | "number" | "text" | "list" | "object" | "reference"
+                    "null" | "boolean" | "integer" | "number" | "text" | "list" | "object" | "reference"
                 )
             })
             && (obj.contains_key("value") || obj.get("kind").and_then(Value::as_str) == Some("null"));

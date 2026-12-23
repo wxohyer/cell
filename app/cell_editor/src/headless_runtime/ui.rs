@@ -11,6 +11,8 @@ fn action_name(action: crate::runtime_ui_host::RuntimeUiAutomationActionKind) ->
         Toggle => "toggle",
         SetValue => "set_value",
         ScrollIntoView => "scroll_into_view",
+        PointerDrag => "pointer_drag",
+        PointerWheel => "pointer_wheel",
     }
 }
 impl HeadlessRuntime {
@@ -196,6 +198,8 @@ impl HeadlessRuntime {
             RuntimeUiAction::Toggle => "toggle",
             RuntimeUiAction::SetValue { .. } => "set_value",
             RuntimeUiAction::ScrollIntoView => "scroll_into_view",
+            RuntimeUiAction::PointerDrag { .. } => "pointer_drag",
+            RuntimeUiAction::PointerWheel { .. } => "pointer_wheel",
         };
         if !node
             .actions
@@ -222,6 +226,24 @@ impl HeadlessRuntime {
                 A::Focus
             }
             RuntimeUiAction::ScrollIntoView => A::ScrollIntoView,
+            RuntimeUiAction::PointerWheel { position, delta } => A::PointerWheel { position, delta },
+            RuntimeUiAction::PointerDrag {
+                from,
+                to,
+                button,
+                steps,
+            } => A::PointerDrag {
+                from,
+                to,
+                button: match button {
+                    crate::automation::RuntimePointerButton::Primary => eui::PointerButton::Primary,
+                    crate::automation::RuntimePointerButton::Secondary => {
+                        eui::PointerButton::Secondary
+                    }
+                    crate::automation::RuntimePointerButton::Middle => eui::PointerButton::Middle,
+                },
+                steps,
+            },
             action => {
                 if self.focused.is_none() {
                     live.host
@@ -246,7 +268,10 @@ impl HeadlessRuntime {
                         RuntimeUiScalar::Integer(v) => eui::UiValue::Number(v as f64),
                         RuntimeUiScalar::Number(v) => eui::UiValue::Number(v),
                     }),
-                    RuntimeUiAction::Focus | RuntimeUiAction::ScrollIntoView => unreachable!(),
+                    RuntimeUiAction::Focus
+                    | RuntimeUiAction::ScrollIntoView
+                    | RuntimeUiAction::PointerDrag { .. }
+                    | RuntimeUiAction::PointerWheel { .. } => unreachable!(),
                 }
             }
         };

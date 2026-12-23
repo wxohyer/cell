@@ -12,6 +12,8 @@ pub enum RuntimeUiAutomationActionKind {
     Toggle,
     SetValue,
     ScrollIntoView,
+    PointerDrag,
+    PointerWheel,
 }
 #[derive(Clone, PartialEq)]
 pub enum RuntimeUiAutomationAction {
@@ -22,6 +24,16 @@ pub enum RuntimeUiAutomationAction {
     Toggle,
     SetValue(UiValue),
     ScrollIntoView,
+    PointerDrag {
+        from: [f32; 2],
+        to: [f32; 2],
+        button: eui::PointerButton,
+        steps: u8,
+    },
+    PointerWheel {
+        position: Option<[f32; 2]>,
+        delta: [f32; 2],
+    },
 }
 impl fmt::Debug for RuntimeUiAutomationAction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -29,6 +41,23 @@ impl fmt::Debug for RuntimeUiAutomationAction {
             Self::SetText(_) => f.write_str("SetText(<redacted>)"),
             Self::SetValue(UiValue::Text(_)) => f.write_str("SetValue(<redacted>)"),
             Self::SetValue(value) => f.debug_tuple("SetValue").field(value).finish(),
+            Self::PointerDrag {
+                from,
+                to,
+                button,
+                steps,
+            } => f
+                .debug_struct("PointerDrag")
+                .field("from", from)
+                .field("to", to)
+                .field("button", button)
+                .field("steps", steps)
+                .finish(),
+            Self::PointerWheel { position, delta } => f
+                .debug_struct("PointerWheel")
+                .field("position", position)
+                .field("delta", delta)
+                .finish(),
             other => f.write_str(match other {
                 Self::Focus => "Focus",
                 Self::Activate => "Activate",
@@ -50,6 +79,8 @@ impl RuntimeUiAutomationAction {
             Self::Toggle => RuntimeUiAutomationActionKind::Toggle,
             Self::SetValue(_) => RuntimeUiAutomationActionKind::SetValue,
             Self::ScrollIntoView => RuntimeUiAutomationActionKind::ScrollIntoView,
+            Self::PointerDrag { .. } => RuntimeUiAutomationActionKind::PointerDrag,
+            Self::PointerWheel { .. } => RuntimeUiAutomationActionKind::PointerWheel,
         }
     }
 }
@@ -269,6 +300,15 @@ impl<R: Clone> RuntimeUiInstance<R> {
                 if d.focusable {
                     actions.push(RuntimeUiAutomationActionKind::Focus);
                 }
+                if matches!(
+                    state.tag.as_str(),
+                    "Plot" | "Slider" | "ScrollView" | "ColorPicker" | "Splitter"
+                ) {
+                    actions.push(RuntimeUiAutomationActionKind::PointerDrag);
+                }
+                if matches!(state.tag.as_str(), "Plot" | "ScrollView") {
+                    actions.push(RuntimeUiAutomationActionKind::PointerWheel);
+                }
                 match state.tag.as_str() {
                     "Button" if d.semantics.actions.contains(&SemanticsActionKind::Activate) => {
                         actions.push(RuntimeUiAutomationActionKind::Activate)
@@ -481,6 +521,125 @@ impl<R: Clone> RuntimeUiInstance<R> {
                     "runtime.value",
                     "typed input does not match runtime widget",
                 ));
+            }
+            RuntimeUiAutomationAction::PointerWheel { position, delta } => {
+                if !delta.iter().all(|v| v.is_finite())
+                    || position
+                        .as_ref()
+                        .is_some_and(|p| !p.iter().all(|v| v.is_finite()))
+                {
+                    return Err(error(
+                        "runtime.value",
+                        "pointer_wheel coordinates and delta must be finite",
+                    ));
+                }
+                let target_pos = match position {
+                    Some([x, y]) => Vec2::new(node.bounds.min.x + x, node.bounds.min.y + y),
+                    None => Vec2::new(
+                        (node.clip.min.x + node.clip.max.x) * 0.5,
+                        (node.clip.min.y + node.clip.max.y) * 0.5,
+                    ),
+                };
+                self.retire_automation_input()?;
+                return self.update_input(
+                    self.viewport,
+                    UiInput {
+                        window_focused: Some(true),
+                        pointer: Some(eui::PointerState {
+                            position: target_pos,
+                            pressed: false,
+                            released: false,
+                        }),
+                        scroll_delta: Vec2::new(delta[0], delta[1]),
+                        ..Default::default()
+                    },
+                    None,
+                    None,
+                    self.input_lease(),
+                    false,
+                );
+            }
+            RuntimeUiAutomationAction::PointerDrag {
+                from,
+                to,
+                button,
+                steps,
+            } => {
+                if !from.iter().chain(to.iter()).all(|v| v.is_finite()) || !(1..=32).contains(&steps)
+                {
+                    return Err(error(
+                        "runtime.value",
+                        "pointer_drag coordinates must be finite and steps in 1..=32",
+                    ));
+                }
+                let start = Vec2::new(node.bounds.min.x + from[0], node.bounds.min.y + from[1]);
+                let end = Vec2::new(node.bounds.min.x + to[0], node.bounds.min.y + to[1]);
+                self.retire_automation_input()?;
+                let lease = self.input_lease();
+                let mut down = UiInput {
+                    window_focused: Some(true),
+                    pointer: Some(eui::PointerState {
+                        position: start,
+                        pressed: button == eui::PointerButton::Primary,
+                        released: false,
+                    }),
+                    ..Default::default()
+                };
+                match button {
+                    eui::PointerButton::Primary => down.pointer_pressed = true,
+                    eui::PointerButton::Secondary => down.secondary_pointer_pressed = true,
+                    eui::PointerButton::Middle => down.middle_pointer = Some(true),
+                }
+                let combined = self.update_input(self.viewport, down, None, None, lease, false)?;
+                let mut mesh_changed = combined.frame.mesh_changed;
+                let mut wheel_consumed = combined.frame.wheel_consumed;
+                let mut events = combined.events;
+                for i in 1..=steps {
+                    let t = i as f32 / steps as f32;
+                    let pos = Vec2::new(start.x + (end.x - start.x) * t, start.y + (end.y - start.y) * t);
+                    let step = self.update_input(
+                        self.viewport,
+                        UiInput {
+                            window_focused: Some(true),
+                            pointer: Some(eui::PointerState {
+                                position: pos,
+                                pressed: button == eui::PointerButton::Primary,
+                                released: false,
+                            }),
+                            ..Default::default()
+                        },
+                        None,
+                        None,
+                        lease,
+                        false,
+                    )?;
+                    mesh_changed |= step.frame.mesh_changed;
+                    wheel_consumed |= step.frame.wheel_consumed;
+                    events.extend(step.events);
+                }
+                let mut up = UiInput {
+                    window_focused: Some(true),
+                    pointer: Some(eui::PointerState {
+                        position: end,
+                        pressed: false,
+                        released: button == eui::PointerButton::Primary,
+                    }),
+                    ..Default::default()
+                };
+                if button == eui::PointerButton::Secondary {
+                    up.secondary_pointer_released = true;
+                } else if button == eui::PointerButton::Middle {
+                    up.middle_pointer = Some(false);
+                }
+                let mut final_step =
+                    self.update_input(self.viewport, up, None, None, lease, false)?;
+                mesh_changed |= final_step.frame.mesh_changed;
+                wheel_consumed |= final_step.frame.wheel_consumed;
+                events.extend(final_step.events);
+                final_step.frame.mesh_changed = mesh_changed;
+                final_step.frame.wheel_consumed = wheel_consumed;
+                final_step.events = events;
+                return Ok(final_step);
             }
             RuntimeUiAutomationAction::Submit => {
                 if self.scene().focused_widget() != Some(widget) {

@@ -40,6 +40,10 @@ const PAGE_INCLUDES: &[(&str, &str)] = &[
     ("pages/viewport_tools.eui.xml", include_str!("../ui/pages/viewport_tools.eui.xml")),
     ("pages/console_project.eui.xml", include_str!("../ui/pages/console_project.eui.xml")),
     ("pages/labs_vectors_formulas.eui.xml", include_str!("../ui/pages/labs_vectors_formulas.eui.xml")),
+    ("pages/grid_tree.eui.xml", include_str!("../ui/pages/grid_tree.eui.xml")),
+    ("pages/math_formula.eui.xml", include_str!("../ui/pages/math_formula.eui.xml")),
+    ("pages/border_beam.eui.xml", include_str!("../ui/pages/border_beam.eui.xml")),
+    ("pages/svg_vector.eui.xml", include_str!("../ui/pages/svg_vector.eui.xml")),
 ];
 
 /// 返回内置图标包中的图标总数（供运行时批量切换预览尺寸等使用）。
@@ -84,7 +88,7 @@ fn icon_category_label(category: &str) -> String {
 fn build_sidebar_xml() -> String {
     let mut xml = String::with_capacity(4096);
     xml.push_str(
-        r#"<Collapse id="sidebar-navigation" class="sidebar-collapse" accordion="false" bordered="false">"#,
+        r#"<Collapse id="sidebar-navigation" class="sidebar-collapse" accordion="false" bordered="false" slot-width="100%">"#,
     );
     xml.push('\n');
     for cat in CATEGORIES {
@@ -108,7 +112,7 @@ fn build_sidebar_xml() -> String {
                 PageStatus::Ready => {
                     let slug = route_slug(entry.route);
                     xml.push_str(&format!(
-                        r#"      <Button id="nav-btn-{slug}" class="nav-item-btn" type="text" text="{} {}" on-click="nav:{}"/>"#,
+                        r#"      <Button id="nav-btn-{slug}" class="nav-item-btn" type="text" text="{} {}" on-click="nav:{}" slot-width="100%"/>"#,
                         xml_escape(entry.title_zh),
                         xml_escape(entry.title_en),
                         entry.route
@@ -117,7 +121,7 @@ fn build_sidebar_xml() -> String {
                 }
                 PageStatus::Planned => {
                     xml.push_str(&format!(
-                        r#"      <Button class="nav-item-planned" type="text" disabled="true" text="{} · 规划中"/>"#,
+                        r#"      <Button class="nav-item-planned" type="text" disabled="true" text="{} · 规划中" slot-width="100%"/>"#,
                         xml_escape(entry.title_zh)
                     ));
                     xml.push('\n');
@@ -155,8 +159,9 @@ fn build_icon_gallery_xml() -> String {
   <VBox class="demo-card-inner">
     <HBox class="icon-cat-header">
       <Label class="demo-card-title" text="{cat_label}"/>
-      <Label class="muted-text" text="{count} 个图标 · 点击名称复制完整 path"/>
+      <Label class="muted-text" text="· {count} 个图标"/>
     </HBox>
+    <Divider orientation="horizontal"/>
     <WrapBox id="icon-wrap-{cat_slug}" class="icon-wrap-grid">
 "#
         ));

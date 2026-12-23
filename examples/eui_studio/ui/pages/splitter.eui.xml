@@ -13,7 +13,7 @@
           <Label class="page-title-en" text="Splitter"/>
           <Label class="status-pill-ready" text="已就绪"/>
         </HBox>
-        <Label class="page-subtitle" text="支持水平/垂直方向、嵌套分栏、拖拽实时或延迟（lazy）调整比例以及一键折叠面板。"/>
+        <Label class="page-subtitle" text="参考 ui_showcase 完整补齐：水平/垂直方向、嵌套 IDE 分栏、lazy 延迟提交、折叠箭头策略与禁用分隔条。"/>
       </VBox>
 
       <Label class="section-heading" text="代码演示"/>
@@ -23,7 +23,7 @@
             <VBox class="demo-card-inner">
               <VBox class="demo-card-header">
                 <Label class="demo-card-title" text="水平三栏与可折叠侧板"/>
-                <Label class="demo-card-desc" text="设置 collapsible=&quot;true&quot; 与 collapse-icons=&quot;always&quot;，支持拖拽与快捷收起。"/>
+                <Label class="demo-card-desc" text="collapsible=&quot;true&quot; 与 collapse-icons=&quot;always&quot; 支持一键收起与恢复。"/>
               </VBox>
               <SizeBox height="220">
                 <Splitter id="demo-splitter-h" orientation="horizontal" collapse-icons="always">
@@ -57,11 +57,6 @@
                 <Label class="muted-text" text="点击分隔条上的折叠箭头可快速收起/恢复"/>
                 <Button type="text" size="small" text="复制 XML" on-click="copy:splitter-basic"/>
               </HBox>
-              <Collapse class="code-collapse" accordion="false" bordered="false">
-                <CollapseItem key="code-split-h" label="查看代码" extra="XML">
-                  <Label class="code-block" text="&lt;Splitter orientation=&quot;horizontal&quot; collapse-icons=&quot;always&quot;&gt;&#10;  &lt;SplitterPanel default-size=&quot;30%&quot; min=&quot;80&quot; collapsible=&quot;true&quot;&gt;...&lt;/SplitterPanel&gt;&#10;  &lt;SplitterPanel default-size=&quot;70%&quot;&gt;...&lt;/SplitterPanel&gt;&#10;&lt;/Splitter&gt;"/>
-                </CollapseItem>
-              </Collapse>
             </VBox>
           </Frame>
         </SizeBox>
@@ -71,7 +66,7 @@
             <VBox class="demo-card-inner">
               <VBox class="demo-card-header">
                 <Label class="demo-card-title" text="垂直分栏与延迟拖拽 (lazy)"/>
-                <Label class="demo-card-desc" text="orientation=&quot;vertical&quot; 搭配 lazy=&quot;true&quot;，拖拽松手后再重排重绘子视图。"/>
+                <Label class="demo-card-desc" text="lazy=&quot;true&quot; 拖拽时只显示候选预览线，松手提交重排。"/>
               </VBox>
               <SizeBox height="220">
                 <Splitter id="demo-splitter-v" orientation="vertical" lazy="true">
@@ -94,9 +89,52 @@
                 </Splitter>
               </SizeBox>
               <HBox class="demo-footer">
-                <Label class="muted-text" text="也支持在 SplitterPanel 内嵌套另一个 Splitter"/>
+                <Label class="muted-text" text="拖动过程中按 Escape 可取消"/>
                 <Button type="text" size="small" text="复制 XML" on-click="copy:splitter-lazy"/>
               </HBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wide">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="嵌套 IDE 分栏与固定不可调面板"/>
+                <Label class="demo-card-desc" text="左栏固定不可调宽（resizable=&quot;false&quot;），右侧嵌入垂直 Splitter 形成完整工作区。"/>
+              </VBox>
+              <SizeBox height="260">
+                <Splitter id="demo-splitter-nested" orientation="horizontal" collapse-icons="auto">
+                  <SplitterPanel default-size="22%" min="100" resizable="false">
+                    <Frame class="demo-dock-pane">
+                      <VBox class="demo-card-header">
+                        <Label class="demo-card-title" text="固定资源栏"/>
+                        <Label class="muted-text" text="resizable=false"/>
+                      </VBox>
+                    </Frame>
+                  </SplitterPanel>
+                  <SplitterPanel default-size="78%" min="220">
+                    <Splitter orientation="vertical">
+                      <SplitterPanel default-size="62%" min="80">
+                        <Frame class="demo-dock-center">
+                          <VBox class="demo-card-header">
+                            <Label class="demo-card-title" text="嵌套主编辑器视口 (62%)"/>
+                            <TextInput class="input-demo" text="保留这段输入 · retained content"/>
+                          </VBox>
+                        </Frame>
+                      </SplitterPanel>
+                      <SplitterPanel default-size="38%" min="64" collapsible="true">
+                        <Frame class="demo-dock-pane">
+                          <VBox class="demo-card-header">
+                            <Label class="demo-card-title" text="嵌套底部输出面板 (38%)"/>
+                            <Label class="muted-text" text="可拖动、可折叠"/>
+                          </VBox>
+                        </Frame>
+                      </SplitterPanel>
+                    </Splitter>
+                  </SplitterPanel>
+                </Splitter>
+              </SizeBox>
             </VBox>
           </Frame>
         </SizeBox>
@@ -107,7 +145,7 @@
         <VBox class="api-body">
           <Descriptions title="&lt;Splitter&gt; 与 &lt;SplitterPanel&gt; 属性" column="1" bordered="true" size="small">
             <DescriptionItem key="orientation" label="orientation" text="分栏方向 · horizontal | vertical（默认 horizontal）"/>
-            <DescriptionItem key="lazy" label="lazy" text="延迟提交模式（松手后再更新尺寸）· bool"/>
+            <DescriptionItem key="lazy" label="lazy" text="延迟提交模式（松手后再更新尺寸，Escape 取消）· bool"/>
             <DescriptionItem key="collapse-icons" label="collapse-icons" text="折叠按钮显示策略 · auto | always | hidden"/>
             <DescriptionItem key="panel" label="SplitterPanel" text="default-size / size（px 或 %）、min、max、resizable、collapsible"/>
           </Descriptions>

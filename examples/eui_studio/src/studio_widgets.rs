@@ -1,0 +1,335 @@
+//! EUI Studio 专属演示控件注册：
+//! - `StudioTreeGrid`：包装正式 `eui::TreeGrid`，提供场景层级 / 资源树的多列虚拟表格演示。
+//! - `StudioSvgGallery`：加载 `ui_showcase` 同款 SVG 样本并通过 `cell_graphics::svg::SvgDocument` 实时矢量渲染。
+
+use std::{any::Any, sync::Arc};
+
+use cell_graphics::{
+    svg::{SvgDocument, VectorGeometry},
+    vector_cache::VectorCache,
+};
+use cell_icons::IconRef;
+use eui::{
+    DeclarativeError, Renderer, StrokeStyle, Theme, TreeGrid, TreeGridColumn, TreeGridRow,
+    TreeGridRowId, Widget, WidgetFactoryRegistry, WidgetId, WidgetInvalidation, WidgetRef,
+};
+use math::{Color32, CornerRadii, Rect, Vec2};
+use uuid::Uuid;
+
+const SVG_SAMPLES: &[(&str, &str, &[u8])] = &[
+    (
+        "hole",
+        "孔洞 · evenodd",
+        include_bytes!("../../eui/ui_showcase/assets/svg/hole.svg"),
+    ),
+    (
+        "open-fill",
+        "开放路径填充",
+        include_bytes!("../../eui/ui_showcase/assets/svg/open-fill.svg"),
+    ),
+    (
+        "arcs",
+        "圆弧路径",
+        include_bytes!("../../eui/ui_showcase/assets/svg/arcs.svg"),
+    ),
+    (
+        "transforms",
+        "组合变换",
+        include_bytes!("../../eui/ui_showcase/assets/svg/transforms.svg"),
+    ),
+    (
+        "stroke",
+        "圆角描边",
+        include_bytes!("../../eui/ui_showcase/assets/svg/stroke.svg"),
+    ),
+    (
+        "gradient",
+        "线性渐变",
+        include_bytes!("../../eui/ui_showcase/assets/svg/gradient.svg"),
+    ),
+    (
+        "radial",
+        "径向渐变 · 偏心",
+        include_bytes!("../../eui/ui_showcase/assets/svg/radial-gradient.svg"),
+    ),
+    (
+        "inline-style",
+        "内联样式",
+        include_bytes!("../../eui/ui_showcase/assets/svg/inline-style.svg"),
+    ),
+];
+
+/// 向声明式工厂注册 `StudioTreeGrid` 与 `StudioSvgGallery`。
+pub fn register_studio_factories(registry: &mut WidgetFactoryRegistry) -> Result<(), DeclarativeError> {
+    registry.register("StudioTreeGrid", |_, _| Ok(Box::new(build_demo_tree_grid())))?;
+    registry.register("StudioSvgGallery", |_, _| {
+        Ok(Box::new(StudioSvgGallery::new()))
+    })?;
+    Ok(())
+}
+
+fn rid(seed: u128) -> TreeGridRowId {
+    TreeGridRowId::from_u128(0xE015_70D1_0000_0000_0000_0000_0000_0000 + seed)
+}
+
+fn build_demo_tree_grid() -> TreeGrid {
+    let mut grid = TreeGrid::new(vec![
+        TreeGridColumn::new("节点 / 资产名称", 260.0).with_min_width(140.0),
+        TreeGridColumn::new("类型", 130.0).with_min_width(80.0),
+        TreeGridColumn::new("状态 / 尺寸", 140.0).with_min_width(80.0),
+        TreeGridColumn::new("最近修改", 130.0).with_min_width(80.0),
+    ]);
+
+    let scene = rid(1);
+    let cam = rid(2);
+    let rig = rid(3);
+    let light = rid(4);
+    let geo = rid(5);
+    let hero = rid(6);
+    let plane = rid(7);
+    let ui_root = rid(8);
+    let hud = rid(9);
+    let chart = rid(10);
+    let mats = rid(11);
+    let glass = rid(12);
+    let metal = rid(13);
+
+    let rows = vec![
+        TreeGridRow::new(scene, ["MainScene", "Scene", "12 节点", "刚刚"])
+            .with_icon(IconRef::from_static("cell/navigation/folder"))
+            .with_expanded(true)
+            .with_emphasis(true),
+        TreeGridRow::new(cam, ["MainCamera", "Camera", "FOV 60°", "2 分钟前"])
+            .with_parent(scene)
+            .with_icon(IconRef::from_static("cell/widgets/dock-panel"))
+            .with_hover_action("focus", IconRef::from_static("cell/menu/sparkles")),
+        TreeGridRow::new(rig, ["OrbitRig", "Controller", "已启用", "5 分钟前"])
+            .with_parent(cam)
+            .with_icon(IconRef::from_static("cell/editor/settings")),
+        TreeGridRow::new(light, ["SunLight", "DirectionalLight", "3.2 lx", "10 分钟前"])
+            .with_parent(scene)
+            .with_icon(IconRef::from_static("cell/menu/sparkles")),
+        TreeGridRow::new(geo, ["Geometry", "Group", "2 网格", "18 分钟前"])
+            .with_parent(scene)
+            .with_icon(IconRef::from_static("cell/navigation/folder"))
+            .with_expanded(true),
+        TreeGridRow::new(hero, ["HeroSphere", "Mesh", "24.8 KB", "18 分钟前"])
+            .with_parent(geo)
+            .with_icon(IconRef::from_static("cell/widgets/frame")),
+        TreeGridRow::new(plane, ["GroundPlane", "Mesh", "4.2 KB", "32 分钟前"])
+            .with_parent(geo)
+            .with_icon(IconRef::from_static("cell/menu/grid-2x2")),
+        TreeGridRow::new(ui_root, ["OverlayUI", "Canvas", "2 面板", "刚刚"])
+            .with_icon(IconRef::from_static("cell/navigation/folder"))
+            .with_expanded(true),
+        TreeGridRow::new(hud, ["TelemetryHUD", "Frame", "Auto", "刚刚"])
+            .with_parent(ui_root)
+            .with_icon(IconRef::from_static("cell/widgets/frame")),
+        TreeGridRow::new(chart, ["LivePlot", "Plot", "60 Hz", "刚刚"])
+            .with_parent(ui_root)
+            .with_icon(IconRef::from_static("cell/widgets/slider")),
+        TreeGridRow::new(mats, ["Materials", "Library", "2 材质", "1 小时前"])
+            .with_icon(IconRef::from_static("cell/navigation/folder"))
+            .with_expanded(false),
+        TreeGridRow::new(glass, ["FrostedGlass", "PBR", "1.4 KB", "1 小时前"])
+            .with_parent(mats)
+            .with_icon(IconRef::from_static("cell/editor/design")),
+        TreeGridRow::new(metal, ["BrushedAlu", "PBR", "2.1 KB", "1 小时前"])
+            .with_parent(mats)
+            .with_icon(IconRef::from_static("cell/editor/design")),
+    ];
+
+    grid.set_rows(rows).expect("demo TreeGrid rows are valid");
+    grid
+}
+
+struct ParsedSample {
+    label: &'static str,
+    geometry: Option<Arc<VectorGeometry>>,
+    error: Option<String>,
+}
+
+/// 渲染 `ui_showcase` 同款 SVG 矢量样本网格的演示控件，支持缩放倍率切换。
+pub struct StudioSvgGallery {
+    id: WidgetId,
+    bounds: Rect,
+    theme: Theme,
+    samples: Vec<ParsedSample>,
+    zoom: f32,
+    dirty: bool,
+    layout_dirty: bool,
+}
+
+impl StudioSvgGallery {
+    pub fn new() -> Self {
+        let mut cache = VectorCache::new(4 * 1024 * 1024);
+        let mut samples = Vec::with_capacity(SVG_SAMPLES.len());
+        for (_, label, bytes) in SVG_SAMPLES {
+            match SvgDocument::parse(bytes, 1024 * 1024) {
+                Ok(doc) => match cache.prepare(&Arc::new(doc), 2.0, false) {
+                    Ok(geom) => samples.push(ParsedSample {
+                        label,
+                        geometry: Some(geom),
+                        error: None,
+                    }),
+                    Err(err) => samples.push(ParsedSample {
+                        label,
+                        geometry: None,
+                        error: Some(err.to_string()),
+                    }),
+                },
+                Err(err) => samples.push(ParsedSample {
+                    label,
+                    geometry: None,
+                    error: Some(err.to_string()),
+                }),
+            }
+        }
+        Self {
+            id: Uuid::new_v4(),
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            theme: Theme::default(),
+            samples,
+            zoom: 1.0,
+            dirty: true,
+            layout_dirty: true,
+        }
+    }
+
+    pub fn set_zoom(&mut self, zoom: f32) {
+        let next = zoom.clamp(0.5, 4.0);
+        if (self.zoom - next).abs() > f32::EPSILON {
+            self.zoom = next;
+            self.dirty = true;
+        }
+    }
+
+    pub fn zoom(&self) -> f32 {
+        self.zoom
+    }
+}
+
+impl Default for StudioSvgGallery {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Widget for StudioSvgGallery {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::new(820.0, 396.0)
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let width = max_size.x.min(1040.0).max(320.0);
+        let height = 396.0;
+        let rect = Rect::from_min_max(origin, origin + Vec2::new(width, height));
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.dirty = true;
+        }
+        self.layout_dirty = false;
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        let palette = self.theme.palette;
+        let cols = 4usize;
+        let gap = 14.0;
+        let card_w = ((self.bounds.width() - gap * (cols as f32 - 1.0)) / cols as f32).max(120.0);
+        let card_h = 188.0;
+
+        for (idx, sample) in self.samples.iter().enumerate() {
+            let col = idx % cols;
+            let row = idx / cols;
+            let min = Vec2::new(
+                self.bounds.min.x + col as f32 * (card_w + gap),
+                self.bounds.min.y + row as f32 * (card_h + gap),
+            );
+            let card = Rect::from_min_max(min, min + Vec2::new(card_w, card_h));
+            renderer.draw_rounded_rect(
+                card,
+                CornerRadii::same(8.0),
+                Some(palette.surface),
+                Some(StrokeStyle::new(palette.border, 1.0)),
+            );
+
+            let stage = Rect::from_min_max(
+                Vec2::new(card.min.x + 12.0, card.min.y + 12.0),
+                Vec2::new(card.max.x - 12.0, card.max.y - 44.0),
+            );
+            renderer.draw_rounded_rect(
+                stage,
+                CornerRadii::same(6.0),
+                Some(palette.field),
+                Some(StrokeStyle::new(palette.border, 0.5)),
+            );
+
+            if let Some(geom) = &sample.geometry {
+                let base_edge = stage.width().min(stage.height()) * 0.72;
+                let edge = base_edge * self.zoom;
+                let center = (stage.min + stage.max) * 0.5;
+                let draw_rect =
+                    Rect::from_min_max(center - Vec2::splat(edge * 0.5), center + Vec2::splat(edge * 0.5));
+                renderer.push_clip(stage);
+                renderer.draw_vector(geom, draw_rect, Color32::white());
+                renderer.pop_clip();
+            } else if let Some(err) = &sample.error {
+                renderer.draw_text(
+                    stage.min + Vec2::new(8.0, 12.0),
+                    err,
+                    palette.danger,
+                    11.0,
+                    Some(stage.width() - 16.0),
+                );
+            }
+
+            renderer.draw_text(
+                Vec2::new(card.min.x + 12.0, card.max.y - 28.0),
+                sample.label,
+                palette.text,
+                12.0,
+                Some(card.width() - 24.0),
+            );
+        }
+    }
+
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.layout_dirty = false;
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        self.theme = *theme;
+        self.dirty = true;
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+/// 保持编译期检查：`StudioSvgGallery` 实现 `WidgetRef` 装箱接口。
+#[allow(dead_code)]
+fn _assert_boxed(_: WidgetRef) {}

@@ -24,21 +24,40 @@
         </VBox>
       </Frame>
 
-      <HBox class="demo-footer">
-        <Label class="section-heading" text="全部内置图标分类画廊（cell_icons::builtin · WrapBox 自动换行）"/>
-        <SegmentedControl id="icon-size-selector" size="small" shape="round" selected="1">
-          <Item key="16" text="16px"/>
-          <Item key="20" text="20px"/>
-          <Item key="24" text="24px"/>
-          <Item key="32" text="32px"/>
-        </SegmentedControl>
-        <Label class="demo-state-readout" bind="demo.icon.selected"/>
-      </HBox>
+      <VBox class="icon-gallery-header">
+        <Label class="section-heading" text="全部内置图标分类画廊"/>
+        <HBox class="icon-toolbar">
+          <SegmentedControl id="icon-size-selector" size="small" shape="round" selected="1">
+            <Item key="16" text="16px"/>
+            <Item key="20" text="20px"/>
+            <Item key="24" text="24px"/>
+            <Item key="32" text="32px"/>
+          </SegmentedControl>
+          <Label class="demo-state-readout" bind="demo.icon.selected"/>
+        </HBox>
+      </VBox>
 
       <!-- 全量分类图标画廊：每个分类内部使用 WrapBox 自动换行，点击图标按钮复制完整 icon-ref 路径 -->
       <VBox class="icon-categories-stack">
         <!--__ICON_GALLERY__-->
       </VBox>
+
+      <Frame class="demo-card">
+        <VBox class="demo-card-inner">
+          <VBox class="icon-cat-header">
+            <Label class="demo-card-title" text="内联 SVG 路径模式（svg-path / view-box / stroke）"/>
+            <Label class="muted-text" text="· 无需注册图标包直接内联绘制"/>
+          </VBox>
+          <Divider orientation="horizontal"/>
+          <VBox class="demo-stage">
+            <HBox class="demo-row">
+              <Icon svg-path="M12 2L15 9L22 9L16.5 14L18.5 21L12 17L5.5 21L7.5 14L2 9L9 9Z" view-box="0 0 24 24" size="28"/>
+              <Icon svg-path="M12 3C7 3 3 7 3 12C3 17 7 21 12 21C17 21 21 17 21 12" view-box="0 0 24 24" svg-mode="stroke" stroke-width="2" size="28"/>
+              <Icon svg-path="M4 12L10 18L20 6" view-box="0 0 24 24" svg-mode="stroke" stroke-width="2.5" size="28"/>
+            </HBox>
+          </VBox>
+        </VBox>
+      </Frame>
 
       <Frame class="demo-card">
         <VBox class="demo-card-inner">

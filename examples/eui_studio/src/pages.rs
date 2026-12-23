@@ -81,41 +81,111 @@ pub fn apply_plot_preset(
             } else {
                 PlotTickPlacement::Frame
             });
-            plot.remove_series("f");
-            plot.remove_series("g");
-            plot.remove_series("h");
             let view = match preset {
-                "damped" => {
-                    let _ = plot.set_function("f", "e^(-0.25|x|)·cos(ωx)", COLOR_PRIMARY_CURVE, move |x| {
-                        Sample::from_finite((-0.25 * x.abs()).exp() * (w * x).cos())
+                "arc" => {
+                    let _ = plot.set_function("f", "f(x)", COLOR_PRIMARY_CURVE, move |x| {
+                        Sample::from_finite(-0.35 * x * x + 1.4 * x + 0.4)
                     });
-                    let _ = plot.set_function("g", "±e^(-0.25|x|)", COLOR_ACCENT_CURVE, |x| {
-                        Sample::from_finite((-0.25 * x.abs()).exp())
+                    let _ = plot.set_series_style("f", Some(2.6), PlotLineStyle::Solid);
+                    let _ = plot.set_function("g", "g(x)", COLOR_SECONDARY_CURVE, move |x| {
+                        Sample::from_finite(1.5 * x.sin())
+                    });
+                    let _ = plot.set_series_style("g", Some(1.8), PlotLineStyle::Solid);
+                    let _ = plot.set_function("h", "h(x)", COLOR_ACCENT_CURVE, move |x| {
+                        Sample::from_finite(1.0 / (x - 1.0))
+                    });
+                    let _ = plot.set_series_style("h", Some(1.6), PlotLineStyle::Dashed);
+                    let _ = plot.set_series_visible("h", true);
+                    PlotView::new([-6.8, 6.8], [-8.0, 8.0])
+                }
+                "wave" => {
+                    let _ = plot.set_function("f", "f(x)", COLOR_PRIMARY_CURVE, move |x| {
+                        Sample::from_finite(2.4 * (w * x + 0.5).sin())
+                    });
+                    let _ = plot.set_series_style("f", Some(2.6), PlotLineStyle::Solid);
+                    let _ = plot.set_function("g", "g(x)", COLOR_SECONDARY_CURVE, move |x| {
+                        Sample::from_finite(2.4 * (w * x + 0.5).cos())
+                    });
+                    let _ = plot.set_series_style("g", Some(1.8), PlotLineStyle::Solid);
+                    let _ = plot.set_series_visible("h", false);
+                    PlotView::new([-8.0, 8.0], [-5.0, 5.0])
+                }
+                "asymptote" => {
+                    let _ = plot.set_function("f", "f(x)", COLOR_PRIMARY_CURVE, |x| {
+                        Sample::from_finite(1.6 / (x - 1.0) + 0.5)
+                    });
+                    let _ = plot.set_series_style("f", Some(2.6), PlotLineStyle::Solid);
+                    let _ = plot.set_function("g", "g(x)", COLOR_SECONDARY_CURVE, |_| {
+                        Sample::from_finite(0.5)
                     });
                     let _ = plot.set_series_style("g", Some(1.6), PlotLineStyle::Dashed);
-                    PlotView::new([-8.0, 8.0], [-1.4, 1.4])
+                    let _ = plot.set_series_visible("h", false);
+                    PlotView::new([-7.0, 9.0], [-6.0, 6.0])
+                }
+                "damped" => {
+                    let _ = plot.set_function("f", "f(x)", COLOR_PRIMARY_CURVE, move |x| {
+                        Sample::from_finite(3.5 * (-0.25 * x.abs()).exp() * (2.2 * x).cos())
+                    });
+                    let _ = plot.set_series_style("f", Some(2.6), PlotLineStyle::Solid);
+                    let _ = plot.set_function("g", "g(x)", COLOR_ACCENT_CURVE, |x| {
+                        Sample::from_finite(3.5 * (-0.25 * x.abs()).exp())
+                    });
+                    let _ = plot.set_series_style("g", Some(1.6), PlotLineStyle::Dashed);
+                    let _ = plot.set_function("h", "h(x)", COLOR_ACCENT_CURVE, |x| {
+                        Sample::from_finite(-3.5 * (-0.25 * x.abs()).exp())
+                    });
+                    let _ = plot.set_series_style("h", Some(1.6), PlotLineStyle::Dashed);
+                    let _ = plot.set_series_visible("h", true);
+                    PlotView::new([-9.0, 9.0], [-4.5, 4.5])
+                }
+                "log_sqrt" => {
+                    let _ = plot.set_function("f", "f(x)", COLOR_PRIMARY_CURVE, |x| {
+                        let d = x + 1.5;
+                        if d > 0.0 {
+                            Sample::from_finite(1.5 * d.ln() + 0.5)
+                        } else {
+                            Sample::from_finite(f64::NAN)
+                        }
+                    });
+                    let _ = plot.set_series_style("f", Some(2.6), PlotLineStyle::Solid);
+                    let _ = plot.set_function("g", "g(x)", COLOR_SECONDARY_CURVE, |x| {
+                        let d = x + 1.5;
+                        if d >= 0.0 {
+                            Sample::from_finite(1.5 * d.sqrt() + 0.5)
+                        } else {
+                            Sample::from_finite(f64::NAN)
+                        }
+                    });
+                    let _ = plot.set_series_style("g", Some(1.8), PlotLineStyle::Solid);
+                    let _ = plot.set_series_visible("h", false);
+                    PlotView::new([-4.0, 10.0], [-5.0, 7.0])
                 }
                 "gaussian" => {
                     let _ = plot.set_function("f", "exp(-(ωx/2)²)", COLOR_PRIMARY_CURVE, move |x| {
                         let t = 0.5 * w * x;
                         Sample::from_finite((-t * t).exp())
                     });
+                    let _ = plot.set_series_style("f", Some(2.6), PlotLineStyle::Solid);
                     let _ = plot.set_function("g", "f'(x)", COLOR_SECONDARY_CURVE, move |x| {
                         let t = 0.5 * w * x;
                         Sample::from_finite(-w * t * (-t * t).exp())
                     });
                     let _ = plot.set_series_style("g", Some(1.8), PlotLineStyle::Dashed);
+                    let _ = plot.set_series_visible("h", false);
                     PlotView::new([-6.0, 6.0], [-1.5, 1.5])
                 }
+                // "classic" / "harmonic" / default：plot_studio 经典抛物线 + 正弦对比
                 _ => {
-                    let _ = plot.set_function("f", "sin(ωx)", COLOR_PRIMARY_CURVE, move |x| {
-                        Sample::from_finite((w * x).sin())
+                    let _ = plot.set_function("f", "f(x)", COLOR_PRIMARY_CURVE, move |x| {
+                        Sample::from_finite(0.5 * x * x - x - 1.5)
                     });
-                    let _ = plot.set_function("g", "0.5·cos(2ωx)", COLOR_SECONDARY_CURVE, move |x| {
-                        Sample::from_finite(0.5 * (2.0 * w * x).cos())
+                    let _ = plot.set_series_style("f", Some(2.6), PlotLineStyle::Solid);
+                    let _ = plot.set_function("g", "g(x)", COLOR_SECONDARY_CURVE, move |x| {
+                        Sample::from_finite(1.5 * (w * x).sin())
                     });
-                    let _ = plot.set_series_style("g", Some(1.8), PlotLineStyle::Dashed);
-                    PlotView::new([-6.5, 6.5], [-1.6, 1.6])
+                    let _ = plot.set_series_style("g", Some(1.8), PlotLineStyle::Solid);
+                    let _ = plot.set_series_visible("h", false);
+                    PlotView::new([-7.0, 7.0], [-5.5, 6.5])
                 }
             };
             if reset_view && let Ok(view) = view {
@@ -248,20 +318,23 @@ pub fn apply_quadratic_plot(
                 } else {
                     PlotTickPlacement::Frame
                 });
-                plot.remove_series("f");
-                plot.remove_series("g");
-                plot.remove_series("h");
-                plot.remove_series("ref");
+                // 原地更新曲线函数与可见性，避免每帧 remove_series 销毁缓存造成卡顿与闪烁。
+                let _ = plot.set_series_visible("g", false);
+                let _ = plot.set_series_visible("h", false);
                 if show_ref {
                     let _ = plot.set_function("ref", "y = x²", COLOR_REF_CURVE, |x| {
                         Sample::from_finite(x * x)
                     });
                     let _ = plot.set_series_style("ref", Some(1.6), PlotLineStyle::Dashed);
+                    let _ = plot.set_series_visible("ref", true);
+                } else {
+                    let _ = plot.set_series_visible("ref", false);
                 }
                 let _ = plot.set_function("f", "f(x)", COLOR_PRIMARY_CURVE, move |x| {
                     Sample::from_finite(a * x * x + b * x + c)
                 });
                 let _ = plot.set_series_style("f", Some(3.0), PlotLineStyle::Solid);
+                let _ = plot.set_series_visible("f", true);
                 let _ = plot.set_annotations(annotations);
                 if reset_view && let Ok(view) = PlotView::new([-8.0, 8.0], [-6.0, 6.0]) {
                     let _ = plot.set_initial_view(view);

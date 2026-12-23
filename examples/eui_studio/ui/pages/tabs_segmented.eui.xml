@@ -71,6 +71,28 @@
                   <Item key="month" text="按月"/>
                   <Item key="year" text="按年"/>
                 </SegmentedControl>
+                <WrapBox class="demo-wrap">
+                  <SegmentedControl size="large" selected="0" semantics-label="图标分段">
+                    <Item key="grid" text="网格" icon-ref="cell/menu/grid-2x2"/>
+                    <Item key="spark" text="智能" icon-ref="cell/menu/sparkles"/>
+                    <Item key="locked" text="锁定" disabled="true"/>
+                  </SegmentedControl>
+                  <SegmentedControl orientation="vertical" selected="1">
+                    <Item key="top" text="上"/>
+                    <Item key="mid" text="中"/>
+                    <Item key="bot" text="下"/>
+                  </SegmentedControl>
+                  <SegmentedControl disabled="true" selected="0">
+                    <Item key="d1" text="禁用 A"/>
+                    <Item key="d2" text="禁用 B"/>
+                  </SegmentedControl>
+                </WrapBox>
+                <SizeBox width="180">
+                  <SegmentedControl block="true" selected="0">
+                    <Item key="n1" text="窄容器自动截断"/>
+                    <Item key="n2" text="第二项"/>
+                  </SegmentedControl>
+                </SizeBox>
               </VBox>
               <HBox class="demo-footer">
                 <Label class="demo-state-readout" bind="demo.segmented.readout"/>

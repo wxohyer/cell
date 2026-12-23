@@ -6,9 +6,11 @@ description = "EUI Studio — 声明式 EUI 组件库文档、实时交互演练
 
 [dependencies]
 anyhow = { workspace = true }
+cell_graphics = { workspace = true }
 cell_icons = { workspace = true, features = ["builtin"] }
 eui = { path = "../../eui", default-features = false, features = ["all-widgets"] }
 eui_components = { workspace = true }
 eui_winit = { workspace = true }
 input = { path = "../../input" }
 math = { path = "../../math" }
+uuid = { workspace = true }

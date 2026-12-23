@@ -144,18 +144,57 @@
                 <Label class="muted-text" text="支持方向键跨行移动与复制粘贴"/>
                 <Button type="text" size="small" text="复制 XML" on-click="copy:input-multiline"/>
               </HBox>
-              <Collapse class="code-collapse" accordion="false" bordered="false">
-                <CollapseItem key="code-input-multi" label="查看代码" extra="代码">
-                  <TabView class="code-tabs" selected="0">
-                    <Tab key="xml" title="XML">
-                      <Label class="code-block" text="&lt;TextInput multiline=&quot;true&quot; show-count=&quot;true&quot; max-length=&quot;160&quot; bind=&quot;demo.notes&quot;/&gt;"/>
-                    </Tab>
-                    <Tab key="rust" title="Rust">
-                      <Label class="code-block" text="// 配合 CSS height: 76 控制多行编辑区高度"/>
-                    </Tab>
-                  </TabView>
-                </CollapseItem>
-              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <!-- Card 5: Sizes, Prefix/Suffix, Count Mode & Mirror -->
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="尺寸、文本前缀、尾图标与软上限计数"/>
+                <Label class="demo-card-desc" text="补齐 size、prefix、suffix-icon、count-mode 与 allow-clear 禁用/只读态。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <WrapBox class="demo-wrap">
+                  <TextInput class="input-demo" size="small" placeholder="small 尺寸"/>
+                  <TextInput class="input-demo" size="medium" placeholder="medium 尺寸"/>
+                  <TextInput class="input-demo" size="large" placeholder="large 尺寸"/>
+                </WrapBox>
+                <TextInput class="input-demo-wide" prefix="https://" suffix-icon="cell/navigation/search" placeholder="cell-engine.dev"/>
+                <TextInput class="input-demo-wide" show-count="true" count-mode="graphemes" count-max="12" text="Grapheme 计数"/>
+                <WrapBox class="demo-wrap">
+                  <TextInput class="input-demo" allow-clear="true" read-only="true" bind="demo.input.basic"/>
+                  <TextInput class="input-demo" allow-clear="true" disabled="true" text="禁用不可清除"/>
+                </WrapBox>
+              </VBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <!-- Card 6: InputNumber & AutoComplete (from ui_showcase) -->
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="数值输入 InputNumber 与自动补全 AutoComplete"/>
+                <Label class="demo-card-desc" text="补齐 ui_showcase 中的数值步进、前后缀、隐藏步进箭头与候选补全。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <WrapBox class="demo-wrap">
+                  <InputNumber min="0" max="999" step="1" value="42" semantics-label="整数输入"/>
+                  <InputNumber min="-10" max="10" step="0.25" format="roundtrip" prefix="Δ" suffix="m" value="1.5"/>
+                  <InputNumber min="0" max="100" spinner-width="0" read-only="true" value="64"/>
+                </WrapBox>
+                <AutoComplete class="input-demo-wide" placeholder="搜索 EUI 组件（如 TextInput / TreeView）">
+                  <Option value="TextInput" label="TextInput" secondary="Data Entry"/>
+                  <Option value="InputNumber" label="InputNumber" secondary="Data Entry"/>
+                  <Option value="AutoComplete" label="AutoComplete" secondary="Data Entry"/>
+                  <Option value="TreeView" label="TreeView" secondary="Data Display"/>
+                  <Option value="Drawer" label="Drawer" secondary="Feedback"/>
+                </AutoComplete>
+              </VBox>
             </VBox>
           </Frame>
         </SizeBox>

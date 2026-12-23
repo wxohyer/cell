@@ -2,6 +2,7 @@ pub mod declarative_assemble;
 pub mod pages;
 pub mod registry;
 pub mod shell;
+pub mod studio_widgets;
 
 #[cfg(test)]
 mod tests;

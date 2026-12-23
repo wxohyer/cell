@@ -22,7 +22,8 @@ use crate::{
     },
     pages::{apply_plot_preset, apply_quadratic_plot, sync_demo_readouts, sync_theme_tokens},
     registry::{
-        PageStatus, category_spec, entry_by_route, resolve_legacy_showcase_page, search_entries,
+        ENTRIES, PageStatus, category_spec, entry_by_route, resolve_legacy_showcase_page,
+        search_entries,
     },
 };
 
@@ -97,6 +98,8 @@ impl EuiStudio {
         let mut factories = WidgetFactoryRegistry::new();
         eui_components::register_declarative_factories(&mut factories)
             .expect("register eui_components declarative factories");
+        crate::studio_widgets::register_studio_factories(&mut factories)
+            .expect("register eui_studio demo factories");
 
         let mut icon_registry = cell_icons::IconRegistry::default();
         icon_registry
@@ -250,9 +253,29 @@ impl EuiStudio {
             density_label(density),
         );
         self.sync_active_nav_highlight();
+        self.sync_icon_gallery_colors();
         self.sync_top_controls();
         self.declarative.apply_bindings();
         true
+    }
+
+    fn sync_icon_gallery_colors(&mut self) {
+        let color = self.declarative.theme().palette.text;
+        let count = self.icon_count;
+        for idx in 0..count {
+            let id_name = format!("gallery-icon-{idx}");
+            if let Some(id) = self.declarative.output().id(&id_name) {
+                let _ = self
+                    .declarative
+                    .runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(id, |w| {
+                        if let Some(icon) = w.as_any_mut().downcast_mut::<Icon>() {
+                            icon.style_mut().color = color;
+                        }
+                    });
+            }
+        }
     }
 
     /// 动态调整图标画廊中全部 `<Icon>` 控件的像素尺寸（使用 `Icon::set_size`）。
@@ -289,34 +312,21 @@ impl EuiStudio {
     fn sync_active_nav_highlight(&mut self) {
         let theme = self.declarative.theme();
         let palette = theme.palette;
-        let nav_id_name = format!("nav-btn-{}", route_slug(self.active_route));
-        let next_id = self.declarative.output().id(&nav_id_name);
+        let active_bg = palette.selection_surface();
+        let next_id = self
+            .declarative
+            .output()
+            .id(&format!("nav-btn-{}", route_slug(self.active_route)));
 
-        if let Some(prev_id) = self.active_nav_btn_id
-            && Some(prev_id) != next_id
-        {
-            let _ = self
-                .declarative
-                .runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(prev_id, |w| {
-                    if let Some(btn) = w.as_any_mut().downcast_mut::<Button>() {
-                        let s = btn.style_mut();
-                        s.normal.background = palette.surface;
-                        s.normal.text_color = palette.muted;
-                        s.hover.background = palette.elevated;
-                        s.hover.text_color = palette.text;
-                        s.focus.background = palette.elevated;
-                        s.focus.text_color = palette.text;
-                        s.pressed.background = palette.elevated;
-                        s.pressed.text_color = palette.accent;
-                        s.font_weight = FontWeight::REGULAR;
-                    }
-                });
-        }
-
-        if let Some(id) = next_id {
-            let active_bg = palette.selection_surface();
+        for entry in ENTRIES {
+            if entry.status != PageStatus::Ready {
+                continue;
+            }
+            let nav_id_name = format!("nav-btn-{}", route_slug(entry.route));
+            let Some(id) = self.declarative.output().id(&nav_id_name) else {
+                continue;
+            };
+            let is_active = Some(id) == next_id;
             let _ = self
                 .declarative
                 .runtime_mut()
@@ -324,15 +334,27 @@ impl EuiStudio {
                 .with_widget_mut_preserving_structure(id, |w| {
                     if let Some(btn) = w.as_any_mut().downcast_mut::<Button>() {
                         let s = btn.style_mut();
-                        s.normal.background = active_bg;
-                        s.normal.text_color = palette.accent;
-                        s.hover.background = active_bg;
-                        s.hover.text_color = palette.accent;
-                        s.focus.background = active_bg;
-                        s.focus.text_color = palette.accent;
-                        s.pressed.background = active_bg;
-                        s.pressed.text_color = palette.accent;
-                        s.font_weight = FontWeight::SEMIBOLD;
+                        if is_active {
+                            s.normal.background = active_bg;
+                            s.normal.text_color = palette.accent;
+                            s.hover.background = active_bg;
+                            s.hover.text_color = palette.accent;
+                            s.focus.background = active_bg;
+                            s.focus.text_color = palette.accent;
+                            s.pressed.background = active_bg;
+                            s.pressed.text_color = palette.accent;
+                            s.font_weight = FontWeight::SEMIBOLD;
+                        } else {
+                            s.normal.background = palette.surface;
+                            s.normal.text_color = palette.muted;
+                            s.hover.background = palette.elevated;
+                            s.hover.text_color = palette.text;
+                            s.focus.background = palette.elevated;
+                            s.focus.text_color = palette.text;
+                            s.pressed.background = palette.elevated;
+                            s.pressed.text_color = palette.accent;
+                            s.font_weight = FontWeight::REGULAR;
+                        }
                     }
                 });
         }
@@ -386,7 +408,15 @@ impl EuiStudio {
                 .scene_mut()
                 .with_widget_mut(nav_id, |w| {
                     if let Some(collapse) = w.as_any_mut().downcast_mut::<Collapse>() {
-                        collapse.set_active_keys([cat_key]);
+                        let mut keys: Vec<String> = collapse
+                            .active_keys()
+                            .into_iter()
+                            .map(str::to_owned)
+                            .collect();
+                        if !keys.iter().any(|k| k == cat_key) {
+                            keys.push(cat_key.to_owned());
+                            collapse.set_active_keys(keys.iter().map(String::as_str));
+                        }
                     }
                 });
         }
@@ -673,12 +703,36 @@ impl EuiStudio {
             "gaussian" => r"\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}",
             "euler" => r"e^{i\pi} + 1 = 0",
             "quadratic" => r"x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}",
+            "aligned" => r"\begin{aligned}y&=x^2-2x-3\\&=(x-1)^2-4\\&=(x+1)(x-3)\end{aligned}",
+            "matrix" => r"\begin{pmatrix}1 & 0\\0 & 1\end{pmatrix}\begin{pmatrix}x\\y\end{pmatrix}",
+            "error" => r"x=\frac{1}{",
             _ => return false,
         };
         self.declarative
             .view_model_mut()
             .insert("demo.lab.formula".into(), UiValue::Text(tex.into()));
         true
+    }
+
+    pub fn set_svg_gallery_zoom(&mut self, zoom: f32) -> bool {
+        let Some(id) = self.declarative.output().id("demo-svg-gallery") else {
+            return false;
+        };
+        let mut updated = false;
+        let _ = self
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(id, |w| {
+                if let Some(gallery) = w
+                    .as_any_mut()
+                    .downcast_mut::<crate::studio_widgets::StudioSvgGallery>()
+                {
+                    gallery.set_zoom(zoom);
+                    updated = true;
+                }
+            });
+        updated
     }
 
     fn sync_checkbox_group_visual(&mut self) {
@@ -778,11 +832,11 @@ impl EuiStudio {
         }
         if let Some(hero_cmd) = command.strip_prefix("plot:hero:") {
             let preset = if hero_cmd == "reset" {
-                "harmonic"
+                "classic"
             } else {
                 hero_cmd
             };
-            apply_plot_preset(&mut self.declarative, "hero-plot", preset, 1.2, true, true);
+            apply_plot_preset(&mut self.declarative, "hero-plot", preset, 1.0, true, true);
             return true;
         }
         if let Some(quad_cmd) = command.strip_prefix("plot:quad:") {
@@ -985,7 +1039,130 @@ impl EuiStudio {
         if let Some(formula_cmd) = command.strip_prefix("demo:formula:") {
             return self.set_lab_formula(formula_cmd);
         }
+        if let Some(zoom_str) = command.strip_prefix("demo:svg:zoom:")
+            && let Ok(zoom) = zoom_str.parse::<f32>()
+        {
+            return self.set_svg_gallery_zoom(zoom);
+        }
+        if let Some(beam_cmd) = command.strip_prefix("demo:beam:") {
+            return self.handle_beam_command(beam_cmd);
+        }
         false
+    }
+
+    fn handle_beam_command(&mut self, cmd: &str) -> bool {
+        const SAMPLES: [&str; 16] = [
+            "main",
+            "hover",
+            "count-one",
+            "count-two",
+            "count-three",
+            "ocean",
+            "sunset",
+            "fast",
+            "slow",
+            "compact",
+            "extended",
+            "width-two",
+            "width-four",
+            "radius",
+            "clipped",
+            "square",
+        ];
+        if cmd == "click" {
+            self.modal_count += 1;
+            self.declarative.view_model_mut().insert(
+                "demo.beam.clicks".into(),
+                UiValue::Text(format!("内部按钮点击 {} 次", self.modal_count)),
+            );
+            return true;
+        }
+        let update_beam = |ui: &mut DeclarativeUi,
+                           name: &str,
+                           f: &dyn Fn(&mut eui::BorderBeamConfig)| {
+            if let Some(id) = ui.output().id(&format!("studio-beam-{name}")) {
+                let _ = ui
+                    .runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(id, |w| {
+                        if let Some(beam) = w.as_any_mut().downcast_mut::<eui::BorderBeam>() {
+                            let mut cfg = beam.config().clone();
+                            f(&mut cfg);
+                            let _ = beam.set_config(cfg);
+                        }
+                    });
+            }
+        };
+        let state = match cmd {
+            "all-start" => {
+                for s in SAMPLES {
+                    update_beam(&mut self.declarative, s, &|cfg| {
+                        cfg.enabled = true;
+                        cfg.hover_only = false;
+                    });
+                }
+                "全部 16 组样本运行中"
+            }
+            "all-stop" => {
+                for s in SAMPLES {
+                    update_beam(&mut self.declarative, s, &|cfg| {
+                        cfg.enabled = false;
+                        cfg.hover_only = false;
+                    });
+                }
+                "全部样本已停止"
+            }
+            "default" => {
+                for s in SAMPLES {
+                    update_beam(&mut self.declarative, s, &|cfg| {
+                        cfg.enabled = true;
+                        cfg.hover_only = s != "main";
+                    });
+                }
+                update_beam(&mut self.declarative, "main", &|cfg| {
+                    cfg.color = eui::BorderBeamColor::Theme;
+                    cfg.count = 1;
+                    cfg.duration = 6.0;
+                    cfg.size = 100.0;
+                    cfg.line_width = 1.5;
+                });
+                "默认状态：主样本运行，其余悬停播放"
+            }
+            "color" => {
+                update_beam(&mut self.declarative, "main", &|cfg| {
+                    cfg.color = match cfg.color {
+                        eui::BorderBeamColor::Theme => eui::BorderBeamColor::Gradient(vec![
+                            eui::BorderBeamGradientStop {
+                                percent: 0.0,
+                                color: math::Color32::from_rgb(0x16, 0x77, 0xff),
+                            },
+                            eui::BorderBeamGradientStop {
+                                percent: 52.0,
+                                color: math::Color32::from_rgb(0x36, 0xcf, 0xc9),
+                            },
+                            eui::BorderBeamGradientStop {
+                                percent: 100.0,
+                                color: math::Color32::from_rgb(0x95, 0xde, 0x64),
+                            },
+                        ]),
+                        _ => eui::BorderBeamColor::Theme,
+                    };
+                });
+                "主样本已切换 主题色 / 海洋渐变"
+            }
+            "hover-toggle" => {
+                update_beam(&mut self.declarative, "main", &|cfg| {
+                    cfg.hover_only = !cfg.hover_only;
+                    cfg.enabled = true;
+                });
+                "主样本已切换 悬停触发模式"
+            }
+            _ => return false,
+        };
+        self.declarative
+            .view_model_mut()
+            .insert("demo.beam.state".into(), UiValue::Text(state.into()));
+        true
     }
 
     fn sync_search_query(&mut self, jump_on_match: bool) -> bool {

@@ -1106,7 +1106,7 @@ impl Widget for Collapse {
                     extra,
                     self.style.extra_text_color,
                     self.style.extra_font_size,
-                    Some(bounds.width()),
+                    None,
                 );
             }
             if let Some(extra) = &item.header_extra {

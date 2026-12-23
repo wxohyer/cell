@@ -1,0 +1,91 @@
+<Tab key="labs/math-formula" title="数学公式">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-labs-math-formula">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="labs" label="实验室" enabled="false"/>
+        <BreadcrumbItem key="current" label="数学公式 MathFormula" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="数学公式"/>
+          <Label class="page-title-en" text="MathFormula"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="EUI 原生 LaTeX 数学公式排版控件（参考 ui_showcase），支持 display / text 风格、字号缩放、双向绑定与错误诊断。"/>
+      </VBox>
+
+      <Frame class="demo-card">
+        <VBox class="demo-card-inner">
+          <VBox class="demo-card-header">
+            <Label class="demo-card-title" text="实时 LaTeX 公式演练场"/>
+            <Label class="demo-card-desc" text="切换预设或直接编辑源码，观察实时重排与语法错误提示。"/>
+          </VBox>
+          <VBox class="demo-stage">
+            <WrapBox class="demo-wrap">
+              <Button type="default" size="small" text="高斯积分" on-click="demo:formula:gaussian"/>
+              <Button type="default" size="small" text="欧拉恒等式" on-click="demo:formula:euler"/>
+              <Button type="default" size="small" text="求根公式" on-click="demo:formula:quadratic"/>
+              <Button type="default" size="small" text="对齐方程组" on-click="demo:formula:aligned"/>
+              <Button type="default" size="small" text="矩阵" on-click="demo:formula:matrix"/>
+              <Button type="default" size="small" danger="true" text="语法错误样本" on-click="demo:formula:error"/>
+            </WrapBox>
+            <TextInput class="input-demo-wide" placeholder="输入 LaTeX 公式源码..." bind="demo.lab.formula"/>
+            <Frame class="demo-dock-center">
+              <MathFormula id="demo-math-formula-live" math-style="display" bind="demo.lab.formula" text="x_{1,2}=\frac{-b\pm\sqrt{b^2-4ac}}{2a}"/>
+            </Frame>
+          </VBox>
+          <HBox class="demo-footer">
+            <Label class="muted-text" text="支持绑定 UiValue::Text，零浏览器依赖"/>
+            <Button type="text" size="small" icon-ref="cell/actions/copy" text="复制 XML" on-click="copy:math-formula"/>
+          </HBox>
+        </VBox>
+      </Frame>
+
+      <Label class="section-heading" text="排版画廊（Display 与 Inline）"/>
+      <WrapBox class="demo-grid">
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <Label class="demo-card-title" text="块级公式 Display"/>
+              <Frame class="demo-dock-center">
+                <MathFormula math-style="display" text="\sum_{n=1}^{\infty}\frac{1}{n^2}=\frac{\pi^2}{6}"/>
+              </Frame>
+              <Frame class="demo-dock-center">
+                <MathFormula math-style="display" text="\begin{aligned}y&amp;=x^2-2x-3\\&amp;=(x-1)^2-4\\&amp;=(x+1)(x-3)\end{aligned}"/>
+              </Frame>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <Label class="demo-card-title" text="行内公式 Text"/>
+              <VBox class="demo-stage">
+                <HBox class="demo-row">
+                  <Label class="muted-text" text="质能方程："/>
+                  <MathFormula math-style="text" text="E = mc^2"/>
+                </HBox>
+                <HBox class="demo-row">
+                  <Label class="muted-text" text="勾股定理："/>
+                  <MathFormula math-style="text" text="a^2 + b^2 = c^2"/>
+                </HBox>
+                <HBox class="demo-row">
+                  <Label class="muted-text" text="欧拉公式："/>
+                  <MathFormula math-style="text" text="e^{i\pi} + 1 = 0"/>
+                </HBox>
+              </VBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：矢量与公式实验" on-click="nav:labs/vectors-formulas"/>
+        <Button type="default" text="下一页：流光边框 (BorderBeam) →" on-click="nav:labs/border-beam"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

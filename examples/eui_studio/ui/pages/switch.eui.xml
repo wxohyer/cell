@@ -33,12 +33,13 @@
                 <Label class="demo-card-desc" text="支持 medium（默认）与 small 两种尺寸，点击实时更新绑定状态。"/>
               </VBox>
               <VBox class="demo-stage">
-                <HBox class="demo-row">
+                <WrapBox class="demo-wrap">
+                  <Switch size="medium" bind="demo.switch.main" semantics-label="主开关"/>
                   <Switch size="medium" bind="demo.switch.main"/>
-                  <Label class="body-text" text="标准尺寸 (medium)"/>
+                  <Label class="body-text" text="标准尺寸镜像"/>
                   <Switch size="small" bind="demo.switch.compact"/>
                   <Label class="body-text" text="小尺寸 (small)"/>
-                </HBox>
+                </WrapBox>
               </VBox>
               <HBox class="demo-footer">
                 <Label class="demo-state-readout" bind="demo.switch.readout"/>
@@ -70,8 +71,13 @@
               <VBox class="demo-stage">
                 <WrapBox class="demo-wrap">
                   <Switch checked-text="开" unchecked-text="关" bind="demo.switch.labeled"/>
+                  <Switch size="small" checked-text="1" unchecked-text="0" checked="true"/>
+                  <Switch checked-icon="cell/status/success" unchecked-icon="cell/actions/close" checked="true"/>
+                  <Switch size="small" checked-icon="cell/status/success" unchecked-icon="cell/actions/close"/>
                   <Switch checked-text="ON" unchecked-text="OFF" checked="true" loading="true"/>
+                  <Switch checked="false" loading="true"/>
                   <Switch checked="true" read-only="true"/>
+                  <Switch checked="true" disabled="true"/>
                   <Switch checked="false" disabled="true"/>
                 </WrapBox>
               </VBox>

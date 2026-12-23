@@ -58,7 +58,7 @@
             <VBox class="demo-card-inner">
               <VBox class="demo-card-header">
                 <Label class="demo-card-title" text="语义类型与文本装饰"/>
-                <Label class="demo-card-desc" text="支持 secondary / success / warning / danger 以及 mark / code / keyboard / underline / delete。"/>
+                <Label class="demo-card-desc" text="覆盖语义色以及 mark / code / keyboard / underline / delete。"/>
               </VBox>
               <VBox class="demo-stage">
                 <WrapBox class="demo-wrap">
@@ -75,6 +75,8 @@
                   <Typography underline="true" text="下划线"/>
                   <Typography delete="true" text="删除线"/>
                   <Typography strong="true" text="加粗 Strong"/>
+                  <Typography italic="true" text="斜体 Italic"/>
+                  <Typography disabled="true" text="禁用 Disabled"/>
                 </WrapBox>
               </VBox>
               <HBox class="demo-footer">
@@ -98,8 +100,8 @@
                 <Label class="demo-card-desc" text="通过 copyable / editable 与 bind 双向同步 ViewModel 文本。"/>
               </VBox>
               <VBox class="demo-stage">
-                <Typography copyable="true" text="cargo run -p eui_studio"/>
-                <Typography id="demo-typo-editable" editable="true" bind="demo.typography.editable"/>
+                <Typography copyable="true" copy-text="cargo run --locked -p eui_studio" text="cargo run -p eui_studio（自定义复制载荷）"/>
+                <Typography id="demo-typo-editable" editable="true" edit-max-length="48" bind="demo.typography.editable"/>
               </VBox>
               <HBox class="demo-footer">
                 <Label class="demo-state-readout" bind="demo.typography.readout"/>

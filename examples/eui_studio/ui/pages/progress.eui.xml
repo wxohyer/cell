@@ -72,11 +72,17 @@
                 <Label class="demo-card-desc" text="circle 与 dashboard 适合摘要卡片，steps 支持离散步骤进度。"/>
               </VBox>
               <VBox class="demo-stage">
-                <HBox class="demo-row">
+                <WrapBox class="demo-wrap">
                   <ProgressBar type="circle" bind="demo.progress.value"/>
-                  <ProgressBar type="dashboard" gap-degree="90" bind="demo.progress.value"/>
-                </HBox>
-                <ProgressBar class="progress-line-demo" type="line" steps="6" bind="demo.progress.value"/>
+                  <ProgressBar type="circle" value="100" status="success" size="small"/>
+                  <ProgressBar type="circle" value="65" status="exception" size="small"/>
+                  <ProgressBar type="circle" value="75" steps="8" size="small"/>
+                  <ProgressBar type="dashboard" gap-degree="90" gap-placement="bottom" bind="demo.progress.value"/>
+                  <ProgressBar type="dashboard" gap-degree="90" gap-placement="top" value="68" size="small"/>
+                </WrapBox>
+                <ProgressBar class="progress-line-demo" type="line" steps="6" step-gap="4" bind="demo.progress.value"/>
+                <ProgressBar class="progress-line-demo" type="line" value="78" stroke-gradient="0|0:#4C91FF,1:#46C994" info-placement="inner"/>
+                <ProgressBar class="progress-line-demo" type="line" value="70" success-percent="35" show-info="false"/>
               </VBox>
               <HBox class="demo-footer">
                 <Label class="muted-text" text="所有形态共享同一个 bind 数据源"/>

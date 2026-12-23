@@ -221,26 +221,18 @@ impl Widget for Popover {
             .border_color
             .map(|color| StrokeStyle::new(color, self.style.border_width));
 
-        renderer.draw_rounded_rect_with_shadow(
-            body,
-            self.style.corner_radii,
-            Some(self.style.background_color),
-            border,
-            self.style.shadow,
-        );
-
         if arrow.x > 0.0 && arrow.y > 0.0 {
-            let center_x = (body.min.x + body.max.x) * 0.5;
-            let base_y = body.max.y;
-            let half_width = arrow.x * 0.5;
-            let points = [
-                Vec2::new(center_x - half_width, base_y),
-                Vec2::new(center_x, base_y + arrow.y),
-                Vec2::new(center_x + half_width, base_y),
-            ];
-
+            let contour = popover_bubble_contour(body, self.style.corner_radii, arrow);
             renderer.draw_polygon_with_shadow(
-                &points,
+                &contour,
+                Some(self.style.background_color),
+                border,
+                self.style.shadow,
+            );
+        } else {
+            renderer.draw_rounded_rect_with_shadow(
+                body,
+                self.style.corner_radii,
                 Some(self.style.background_color),
                 border,
                 self.style.shadow,
@@ -336,6 +328,70 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Popover {
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics::with_role(SemanticsRole::Dialog).with_label(self.content.clone())
     }
+}
+
+/// 生成底部带居中箭头的单一闭合圆角气泡轮廓（顺时针），确保填充、边框与阴影连续无接缝。
+fn popover_bubble_contour(rect: Rect, radii: CornerRadii, arrow: Vec2) -> Vec<Vec2> {
+    const ARC_SEGMENTS: usize = 6;
+    let max_r = (rect.width() * 0.5).min(rect.height() * 0.5).max(0.0);
+    let tl = radii.top_left.clamp(0.0, max_r);
+    let tr = radii.top_right.clamp(0.0, max_r);
+    let br = radii.bottom_right.clamp(0.0, max_r);
+    let bl = radii.bottom_left.clamp(0.0, max_r);
+
+    let mut pts = Vec::with_capacity((ARC_SEGMENTS + 1) * 4 + 3);
+    let push_arc = |pts: &mut Vec<Vec2>, center: Vec2, r: f32, start: f32, end: f32| {
+        if r <= f32::EPSILON {
+            pts.push(center);
+            return;
+        }
+        for i in 0..=ARC_SEGMENTS {
+            let t = i as f32 / ARC_SEGMENTS as f32;
+            let a = start + (end - start) * t;
+            pts.push(Vec2::new(center.x + a.cos() * r, center.y + a.sin() * r));
+        }
+    };
+
+    push_arc(
+        &mut pts,
+        Vec2::new(rect.min.x + tl, rect.min.y + tl),
+        tl,
+        std::f32::consts::PI,
+        std::f32::consts::PI * 1.5,
+    );
+    push_arc(
+        &mut pts,
+        Vec2::new(rect.max.x - tr, rect.min.y + tr),
+        tr,
+        std::f32::consts::PI * 1.5,
+        std::f32::consts::TAU,
+    );
+    push_arc(
+        &mut pts,
+        Vec2::new(rect.max.x - br, rect.max.y - br),
+        br,
+        0.0,
+        std::f32::consts::FRAC_PI_2,
+    );
+
+    let min_x = rect.min.x + bl;
+    let max_x = rect.max.x - br;
+    let half_w = (arrow.x * 0.5).min(((max_x - min_x) * 0.5).max(0.0));
+    if half_w > 0.0 && arrow.y > 0.0 {
+        let cx = (rect.min.x + rect.max.x) * 0.5;
+        pts.push(Vec2::new(cx + half_w, rect.max.y));
+        pts.push(Vec2::new(cx, rect.max.y + arrow.y));
+        pts.push(Vec2::new(cx - half_w, rect.max.y));
+    }
+
+    push_arc(
+        &mut pts,
+        Vec2::new(rect.min.x + bl, rect.max.y - bl),
+        bl,
+        std::f32::consts::FRAC_PI_2,
+        std::f32::consts::PI,
+    );
+    pts
 }
 
 /// 文本提示浮层的尺寸、留边、箭头、文字和表面外观配置。

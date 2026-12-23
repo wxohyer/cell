@@ -2047,12 +2047,14 @@ name = "eui_studio"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "cell_graphics",
  "cell_icons",
  "eui",
  "eui_components",
  "eui_winit",
  "input",
  "math",
+ "uuid",
 ]
 
 [[package]]

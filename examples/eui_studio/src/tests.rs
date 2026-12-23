@@ -50,9 +50,9 @@ fn registry_has_9_categories_unique_routes_and_30_contiguous_ready_tabs() {
         }
     }
     tabs.sort_unstable();
-    assert_eq!(tabs, (0..30).collect::<Vec<_>>(), "全部三期完成后应精确包含 30 个连续 Tab 页");
-    assert_eq!(ready_entries().count(), 30);
-    assert_eq!(ENTRIES.len(), 30);
+    assert_eq!(tabs, (0..34).collect::<Vec<_>>(), "应精确包含 34 个连续 Tab 页");
+    assert_eq!(ready_entries().count(), 34);
+    assert_eq!(ENTRIES.len(), 34);
 
     // 验证首尾 Prev/Next 链接
     let (prev0, next0) = prev_next_ready("overview/components");
@@ -267,8 +267,18 @@ fn icon_gallery_size_updates_icons_dynamically() {
     };
 
     assert!((current_size(&studio) - 20.0).abs() < 1e-3);
+    assert!(studio.set_appearance(ThemeChoice::Light, ThemeDensity::Comfortable));
     assert!(studio.set_icon_gallery_size(32.0));
     assert!((current_size(&studio) - 32.0).abs() < 1e-3);
+    assert!(studio.set_appearance(ThemeChoice::Dark, ThemeDensity::Comfortable));
+    let dark_text = studio.declarative().theme().palette.text;
+    let icon_color = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(icon0, |w| w.as_any().downcast_ref::<eui::Icon>().unwrap().style().color)
+        .unwrap();
+    assert_eq!(icon_color, dark_text, "调整尺寸后切回深色主题，图标颜色仍应刷新为深色文字色");
 }
 
 #[test]
@@ -331,6 +341,10 @@ fn phase3_pages_are_navigable_and_interactive() {
         "editor-components/viewport-tools",
         "editor-components/console-project",
         "labs/vectors-formulas",
+        "data-display/grid-tree",
+        "labs/math-formula",
+        "labs/border-beam",
+        "labs/svg-vector",
     ];
     for route in phase3_routes {
         assert!(studio.navigate_to_route(route), "三期路由 {route} 应可导航");
@@ -484,6 +498,78 @@ fn active_nav_highlight_tracks_navigation_and_theme_switch() {
 }
 
 #[test]
+fn sidebar_collapse_keeps_groups_open_left_aligns_and_refreshes_children_on_theme_switch() {
+    let mut studio = EuiStudio::new();
+
+    // 在浅色模式下依次访问多个分组下的按钮，确认不会在切回深色时残留浅色背景。
+    assert!(studio.set_appearance(ThemeChoice::Light, ThemeDensity::Comfortable));
+    for route in [
+        "general/button",
+        "general/icon",
+        "general/typography",
+        "general/divider",
+        "navigation/breadcrumb",
+        "navigation/tabs-segmented",
+        "navigation/dropdown-menu",
+    ] {
+        assert!(studio.navigate_to_route(route));
+    }
+
+    let nav_id = studio.declarative().output().id("sidebar-navigation").unwrap();
+    let active_keys: Vec<String> = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(nav_id, |w| {
+            w.as_any()
+                .downcast_ref::<eui::Collapse>()
+                .unwrap()
+                .active_keys()
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap();
+    assert!(active_keys.iter().any(|k| k == "overview"));
+    assert!(active_keys.iter().any(|k| k == "general"));
+    assert!(active_keys.iter().any(|k| k == "navigation"));
+
+    // 切换回深色模式：所有曾经点击过的侧栏按钮都必须同步到深色表面色与居左对齐。
+    assert!(studio.set_appearance(ThemeChoice::Dark, ThemeDensity::Comfortable));
+    let dark_surface = studio.declarative().theme().palette.surface;
+    let dark_muted = studio.declarative().theme().palette.muted;
+    for slug in [
+        "general-button",
+        "general-icon",
+        "general-typography",
+        "general-divider",
+        "navigation-breadcrumb",
+    ] {
+        let btn_id = studio
+            .declarative()
+            .output()
+            .id(&format!("nav-btn-{slug}"))
+            .unwrap();
+        let (bg, fg, align) = studio
+            .declarative()
+            .runtime()
+            .scene()
+            .with_widget(btn_id, |w| {
+                let b = w.as_any().downcast_ref::<eui::Button>().unwrap();
+                (b.style().normal.background, b.style().normal.text_color, b.text_align())
+            })
+            .unwrap();
+        assert_eq!(bg, dark_surface, "{slug} 切回深色后背景应刷新");
+        assert_eq!(fg, dark_muted, "{slug} 切回深色后文字色应刷新");
+        assert_eq!(
+            align,
+            eui::widgets::HorizontalAlignment::Left,
+            "{slug} 侧栏按钮应默认居左对齐"
+        );
+    }
+}
+
+#[test]
 #[ignore]
 fn export_visual_snapshots_for_review() {
     let out_dir = std::env::temp_dir().join("eui_studio_shots");
@@ -522,4 +608,13 @@ fn export_visual_snapshots_for_review() {
     dump(&mut studio, "06_overview_light");
     assert!(studio.navigate_to_route("general/button"));
     dump(&mut studio, "07_button_light");
+
+    // 复现用户截图场景：浅色模式点选多个分组按钮后切回深色，同时停留在 tabs-segmented。
+    assert!(studio.navigate_to_route("general/icon"));
+    assert!(studio.navigate_to_route("navigation/breadcrumb"));
+    assert!(studio.navigate_to_route("navigation/tabs-segmented"));
+    assert!(studio.set_appearance(ThemeChoice::Dark, ThemeDensity::Comfortable));
+    dump(&mut studio, "08_collapse_dark_after_light");
+    assert!(studio.navigate_to_route("data-display/collapse-badge"));
+    dump(&mut studio, "09_collapse_badge_page");
 }

@@ -61,6 +61,14 @@
                 <Label class="demo-card-desc" text="支持 SubMenu 展开收起、MenuGroup 分组标题与当前选中项高亮。"/>
               </VBox>
               <VBox class="demo-stage">
+                <Menu mode="horizontal" selectable="false">
+                  <MenuItem key="h-file" label="文件"/>
+                  <SubMenu key="h-edit" label="编辑">
+                    <MenuItem key="h-undo" label="撤销" extra="⌘Z"/>
+                    <MenuItem key="h-redo" label="重做" extra="⇧⌘Z"/>
+                  </SubMenu>
+                  <MenuItem key="h-help" label="帮助"/>
+                </Menu>
                 <Menu id="demo-inline-menu" mode="inline" selectable="true" selected-key="scene-graph">
                   <MenuGroup label="工作区视图">
                     <MenuItem key="scene-graph" label="场景层级" icon-ref="cell/navigation/folder"/>

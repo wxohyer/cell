@@ -35,10 +35,16 @@
               <VBox class="demo-stage">
                 <WrapBox class="demo-wrap">
                   <Checkbox text="启用实时热重载" bind="demo.checkbox.hotreload"/>
+                  <Checkbox text="镜像联动（同一 bind）" bind="demo.checkbox.hotreload"/>
                   <Checkbox text="保留焦点轨迹" bind="demo.checkbox.focus"/>
+                  <Checkbox text="独立半选态" indeterminate="true"/>
+                  <Checkbox text="禁用半选态" indeterminate="true" disabled="true"/>
                   <Checkbox text="禁用未勾选" disabled="true"/>
                   <Checkbox text="禁用已勾选" checked="true" disabled="true"/>
                 </WrapBox>
+                <SizeBox width="320">
+                  <Checkbox text="窄容器自动换行测试：这段说明用于确认 Checkbox 文本不会溢出父容器边界"/>
+                </SizeBox>
               </VBox>
               <HBox class="demo-footer">
                 <Label class="demo-state-readout" bind="demo.checkbox.basic_readout"/>

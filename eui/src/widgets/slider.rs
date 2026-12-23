@@ -1469,45 +1469,29 @@ impl crate::widgets::widget::OverlayWidget for Slider {
             return;
         }
         let rect = self.tooltip_rect();
-        renderer.draw_rounded_rect_aa(rect, 4., Some(self.style.tooltip_background), None);
         let anchor =
             self.center_for(self.values()[self.hover_handle.unwrap_or(self.active_handle)]);
-        let points = if self.orientation == SliderOrientation::Vertical {
+        let (side, anchor_pos) = if self.orientation == SliderOrientation::Vertical {
             let y = anchor
                 .y
-                .clamp(rect.min.y + 6., (rect.max.y - 6.).max(rect.min.y + 6.));
+                .clamp(rect.min.y + 9., (rect.max.y - 9.).max(rect.min.y + 9.));
             if rect.min.x > anchor.x {
-                [
-                    Vec2::new(rect.min.x, y - 5.),
-                    Vec2::new(rect.min.x - 6., y),
-                    Vec2::new(rect.min.x, y + 5.),
-                ]
+                (TooltipArrowSide::Left, y)
             } else {
-                [
-                    Vec2::new(rect.max.x, y - 5.),
-                    Vec2::new(rect.max.x + 6., y),
-                    Vec2::new(rect.max.x, y + 5.),
-                ]
+                (TooltipArrowSide::Right, y)
             }
         } else {
             let x = anchor
                 .x
-                .clamp(rect.min.x + 6., (rect.max.x - 6.).max(rect.min.x + 6.));
+                .clamp(rect.min.x + 9., (rect.max.x - 9.).max(rect.min.x + 9.));
             if rect.max.y < anchor.y {
-                [
-                    Vec2::new(x - 5., rect.max.y),
-                    Vec2::new(x, rect.max.y + 6.),
-                    Vec2::new(x + 5., rect.max.y),
-                ]
+                (TooltipArrowSide::Bottom, x)
             } else {
-                [
-                    Vec2::new(x - 5., rect.min.y),
-                    Vec2::new(x, rect.min.y - 6.),
-                    Vec2::new(x + 5., rect.min.y),
-                ]
+                (TooltipArrowSide::Top, x)
             }
         };
-        renderer.draw_polygon_aa(&points, Some(self.style.tooltip_background), None);
+        let contour = tooltip_bubble_contour(rect, 4., side, anchor_pos);
+        renderer.draw_polygon_aa(&contour, Some(self.style.tooltip_background), None);
         renderer.push_clip(rect);
         renderer.draw_text(
             rect.min + Vec2::new(8., 4.),
@@ -1518,6 +1502,102 @@ impl crate::widgets::widget::OverlayWidget for Slider {
         );
         renderer.pop_clip();
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TooltipArrowSide {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+/// 生成带箭头的一体化闭合圆角气泡轮廓（顺时针），单次填充无接缝。
+fn tooltip_bubble_contour(
+    rect: Rect,
+    radius: f32,
+    side: TooltipArrowSide,
+    anchor: f32,
+) -> Vec<Vec2> {
+    const ARC_SEGMENTS: usize = 6;
+    const ARROW_HALF: f32 = 5.0;
+    const ARROW_DEPTH: f32 = 6.0;
+
+    let r = radius.max(0.0).min(rect.width() * 0.5).min(rect.height() * 0.5);
+    let mut pts = Vec::with_capacity((ARC_SEGMENTS + 1) * 4 + 3);
+    let push_arc = |pts: &mut Vec<Vec2>, center: Vec2, start_angle: f32, end_angle: f32| {
+        for i in 0..=ARC_SEGMENTS {
+            let t = i as f32 / ARC_SEGMENTS as f32;
+            let a = start_angle + (end_angle - start_angle) * t;
+            pts.push(Vec2::new(center.x + a.cos() * r, center.y + a.sin() * r));
+        }
+    };
+
+    // Top-left corner (-PI .. -PI/2)
+    push_arc(
+        &mut pts,
+        Vec2::new(rect.min.x + r, rect.min.y + r),
+        std::f32::consts::PI,
+        std::f32::consts::PI * 1.5,
+    );
+    // Top edge (left -> right)
+    if side == TooltipArrowSide::Top {
+        let min_x = rect.min.x + r;
+        let max_x = rect.max.x - r;
+        let cx = anchor.clamp(min_x + ARROW_HALF, (max_x - ARROW_HALF).max(min_x + ARROW_HALF));
+        pts.push(Vec2::new(cx - ARROW_HALF, rect.min.y));
+        pts.push(Vec2::new(cx, rect.min.y - ARROW_DEPTH));
+        pts.push(Vec2::new(cx + ARROW_HALF, rect.min.y));
+    }
+    // Top-right corner (-PI/2 .. 0)
+    push_arc(
+        &mut pts,
+        Vec2::new(rect.max.x - r, rect.min.y + r),
+        std::f32::consts::PI * 1.5,
+        std::f32::consts::TAU,
+    );
+    // Right edge (top -> bottom)
+    if side == TooltipArrowSide::Right {
+        let min_y = rect.min.y + r;
+        let max_y = rect.max.y - r;
+        let cy = anchor.clamp(min_y + ARROW_HALF, (max_y - ARROW_HALF).max(min_y + ARROW_HALF));
+        pts.push(Vec2::new(rect.max.x, cy - ARROW_HALF));
+        pts.push(Vec2::new(rect.max.x + ARROW_DEPTH, cy));
+        pts.push(Vec2::new(rect.max.x, cy + ARROW_HALF));
+    }
+    // Bottom-right corner (0 .. PI/2)
+    push_arc(
+        &mut pts,
+        Vec2::new(rect.max.x - r, rect.max.y - r),
+        0.0,
+        std::f32::consts::FRAC_PI_2,
+    );
+    // Bottom edge (right -> left)
+    if side == TooltipArrowSide::Bottom {
+        let min_x = rect.min.x + r;
+        let max_x = rect.max.x - r;
+        let cx = anchor.clamp(min_x + ARROW_HALF, (max_x - ARROW_HALF).max(min_x + ARROW_HALF));
+        pts.push(Vec2::new(cx + ARROW_HALF, rect.max.y));
+        pts.push(Vec2::new(cx, rect.max.y + ARROW_DEPTH));
+        pts.push(Vec2::new(cx - ARROW_HALF, rect.max.y));
+    }
+    // Bottom-left corner (PI/2 .. PI)
+    push_arc(
+        &mut pts,
+        Vec2::new(rect.min.x + r, rect.max.y - r),
+        std::f32::consts::FRAC_PI_2,
+        std::f32::consts::PI,
+    );
+    // Left edge (bottom -> top)
+    if side == TooltipArrowSide::Left {
+        let min_y = rect.min.y + r;
+        let max_y = rect.max.y - r;
+        let cy = anchor.clamp(min_y + ARROW_HALF, (max_y - ARROW_HALF).max(min_y + ARROW_HALF));
+        pts.push(Vec2::new(rect.min.x, cy + ARROW_HALF));
+        pts.push(Vec2::new(rect.min.x - ARROW_DEPTH, cy));
+        pts.push(Vec2::new(rect.min.x, cy - ARROW_HALF));
+    }
+    pts
 }
 
 impl crate::widgets::widget::BoundedSemanticsWidget for Slider {

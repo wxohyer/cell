@@ -1,0 +1,59 @@
+<Tab key="data-display/grid-tree" title="树形表格">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-data-display-grid-tree">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="data-display" label="数据展示" enabled="false"/>
+        <BreadcrumbItem key="current" label="树形表格 TreeGrid" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="树形表格"/>
+          <Label class="page-title-en" text="TreeGrid"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="固定表头与行高的虚拟化树形表格，支持多列缩放、节点展开/折叠、行图标与悬停操作按钮。"/>
+      </VBox>
+
+      <Frame class="when-to-use-card">
+        <VBox class="when-to-use-body">
+          <Label class="demo-card-title" text="何时使用"/>
+          <Label class="muted-text" text="• 适合场景大纲、资源浏览器与层级属性表等需要同时展示树结构与多列信息的界面。"/>
+          <Label class="muted-text" text="• 通过稳定 TreeGridRowId 维护身份，仅绘制可见视口内的行。"/>
+        </VBox>
+      </Frame>
+
+      <Frame class="demo-card">
+        <VBox class="demo-card-inner">
+          <VBox class="demo-card-header">
+            <Label class="demo-card-title" text="交互式场景大纲 TreeGrid"/>
+            <Label class="demo-card-desc" text="点击左侧箭头展开/折叠子树，拖动表头分隔线调整列宽，悬停 MainCamera 查看操作按钮。"/>
+          </VBox>
+          <SizeBox height="340">
+            <StudioTreeGrid id="demo-tree-grid"/>
+          </SizeBox>
+          <HBox class="demo-footer">
+            <Label class="muted-text" text="由 eui::TreeGrid 提供：支持键盘导航、多列拖拽调宽与行悬停动作"/>
+          </HBox>
+        </VBox>
+      </Frame>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="eui::TreeGrid 核心类型" column="1" bordered="true" size="small">
+            <DescriptionItem key="tg-col" label="TreeGridColumn" text="new(title, width) | with_min_width(px) | with_double_click_key(key)"/>
+            <DescriptionItem key="tg-row" label="TreeGridRow" text="new(id, cells) | with_parent(id) | with_icon(ref) | with_hover_action(key, ref) | with_expanded(bool)"/>
+            <DescriptionItem key="tg-feat" label="特性" text="虚拟滚动 | 稳定 UUID 行身份 | 拖拽排序回调 | 键盘导航 | 跟随 Light / Dark 主题"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：折叠面板与徽标 (Collapse &amp; Badge)" on-click="nav:data-display/collapse-badge"/>
+        <Button type="default" text="下一页：进度条 (Progress) →" on-click="nav:feedback/progress"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

@@ -59,6 +59,17 @@
                   <BreadcrumbItem key="nav:overview/design-language" label="设计语言"/>
                   <BreadcrumbItem key="nav:general/button" label="按钮 Button"/>
                 </Breadcrumb>
+                <Breadcrumb enabled="false">
+                  <BreadcrumbItem key="dis-a" label="整条禁用"/>
+                  <BreadcrumbItem key="dis-b" label="不可点击"/>
+                </Breadcrumb>
+                <SizeBox width="230">
+                  <Breadcrumb>
+                    <BreadcrumbItem key="long-1" label="非常长的根目录名称"/>
+                    <BreadcrumbItem key="long-2" label="禁用中间层" enabled="false"/>
+                    <BreadcrumbItem key="long-3" label="末尾目标文件"/>
+                  </Breadcrumb>
+                </SizeBox>
               </VBox>
               <HBox class="demo-footer">
                 <Label class="muted-text" text="点击上方任意一项都会真实跳转到对应页面"/>

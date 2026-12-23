@@ -94,6 +94,7 @@ pub(in crate::declarative::builder) fn supported_fields(tag: &str) -> &'static [
             "size",
             "shape",
             "icon-placement",
+            "text-align",
             "danger",
             "ghost",
             "block",

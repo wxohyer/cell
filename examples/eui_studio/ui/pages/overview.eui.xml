@@ -10,7 +10,7 @@
           <Label class="hero-subtitle" text="全部为真实原生控件渲染，支持实时交互、密度切换与 XML / Rust 代码一键复制。"/>
           <HBox class="hero-stats-row">
             <VBox class="hero-stat-item">
-              <Label class="hero-stat-value" text="30"/>
+              <Label class="hero-stat-value" text="34"/>
               <Label class="hero-stat-label" text="声明式页面"/>
             </VBox>
             <VBox class="hero-stat-item">
@@ -96,24 +96,30 @@
         </SizeBox>
       </WrapBox>
 
-      <!-- Live Plot capability strip -->
-      <Label class="section-heading" text="实时能力预览 · 函数绘图"/>
+      <!-- Live Plot Studio capability strip -->
+      <Label class="section-heading" text="实时能力预览 · Plot Studio 多曲线演示"/>
       <Frame class="hero-plot-wrap">
         <VBox class="hero-plot-inner">
           <HBox class="demo-footer">
-            <Label class="demo-card-title" text="eui_components::Plot（实线主曲线 + 虚线基准线 + 关键点标注）"/>
-            <Button type="default" size="small" text="谐波叠加" on-click="plot:hero:harmonic"/>
-            <Button type="default" size="small" text="阻尼振荡" on-click="plot:hero:damped"/>
-            <Button type="dashed" size="small" text="重置视图" on-click="plot:hero:reset"/>
+            <Label class="demo-card-title" text="Plot Studio 预设（原地更新 · 拖动平移 · 滚轮缩放 · 双击复位）"/>
+            <WrapBox class="demo-wrap">
+              <Button type="default" size="small" text="经典抛物线" on-click="plot:hero:classic"/>
+              <Button type="default" size="small" text="投篮弧线" on-click="plot:hero:arc"/>
+              <Button type="default" size="small" text="三角调幅" on-click="plot:hero:wave"/>
+              <Button type="default" size="small" text="渐近线" on-click="plot:hero:asymptote"/>
+              <Button type="default" size="small" text="阻尼振荡" on-click="plot:hero:damped"/>
+              <Button type="default" size="small" text="对数与根式" on-click="plot:hero:log_sqrt"/>
+              <Button type="dashed" size="small" text="重置视图" on-click="plot:hero:reset"/>
+            </WrapBox>
           </HBox>
-          <SizeBox height="240">
+          <SizeBox height="560" slot-width="100%">
             <Plot id="hero-plot" tick-placement="axes"/>
           </SizeBox>
         </VBox>
       </Frame>
 
       <!-- Component Wall -->
-      <Label class="section-heading" text="全部组件（30 个页面 · 9 大分类）"/>
+      <Label class="section-heading" text="全部组件（34 个页面 · 9 大分类）"/>
       <WrapBox class="overview-grid">
         <SizeBox class="overview-card-box">
           <Frame class="overview-card">
@@ -183,7 +189,9 @@
               <WrapBox class="demo-wrap">
                 <Button type="link" size="small" text="Plot →" on-click="nav:data-display/plot"/>
                 <Button type="link" size="small" text="Descriptions →" on-click="nav:data-display/descriptions"/>
-                <Button type="link" size="small" text="Collapse &amp; Badge →" on-click="nav:data-display/collapse-badge"/>
+                <Button type="link" size="small" text="Collapse →" on-click="nav:data-display/collapse-badge"/>
+                <Button type="link" size="small" text="Badge →" on-click="nav:data-display/collapse-badge"/>
+                <Button type="link" size="small" text="TreeGrid →" on-click="nav:data-display/grid-tree"/>
               </WrapBox>
             </VBox>
           </Frame>
@@ -226,6 +234,9 @@
               <Label class="muted-text" text="数学公式、流光边框与虚拟化树列表。"/>
               <WrapBox class="demo-wrap">
                 <Button type="link" size="small" text="Vectors &amp; Formulas →" on-click="nav:labs/vectors-formulas"/>
+                <Button type="link" size="small" text="MathFormula →" on-click="nav:labs/math-formula"/>
+                <Button type="link" size="small" text="BorderBeam →" on-click="nav:labs/border-beam"/>
+                <Button type="link" size="small" text="SVG Vector →" on-click="nav:labs/svg-vector"/>
               </WrapBox>
             </VBox>
           </Frame>

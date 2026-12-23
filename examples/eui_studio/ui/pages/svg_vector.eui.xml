@@ -1,0 +1,45 @@
+<Tab key="labs/svg-vector" title="SVG 矢量图">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-labs-svg-vector">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="labs" label="实验室" enabled="false"/>
+        <BreadcrumbItem key="current" label="SVG 矢量图 SVG Vector" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="SVG 矢量图"/>
+          <Label class="page-title-en" text="SVG Vector"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="复用 ui_showcase 同款 SVG 样本与 cell_graphics 矢量三角化管线，展示孔洞填充、圆弧、渐变与缩放保真。"/>
+      </VBox>
+
+      <Frame class="demo-card">
+        <VBox class="demo-card-inner">
+          <HBox class="demo-footer">
+            <Label class="demo-card-title" text="矢量样本画廊（8 组正式 SVG）"/>
+            <HBox class="demo-row">
+              <Button type="default" size="small" text="0.75x" on-click="demo:svg:zoom:0.75"/>
+              <Button type="default" size="small" text="1x" on-click="demo:svg:zoom:1.0"/>
+              <Button type="default" size="small" text="1.5x" on-click="demo:svg:zoom:1.5"/>
+              <Button type="default" size="small" text="2.2x" on-click="demo:svg:zoom:2.2"/>
+            </HBox>
+          </HBox>
+          <SizeBox height="404">
+            <StudioSvgGallery id="demo-svg-gallery"/>
+          </SizeBox>
+          <HBox class="demo-footer">
+            <Label class="muted-text" text="通过 SvgDocument::parse + VectorCache::prepare 预备 GPU 几何，任意倍率保持锐利边缘"/>
+          </HBox>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：流光边框 (BorderBeam)" on-click="nav:labs/border-beam"/>
+        <Button type="default" text="返回总览 (Overview) →" on-click="nav:overview/components"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

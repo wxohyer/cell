@@ -91,6 +91,27 @@
             </VBox>
           </Frame>
         </SizeBox>
+
+        <SizeBox class="demo-card-wide">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="GridPanel 显式行列坐标布局"/>
+                <Label class="demo-card-desc" text="子元素通过 row / column 指定精确网格坐标，适合仪表盘与表单对齐。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <GridPanel padding="6" spacing="10 10">
+                  <Frame class="demo-grid-cell" row="0" column="0"><Label class="body-text" text="(0, 0) · 标题"/></Frame>
+                  <Frame class="demo-grid-cell" row="0" column="1"><Label class="body-text" text="(0, 1) · 状态"/></Frame>
+                  <Frame class="demo-grid-cell" row="0" column="2"><Label class="body-text" text="(0, 2) · 操作"/></Frame>
+                  <Frame class="demo-grid-cell" row="1" column="0"><Label class="muted-text" text="(1, 0) · ShaderPass"/></Frame>
+                  <Frame class="demo-grid-cell" row="1" column="1"><Label class="muted-text" text="(1, 1) · Ready"/></Frame>
+                  <Frame class="demo-grid-cell" row="1" column="2"><Label class="muted-text" text="(1, 2) · Run"/></Frame>
+                </GridPanel>
+              </VBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
       </WrapBox>
 
       <Label class="section-heading" text="API 属性说明"/>

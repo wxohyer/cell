@@ -33,7 +33,7 @@
                   <DescriptionItem key="canvas" label="Canvas 主色" bind="tokens.color.canvas"/>
                   <DescriptionItem key="accent" label="Accent 强调色" bind="tokens.color.accent"/>
                   <DescriptionItem key="ctrl" label="默认控件高" bind="tokens.metric.ctrl_default"/>
-                  <DescriptionItem key="summary" label="实时摘要" span="3" bind="tokens.summary"/>
+                  <DescriptionItem key="summary" label="实时摘要" span="filled" bind="tokens.summary"/>
                 </Descriptions>
               </VBox>
               <HBox class="demo-footer">
@@ -57,7 +57,10 @@
                 <Label class="demo-card-desc" text="layout=&quot;vertical&quot; 将标签置于值上方，DescriptionItem 内可放 Badge 或 Button。"/>
               </VBox>
               <VBox class="demo-stage">
-                <Descriptions title="构建流水线状态" column="3" layout="vertical" bordered="false" size="small">
+                <Descriptions title="构建流水线状态" column="3" layout="vertical" bordered="false" colon="false" size="small">
+                  <Extra>
+                    <Button type="link" size="small" text="查看详情 →" on-click="nav:overview/design-language"/>
+                  </Extra>
                   <DescriptionItem key="crate" label="当前 Crate" text="eui_studio v0.1.0"/>
                   <DescriptionItem key="status" label="编译状态">
                     <Badge status="success" text="全部通过"/>

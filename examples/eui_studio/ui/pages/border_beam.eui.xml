@@ -1,0 +1,130 @@
+<Tab key="labs/border-beam" title="流光边框">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-labs-border-beam">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="labs" label="实验室" enabled="false"/>
+        <BreadcrumbItem key="current" label="流光边框 BorderBeam" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="流光边框"/>
+          <Label class="page-title-en" text="BorderBeam"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="完整移植自 ui_showcase：交互控制台 + 主样本与悬停样本 + 全部 14 组光束/渐变/速度/尺寸/线宽/圆角/裁剪对照。"/>
+      </VBox>
+
+      <!-- Main interactive control card matching ui_showcase -->
+      <Frame class="demo-card">
+        <VBox class="demo-card-inner">
+          <VBox class="demo-card-header">
+            <Label class="demo-card-title" text="实时交互控制台"/>
+            <Label class="demo-card-desc" text="动态切换全站样本启停、主题色 / 海洋渐变与悬停模式；边框不截获内部输入与点击。"/>
+          </VBox>
+          <Divider orientation="horizontal"/>
+          <VBox class="demo-stage">
+            <WrapBox class="demo-wrap">
+              <Button type="primary" size="small" text="全部启动" on-click="demo:beam:all-start"/>
+              <Button type="default" size="small" text="全部停止" on-click="demo:beam:all-stop"/>
+              <Button type="default" size="small" text="恢复默认" on-click="demo:beam:default"/>
+              <Button type="default" size="small" text="主题色 / 海洋渐变" on-click="demo:beam:color"/>
+              <Button type="default" size="small" text="主样本切换悬停" on-click="demo:beam:hover-toggle"/>
+            </WrapBox>
+            <Label class="demo-state-readout" bind="demo.beam.state"/>
+            <WrapBox class="demo-wrap">
+              <BorderBeam id="studio-beam-main" count="1" duration="6" line-width="1.5" size="100" border-radius="10">
+                <Frame class="demo-dock-pane">
+                  <SizeBox width="320" height="168">
+                    <VBox class="demo-card-header">
+                      <Label class="demo-card-title" text="主样本（可交互容器）"/>
+                      <TextInput class="input-demo" placeholder="流光容器内部输入" text="动画期间保留输入与焦点"/>
+                      <Button type="primary" size="small" text="点击内部按钮" on-click="demo:beam:click"/>
+                      <Label class="muted-text" bind="demo.beam.clicks"/>
+                    </VBox>
+                  </SizeBox>
+                </Frame>
+              </BorderBeam>
+              <BorderBeam id="studio-beam-hover" hover-only="true" color="#722ed1" border-radius="10">
+                <Frame class="demo-dock-pane">
+                  <SizeBox width="320" height="168">
+                    <VBox class="demo-card-header">
+                      <Label class="demo-card-title" text="仅悬停显示"/>
+                      <Label class="muted-text" text="鼠标进入时开始流动，离开后隐藏。"/>
+                      <Label class="muted-text" text="边框不会截获内部控件的输入。"/>
+                    </VBox>
+                  </SizeBox>
+                </Frame>
+              </BorderBeam>
+            </WrapBox>
+          </VBox>
+        </VBox>
+      </Frame>
+
+      <!-- Group 1: Count & Gradient -->
+      <Frame class="demo-card">
+        <VBox class="demo-card-inner">
+          <VBox class="demo-card-header">
+            <Label class="demo-card-title" text="光束数量与渐变色阶"/>
+            <Label class="demo-card-desc" text="点击上方「全部启动」可同时播放全部 14 组对照样本，或单独悬停查看。"/>
+          </VBox>
+          <Divider orientation="horizontal"/>
+          <VBox class="demo-stage">
+            <WrapBox class="demo-wrap">
+              <BorderBeam id="studio-beam-count-one" count="1" hover-only="true" border-radius="8"><Frame class="demo-dock-pane"><SizeBox width="230" height="96"><VBox class="demo-card-header"><Label class="demo-card-title" text="1 束 · 主题色"/><Label class="muted-text" text="默认 6 秒 / 圈"/></VBox></SizeBox></Frame></BorderBeam>
+              <BorderBeam id="studio-beam-count-two" count="2" hover-only="true" border-radius="8"><Frame class="demo-dock-pane"><SizeBox width="230" height="96"><VBox class="demo-card-header"><Label class="demo-card-title" text="2 束 · 均匀分布"/><Label class="muted-text" text="相隔半圈"/></VBox></SizeBox></Frame></BorderBeam>
+              <BorderBeam id="studio-beam-count-three" count="3" hover-only="true" border-radius="8"><Frame class="demo-dock-pane"><SizeBox width="230" height="96"><VBox class="demo-card-header"><Label class="demo-card-title" text="3 束 · 均匀分布"/><Label class="muted-text" text="相隔三分之一圈"/></VBox></SizeBox></Frame></BorderBeam>
+              <BorderBeam id="studio-beam-ocean" hover-only="true" color-gradient="0:#1677ff,52:#36cfc9,100:#95de64" border-radius="8"><Frame class="demo-dock-pane"><SizeBox width="230" height="96"><VBox class="demo-card-header"><Label class="demo-card-title" text="海洋渐变"/><Label class="muted-text" text="0% 蓝 · 52% 青 · 100% 绿"/></VBox></SizeBox></Frame></BorderBeam>
+              <BorderBeam id="studio-beam-sunset" hover-only="true" color-gradient="0:#ff4d4f,48:#fa8c16,100:#fadb14" border-radius="8"><Frame class="demo-dock-pane"><SizeBox width="230" height="96"><VBox class="demo-card-header"><Label class="demo-card-title" text="落日渐变"/><Label class="muted-text" text="红 · 橙 · 黄"/></VBox></SizeBox></Frame></BorderBeam>
+            </WrapBox>
+          </VBox>
+        </VBox>
+      </Frame>
+
+      <!-- Group 2: Duration, Size & Stroke Width -->
+      <Frame class="demo-card">
+        <VBox class="demo-card-inner">
+          <VBox class="demo-card-header">
+            <Label class="demo-card-title" text="周期、光束长度与线宽"/>
+            <Label class="demo-card-desc" text="覆盖快速 3s / 舒缓 12s、紧凑 size 56 / 延展 size 160、线宽 2 / 4。"/>
+          </VBox>
+          <Divider orientation="horizontal"/>
+          <VBox class="demo-stage">
+            <WrapBox class="demo-wrap">
+              <BorderBeam id="studio-beam-fast" duration="3" hover-only="true" border-radius="8"><Frame class="demo-dock-pane"><SizeBox width="230" height="96"><VBox class="demo-card-header"><Label class="demo-card-title" text="快速 · 3 秒"/><Label class="muted-text" text="周期是完整一圈"/></VBox></SizeBox></Frame></BorderBeam>
+              <BorderBeam id="studio-beam-slow" duration="12" hover-only="true" border-radius="8"><Frame class="demo-dock-pane"><SizeBox width="230" height="96"><VBox class="demo-card-header"><Label class="demo-card-title" text="舒缓 · 12 秒"/><Label class="muted-text" text="减少长期视觉干扰"/></VBox></SizeBox></Frame></BorderBeam>
+              <BorderBeam id="studio-beam-compact" size="56" hover-only="true" border-radius="8"><Frame class="demo-dock-pane"><SizeBox width="230" height="96"><VBox class="demo-card-header"><Label class="demo-card-title" text="紧凑 · size 56"/><Label class="muted-text" text="更短的渐变覆盖范围"/></VBox></SizeBox></Frame></BorderBeam>
+              <BorderBeam id="studio-beam-extended" size="160" hover-only="true" border-radius="8"><Frame class="demo-dock-pane"><SizeBox width="230" height="96"><VBox class="demo-card-header"><Label class="demo-card-title" text="延展 · size 160"/><Label class="muted-text" text="更长的渐变覆盖范围"/></VBox></SizeBox></Frame></BorderBeam>
+              <BorderBeam id="studio-beam-width-two" line-width="2" hover-only="true" border-radius="8"><Frame class="demo-dock-pane"><SizeBox width="230" height="96"><VBox class="demo-card-header"><Label class="demo-card-title" text="线宽 2"/><Label class="muted-text" text="与容器边框相配"/></VBox></SizeBox></Frame></BorderBeam>
+              <BorderBeam id="studio-beam-width-four" line-width="4" hover-only="true" border-radius="8"><Frame class="demo-dock-pane"><SizeBox width="230" height="96"><VBox class="demo-card-header"><Label class="demo-card-title" text="线宽 4"/><Label class="muted-text" text="粗边框强调"/></VBox></SizeBox></Frame></BorderBeam>
+            </WrapBox>
+          </VBox>
+        </VBox>
+      </Frame>
+
+      <!-- Group 3: Radius, Clipped & Square -->
+      <Frame class="demo-card">
+        <VBox class="demo-card-inner">
+          <VBox class="demo-card-header">
+            <Label class="demo-card-title" text="圆角、裁剪容器与直角外扩"/>
+            <Label class="demo-card-desc" text="验证圆角半径 24、outset=0 裁剪容器内边缘与直角 border-radius=0。"/>
+          </VBox>
+          <Divider orientation="horizontal"/>
+          <VBox class="demo-stage">
+            <WrapBox class="demo-wrap">
+              <BorderBeam id="studio-beam-radius" border-radius="24" hover-only="true"><Frame class="demo-dock-pane"><SizeBox width="230" height="96"><VBox class="demo-card-header"><Label class="demo-card-title" text="圆角 24"/><Label class="muted-text" text="大圆角贴合轮廓"/></VBox></SizeBox></Frame></BorderBeam>
+              <BorderBeam id="studio-beam-clipped" outset="0" hover-only="true" border-radius="8"><Frame class="demo-dock-pane"><SizeBox width="230" height="96"><VBox class="demo-card-header"><Label class="demo-card-title" text="outset 0 · 裁剪容器"/><Label class="muted-text" text="流光保留在边缘内"/></VBox></SizeBox></Frame></BorderBeam>
+              <BorderBeam id="studio-beam-square" border-radius="0" outset="0" hover-only="true" color="#faad14"><Frame class="demo-dock-pane"><SizeBox width="230" height="96"><VBox class="demo-card-header"><Label class="demo-card-title" text="直角 · 外扩 0"/><Label class="muted-text" text="几何配置独立于内容"/></VBox></SizeBox></Frame></BorderBeam>
+            </WrapBox>
+          </VBox>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：数学公式 (MathFormula)" on-click="nav:labs/math-formula"/>
+        <Button type="default" text="下一页：SVG 矢量图 (SVG Vector) →" on-click="nav:labs/svg-vector"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

@@ -54,6 +54,7 @@ pub struct Button {
     size: ButtonSize,
     shape: ButtonShape,
     icon_placement: ButtonIconPlacement,
+    text_align: super::HorizontalAlignment,
     keyboard_pressed: bool,
     enter_pressed: bool,
     spinner_phase: f32,
@@ -91,6 +92,7 @@ impl Button {
             size: ButtonSize::Medium,
             shape: ButtonShape::Default,
             icon_placement: ButtonIconPlacement::Start,
+            text_align: super::HorizontalAlignment::Center,
             keyboard_pressed: false,
             enter_pressed: false,
             spinner_phase: 0.,
@@ -210,6 +212,18 @@ impl Button {
     pub fn set_icon_placement(&mut self, placement: ButtonIconPlacement) {
         if self.icon_placement != placement {
             self.icon_placement = placement;
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+    /// 返回按钮内容（图标与文字）的水平对齐方式。
+    pub fn text_align(&self) -> super::HorizontalAlignment {
+        self.text_align
+    }
+    /// 静默设置按钮内容（图标与文字）的水平对齐方式，变化时请求布局与绘制。
+    pub fn set_text_align(&mut self, align: super::HorizontalAlignment) {
+        if self.text_align != align {
+            self.text_align = align;
             self.dirty = true;
             self.layout_dirty = true;
         }
@@ -441,7 +455,15 @@ impl Button {
         let text_size = self.measure_label();
         let icon_width = self.icon_width();
         let content_width = text_size.x + icon_width;
-        let start_x = rect.min.x + ((text_area_size.x - content_width) * 0.5).max(0.);
+        let start_x = match self.text_align {
+            super::HorizontalAlignment::Left => rect.min.x + self.style.padding.x,
+            super::HorizontalAlignment::Center => {
+                rect.min.x + ((text_area_size.x - content_width) * 0.5).max(0.)
+            }
+            super::HorizontalAlignment::Right => {
+                rect.min.x + (text_area_size.x - content_width - self.style.padding.x).max(0.)
+            }
+        };
         let leading = self.icon_placement == ButtonIconPlacement::Start;
         let new_origin = Vec2::new(
             start_x + if leading { icon_width } else { 0. },

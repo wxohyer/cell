@@ -506,6 +506,19 @@ impl Builder<'_> {
                 }
             });
         }
+        if let Some(value) = property(element, style, "text-align") {
+            button.set_text_align(match value {
+                "left" => crate::widgets::HorizontalAlignment::Left,
+                "center" => crate::widgets::HorizontalAlignment::Center,
+                "right" => crate::widgets::HorizontalAlignment::Right,
+                _ => {
+                    return Err(build_error(
+                        element,
+                        "Button text-align supports left, center or right",
+                    ));
+                }
+            });
+        }
         button.set_danger(bool_property(element, style, "danger")?.unwrap_or(false));
         button.set_ghost(bool_property(element, style, "ghost")?.unwrap_or(false));
         button.set_block(bool_property(element, style, "block")?.unwrap_or(false));

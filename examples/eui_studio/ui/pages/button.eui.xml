@@ -73,8 +73,8 @@
                   <Button type="primary" size="large" text="大按钮" on-click="demo:button:Large"/>
                   <Button type="primary" size="medium" text="中按钮" on-click="demo:button:Medium"/>
                   <Button type="primary" size="small" text="小按钮" on-click="demo:button:Small"/>
-                  <Button type="default" shape="round" text="胶囊圆角" on-click="demo:button:Round"/>
-                  <Button type="primary" shape="circle" icon-ref="cell/navigation/search" on-click="demo:button:Circle"/>
+                  <Button type="default" shape="round" icon-ref="cell/menu/sparkles" text="胶囊圆角" on-click="demo:button:Round"/>
+                  <Button type="primary" shape="circle" icon-ref="cell/navigation/search" semantics-label="搜索" on-click="demo:button:Circle"/>
                 </WrapBox>
               </VBox>
               <Divider orientation="horizontal"/>
@@ -112,7 +112,13 @@
                 <WrapBox class="demo-wrap">
                   <Button type="primary" danger="true" text="删除节点" on-click="demo:button:删除节点"/>
                   <Button type="default" danger="true" text="危险次要" on-click="demo:button:危险次要"/>
+                  <Button type="dashed" danger="true" text="危险虚线" on-click="demo:button:危险虚线"/>
+                  <Button type="text" danger="true" text="危险文本" on-click="demo:button:危险文本"/>
+                  <Button type="link" danger="true" text="危险链接" on-click="demo:button:危险链接"/>
+                  <Button type="primary" danger="true" ghost="true" text="危险幽灵" on-click="demo:button:危险幽灵"/>
                   <Button id="demo-loading-btn" type="primary" icon-ref="cell/actions/save" text="开始导出" on-click="demo:button:toggle-loading"/>
+                  <Button type="primary" loading="true" text="加载中…"/>
+                  <Button type="primary" disabled="true" text="主禁用"/>
                   <Button type="default" disabled="true" text="已禁用"/>
                 </WrapBox>
               </VBox>
@@ -151,7 +157,8 @@
                 <WrapBox class="demo-wrap">
                   <Button type="primary" icon-ref="cell/actions/add" icon-placement="start" text="新建场景" on-click="demo:button:新建场景"/>
                   <Button type="default" icon-ref="cell/navigation/forward" icon-placement="end" text="渲染预览" on-click="demo:button:渲染预览"/>
-                  <Button type="primary" ghost="true" text="幽灵描边" on-click="demo:button:幽灵描边"/>
+                  <Button type="primary" ghost="true" text="主幽灵" on-click="demo:button:幽灵描边"/>
+                  <Button type="default" ghost="true" text="默认幽灵" on-click="demo:button:默认幽灵"/>
                 </WrapBox>
                 <Button type="primary" block="true" text="发布课件产物 (.cellapp)" on-click="demo:button:发布课件"/>
               </VBox>

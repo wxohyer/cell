@@ -124,6 +124,19 @@ pub(in crate::declarative::builder) fn adapter(tag: &str) -> Option<WidgetStyleA
                         ));
                     }
                 };
+                let text_align = match property(&element("Button"), style, "text-align")
+                    .unwrap_or("center")
+                {
+                    "left" => crate::widgets::HorizontalAlignment::Left,
+                    "center" => crate::widgets::HorizontalAlignment::Center,
+                    "right" => crate::widgets::HorizontalAlignment::Right,
+                    _ => {
+                        return Err(build_error(
+                            &element("Button"),
+                            "invalid Button text-align",
+                        ));
+                    }
+                };
                 let danger = bool_property(&element("Button"), style, "danger")?.unwrap_or(false);
                 let ghost = bool_property(&element("Button"), style, "ghost")?.unwrap_or(false);
                 let block = bool_property(&element("Button"), style, "block")?.unwrap_or(false);
@@ -138,6 +151,7 @@ pub(in crate::declarative::builder) fn adapter(tag: &str) -> Option<WidgetStyleA
                     );
                     button.set_shape(shape);
                     button.set_icon_placement(placement);
+                    button.set_text_align(text_align);
                     button.set_danger(danger);
                     button.set_ghost(ghost);
                     button.set_block(block);

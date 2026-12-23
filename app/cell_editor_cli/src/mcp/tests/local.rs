@@ -399,6 +399,46 @@ fn local_mcp_supports_lightweight_agent_query_quickstart_recipes_and_command_id_
         );
     }
 
+    // Contract assertions preventing recipe & catalog drift.
+    let var_args = &recipes["variable_initial_value"]["arguments"]["command"]["request"]["arguments"];
+    assert_eq!(var_args["behavior.type"]["value"], json!("number"));
+    assert!(var_args.get("behavior.value").is_some(), "missing behavior.value: {var_args}");
+    assert!(var_args.get("behavior.initial_value").is_none(), "stale behavior.initial_value: {var_args}");
+
+    let graph_actions = recipes["event_handler_and_graph_actions"]["arguments"]["command"]["request"]["arguments"]["behavior.actions"]["value"]
+        .as_array()
+        .unwrap();
+    let local_ref_args = graph_actions
+        .iter()
+        .find(|a| a["value"]["behavior.operation"]["value"] == json!("behavior.local_reference_create"))
+        .expect("missing local_reference_create step")["value"]["behavior.arguments"]["value"]
+        .clone();
+    assert!(local_ref_args.get("behavior.local_kind").is_none(), "stale behavior.local_kind: {local_ref_args}");
+    for required in ["behavior.name", "blueprint.position_x", "blueprint.position_y"] {
+        assert!(local_ref_args.get(required).is_some(), "missing {required}: {local_ref_args}");
+    }
+
+    let nodes_res = handle_message(
+        &mut rw,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 31,
+            "method": "resources/read",
+            "params": {"uri": "cell://catalog/blueprint-nodes"}
+        }),
+    )
+    .unwrap();
+    let nodes_json: Value =
+        serde_json::from_str(nodes_res["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
+    let node_kinds: Vec<&str> = nodes_json["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|n| n["node_kind"].as_str())
+        .collect();
+    assert!(node_kinds.contains(&"blueprint.math.expression"));
+    assert!(node_kinds.contains(&"blueprint.text.append"));
+
     // 3. Create project + UI asset and compare agent.query payload size vs capabilities.discover.
     let created = handle_message(
         &mut rw,

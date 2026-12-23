@@ -15,6 +15,8 @@ pub(crate) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
         "zoom-axes",
         "equal-units",
         "tick-placement",
+        "show-range-pill",
+        "curve-width",
         WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE,
     ]
     .into_iter()
@@ -37,22 +39,54 @@ pub(crate) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
 }
 
 impl eui::AuthoringLeaf for Plot {
-    type Configuration = (PlotConfiguration, PlotTickPlacement);
+    type Configuration = (PlotConfiguration, PlotTickPlacement, bool, Option<f32>);
     fn parse(
         attributes: &std::collections::BTreeMap<String, String>,
         _: &str,
         _: &eui::ResolvedStyle,
     ) -> Result<Self::Configuration, DeclarativeError> {
-        Ok((author_values(attributes)?, parse_tick(attributes)?))
+        let error = |message: String| DeclarativeError::Build {
+            tag: "Plot".into(),
+            message,
+        };
+        let show_range_pill = match attributes.get("show-range-pill").map(String::as_str) {
+            None | Some("true") => true,
+            Some("false") => false,
+            _ => return Err(error("show-range-pill must be true or false".into())),
+        };
+        let curve_width = match attributes.get("curve-width") {
+            Some(raw) => {
+                let w = raw
+                    .parse::<f32>()
+                    .map_err(|_| error("curve-width must be a finite number in 0.5..=12".into()))?;
+                if !w.is_finite() || !(0.5..=12.).contains(&w) {
+                    return Err(error("curve-width must be a finite number in 0.5..=12".into()));
+                }
+                Some(w)
+            }
+            None => None,
+        };
+        Ok((
+            author_values(attributes)?,
+            parse_tick(attributes)?,
+            show_range_pill,
+            curve_width,
+        ))
     }
 
-    fn from_configuration((config, tick): Self::Configuration) -> Result<Self, DeclarativeError> {
+    fn from_configuration(
+        (config, tick, show_range_pill, curve_width): Self::Configuration,
+    ) -> Result<Self, DeclarativeError> {
         let mut plot = Plot::new();
         let error = |e: PlotError| DeclarativeError::Build {
             tag: "Plot".into(),
             message: e.to_string(),
         };
         plot.set_tick_placement(tick);
+        plot.set_show_range_pill(show_range_pill);
+        if let Some(width) = curve_width {
+            plot.set_curve_width(width).map_err(error)?;
+        }
         plot.set_initial_view(config.view).map_err(error)?;
         plot.set_navigation(config.pan, config.zoom)
             .map_err(error)?;

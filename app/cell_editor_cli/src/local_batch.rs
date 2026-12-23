@@ -283,7 +283,7 @@ pub(crate) fn ui_apply_tree_input_schema() -> Value {
                     "widget": {
                         "type": "string",
                         "minLength": 1,
-                        "description": "Widget kind (e.g. VBox, HBox, Frame, ScrollBox, Typography, Label, MathFormula, Slider, Plot, Button, Grid)."
+                        "description": "Widget kind (e.g. VBox, HBox, Frame, ScrollBox, Typography, Label, MathFormula, Slider, Plot, Button, Grid). Note: HBox, VBox, and Panel default to padding: 12.0 and spacing: 8.0."
                     },
                     "name": {
                         "type": "string",
@@ -429,7 +429,20 @@ impl LocalWriteSessionCache {
 
     pub(crate) fn run_command_batch(&self, path: &Path, request: CommandBatchRequest) -> Reply {
         validate_command_batch_request(&request)?;
-        self.with_session(path, |session| execute_command_batch(session, request))
+        let saved_clean = request
+            .steps
+            .iter()
+            .any(|s| s.command.get("command").and_then(Value::as_str) == Some("save_all"));
+        let mut reply = self.with_session(path, |session| execute_command_batch(session, request))?;
+        if saved_clean && reply.get("dirty").and_then(Value::as_bool) == Some(false) {
+            // Release the cached writable handle after SaveAll leaves no dirty state so
+            // document storage maintenance can run compact_clean when segment count >= 16.
+            self.invalidate();
+            if let Some(hint) = storage_hint_for_path(path) {
+                reply["storage_hint"] = json!(hint);
+            }
+        }
+        Ok(reply)
     }
 
     pub(crate) fn run_local_history_step(
@@ -1534,6 +1547,12 @@ async fn execute_command_batch(
             )));
         }
 
+        let def_id_hint = match &command {
+            ProjectCommand::ApplySemanticAction { request, .. } => {
+                extract_def_id_from_ref(&request.target)
+            }
+            _ => None,
+        };
         let cmd_id = step.command_id.unwrap_or_else(next_command_id);
         let exec_res: Result<(ProjectCommandResult, Option<ProjectDocumentBaseline>), BridgeError> =
             if let ProjectCommand::ApplySemanticAction { asset, .. } = &command {
@@ -1613,7 +1632,24 @@ async fn execute_command_batch(
             baselines.insert(asset, b);
             applied_doc_steps.push(asset);
         }
-        let summary = build_step_output(&step_label, &result, semantic_asset, next_baseline);
+        let mut summary = build_step_output(
+            &step_label,
+            &result,
+            semantic_asset,
+            next_baseline,
+            def_id_hint.as_deref(),
+        );
+        if let (Some(asset), Some(b)) = (semantic_asset, next_baseline) {
+            enrich_created_blueprint_members(
+                &session,
+                asset,
+                b,
+                &result,
+                def_id_hint.as_deref(),
+                &mut summary,
+            )
+            .await;
+        }
         ack_step(&session, result).await?;
         if let Some(id) = step.id {
             outputs.insert(id, summary.clone());
@@ -1638,6 +1674,7 @@ fn build_step_output(
     result: &ProjectCommandResult,
     semantic_asset: Option<AssetId>,
     baseline: Option<ProjectDocumentBaseline>,
+    def_id_hint: Option<&str>,
 ) -> Value {
     let mut created = Vec::new();
     let mut created_by_kind: BTreeMap<String, Vec<Value>> = BTreeMap::new();
@@ -1692,7 +1729,7 @@ fn build_step_output(
             .iter()
             .filter_map(|e| e.get("id").and_then(Value::as_str).map(str::to_owned))
             .collect();
-        for member in extract_blueprint_authoring_created_members(asset, result) {
+        for member in extract_blueprint_authoring_created_members(asset, result, def_id_hint) {
             if existing_ids.contains(&member.id) {
                 continue;
             }
@@ -1775,6 +1812,26 @@ fn invalid(message: impl Into<String>) -> BridgeError {
     BridgeError::new("invalid_request", message)
 }
 
+pub(crate) fn storage_hint_for_path(path: &Path) -> Option<String> {
+    let seg_dir = path.join("document-storage").join("segments");
+    let entries = std::fs::read_dir(seg_dir).ok()?;
+    let mut count = 0usize;
+    for entry in entries {
+        if let Ok(entry) = entry {
+            if entry.path().extension().and_then(|e| e.to_str()) == Some("dat") {
+                count += 1;
+                if count > 200 {
+                    return Some(
+                        "More than 200 document-storage segment files detected; call project.compact to reclaim disk space."
+                            .into(),
+                    );
+                }
+            }
+        }
+    }
+    None
+}
+
 fn document_store_error(error: ProjectStoreError) -> BridgeError {
     match error {
         ProjectStoreError::OutcomeUnknown(_) => BridgeError::new("unknown", error.to_string()),
@@ -1792,12 +1849,28 @@ struct CreatedBlueprintMember {
     label: String,
 }
 
-fn extract_blueprint_authoring_created_members(
-    asset: AssetId,
+fn extract_def_id_from_ref(reference: &SemanticRef) -> Option<String> {
+    let SemanticIdentity::DocumentPath { path, .. } = &reference.identity else {
+        return None;
+    };
+    path.as_str()
+        .split('/')
+        .find(|seg| seg.starts_with("bpdef:"))
+        .map(str::to_owned)
+}
+
+struct RawUiEmbeddedBlueprintMember {
+    sem_kind: &'static str,
+    member_kind: &'static str,
+    graph_id: Option<String>,
+    member_id: String,
+    label: String,
+}
+
+fn collect_raw_ui_embedded_blueprint_members(
     result: &ProjectCommandResult,
-) -> Vec<CreatedBlueprintMember> {
+) -> Vec<(Option<String>, RawUiEmbeddedBlueprintMember)> {
     let mut out = Vec::new();
-    let doc_id = asset.into_raw();
     for change in &result.diff.changes {
         let ProjectChange::Semantic { diff, .. } = change else {
             continue;
@@ -1836,13 +1909,11 @@ fn extract_blueprint_authoring_created_members(
             }
             let record_val = after_json.pointer("/record/value").unwrap_or(&Value::Null);
             let value_obj = record_val.get("value").unwrap_or(record_val);
-            let def_id = path
+            let path_def_id = path
                 .iter()
                 .filter_map(|s| s.get("value").and_then(Value::as_str))
-                .find(|v| v.starts_with("bpdef:"));
-            let Some(def_id) = def_id else {
-                continue;
-            };
+                .find(|v| v.starts_with("bpdef:"))
+                .map(str::to_owned);
             let Some(member_key) = path.last().and_then(|s| s.get("value")) else {
                 continue;
             };
@@ -1852,74 +1923,355 @@ fn extract_blueprint_authoring_created_members(
             let Some((raw_kind, raw_id)) = member_map.iter().next() else {
                 continue;
             };
-            let (sem_kind, sem_path, label) = match raw_kind.as_str() {
-                "variable" => {
-                    let Some(id) = raw_id.as_str() else { continue };
-                    let label = value_obj.get("name").and_then(Value::as_str).unwrap_or(id);
-                    ("blueprint.variable", format!("behavior/{def_id}/variables/{id}"), label.to_owned())
-                }
-                "event" => {
-                    let Some(id) = raw_id.as_str() else { continue };
-                    let label = value_obj.get("name").and_then(Value::as_str).unwrap_or(id);
-                    ("blueprint.event", format!("behavior/{def_id}/events/{id}"), label.to_owned())
-                }
-                "handler" => {
-                    let Some(id) = raw_id.as_str() else { continue };
-                    let label = value_obj.get("host_event").and_then(Value::as_str).unwrap_or(id);
-                    ("blueprint.handler", format!("behavior/{def_id}/handlers/{id}"), label.to_owned())
-                }
-                "binding" => {
-                    let Some(id) = raw_id.as_str() else { continue };
-                    let label = value_obj.get("name").and_then(Value::as_str).unwrap_or(id);
-                    ("blueprint.binding", format!("behavior/{def_id}/bindings/{id}"), label.to_owned())
-                }
+            let parsed = match raw_kind.as_str() {
+                "variable" => raw_id.as_str().map(|id| RawUiEmbeddedBlueprintMember {
+                    sem_kind: "blueprint.variable",
+                    member_kind: "variables",
+                    graph_id: None,
+                    member_id: id.to_owned(),
+                    label: value_obj
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or(id)
+                        .to_owned(),
+                }),
+                "event" => raw_id.as_str().map(|id| RawUiEmbeddedBlueprintMember {
+                    sem_kind: "blueprint.event",
+                    member_kind: "events",
+                    graph_id: None,
+                    member_id: id.to_owned(),
+                    label: value_obj
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or(id)
+                        .to_owned(),
+                }),
+                "handler" => raw_id.as_str().map(|id| RawUiEmbeddedBlueprintMember {
+                    sem_kind: "blueprint.handler",
+                    member_kind: "handlers",
+                    graph_id: None,
+                    member_id: id.to_owned(),
+                    label: value_obj
+                        .get("host_event")
+                        .and_then(Value::as_str)
+                        .unwrap_or(id)
+                        .to_owned(),
+                }),
+                "binding" => raw_id.as_str().map(|id| RawUiEmbeddedBlueprintMember {
+                    sem_kind: "blueprint.binding",
+                    member_kind: "bindings",
+                    graph_id: None,
+                    member_id: id.to_owned(),
+                    label: value_obj
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or(id)
+                        .to_owned(),
+                }),
                 "export" | "interface" => {
-                    let Some(id) = raw_id.as_str() else { continue };
-                    let label = value_obj.get("name").and_then(Value::as_str).unwrap_or(id);
-                    ("blueprint.interface", format!("behavior/{def_id}/interfaces/{id}"), label.to_owned())
+                    raw_id.as_str().map(|id| RawUiEmbeddedBlueprintMember {
+                        sem_kind: "blueprint.interface",
+                        member_kind: "interfaces",
+                        graph_id: None,
+                        member_id: id.to_owned(),
+                        label: value_obj
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or(id)
+                            .to_owned(),
+                    })
                 }
-                "graph" => {
-                    let Some(id) = raw_id.as_str() else { continue };
-                    let label = value_obj.get("name").and_then(Value::as_str).unwrap_or(id);
-                    ("blueprint.graph", format!("behavior/{def_id}/graphs/{id}"), label.to_owned())
-                }
-                "node" => {
-                    let Some(arr) = raw_id.as_array() else { continue };
-                    let (Some(graph_id), Some(node_id)) = (
-                        arr.first().and_then(Value::as_str),
-                        arr.get(1).and_then(Value::as_str),
-                    ) else {
-                        continue;
-                    };
+                "graph" => raw_id.as_str().map(|id| RawUiEmbeddedBlueprintMember {
+                    sem_kind: "blueprint.graph",
+                    member_kind: "graphs",
+                    graph_id: None,
+                    member_id: id.to_owned(),
+                    label: value_obj
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or(id)
+                        .to_owned(),
+                }),
+                "node" => raw_id.as_array().and_then(|arr| {
+                    let graph_id = arr.first()?.as_str()?;
+                    let node_id = arr.get(1)?.as_str()?;
                     let label = value_obj
                         .get("title")
                         .or_else(|| value_obj.get("template"))
                         .and_then(Value::as_str)
-                        .unwrap_or(node_id);
-                    (
-                        "blueprint.node",
-                        format!("behavior/{def_id}/graphs/{graph_id}/nodes/{node_id}"),
-                        label.to_owned(),
-                    )
-                }
-                _ => continue,
+                        .unwrap_or(node_id)
+                        .to_owned();
+                    Some(RawUiEmbeddedBlueprintMember {
+                        sem_kind: "blueprint.node",
+                        member_kind: "nodes",
+                        graph_id: Some(graph_id.to_owned()),
+                        member_id: node_id.to_owned(),
+                        label,
+                    })
+                }),
+                _ => None,
             };
-            let (Ok(kind_name), Ok(parsed_path)) =
-                (SemanticName::new(sem_kind), SemanticPath::new(sem_path))
-            else {
-                continue;
-            };
-            let reference = SemanticRef::document_path(kind_name, doc_id, parsed_path);
-            let id = semantic_ref_id_string(&reference);
-            out.push(CreatedBlueprintMember {
-                kind: sem_kind.to_owned(),
-                id,
-                reference,
-                label,
-            });
+            if let Some(member) = parsed {
+                out.push((path_def_id, member));
+            }
         }
     }
     out
+}
+
+fn extract_blueprint_authoring_created_members(
+    asset: AssetId,
+    result: &ProjectCommandResult,
+    def_id_hint: Option<&str>,
+) -> Vec<CreatedBlueprintMember> {
+    let mut out = Vec::new();
+    let doc_id = asset.into_raw();
+    for (path_def_id, member) in collect_raw_ui_embedded_blueprint_members(result) {
+        let Some(def_id) = path_def_id.as_deref().or(def_id_hint) else {
+            continue;
+        };
+        let sem_path = if let Some(graph_id) = member.graph_id.as_deref() {
+            format!(
+                "behavior/{def_id}/graphs/{graph_id}/nodes/{}",
+                member.member_id
+            )
+        } else {
+            format!("behavior/{def_id}/{}/{}", member.member_kind, member.member_id)
+        };
+        let (Ok(kind_name), Ok(parsed_path)) =
+            (SemanticName::new(member.sem_kind), SemanticPath::new(sem_path))
+        else {
+            continue;
+        };
+        let reference = SemanticRef::document_path(kind_name, doc_id, parsed_path);
+        let id = semantic_ref_id_string(&reference);
+        out.push(CreatedBlueprintMember {
+            kind: member.sem_kind.to_owned(),
+            id,
+            reference,
+            label: member.label,
+        });
+    }
+    out
+}
+
+fn semantic_prop_text<'a>(node: &'a SemanticNode, key: &str) -> Option<&'a str> {
+    node.properties.iter().find_map(|(name, prop)| {
+        if name.as_str() == key {
+            match &prop.value {
+                SemanticValue::Text(s) => Some(s.as_str()),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    })
+}
+
+async fn enrich_created_blueprint_members(
+    session: &ProjectDocumentProjectHandle,
+    asset: AssetId,
+    baseline: ProjectDocumentBaseline,
+    result: &ProjectCommandResult,
+    def_id_hint: Option<&str>,
+    summary: &mut Value,
+) {
+    let raw_members = collect_raw_ui_embedded_blueprint_members(result);
+    let need_def_lookup = raw_members
+        .iter()
+        .any(|(path_def_id, _)| path_def_id.is_none() && def_id_hint.is_none());
+
+    let resolved_def_id = if need_def_lookup {
+        let Ok(def_kind) = semantic_name("blueprint.definition") else {
+            return;
+        };
+        let mut kinds = BTreeSet::new();
+        kinds.insert(def_kind);
+        let query = ProjectDomainQuery {
+            schema_version: SEMANTIC_SCHEMA_VERSION,
+            asset,
+            query: SemanticQuery {
+                scope: None,
+                kinds,
+                include_descendants: true,
+                cursor: None,
+                limit: Some(4),
+            },
+        };
+        session
+            .query_document(baseline, query)
+            .await
+            .ok()
+            .and_then(|view| {
+                view.snapshot
+                    .nodes
+                    .iter()
+                    .find_map(|node| extract_def_id_from_ref(&node.reference))
+            })
+    } else {
+        None
+    };
+
+    if need_def_lookup {
+        if let Some(def_id) = resolved_def_id.as_deref() {
+            let doc_id = asset.into_raw();
+            let existing_ids: BTreeSet<String> = summary
+                .get("created")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|e| e.get("id").and_then(Value::as_str).map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut existing = existing_ids;
+            for (path_def_id, member) in raw_members {
+                let effective_def_id = path_def_id
+                    .as_deref()
+                    .or(def_id_hint)
+                    .unwrap_or(def_id);
+                let sem_path = if let Some(graph_id) = member.graph_id.as_deref() {
+                    format!(
+                        "behavior/{effective_def_id}/graphs/{graph_id}/nodes/{}",
+                        member.member_id
+                    )
+                } else {
+                    format!(
+                        "behavior/{effective_def_id}/{}/{}",
+                        member.member_kind, member.member_id
+                    )
+                };
+                let (Ok(kind_name), Ok(parsed_path)) =
+                    (SemanticName::new(member.sem_kind), SemanticPath::new(sem_path))
+                else {
+                    continue;
+                };
+                let reference = SemanticRef::document_path(kind_name, doc_id, parsed_path);
+                let id = semantic_ref_id_string(&reference);
+                if !existing.insert(id.clone()) {
+                    continue;
+                }
+                let entry = json!({
+                    "kind": member.sem_kind,
+                    "id": id,
+                    "ref": reference,
+                    "label": member.label,
+                });
+                if let Some(arr) = summary.get_mut("created").and_then(Value::as_array_mut) {
+                    arr.push(entry.clone());
+                }
+                if let Some(map) = summary
+                    .get_mut("created_by_kind")
+                    .and_then(Value::as_object_mut)
+                {
+                    map.entry(member.sem_kind.to_owned())
+                        .or_insert_with(|| Value::Array(Vec::new()))
+                        .as_array_mut()
+                        .map(|arr| arr.push(entry));
+                }
+            }
+        }
+    }
+
+    // Attach pins (ref, id, label, direction, port_key, type) for created blueprint.node entries.
+    let node_refs: Vec<SemanticRef> = summary
+        .get("created_by_kind")
+        .and_then(|m| m.get("blueprint.node"))
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|e| e.get("ref").cloned())
+                .filter_map(|v| serde_json::from_value::<SemanticRef>(v).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    if node_refs.is_empty() || node_refs.len() > 64 {
+        return;
+    }
+    let Ok(pin_kind) = semantic_name("blueprint.pin") else {
+        return;
+    };
+    let mut pins_by_node: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for node_ref in node_refs {
+        let mut kinds = BTreeSet::new();
+        kinds.insert(pin_kind.clone());
+        let query = ProjectDomainQuery {
+            schema_version: SEMANTIC_SCHEMA_VERSION,
+            asset,
+            query: SemanticQuery {
+                scope: Some(node_ref.clone()),
+                kinds,
+                include_descendants: false,
+                cursor: None,
+                limit: Some(64),
+            },
+        };
+        let Ok(view) = session.query_document(baseline, query).await else {
+            continue;
+        };
+        let mut pins: Vec<Value> = view
+            .snapshot
+            .nodes
+            .iter()
+            .filter(|n| n.reference.kind.as_str() == "blueprint.pin")
+            .map(|pin| {
+                let mut obj = Map::new();
+                obj.insert("id".into(), json!(semantic_ref_id_string(&pin.reference)));
+                obj.insert("ref".into(), json!(pin.reference));
+                obj.insert("label".into(), json!(pin.label));
+                if let Some(dir) = semantic_prop_text(pin, "blueprint.port_direction") {
+                    obj.insert("direction".into(), json!(dir));
+                }
+                if let Some(key) = semantic_prop_text(pin, "blueprint.port_key") {
+                    obj.insert("port_key".into(), json!(key));
+                }
+                if let Some(ty) = semantic_prop_text(pin, "blueprint.port_type") {
+                    obj.insert("type".into(), json!(ty));
+                }
+                Value::Object(obj)
+            })
+            .collect();
+        // Sort pins deterministically by (direction, port_key) so inputs/outputs are readable.
+        pins.sort_by(|a, b| {
+            let ka = (
+                a.get("direction").and_then(Value::as_str).unwrap_or(""),
+                a.get("port_key").and_then(Value::as_str).unwrap_or(""),
+            );
+            let kb = (
+                b.get("direction").and_then(Value::as_str).unwrap_or(""),
+                b.get("port_key").and_then(Value::as_str).unwrap_or(""),
+            );
+            ka.cmp(&kb)
+        });
+        if !pins.is_empty() {
+            pins_by_node.insert(semantic_ref_id_string(&node_ref), pins);
+        }
+    }
+    if pins_by_node.is_empty() {
+        return;
+    }
+    if let Some(arr) = summary.get_mut("created").and_then(Value::as_array_mut) {
+        for entry in arr.iter_mut() {
+            if let Some(id) = entry.get("id").and_then(Value::as_str) {
+                if let Some(pins) = pins_by_node.get(id) {
+                    entry["pins"] = Value::Array(pins.clone());
+                }
+            }
+        }
+    }
+    if let Some(arr) = summary
+        .get_mut("created_by_kind")
+        .and_then(|m| m.get_mut("blueprint.node"))
+        .and_then(Value::as_array_mut)
+    {
+        for entry in arr.iter_mut() {
+            if let Some(id) = entry.get("id").and_then(Value::as_str) {
+                if let Some(pins) = pins_by_node.get(id) {
+                    entry["pins"] = Value::Array(pins.clone());
+                }
+            }
+        }
+    }
 }
 
 async fn execute_local_history_step(

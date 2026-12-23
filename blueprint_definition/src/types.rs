@@ -47,7 +47,7 @@ impl NodeTemplate {
 
 static BEGIN_PLAY_PINS: [PinDefinition; 1] = [PinDefinition::new(
     "then",
-    "",
+    "继续",
     PinType::Flow,
     PinDirection::Output,
 )];

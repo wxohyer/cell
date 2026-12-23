@@ -121,6 +121,7 @@ impl HeadlessRuntime {
                     "input_generation": node.input_generation,
                     "parent": parent,
                     "tag": node.tag,
+                    "name": node.name,
                     "label": node.label,
                     "value": value,
                     "sensitive": node.sensitive,

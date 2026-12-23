@@ -16,7 +16,7 @@ pub(super) const POINT_SCHEMA: ValueSchemaSource<'static> = ValueSchemaSource {
     item: Some(&NUMBER_SCHEMA),
     ..ValueSchemaSource::kind(SemanticValueKind::List)
 };
-pub(crate) const fn blueprint_node_kind(template: crate::NodeTemplate) -> &'static str {
+pub const fn blueprint_node_kind(template: crate::NodeTemplate) -> &'static str {
     match template {
         crate::NodeTemplate::BeginPlay => "blueprint.event.begin_play",
         crate::NodeTemplate::InputEvent => "blueprint.event.input",

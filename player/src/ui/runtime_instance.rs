@@ -85,6 +85,7 @@ pub struct RuntimeUiFrame {
 #[derive(Clone, PartialEq)]
 struct NodeState {
     tag: String,
+    author_name: Option<String>,
     text: Option<String>,
     value: Option<UiValue>,
     visible: bool,
@@ -343,6 +344,7 @@ impl<R: Clone> RuntimeUiInstance<R> {
                 .with_widget(widget, |widget| {
                     let mut state = NodeState {
                         tag: node.tag.clone(),
+                        author_name: (!node.name.is_empty()).then(|| node.name.clone()),
                         text: None,
                         value: None,
                         visible: node.visible,

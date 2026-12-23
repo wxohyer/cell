@@ -136,6 +136,9 @@ impl Label {
     }
 
     fn format_text(&self, text: String) -> String {
+        if self.format.is_none() {
+            return text;
+        }
         text.parse::<f64>()
             .ok()
             .map(|value| self.format_number(value))
@@ -476,9 +479,12 @@ mod tests {
     use crate::widgets::widget::{WidgetExt, WidgetSurface};
 
     #[test]
-    fn numeric_labels_default_to_one_fractional_digit_and_support_format() {
-        let mut label = Label::new("12.345");
-        label.set_text("12.345");
+    fn text_labels_preserve_preformatted_numbers_and_support_explicit_format() {
+        let mut label = Label::new("1.00");
+        assert_eq!(label.text(), "1.00");
+        label.set_text("16.00");
+        assert_eq!(label.text(), "16.00");
+        label.set_numeric_value(12.345);
         assert_eq!(label.text(), "12.3");
         label.set_format("0.00");
         label.set_text("12.345");

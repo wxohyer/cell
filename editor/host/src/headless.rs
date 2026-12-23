@@ -202,6 +202,9 @@ impl HeadlessHost {
         state["observation_kind"] = json!("headless_session_state");
         state["author_state_source"] = json!("document.query");
         state["write_enabled"] = json!(writable && !self.close_requested);
+        if let Ok(rev) = session.current_project_revision() {
+            state["project_revision"] = json!(rev);
+        }
         if let Some(runtime) = &mut self.runtime {
             runtime.service(std::time::Duration::ZERO, false);
         }

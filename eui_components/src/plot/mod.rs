@@ -263,6 +263,7 @@ pub struct Plot {
     accent: Color32,
     corner_radius: f32,
     tick_placement: PlotTickPlacement,
+    show_range_pill: bool,
     dirty: bool,
     drag: Option<Drag>,
     hover: Option<Vec2>,
@@ -300,6 +301,7 @@ impl Plot {
             accent: Color32::from_rgb(0x85, 0xb6, 0xff),
             corner_radius: 14.,
             tick_placement: PlotTickPlacement::default(),
+            show_range_pill: true,
             dirty: true,
             drag: None,
             hover: None,
@@ -357,6 +359,25 @@ impl Plot {
             self.tick_placement = placement;
             self.dirty = true;
         }
+    }
+    pub fn show_range_pill(&self) -> bool {
+        self.show_range_pill
+    }
+    pub fn set_show_range_pill(&mut self, show: bool) {
+        if self.show_range_pill != show {
+            self.show_range_pill = show;
+            self.dirty = true;
+        }
+    }
+    pub fn set_curve_width(&mut self, width: f32) -> Result<(), PlotError> {
+        if !width.is_finite() || !(0.5..=12.).contains(&width) {
+            return Err(PlotError("invalid curve width"));
+        }
+        if (self.style.curve_width - width).abs() > f32::EPSILON {
+            self.style.curve_width = width;
+            self.dirty = true;
+        }
+        Ok(())
     }
     pub fn style(&self) -> &PlotStyle {
         &self.style

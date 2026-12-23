@@ -243,6 +243,32 @@ pub(super) fn run_project_task(
                 apply_after: true,
             };
         }
+        Request::SessionStatus => {
+            let result = (|| -> Result<Value, cell_project::ProjectSessionPortError> {
+                let rev = session.current_project_revision()?;
+                if let Some(ds) = session.document_session() {
+                    let state = ds.state()?;
+                    Ok(json!({
+                        "project": session.manifest().project_id,
+                        "project_revision": rev,
+                        "author": state.author,
+                        "recovery_synced": state.recovery_synced,
+                        "saved_through": state.saved_through,
+                        "dirty": state.dirty,
+                        "save_in_flight": state.save_in_flight,
+                        "publication_uncertain": state.publication_uncertain,
+                    }))
+                } else {
+                    let dirty = session.has_unsaved_author_changes().unwrap_or(false);
+                    Ok(json!({
+                        "project": session.manifest().project_id,
+                        "project_revision": rev,
+                        "dirty": dirty,
+                    }))
+                }
+            })();
+            result.map_err(Into::into)
+        }
         _ => Err(BridgeError::unsupported("no project task")),
     };
     Finished::Value(result)

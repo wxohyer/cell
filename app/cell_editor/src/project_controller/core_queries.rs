@@ -100,6 +100,12 @@ impl ProjectController {
             .map(|session| session.manifest().project_id)
     }
 
+    pub fn current_project_revision(&self) -> Option<ProjectRevision> {
+        self.session
+            .as_ref()
+            .and_then(|session| session.current_project_revision().ok())
+    }
+
     pub fn has_open_project(&self) -> bool {
         self.session.is_some()
     }

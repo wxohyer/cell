@@ -192,9 +192,9 @@ pub fn read_inputs() -> Value {
                 "kinds":{"type":"array","items":name},"include_descendants":{"type":"boolean"},"cursor":{"type":["string","null"]},"limit":{"type":["integer","null"],"minimum":1,"maximum":4096}
             }},
             "projection":{"type":"object","additionalProperties":false,"properties":{
-                "properties":{"type":["array","null"],"items":name,"description":"Default [] requests no properties; null explicitly requests all"},
+                "properties":{"type":["array","null"],"items":name,"description":"Default [] requests no properties; pass null for all or list keys like [\"blueprint.port_direction\",\"blueprint.port_key\",\"blueprint.port_type\"]"},
                 "include_schema":{"type":"boolean"},"schema_operation":{"type":["string","null"]},"schema_only":{"type":"boolean"},
-                "include_affordances":{"type":"boolean"},"include_relations":{"type":"boolean"},"include_description":{"type":"boolean"},"include_origin":{"type":"boolean"},
+                "include_affordances":{"type":"boolean"},"include_relations":{"type":"boolean","description":"Set true to include pin connection relations such as blueprint.connected_to"},"include_description":{"type":"boolean"},"include_origin":{"type":"boolean"},
                 "max_bytes":{"type":"integer","minimum":1,"maximum":cell_project::DOMAIN_QUERY_MAX_BYTES,"default":32768,"description":"Complete Project projected payload budget; Agent/receipt/context overhead is additional"}
             }},
             "pagination":{"type":"object","additionalProperties":false,"properties":{"max_pages":{"type":"integer","minimum":1,"maximum":64,"default":1},"max_total_bytes":{"type":"integer","minimum":4096,"maximum":8388608,"default":4194304,"description":"Multi-page aggregate budget; reserve one projected page plus 8192 bytes"}}}
@@ -387,6 +387,7 @@ pub fn blueprint_nodes_catalog_value() -> Value {
     let nodes: Vec<Value> = blueprint_definition::NodeTemplate::ALL
         .iter()
         .map(|&template| {
+            let node_kind = blueprint_editor::blueprint_node_kind(template);
             let pins: Vec<Value> = template
                 .pins()
                 .iter()
@@ -395,15 +396,25 @@ pub fn blueprint_nodes_catalog_value() -> Value {
                         blueprint_definition::PinDirection::Input => "input",
                         blueprint_definition::PinDirection::Output => "output",
                     };
-                    json!({
+                    let mut pin_obj = json!({
                         "id": pin.id,
                         "label": pin.label,
                         "type": format!("{:?}", pin.data_type),
                         "direction": direction,
-                    })
+                    });
+                    if template == blueprint_definition::NodeTemplate::MathExpression
+                        && pin.id == blueprint_definition::MATH_EXPRESSION_OUTPUT_PIN_ID
+                    {
+                        pin_obj["runtime_label_note"] = json!(format!(
+                            "Uses equation LHS when source contains '=', otherwise \"{}\".",
+                            blueprint_definition::MATH_EXPRESSION_OUTPUT_PIN_LABEL
+                        ));
+                    }
+                    pin_obj
                 })
                 .collect();
-            json!({
+            let mut entry = json!({
+                "node_kind": node_kind,
                 "template": format!("{template:?}"),
                 "title": template.title(),
                 "category": format!("{:?}", template.category()),
@@ -412,7 +423,22 @@ pub fn blueprint_nodes_catalog_value() -> Value {
                 "requires_definition_context": template.requires_definition_context(),
                 "is_event_entry": template.is_event_entry(),
                 "pins": pins,
-            })
+            });
+            match template {
+                blueprint_definition::NodeTemplate::GetVariable => {
+                    entry["evaluation_note"] = json!(
+                        "Pure node: re-evaluates lazily after each execution-flow step or SetVariable write. Use SetLocal/GetLocal frame locals to snapshot values before mutating variables."
+                    );
+                }
+                blueprint_definition::NodeTemplate::SetLocal
+                | blueprint_definition::NodeTemplate::GetLocal => {
+                    entry["evaluation_note"] = json!(
+                        "Frame-local register scoped to the current invocation; ideal for snapshotting pure inputs across sequential SetVariable steps."
+                    );
+                }
+                _ => {}
+            }
+            entry
         })
         .collect();
     json!({

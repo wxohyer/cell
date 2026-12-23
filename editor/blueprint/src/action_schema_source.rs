@@ -185,7 +185,7 @@ pub(crate) use metering_and_emit::{
     SchemaMapLayout, SchemaPreparationCost, materialize_action_schema, measure_action,
     measure_action_schema,
 };
-pub(crate) use raw_and_project_ops::blueprint_node_kind;
+pub use raw_and_project_ops::blueprint_node_kind;
 
 #[cfg(test)]
 mod tests;

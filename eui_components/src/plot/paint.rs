@@ -228,7 +228,7 @@ impl Plot {
             }
         }
         let mut readout_right = rect.min.x;
-        if rect.width() >= 260. && rect.height() >= 140. {
+        if self.show_range_pill && rect.width() >= 260. && rect.height() >= 140. {
             let px_per_unit = (rect.width() as f64 / (self.view.x[1] - self.view.x[0])).round();
             let readout = format!(
                 "x [{}, {}] · y [{}, {}] · 1u = {px_per_unit:.0}px",

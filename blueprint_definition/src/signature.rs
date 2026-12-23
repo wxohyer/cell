@@ -481,7 +481,7 @@ fn signature_fields<'a>(
             }
             result.push(recipe_pin(
                 "out",
-                "值",
+                "输出值",
                 local.data_type,
                 PinDirection::Output,
                 None,
@@ -495,7 +495,7 @@ fn signature_fields<'a>(
                 result.push(recipe_pin("value", "值", ty, PinDirection::Input, None));
                 result.push(recipe_then("then"));
             }
-            result.push(recipe_pin("out", "值", ty, PinDirection::Output, None));
+            result.push(recipe_pin("out", "输出值", ty, PinDirection::Output, None));
         }
         NodeProperty::Binding(Some(id)) => {
             let binding = lookup.binding(*id).ok_or_else(missing)?;

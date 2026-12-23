@@ -396,7 +396,7 @@ async fn execute(
                         None,
                     )
                 };
-            command_reply(session, result, ticket, baseline, delivery).await
+            command_reply(session, path, result, ticket, baseline, delivery).await
         }
         Operation::ImportGlb(request) => {
             if session.current_revision()? != request.expected_revision {
@@ -430,7 +430,7 @@ async fn execute(
                 result.status,
                 ProjectCommandStatus::Applied | ProjectCommandStatus::AcceptedInSession
             );
-            let mut value = command_reply(session, result, ticket, None, delivery).await?;
+            let mut value = command_reply(session, path, result, ticket, None, delivery).await?;
             if accepted {
                 value["prefab"] = json!(prepared.prefab);
                 value["assets"] = json!(prepared.assets);
@@ -510,6 +510,7 @@ async fn prepare_glb(
 
 async fn command_reply(
     session: ProjectDocumentProjectHandle,
+    path: &Path,
     result: ProjectCommandResult,
     ticket: ProjectDocumentCommandTicket,
     baseline: Option<cell_project::ProjectDocumentBaseline>,
@@ -532,6 +533,11 @@ async fn command_reply(
     if let Some(baseline) = baseline {
         value["asset"] = json!(baseline.asset());
         value["document_revision"] = json!(baseline.document_revision());
+    }
+    if !state.dirty {
+        if let Some(hint) = crate::local_batch::storage_hint_for_path(path) {
+            value["storage_hint"] = json!(hint);
+        }
     }
     if matches!(
         result.status,

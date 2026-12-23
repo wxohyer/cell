@@ -132,7 +132,7 @@ pub(super) fn quickstart_recipes_value() -> Value {
     });
 
     let variable_initial_value = json!({
-        "notes": "Target the blueprint.variable SemanticRef (document_path identity `behavior/bpdef:<def>/variables/bpvariable:<var>`, created via behavior.variable_create on the blueprint.definition ref). Behavior default values use SemanticValue object {\"behavior.kind\": {\"kind\": \"text\", \"value\": \"number\"}, \"behavior.value\": {\"kind\": \"number\", \"value\": 1.0}} (or boolean/string/integer/null).",
+        "notes": "Target the blueprint.variable SemanticRef (document_path identity `behavior/bpdef:<def>/variables/bpvariable:<var>`, created via behavior.variable_create on the blueprint.definition ref). Use \"behavior.type\": \"number\" (not \"float\"), \"boolean\" (not \"bool\"), \"integer\", \"string\", \"text\", etc., and pass default values via \"behavior.value\" (not \"behavior.initial_value\") as {\"behavior.kind\": {\"kind\": \"text\", \"value\": \"number\"}, \"behavior.value\": {\"kind\": \"number\", \"value\": 1.0}}.",
         "tool": "command.execute",
         "arguments": {
             "expected_revision": 2,
@@ -146,8 +146,8 @@ pub(super) fn quickstart_recipes_value() -> Value {
                     "operation": "behavior.variable_set",
                     "arguments": {
                         "behavior.name": sv_text("param_a"),
-                        "behavior.type": sv_text("float"),
-                        "behavior.initial_value": sv_obj(json!({
+                        "behavior.type": sv_text("number"),
+                        "behavior.value": sv_obj(json!({
                             "behavior.kind": sv_text("number"),
                             "behavior.value": sv_num(1.0)
                         }))
@@ -213,10 +213,21 @@ pub(super) fn quickstart_recipes_value() -> Value {
     let graph_actions = sv_list(vec![
         sv_obj(json!({
             "behavior.operation": sv_text("behavior.local_reference_create"),
+            "behavior.alias": sv_text("target_ref"),
+            "behavior.arguments": sv_obj(json!({
+                "behavior.name": sv_text("SliderTarget"),
+                "behavior.target": sv_doc_ref("ui.widget", sample_doc, "ui/widget/uinode:<slider-uuid>"),
+                "blueprint.position_x": sv_num(240.0),
+                "blueprint.position_y": sv_num(120.0)
+            }))
+        })),
+        sv_obj(json!({
+            "behavior.operation": sv_text("blueprint.node_create"),
             "behavior.alias": sv_text("set_var"),
             "behavior.arguments": sv_obj(json!({
-                "behavior.local_kind": sv_text("variable_set"),
-                "behavior.target": sv_doc_ref("blueprint.variable", sample_doc, "behavior/bpdef:<def-uuid>/variables/bpvariable:<var-uuid>")
+                "blueprint.node_kind": sv_text("blueprint.program.set_variable"),
+                "blueprint.position_x": sv_num(480.0),
+                "blueprint.position_y": sv_num(120.0)
             }))
         })),
         sv_obj(json!({
@@ -224,7 +235,7 @@ pub(super) fn quickstart_recipes_value() -> Value {
             "behavior.arguments": sv_obj(json!({
                 "blueprint.from": sv_obj(json!({
                     "behavior.node_alias": sv_text("handler"),
-                    "behavior.pin_key": sv_text("exec")
+                    "behavior.pin_key": sv_text("then")
                 })),
                 "blueprint.to": sv_obj(json!({
                     "behavior.node_alias": sv_text("set_var"),
@@ -234,7 +245,7 @@ pub(super) fn quickstart_recipes_value() -> Value {
         })),
     ]);
     let event_handler_and_graph_actions = json!({
-        "notes": "For reactive updates, ensure an event handler via behavior.event_handler_ensure, then batch node creation and pin wiring in one transactional behavior.graph_actions call targeting the blueprint.graph ref. Bind existing nodes in behavior.aliases, tag newly created nodes with behavior.alias, and connect pins using {\"behavior.node_alias\": ..., \"behavior.pin_key\": ...}.",
+        "notes": "For reactive updates, ensure an event handler via behavior.event_handler_ensure, then batch node creation and pin wiring in one transactional behavior.graph_actions call targeting the blueprint.graph ref. Use behavior.local_reference_create with behavior.name + blueprint.position_x/y (+ optional host local behavior.target) to bind a UI widget/Scene entity; use blueprint.node_create with blueprint.node_kind (see cell://catalog/blueprint-nodes) for variables/math/flow nodes. Note: pure nodes (e.g. get_variable) are NOT snapshots across sequential set_variable steps — use SetLocal/GetLocal frame locals when you need swap/alias safety.",
         "tool": "command.execute",
         "arguments": {
             "expected_revision": 4,
@@ -271,7 +282,7 @@ pub(super) fn quickstart_recipes_value() -> Value {
     });
 
     let ui_apply_tree = json!({
-        "notes": "Declaratively build an entire nested UI widget hierarchy + plain-value properties + optional CSS stylesheet in ONE MCP call. Single-child containers like Frame automatically use ui.widget_replace_content when given 1 child. Returns aliases map {id -> {id, ref}}.",
+        "notes": "Declaratively build an entire nested UI widget hierarchy + plain-value properties + optional CSS stylesheet in ONE MCP call. Single-child containers like Frame automatically use ui.widget_replace_content when given 1 child. Note: HBox, VBox, and Panel default to padding: 12.0 and spacing: 8.0 — set \"attribute.padding\": 0 explicitly on tight nested containers. Returns aliases map {id -> {id, ref}}.",
         "tool": "ui.apply_tree",
         "arguments": {
             "asset": "asset:<uuid>",

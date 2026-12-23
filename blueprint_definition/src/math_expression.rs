@@ -357,7 +357,6 @@ impl MathExpression {
         };
         let mut parser = Parser {
             tokens: &tokens,
-            equation: equation.is_some(),
             pos: 0,
             nodes: Vec::new(),
             input_names: Vec::new(),
@@ -1088,7 +1087,6 @@ fn tokenize(source: &str) -> Result<Vec<Token>, String> {
 
 struct Parser<'a> {
     tokens: &'a [Token],
-    equation: bool,
     pos: usize,
     nodes: Vec<ExprNode>,
     input_names: Vec<String>,
@@ -1113,7 +1111,7 @@ impl Parser<'_> {
     fn check_depth(depth: usize) -> Result<(), String> {
         if depth > MAX_MATH_EXPRESSION_DEPTH {
             return Err(format!(
-                "数学表达式嵌套过深，最多允许 {MAX_MATH_EXPRESSION_DEPTH} 层"
+                "数学表达式嵌套过深（当前 {depth} 层），最多允许 {MAX_MATH_EXPRESSION_DEPTH} 层"
             ));
         }
         Ok(())
@@ -1142,9 +1140,9 @@ impl Parser<'_> {
         self.parse_or(depth)
     }
 
-    // 等式只在实际进入子表达式时增加深度，程序式维持原来的预算。
+    // 仅在实际进入子表达式（括号、函数调用、一元或幂递归）时增加嵌套深度。
     fn precedence_depth(&self, depth: usize) -> usize {
-        depth + usize::from(!self.equation)
+        depth
     }
 
     fn parse_or(&mut self, depth: usize) -> Result<usize, String> {
@@ -1804,6 +1802,24 @@ mod tests {
         }
         let div0 = MathExpression::parse("1 / x").unwrap();
         assert!(div0.eval(|_, _| Ok(MathValue::Number(0.0)), || Ok(())).is_err());
+    }
+
+    #[test]
+    fn parses_moderately_nested_procedural_expressions_without_false_depth_error() {
+        for expr in [
+            "max(abs(h - 2), abs(k + 1)) + select(sign(abs(a) - 0.05) + 1, 0, 99)",
+            "min((-b - sqrt(max(d, 0))) / (2 * a), (-b + sqrt(max(d, 0))) / (2 * a))",
+        ] {
+            assert!(MathExpression::parse(expr).is_ok(), "should parse: {expr}");
+        }
+        let val = eval_num(
+            "min((-b - sqrt(max(d, 0))) / (2 * a), (-b + sqrt(max(d, 0))) / (2 * a))",
+            &[("a", 1.0), ("b", -2.0), ("d", 16.0)],
+        );
+        assert!((val - (-1.0)).abs() < 1e-12);
+        let too_deep = format!("{}x{}", "(".repeat(34), ")".repeat(34));
+        let err = MathExpression::parse(&too_deep).unwrap_err();
+        assert!(err.contains("嵌套过深"), "unexpected error: {err}");
     }
 
     #[test]

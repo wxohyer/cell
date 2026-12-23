@@ -225,6 +225,7 @@ impl CellEditor {
             });
         serde_json::json!({
             "project":self.project_controller.current_project_id(),
+            "project_revision":self.project_controller.current_project_revision(),
             "session_generation":self.project_controller.automation_generation(),
             "active_view":active,"pending":self.project_controller.has_pending_operation(),
             "write_enabled":self.project_controller.has_project_write_access() && self.automation_write_enabled(),

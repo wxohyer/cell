@@ -35,6 +35,7 @@ pub use program_adapter::incremental::{
 };
 pub mod author_signature;
 pub use author_signature::math_expression_disconnected_wires;
+pub use action_schema_source::blueprint_node_kind;
 pub use blueprint_definition::MathExpression;
 pub mod behavior;
 mod fragment;

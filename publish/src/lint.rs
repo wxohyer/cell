@@ -149,3 +149,36 @@ fn collect_unconnected_nodes(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+
+    #[test]
+    fn collect_unconnected_nodes_flags_isolated_non_entry_nodes() {
+        let mut def = BlueprintDefinition::new(SystemIdGenerator.generate());
+        let asset: db::AssetId = SystemIdGenerator.generate();
+        let mut data = blueprint_editor::GraphData::default();
+        let entry =
+            blueprint_editor::NodeData::new(SystemIdGenerator.generate(), NodeTemplate::BeginPlay);
+        let isolated =
+            blueprint_editor::NodeData::new(SystemIdGenerator.generate(), NodeTemplate::Add);
+        let isolated_id = isolated.id;
+        data.push_node(entry, [0.0, 0.0]);
+        data.push_node(isolated, [200.0, 0.0]);
+        def.graphs.push(blueprint_editor::GraphDefinition {
+            locals: Vec::new(),
+            id: SystemIdGenerator.generate(),
+            name: "Main".into(),
+            data,
+        });
+
+        let mut issues = Vec::new();
+        collect_unconnected_nodes(asset, &def, &mut issues);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].severity, "warning");
+        assert_eq!(issues[0].code, "unconnected_blueprint_nodes");
+        assert!(issues[0].message.contains(&isolated_id.to_string()));
+    }
+}

@@ -519,6 +519,50 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn pointer_drag_and_wheel_actions_validate_and_round_trip() {
+        let drag: RuntimeUiAction = serde_json::from_value(serde_json::json!({
+            "action": "pointer_drag",
+            "from": [10.0, 20.0],
+            "to": [120.0, 40.0],
+            "button": "primary",
+            "steps": 6
+        }))
+        .unwrap();
+        drag.validate().unwrap();
+        let drag_wire = serde_json::to_value(&drag).unwrap();
+        assert_eq!(drag_wire["action"], "pointer_drag");
+        assert_eq!(drag_wire["steps"], 6);
+
+        let wheel: RuntimeUiAction = serde_json::from_value(serde_json::json!({
+            "action": "pointer_wheel",
+            "delta": [0.0, -120.0]
+        }))
+        .unwrap();
+        wheel.validate().unwrap();
+        assert_eq!(serde_json::to_value(&wheel).unwrap()["action"], "pointer_wheel");
+
+        // Invalid step counts and non-finite coordinates are rejected.
+        let bad_steps = RuntimeUiAction::PointerDrag {
+            from: [0.0, 0.0],
+            to: [1.0, 1.0],
+            button: RuntimePointerButton::Primary,
+            steps: 0,
+        };
+        assert!(bad_steps.validate().is_err());
+        let too_many_steps = RuntimeUiAction::PointerDrag {
+            from: [0.0, 0.0],
+            to: [1.0, 1.0],
+            button: RuntimePointerButton::Primary,
+            steps: 33,
+        };
+        assert!(too_many_steps.validate().is_err());
+        let bad_wheel = RuntimeUiAction::PointerWheel {
+            position: Some([f32::NAN, 0.0]),
+            delta: [0.0, 1.0],
+        };
+        assert!(bad_wheel.validate().is_err());
+    }
 
     #[test]
     fn animator_revocation_retains_exact_run_generation_and_closed_access_selection() {

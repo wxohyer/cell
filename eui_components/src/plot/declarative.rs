@@ -314,3 +314,73 @@ pub fn parse_annotations(raw: &str) -> Result<Vec<PlotAnnotation>, String> {
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_annotations_supports_point_vertical_horizontal_and_colors() {
+        let raw = r##"[
+            {"kind":"point","x":1.5,"y":-2.0,"label":"V","color":"#38bdf8"},
+            {"kind":"vertical","x":0.0,"label":"axis","color":[1.0,0.5,0.0,0.8]},
+            {"kind":"horizontal","y":3.0}
+        ]"##;
+        let items = parse_annotations(raw).unwrap();
+        assert_eq!(items.len(), 3);
+        assert!(matches!(
+            &items[0],
+            PlotAnnotation::Point { position, label, color }
+            if (position.x - 1.5).abs() < 1e-12
+                && (position.y + 2.0).abs() < 1e-12
+                && label == "V"
+                && *color == Color32::from_rgb(0x38, 0xbd, 0xf8)
+        ));
+        assert!(matches!(
+            &items[1],
+            PlotAnnotation::Vertical { x, label, .. } if *x == 0.0 && label == "axis"
+        ));
+        assert!(matches!(
+            &items[2],
+            PlotAnnotation::Horizontal { y, label, .. } if *y == 3.0 && label.is_empty()
+        ));
+    }
+
+    #[test]
+    fn parse_annotations_rejects_invalid_items_and_budgets() {
+        assert!(parse_annotations("not json").is_err());
+        assert!(parse_annotations(r#"[{"kind":"point","x":1,"y":2,"extra":true}]"#).is_err());
+        assert!(parse_annotations(r##"[{"kind":"point","x":1,"y":2,"color":"#fff"}]"##).is_err());
+        let too_many = format!(
+            "[{}]",
+            std::iter::repeat_n(r#"{"kind":"vertical","x":0}"#, 129)
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        assert!(parse_annotations(&too_many).is_err());
+        let too_large = format!(
+            r#"[{{"kind":"vertical","x":0,"label":"{}"}}]"#,
+            "a".repeat(33 * 1024)
+        );
+        assert!(parse_annotations(&too_large).is_err());
+    }
+
+    #[test]
+    fn plot_series_style_validates_width_and_stores_line_style() {
+        let mut plot = Plot::new();
+        plot.set_points(
+            "k",
+            "curve",
+            Color32::from_rgb(255, 255, 255),
+            vec![vec![PlotPoint::new(0.0, 0.0), PlotPoint::new(1.0, 1.0)]],
+        )
+        .unwrap();
+        plot.set_series_style("k", Some(3.0), PlotLineStyle::Dashed)
+            .unwrap();
+        plot.set_series_style("k", None, PlotLineStyle::Dotted)
+            .unwrap();
+        assert!(plot.set_series_style("k", Some(0.1), PlotLineStyle::Solid).is_err());
+        assert!(plot.set_series_style("k", Some(f32::NAN), PlotLineStyle::Solid).is_err());
+        assert!(plot.set_series_style("missing", Some(2.0), PlotLineStyle::Solid).is_err());
+    }
+}

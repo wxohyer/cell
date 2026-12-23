@@ -190,3 +190,31 @@ fn nonfinite_style_and_invalid_domains_fail_without_mutating_the_original_bindin
     assert!(bad.validate_values().is_err());
     assert!(c.validate_values().is_ok());
 }
+
+#[test]
+fn curve_style_fields_are_backward_compatible_and_validated() {
+    let (_, mut c, _) = fixture();
+    // Default style fields are omitted from canonical wire JSON.
+    let mut legacy = serde_json::to_value(&c).unwrap();
+    let obj = legacy.as_object_mut().unwrap();
+    assert!(!obj.contains_key("stroke_width"));
+    assert!(!obj.contains_key("line_style"));
+    let decoded: PlotCurveBinding = serde_json::from_value(legacy).unwrap();
+    assert_eq!(decoded.stroke_width, None);
+    assert_eq!(decoded.line_style, PlotLineStyle::Solid);
+
+    // Explicit dashed / dotted + stroke_width round-trip cleanly.
+    c.stroke_width = Some(3.5);
+    c.line_style = PlotLineStyle::Dashed;
+    assert!(c.validate_values().is_ok());
+    let wire = serde_json::to_string(&c).unwrap();
+    assert!(wire.contains("\"line_style\":\"dashed\""), "{wire}");
+    assert_eq!(serde_json::from_str::<PlotCurveBinding>(&wire).unwrap(), c);
+
+    // Invalid stroke widths fail validation.
+    for width in [0.1, 12.5, f32::NAN, f32::INFINITY] {
+        let mut bad = c.clone();
+        bad.stroke_width = Some(width);
+        assert!(bad.validate_values().is_err(), "expected err for {width}");
+    }
+}

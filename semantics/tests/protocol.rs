@@ -60,6 +60,19 @@ fn references_and_snapshots_roundtrip_through_json() {
         restored.nodes[0].reference.identity,
         SemanticIdentity::DocumentPath { .. }
     ));
+    assert!(json.contains("\"kind\": \"boolean\""), "{json}");
+    assert!(!json.contains("\"kind\": \"bool\""), "{json}");
+    assert!(
+        serde_json::from_str::<SemanticValue>(r#"{"kind":"bool","value":true}"#).is_err()
+    );
+    assert_eq!(
+        serde_json::from_str::<SemanticValue>(r#"{"kind":"boolean","value":true}"#).unwrap(),
+        SemanticValue::Bool(true)
+    );
+    assert_eq!(
+        serde_json::to_value(cell_semantics::SemanticValueKind::Bool).unwrap(),
+        serde_json::json!("boolean")
+    );
 }
 
 #[test]

@@ -59,6 +59,7 @@ pub use icon_resources::{
 };
 /// 向组合 UI 控件提供设备无关的焦点遍历。
 pub use input::UiFocusNavigation;
+mod geometry;
 mod texture_state;
 pub use texture_state::TextureVersion;
 /// 布局系统与节点测量逻辑。

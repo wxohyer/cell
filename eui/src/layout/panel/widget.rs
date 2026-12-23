@@ -1,3 +1,4 @@
+use crate::geometry::rect_contains;
 use math::{Rect, Vec2};
 use uuid::Uuid;
 
@@ -1008,10 +1009,6 @@ impl crate::widgets::widget::WidgetSurface for Panel {
     fn handle_scroll(&mut self, delta: Vec2) -> bool {
         self.scroll_by(delta)
     }
-}
-
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
 impl Panel {

@@ -1,6 +1,7 @@
 //! Ant Design 风格的保留式颜色编辑器；候选颜色仍是宿主持有的草稿。
 
 use super::{Select, SelectOption, TextInput};
+use crate::geometry::rect_contains;
 use fields::ColorField;
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
@@ -64,7 +65,6 @@ impl Default for ColorPicker {
 }
 
 impl Widget for ColorPicker {
-
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -210,7 +210,9 @@ impl Widget for ColorPicker {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
     fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
@@ -222,7 +224,6 @@ impl Widget for ColorPicker {
 }
 
 impl crate::widgets::widget::OverlayWidget for ColorPicker {
-
     fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
         self.popup_bounds().map(|bounds| {
             let mut descriptor = super::overlay::OverlayDescriptor::popup(
@@ -265,7 +266,6 @@ impl crate::widgets::widget::OverlayWidget for ColorPicker {
 }
 
 impl crate::widgets::widget::ClipboardWidget for ColorPicker {
-
     fn retire_text_edit_session(&mut self, suppress_blur_once: bool) {
         self.children
             .hex_field
@@ -330,7 +330,6 @@ impl crate::widgets::widget::BoundedSemanticsWidget for ColorPicker {
 }
 
 impl crate::widgets::widget::WidgetSurface for ColorPicker {
-
     fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         visitor(&self.children.format_select);
         visitor(&self.children.hex_field);
@@ -366,8 +365,4 @@ fn normalized_x(rect: Rect, x: f32) -> f32 {
 
 fn normalized_y(rect: Rect, y: f32) -> f32 {
     ((y - rect.min.y) / rect.height().max(f32::EPSILON)).clamp(0.0, 1.0)
-}
-
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }

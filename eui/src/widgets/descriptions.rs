@@ -210,7 +210,6 @@ impl DescriptionItem {
         TextLayoutOptions {
             max_width: Some(width.max(0.)),
             line_height: 1.5,
-            ..Default::default()
         }
     }
     fn measure_parts(
@@ -995,7 +994,6 @@ impl Widget for Descriptions {
                 TextLayoutOptions {
                     max_width: Some(self.title_bounds.width()),
                     line_height: 1.5,
-                    ..Default::default()
                 },
                 &FontRequest::role(FontRole::Body),
             );
@@ -1146,7 +1144,6 @@ fn text_size(text: &str, font: f32, width: f32) -> Vec2 {
         TextLayoutOptions {
             max_width: Some(width.max(0.)),
             line_height: 1.5,
-            ..Default::default()
         },
     )
 }

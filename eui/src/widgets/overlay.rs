@@ -1,5 +1,6 @@
 //! 绘制、命中测试与焦点服务共享的全局浮层栈元数据。
 
+use crate::geometry::rect_contains;
 use math::{Rect, Vec2};
 
 use super::WidgetId;
@@ -390,10 +391,6 @@ impl OverlayManager {
         };
         candidate.is_some_and(|entry| entry.owner == owner)
     }
-}
-
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
 #[cfg(test)]

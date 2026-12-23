@@ -1,5 +1,6 @@
 //! 模态窗口控件：阻止背景交互并提供弹窗内容区域。
 
+use crate::geometry::rect_contains;
 use crate::widgets::widget::{OverlayWidget, WidgetSurface};
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
@@ -437,9 +438,6 @@ impl crate::widgets::widget::WidgetSurface for Modal {
     }
 }
 
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
 
 impl Modal {
     fn apply_resolved_style(&mut self, mut style: ModalStyle) {

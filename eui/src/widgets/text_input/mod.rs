@@ -1,5 +1,6 @@
 //! 单行文本输入控件，维护编辑缓冲区、光标、焦点和输入事件。
 
+use crate::geometry::rect_contains;
 use math::{Color32, CornerRadii, Rect, Vec2};
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
@@ -30,13 +31,13 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-pub use state::{
-    TextInputCountMode, TextInputEvent, TextInputSize, TextInputStatus, TextInputStyle,
-    TextInputVariant,
-};
 use state::{
     DecorationAction, EditingGeometry, GestureState, PaintedEditingGeometry, TextInputEditState,
     TextInputGeometry, TextInputModel,
+};
+pub use state::{
+    TextInputCountMode, TextInputEvent, TextInputSize, TextInputStatus, TextInputStyle,
+    TextInputVariant,
 };
 
 /// 可配置单行／多行的文本编辑控件，拥有缓冲、字节光标、选择、IME 与编辑修订；几何为字体服务派生缓存，作品提交由宿主负责。
@@ -72,7 +73,7 @@ impl Clone for TextInput {
             gesture: self.gesture,
             reveal_button: button,
             context_menu: self.context_menu.clone(),
-            motion: self.motion.clone(),
+            motion: self.motion,
         }
     }
 }
@@ -89,7 +90,6 @@ impl TextInput {
         self.context_menu.as_context_menu()
     }
 
-    #[allow(dead_code)]
     pub(crate) fn update_frame(
         &mut self,
         delta_seconds: f32,
@@ -99,7 +99,6 @@ impl TextInput {
         WidgetUpdate::default()
     }
 
-    #[allow(dead_code)]
     pub(crate) fn apply_event_state(
         &mut self,
         interaction: EventState,
@@ -111,7 +110,6 @@ impl TextInput {
 }
 
 impl Widget for TextInput {
-
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -186,7 +184,11 @@ impl Widget for TextInput {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if self.model.enabled { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if self.model.enabled {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             enabled: self.model.enabled,
             layout_support: crate::layout::LayoutSupport::Slot,
             needs_frame: self.motion.is_active(),
@@ -202,7 +204,9 @@ impl Widget for TextInput {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
     fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
@@ -214,7 +218,6 @@ impl Widget for TextInput {
 }
 
 impl crate::widgets::widget::ClipboardWidget for TextInput {
-
     fn retire_text_edit_session(&mut self, suppress_blur_once: bool) {
         self.retire_edit_session(suppress_blur_once);
     }
@@ -269,10 +272,8 @@ impl crate::widgets::widget::BoundedSemanticsWidget for TextInput {
                 self.edit.selection_anchor.unwrap_or(self.edit.cursor),
                 self.edit.cursor,
             )),
-            label: budget.field_name(
-                self.field_label.as_ref(),
-                self.model.placeholder.as_deref(),
-            )?,
+            label: budget
+                .field_name(self.field_label.as_ref(), self.model.placeholder.as_deref())?,
             description: budget.copy_optional_text(self.model.error.as_deref())?,
             value: budget
                 .copy_optional_text((!self.model.password).then_some(self.model.text.as_str()))?,
@@ -328,7 +329,6 @@ impl crate::widgets::widget::BoundedSemanticsWidget for TextInput {
 }
 
 impl crate::widgets::widget::WidgetSurface for TextInput {
-
     fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         if let Some(button) = &self.reveal_button {
             visitor(button.as_ref());
@@ -379,10 +379,6 @@ impl std::fmt::Debug for TextInput {
             )
             .finish_non_exhaustive()
     }
-}
-
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
 fn clamp_grapheme_index(text: &str, index: usize) -> usize {

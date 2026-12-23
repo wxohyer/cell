@@ -3,6 +3,7 @@
 //! 核心负责稳定选项、单选、分组、滚动、搜索、清除和禁用状态；多选、标签与虚拟列表可以在
 //! `SelectOption` 和弹层协议之上扩展，不进入当前最小契约。
 
+use crate::geometry::rect_contains;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
@@ -2288,10 +2289,6 @@ fn draw_centered(
         font_size,
         None,
     );
-}
-
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
 impl Select {

@@ -11,6 +11,9 @@ use crate::{
     widgets::{PointerState, UiFrame, UiInput, UiScene},
 };
 
+/// 嵌入应用对原始输入事件的过滤回调：返回 `true` 表示事件已被应用认领。
+pub(crate) type UiInputFilter<'a> = dyn FnMut(&mut UiScene, &UiInputEvent) -> bool + 'a;
+
 /// 拥有一个 UI Scene 和待消费输入队列，负责保序输入并驱动保留式控件树。
 ///
 /// 标准 `UiInputFrame` 是主要设备无关边界；运行时只维护 UI 交互与帧时间，
@@ -307,7 +310,7 @@ impl UiRuntime {
         size: Vec2,
         input: &UiInputFrame,
         before_pointer_press: Option<&mut dyn FnMut(&mut UiScene)>,
-        mut filter: Option<&mut dyn FnMut(&mut UiScene, &UiInputEvent) -> bool>,
+        mut filter: Option<&mut UiInputFilter<'_>>,
     ) -> UiFrame {
         // 本次调用前排队的应用焦点请求先于平台事件流落定。
         // 平台事件流严格按序且只消费一次。

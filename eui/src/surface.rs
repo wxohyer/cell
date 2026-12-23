@@ -586,6 +586,7 @@ impl UiSurfaces {
         self.root_export_base = mesh;
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn capture_root_export(
         &mut self,
         owner: WidgetId,
@@ -811,6 +812,7 @@ impl UiSurfaces {
         Some(quad)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn capture(
         &mut self,
         registration: SurfaceRegistration,
@@ -895,7 +897,7 @@ impl UiSurfaces {
         let same_paint =
             previous_mesh.filter(|previous| paint_matches(previous, &mesh, font, images));
         let mesh = if let Some(previous) = same_paint {
-            if renderer::mesh_sampling_current(&previous, font, Some(images)) {
+            if renderer::mesh_sampling_current(previous, font, Some(images)) {
                 Arc::clone(previous)
             } else {
                 Arc::new(mesh)
@@ -1064,7 +1066,7 @@ fn capture_rect(
     let mut extent = intersection(bounds, viewport);
     // Include visible strokes and shadow outside the container's layout box.
     // The paint already includes the original ancestor and descendant clips.
-    for indices in mesh.indices.chunks_exact(3) {
+    for indices in mesh.indices.as_chunks::<3>().0 {
         let vertices = [
             mesh.vertices.get(indices[0] as usize),
             mesh.vertices.get(indices[1] as usize),
@@ -1140,7 +1142,7 @@ fn localize(mesh: &mut UiMesh, origin: Vec2, size: Vec2) {
     for vertex in &mut mesh.vertices {
         vertex.pos -= origin;
     }
-    for indices in mesh.indices.chunks_exact(3) {
+    for indices in mesh.indices.as_chunks::<3>().0 {
         let [a, b, c] = [
             mesh.vertices[indices[0] as usize],
             mesh.vertices[indices[1] as usize],

@@ -1,8 +1,6 @@
 use super::*;
 
-pub(super) fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
+pub(super) use crate::geometry::rect_contains;
 
 pub(super) fn blocks_host_pointer_at(root: &dyn Widget, position: Vec2) -> bool {
     match hit_result(root, position, Vec2::ZERO, true, false, None) {
@@ -131,6 +129,7 @@ pub(super) fn hits_pending_capture_surface(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn dispatch_pointer_event_on_path(
     root: &mut dyn Widget,
     pointer: PointerState,

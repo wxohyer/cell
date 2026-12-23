@@ -418,7 +418,8 @@ impl TextInput {
                 },
             );
         }
-        for action in [DecorationAction::Clear] {
+        {
+            let action = DecorationAction::Clear;
             if let Some(rect) = self.decoration_rect(action) {
                 let center = Vec2::new(
                     (rect.min.x + rect.max.x) * 0.5,

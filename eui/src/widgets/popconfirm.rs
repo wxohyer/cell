@@ -1,5 +1,6 @@
 //! 带确认/取消操作的浮层提示控件。
 
+use crate::geometry::rect_contains;
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -449,9 +450,6 @@ impl Default for PopconfirmStyle {
     }
 }
 
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
 
 impl Popconfirm {
     /// 应用已解析样式；相同值保持不动，按布局字段差异区分 Layout 与 Paint 失效。

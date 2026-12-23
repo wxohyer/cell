@@ -1,5 +1,6 @@
 //! 围绕 Ant Design Typography 角色统一的语义文本展示。
 
+use crate::geometry::rect_contains;
 use std::{
     borrow::Cow,
     cell::{Cell, RefCell},
@@ -991,10 +992,6 @@ impl Typography {
         }
         best
     }
-}
-
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
 fn action_width(action: TypographyAction) -> f32 {

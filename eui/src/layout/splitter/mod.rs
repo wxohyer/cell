@@ -1,6 +1,6 @@
 //! 通用保留式分隔布局。面板尺寸属于视图状态，不是作者写入。
-use crate::widgets::widget::{WidgetExt, WidgetSurface};
 use super::{LayoutSupport, MeasureInput};
+use crate::widgets::widget::{WidgetExt, WidgetSurface};
 use crate::{
     EventContext, LayoutConstraints, PointerEventKind, Renderer, SemanticsRole, Theme, UiAction,
     UiActionKind, UiActionValue, UiEvent, UiEventKind, UiEventPhase, UiFocusEventKind, UiKey,
@@ -381,10 +381,10 @@ impl Splitter {
         if index < self.sizes.len() {
             self.sizes.remove(index);
         }
-        if let Some(saved) = &mut self.suspended_sizes {
-            if index < saved.len() {
-                saved.remove(index);
-            }
+        if let Some(saved) = &mut self.suspended_sizes
+            && index < saved.len()
+        {
+            saved.remove(index);
         }
         self.last_total = self.sizes.iter().sum();
         self.active = self.active.min(self.panels.len().saturating_sub(2));
@@ -667,10 +667,10 @@ impl Splitter {
                 || self.button_panel(i, true).is_some())
     }
     fn normalize_active(&mut self) {
-        if !self.operable(self.active) {
-            if let Some(i) = (0..self.panels.len().saturating_sub(1)).find(|i| self.operable(*i)) {
-                self.active = i;
-            }
+        if !self.operable(self.active)
+            && let Some(i) = (0..self.panels.len().saturating_sub(1)).find(|i| self.operable(*i))
+        {
+            self.active = i;
         }
     }
     fn button_panel(&self, i: usize, end: bool) -> Option<usize> {
@@ -1127,11 +1127,9 @@ impl Splitter {
                     c.stop_propagation();
                 }
             }
-            PointerEventKind::Leave => {
-                if self.lease.is_none() {
-                    self.hovered = None;
-                    self.dirty = true;
-                }
+            PointerEventKind::Leave if self.lease.is_none() => {
+                self.hovered = None;
+                self.dirty = true;
             }
             _ => {}
         }
@@ -1212,10 +1210,11 @@ impl Widget for Splitter {
                 StrokeStyle::new(self.style.grip_color, 3.),
                 false,
             );
-            if self.focus_visible && self.active == i {
-                if let Some(b) = self.separator_bounds(i) {
-                    r.draw_rect(b, None, Some(StrokeStyle::new(self.style.focus_color, 1.)));
-                }
+            if self.focus_visible
+                && self.active == i
+                && let Some(b) = self.separator_bounds(i)
+            {
+                r.draw_rect(b, None, Some(StrokeStyle::new(self.style.focus_color, 1.)));
             }
             for end in [false, true] {
                 let Some(b) = self.collapse_button_bounds(i, end) else {
@@ -1399,18 +1398,18 @@ impl Widget for Splitter {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if {
-
-        self.enabled
-            && self.bounds.width() > 0.
-            && self.bounds.height() > 0.
-            && (0..self.panels.len().saturating_sub(1)).any(|i| {
-                self.can_resize(i)
-                    || self.button_panel(i, false).is_some()
-                    || self.button_panel(i, true).is_some()
-            })
-    
-} { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if self.enabled
+                && self.bounds.width() > 0.
+                && self.bounds.height() > 0.
+                && (0..self.panels.len().saturating_sub(1)).any(|i| {
+                    self.can_resize(i)
+                        || self.button_panel(i, false).is_some()
+                        || self.button_panel(i, true).is_some()
+                }) {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             layout_support: LayoutSupport::Slot,
             enabled: self.enabled,
             needs_frame: !self.queued.is_empty(),
@@ -1420,7 +1419,9 @@ impl Widget for Splitter {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
     fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {

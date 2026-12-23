@@ -11,6 +11,15 @@ type PrepareStyle = dyn Fn(
     Option<&dyn Any>,
 ) -> Result<PreparedWidgetStyle, DeclarativeError>;
 
+/// 携带静态非拥有上下文 `C` 的样式准备函数指针。
+type StaticPrepareStyle<C> = fn(
+    C,
+    &dyn Widget,
+    &ResolvedStyle,
+    &Theme,
+    Option<&dyn Any>,
+) -> Result<PreparedWidgetStyle, DeclarativeError>;
+
 /// 已完成校验的原地样式更新；准备阶段不得修改控件，应用阶段保留身份、子节点与编辑状态。
 pub struct PreparedWidgetStyle {
     apply: Box<ApplyStyle>,
@@ -180,13 +189,7 @@ impl WidgetStyleAdapter {
     /// 不展开外部引用，也不为回调执行时的补丁/Widget/State分配授予任何信用。
     pub fn stateful_with_static_context<C: Copy + 'static>(
         context: C,
-        prepare: fn(
-            C,
-            &dyn Widget,
-            &ResolvedStyle,
-            &Theme,
-            Option<&dyn Any>,
-        ) -> Result<PreparedWidgetStyle, DeclarativeError>,
+        prepare: StaticPrepareStyle<C>,
     ) -> Self {
         let prepare = move |widget: &dyn Widget,
                             style: &ResolvedStyle,

@@ -1,5 +1,8 @@
 use super::*;
 
+/// 嵌入式逐事务过滤回调：参数为事务序号与场景，返回 `false` 表示跳过该事务。
+pub(super) type UiTransactionFilter<'a> = dyn FnMut(usize, &mut UiScene) -> bool + 'a;
+
 impl UiScene {
     /// 根据输入状态驱动控件交互并输出渲染结果
     pub fn update(&mut self, size: Vec2, input: UiInput) -> UiFrame {
@@ -93,7 +96,7 @@ impl UiScene {
         delta_seconds: f32,
         defer_paint: bool,
         before_pointer_press: Option<&mut dyn FnMut(&mut UiScene)>,
-        filter: Option<&mut dyn FnMut(usize, &mut UiScene) -> bool>,
+        filter: Option<&mut UiTransactionFilter<'_>>,
     ) -> UiFrame {
         let font = self.resources.font.clone();
         crate::widgets::widget::with_font_measurement_context(&font, || {
@@ -114,7 +117,7 @@ impl UiScene {
         delta_seconds: f32,
         defer_paint: bool,
         mut before_pointer_press: Option<&mut dyn FnMut(&mut UiScene)>,
-        mut filter: Option<&mut dyn FnMut(usize, &mut UiScene) -> bool>,
+        mut filter: Option<&mut UiTransactionFilter<'_>>,
     ) -> UiFrame {
         if self.resources.font.borrow().last_error().is_some() {
             return self.reject_unpresentable_transactions(&inputs);
@@ -621,8 +624,8 @@ impl UiScene {
     fn process_focus_requests(
         &mut self,
         transaction: &UiInputTransaction,
-        mut frame: &mut UiFrame,
-        mut scratch: &mut FrameRoutingScratch,
+        frame: &mut UiFrame,
+        scratch: &mut FrameRoutingScratch,
         announced_focus: &mut Option<WidgetId>,
     ) {
         let input = &transaction.input;
@@ -647,8 +650,8 @@ impl UiScene {
                     kind: UiEventKind::FocusNavigation(direction),
                     target,
                 },
-                &mut frame,
-                &mut scratch,
+                frame,
+                scratch,
             )
         });
         match transaction.focus {
@@ -761,7 +764,7 @@ impl UiScene {
         scratch.blocking_overlay_path = blocking_overlay_path;
         scratch.focused_widget = self.focus.current();
         scratch.focus_visible = self.is_focus_visible();
-        self.cancel_invalid_pointer_capture(input.modifiers, &mut frame, &mut scratch);
+        self.cancel_invalid_pointer_capture(input.modifiers, frame, scratch);
         if let Some(window_focused) = window_focus_changed {
             let logical_focus = self.focus.current();
             let (previous, current) = if window_focused {
@@ -775,8 +778,8 @@ impl UiScene {
                 previous,
                 current,
                 self.focus.origin(),
-                &mut frame,
-                &mut scratch,
+                frame,
+                scratch,
             );
         }
         if input.pointer_pressed
@@ -792,8 +795,8 @@ impl UiScene {
                 &entry,
                 OverlayDismissReason::OutsidePointer,
                 Some(position),
-                &mut frame,
-                &mut scratch,
+                frame,
+                scratch,
             );
         }
         let current_focus = self.focus.current();
@@ -804,8 +807,8 @@ impl UiScene {
             *announced_focus,
             current_focus,
             focus_origin,
-            &mut frame,
-            &mut scratch,
+            frame,
+            scratch,
         );
         *announced_focus = current_focus;
     }
@@ -816,8 +819,8 @@ impl UiScene {
         &mut self,
         input: &UiInput,
         deferred_capture_surface: Option<(WidgetId, Rect)>,
-        mut frame: &mut UiFrame,
-        mut scratch: &mut FrameRoutingScratch,
+        frame: &mut UiFrame,
+        scratch: &mut FrameRoutingScratch,
     ) {
         if let Some(pointer) = input.pointer {
             let hover_path = if deferred_capture_surface.is_some() {
@@ -861,8 +864,8 @@ impl UiScene {
                     &hover_path,
                     pointer,
                     input.modifiers,
-                    &mut frame,
-                    &mut scratch,
+                    frame,
+                    scratch,
                 );
             }
             self.pointer_router.hover_path = hover_path.clone();
@@ -880,25 +883,24 @@ impl UiScene {
                         PointerEventKind::Cancel,
                         &path,
                         input.modifiers,
-                        &mut frame,
-                        &mut scratch,
+                        frame,
+                        scratch,
                     );
                     scratch.pointer_capture_request = None;
                 }
                 // 按下时记录命中路径；抬起和移动优先复用该路径，实现指针捕获。
-                let path = hover_path.clone();
                 dispatch_pointer_event_on_path(
                     self.root_mut_for_input(),
                     pointer,
                     PointerButton::Primary,
                     PointerEventKind::Down,
-                    &path,
+                    &hover_path,
                     input.modifiers,
-                    &mut frame,
-                    &mut scratch,
+                    frame,
+                    scratch,
                 );
                 self.pointer_router.capture = match scratch.pointer_capture_request.take() {
-                    Some(request) => pointer_capture_path(&path, request),
+                    Some(request) => pointer_capture_path(&hover_path, request),
                     None => None,
                 };
                 self.pointer_router.capture_button = PointerButton::Primary;
@@ -907,20 +909,17 @@ impl UiScene {
                 && (self.pointer_router.capture.is_none()
                     || self.pointer_router.capture_button == PointerButton::Primary)
             {
-                let path = self
-                    .pointer_router
-                    .capture
-                    .take()
-                    .unwrap_or_else(|| hover_path.clone());
+                let captured = self.pointer_router.capture.take();
+                let path = captured.as_deref().unwrap_or(&hover_path);
                 dispatch_pointer_event_on_path(
                     self.root_mut_for_input(),
                     pointer,
                     PointerButton::Primary,
                     PointerEventKind::Up,
-                    &path,
+                    path,
                     input.modifiers,
-                    &mut frame,
-                    &mut scratch,
+                    frame,
+                    scratch,
                 );
                 // 匹配的指针释放结束后不得保留指针捕获。
                 scratch.pointer_capture_request = None;
@@ -936,11 +935,8 @@ impl UiScene {
                 && !input.secondary_pointer_released
                 && input.middle_pointer.is_none()
             {
-                let path = self
-                    .pointer_router
-                    .capture
-                    .clone()
-                    .unwrap_or_else(|| hover_path.clone());
+                let captured = self.pointer_router.capture.clone();
+                let path = captured.as_deref().unwrap_or(&hover_path);
                 let button = if self.pointer_router.capture.is_some() {
                     self.pointer_router.capture_button
                 } else {
@@ -951,10 +947,10 @@ impl UiScene {
                     pointer,
                     button,
                     PointerEventKind::Move,
-                    &path,
+                    path,
                     input.modifiers,
-                    &mut frame,
-                    &mut scratch,
+                    frame,
+                    scratch,
                 );
                 if scratch.captured_move_layout_surface.is_some()
                     && previous_hover_path == hover_path
@@ -964,7 +960,7 @@ impl UiScene {
                     self.widget_index_dirty = index_was_dirty;
                 }
                 if let Some(request) = scratch.pointer_capture_request.take() {
-                    self.pointer_router.capture = pointer_capture_path(&path, request);
+                    self.pointer_router.capture = pointer_capture_path(path, request);
                 }
             }
             for (button, mut down, mut up) in [
@@ -1004,8 +1000,8 @@ impl UiScene {
                             PointerEventKind::Cancel,
                             &path,
                             input.modifiers,
-                            &mut frame,
-                            &mut scratch,
+                            frame,
+                            scratch,
                         );
                         scratch.pointer_capture_request = None;
                     }
@@ -1016,8 +1012,8 @@ impl UiScene {
                         PointerEventKind::Down,
                         &hover_path,
                         input.modifiers,
-                        &mut frame,
-                        &mut scratch,
+                        frame,
+                        scratch,
                     );
                     self.pointer_router.capture = scratch
                         .pointer_capture_request
@@ -1029,20 +1025,17 @@ impl UiScene {
                     && (self.pointer_router.capture.is_none()
                         || self.pointer_router.capture_button == button)
                 {
-                    let path = self
-                        .pointer_router
-                        .capture
-                        .take()
-                        .unwrap_or_else(|| hover_path.clone());
+                    let captured = self.pointer_router.capture.take();
+                    let path = captured.as_deref().unwrap_or(&hover_path);
                     dispatch_pointer_event_on_path(
                         self.root_mut_for_input(),
                         pointer,
                         button,
                         PointerEventKind::Up,
-                        &path,
+                        path,
                         input.modifiers,
-                        &mut frame,
-                        &mut scratch,
+                        frame,
+                        scratch,
                     );
                     scratch.pointer_capture_request = None;
                     self.pointer_router.capture = None;
@@ -1069,8 +1062,8 @@ impl UiScene {
                     PointerEventKind::Cancel,
                     &path,
                     input.modifiers,
-                    &mut frame,
-                    &mut scratch,
+                    frame,
+                    scratch,
                 );
                 scratch.pointer_capture_request = None;
             }
@@ -1088,8 +1081,8 @@ impl UiScene {
                     &[],
                     pointer,
                     input.modifiers,
-                    &mut frame,
-                    &mut scratch,
+                    frame,
+                    scratch,
                 );
             }
             self.pointer_router.last_position = None;
@@ -1100,8 +1093,8 @@ impl UiScene {
     fn process_wheel_event(
         &mut self,
         input: &UiInput,
-        mut frame: &mut UiFrame,
-        mut scratch: &mut FrameRoutingScratch,
+        frame: &mut UiFrame,
+        scratch: &mut FrameRoutingScratch,
     ) {
         if input.scroll_delta.length_squared() > f32::EPSILON {
             let position = input
@@ -1127,8 +1120,8 @@ impl UiScene {
                                 },
                                 target,
                             },
-                            &mut frame,
-                            &mut scratch,
+                            frame,
+                            scratch,
                         );
                     if touchpad_consumed {
                         frame.wheel_consumed = true;
@@ -1144,8 +1137,8 @@ impl UiScene {
                             self.root_mut_for_input(),
                             &path,
                             &event,
-                            &mut frame,
-                            &mut scratch,
+                            frame,
+                            scratch,
                         );
                         frame.wheel_consumed |= stopped
                             || scroll_along_path(
@@ -1163,8 +1156,8 @@ impl UiScene {
     fn process_escape_cancel(
         &mut self,
         input: &UiInput,
-        mut frame: &mut UiFrame,
-        mut scratch: &mut FrameRoutingScratch,
+        frame: &mut UiFrame,
+        scratch: &mut FrameRoutingScratch,
     ) -> bool {
         let escape_overlay = if input.cancel {
             self.overlays.topmost_escape_dismissible().cloned()
@@ -1181,8 +1174,8 @@ impl UiScene {
                     entry,
                     OverlayDismissReason::Escape,
                     None,
-                    &mut frame,
-                    &mut scratch,
+                    frame,
+                    scratch,
                 )
             });
         let cancel_consumed = cancel_consumed
@@ -1213,8 +1206,8 @@ impl UiScene {
                         PointerEventKind::Cancel,
                         &path,
                         input.modifiers,
-                        &mut frame,
-                        &mut scratch,
+                        frame,
+                        scratch,
                     );
                     scratch.pointer_capture_request = None;
                     true
@@ -1230,8 +1223,8 @@ impl UiScene {
                         entry,
                         OverlayDismissReason::Escape,
                         None,
-                        &mut frame,
-                        &mut scratch,
+                        frame,
+                        scratch,
                     )
                 });
         self.dirty |= cancel_consumed;
@@ -1243,8 +1236,8 @@ impl UiScene {
         &mut self,
         transaction: &UiInputTransaction,
         cancel_consumed: bool,
-        mut frame: &mut UiFrame,
-        mut scratch: &mut FrameRoutingScratch,
+        frame: &mut UiFrame,
+        scratch: &mut FrameRoutingScratch,
     ) {
         let input = &transaction.input;
         self.refresh_overlay_keyboard_owner();
@@ -1266,8 +1259,8 @@ impl UiScene {
                                 target,
                                 kind: kind.clone(),
                             },
-                            &mut frame,
-                            &mut scratch,
+                            frame,
+                            scratch,
                         );
                         frame.wheel_consumed |= stopped;
                     }
@@ -1300,8 +1293,8 @@ impl UiScene {
                         target,
                         kind: kind.clone(),
                     },
-                    &mut frame,
-                    &mut scratch,
+                    frame,
+                    scratch,
                 );
             }
         } else {
@@ -1311,8 +1304,8 @@ impl UiScene {
                 focused_id,
                 input,
                 input.cancel && !cancel_consumed,
-                &mut frame,
-                &mut scratch,
+                frame,
+                scratch,
             );
         }
     }
@@ -1321,17 +1314,17 @@ impl UiScene {
     fn process_accessibility_and_clipboard(
         &mut self,
         transaction: &UiInputTransaction,
-        mut frame: &mut UiFrame,
-        mut scratch: &mut FrameRoutingScratch,
+        frame: &mut UiFrame,
+        scratch: &mut FrameRoutingScratch,
         announced_focus: &mut Option<WidgetId>,
     ) {
         if let Some(request) = &transaction.accessibility {
-            self.dispatch_queued_accessibility(request, &mut frame, &mut scratch, announced_focus);
+            self.dispatch_queued_accessibility(request, frame, scratch, announced_focus);
         }
         if !scratch.clipboard_intents.is_empty() && self.overlay_keyboard_owner.is_some() {
             self.refresh_overlay_keyboard_owner();
         }
-        self.resolve_clipboard_intents(&mut frame, &mut scratch);
+        self.resolve_clipboard_intents(frame, scratch);
     }
 
     /// 判断本事务结束后是否可以延后捕获表面的重新布局，返回下一事务可复用的延后捕获表面。

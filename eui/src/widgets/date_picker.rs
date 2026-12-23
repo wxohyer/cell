@@ -1,5 +1,6 @@
 //! 日期选择框：输入框与单月日历浮层。
 
+use crate::geometry::{place_popup_below_or_flip_above, rect_contains};
 use crate::widgets::widget::WidgetExt;
 mod events;
 mod interaction;
@@ -426,14 +427,13 @@ impl DatePicker {
             self.field_bounds.max.y + self.style.popup_gap,
         );
         if let Some(viewport) = self.available_bounds {
-            if min.y + height > viewport.max.y
-                && self.field_bounds.min.y - self.style.popup_gap - height >= viewport.min.y
-            {
-                min.y = self.field_bounds.min.y - self.style.popup_gap - height;
-            }
-            min.x = min
-                .x
-                .clamp(viewport.min.x, (viewport.max.x - width).max(viewport.min.x));
+            min = place_popup_below_or_flip_above(
+                self.field_bounds,
+                min,
+                Vec2::new(width, height),
+                self.style.popup_gap,
+                viewport,
+            );
         }
         self.popup_bounds = Rect::from_min_max(min, min + Vec2::new(width, height));
         let header = self.header_bounds();
@@ -1172,10 +1172,6 @@ fn draw_centered(renderer: &mut Renderer, rect: Rect, text: &str, color: Color32
         font_size,
         None,
     );
-}
-
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
 impl DatePicker {

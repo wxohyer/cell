@@ -313,14 +313,20 @@ fn extract_owned_mesh(
             output.indices.push(target);
         }
     }
-    for glyph_index in span.glyph_start..span.glyph_end {
+    for (glyph_index, glyph) in mesh
+        .glyphs
+        .iter()
+        .enumerate()
+        .take(span.glyph_end)
+        .skip(span.glyph_start)
+    {
         if children
             .iter()
             .any(|child| glyph_index >= child.glyph_start && glyph_index < child.glyph_end)
         {
             continue;
         }
-        output.glyphs.push(mesh.glyphs[glyph_index]);
+        output.glyphs.push(*glyph);
     }
     output.paint_images = mesh.paint_images.clone();
     output.compact_paint_images();

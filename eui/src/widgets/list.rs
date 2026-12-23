@@ -1,5 +1,6 @@
 //! 列表控件及列表项选择、激活事件。
 
+use crate::geometry::rect_contains;
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -409,21 +410,20 @@ impl ListView {
                     self.dirty = true;
                 }
             }
-            if interaction.activate
+            if (interaction.activate
                 || interaction
                     .text_edit
                     .as_ref()
-                    .is_some_and(|edit| edit.submit)
+                    .is_some_and(|edit| edit.submit))
+                && let Some(index) = self.focus_index()
             {
-                if let Some(index) = self.focus_index() {
-                    event.activated = Some(self.items[index].id);
-                    if self.selected != Some(index) {
-                        self.selected = Some(index);
-                        event.selection_changed = true;
-                        event.selected = event.activated;
-                    }
-                    self.dirty = true;
+                event.activated = Some(self.items[index].id);
+                if self.selected != Some(index) {
+                    self.selected = Some(index);
+                    event.selection_changed = true;
+                    event.selected = event.activated;
                 }
+                self.dirty = true;
             }
         }
         if event.selection_changed {
@@ -568,14 +568,14 @@ impl Widget for ListView {
         } else {
             false
         };
-        if let UiEventKind::Pointer(pointer) = &event.kind {
-            if pointer.button == PointerButton::Primary {
-                if pointer.kind == PointerEventKind::Down {
-                    ctx.capture_pointer();
-                }
-                if pointer.kind == PointerEventKind::Up {
-                    ctx.release_pointer();
-                }
+        if let UiEventKind::Pointer(pointer) = &event.kind
+            && pointer.button == PointerButton::Primary
+        {
+            if pointer.kind == PointerEventKind::Down {
+                ctx.capture_pointer();
+            }
+            if pointer.kind == PointerEventKind::Up {
+                ctx.release_pointer();
             }
         }
         if let Some(interaction) =
@@ -1052,10 +1052,6 @@ impl Default for ListViewStyle {
     fn default() -> Self {
         Self::from_theme(&Theme::default())
     }
-}
-
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
 impl ListView {

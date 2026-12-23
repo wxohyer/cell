@@ -96,8 +96,8 @@ impl ContextMenuStyle {
                 return Err(ContextMenuStyleError(name));
             }
         }
-        if let Some(shadow) = self.shadow {
-            if !shadow.offset.x.is_finite()
+        if let Some(shadow) = self.shadow
+            && (!shadow.offset.x.is_finite()
                 || !shadow.offset.y.is_finite()
                 || shadow.offset.x.abs() > 4096.
                 || shadow.offset.y.abs() > 4096.
@@ -105,10 +105,9 @@ impl ContextMenuStyle {
                 || !shadow.blur.is_finite()
                 || shadow.blur < 0.
                 || shadow.spread.abs() > 4096.
-                || shadow.blur > 4096.
-            {
-                return Err(ContextMenuStyleError("shadow"));
-            }
+                || shadow.blur > 4096.)
+        {
+            return Err(ContextMenuStyleError("shadow"));
         }
         for (name, value) in [
             ("outer-padding", self.outer_padding),

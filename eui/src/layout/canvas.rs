@@ -1,5 +1,6 @@
 //! 可平移、可缩放的二维画布容器，适合编辑器工作区和大尺寸设计稿。
 
+use crate::geometry::rect_contains;
 use crate::widgets::widget::WidgetSurface;
 use math::{Rect, Vec2};
 use uuid::Uuid;
@@ -864,9 +865,6 @@ impl crate::widgets::widget::WidgetSurface for Canvas {
     }
 }
 
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
 
 #[cfg(test)]
 mod tests {

@@ -317,11 +317,10 @@ impl Widget for TimePicker {
 impl crate::widgets::widget::OverlayWidget for TimePicker {
     fn overlay_descriptor(&self) -> Option<super::super::overlay::OverlayDescriptor> {
         self.open.then(|| {
-            let descriptor = super::super::overlay::OverlayDescriptor::popup(
+            super::super::overlay::OverlayDescriptor::popup(
                 super::super::overlay::OverlayKind::TimePicker,
                 self.popup_bounds,
-            );
-            descriptor
+            )
         })
     }
     fn overlay_trigger_bounds(&self) -> Option<Rect> {

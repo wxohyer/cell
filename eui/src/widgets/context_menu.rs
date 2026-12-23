@@ -1,7 +1,8 @@
 //! 右键或快捷操作使用的上下文菜单。
 
-use crate::widgets::widget::WidgetExt;
 use crate::IconRequestCollector;
+use crate::geometry::rect_contains;
+use crate::widgets::widget::WidgetExt;
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
@@ -832,10 +833,7 @@ impl ContextMenu {
             let mut cursor = Vec2::new(viewport.min.x, viewport.min.y - self.scroll_offset);
             for (i, item) in self.items.iter().enumerate() {
                 let h = self.row_height(item, false);
-                let item_rect = Rect::from_min_max(
-                    cursor,
-                    Vec2::new(viewport.max.x, cursor.y + h),
-                );
+                let item_rect = Rect::from_min_max(cursor, Vec2::new(viewport.max.x, cursor.y + h));
                 self.item_bounds[i] = item_rect;
                 cursor.y = item_rect.max.y + self.style.item_spacing;
             }
@@ -1126,8 +1124,7 @@ impl ContextMenu {
             );
         }
         let text_left = left + check + icon;
-        let text_right =
-            (rect.max.x - self.style.item_padding.x - shortcut - arrow).max(text_left);
+        let text_right = (rect.max.x - self.style.item_padding.x - shortcut - arrow).max(text_left);
         let y = rect.min.y + (rect.height() - self.style.font_size * 1.3).max(0.) * 0.5;
         renderer.push_clip(Rect::from_min_max(
             Vec2::new(text_left, rect.min.y),
@@ -1156,8 +1153,7 @@ impl ContextMenu {
             );
         }
         if let Some(text) = &item.shortcut {
-            let x = (rect.max.x - self.style.item_padding.x - arrow - shortcut + 8.)
-                .max(text_left);
+            let x = (rect.max.x - self.style.item_padding.x - arrow - shortcut + 8.).max(text_left);
             renderer.push_clip(Rect::from_min_max(
                 Vec2::new(x, rect.min.y),
                 Vec2::new(
@@ -1289,8 +1285,6 @@ impl Widget for ContextMenu {
         }
     }
 
-
-
     fn preferred_size(&self) -> Vec2 {
         self.preferred_size_for(self.viewport.map(|v| v.width()))
     }
@@ -1370,7 +1364,10 @@ impl Widget for ContextMenu {
                 renderer.draw_rect(
                     Rect::from_min_max(
                         Vec2::new(sep_x, viewport.min.y + 4.0),
-                        Vec2::new(sep_x + 1.0, (viewport.max.y - 4.0).max(viewport.min.y + 4.0)),
+                        Vec2::new(
+                            sep_x + 1.0,
+                            (viewport.max.y - 4.0).max(viewport.min.y + 4.0),
+                        ),
                     ),
                     Some(divider_color),
                     None,
@@ -1386,24 +1383,24 @@ impl Widget for ContextMenu {
                     (grouped, divider_color, viewport),
                 );
             }
-            if !horizontal && range.end < self.items.len() {
-                if let Some(rect) = self.item_bounds.get(range.end).copied() {
-                    if intersect(rect, viewport).is_some() {
-                        let y = (rect.min.y + rect.max.y) * 0.5;
-                        renderer.draw_rect(
-                            Rect::from_min_max(
-                                Vec2::new(rect.min.x + self.style.item_padding.x, y),
-                                Vec2::new(
-                                    (rect.max.x - self.style.item_padding.x)
-                                        .max(rect.min.x + self.style.item_padding.x),
-                                    y + 1.,
-                                ),
-                            ),
-                            Some(divider_color),
-                            None,
-                        );
-                    }
-                }
+            if !horizontal
+                && range.end < self.items.len()
+                && let Some(rect) = self.item_bounds.get(range.end).copied()
+                && intersect(rect, viewport).is_some()
+            {
+                let y = (rect.min.y + rect.max.y) * 0.5;
+                renderer.draw_rect(
+                    Rect::from_min_max(
+                        Vec2::new(rect.min.x + self.style.item_padding.x, y),
+                        Vec2::new(
+                            (rect.max.x - self.style.item_padding.x)
+                                .max(rect.min.x + self.style.item_padding.x),
+                            y + 1.,
+                        ),
+                    ),
+                    Some(divider_color),
+                    None,
+                );
             }
         }
         renderer.pop_clip();
@@ -1435,41 +1432,39 @@ impl Widget for ContextMenu {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if self.visible { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if self.visible {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             activation_focus_policy: if self.capture_keyboard {
                 crate::ActivationFocusPolicy::Preserve
             } else {
                 crate::ActivationFocusPolicy::Default
             },
             visibility: {
-
-        if self.visible {
-            super::widget::WidgetVisibility::Visible
-        } else {
-            super::widget::WidgetVisibility::Collapsed
-        }
-    
-},
+                if self.visible {
+                    super::widget::WidgetVisibility::Visible
+                } else {
+                    super::widget::WidgetVisibility::Collapsed
+                }
+            },
             needs_frame: {
-
-        self.visible
-            && (self.hover_pending.is_some()
-                || self.grace_pending.is_some()
-                || self
-                    .submenu
-                    .as_ref()
-                    .is_some_and(|(_, child)| child.needs_frame()))
-    
-},
+                self.visible
+                    && (self.hover_pending.is_some()
+                        || self.grace_pending.is_some()
+                        || self
+                            .submenu
+                            .as_ref()
+                            .is_some_and(|(_, child)| child.needs_frame()))
+            },
             layout_participation: {
-
-        if self.global_overlay {
-            crate::LayoutParticipation::Overlay
-        } else {
-            crate::LayoutParticipation::Flow
-        }
-    
-},
+                if self.global_overlay {
+                    crate::LayoutParticipation::Overlay
+                } else {
+                    crate::LayoutParticipation::Flow
+                }
+            },
             hit_test_visible: self.is_visible(),
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
@@ -1483,7 +1478,9 @@ impl Widget for ContextMenu {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
     fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
@@ -1495,7 +1492,6 @@ impl Widget for ContextMenu {
 }
 
 impl crate::widgets::widget::OverlayWidget for ContextMenu {
-
     fn prepare_overlay(&mut self, viewport: Rect) {
         if !self.fit_to_viewport(viewport) {
             self.set_visible(false);
@@ -1542,7 +1538,6 @@ impl crate::widgets::widget::OverlayWidget for ContextMenu {
 }
 
 impl crate::widgets::widget::BoundedSemanticsWidget for ContextMenu {
-
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics::with_role(SemanticsRole::Menu)
     }
@@ -1688,13 +1683,13 @@ impl crate::widgets::widget::WidgetSurface for ContextMenu {
             };
             for index in range.clone() {
                 let item = &self.items[index];
-                if let (Some(icon), Some(rect)) = (&item.icon, self.item_bounds.get(index)) {
-                    if intersect(*rect, viewport).is_some() {
-                        collector.request(
-                            icon,
-                            menu_icon_bounds(*rect, self.style.item_padding.x + check_column),
-                        );
-                    }
+                if let (Some(icon), Some(rect)) = (&item.icon, self.item_bounds.get(index))
+                    && intersect(*rect, viewport).is_some()
+                {
+                    collector.request(
+                        icon,
+                        menu_icon_bounds(*rect, self.style.item_padding.x + check_column),
+                    );
                 }
             }
         }
@@ -1786,10 +1781,6 @@ pub struct ContextMenuEvent {
     pub dismissed: bool,
 }
 
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
-
 impl ContextMenu {
     #[cfg(test)]
     pub(crate) fn apply_event_state(
@@ -1802,7 +1793,7 @@ impl ContextMenu {
         self.event_update(event)
     }
 
-    pub(crate) fn update_frame(&mut self, dt: f32, theme: MotionTheme) -> WidgetUpdate {
+    pub(crate) fn update_frame(&mut self, dt: f32, _theme: MotionTheme) -> WidgetUpdate {
         let mut update = WidgetUpdate::default();
         if !self.visible {
             return update;
@@ -1835,7 +1826,7 @@ impl ContextMenu {
             }
         }
         if let Some((_, child)) = &mut self.submenu {
-            let result = child.update_frame(dt, theme);
+            let result = child.update_frame(dt, _theme);
             update.layout_requested |= result.layout_requested;
             update.actions.extend(result.actions);
             self.dirty |= child.dirty;
@@ -1892,8 +1883,8 @@ impl ContextMenu {
 
 #[cfg(test)]
 mod tests {
-    use crate::widgets::widget::BoundedSemanticsWidget;
     use super::*;
+    use crate::widgets::widget::BoundedSemanticsWidget;
 
     #[test]
     fn virtual_context_items_match_keyboard_and_pointer_actions_and_expire_when_reopened() {

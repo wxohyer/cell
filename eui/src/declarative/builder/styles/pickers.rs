@@ -24,22 +24,21 @@ pub(in crate::declarative::builder) fn validate_time_picker_style(
         "row-height",
         "corner-radius",
     ] {
-        if let Some(value) = number(element, style, name)? {
-            if !value.is_finite()
+        if let Some(value) = number(element, style, name)?
+            && (!value.is_finite()
                 || value < 0.0
-                || ((name == "column-width" || name == "row-height") && value == 0.0)
-            {
-                return Err(build_error(element, format!("invalid TimePicker {name}")));
-            }
+                || ((name == "column-width" || name == "row-height") && value == 0.0))
+        {
+            return Err(build_error(element, format!("invalid TimePicker {name}")));
         }
     }
-    if let Some(value) = u64_property(element, style, "visible-rows")? {
-        if !(3..=15).contains(&value) {
-            return Err(build_error(
-                element,
-                "visible-rows must be between 3 and 15",
-            ));
-        }
+    if let Some(value) = u64_property(element, style, "visible-rows")?
+        && !(3..=15).contains(&value)
+    {
+        return Err(build_error(
+            element,
+            "visible-rows must be between 3 and 15",
+        ));
     }
     let mut prepared = crate::TimePickerStyle::from_theme_with(&Theme::default(), size, variant);
     apply_time_picker_style(element, style, &mut prepared)

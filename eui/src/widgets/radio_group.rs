@@ -285,12 +285,12 @@ impl Widget for RadioGroup {
                     ctx.request_paint();
                 }
             }
-            if let UiEventKind::Key(k) = &event.kind {
-                if self.is_enabled()
-                    && ctx.is_focused()
-                    && k.modifiers == crate::UiModifiers::default()
-                    && matches!(k.key, UiKey::Home | UiKey::End)
-                {
+            if let UiEventKind::Key(k) = &event.kind
+                && self.is_enabled()
+                && ctx.is_focused()
+                && k.modifiers == crate::UiModifiers::default()
+                && matches!(k.key, UiKey::Home | UiKey::End)
+            {
                     let candidate = if k.key == UiKey::Home {
                         self.options.iter().position(|o| o.enabled)
                     } else {
@@ -298,14 +298,13 @@ impl Widget for RadioGroup {
                     };
                     if let Some(i) = candidate {
                         let target = self.inner.semantics_children().get(i).map(|n| n.id);
-                        if let Some(target) = target {
-                            if let Some(update) = self
+                        if let Some(target) = target
+                            && let Some(update) = self
                                 .inner
                                 .perform_semantics_action(target, &SemanticsAction::Activate)
-                            {
-                                for action in update.actions {
-                                    ctx.emit_action_value(action.kind, action.value);
-                                }
+                        {
+                            for action in update.actions {
+                                ctx.emit_action_value(action.kind, action.value);
                             }
                         }
                         self.focus_visible = true;
@@ -314,7 +313,6 @@ impl Widget for RadioGroup {
                     }
                     ctx.stop_propagation();
                     return;
-                }
             }
         }
         if matches!(&event.kind,UiEventKind::Key(k) if k.modifiers!=crate::UiModifiers::default()) {
@@ -465,7 +463,7 @@ impl Widget for RadioGroup {
         self.inner.mark_clean();
     }
     fn apply_theme(&mut self, t: &Theme) {
-        self.theme = t.clone();
+        self.theme = *t;
         self.restyle();
     }
     fn as_any(&self) -> &dyn std::any::Any {

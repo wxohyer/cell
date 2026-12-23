@@ -239,9 +239,7 @@ impl Default for TimePickerStyle {
     }
 }
 
-pub(super) fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
+pub(super) use crate::geometry::rect_contains;
 
 impl TimePicker {
     /// 应用已解析样式；相同值保持不动，按布局字段差异区分 Layout 与 Paint 失效。

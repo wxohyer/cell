@@ -509,7 +509,7 @@ impl UiScene {
     }
 
     pub(crate) fn embedded_geometry_current(&self) -> Option<bool> {
-        (self.local_paint_deferred && self.surfaces.paint_delegated()).then(|| {
+        (self.local_paint_deferred && self.surfaces.paint_delegated()).then_some({
             !self.dirty && !self.widget_index_dirty && self.widget_index.duplicates.is_empty()
         })
     }

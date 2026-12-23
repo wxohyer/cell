@@ -14,7 +14,10 @@ mod render;
 mod state;
 
 use layout::{icon_rect, nonnegative_size, rect_contains};
-use state::{GestureState, ResizeEdges, WindowChromeBounds, WindowChromeInteraction, WindowGeometry, WindowModel};
+use state::{
+    GestureState, ResizeEdges, WindowChromeBounds, WindowChromeInteraction, WindowGeometry,
+    WindowModel,
+};
 pub use state::{WindowEvent, WindowStyle};
 
 // 正式图标库 key，不强制基础 EUI 加载可选的内置 SVG 图标包。
@@ -227,14 +230,21 @@ impl Window {
     pub fn set_size(&mut self, size: Vec2) {
         if self.model.maximized {
             if let Some((_, normal_size)) = &mut self.geometry.normal_geometry {
-                *normal_size = Vec2::new(size.x.max(self.geometry.min_size.x), size.y.max(self.geometry.min_size.y));
+                *normal_size = Vec2::new(
+                    size.x.max(self.geometry.min_size.x),
+                    size.y.max(self.geometry.min_size.y),
+                );
             }
             return;
         }
-        let mut new_size = Vec2::new(size.x.max(self.geometry.min_size.x), size.y.max(self.geometry.min_size.y));
+        let mut new_size = Vec2::new(
+            size.x.max(self.geometry.min_size.x),
+            size.y.max(self.geometry.min_size.y),
+        );
         if (self.geometry.size - new_size).length_squared() > f32::EPSILON {
             if self.model.constrain_to_parent {
-                let available = self.geometry.chrome_bounds.parent.max - self.geometry.world_position;
+                let available =
+                    self.geometry.chrome_bounds.parent.max - self.geometry.world_position;
                 new_size.x = new_size.x.min(available.x.max(self.geometry.min_size.x));
                 new_size.y = new_size.y.min(available.y.max(self.geometry.min_size.y));
             }
@@ -251,7 +261,10 @@ impl Window {
     /// 更新最小尺寸并重新应用当前或还原尺寸，不发出用户缩放结果。
     pub fn set_min_size(&mut self, min_size: Vec2) {
         self.geometry.min_size = min_size;
-        let normal_size = self.geometry.normal_geometry.map_or(self.geometry.size, |(_, size)| size);
+        let normal_size = self
+            .geometry
+            .normal_geometry
+            .map_or(self.geometry.size, |(_, size)| size);
         self.set_size(normal_size);
     }
 
@@ -289,10 +302,8 @@ impl Window {
     pub fn set_title_bar(&mut self, enabled: bool) {
         if self.model.title_bar != enabled {
             self.model.title_bar = enabled;
-            if !enabled {
-                if matches!(self.gesture, GestureState::Dragging { .. }) {
-                    self.gesture = GestureState::Idle;
-                }
+            if !enabled && matches!(self.gesture, GestureState::Dragging { .. }) {
+                self.gesture = GestureState::Idle;
             }
             self.recalculate_bounds();
             self.model.dirty = true;
@@ -325,10 +336,8 @@ impl Window {
     pub fn set_resizable(&mut self, resizable: bool) {
         if self.model.resizable != resizable {
             self.model.resizable = resizable;
-            if !resizable {
-                if self.gesture.is_resizing() {
-                    self.gesture = GestureState::Idle;
-                }
+            if !resizable && self.gesture.is_resizing() {
+                self.gesture = GestureState::Idle;
             }
             self.recalculate_bounds();
             self.model.dirty = true;
@@ -407,7 +416,6 @@ impl Widget for Window {
         self.handle_window_event(ctx, event);
     }
 
-
     fn preferred_size(&self) -> Vec2 {
         if self.model.collapsed {
             Vec2::new(self.geometry.size.x, self.style.title_bar_height)
@@ -472,14 +480,12 @@ impl Widget for Window {
         crate::widgets::widget::WidgetPolicy {
             layout_participation: crate::widgets::widget::LayoutParticipation::Overlay,
             visibility: {
-
-        if self.model.open {
-            crate::widgets::widget::WidgetVisibility::Visible
-        } else {
-            crate::widgets::widget::WidgetVisibility::Collapsed
-        }
-    
-},
+                if self.model.open {
+                    crate::widgets::widget::WidgetVisibility::Visible
+                } else {
+                    crate::widgets::widget::WidgetVisibility::Collapsed
+                }
+            },
             hit_test_visible: self.is_open(),
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
@@ -493,7 +499,9 @@ impl Widget for Window {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
     fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
@@ -505,22 +513,22 @@ impl Widget for Window {
 }
 
 impl crate::widgets::widget::OverlayWidget for Window {
-
     fn overlay_descriptor(&self) -> Option<super::overlay::OverlayDescriptor> {
-        self.model.open.then_some(super::overlay::OverlayDescriptor {
-            kind: super::overlay::OverlayKind::Window,
-            bounds: self.geometry.bounds,
-            pointer_policy: super::overlay::OverlayPointerPolicy::BlockWithin,
-            dismiss_policy: super::overlay::OverlayDismissPolicy::MANUAL,
-            focus_scope: false,
-            portal: true,
-            creates_stacking_context: true,
-        })
+        self.model
+            .open
+            .then_some(super::overlay::OverlayDescriptor {
+                kind: super::overlay::OverlayKind::Window,
+                bounds: self.geometry.bounds,
+                pointer_policy: super::overlay::OverlayPointerPolicy::BlockWithin,
+                dismiss_policy: super::overlay::OverlayDismissPolicy::MANUAL,
+                focus_scope: false,
+                portal: true,
+                creates_stacking_context: true,
+            })
     }
 }
 
 impl crate::widgets::widget::BoundedSemanticsWidget for Window {
-
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics {
             role: SemanticsRole::Dialog,
@@ -591,7 +599,8 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Window {
         target: WidgetId,
         action: &crate::SemanticsAction,
     ) -> Option<WidgetUpdate> {
-        if !self.model.open || !self.model.title_bar || *action != crate::SemanticsAction::Activate {
+        if !self.model.open || !self.model.title_bar || *action != crate::SemanticsAction::Activate
+        {
             return None;
         }
         let mut event = WindowEvent::default();
@@ -634,7 +643,6 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Window {
 }
 
 impl crate::widgets::widget::WidgetSurface for Window {
-
     fn collect_icon_requests(&self, collector: &mut crate::IconRequestCollector) {
         if !self.model.open || !self.model.title_bar {
             return;
@@ -648,10 +656,16 @@ impl crate::widgets::widget::WidgetSurface for Window {
             } else {
                 MAXIMIZE_ICON
             };
-            collector.request(&icon, icon_rect(self.geometry.chrome_bounds.maximize_button));
+            collector.request(
+                &icon,
+                icon_rect(self.geometry.chrome_bounds.maximize_button),
+            );
         }
         if self.model.closable && self.style.transparent_idle_chrome {
-            collector.request(&CLOSE_ICON, icon_rect(self.geometry.chrome_bounds.close_button));
+            collector.request(
+                &CLOSE_ICON,
+                icon_rect(self.geometry.chrome_bounds.close_button),
+            );
         }
     }
 
@@ -672,10 +686,10 @@ impl crate::widgets::widget::WidgetSurface for Window {
         // 内容点击须保留正常 Target，不能启动窗口手势。
         self.model.open
             && (self.hit_test_resize(position).any()
-                || (self.model.title_bar && rect_contains(self.geometry.chrome_bounds.title_bar, position)))
+                || (self.model.title_bar
+                    && rect_contains(self.geometry.chrome_bounds.title_bar, position)))
     }
 }
-
 
 #[cfg(test)]
 mod tests {

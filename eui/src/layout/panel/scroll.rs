@@ -1,3 +1,4 @@
+use crate::geometry::rect_contains;
 use math::{Rect, Vec2};
 
 use crate::layout::metrics;
@@ -282,10 +283,6 @@ impl ScrollAxis {
             ),
         }
     }
-}
-
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
 #[cfg(test)]

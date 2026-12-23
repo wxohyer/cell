@@ -1,6 +1,7 @@
 //! 供按钮类控件共用的路由事件状态机。
 
-use math::{Rect, Vec2};
+use crate::geometry::rect_contains;
+use math::Rect;
 
 use super::{
     focus::FocusOrigin,
@@ -220,14 +221,11 @@ impl PressableState {
     }
 }
 
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::widgets::widget::{PointerEvent, WidgetId};
+    use math::Vec2;
 
     #[test]
     fn cancel_clears_press_without_activation() {

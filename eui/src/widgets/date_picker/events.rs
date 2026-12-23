@@ -91,22 +91,22 @@ impl DatePicker {
                 return;
             }
         }
-        if let UiEventKind::Focus(focus) = &event.kind {
-            if focus.kind == crate::UiFocusEventKind::Out {
-                if self.context_menu.close() {
-                    self.dirty = true;
+        if let UiEventKind::Focus(focus) = &event.kind
+            && focus.kind == crate::UiFocusEventKind::Out
+        {
+            if self.context_menu.close() {
+                self.dirty = true;
+            }
+            if self.input_dirty && !self.need_confirm && ctx.is_window_focused() {
+                let result = self.confirm();
+                if let Some(action) = self.action(result) {
+                    ctx.apply_widget_update(WidgetUpdate::default().with_action(action));
                 }
-                if self.input_dirty && !self.need_confirm && ctx.is_window_focused() {
-                    let result = self.confirm();
-                    if let Some(action) = self.action(result) {
-                        ctx.apply_widget_update(WidgetUpdate::default().with_action(action));
-                    }
-                }
-                self.sync_input();
-                if self.open {
-                    self.set_open(false);
-                    ctx.emit_action(UiActionKind::Closed);
-                }
+            }
+            self.sync_input();
+            if self.open {
+                self.set_open(false);
+                ctx.emit_action(UiActionKind::Closed);
             }
         }
         if let UiEventKind::Pointer(pointer) = &event.kind {

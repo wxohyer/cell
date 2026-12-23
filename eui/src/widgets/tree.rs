@@ -1,5 +1,6 @@
 //! 树形控件：展示层级节点并支持展开、选择和激活。
 
+use crate::geometry::rect_contains;
 use std::{cell::Cell, collections::BTreeSet, sync::Arc};
 
 use cell_graphics::{SvgIcon, SvgIconOptions};
@@ -1868,10 +1869,6 @@ fn find_node_mut(nodes: &mut [TreeNode], id: TreeNodeId) -> Option<&mut TreeNode
         }
     }
     None
-}
-
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
 fn ellipsize_text(text: &str, font_size: f32, max_width: f32) -> String {

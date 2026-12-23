@@ -1,5 +1,6 @@
 //! 可编辑数值控件，支持键盘输入、上下微调和最小/最大值约束。
 
+use crate::geometry::rect_contains_non_empty as rect_contains;
 use math::{Color32, CornerRadii, Rect, Vec2};
 use std::{
     cell::{Cell, RefCell},
@@ -29,11 +30,11 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-pub use state::{InputNumberEvent, InputNumberStyle};
 use state::{
     GestureState, InputNumberEditState, InputNumberGeometry, InputNumberModel,
     InputNumberMotionState, InputRegion, NumberGeometry,
 };
+pub use state::{InputNumberEvent, InputNumberStyle};
 
 // 使用最短十进制操作数，避免重复十进制步进累积二进制尾差。
 // 受限算术执行溢出检查；无法表示的极值回退到 IEEE 运算。
@@ -93,7 +94,6 @@ impl InputNumber {
 }
 
 impl Widget for InputNumber {
-
     fn handle_event(&mut self, ctx: &mut crate::EventContext<'_>, event: &crate::UiEvent) {
         self.handle_event_impl(ctx, event);
     }
@@ -162,7 +162,11 @@ impl Widget for InputNumber {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if self.model.enabled { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if self.model.enabled {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             activation_focus_policy: crate::ActivationFocusPolicy::TargetPosition,
             enabled: self.model.enabled,
             layout_support: crate::layout::LayoutSupport::Slot,
@@ -179,7 +183,9 @@ impl Widget for InputNumber {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
     fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
@@ -191,7 +197,6 @@ impl Widget for InputNumber {
 }
 
 impl crate::widgets::widget::ClipboardWidget for InputNumber {
-
     fn clipboard_snapshot(&self) -> Option<crate::ClipboardSnapshot> {
         self.clipboard_snapshot_impl()
     }
@@ -355,13 +360,4 @@ fn numeric_draft(text: &str) -> bool {
         }
     }
     i == bytes.len()
-}
-
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    rect.width() > 0.0
-        && rect.height() > 0.0
-        && point.x >= rect.min.x
-        && point.x <= rect.max.x
-        && point.y >= rect.min.y
-        && point.y <= rect.max.y
 }

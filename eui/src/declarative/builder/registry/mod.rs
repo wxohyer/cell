@@ -75,7 +75,7 @@ pub(super) struct FactoryRegistration {
     pub(super) binding: Option<WidgetBindingAdapter>,
     pub(super) style: Option<WidgetStyleAdapter>,
     pub(super) layout: WidgetLayoutDescriptor,
-    pub(super) author_validator: Option<fn(&UiElement) -> Result<(), DeclarativeError>>,
+    pub(super) author_validator: Option<AuthorValidator>,
 }
 
 /// A code-registered leaf parser has no build context or child tree. Its parsed

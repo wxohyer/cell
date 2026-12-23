@@ -364,12 +364,11 @@ impl Inspector {
         }
         let query = self.search_query.trim().to_lowercase();
         query.is_empty()
-            || property.key.to_lowercase().contains(&query)
-            || property.label.to_lowercase().contains(&query)
-            || property
-                .description
-                .as_ref()
-                .is_some_and(|description| description.to_lowercase().contains(&query))
+            || crate::widgets::text_helpers::contains_ignore_case(&property.key, &query)
+            || crate::widgets::text_helpers::contains_ignore_case(&property.label, &query)
+            || property.description.as_ref().is_some_and(|description| {
+                crate::widgets::text_helpers::contains_ignore_case(description, &query)
+            })
     }
 
     pub(super) fn rebuild_body(&mut self) {

@@ -262,14 +262,13 @@ impl MathFormula {
             return None;
         }
         let stamp = service.measurement_stamp();
-        if let Some(c) = self.cache.borrow().as_ref() {
-            if c.stamp == stamp
-                && c.result
-                    .as_ref()
-                    .map_or(true, |prepared| prepared.is_reusable())
-            {
-                return Some(c.result.clone());
-            }
+        if let Some(c) = self.cache.borrow().as_ref()
+            && c.stamp == stamp
+            && c.result
+                .as_ref()
+                .map_or(true, |prepared| prepared.is_reusable())
+        {
+            return Some(c.result.clone());
         }
         let result = validate_style(&self.style).and_then(|()| {
             let node = self.tree.as_ref().map_err(Clone::clone)?;

@@ -1,4 +1,5 @@
 use super::*;
+use std::borrow::Cow;
 
 /// 输入框尺寸预设，统一字体、留边和装饰槽尺寸。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -526,11 +527,12 @@ impl TextInput {
         }
     }
 
-    pub(super) fn display_text(&self, text: &str) -> String {
+    /// 返回当前显示文本；非掩码模式直接借用源文本，避免每次绘制或几何校验都复制整段字符串。
+    pub(super) fn display_text<'a>(&self, text: &'a str) -> Cow<'a, str> {
         if self.model.password && !self.model.password_visible.get() {
-            "•".repeat(text.graphemes(true).count())
+            Cow::Owned("•".repeat(text.graphemes(true).count()))
         } else {
-            text.to_owned()
+            Cow::Borrowed(text)
         }
     }
 

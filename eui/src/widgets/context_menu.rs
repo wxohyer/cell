@@ -1,7 +1,8 @@
 //! 右键或快捷操作使用的上下文菜单。
 
-use crate::widgets::widget::WidgetExt;
 use crate::IconRequestCollector;
+use crate::geometry::rect_contains;
+use crate::widgets::widget::WidgetExt;
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
@@ -458,6 +459,29 @@ impl ContextMenu {
             return event;
         }
 
+        if self.update_pointer_interaction(&interaction, &mut event) {
+            return event;
+        }
+
+        if let Some(edit) = interaction.text_edit {
+            self.update_keyboard_interaction(&edit, &mut event);
+        }
+
+        if let Some(index) = self.highlighted
+            && let Some(item) = self.items.get(index).filter(|item| item.is_actionable())
+        {
+            event.highlighted = Some(item.id);
+        }
+
+        event
+    }
+
+    /// 处理弹层可见时的指针交互；返回 true 表示处于子菜单切换宽限路径并应立即返回当前事件。
+    fn update_pointer_interaction(
+        &mut self,
+        interaction: &super::widget::EventState,
+        event: &mut ContextMenuEvent,
+    ) -> bool {
         if let Some(pointer) = interaction.pointer {
             if rect_contains(self.bounds, pointer.position) {
                 let hit_index = self.item_bounds.iter().position(|rect| {
@@ -481,7 +505,7 @@ impl ContextMenu {
                         self.grace_pending = Some((hit_index, self.style.submenu_grace));
                     }
                     self.last_pointer = Some(pointer.position);
-                    return event;
+                    return true;
                 }
                 self.grace_pending = None;
                 self.last_pointer = Some(pointer.position);
@@ -541,59 +565,57 @@ impl ContextMenu {
             self.highlighted = None;
             self.dirty = true;
         }
+        false
+    }
 
-        if let Some(edit) = interaction.text_edit {
-            self.hover_pending = None;
-            self.grace_pending = None;
-            let enabled: Vec<_> = self
-                .items
-                .iter()
-                .enumerate()
-                .filter(|(_, item)| item.is_actionable())
-                .map(|(index, _)| index)
-                .collect();
-            if !enabled.is_empty() {
-                let current = self
-                    .highlighted
-                    .and_then(|index| enabled.iter().position(|candidate| *candidate == index));
-                let next = if edit.move_to_start {
-                    Some(0)
-                } else if edit.move_to_end {
-                    Some(enabled.len() - 1)
-                } else if edit.move_up > 0 {
-                    Some(current.map_or(enabled.len() - 1, |index| {
-                        index.checked_sub(1).unwrap_or(enabled.len() - 1)
-                    }))
-                } else if edit.move_down > 0 {
-                    Some(current.map_or(0, |index| (index + 1) % enabled.len()))
-                } else {
-                    current
-                };
-                if let Some(next) = next {
-                    self.highlighted = Some(enabled[next]);
-                    self.ensure_highlight_visible();
-                    self.dirty = true;
-                    if edit.submit || edit.move_right > 0 {
-                        let index = enabled[next];
-                        if self.items[index].children.is_empty() {
-                            if edit.submit {
-                                event.selected = Some(self.items[index].id);
-                            }
-                        } else {
-                            self.open_submenu(index, true);
+    /// 处理键盘文本编辑导航：移动高亮、提交选项或展开子菜单。
+    fn update_keyboard_interaction(
+        &mut self,
+        edit: &super::widget::TextEditState,
+        event: &mut ContextMenuEvent,
+    ) {
+        self.hover_pending = None;
+        self.grace_pending = None;
+        let enabled: Vec<_> = self
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.is_actionable())
+            .map(|(index, _)| index)
+            .collect();
+        if !enabled.is_empty() {
+            let current = self
+                .highlighted
+                .and_then(|index| enabled.iter().position(|candidate| *candidate == index));
+            let next = if edit.move_to_start {
+                Some(0)
+            } else if edit.move_to_end {
+                Some(enabled.len() - 1)
+            } else if edit.move_up > 0 {
+                Some(current.map_or(enabled.len() - 1, |index| {
+                    index.checked_sub(1).unwrap_or(enabled.len() - 1)
+                }))
+            } else if edit.move_down > 0 {
+                Some(current.map_or(0, |index| (index + 1) % enabled.len()))
+            } else {
+                current
+            };
+            if let Some(next) = next {
+                self.highlighted = Some(enabled[next]);
+                self.ensure_highlight_visible();
+                self.dirty = true;
+                if edit.submit || edit.move_right > 0 {
+                    let index = enabled[next];
+                    if self.items[index].children.is_empty() {
+                        if edit.submit {
+                            event.selected = Some(self.items[index].id);
                         }
+                    } else {
+                        self.open_submenu(index, true);
                     }
                 }
             }
         }
-
-        if let Some(index) = self.highlighted
-            && let Some(item) = self.items.get(index).filter(|item| item.is_actionable())
-        {
-            event.highlighted = Some(item.id);
-        }
-
-        event
     }
 
     /// 取消整条派生面板链的计时候选；不改变已经展开的拓扑。
@@ -811,10 +833,7 @@ impl ContextMenu {
             let mut cursor = Vec2::new(viewport.min.x, viewport.min.y - self.scroll_offset);
             for (i, item) in self.items.iter().enumerate() {
                 let h = self.row_height(item, false);
-                let item_rect = Rect::from_min_max(
-                    cursor,
-                    Vec2::new(viewport.max.x, cursor.y + h),
-                );
+                let item_rect = Rect::from_min_max(cursor, Vec2::new(viewport.max.x, cursor.y + h));
                 self.item_bounds[i] = item_rect;
                 cursor.y = item_rect.max.y + self.style.item_spacing;
             }
@@ -1023,6 +1042,145 @@ impl ContextMenu {
         }
         output
     }
+
+    /// 绘制单个菜单项：分隔线、高亮、勾选／单选标记、图标、标签、分组线、快捷键与子菜单箭头。
+    fn render_item(
+        &self,
+        renderer: &mut Renderer,
+        index: usize,
+        item: &MenuItem,
+        columns: (f32, f32, f32, f32),
+        column: (bool, Color32, Rect),
+    ) {
+        let (check, icon, shortcut, arrow) = columns;
+        let (grouped, divider_color, viewport) = column;
+        if matches!(item.kind, MenuItemKind::ColumnBreak) {
+            return;
+        }
+        let Some(rect) = self.item_bounds.get(index).copied() else {
+            return;
+        };
+        if intersect(rect, viewport).is_none() {
+            return;
+        }
+        renderer.push_clip(rect);
+        if matches!(item.kind, MenuItemKind::Separator) {
+            let y = (rect.min.y + rect.max.y) * 0.5;
+            renderer.draw_rect(
+                Rect::from_min_max(
+                    Vec2::new(rect.min.x + self.style.item_padding.x, y),
+                    Vec2::new(
+                        (rect.max.x - self.style.item_padding.x)
+                            .max(rect.min.x + self.style.item_padding.x),
+                        y + 1.,
+                    ),
+                ),
+                Some(divider_color),
+                None,
+            );
+            renderer.pop_clip();
+            return;
+        }
+        if Some(index) == self.highlighted && item.is_actionable() {
+            renderer.draw_rounded_rect(
+                rect,
+                self.style.corner_radius.min(4.),
+                Some(self.style.highlight_color),
+                None,
+            );
+        }
+        let color = if !item.enabled || matches!(item.kind, MenuItemKind::GroupHeading) {
+            self.style.disabled_text_color
+        } else if item.danger {
+            Color32::from_rgb(235, 92, 96)
+        } else {
+            self.style.text_color
+        };
+        let left = rect.min.x + self.style.item_padding.x;
+        let center = Vec2::new(left + 7., (rect.min.y + rect.max.y) * 0.5);
+        if let Some(checked) = item.checked() {
+            if matches!(item.kind, MenuItemKind::Radio { .. }) {
+                renderer.draw_circle(center, 5., None, Some(StrokeStyle::new(color, 1.)));
+                if checked {
+                    renderer.draw_circle(center, 2.5, Some(color), None);
+                }
+            } else if checked {
+                renderer.draw_polyline(
+                    &[
+                        center + Vec2::new(-5., 0.),
+                        center + Vec2::new(-1., 4.),
+                        center + Vec2::new(6., -5.),
+                    ],
+                    StrokeStyle::new(color, 1.5),
+                    false,
+                );
+            }
+        }
+        if let Some(reference) = &item.icon {
+            renderer.draw_icon(
+                reference,
+                menu_icon_bounds(rect, self.style.item_padding.x + check),
+                color,
+            );
+        }
+        let text_left = left + check + icon;
+        let text_right = (rect.max.x - self.style.item_padding.x - shortcut - arrow).max(text_left);
+        let y = rect.min.y + (rect.height() - self.style.font_size * 1.3).max(0.) * 0.5;
+        renderer.push_clip(Rect::from_min_max(
+            Vec2::new(text_left, rect.min.y),
+            Vec2::new(text_right, rect.max.y),
+        ));
+        renderer.draw_text(
+            Vec2::new(text_left, y),
+            &item.label,
+            color,
+            self.style.font_size,
+            None,
+        );
+        renderer.pop_clip();
+        if grouped && matches!(item.kind, MenuItemKind::GroupHeading) {
+            renderer.draw_rect(
+                Rect::from_min_max(
+                    Vec2::new(rect.min.x + self.style.item_padding.x, rect.max.y - 1.0),
+                    Vec2::new(
+                        (rect.max.x - self.style.item_padding.x)
+                            .max(rect.min.x + self.style.item_padding.x),
+                        rect.max.y,
+                    ),
+                ),
+                Some(divider_color),
+                None,
+            );
+        }
+        if let Some(text) = &item.shortcut {
+            let x = (rect.max.x - self.style.item_padding.x - arrow - shortcut + 8.).max(text_left);
+            renderer.push_clip(Rect::from_min_max(
+                Vec2::new(x, rect.min.y),
+                Vec2::new(
+                    (rect.max.x - self.style.item_padding.x - arrow).max(x),
+                    rect.max.y,
+                ),
+            ));
+            renderer.draw_text(
+                Vec2::new(x, y + 1.),
+                text,
+                self.style.disabled_text_color,
+                self.style.font_size * 0.85,
+                None,
+            );
+            renderer.pop_clip();
+        }
+        if !item.children.is_empty() {
+            renderer.draw_text(
+                Vec2::new(rect.max.x - self.style.item_padding.x - 10., y),
+                "›",
+                color,
+                self.style.font_size,
+                None,
+            );
+        }
+        renderer.pop_clip();
+    }
 }
 
 impl Widget for ContextMenu {
@@ -1127,8 +1285,6 @@ impl Widget for ContextMenu {
         }
     }
 
-
-
     fn preferred_size(&self) -> Vec2 {
         self.preferred_size_for(self.viewport.map(|v| v.width()))
     }
@@ -1208,7 +1364,10 @@ impl Widget for ContextMenu {
                 renderer.draw_rect(
                     Rect::from_min_max(
                         Vec2::new(sep_x, viewport.min.y + 4.0),
-                        Vec2::new(sep_x + 1.0, (viewport.max.y - 4.0).max(viewport.min.y + 4.0)),
+                        Vec2::new(
+                            sep_x + 1.0,
+                            (viewport.max.y - 4.0).max(viewport.min.y + 4.0),
+                        ),
                     ),
                     Some(divider_color),
                     None,
@@ -1216,153 +1375,32 @@ impl Widget for ContextMenu {
             }
             for index in range.clone() {
                 let item = &self.items[index];
-                if matches!(item.kind, MenuItemKind::ColumnBreak) {
-                    continue;
-                }
-                let Some(rect) = self.item_bounds.get(index).copied() else {
-                    continue;
-                };
-                if intersect(rect, viewport).is_none() {
-                    continue;
-                }
-                renderer.push_clip(rect);
-                if matches!(item.kind, MenuItemKind::Separator) {
-                    let y = (rect.min.y + rect.max.y) * 0.5;
-                    renderer.draw_rect(
-                        Rect::from_min_max(
-                            Vec2::new(rect.min.x + self.style.item_padding.x, y),
-                            Vec2::new(
-                                (rect.max.x - self.style.item_padding.x)
-                                    .max(rect.min.x + self.style.item_padding.x),
-                                y + 1.,
-                            ),
+                self.render_item(
+                    renderer,
+                    index,
+                    item,
+                    (check, icon, shortcut, arrow),
+                    (grouped, divider_color, viewport),
+                );
+            }
+            if !horizontal
+                && range.end < self.items.len()
+                && let Some(rect) = self.item_bounds.get(range.end).copied()
+                && intersect(rect, viewport).is_some()
+            {
+                let y = (rect.min.y + rect.max.y) * 0.5;
+                renderer.draw_rect(
+                    Rect::from_min_max(
+                        Vec2::new(rect.min.x + self.style.item_padding.x, y),
+                        Vec2::new(
+                            (rect.max.x - self.style.item_padding.x)
+                                .max(rect.min.x + self.style.item_padding.x),
+                            y + 1.,
                         ),
-                        Some(divider_color),
-                        None,
-                    );
-                    renderer.pop_clip();
-                    continue;
-                }
-                if Some(index) == self.highlighted && item.is_actionable() {
-                    renderer.draw_rounded_rect(
-                        rect,
-                        self.style.corner_radius.min(4.),
-                        Some(self.style.highlight_color),
-                        None,
-                    );
-                }
-                let color = if !item.enabled || matches!(item.kind, MenuItemKind::GroupHeading) {
-                    self.style.disabled_text_color
-                } else if item.danger {
-                    Color32::from_rgb(235, 92, 96)
-                } else {
-                    self.style.text_color
-                };
-                let left = rect.min.x + self.style.item_padding.x;
-                let center = Vec2::new(left + 7., (rect.min.y + rect.max.y) * 0.5);
-                if let Some(checked) = item.checked() {
-                    if matches!(item.kind, MenuItemKind::Radio { .. }) {
-                        renderer.draw_circle(center, 5., None, Some(StrokeStyle::new(color, 1.)));
-                        if checked {
-                            renderer.draw_circle(center, 2.5, Some(color), None);
-                        }
-                    } else if checked {
-                        renderer.draw_polyline(
-                            &[
-                                center + Vec2::new(-5., 0.),
-                                center + Vec2::new(-1., 4.),
-                                center + Vec2::new(6., -5.),
-                            ],
-                            StrokeStyle::new(color, 1.5),
-                            false,
-                        );
-                    }
-                }
-                if let Some(reference) = &item.icon {
-                    renderer.draw_icon(
-                        reference,
-                        menu_icon_bounds(rect, self.style.item_padding.x + check),
-                        color,
-                    );
-                }
-                let text_left = left + check + icon;
-                let text_right =
-                    (rect.max.x - self.style.item_padding.x - shortcut - arrow).max(text_left);
-                let y = rect.min.y + (rect.height() - self.style.font_size * 1.3).max(0.) * 0.5;
-                renderer.push_clip(Rect::from_min_max(
-                    Vec2::new(text_left, rect.min.y),
-                    Vec2::new(text_right, rect.max.y),
-                ));
-                renderer.draw_text(
-                    Vec2::new(text_left, y),
-                    &item.label,
-                    color,
-                    self.style.font_size,
+                    ),
+                    Some(divider_color),
                     None,
                 );
-                renderer.pop_clip();
-                if grouped && matches!(item.kind, MenuItemKind::GroupHeading) {
-                    renderer.draw_rect(
-                        Rect::from_min_max(
-                            Vec2::new(rect.min.x + self.style.item_padding.x, rect.max.y - 1.0),
-                            Vec2::new(
-                                (rect.max.x - self.style.item_padding.x)
-                                    .max(rect.min.x + self.style.item_padding.x),
-                                rect.max.y,
-                            ),
-                        ),
-                        Some(divider_color),
-                        None,
-                    );
-                }
-                if let Some(text) = &item.shortcut {
-                    let x = (rect.max.x - self.style.item_padding.x - arrow - shortcut + 8.)
-                        .max(text_left);
-                    renderer.push_clip(Rect::from_min_max(
-                        Vec2::new(x, rect.min.y),
-                        Vec2::new(
-                            (rect.max.x - self.style.item_padding.x - arrow).max(x),
-                            rect.max.y,
-                        ),
-                    ));
-                    renderer.draw_text(
-                        Vec2::new(x, y + 1.),
-                        text,
-                        self.style.disabled_text_color,
-                        self.style.font_size * 0.85,
-                        None,
-                    );
-                    renderer.pop_clip();
-                }
-                if !item.children.is_empty() {
-                    renderer.draw_text(
-                        Vec2::new(rect.max.x - self.style.item_padding.x - 10., y),
-                        "›",
-                        color,
-                        self.style.font_size,
-                        None,
-                    );
-                }
-                renderer.pop_clip();
-            }
-            if !horizontal && range.end < self.items.len() {
-                if let Some(rect) = self.item_bounds.get(range.end).copied() {
-                    if intersect(rect, viewport).is_some() {
-                        let y = (rect.min.y + rect.max.y) * 0.5;
-                        renderer.draw_rect(
-                            Rect::from_min_max(
-                                Vec2::new(rect.min.x + self.style.item_padding.x, y),
-                                Vec2::new(
-                                    (rect.max.x - self.style.item_padding.x)
-                                        .max(rect.min.x + self.style.item_padding.x),
-                                    y + 1.,
-                                ),
-                            ),
-                            Some(divider_color),
-                            None,
-                        );
-                    }
-                }
             }
         }
         renderer.pop_clip();
@@ -1394,41 +1432,39 @@ impl Widget for ContextMenu {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if self.visible { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if self.visible {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             activation_focus_policy: if self.capture_keyboard {
                 crate::ActivationFocusPolicy::Preserve
             } else {
                 crate::ActivationFocusPolicy::Default
             },
             visibility: {
-
-        if self.visible {
-            super::widget::WidgetVisibility::Visible
-        } else {
-            super::widget::WidgetVisibility::Collapsed
-        }
-    
-},
+                if self.visible {
+                    super::widget::WidgetVisibility::Visible
+                } else {
+                    super::widget::WidgetVisibility::Collapsed
+                }
+            },
             needs_frame: {
-
-        self.visible
-            && (self.hover_pending.is_some()
-                || self.grace_pending.is_some()
-                || self
-                    .submenu
-                    .as_ref()
-                    .is_some_and(|(_, child)| child.needs_frame()))
-    
-},
+                self.visible
+                    && (self.hover_pending.is_some()
+                        || self.grace_pending.is_some()
+                        || self
+                            .submenu
+                            .as_ref()
+                            .is_some_and(|(_, child)| child.needs_frame()))
+            },
             layout_participation: {
-
-        if self.global_overlay {
-            crate::LayoutParticipation::Overlay
-        } else {
-            crate::LayoutParticipation::Flow
-        }
-    
-},
+                if self.global_overlay {
+                    crate::LayoutParticipation::Overlay
+                } else {
+                    crate::LayoutParticipation::Flow
+                }
+            },
             hit_test_visible: self.is_visible(),
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
@@ -1442,7 +1478,9 @@ impl Widget for ContextMenu {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
     fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
@@ -1454,7 +1492,6 @@ impl Widget for ContextMenu {
 }
 
 impl crate::widgets::widget::OverlayWidget for ContextMenu {
-
     fn prepare_overlay(&mut self, viewport: Rect) {
         if !self.fit_to_viewport(viewport) {
             self.set_visible(false);
@@ -1501,7 +1538,6 @@ impl crate::widgets::widget::OverlayWidget for ContextMenu {
 }
 
 impl crate::widgets::widget::BoundedSemanticsWidget for ContextMenu {
-
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics::with_role(SemanticsRole::Menu)
     }
@@ -1647,13 +1683,13 @@ impl crate::widgets::widget::WidgetSurface for ContextMenu {
             };
             for index in range.clone() {
                 let item = &self.items[index];
-                if let (Some(icon), Some(rect)) = (&item.icon, self.item_bounds.get(index)) {
-                    if intersect(*rect, viewport).is_some() {
-                        collector.request(
-                            icon,
-                            menu_icon_bounds(*rect, self.style.item_padding.x + check_column),
-                        );
-                    }
+                if let (Some(icon), Some(rect)) = (&item.icon, self.item_bounds.get(index))
+                    && intersect(*rect, viewport).is_some()
+                {
+                    collector.request(
+                        icon,
+                        menu_icon_bounds(*rect, self.style.item_padding.x + check_column),
+                    );
                 }
             }
         }
@@ -1745,10 +1781,6 @@ pub struct ContextMenuEvent {
     pub dismissed: bool,
 }
 
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
-
 impl ContextMenu {
     #[cfg(test)]
     pub(crate) fn apply_event_state(
@@ -1761,7 +1793,7 @@ impl ContextMenu {
         self.event_update(event)
     }
 
-    pub(crate) fn update_frame(&mut self, dt: f32, theme: MotionTheme) -> WidgetUpdate {
+    pub(crate) fn update_frame(&mut self, dt: f32, _theme: MotionTheme) -> WidgetUpdate {
         let mut update = WidgetUpdate::default();
         if !self.visible {
             return update;
@@ -1794,7 +1826,7 @@ impl ContextMenu {
             }
         }
         if let Some((_, child)) = &mut self.submenu {
-            let result = child.update_frame(dt, theme);
+            let result = child.update_frame(dt, _theme);
             update.layout_requested |= result.layout_requested;
             update.actions.extend(result.actions);
             self.dirty |= child.dirty;
@@ -1851,8 +1883,8 @@ impl ContextMenu {
 
 #[cfg(test)]
 mod tests {
-    use crate::widgets::widget::BoundedSemanticsWidget;
     use super::*;
+    use crate::widgets::widget::BoundedSemanticsWidget;
 
     #[test]
     fn virtual_context_items_match_keyboard_and_pointer_actions_and_expire_when_reopened() {

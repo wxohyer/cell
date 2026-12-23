@@ -653,14 +653,13 @@ impl Widget for Tooltip {
         if let Some(action) = immediate {
             ctx.emit_action_value(action.kind, action.value);
             ctx.request_paint();
-        } else if !self.trigger.click
+        } else if (!self.trigger.click
             || matches!(&event.kind,UiEventKind::Pointer(p) if matches!(p.kind,PointerEventKind::Move|PointerEventKind::Enter|PointerEventKind::Leave|PointerEventKind::Cancel))
-            || matches!(&event.kind, UiEventKind::Focus(_))
+            || matches!(&event.kind, UiEventKind::Focus(_)))
+            && let Some(action) = self.schedule(self.wanted())
         {
-            if let Some(action) = self.schedule(self.wanted()) {
-                ctx.emit_action_value(action.kind, action.value);
-                ctx.request_paint();
-            }
+            ctx.emit_action_value(action.kind, action.value);
+            ctx.request_paint();
         }
     }
     fn apply_theme(&mut self, t: &Theme) {
@@ -710,7 +709,7 @@ impl Widget for Tooltip {
 
 impl crate::widgets::widget::OverlayWidget for Tooltip {
     fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
-        self.open.then(|| OverlayDescriptor {
+        self.open.then_some(OverlayDescriptor {
             kind: OverlayKind::CustomTransient,
             bounds: self.popup,
             pointer_policy: OverlayPointerPolicy::PassThrough,

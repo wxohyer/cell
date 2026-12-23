@@ -110,7 +110,7 @@ impl TimeFormat {
                         let number = match ch {
                             'H' => value.hour,
                             'h' => {
-                                if value.hour % 12 == 0 {
+                                if value.hour.is_multiple_of(12) {
                                     12
                                 } else {
                                     value.hour % 12

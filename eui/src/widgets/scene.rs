@@ -509,7 +509,7 @@ impl UiScene {
     }
 
     pub(crate) fn embedded_geometry_current(&self) -> Option<bool> {
-        (self.local_paint_deferred && self.surfaces.paint_delegated()).then(|| {
+        (self.local_paint_deferred && self.surfaces.paint_delegated()).then_some({
             !self.dirty && !self.widget_index_dirty && self.widget_index.duplicates.is_empty()
         })
     }
@@ -632,8 +632,7 @@ impl UiScene {
         self.rebuild_widget_index();
         if !self
             .widget_index
-            .focus_order(self.focus.active_roots())
-            .contains(&widget)
+            .focus_order_contains(self.focus.active_roots(), widget)
         {
             return false;
         }

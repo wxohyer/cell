@@ -1,6 +1,6 @@
 //! 通用保留式分隔布局。面板尺寸属于视图状态，不是作者写入。
-use crate::widgets::widget::{WidgetExt, WidgetSurface};
 use super::{LayoutSupport, MeasureInput};
+use crate::widgets::widget::{WidgetExt, WidgetSurface};
 use crate::{
     EventContext, LayoutConstraints, PointerEventKind, Renderer, SemanticsRole, Theme, UiAction,
     UiActionKind, UiActionValue, UiEvent, UiEventKind, UiEventPhase, UiFocusEventKind, UiKey,
@@ -381,10 +381,10 @@ impl Splitter {
         if index < self.sizes.len() {
             self.sizes.remove(index);
         }
-        if let Some(saved) = &mut self.suspended_sizes {
-            if index < saved.len() {
-                saved.remove(index);
-            }
+        if let Some(saved) = &mut self.suspended_sizes
+            && index < saved.len()
+        {
+            saved.remove(index);
         }
         self.last_total = self.sizes.iter().sum();
         self.active = self.active.min(self.panels.len().saturating_sub(2));
@@ -667,10 +667,10 @@ impl Splitter {
                 || self.button_panel(i, true).is_some())
     }
     fn normalize_active(&mut self) {
-        if !self.operable(self.active) {
-            if let Some(i) = (0..self.panels.len().saturating_sub(1)).find(|i| self.operable(*i)) {
-                self.active = i;
-            }
+        if !self.operable(self.active)
+            && let Some(i) = (0..self.panels.len().saturating_sub(1)).find(|i| self.operable(*i))
+        {
+            self.active = i;
         }
     }
     fn button_panel(&self, i: usize, end: bool) -> Option<usize> {
@@ -948,6 +948,192 @@ impl Splitter {
             .concat(),
         )
     }
+
+    /// 处理焦点导航：在可交互的分隔条之间移动活动分隔条。
+    fn handle_focus_navigation(
+        &mut self,
+        c: &mut EventContext<'_>,
+        direction: &input::UiFocusNavigation,
+    ) {
+        if c.is_focused() {
+            let indices: Vec<_> = (0..self.panels.len().saturating_sub(1))
+                .filter(|i| {
+                    self.can_resize(*i)
+                        || self.button_panel(*i, false).is_some()
+                        || self.button_panel(*i, true).is_some()
+                })
+                .collect();
+            if let Some(at) = indices.iter().position(|i| *i == self.active) {
+                let next = match direction {
+                    input::UiFocusNavigation::Next => indices.get(at + 1),
+                    input::UiFocusNavigation::Previous => {
+                        at.checked_sub(1).and_then(|n| indices.get(n))
+                    }
+                };
+                if let Some(i) = next {
+                    let i = *i;
+                    let u = self.cancel();
+                    c.apply_widget_update(u);
+                    self.active = i;
+                    self.focus_visible = true;
+                    self.dirty = true;
+                    c.stop_propagation();
+                }
+            }
+        }
+    }
+
+    /// 处理键盘按下：Enter 切换折叠，方向键／Home／End 通过键盘租约调整分隔位置。
+    fn handle_key_press(&mut self, c: &mut EventContext<'_>, k: &crate::UiKeyEvent) {
+        let repeat = std::mem::take(&mut self.key_repeat);
+        if !c.is_focused() || self.lease.as_ref().is_some_and(|l| l.key.is_none()) {
+            return;
+        }
+        if repeat && self.lease.is_none() {
+            c.stop_propagation();
+            return;
+        }
+        if k.key == UiKey::Enter && !self.enter_down && self.lease.is_none() {
+            self.enter_down = true;
+            let end = k.modifiers.shift;
+            let u = self.toggle(self.active, end);
+            c.apply_widget_update(u);
+            c.stop_propagation();
+            return;
+        }
+        let direction = match (self.orientation, k.key) {
+            (SplitterOrientation::Horizontal, UiKey::ArrowLeft)
+            | (SplitterOrientation::Vertical, UiKey::ArrowUp) => Some(-1.),
+            (SplitterOrientation::Horizontal, UiKey::ArrowRight)
+            | (SplitterOrientation::Vertical, UiKey::ArrowDown) => Some(1.),
+            (_, UiKey::Home) | (_, UiKey::End) => Some(0.),
+            _ => None,
+        };
+        if let Some(sign) = direction
+            && self.can_resize(self.active)
+        {
+            if self.lease.as_ref().is_some_and(|l| l.key != Some(k.key)) {
+                let u = self.finish();
+                c.apply_widget_update(u);
+            }
+            if self.lease.is_none() {
+                let u = self.start(self.active, 0., Some(k.key));
+                c.apply_widget_update(u);
+            }
+            let Some(l) = self.lease.as_ref() else {
+                return;
+            };
+            let current = l.candidate[l.separator];
+            let target = match k.key {
+                UiKey::Home => 0.,
+                UiKey::End => self.total(),
+                _ => {
+                    current
+                        + sign
+                            * self.style.keyboard_step
+                            * if k.modifiers.shift { 10. } else { 1. }
+                            * k.repeat_count.clamp(1, 100) as f32
+                }
+            };
+            let delta = target - l.baseline[l.separator];
+            let u = self.change(delta);
+            c.apply_widget_update(u);
+            c.stop_propagation();
+        }
+    }
+
+    /// 处理主指针事件：悬停与光标、按下开始拖动或按住折叠按钮、移动与抬起结束交互。
+    fn handle_pointer_event(&mut self, c: &mut EventContext<'_>, p: &crate::PointerEvent) {
+        if p.button != crate::PointerButton::Primary {
+            return;
+        }
+        let hit = self.hit(p.position);
+        if self.hovered != hit {
+            self.hovered = hit;
+            self.dirty = true;
+            c.request_paint();
+        }
+        c.set_cursor_icon(
+            if self.lease.is_some()
+                || hit.is_some_and(|h| matches!(h,Hit::Bar(i) if self.can_resize(i)))
+            {
+                if self.orientation == SplitterOrientation::Horizontal {
+                    crate::CursorIcon::EwResize
+                } else {
+                    crate::CursorIcon::NsResize
+                }
+            } else if matches!(hit, Some(Hit::Collapse(..))) {
+                crate::CursorIcon::Pointer
+            } else {
+                crate::CursorIcon::Default
+            },
+        );
+        match p.kind {
+            PointerEventKind::Down => {
+                if self.lease.is_some() || self.pressed_button.is_some() {
+                    return;
+                }
+                match hit {
+                    Some(Hit::Bar(i)) if self.can_resize(i) => {
+                        let u = self.start(i, self.axis(p.position), None);
+                        c.apply_widget_update(u);
+                        c.capture_pointer();
+                        c.request_focus();
+                        c.stop_propagation();
+                    }
+                    Some(Hit::Collapse(i, end)) => {
+                        self.active = i;
+                        self.pressed_button = Some((i, end));
+                        c.capture_pointer();
+                        c.request_focus();
+                        c.stop_propagation();
+                    }
+                    _ => {}
+                }
+            }
+            PointerEventKind::Move if p.pressed => {
+                if let Some(origin) = self
+                    .lease
+                    .as_ref()
+                    .filter(|l| l.key.is_none())
+                    .map(|l| l.origin)
+                {
+                    let delta = self.axis(p.position) - origin;
+                    let u = self.change(delta);
+                    c.apply_widget_update(u);
+                    c.stop_propagation();
+                }
+            }
+            PointerEventKind::Up => {
+                if let Some(origin) = self
+                    .lease
+                    .as_ref()
+                    .filter(|l| l.key.is_none())
+                    .map(|l| l.origin)
+                {
+                    let delta = self.axis(p.position) - origin;
+                    let u = self.change(delta);
+                    c.apply_widget_update(u);
+                    let u = self.finish();
+                    c.apply_widget_update(u);
+                    c.release_pointer();
+                    c.stop_propagation();
+                } else if let Some((i, end)) = self.pressed_button.take() {
+                    if hit == Some(Hit::Collapse(i, end)) {
+                        let u = self.toggle(i, end);
+                        c.apply_widget_update(u);
+                    }
+                    c.release_pointer();
+                    c.stop_propagation();
+                }
+            }
+            PointerEventKind::Leave if self.lease.is_none() => {
+                self.hovered = None;
+                self.dirty = true;
+            }
+            _ => {}
+        }
+    }
 }
 
 fn input_key(key: &input::UiInputKey) -> Option<UiKey> {
@@ -1024,10 +1210,11 @@ impl Widget for Splitter {
                 StrokeStyle::new(self.style.grip_color, 3.),
                 false,
             );
-            if self.focus_visible && self.active == i {
-                if let Some(b) = self.separator_bounds(i) {
-                    r.draw_rect(b, None, Some(StrokeStyle::new(self.style.focus_color, 1.)));
-                }
+            if self.focus_visible
+                && self.active == i
+                && let Some(b) = self.separator_bounds(i)
+            {
+                r.draw_rect(b, None, Some(StrokeStyle::new(self.style.focus_color, 1.)));
             }
             for end in [false, true] {
                 let Some(b) = self.collapse_button_bounds(i, end) else {
@@ -1178,32 +1365,7 @@ impl Widget for Splitter {
             return;
         }
         if let UiEventKind::FocusNavigation(direction) = &e.kind {
-            if c.is_focused() {
-                let indices: Vec<_> = (0..self.panels.len().saturating_sub(1))
-                    .filter(|i| {
-                        self.can_resize(*i)
-                            || self.button_panel(*i, false).is_some()
-                            || self.button_panel(*i, true).is_some()
-                    })
-                    .collect();
-                if let Some(at) = indices.iter().position(|i| *i == self.active) {
-                    let next = match direction {
-                        input::UiFocusNavigation::Next => indices.get(at + 1),
-                        input::UiFocusNavigation::Previous => {
-                            at.checked_sub(1).and_then(|n| indices.get(n))
-                        }
-                    };
-                    if let Some(i) = next {
-                        let i = *i;
-                        let u = self.cancel();
-                        c.apply_widget_update(u);
-                        self.active = i;
-                        self.focus_visible = true;
-                        self.dirty = true;
-                        c.stop_propagation();
-                    }
-                }
-            }
+            self.handle_focus_navigation(c, direction);
             return;
         }
         if let UiEventKind::KeyState {
@@ -1227,171 +1389,27 @@ impl Widget for Splitter {
             return;
         }
         if let UiEventKind::Key(k) = &e.kind {
-            let repeat = std::mem::take(&mut self.key_repeat);
-            if !c.is_focused() || self.lease.as_ref().is_some_and(|l| l.key.is_none()) {
-                return;
-            }
-            if repeat && self.lease.is_none() {
-                c.stop_propagation();
-                return;
-            }
-            if k.key == UiKey::Enter && !self.enter_down && self.lease.is_none() {
-                self.enter_down = true;
-                let end = k.modifiers.shift;
-                let u = self.toggle(self.active, end);
-                c.apply_widget_update(u);
-                c.stop_propagation();
-                return;
-            }
-            let direction = match (self.orientation, k.key) {
-                (SplitterOrientation::Horizontal, UiKey::ArrowLeft)
-                | (SplitterOrientation::Vertical, UiKey::ArrowUp) => Some(-1.),
-                (SplitterOrientation::Horizontal, UiKey::ArrowRight)
-                | (SplitterOrientation::Vertical, UiKey::ArrowDown) => Some(1.),
-                (_, UiKey::Home) | (_, UiKey::End) => Some(0.),
-                _ => None,
-            };
-            if let Some(sign) = direction
-                && self.can_resize(self.active)
-            {
-                if self.lease.as_ref().is_some_and(|l| l.key != Some(k.key)) {
-                    let u = self.finish();
-                    c.apply_widget_update(u);
-                }
-                if self.lease.is_none() {
-                    let u = self.start(self.active, 0., Some(k.key));
-                    c.apply_widget_update(u);
-                }
-                let Some(l) = self.lease.as_ref() else {
-                    return;
-                };
-                let current = l.candidate[l.separator];
-                let target = match k.key {
-                    UiKey::Home => 0.,
-                    UiKey::End => self.total(),
-                    _ => {
-                        current
-                            + sign
-                                * self.style.keyboard_step
-                                * if k.modifiers.shift { 10. } else { 1. }
-                                * k.repeat_count.clamp(1, 100) as f32
-                    }
-                };
-                let delta = target - l.baseline[l.separator];
-                let u = self.change(delta);
-                c.apply_widget_update(u);
-                c.stop_propagation();
-            }
+            self.handle_key_press(c, k);
             return;
         }
         if let UiEventKind::Pointer(p) = &e.kind {
-            if p.button != crate::PointerButton::Primary {
-                return;
-            }
-            let hit = self.hit(p.position);
-            if self.hovered != hit {
-                self.hovered = hit;
-                self.dirty = true;
-                c.request_paint();
-            }
-            c.set_cursor_icon(
-                if self.lease.is_some()
-                    || hit.is_some_and(|h| matches!(h,Hit::Bar(i) if self.can_resize(i)))
-                {
-                    if self.orientation == SplitterOrientation::Horizontal {
-                        crate::CursorIcon::EwResize
-                    } else {
-                        crate::CursorIcon::NsResize
-                    }
-                } else if matches!(hit, Some(Hit::Collapse(..))) {
-                    crate::CursorIcon::Pointer
-                } else {
-                    crate::CursorIcon::Default
-                },
-            );
-            match p.kind {
-                PointerEventKind::Down => {
-                    if self.lease.is_some() || self.pressed_button.is_some() {
-                        return;
-                    }
-                    match hit {
-                        Some(Hit::Bar(i)) if self.can_resize(i) => {
-                            let u = self.start(i, self.axis(p.position), None);
-                            c.apply_widget_update(u);
-                            c.capture_pointer();
-                            c.request_focus();
-                            c.stop_propagation();
-                        }
-                        Some(Hit::Collapse(i, end)) => {
-                            self.active = i;
-                            self.pressed_button = Some((i, end));
-                            c.capture_pointer();
-                            c.request_focus();
-                            c.stop_propagation();
-                        }
-                        _ => {}
-                    }
-                }
-                PointerEventKind::Move if p.pressed => {
-                    if let Some(origin) = self
-                        .lease
-                        .as_ref()
-                        .filter(|l| l.key.is_none())
-                        .map(|l| l.origin)
-                    {
-                        let delta = self.axis(p.position) - origin;
-                        let u = self.change(delta);
-                        c.apply_widget_update(u);
-                        c.stop_propagation();
-                    }
-                }
-                PointerEventKind::Up => {
-                    if let Some(origin) = self
-                        .lease
-                        .as_ref()
-                        .filter(|l| l.key.is_none())
-                        .map(|l| l.origin)
-                    {
-                        let delta = self.axis(p.position) - origin;
-                        let u = self.change(delta);
-                        c.apply_widget_update(u);
-                        let u = self.finish();
-                        c.apply_widget_update(u);
-                        c.release_pointer();
-                        c.stop_propagation();
-                    } else if let Some((i, end)) = self.pressed_button.take() {
-                        if hit == Some(Hit::Collapse(i, end)) {
-                            let u = self.toggle(i, end);
-                            c.apply_widget_update(u);
-                        }
-                        c.release_pointer();
-                        c.stop_propagation();
-                    }
-                }
-                PointerEventKind::Leave => {
-                    if self.lease.is_none() {
-                        self.hovered = None;
-                        self.dirty = true;
-                    }
-                }
-                _ => {}
-            }
+            self.handle_pointer_event(c, p);
         }
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if {
-
-        self.enabled
-            && self.bounds.width() > 0.
-            && self.bounds.height() > 0.
-            && (0..self.panels.len().saturating_sub(1)).any(|i| {
-                self.can_resize(i)
-                    || self.button_panel(i, false).is_some()
-                    || self.button_panel(i, true).is_some()
-            })
-    
-} { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if self.enabled
+                && self.bounds.width() > 0.
+                && self.bounds.height() > 0.
+                && (0..self.panels.len().saturating_sub(1)).any(|i| {
+                    self.can_resize(i)
+                        || self.button_panel(i, false).is_some()
+                        || self.button_panel(i, true).is_some()
+                }) {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             layout_support: LayoutSupport::Slot,
             enabled: self.enabled,
             needs_frame: !self.queued.is_empty(),
@@ -1401,7 +1419,9 @@ impl Widget for Splitter {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
     fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {

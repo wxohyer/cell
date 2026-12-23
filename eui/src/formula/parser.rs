@@ -378,15 +378,16 @@ impl<'a> Parser<'a> {
             self.node()?;
             return Ok(Node::Space(space));
         }
-        if name.chars().count() == 1 && name != "\\" {
-            if let Some(character) = name.chars().next().and_then(symbols::escaped_character) {
-                self.node()?;
-                self.glyph()?;
-                return Ok(Node::Atom {
-                    character,
-                    class: symbols::classify(character),
-                });
-            }
+        if name.chars().count() == 1
+            && name != "\\"
+            && let Some(character) = name.chars().next().and_then(symbols::escaped_character)
+        {
+            self.node()?;
+            self.glyph()?;
+            return Ok(Node::Atom {
+                character,
+                class: symbols::classify(character),
+            });
         }
         match name {
             "frac" | "dfrac" | "tfrac" => {

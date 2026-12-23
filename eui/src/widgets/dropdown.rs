@@ -3,6 +3,7 @@
 //! `Dropdown` 与 `Select` 的语义不同：前者承载一组命令，后者用于选择一个值。
 //! 弹出内容直接复用 [`super::Menu`]，因此支持多级菜单、分组、分隔线、禁用项和危险项。
 
+use crate::geometry::rect_contains;
 use crate::widgets::widget::WidgetSurface;
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
@@ -935,10 +936,6 @@ pub(crate) fn draw_popup_arrow(
 
 fn zero_rect() -> Rect {
     Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
-}
-
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
 impl Dropdown {

@@ -8,6 +8,7 @@ use super::{
         WidgetUpdate, estimate_text_size,
     },
 };
+use crate::geometry::rect_contains_non_empty as rect_contains;
 use crate::{
     frame::Shadow,
     motion::{InteractionMotion, MotionTheme},
@@ -977,185 +978,9 @@ impl Slider {
         }
         Rect::from_min_max(origin, origin + size)
     }
-}
-fn canonical(value: f32) -> f64 {
-    value.to_string().parse().unwrap_or(f64::from(value))
-}
-fn key_from_input(key: &input::UiInputKey) -> Option<crate::UiKey> {
-    use crate::UiKey as K;
-    use input::UiInputKey as I;
-    Some(match key {
-        I::ArrowLeft => K::ArrowLeft,
-        I::ArrowRight => K::ArrowRight,
-        I::ArrowUp => K::ArrowUp,
-        I::ArrowDown => K::ArrowDown,
-        I::Home => K::Home,
-        I::End => K::End,
-        I::PageUp => K::PageUp,
-        I::PageDown => K::PageDown,
-        _ => return None,
-    })
-}
-impl Widget for Slider {
-    fn id(&self) -> WidgetId {
-        self.id
-    }
-    fn handle_event(&mut self, ctx: &mut crate::EventContext<'_>, event: &crate::UiEvent) {
-        if let crate::UiEventKind::Frame { delta_seconds } = &event.kind {
-            self.advance_motion(*delta_seconds, ctx.motion_theme());
-            return;
-        }
-        if ctx.phase() != crate::UiEventPhase::Target {
-            return;
-        }
-        use crate::{PointerEventKind as P, UiEventKind as E, UiFocusEventKind as F};
-        let cancelled = matches!(&event.kind,E::Pointer(p) if p.kind==P::Cancel)
-            || matches!(&event.kind,E::Key(k) if k.key==crate::UiKey::Escape)
-            || matches!(&event.kind,E::Focus(f) if f.kind==F::Out&&!ctx.is_window_focused());
-        if cancelled {
-            let update = self.cancel();
-            ctx.release_pointer();
-            ctx.set_cursor_icon(crate::CursorIcon::Default);
-            ctx.apply_widget_update(update);
-            return;
-        }
-        if !self.enabled {
-            return;
-        }
-        if let E::FocusNavigation(direction) = &event.kind {
-            if self.range && ctx.is_focused() {
-                let next = match direction {
-                    input::UiFocusNavigation::Next if self.active_handle == 0 => Some(1),
-                    input::UiFocusNavigation::Previous if self.active_handle == 1 => Some(0),
-                    _ => None,
-                };
-                if let Some(index) = next {
-                    let update = self.finish();
-                    ctx.apply_widget_update(update);
-                    self.active_handle = index;
-                    self.focus_visible = true;
-                    self.dirty = true;
-                    ctx.request_paint();
-                    ctx.stop_propagation();
-                }
-            }
-            return;
-        }
-        if let E::KeyState {
-            key,
-            pressed: false,
-            ..
-        } = &event.kind
-        {
-            if self.keyboard_key.is_some() && key_from_input(key) == self.keyboard_key {
-                let update = self.finish();
-                ctx.apply_widget_update(update);
-                ctx.stop_propagation();
-            }
-            return;
-        }
-        if let E::Key(key) = &event.kind {
-            if ctx.is_focused()
-                && !self.dragging
-                && self.max > self.min
-                && let Some(value) = self.key_value(key.key, key.repeat_count, key.modifiers.shift)
-            {
-                let mut output = WidgetUpdate::default();
-                if self.keyboard_key.is_none() {
-                    self.baseline = self.values();
-                    self.emit(&mut output, UiActionKind::Pressed);
-                    self.emit(&mut output, UiActionKind::EditStarted);
-                }
-                self.keyboard_key = Some(key.key);
-                self.focus_visible = ctx.is_focus_visible();
-                if self.accept_handle_value(self.active_handle, value) {
-                    self.emit(&mut output, UiActionKind::ValueChanged);
-                }
-                self.dirty = true;
-                self.advance_motion(0., ctx.motion_theme());
-                ctx.apply_widget_update(output);
-                ctx.stop_propagation();
-                return;
-            }
-        }
-        if let E::Focus(f) = &event.kind
-            && f.kind == F::Out
-        {
-            if self.keyboard_key.is_some() {
-                let update = self.finish();
-                ctx.apply_widget_update(update);
-            }
-            self.focus_visible = false;
-            self.dirty = true;
-        }
-        if let E::Pointer(pointer) = &event.kind {
-            if pointer.button != crate::PointerButton::Primary {
-                return;
-            }
-            if pointer.kind == P::Leave {
-                self.hovered = false;
-                self.hover_handle = None;
-                self.dirty = true;
-            }
-            if pointer.kind == P::Down {
-                if self.keyboard_key.is_some() {
-                    let update = self.finish();
-                    ctx.apply_widget_update(update);
-                }
-                if self.max > self.min {
-                    ctx.capture_pointer();
-                }
-            }
-            if pointer.kind == P::Up {
-                ctx.release_pointer();
-            }
-        }
-        if let Some(mut interaction) =
-            EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
-        {
-            if matches!(&event.kind,E::Pointer(p) if p.kind==P::Move)
-                && !self.dragging
-                && let Some(p) = &mut interaction.pointer
-            {
-                p.pressed = false;
-            }
-            let output = self.apply_event_state_impl(interaction, 0., ctx.motion_theme());
-            ctx.apply_widget_update(output);
-            if self.dragging {
-                ctx.set_cursor_icon(crate::CursorIcon::Grabbing);
-            } else if matches!(&event.kind,E::Pointer(p) if p.kind==P::Up) {
-                ctx.set_cursor_icon(crate::CursorIcon::Default);
-            }
-        }
-    }
-    fn preferred_size(&self) -> Vec2 {
-        let mut size = self.style.preferred_size;
-        if !self.marks.is_empty() {
-            if self.orientation == SliderOrientation::Vertical {
-                let width = self
-                    .marks
-                    .iter()
-                    .map(|m| estimate_text_size(&m.label, self.style.mark_font_size).x)
-                    .fold(0.0_f32, f32::max);
-                self.mark_label_width.set(width);
-                size.x += width + 14.;
-            } else {
-                size.y += self.style.mark_font_size * 1.3 + 4.;
-            }
-        }
-        size
-    }
-    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-        let p = self.preferred_size();
-        self.set_layout_rect(Rect::from_min_max(
-            origin,
-            origin + Vec2::new(p.x.min(max_size.x), p.y.min(max_size.y)),
-        ));
-    }
-    fn bounds(&self) -> Rect {
-        self.bounds
-    }
-    fn render(&self, renderer: &mut Renderer) {
+
+    /// 绘制滑轨底色与已选区间填充。
+    fn render_track(&self, renderer: &mut Renderer) {
         let track = self.track_rect();
         let rounding = self
             .style
@@ -1202,6 +1027,28 @@ impl Widget for Slider {
                 None,
             );
         }
+    }
+
+    /// 在 `value` 对应位置绘制一个刻度点，并按是否落在选中区间着色。
+    fn draw_dot(&self, renderer: &mut Renderer, value: f32, selected: &impl Fn(f32) -> bool) {
+        let c = self.center_for(value);
+        renderer.draw_rounded_rect_aa(
+            Rect::from_center_size(c, Vec2::splat(self.style.dot_size)),
+            self.style.dot_size * 0.5,
+            Some(self.style.handle_color),
+            Some(StrokeStyle::new(
+                if selected(value) {
+                    self.style.fill_color
+                } else {
+                    self.style.track_color
+                },
+                2.,
+            )),
+        );
+    }
+
+    /// 绘制刻度点与刻度标签，并按是否落在选中区间着色。
+    fn render_dots_and_marks(&self, renderer: &mut Renderer) {
         let selected = |value: f32| {
             if self.included {
                 value >= if self.range { self.value } else { self.min }
@@ -1210,36 +1057,25 @@ impl Widget for Slider {
                 value == self.value || (self.range && value == self.upper)
             }
         };
-        let mut dots = self.marks.iter().map(|m| m.value).collect::<Vec<_>>();
-        if self.dots
-            && let Some(step) = self.step
-        {
+        // 未生成步长网格点时，刻度值已在 set_marks 中排序去重，直接按序绘制，无需再收集、排序。
+        let step_dots = if self.dots { self.step } else { None }.filter(|step| {
+            ((f64::from(self.max) - f64::from(self.min)) / f64::from(*step)).floor() <= 256.
+        });
+        if let Some(step) = step_dots {
+            let mut dots = self.marks.iter().map(|m| m.value).collect::<Vec<_>>();
             let count = ((f64::from(self.max) - f64::from(self.min)) / f64::from(step)).floor();
-            if count <= 256. {
-                for i in 0..=count as usize {
-                    dots.push(
-                        self.quantize((f64::from(self.min) + i as f64 * f64::from(step)) as f32),
-                    );
-                }
+            for i in 0..=count as usize {
+                dots.push(self.quantize((f64::from(self.min) + i as f64 * f64::from(step)) as f32));
             }
-        }
-        dots.sort_by(f32::total_cmp);
-        dots.dedup();
-        for value in dots {
-            let c = self.center_for(value);
-            renderer.draw_rounded_rect_aa(
-                Rect::from_center_size(c, Vec2::splat(self.style.dot_size)),
-                self.style.dot_size * 0.5,
-                Some(self.style.handle_color),
-                Some(StrokeStyle::new(
-                    if selected(value) {
-                        self.style.fill_color
-                    } else {
-                        self.style.track_color
-                    },
-                    2.,
-                )),
-            );
+            dots.sort_by(f32::total_cmp);
+            dots.dedup();
+            for value in dots {
+                self.draw_dot(renderer, value, &selected);
+            }
+        } else {
+            for mark in &self.marks {
+                self.draw_dot(renderer, mark.value, &selected);
+            }
         }
         for mark in &self.marks {
             let p = self.center_for(mark.value);
@@ -1263,6 +1099,10 @@ impl Widget for Slider {
                 None,
             );
         }
+    }
+
+    /// 绘制一个或两个滑块手柄，包括焦点环、描边与阴影。
+    fn render_handles(&self, renderer: &mut Renderer) {
         for index in 0..if self.range { 2 } else { 1 } {
             let amount = self.handle_activity(index);
             let rect = self.handle_rect_at(index, true);
@@ -1357,6 +1197,188 @@ impl Widget for Slider {
             }
         }
     }
+}
+fn canonical(value: f32) -> f64 {
+    value.to_string().parse().unwrap_or(f64::from(value))
+}
+fn key_from_input(key: &input::UiInputKey) -> Option<crate::UiKey> {
+    use crate::UiKey as K;
+    use input::UiInputKey as I;
+    Some(match key {
+        I::ArrowLeft => K::ArrowLeft,
+        I::ArrowRight => K::ArrowRight,
+        I::ArrowUp => K::ArrowUp,
+        I::ArrowDown => K::ArrowDown,
+        I::Home => K::Home,
+        I::End => K::End,
+        I::PageUp => K::PageUp,
+        I::PageDown => K::PageDown,
+        _ => return None,
+    })
+}
+impl Widget for Slider {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn handle_event(&mut self, ctx: &mut crate::EventContext<'_>, event: &crate::UiEvent) {
+        if let crate::UiEventKind::Frame { delta_seconds } = &event.kind {
+            self.advance_motion(*delta_seconds, ctx.motion_theme());
+            return;
+        }
+        if ctx.phase() != crate::UiEventPhase::Target {
+            return;
+        }
+        use crate::{PointerEventKind as P, UiEventKind as E, UiFocusEventKind as F};
+        let cancelled = matches!(&event.kind,E::Pointer(p) if p.kind==P::Cancel)
+            || matches!(&event.kind,E::Key(k) if k.key==crate::UiKey::Escape)
+            || matches!(&event.kind,E::Focus(f) if f.kind==F::Out&&!ctx.is_window_focused());
+        if cancelled {
+            let update = self.cancel();
+            ctx.release_pointer();
+            ctx.set_cursor_icon(crate::CursorIcon::Default);
+            ctx.apply_widget_update(update);
+            return;
+        }
+        if !self.enabled {
+            return;
+        }
+        if let E::FocusNavigation(direction) = &event.kind {
+            if self.range && ctx.is_focused() {
+                let next = match direction {
+                    input::UiFocusNavigation::Next if self.active_handle == 0 => Some(1),
+                    input::UiFocusNavigation::Previous if self.active_handle == 1 => Some(0),
+                    _ => None,
+                };
+                if let Some(index) = next {
+                    let update = self.finish();
+                    ctx.apply_widget_update(update);
+                    self.active_handle = index;
+                    self.focus_visible = true;
+                    self.dirty = true;
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                }
+            }
+            return;
+        }
+        if let E::KeyState {
+            key,
+            pressed: false,
+            ..
+        } = &event.kind
+        {
+            if self.keyboard_key.is_some() && key_from_input(key) == self.keyboard_key {
+                let update = self.finish();
+                ctx.apply_widget_update(update);
+                ctx.stop_propagation();
+            }
+            return;
+        }
+        if let E::Key(key) = &event.kind
+            && ctx.is_focused()
+            && !self.dragging
+            && self.max > self.min
+            && let Some(value) = self.key_value(key.key, key.repeat_count, key.modifiers.shift)
+        {
+            let mut output = WidgetUpdate::default();
+            if self.keyboard_key.is_none() {
+                self.baseline = self.values();
+                self.emit(&mut output, UiActionKind::Pressed);
+                self.emit(&mut output, UiActionKind::EditStarted);
+            }
+            self.keyboard_key = Some(key.key);
+            self.focus_visible = ctx.is_focus_visible();
+            if self.accept_handle_value(self.active_handle, value) {
+                self.emit(&mut output, UiActionKind::ValueChanged);
+            }
+            self.dirty = true;
+            self.advance_motion(0., ctx.motion_theme());
+            ctx.apply_widget_update(output);
+            ctx.stop_propagation();
+            return;
+        }
+        if let E::Focus(f) = &event.kind
+            && f.kind == F::Out
+        {
+            if self.keyboard_key.is_some() {
+                let update = self.finish();
+                ctx.apply_widget_update(update);
+            }
+            self.focus_visible = false;
+            self.dirty = true;
+        }
+        if let E::Pointer(pointer) = &event.kind {
+            if pointer.button != crate::PointerButton::Primary {
+                return;
+            }
+            if pointer.kind == P::Leave {
+                self.hovered = false;
+                self.hover_handle = None;
+                self.dirty = true;
+            }
+            if pointer.kind == P::Down {
+                if self.keyboard_key.is_some() {
+                    let update = self.finish();
+                    ctx.apply_widget_update(update);
+                }
+                if self.max > self.min {
+                    ctx.capture_pointer();
+                }
+            }
+            if pointer.kind == P::Up {
+                ctx.release_pointer();
+            }
+        }
+        if let Some(mut interaction) =
+            EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
+        {
+            if matches!(&event.kind,E::Pointer(p) if p.kind==P::Move)
+                && !self.dragging
+                && let Some(p) = &mut interaction.pointer
+            {
+                p.pressed = false;
+            }
+            let output = self.apply_event_state_impl(interaction, 0., ctx.motion_theme());
+            ctx.apply_widget_update(output);
+            if self.dragging {
+                ctx.set_cursor_icon(crate::CursorIcon::Grabbing);
+            } else if matches!(&event.kind,E::Pointer(p) if p.kind==P::Up) {
+                ctx.set_cursor_icon(crate::CursorIcon::Default);
+            }
+        }
+    }
+    fn preferred_size(&self) -> Vec2 {
+        let mut size = self.style.preferred_size;
+        if !self.marks.is_empty() {
+            if self.orientation == SliderOrientation::Vertical {
+                let width = self
+                    .marks
+                    .iter()
+                    .map(|m| estimate_text_size(&m.label, self.style.mark_font_size).x)
+                    .fold(0.0_f32, f32::max);
+                self.mark_label_width.set(width);
+                size.x += width + 14.;
+            } else {
+                size.y += self.style.mark_font_size * 1.3 + 4.;
+            }
+        }
+        size
+    }
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        let p = self.preferred_size();
+        self.set_layout_rect(Rect::from_min_max(
+            origin,
+            origin + Vec2::new(p.x.min(max_size.x), p.y.min(max_size.y)),
+        ));
+    }
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+    fn render(&self, renderer: &mut Renderer) {
+        self.render_track(renderer);
+        self.render_dots_and_marks(renderer);
+        self.render_handles(renderer);
+    }
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -1390,7 +1412,11 @@ impl Widget for Slider {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if self.enabled && self.max > self.min { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if self.enabled && self.max > self.min {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             enabled: self.enabled,
             layout_support: crate::layout::LayoutSupport::Slot,
             needs_frame: self.motion.is_active(),
@@ -1406,7 +1432,9 @@ impl Widget for Slider {
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
     fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
@@ -1735,14 +1763,7 @@ pub struct SliderResponse {
     pub drag_started: bool,
     pub drag_ended: bool,
 }
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    rect.width() > 0.
-        && rect.height() > 0.
-        && point.x >= rect.min.x
-        && point.x <= rect.max.x
-        && point.y >= rect.min.y
-        && point.y <= rect.max.y
-}
+
 /// 滑块的形状定义，支持矩形与圆形两种样式。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SliderHandleShape {
@@ -1832,8 +1853,8 @@ impl Slider {
 
 #[cfg(test)]
 mod tests {
-    use crate::widgets::widget::{WidgetExt, WidgetSurface};
     use super::*;
+    use crate::widgets::widget::{WidgetExt, WidgetSurface};
 
     #[test]
     fn setting_bounds_reuses_the_slider_and_normalizes_its_endpoints() {

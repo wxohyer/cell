@@ -485,7 +485,7 @@ impl Widget for Button {
             self.reduced_motion = motion_theme.reduced_motion;
             self.advance_motion(delta_seconds, motion_theme);
             if self.loading && !self.reduced_motion && delta_seconds > 0. {
-                self.spinner_phase = (self.spinner_phase + delta_seconds.min(0.1).max(0.) * 5.)
+                self.spinner_phase = (self.spinner_phase + delta_seconds.clamp(0., 0.1) * 5.)
                     .rem_euclid(std::f32::consts::TAU);
                 self.dirty = true;
             }
@@ -757,58 +757,58 @@ impl Widget for Button {
             },
             self.style.shadow,
         );
-        if self.style.kind == ButtonKind::Dashed {
-            if let Some(color) = visual.border_color {
-                let inset = self.style.border_width * 0.5;
-                let min = self.bounds.min + Vec2::splat(inset);
-                let max = self.bounds.max - Vec2::splat(inset);
-                let radius = if self.shape == ButtonShape::Default {
-                    self.style.corner_radii.top_left
-                } else {
-                    self.bounds.height() * 0.5
-                };
-                let radius = radius
-                    .min((max.x - min.x).max(0.) * 0.5)
-                    .min((max.y - min.y).max(0.) * 0.5);
-                let corners = [
-                    Vec2::new(max.x - radius, min.y + radius),
-                    Vec2::new(max.x - radius, max.y - radius),
-                    Vec2::new(min.x + radius, max.y - radius),
-                    Vec2::new(min.x + radius, min.y + radius),
-                ];
-                let mut outline = Vec::new();
-                for (i, center) in corners.iter().enumerate() {
-                    for j in 0..=12 {
-                        let a = -std::f32::consts::FRAC_PI_2
-                            + i as f32 * std::f32::consts::FRAC_PI_2
-                            + j as f32 / 12. * std::f32::consts::FRAC_PI_2;
-                        outline.push(*center + Vec2::new(a.cos(), a.sin()) * radius);
-                    }
+        if self.style.kind == ButtonKind::Dashed
+            && let Some(color) = visual.border_color
+        {
+            let inset = self.style.border_width * 0.5;
+            let min = self.bounds.min + Vec2::splat(inset);
+            let max = self.bounds.max - Vec2::splat(inset);
+            let radius = if self.shape == ButtonShape::Default {
+                self.style.corner_radii.top_left
+            } else {
+                self.bounds.height() * 0.5
+            };
+            let radius = radius
+                .min((max.x - min.x).max(0.) * 0.5)
+                .min((max.y - min.y).max(0.) * 0.5);
+            let corners = [
+                Vec2::new(max.x - radius, min.y + radius),
+                Vec2::new(max.x - radius, max.y - radius),
+                Vec2::new(min.x + radius, max.y - radius),
+                Vec2::new(min.x + radius, min.y + radius),
+            ];
+            let mut outline = Vec::new();
+            for (i, center) in corners.iter().enumerate() {
+                for j in 0..=12 {
+                    let a = -std::f32::consts::FRAC_PI_2
+                        + i as f32 * std::f32::consts::FRAC_PI_2
+                        + j as f32 / 12. * std::f32::consts::FRAC_PI_2;
+                    outline.push(*center + Vec2::new(a.cos(), a.sin()) * radius);
                 }
-                outline.push(outline[0]);
-                let mut distance = 0.;
-                for pair in outline.windows(2) {
-                    let delta = pair[1] - pair[0];
-                    let length = delta.length();
-                    let mut offset = 0.;
-                    while offset < length {
-                        let phase = (distance + offset) % 7.;
-                        let step = (if phase < 4. { 4. - phase } else { 7. - phase })
-                            .min(length - offset)
-                            .max(0.001);
-                        if phase < 4. && length > 0. {
-                            renderer.draw_polyline_aa(
-                                &[
-                                    pair[0] + delta * (offset / length),
-                                    pair[0] + delta * ((offset + step) / length),
-                                ],
-                                StrokeStyle::new(color, self.style.border_width),
-                            );
-                        }
-                        offset += step;
+            }
+            outline.push(outline[0]);
+            let mut distance = 0.;
+            for pair in outline.windows(2) {
+                let delta = pair[1] - pair[0];
+                let length = delta.length();
+                let mut offset = 0.;
+                while offset < length {
+                    let phase = (distance + offset) % 7.;
+                    let step = (if phase < 4. { 4. - phase } else { 7. - phase })
+                        .min(length - offset)
+                        .max(0.001);
+                    if phase < 4. && length > 0. {
+                        renderer.draw_polyline_aa(
+                            &[
+                                pair[0] + delta * (offset / length),
+                                pair[0] + delta * ((offset + step) / length),
+                            ],
+                            StrokeStyle::new(color, self.style.border_width),
+                        );
                     }
-                    distance += length;
+                    offset += step;
                 }
+                distance += length;
             }
         }
         renderer.push_clip(self.bounds);
@@ -871,7 +871,7 @@ impl Widget for Button {
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
-        self.theme = theme.clone();
+        self.theme = *theme;
         self.reduced_motion = theme.motion.reduced_motion;
         if self.theme_managed {
             self.refresh_kind_style(self.style.kind);

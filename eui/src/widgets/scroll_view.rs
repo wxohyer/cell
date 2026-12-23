@@ -1,5 +1,6 @@
 //! 可滚动视图，连接内容区域、视口、滚动条和指针事件。
 
+use crate::geometry::rect_contains;
 use math::{Rect, Vec2};
 use uuid::Uuid;
 
@@ -1061,10 +1062,10 @@ impl crate::widgets::widget::BoundedSemanticsWidget for ScrollView {
         }
     }
     fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
-        if index == 0 {
-            if let Some(child) = &mut self.content {
-                return Some(child.as_mut());
-            }
+        if index == 0
+            && let Some(child) = &mut self.content
+        {
+            return Some(child.as_mut());
         }
         None
     }
@@ -1240,10 +1241,6 @@ impl crate::widgets::widget::WidgetSurface for ScrollView {
         self.vertical_scrollbar.captures_pointer_at(position)
             || self.horizontal_scrollbar.captures_pointer_at(position)
     }
-}
-
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
 #[cfg(test)]

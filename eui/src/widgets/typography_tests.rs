@@ -545,3 +545,131 @@ fn inline_edit_and_copyable_context_menu_cut_copy_paste_in_runtime() {
         assert_eq!(t.edit_buffer, "pasted note");
     });
 }
+
+#[test]
+fn ellipsis_truncation_keeps_grapheme_clusters_intact() {
+    use unicode_segmentation::UnicodeSegmentation;
+    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}";
+    let combining = "e\u{301}";
+    let flag = "\u{1F1E8}\u{1F1F3}";
+    let mut text = String::new();
+    for _ in 0..12 {
+        text.push_str(family);
+        text.push(' ');
+        text.push_str(combining);
+        text.push_str(flag);
+        text.push_str(" ab ");
+    }
+    let boundaries: Vec<usize> = text
+        .grapheme_indices(true)
+        .map(|(index, _)| index)
+        .chain([text.len()])
+        .collect();
+    let mut paragraph = Typography::paragraph(text.clone());
+    paragraph.set_ellipsis(Some(TypographyEllipsis {
+        rows: 2,
+        ..TypographyEllipsis::default()
+    }));
+    let mut checked = 0;
+    for width in [60.0_f32, 90.0, 130.0, 200.0] {
+        paragraph.layout(Vec2::ZERO, Vec2::new(width, 500.0));
+        if !paragraph.is_ellipsized() {
+            continue;
+        }
+        let display = paragraph.display_text.clone();
+        let prefix = display
+            .strip_suffix('…')
+            .unwrap_or_else(|| panic!("ellipsis marker missing in {display:?}"));
+        assert!(
+            boundaries
+                .iter()
+                .any(|&boundary| text[..boundary].trim_end() == prefix),
+            "truncation split a grapheme cluster: {prefix:?}"
+        );
+        checked += 1;
+    }
+    assert!(checked > 0, "at least one width should ellipsize");
+}
+
+#[test]
+fn cursor_from_pointer_matches_linear_scan_for_varied_text() {
+    for content in [
+        "",
+        "abc",
+        "Hello, world! Wide WWW iii",
+        "中文字符 mixed テスト",
+        "a\u{301}b\u{301}c ffi",
+        "\u{1F468}\u{200D}\u{1F469}xyz",
+    ] {
+        let mut text = Typography::text(content);
+        text.set_editable(Some(TypographyEditable::default()));
+        text.set_editing(true);
+        text.layout(Vec2::new(5.0, 7.0), Vec2::new(600.0, 80.0));
+        let left = text.content_bounds.min.x;
+        let right = text.content_bounds.max.x;
+        let mut x = left - 12.0;
+        while x <= right + 12.0 {
+            let position = Vec2::new(x, text.content_bounds.min.y + 2.0);
+            let target_x = (position.x - left).max(0.0);
+            let mut best = 0usize;
+            let mut best_distance = target_x;
+            for (index, _) in text
+                .edit_buffer
+                .char_indices()
+                .chain([(text.edit_buffer.len(), '\0')])
+            {
+                let width = text.measure_text(&text.edit_buffer[..index], None).x;
+                let distance = (width - target_x).abs();
+                if distance <= best_distance {
+                    best = index;
+                    best_distance = distance;
+                }
+                if width > target_x && distance > best_distance {
+                    break;
+                }
+            }
+            assert_eq!(
+                text.cursor_from_pointer(position),
+                best,
+                "content {content:?} at x={x}"
+            );
+            x += 0.75;
+        }
+    }
+}
+
+#[test]
+fn measure_then_layout_reuses_cached_layout_and_tracks_changes() {
+    let mut paragraph = Typography::paragraph(
+        "Cached measurement should produce exactly the same layout as a fresh computation.",
+    );
+    let constraints = LayoutConstraints::loose(Vec2::new(140.0, 400.0));
+    let measured = paragraph.measure(constraints);
+    assert!(paragraph.measured_layout.borrow().is_some());
+    let origin = Vec2::new(12.0, 34.0);
+    paragraph.layout(origin, constraints.max);
+    let cached_bounds = paragraph.bounds();
+    let cached_content = paragraph.content_bounds;
+    let cached_display = paragraph.display_text.clone();
+    assert_eq!(cached_bounds.size(), measured);
+
+    let mut fresh = paragraph_clone_for_test(&paragraph);
+    let layout = fresh.compute_layout_with_width(origin, constraints.max, false);
+    fresh.apply_layout(Rect::from_min_max(origin, origin + layout.size), layout);
+    assert_eq!(fresh.bounds(), cached_bounds);
+    assert_eq!(fresh.content_bounds, cached_content);
+    assert_eq!(fresh.display_text, cached_display);
+
+    paragraph.set_text("Short");
+    paragraph.layout(origin, constraints.max);
+    assert_eq!(paragraph.display_text, "Short");
+}
+
+fn paragraph_clone_for_test(source: &Typography) -> Typography {
+    let mut copy = Typography::paragraph(source.text.clone());
+    copy.variant = source.variant;
+    copy.ellipsis = source.ellipsis.clone();
+    copy.style = source.style.clone();
+    copy.theme = source.theme.clone();
+    copy
+}

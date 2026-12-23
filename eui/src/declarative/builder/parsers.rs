@@ -129,7 +129,6 @@ pub(super) fn validate_child_count_value(
 }
 
 #[cfg(feature = "inspector")]
-
 pub(super) fn build_inspector_category(
     element: &UiElement,
     property_keys: &mut HashSet<String>,
@@ -160,7 +159,6 @@ pub(super) fn build_inspector_category(
 }
 
 #[cfg(feature = "inspector")]
-
 pub(super) fn build_inspector_property(element: &UiElement) -> Result<InspectorProperty, DeclarativeError> {
     let key = element
         .attribute("key")
@@ -216,7 +214,6 @@ pub(super) fn build_inspector_property(element: &UiElement) -> Result<InspectorP
 }
 
 #[cfg(feature = "inspector")]
-
 pub(super) fn parse_inspector_value(
     value_type: &str,
     raw: &str,
@@ -269,7 +266,6 @@ pub(super) fn parse_inspector_value(
 }
 
 #[cfg(feature = "inspector")]
-
 pub(super) fn parse_inspector_number(
     raw: &str,
     element: &UiElement,
@@ -288,7 +284,6 @@ pub(super) fn parse_inspector_number(
 }
 
 #[cfg(feature = "inspector")]
-
 pub(super) fn parse_inspector_numbers(
     raw: &str,
     element: &UiElement,

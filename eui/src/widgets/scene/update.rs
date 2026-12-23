@@ -1,5 +1,8 @@
 use super::*;
 
+/// 嵌入式逐事务过滤回调：参数为事务序号与场景，返回 `false` 表示跳过该事务。
+pub(super) type UiTransactionFilter<'a> = dyn FnMut(usize, &mut UiScene) -> bool + 'a;
+
 impl UiScene {
     /// 根据输入状态驱动控件交互并输出渲染结果
     pub fn update(&mut self, size: Vec2, input: UiInput) -> UiFrame {
@@ -93,7 +96,7 @@ impl UiScene {
         delta_seconds: f32,
         defer_paint: bool,
         before_pointer_press: Option<&mut dyn FnMut(&mut UiScene)>,
-        filter: Option<&mut dyn FnMut(usize, &mut UiScene) -> bool>,
+        filter: Option<&mut UiTransactionFilter<'_>>,
     ) -> UiFrame {
         let font = self.resources.font.clone();
         crate::widgets::widget::with_font_measurement_context(&font, || {
@@ -114,7 +117,7 @@ impl UiScene {
         delta_seconds: f32,
         defer_paint: bool,
         mut before_pointer_press: Option<&mut dyn FnMut(&mut UiScene)>,
-        mut filter: Option<&mut dyn FnMut(usize, &mut UiScene) -> bool>,
+        mut filter: Option<&mut UiTransactionFilter<'_>>,
     ) -> UiFrame {
         if self.resources.font.borrow().last_error().is_some() {
             return self.reject_unpresentable_transactions(&inputs);
@@ -300,15 +303,13 @@ impl UiScene {
                     }
                 }
             }
-            let scopes =
-                collect_modal_focus_scopes(self.root(), &self.widget_index, &self.overlays);
-            self.dirty |= sync_modal_focus(&mut self.focus, &self.widget_index, &scopes);
-            self.dirty |= settle_focus(&mut self.focus, &self.widget_index);
+            let (scope_changed, focus_changed) = self.settle_modal_focus_scope();
+            self.dirty |= scope_changed;
+            self.dirty |= focus_changed;
             if let Some(widget) = self.pending_keyboard_focus.take()
                 && self
                     .widget_index
-                    .focus_order(self.focus.active_roots())
-                    .contains(&widget)
+                    .focus_order_contains(self.focus.active_roots(), widget)
             {
                 self.focus.take_request();
                 self.focus.take_traversal();
@@ -342,524 +343,16 @@ impl UiScene {
             // 防止已经准备过的拥有者在之后的每个门禁重复触发准备。
             let prior_paint_requested = std::mem::take(&mut scratch.event_paint_requested);
             let prior_paint_owners = std::mem::take(&mut scratch.event_paint_owners);
-            let navigation = match transaction.focus {
-                Some(UiFocusRequest::Next) => Some(input::UiFocusNavigation::Next),
-                Some(UiFocusRequest::Previous) => Some(input::UiFocusNavigation::Previous),
-                _ => None,
-            };
-            scratch.focused_widget = self.focus.current();
-            scratch.focus_visible = self.window_focused && self.focus.is_visible();
-            let navigation_consumed = navigation.is_some_and(|direction| {
-                let Some(target) = self.focus.current() else {
-                    return false;
-                };
-                let Some(path) = self.widget_index.active_path(target).map(<[_]>::to_vec) else {
-                    return false;
-                };
-                dispatch_event_along_path(
-                    self.root_mut_for_input(),
-                    &path,
-                    &UiEvent {
-                        kind: UiEventKind::FocusNavigation(direction),
-                        target,
-                    },
-                    &mut frame,
-                    &mut scratch,
-                )
-            });
-            match transaction.focus {
-                Some(UiFocusRequest::Next) if !navigation_consumed => self.request_focus_next(),
-                Some(UiFocusRequest::Previous) if !navigation_consumed => {
-                    self.request_focus_previous()
-                }
-                Some(UiFocusRequest::Next | UiFocusRequest::Previous) => {}
-                Some(UiFocusRequest::Widget(id)) => self.request_focus(id),
-                None => {}
-            }
-            let mut window_focus_changed = None;
-            if let Some(window_focused) = input.window_focused
-                && self.window_focused != window_focused
-            {
-                self.focus.invalidate_lease();
-                self.window_focused = window_focused;
-                scratch.window_focused = Some(window_focused);
-                window_focus_changed = Some(window_focused);
-                self.dirty = true;
-            }
-
-            let blocking_overlay_path = input
-                .pointer
-                .and_then(|pointer| {
-                    blocking_overlay_path_from_manager(
-                        self.root(),
-                        &self.widget_index,
-                        &self.overlays,
-                        pointer.position,
-                    )
-                })
-                .unwrap_or_default();
-
-            if input.pointer_pressed {
-                let position = input.pointer.map(|pointer| pointer.position);
-                if !blocking_overlay_path.is_empty() {
-                    // 复合输入控件的弹层虽在输入命中边界外，仍属于同一焦点交互；
-                    // 保持该后代焦点，直到选项收到 Up。
-                    let retained_focus = self.focus.current().filter(|id| {
-                        self.widget_index
-                            .active_path(*id)
-                            .is_some_and(|path| path.starts_with(&blocking_overlay_path))
-                    });
-                    let candidate = retained_focus.or_else(|| {
-                        blocking_overlay_path.iter().rev().copied().find(|id| {
-                            self.widget_index
-                                .active_state(*id)
-                                .is_some_and(WidgetState::accepts_pointer_focus)
-                        })
-                    });
-                    if !preserves_pointer_activation_focus(
-                        self.root(),
-                        &self.widget_index,
-                        &blocking_overlay_path,
-                        position,
-                    ) && self.focus.accepts_path(&blocking_overlay_path)
-                        && (candidate.is_some() || self.focus.active_scope().is_none())
-                        && self.focus.set_pointer_focus(candidate)
-                    {
-                        self.dirty = true;
-                    }
-                } else {
-                    let hit_path = input
-                        .pointer
-                        .and_then(|pointer| hit_test_path(self.root(), pointer.position))
-                        .unwrap_or_default();
-                    let candidate = hit_path.iter().rev().copied().find(|id| {
-                        self.widget_index
-                            .active_state(*id)
-                            .is_some_and(WidgetState::accepts_pointer_focus)
-                    });
-                    if !preserves_pointer_activation_focus(
-                        self.root(),
-                        &self.widget_index,
-                        &hit_path,
-                        position,
-                    ) && self.focus.accepts_path(&hit_path)
-                        && (candidate.is_some() || self.focus.active_scope().is_none())
-                        && self.focus.set_pointer_focus(candidate)
-                    {
-                        self.dirty = true;
-                    }
-                }
-            }
-
-            let pending_focus_traversal = self.focus.take_traversal();
-            if pending_focus_traversal != 0 {
-                let direction = pending_focus_traversal.signum();
-                for _ in 0..pending_focus_traversal.unsigned_abs() {
-                    let next = navigate_focus(
-                        &self.widget_index,
-                        self.focus.current(),
-                        direction,
-                        self.focus.active_roots(),
-                    );
-                    self.focus.set_keyboard_focus(next);
-                }
-                self.dirty = true;
-            }
-
-            if let Some(requested) = self.focus.take_request()
-                && self
-                    .widget_index
-                    .active_state(requested)
-                    .is_some_and(WidgetState::accepts_programmatic_focus)
-                && self
-                    .widget_index
-                    .active_path(requested)
-                    .is_some_and(|path| self.focus.accepts_path(path))
-            {
-                self.dirty |= self.focus.set_programmatic_focus(Some(requested));
-            }
-
-            scratch.blocking_overlay_path = blocking_overlay_path;
-            scratch.focused_widget = self.focus.current();
-            scratch.focus_visible = self.is_focus_visible();
-            self.cancel_invalid_pointer_capture(input.modifiers, &mut frame, &mut scratch);
-            if let Some(window_focused) = window_focus_changed {
-                let logical_focus = self.focus.current();
-                let (previous, current) = if window_focused {
-                    (None, logical_focus)
-                } else {
-                    (logical_focus, None)
-                };
-                dispatch_focus_transition(
-                    self.root.as_mut(),
-                    &self.widget_index,
-                    previous,
-                    current,
-                    self.focus.origin(),
-                    &mut frame,
-                    &mut scratch,
-                );
-            }
-            if input.pointer_pressed
-                && let Some(position) = input.pointer.map(|pointer| pointer.position)
-                && let Some(entry) = self
-                    .overlays
-                    .topmost_outside_pointer_dismissible(position)
-                    .cloned()
-            {
-                self.dirty |= dismiss_overlay_entry(
-                    self.root.as_mut(),
-                    &self.widget_index,
-                    &entry,
-                    OverlayDismissReason::OutsidePointer,
-                    Some(position),
-                    &mut frame,
-                    &mut scratch,
-                );
-            }
-            let current_focus = self.focus.current();
-            let focus_origin = self.focus.origin();
-            dispatch_focus_transition(
-                self.root.as_mut(),
-                &self.widget_index,
-                announced_focus,
-                current_focus,
-                focus_origin,
+            self.process_focus_requests(
+                transaction,
                 &mut frame,
                 &mut scratch,
+                &mut announced_focus,
             );
-            announced_focus = current_focus;
 
-            if let Some(pointer) = input.pointer {
-                let hover_path = if deferred_capture_surface.is_some() {
-                    // The previous transaction verified that this position
-                    // still hits the same captured surface after its resize.
-                    self.pointer_router.hover_path.clone()
-                } else if scratch.blocking_overlay_path.is_empty() {
-                    pointer_event_path(self.root(), pointer.position)
-                } else {
-                    scratch.blocking_overlay_path.clone()
-                };
-                let previous_hover_path = std::mem::take(&mut self.pointer_router.hover_path);
-                let moved = self
-                    .pointer_router
-                    .last_position
-                    .map(|last| last.x != pointer.position.x || last.y != pointer.position.y)
-                    .unwrap_or(true);
-                // `None` 表示保留当前平台光标。只有真实指针事务从 Default 开始，
-                // 再由路由控件替换，避免指针静止时动画/统计帧交替显示缩放和默认光标。
-                if moved
-                    || input.pointer_pressed
-                    || input.secondary_pointer_pressed
-                    || input.secondary_pointer_released
-                    || input.middle_pointer.is_some()
-                    || pointer.released
-                    || previous_hover_path != hover_path
-                {
-                    frame.cursor_icon = Some(CursorIcon::Default);
-                }
-                scratch.boundary_release_owner = self
-                    .pointer_router
-                    .capture
-                    .as_ref()
-                    .filter(|_| self.pointer_router.capture_button == PointerButton::Primary)
-                    .and_then(|path| path.last().copied());
-                let index_was_dirty = self.widget_index_dirty;
-                if previous_hover_path != hover_path {
-                    dispatch_pointer_boundary_events(
-                        self.root_mut_for_input(),
-                        &previous_hover_path,
-                        &hover_path,
-                        pointer,
-                        input.modifiers,
-                        &mut frame,
-                        &mut scratch,
-                    );
-                }
-                self.pointer_router.hover_path = hover_path.clone();
+            self.process_pointer_events(input, deferred_capture_surface, &mut frame, &mut scratch);
 
-                if input.pointer_pressed {
-                    // 旧拥有者清理状态后才移交手势。
-                    if self.pointer_router.capture_button != PointerButton::Primary
-                        && let Some(path) = self.pointer_router.capture.take()
-                    {
-                        let button = self.pointer_router.capture_button;
-                        dispatch_pointer_event_on_path(
-                            self.root_mut_for_input(),
-                            pointer,
-                            button,
-                            PointerEventKind::Cancel,
-                            &path,
-                            input.modifiers,
-                            &mut frame,
-                            &mut scratch,
-                        );
-                        scratch.pointer_capture_request = None;
-                    }
-                    // 按下时记录命中路径；抬起和移动优先复用该路径，实现指针捕获。
-                    let path = hover_path.clone();
-                    dispatch_pointer_event_on_path(
-                        self.root_mut_for_input(),
-                        pointer,
-                        PointerButton::Primary,
-                        PointerEventKind::Down,
-                        &path,
-                        input.modifiers,
-                        &mut frame,
-                        &mut scratch,
-                    );
-                    self.pointer_router.capture = match scratch.pointer_capture_request.take() {
-                        Some(request) => pointer_capture_path(&path, request),
-                        None => None,
-                    };
-                    self.pointer_router.capture_button = PointerButton::Primary;
-                }
-                if pointer.released
-                    && (self.pointer_router.capture.is_none()
-                        || self.pointer_router.capture_button == PointerButton::Primary)
-                {
-                    let path = self
-                        .pointer_router
-                        .capture
-                        .take()
-                        .unwrap_or_else(|| hover_path.clone());
-                    dispatch_pointer_event_on_path(
-                        self.root_mut_for_input(),
-                        pointer,
-                        PointerButton::Primary,
-                        PointerEventKind::Up,
-                        &path,
-                        input.modifiers,
-                        &mut frame,
-                        &mut scratch,
-                    );
-                    // 匹配的指针释放结束后不得保留指针捕获。
-                    scratch.pointer_capture_request = None;
-                    self.pointer_router.capture = None;
-                }
-
-                // Down/Up 已携带当前指针位置，
-                // 同一输入事务不再合成多余的 Move。
-                if moved
-                    && !input.pointer_pressed
-                    && !pointer.released
-                    && !input.secondary_pointer_pressed
-                    && !input.secondary_pointer_released
-                    && input.middle_pointer.is_none()
-                {
-                    let path = self
-                        .pointer_router
-                        .capture
-                        .clone()
-                        .unwrap_or_else(|| hover_path.clone());
-                    let button = if self.pointer_router.capture.is_some() {
-                        self.pointer_router.capture_button
-                    } else {
-                        PointerButton::Primary
-                    };
-                    dispatch_pointer_event_on_path(
-                        self.root_mut_for_input(),
-                        pointer,
-                        button,
-                        PointerEventKind::Move,
-                        &path,
-                        input.modifiers,
-                        &mut frame,
-                        &mut scratch,
-                    );
-                    if scratch.captured_move_layout_surface.is_some()
-                        && previous_hover_path == hover_path
-                    {
-                        // No boundary callbacks ran, and the capture owner
-                        // declared that the size change preserves routing.
-                        self.widget_index_dirty = index_was_dirty;
-                    }
-                    if let Some(request) = scratch.pointer_capture_request.take() {
-                        self.pointer_router.capture = pointer_capture_path(&path, request);
-                    }
-                }
-                for (button, mut down, mut up) in [
-                    (
-                        PointerButton::Secondary,
-                        input.secondary_pointer_pressed,
-                        input.secondary_pointer_released,
-                    ),
-                    (
-                        PointerButton::Middle,
-                        input.middle_pointer == Some(true),
-                        input.middle_pointer == Some(false),
-                    ),
-                ] {
-                    if button == PointerButton::Middle {
-                        down = down
-                            && hover_path.last().is_some_and(|&target| {
-                                self.with_widget(target, |widget| {
-                                    widget.widget_policy().accepts_middle_pointer
-                                })
-                                .unwrap_or(false)
-                            });
-                        up = up
-                            && self.pointer_router.capture.is_some()
-                            && self.pointer_router.capture_button == button;
-                    }
-                    if down {
-                        // 旧拥有者清理状态后才移交手势。
-                        if self.pointer_router.capture_button != button
-                            && let Some(path) = self.pointer_router.capture.take()
-                        {
-                            let old_button = self.pointer_router.capture_button;
-                            dispatch_pointer_event_on_path(
-                                self.root_mut_for_input(),
-                                pointer,
-                                old_button,
-                                PointerEventKind::Cancel,
-                                &path,
-                                input.modifiers,
-                                &mut frame,
-                                &mut scratch,
-                            );
-                            scratch.pointer_capture_request = None;
-                        }
-                        dispatch_pointer_event_on_path(
-                            self.root_mut_for_input(),
-                            pointer,
-                            button,
-                            PointerEventKind::Down,
-                            &hover_path,
-                            input.modifiers,
-                            &mut frame,
-                            &mut scratch,
-                        );
-                        self.pointer_router.capture = scratch
-                            .pointer_capture_request
-                            .take()
-                            .and_then(|request| pointer_capture_path(&hover_path, request));
-                        self.pointer_router.capture_button = button;
-                    }
-                    if up
-                        && (self.pointer_router.capture.is_none()
-                            || self.pointer_router.capture_button == button)
-                    {
-                        let path = self
-                            .pointer_router
-                            .capture
-                            .take()
-                            .unwrap_or_else(|| hover_path.clone());
-                        dispatch_pointer_event_on_path(
-                            self.root_mut_for_input(),
-                            pointer,
-                            button,
-                            PointerEventKind::Up,
-                            &path,
-                            input.modifiers,
-                            &mut frame,
-                            &mut scratch,
-                        );
-                        scratch.pointer_capture_request = None;
-                        self.pointer_router.capture = None;
-                    }
-                }
-                self.pointer_router.last_position = Some(pointer.position);
-            } else {
-                if self.pointer_router.last_position.is_some() {
-                    frame.cursor_icon = Some(CursorIcon::Default);
-                }
-                if !input.pointer_pressed
-                    && let Some(path) = self.pointer_router.capture.take()
-                {
-                    let position = self.pointer_router.last_position.unwrap_or(Vec2::ZERO);
-                    let button = self.pointer_router.capture_button;
-                    dispatch_pointer_event_on_path(
-                        self.root_mut_for_input(),
-                        PointerState {
-                            position,
-                            pressed: false,
-                            released: false,
-                        },
-                        button,
-                        PointerEventKind::Cancel,
-                        &path,
-                        input.modifiers,
-                        &mut frame,
-                        &mut scratch,
-                    );
-                    scratch.pointer_capture_request = None;
-                }
-                let previous_hover_path = std::mem::take(&mut self.pointer_router.hover_path);
-                if !previous_hover_path.is_empty() {
-                    let pointer = PointerState {
-                        position: self.pointer_router.last_position.unwrap_or(Vec2::ZERO),
-                        pressed: false,
-                        released: false,
-                    };
-                    scratch.boundary_release_owner = None;
-                    dispatch_pointer_boundary_events(
-                        self.root_mut_for_input(),
-                        &previous_hover_path,
-                        &[],
-                        pointer,
-                        input.modifiers,
-                        &mut frame,
-                        &mut scratch,
-                    );
-                }
-                self.pointer_router.last_position = None;
-            }
-
-            if input.scroll_delta.length_squared() > f32::EPSILON {
-                let position = input
-                    .pointer
-                    .map(|pointer| pointer.position)
-                    .or(self.pointer_router.last_position);
-                if let Some(position) = position {
-                    let path = if scratch.blocking_overlay_path.is_empty() {
-                        pointer_event_path(self.root(), position)
-                    } else {
-                        scratch.blocking_overlay_path.clone()
-                    };
-                    if let Some(&target) = path.last() {
-                        let touchpad_consumed = input.touchpad_scroll
-                            && dispatch_event_along_path(
-                                self.root_mut_for_input(),
-                                &path,
-                                &UiEvent {
-                                    kind: UiEventKind::TouchpadScroll {
-                                        position,
-                                        delta: input.scroll_delta,
-                                        modifiers: input.modifiers,
-                                    },
-                                    target,
-                                },
-                                &mut frame,
-                                &mut scratch,
-                            );
-                        if touchpad_consumed {
-                            frame.wheel_consumed = true;
-                        } else {
-                            let event = UiEvent {
-                                kind: UiEventKind::Wheel(UiWheelEvent {
-                                    position,
-                                    delta: input.scroll_delta,
-                                }),
-                                target,
-                            };
-                            let stopped = dispatch_event_along_path(
-                                self.root_mut_for_input(),
-                                &path,
-                                &event,
-                                &mut frame,
-                                &mut scratch,
-                            );
-                            frame.wheel_consumed |= stopped
-                                || scroll_along_path(
-                                    self.root_mut_for_input(),
-                                    &path,
-                                    input.scroll_delta,
-                                );
-                        }
-                    }
-                }
-            }
+            self.process_wheel_event(input, &mut frame, &mut scratch);
 
             // 指针处理器可以原子地启用子节点并聚焦它。
             if scratch.post_interaction_layout && scratch.event_focus_request.is_some() {
@@ -875,146 +368,9 @@ impl UiScene {
                 &mut scratch,
             );
 
-            let escape_overlay = if input.cancel {
-                self.overlays.topmost_escape_dismissible().cloned()
-            } else {
-                None
-            };
-            let cancel_consumed = escape_overlay
-                .as_ref()
-                .filter(|entry| entry.pointer_policy != crate::OverlayPointerPolicy::PassThrough)
-                .is_some_and(|entry| {
-                    dismiss_overlay_entry(
-                        self.root.as_mut(),
-                        &self.widget_index,
-                        entry,
-                        OverlayDismissReason::Escape,
-                        None,
-                        &mut frame,
-                        &mut scratch,
-                    )
-                });
-            let cancel_consumed = cancel_consumed
-                || input.cancel
-                    && self
-                        .pointer_router
-                        .capture
-                        .as_ref()
-                        .and_then(|path| path.last())
-                        .is_some_and(|&id| {
-                            self.with_widget(id, |widget| {
-                                widget.widget_policy().escape_cancels_pointer_capture
-                            })
-                            .unwrap_or(false)
-                        })
-                    && {
-                        let path = self.pointer_router.capture.take().expect("capture checked");
-                        let position = self.pointer_router.last_position.unwrap_or(Vec2::ZERO);
-                        let button = self.pointer_router.capture_button;
-                        dispatch_pointer_event_on_path(
-                            self.root_mut_for_input(),
-                            PointerState {
-                                position,
-                                pressed: false,
-                                released: false,
-                            },
-                            button,
-                            PointerEventKind::Cancel,
-                            &path,
-                            input.modifiers,
-                            &mut frame,
-                            &mut scratch,
-                        );
-                        scratch.pointer_capture_request = None;
-                        true
-                    };
-            let cancel_consumed = cancel_consumed
-                || escape_overlay
-                    .as_ref()
-                    .filter(|entry| {
-                        entry.pointer_policy == crate::OverlayPointerPolicy::PassThrough
-                    })
-                    .is_some_and(|entry| {
-                        dismiss_overlay_entry(
-                            self.root.as_mut(),
-                            &self.widget_index,
-                            entry,
-                            OverlayDismissReason::Escape,
-                            None,
-                            &mut frame,
-                            &mut scratch,
-                        )
-                    });
-            self.dirty |= cancel_consumed;
+            let cancel_consumed = self.process_escape_cancel(input, &mut frame, &mut scratch);
 
-            self.refresh_overlay_keyboard_owner();
-            scratch.overlay_keyboard_target = self.overlay_keyboard_owner;
-            let focused_id = self.overlay_keyboard_owner.or(self.focus.current());
-            if let Some(events) = &transaction.semantic {
-                for kind in events {
-                    if let UiEventKind::Zoom { position, .. } = kind {
-                        let path = if scratch.blocking_overlay_path.is_empty() {
-                            pointer_event_path(self.root(), *position)
-                        } else {
-                            scratch.blocking_overlay_path.clone()
-                        };
-                        if let Some(&target) = path.last() {
-                            let stopped = dispatch_event_along_path(
-                                self.root_mut_for_input(),
-                                &path,
-                                &UiEvent {
-                                    target,
-                                    kind: kind.clone(),
-                                },
-                                &mut frame,
-                                &mut scratch,
-                            );
-                            frame.wheel_consumed |= stopped;
-                        }
-                        continue;
-                    }
-                    if cancel_consumed
-                        && matches!(
-                            kind,
-                            UiEventKind::Key(UiKeyEvent {
-                                key: UiKey::Escape,
-                                ..
-                            })
-                        )
-                    {
-                        continue;
-                    }
-                    let target = self
-                        .overlay_keyboard_owner
-                        .or(self.focus.current())
-                        .unwrap_or_else(|| self.root.id());
-                    let path = self
-                        .widget_index
-                        .active_path(target)
-                        .map(<[_]>::to_vec)
-                        .unwrap_or_else(|| vec![self.root.id()]);
-                    dispatch_event_along_path(
-                        self.root.as_mut(),
-                        &path,
-                        &UiEvent {
-                            target,
-                            kind: kind.clone(),
-                        },
-                        &mut frame,
-                        &mut scratch,
-                    );
-                }
-            } else {
-                dispatch_semantic_input_events(
-                    self.root.as_mut(),
-                    &self.widget_index,
-                    focused_id,
-                    input,
-                    input.cancel && !cancel_consumed,
-                    &mut frame,
-                    &mut scratch,
-                );
-            }
+            self.process_semantic_events(transaction, cancel_consumed, &mut frame, &mut scratch);
 
             // 事件处理器可能在同一事务中启用已有子节点或创建弹层并请求焦点；
             // 必须按目标当前状态校验。
@@ -1032,49 +388,20 @@ impl UiScene {
                 &mut scratch,
             );
 
-            if let Some(request) = &transaction.accessibility {
-                self.dispatch_queued_accessibility(
-                    request,
-                    &mut frame,
-                    &mut scratch,
-                    &mut announced_focus,
-                );
-            }
-            if !scratch.clipboard_intents.is_empty() && self.overlay_keyboard_owner.is_some() {
-                self.refresh_overlay_keyboard_owner();
-            }
-            self.resolve_clipboard_intents(&mut frame, &mut scratch);
+            self.process_accessibility_and_clipboard(
+                transaction,
+                &mut frame,
+                &mut scratch,
+                &mut announced_focus,
+            );
 
-            let capture_surface = scratch
-                .captured_move_layout_surface
-                .take()
-                .or(deferred_capture_surface);
-            deferred_capture_surface = capture_surface.filter(|surface| {
-                transaction.pointer_move
-                    && !scratch.post_interaction_layout
-                    && !scratch.event_paint_requested
-                    && !self.widget_index_dirty
-                    && self.overlays.entries().is_empty()
-                    && self.pointer_router.capture_button == PointerButton::Primary
-                    && scratch.pointer_capture_request.is_none()
-                    && self.pointer_router.capture.as_deref()
-                        == Some(self.pointer_router.hover_path.as_slice())
-                    && self.pointer_router.hover_path.last() == Some(&surface.0)
-                    && inputs.get(transaction_index + 1).is_some_and(|next| {
-                        next.pointer_move
-                            && next.input.pointer.is_some_and(|pointer| {
-                                pointer.pressed
-                                    && hits_pending_capture_surface(
-                                        self.root(),
-                                        pointer.position,
-                                        *surface,
-                                        &self.pointer_router.hover_path,
-                                    )
-                            })
-                    })
-            });
-            scratch.post_interaction_layout |=
-                capture_surface.is_some() && deferred_capture_surface.is_none();
+            deferred_capture_surface = self.update_deferred_capture_surface(
+                &inputs,
+                transaction_index,
+                transaction.pointer_move,
+                deferred_capture_surface,
+                &mut scratch,
+            );
 
             // 下一事件之前提交它会读取的交互几何和作用域，
             // 不推进动画时钟，也不生成中间网格。
@@ -1104,10 +431,9 @@ impl UiScene {
                 self.overlays = collect_overlay_manager(self.root.as_ref());
                 self.refresh_overlay_keyboard_owner();
             }
-            let scopes =
-                collect_modal_focus_scopes(self.root(), &self.widget_index, &self.overlays);
-            self.dirty |= sync_modal_focus(&mut self.focus, &self.widget_index, &scopes);
-            self.dirty |= settle_focus(&mut self.focus, &self.widget_index);
+            let (scope_changed, focus_changed) = self.settle_modal_focus_scope();
+            self.dirty |= scope_changed;
+            self.dirty |= focus_changed;
             self.cancel_invalid_pointer_capture(input.modifiers, &mut frame, &mut scratch);
             let settled = self.focus.current();
             dispatch_focus_transition(
@@ -1219,14 +545,7 @@ impl UiScene {
             };
             self.refresh_overlay_keyboard_owner();
         }
-        let visible_modals_after_interaction =
-            collect_modal_focus_scopes(self.root(), &self.widget_index, &self.overlays);
-        let scope_changed = sync_modal_focus(
-            &mut self.focus,
-            &self.widget_index,
-            &visible_modals_after_interaction,
-        );
-        let focus_changed = settle_focus(&mut self.focus, &self.widget_index);
+        let (scope_changed, focus_changed) = self.settle_modal_focus_scope();
         if scope_changed || focus_changed {
             self.dirty = true;
         }
@@ -1290,6 +609,764 @@ impl UiScene {
             .then(|| self.focused_text_input_caret_position())
             .flatten();
         frame
+    }
+
+    /// 同步模态焦点作用域并落定当前焦点，返回（作用域是否变化，焦点是否变化）。
+    fn settle_modal_focus_scope(&mut self) -> (bool, bool) {
+        let scopes = collect_modal_focus_scopes(self.root(), &self.widget_index, &self.overlays);
+        let scope_changed = sync_modal_focus(&mut self.focus, &self.widget_index, &scopes);
+        let focus_changed = settle_focus(&mut self.focus, &self.widget_index);
+        (scope_changed, focus_changed)
+    }
+
+    /// 处理事务中的焦点导航、窗口焦点变化、指针按下焦点、焦点遍历与程序化焦点请求，
+    /// 取消失效的指针捕获，并处理外部指针关闭弹层与焦点转移通知。
+    fn process_focus_requests(
+        &mut self,
+        transaction: &UiInputTransaction,
+        frame: &mut UiFrame,
+        scratch: &mut FrameRoutingScratch,
+        announced_focus: &mut Option<WidgetId>,
+    ) {
+        let input = &transaction.input;
+        let navigation = match transaction.focus {
+            Some(UiFocusRequest::Next) => Some(input::UiFocusNavigation::Next),
+            Some(UiFocusRequest::Previous) => Some(input::UiFocusNavigation::Previous),
+            _ => None,
+        };
+        scratch.focused_widget = self.focus.current();
+        scratch.focus_visible = self.window_focused && self.focus.is_visible();
+        let navigation_consumed = navigation.is_some_and(|direction| {
+            let Some(target) = self.focus.current() else {
+                return false;
+            };
+            let Some(path) = self.widget_index.active_path(target).map(<[_]>::to_vec) else {
+                return false;
+            };
+            dispatch_event_along_path(
+                self.root_mut_for_input(),
+                &path,
+                &UiEvent {
+                    kind: UiEventKind::FocusNavigation(direction),
+                    target,
+                },
+                frame,
+                scratch,
+            )
+        });
+        match transaction.focus {
+            Some(UiFocusRequest::Next) if !navigation_consumed => self.request_focus_next(),
+            Some(UiFocusRequest::Previous) if !navigation_consumed => self.request_focus_previous(),
+            Some(UiFocusRequest::Next | UiFocusRequest::Previous) => {}
+            Some(UiFocusRequest::Widget(id)) => self.request_focus(id),
+            None => {}
+        }
+        let mut window_focus_changed = None;
+        if let Some(window_focused) = input.window_focused
+            && self.window_focused != window_focused
+        {
+            self.focus.invalidate_lease();
+            self.window_focused = window_focused;
+            scratch.window_focused = Some(window_focused);
+            window_focus_changed = Some(window_focused);
+            self.dirty = true;
+        }
+
+        let blocking_overlay_path = input
+            .pointer
+            .and_then(|pointer| {
+                blocking_overlay_path_from_manager(
+                    self.root(),
+                    &self.widget_index,
+                    &self.overlays,
+                    pointer.position,
+                )
+            })
+            .unwrap_or_default();
+
+        if input.pointer_pressed {
+            let position = input.pointer.map(|pointer| pointer.position);
+            if !blocking_overlay_path.is_empty() {
+                // 复合输入控件的弹层虽在输入命中边界外，仍属于同一焦点交互；
+                // 保持该后代焦点，直到选项收到 Up。
+                let retained_focus = self.focus.current().filter(|id| {
+                    self.widget_index
+                        .active_path(*id)
+                        .is_some_and(|path| path.starts_with(&blocking_overlay_path))
+                });
+                let candidate = retained_focus.or_else(|| {
+                    blocking_overlay_path.iter().rev().copied().find(|id| {
+                        self.widget_index
+                            .active_state(*id)
+                            .is_some_and(WidgetState::accepts_pointer_focus)
+                    })
+                });
+                if !preserves_pointer_activation_focus(
+                    self.root(),
+                    &self.widget_index,
+                    &blocking_overlay_path,
+                    position,
+                ) && self.focus.accepts_path(&blocking_overlay_path)
+                    && (candidate.is_some() || self.focus.active_scope().is_none())
+                    && self.focus.set_pointer_focus(candidate)
+                {
+                    self.dirty = true;
+                }
+            } else {
+                let hit_path = input
+                    .pointer
+                    .and_then(|pointer| hit_test_path(self.root(), pointer.position))
+                    .unwrap_or_default();
+                let candidate = hit_path.iter().rev().copied().find(|id| {
+                    self.widget_index
+                        .active_state(*id)
+                        .is_some_and(WidgetState::accepts_pointer_focus)
+                });
+                if !preserves_pointer_activation_focus(
+                    self.root(),
+                    &self.widget_index,
+                    &hit_path,
+                    position,
+                ) && self.focus.accepts_path(&hit_path)
+                    && (candidate.is_some() || self.focus.active_scope().is_none())
+                    && self.focus.set_pointer_focus(candidate)
+                {
+                    self.dirty = true;
+                }
+            }
+        }
+
+        let pending_focus_traversal = self.focus.take_traversal();
+        if pending_focus_traversal != 0 {
+            let direction = pending_focus_traversal.signum();
+            // 遍历期间索引不变，焦点顺序只构建一次并在各步之间复用。
+            let focus_order = self.widget_index.focus_order(self.focus.active_roots());
+            for _ in 0..pending_focus_traversal.unsigned_abs() {
+                let next = navigate_focus_in_order(&focus_order, self.focus.current(), direction);
+                self.focus.set_keyboard_focus(next);
+            }
+            self.dirty = true;
+        }
+
+        if let Some(requested) = self.focus.take_request()
+            && self
+                .widget_index
+                .active_state(requested)
+                .is_some_and(WidgetState::accepts_programmatic_focus)
+            && self
+                .widget_index
+                .active_path(requested)
+                .is_some_and(|path| self.focus.accepts_path(path))
+        {
+            self.dirty |= self.focus.set_programmatic_focus(Some(requested));
+        }
+
+        scratch.blocking_overlay_path = blocking_overlay_path;
+        scratch.focused_widget = self.focus.current();
+        scratch.focus_visible = self.is_focus_visible();
+        self.cancel_invalid_pointer_capture(input.modifiers, frame, scratch);
+        if let Some(window_focused) = window_focus_changed {
+            let logical_focus = self.focus.current();
+            let (previous, current) = if window_focused {
+                (None, logical_focus)
+            } else {
+                (logical_focus, None)
+            };
+            dispatch_focus_transition(
+                self.root.as_mut(),
+                &self.widget_index,
+                previous,
+                current,
+                self.focus.origin(),
+                frame,
+                scratch,
+            );
+        }
+        if input.pointer_pressed
+            && let Some(position) = input.pointer.map(|pointer| pointer.position)
+            && let Some(entry) = self
+                .overlays
+                .topmost_outside_pointer_dismissible(position)
+                .cloned()
+        {
+            self.dirty |= dismiss_overlay_entry(
+                self.root.as_mut(),
+                &self.widget_index,
+                &entry,
+                OverlayDismissReason::OutsidePointer,
+                Some(position),
+                frame,
+                scratch,
+            );
+        }
+        let current_focus = self.focus.current();
+        let focus_origin = self.focus.origin();
+        dispatch_focus_transition(
+            self.root.as_mut(),
+            &self.widget_index,
+            *announced_focus,
+            current_focus,
+            focus_origin,
+            frame,
+            scratch,
+        );
+        *announced_focus = current_focus;
+    }
+
+    /// 分发指针悬停边界、主键按下/抬起/移动以及次键、中键事件，并维护指针捕获与悬停路径。
+    /// 指针离开窗口时取消捕获并清除悬停。
+    fn process_pointer_events(
+        &mut self,
+        input: &UiInput,
+        deferred_capture_surface: Option<(WidgetId, Rect)>,
+        frame: &mut UiFrame,
+        scratch: &mut FrameRoutingScratch,
+    ) {
+        if let Some(pointer) = input.pointer {
+            let hover_path = if deferred_capture_surface.is_some() {
+                // The previous transaction verified that this position
+                // still hits the same captured surface after its resize.
+                self.pointer_router.hover_path.clone()
+            } else if scratch.blocking_overlay_path.is_empty() {
+                pointer_event_path(self.root(), pointer.position)
+            } else {
+                scratch.blocking_overlay_path.clone()
+            };
+            let previous_hover_path = std::mem::take(&mut self.pointer_router.hover_path);
+            let moved = self
+                .pointer_router
+                .last_position
+                .map(|last| last.x != pointer.position.x || last.y != pointer.position.y)
+                .unwrap_or(true);
+            // `None` 表示保留当前平台光标。只有真实指针事务从 Default 开始，
+            // 再由路由控件替换，避免指针静止时动画/统计帧交替显示缩放和默认光标。
+            if moved
+                || input.pointer_pressed
+                || input.secondary_pointer_pressed
+                || input.secondary_pointer_released
+                || input.middle_pointer.is_some()
+                || pointer.released
+                || previous_hover_path != hover_path
+            {
+                frame.cursor_icon = Some(CursorIcon::Default);
+            }
+            scratch.boundary_release_owner = self
+                .pointer_router
+                .capture
+                .as_ref()
+                .filter(|_| self.pointer_router.capture_button == PointerButton::Primary)
+                .and_then(|path| path.last().copied());
+            let index_was_dirty = self.widget_index_dirty;
+            if previous_hover_path != hover_path {
+                dispatch_pointer_boundary_events(
+                    self.root_mut_for_input(),
+                    &previous_hover_path,
+                    &hover_path,
+                    pointer,
+                    input.modifiers,
+                    frame,
+                    scratch,
+                );
+            }
+            self.pointer_router.hover_path = hover_path.clone();
+
+            if input.pointer_pressed {
+                // 旧拥有者清理状态后才移交手势。
+                if self.pointer_router.capture_button != PointerButton::Primary
+                    && let Some(path) = self.pointer_router.capture.take()
+                {
+                    let button = self.pointer_router.capture_button;
+                    dispatch_pointer_event_on_path(
+                        self.root_mut_for_input(),
+                        pointer,
+                        button,
+                        PointerEventKind::Cancel,
+                        &path,
+                        input.modifiers,
+                        frame,
+                        scratch,
+                    );
+                    scratch.pointer_capture_request = None;
+                }
+                // 按下时记录命中路径；抬起和移动优先复用该路径，实现指针捕获。
+                dispatch_pointer_event_on_path(
+                    self.root_mut_for_input(),
+                    pointer,
+                    PointerButton::Primary,
+                    PointerEventKind::Down,
+                    &hover_path,
+                    input.modifiers,
+                    frame,
+                    scratch,
+                );
+                self.pointer_router.capture = match scratch.pointer_capture_request.take() {
+                    Some(request) => pointer_capture_path(&hover_path, request),
+                    None => None,
+                };
+                self.pointer_router.capture_button = PointerButton::Primary;
+            }
+            if pointer.released
+                && (self.pointer_router.capture.is_none()
+                    || self.pointer_router.capture_button == PointerButton::Primary)
+            {
+                let captured = self.pointer_router.capture.take();
+                let path = captured.as_deref().unwrap_or(&hover_path);
+                dispatch_pointer_event_on_path(
+                    self.root_mut_for_input(),
+                    pointer,
+                    PointerButton::Primary,
+                    PointerEventKind::Up,
+                    path,
+                    input.modifiers,
+                    frame,
+                    scratch,
+                );
+                // 匹配的指针释放结束后不得保留指针捕获。
+                scratch.pointer_capture_request = None;
+                self.pointer_router.capture = None;
+            }
+
+            // Down/Up 已携带当前指针位置，
+            // 同一输入事务不再合成多余的 Move。
+            if moved
+                && !input.pointer_pressed
+                && !pointer.released
+                && !input.secondary_pointer_pressed
+                && !input.secondary_pointer_released
+                && input.middle_pointer.is_none()
+            {
+                let captured = self.pointer_router.capture.clone();
+                let path = captured.as_deref().unwrap_or(&hover_path);
+                let button = if self.pointer_router.capture.is_some() {
+                    self.pointer_router.capture_button
+                } else {
+                    PointerButton::Primary
+                };
+                dispatch_pointer_event_on_path(
+                    self.root_mut_for_input(),
+                    pointer,
+                    button,
+                    PointerEventKind::Move,
+                    path,
+                    input.modifiers,
+                    frame,
+                    scratch,
+                );
+                if scratch.captured_move_layout_surface.is_some()
+                    && previous_hover_path == hover_path
+                {
+                    // No boundary callbacks ran, and the capture owner
+                    // declared that the size change preserves routing.
+                    self.widget_index_dirty = index_was_dirty;
+                }
+                if let Some(request) = scratch.pointer_capture_request.take() {
+                    self.pointer_router.capture = pointer_capture_path(path, request);
+                }
+            }
+            for (button, mut down, mut up) in [
+                (
+                    PointerButton::Secondary,
+                    input.secondary_pointer_pressed,
+                    input.secondary_pointer_released,
+                ),
+                (
+                    PointerButton::Middle,
+                    input.middle_pointer == Some(true),
+                    input.middle_pointer == Some(false),
+                ),
+            ] {
+                if button == PointerButton::Middle {
+                    down = down
+                        && hover_path.last().is_some_and(|&target| {
+                            self.with_widget(target, |widget| {
+                                widget.widget_policy().accepts_middle_pointer
+                            })
+                            .unwrap_or(false)
+                        });
+                    up = up
+                        && self.pointer_router.capture.is_some()
+                        && self.pointer_router.capture_button == button;
+                }
+                if down {
+                    // 旧拥有者清理状态后才移交手势。
+                    if self.pointer_router.capture_button != button
+                        && let Some(path) = self.pointer_router.capture.take()
+                    {
+                        let old_button = self.pointer_router.capture_button;
+                        dispatch_pointer_event_on_path(
+                            self.root_mut_for_input(),
+                            pointer,
+                            old_button,
+                            PointerEventKind::Cancel,
+                            &path,
+                            input.modifiers,
+                            frame,
+                            scratch,
+                        );
+                        scratch.pointer_capture_request = None;
+                    }
+                    dispatch_pointer_event_on_path(
+                        self.root_mut_for_input(),
+                        pointer,
+                        button,
+                        PointerEventKind::Down,
+                        &hover_path,
+                        input.modifiers,
+                        frame,
+                        scratch,
+                    );
+                    self.pointer_router.capture = scratch
+                        .pointer_capture_request
+                        .take()
+                        .and_then(|request| pointer_capture_path(&hover_path, request));
+                    self.pointer_router.capture_button = button;
+                }
+                if up
+                    && (self.pointer_router.capture.is_none()
+                        || self.pointer_router.capture_button == button)
+                {
+                    let captured = self.pointer_router.capture.take();
+                    let path = captured.as_deref().unwrap_or(&hover_path);
+                    dispatch_pointer_event_on_path(
+                        self.root_mut_for_input(),
+                        pointer,
+                        button,
+                        PointerEventKind::Up,
+                        path,
+                        input.modifiers,
+                        frame,
+                        scratch,
+                    );
+                    scratch.pointer_capture_request = None;
+                    self.pointer_router.capture = None;
+                }
+            }
+            self.pointer_router.last_position = Some(pointer.position);
+        } else {
+            if self.pointer_router.last_position.is_some() {
+                frame.cursor_icon = Some(CursorIcon::Default);
+            }
+            if !input.pointer_pressed
+                && let Some(path) = self.pointer_router.capture.take()
+            {
+                let position = self.pointer_router.last_position.unwrap_or(Vec2::ZERO);
+                let button = self.pointer_router.capture_button;
+                dispatch_pointer_event_on_path(
+                    self.root_mut_for_input(),
+                    PointerState {
+                        position,
+                        pressed: false,
+                        released: false,
+                    },
+                    button,
+                    PointerEventKind::Cancel,
+                    &path,
+                    input.modifiers,
+                    frame,
+                    scratch,
+                );
+                scratch.pointer_capture_request = None;
+            }
+            let previous_hover_path = std::mem::take(&mut self.pointer_router.hover_path);
+            if !previous_hover_path.is_empty() {
+                let pointer = PointerState {
+                    position: self.pointer_router.last_position.unwrap_or(Vec2::ZERO),
+                    pressed: false,
+                    released: false,
+                };
+                scratch.boundary_release_owner = None;
+                dispatch_pointer_boundary_events(
+                    self.root_mut_for_input(),
+                    &previous_hover_path,
+                    &[],
+                    pointer,
+                    input.modifiers,
+                    frame,
+                    scratch,
+                );
+            }
+            self.pointer_router.last_position = None;
+        }
+    }
+
+    /// 将滚轮/触控板滚动增量沿指针命中路径分发，并记录是否被消费。
+    fn process_wheel_event(
+        &mut self,
+        input: &UiInput,
+        frame: &mut UiFrame,
+        scratch: &mut FrameRoutingScratch,
+    ) {
+        if input.scroll_delta.length_squared() > f32::EPSILON {
+            let position = input
+                .pointer
+                .map(|pointer| pointer.position)
+                .or(self.pointer_router.last_position);
+            if let Some(position) = position {
+                let path = if scratch.blocking_overlay_path.is_empty() {
+                    pointer_event_path(self.root(), position)
+                } else {
+                    scratch.blocking_overlay_path.clone()
+                };
+                if let Some(&target) = path.last() {
+                    let touchpad_consumed = input.touchpad_scroll
+                        && dispatch_event_along_path(
+                            self.root_mut_for_input(),
+                            &path,
+                            &UiEvent {
+                                kind: UiEventKind::TouchpadScroll {
+                                    position,
+                                    delta: input.scroll_delta,
+                                    modifiers: input.modifiers,
+                                },
+                                target,
+                            },
+                            frame,
+                            scratch,
+                        );
+                    if touchpad_consumed {
+                        frame.wheel_consumed = true;
+                    } else {
+                        let event = UiEvent {
+                            kind: UiEventKind::Wheel(UiWheelEvent {
+                                position,
+                                delta: input.scroll_delta,
+                            }),
+                            target,
+                        };
+                        let stopped = dispatch_event_along_path(
+                            self.root_mut_for_input(),
+                            &path,
+                            &event,
+                            frame,
+                            scratch,
+                        );
+                        frame.wheel_consumed |= stopped
+                            || scroll_along_path(
+                                self.root_mut_for_input(),
+                                &path,
+                                input.scroll_delta,
+                            );
+                    }
+                }
+            }
+        }
+    }
+
+    /// 处理 Escape/取消：依次尝试关闭非穿透弹层、取消指针捕获、关闭穿透弹层，返回是否已消费取消。
+    fn process_escape_cancel(
+        &mut self,
+        input: &UiInput,
+        frame: &mut UiFrame,
+        scratch: &mut FrameRoutingScratch,
+    ) -> bool {
+        let escape_overlay = if input.cancel {
+            self.overlays.topmost_escape_dismissible().cloned()
+        } else {
+            None
+        };
+        let cancel_consumed = escape_overlay
+            .as_ref()
+            .filter(|entry| entry.pointer_policy != crate::OverlayPointerPolicy::PassThrough)
+            .is_some_and(|entry| {
+                dismiss_overlay_entry(
+                    self.root.as_mut(),
+                    &self.widget_index,
+                    entry,
+                    OverlayDismissReason::Escape,
+                    None,
+                    frame,
+                    scratch,
+                )
+            });
+        let cancel_consumed = cancel_consumed
+            || input.cancel
+                && self
+                    .pointer_router
+                    .capture
+                    .as_ref()
+                    .and_then(|path| path.last())
+                    .is_some_and(|&id| {
+                        self.with_widget(id, |widget| {
+                            widget.widget_policy().escape_cancels_pointer_capture
+                        })
+                        .unwrap_or(false)
+                    })
+                && {
+                    let path = self.pointer_router.capture.take().expect("capture checked");
+                    let position = self.pointer_router.last_position.unwrap_or(Vec2::ZERO);
+                    let button = self.pointer_router.capture_button;
+                    dispatch_pointer_event_on_path(
+                        self.root_mut_for_input(),
+                        PointerState {
+                            position,
+                            pressed: false,
+                            released: false,
+                        },
+                        button,
+                        PointerEventKind::Cancel,
+                        &path,
+                        input.modifiers,
+                        frame,
+                        scratch,
+                    );
+                    scratch.pointer_capture_request = None;
+                    true
+                };
+        let cancel_consumed = cancel_consumed
+            || escape_overlay
+                .as_ref()
+                .filter(|entry| entry.pointer_policy == crate::OverlayPointerPolicy::PassThrough)
+                .is_some_and(|entry| {
+                    dismiss_overlay_entry(
+                        self.root.as_mut(),
+                        &self.widget_index,
+                        entry,
+                        OverlayDismissReason::Escape,
+                        None,
+                        frame,
+                        scratch,
+                    )
+                });
+        self.dirty |= cancel_consumed;
+        cancel_consumed
+    }
+
+    /// 刷新弹层键盘拥有者，并把语义事件（含缩放）分发给对应目标或沿键盘路径分发。
+    fn process_semantic_events(
+        &mut self,
+        transaction: &UiInputTransaction,
+        cancel_consumed: bool,
+        frame: &mut UiFrame,
+        scratch: &mut FrameRoutingScratch,
+    ) {
+        let input = &transaction.input;
+        self.refresh_overlay_keyboard_owner();
+        scratch.overlay_keyboard_target = self.overlay_keyboard_owner;
+        let focused_id = self.overlay_keyboard_owner.or(self.focus.current());
+        if let Some(events) = &transaction.semantic {
+            for kind in events {
+                if let UiEventKind::Zoom { position, .. } = kind {
+                    let path = if scratch.blocking_overlay_path.is_empty() {
+                        pointer_event_path(self.root(), *position)
+                    } else {
+                        scratch.blocking_overlay_path.clone()
+                    };
+                    if let Some(&target) = path.last() {
+                        let stopped = dispatch_event_along_path(
+                            self.root_mut_for_input(),
+                            &path,
+                            &UiEvent {
+                                target,
+                                kind: kind.clone(),
+                            },
+                            frame,
+                            scratch,
+                        );
+                        frame.wheel_consumed |= stopped;
+                    }
+                    continue;
+                }
+                if cancel_consumed
+                    && matches!(
+                        kind,
+                        UiEventKind::Key(UiKeyEvent {
+                            key: UiKey::Escape,
+                            ..
+                        })
+                    )
+                {
+                    continue;
+                }
+                let target = self
+                    .overlay_keyboard_owner
+                    .or(self.focus.current())
+                    .unwrap_or_else(|| self.root.id());
+                let path = self
+                    .widget_index
+                    .active_path(target)
+                    .map(<[_]>::to_vec)
+                    .unwrap_or_else(|| vec![self.root.id()]);
+                dispatch_event_along_path(
+                    self.root.as_mut(),
+                    &path,
+                    &UiEvent {
+                        target,
+                        kind: kind.clone(),
+                    },
+                    frame,
+                    scratch,
+                );
+            }
+        } else {
+            dispatch_semantic_input_events(
+                self.root.as_mut(),
+                &self.widget_index,
+                focused_id,
+                input,
+                input.cancel && !cancel_consumed,
+                frame,
+                scratch,
+            );
+        }
+    }
+
+    /// 分发排队的辅助技术动作，并解析本事务产生的剪贴板意图。
+    fn process_accessibility_and_clipboard(
+        &mut self,
+        transaction: &UiInputTransaction,
+        frame: &mut UiFrame,
+        scratch: &mut FrameRoutingScratch,
+        announced_focus: &mut Option<WidgetId>,
+    ) {
+        if let Some(request) = &transaction.accessibility {
+            self.dispatch_queued_accessibility(request, frame, scratch, announced_focus);
+        }
+        if !scratch.clipboard_intents.is_empty() && self.overlay_keyboard_owner.is_some() {
+            self.refresh_overlay_keyboard_owner();
+        }
+        self.resolve_clipboard_intents(frame, scratch);
+    }
+
+    /// 判断本事务结束后是否可以延后捕获表面的重新布局，返回下一事务可复用的延后捕获表面。
+    fn update_deferred_capture_surface(
+        &mut self,
+        inputs: &[UiInputTransaction],
+        transaction_index: usize,
+        pointer_move: bool,
+        mut deferred_capture_surface: Option<(WidgetId, Rect)>,
+        scratch: &mut FrameRoutingScratch,
+    ) -> Option<(WidgetId, Rect)> {
+        let capture_surface = scratch
+            .captured_move_layout_surface
+            .take()
+            .or(deferred_capture_surface);
+        deferred_capture_surface = capture_surface.filter(|surface| {
+            pointer_move
+                && !scratch.post_interaction_layout
+                && !scratch.event_paint_requested
+                && !self.widget_index_dirty
+                && self.overlays.entries().is_empty()
+                && self.pointer_router.capture_button == PointerButton::Primary
+                && scratch.pointer_capture_request.is_none()
+                && self.pointer_router.capture.as_deref()
+                    == Some(self.pointer_router.hover_path.as_slice())
+                && self.pointer_router.hover_path.last() == Some(&surface.0)
+                && inputs.get(transaction_index + 1).is_some_and(|next| {
+                    next.pointer_move
+                        && next.input.pointer.is_some_and(|pointer| {
+                            pointer.pressed
+                                && hits_pending_capture_surface(
+                                    self.root(),
+                                    pointer.position,
+                                    *surface,
+                                    &self.pointer_router.hover_path,
+                                )
+                        })
+                })
+        });
+        scratch.post_interaction_layout |=
+            capture_surface.is_some() && deferred_capture_surface.is_none();
+        deferred_capture_surface
     }
 
     fn focused_text_input_caret_position(&self) -> Option<Vec2> {

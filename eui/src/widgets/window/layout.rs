@@ -357,6 +357,4 @@ pub(super) fn icon_rect(bounds: Rect) -> Rect {
 }
 
 
-pub(super) fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
+pub(super) use crate::geometry::rect_contains;

@@ -1,5 +1,6 @@
 //! 屏幕级轻量消息提示：顶部居中队列、自动消失、按 key 更新与手动关闭。
 
+use crate::geometry::rect_contains;
 use std::collections::VecDeque;
 
 use math::{Color32, CornerRadii, Rect, Vec2};
@@ -928,10 +929,6 @@ impl Default for MessageStyle {
     fn default() -> Self {
         Self::from_theme(&Theme::default())
     }
-}
-
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
 impl Message {

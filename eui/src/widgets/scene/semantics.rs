@@ -115,6 +115,7 @@ impl UiScene {
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn dispatch_resolved_accessibility(
         &mut self,
         request: &SemanticsActionRequest,
@@ -159,7 +160,7 @@ impl UiScene {
             }
         }
         let preserve_activation = request.action == SemanticsAction::Activate
-            && preserves_activation_focus(&self.widget_index, &path);
+            && preserves_activation_focus(&self.widget_index, path);
         let redirected_focus =
             visit_semantics_widget_mut(self.root.as_mut(), path, bounded_slots, |widget| {
                 widget.semantics_focus_target()
@@ -215,7 +216,7 @@ impl UiScene {
                 scratch.event_focus_request = self
                     .widget_index
                     .active_path(target)
-                    .filter(|target_path| target_path.starts_with(&path))
+                    .filter(|target_path| target_path.starts_with(path))
                     .filter(|target_path| self.focus.accepts_path(target_path))
                     .and_then(|_| self.widget_index.active_state(target))
                     .filter(|state| state.accepts_programmatic_focus())
@@ -248,7 +249,7 @@ impl UiScene {
             let before_events = frame.ui_events.len();
             let handled = dispatch_event_along_path(
                 self.root.as_mut(),
-                &path,
+                path,
                 &UiEvent {
                     target: node.owner,
                     kind: UiEventKind::Key(super::super::widget::UiKeyEvent {

@@ -7,8 +7,8 @@ use crate::widgets::widget::EventContext;
 /// 持有标准文本或数字输入控件，复用其编辑与剪贴板协议。
 #[derive(Clone, Debug)]
 enum FieldControl {
-    Text(TextInput),
-    Number(InputNumber),
+    Text(Box<TextInput>),
+    Number(Box<InputNumber>),
 }
 
 /// 包装单个颜色字段并缓存编辑回执，供颜色选择器统一解释。
@@ -24,7 +24,7 @@ impl ColorField {
         let mut input = TextInput::new();
         input.set_submit_on_blur(true);
         let mut field = Self {
-            control: FieldControl::Text(input),
+            control: FieldControl::Text(Box::new(input)),
             receipts: Vec::new(),
         };
         field.apply_theme(&Theme::default());
@@ -37,7 +37,7 @@ impl ColorField {
         input.set_bounds(Some(0.), Some(if index == 4 { 360. } else { 100. }));
         input.set_format(if index >= 4 { "#.##" } else { "#" });
         let mut field = Self {
-            control: FieldControl::Number(input),
+            control: FieldControl::Number(Box::new(input)),
             receipts: Vec::new(),
         };
         field.apply_theme(&Theme::default());
@@ -45,14 +45,14 @@ impl ColorField {
     }
     fn inner(&self) -> &dyn Widget {
         match &self.control {
-            FieldControl::Text(v) => v,
-            FieldControl::Number(v) => v,
+            FieldControl::Text(v) => v.as_ref(),
+            FieldControl::Number(v) => v.as_ref(),
         }
     }
     fn inner_mut(&mut self) -> &mut dyn Widget {
         match &mut self.control {
-            FieldControl::Text(v) => v,
-            FieldControl::Number(v) => v,
+            FieldControl::Text(v) => v.as_mut(),
+            FieldControl::Number(v) => v.as_mut(),
         }
     }
     pub(super) fn numeric_value(&self) -> Option<f64> {

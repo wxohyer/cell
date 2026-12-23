@@ -3,6 +3,7 @@
 //! `Drawer` 只负责通用的面板、遮罩、焦点作用域、关闭语义和进入/退出动效。
 //! 表单、详情视图与应用命令仍由调用方作为任意子控件组合。
 
+use crate::geometry::rect_contains;
 use crate::widgets::widget::{OverlayWidget, WidgetSurface};
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
@@ -864,9 +865,6 @@ fn translated_rect(rect: Rect, delta: Vec2) -> Rect {
     Rect::from_min_max(rect.min + delta, rect.max + delta)
 }
 
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
 
 fn with_alpha(color: Color32, alpha: u8) -> Color32 {
     let [red, green, blue, _] = color.to_rgba();

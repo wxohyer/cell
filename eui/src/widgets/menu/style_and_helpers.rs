@@ -362,9 +362,7 @@ pub(super) fn draw_active_bar(renderer: &mut Renderer, bounds: Rect, mode: MenuM
     renderer.draw_rect(bar, Some(style.active_bar_color), None);
 }
 
-pub(super) fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
+pub(super) use crate::geometry::rect_contains;
 
 impl Menu {
     pub(super) fn apply_resolved_style(&mut self, style: MenuStyle) {

@@ -13,28 +13,26 @@ use cell_graphics::SvgIconOptions;
 use math::{Color32, CornerRadii, Stroke, Vec2};
 
 use crate::{
-    FontFamilyList, Frame, FrameBrush, IconRef, ImageHandle, Margin,
-    NineSliceBrush, SdfBrush, SdfGlow, Shadow, Theme, UiSurfacePolicy,
+    FontFamilyList, Frame, FrameBrush, IconRef, ImageHandle, Margin, NineSliceBrush, SdfBrush,
+    SdfGlow, Shadow, Theme, UiSurfacePolicy,
     layout::{
-        Canvas, DockPanel, GridPanel, HBox, Panel, SizeBox, Splitter,
-        SplitterCollapseIconMode, SplitterOrientation, SplitterPanel, SplitterPanelConfig,
-        SplitterSize, SplitterStyle, UniformGridPanel, VBox, WrapBox,
+        Canvas, DockPanel, GridPanel, HBox, Panel, SizeBox, Splitter, SplitterCollapseIconMode,
+        SplitterOrientation, SplitterPanel, SplitterPanelConfig, SplitterSize, SplitterStyle,
+        UniformGridPanel, VBox, WrapBox,
     },
     widgets::{
         ApplicationLayerHost, AutoComplete, AutoCompleteOption, Badge, BadgeRibbon,
-        BadgeRibbonStyle, BadgeStatus, BadgeStyle, Breadcrumb,
-        BreadcrumbItem, BreadcrumbStyle, Button, ButtonStyle, Checkbox, Collapse,
-        CollapseIconMode, CollapseItem, CollapseSize, CollapseTrigger, ContextMenu, Divider,
-        DividerOrientation, Drawer, DrawerPlacement, Dropdown, DropdownTrigger,
-        FrameClip, FrameContainer, Icon, Image, ImageSource, InputNumber, Label, LabelStyle,
-        LayoutParticipation, ListView, ListViewStyle, Menu,
+        BadgeRibbonStyle, BadgeStatus, BadgeStyle, Breadcrumb, BreadcrumbItem, BreadcrumbStyle,
+        Button, ButtonStyle, Checkbox, Collapse, CollapseIconMode, CollapseItem, CollapseSize,
+        CollapseTrigger, ContextMenu, Divider, DividerOrientation, Drawer, DrawerPlacement,
+        Dropdown, DropdownTrigger, FrameClip, FrameContainer, Icon, Image, ImageSource,
+        InputNumber, Label, LabelStyle, LayoutParticipation, ListView, ListViewStyle, Menu,
         MenuItem as ContextMenuItem, MenuMode, Message, MessageConfig, MessageKind, Modal,
-        ModalStyle, Popconfirm,
-        Popover, ProgressBar, RadioButton, RadioGroup, ScrollView, SegmentedControl, Select,
-        SelectOption, Slider, Switch, TabBarVisibility, TabPage, TabView, Text, TextInput, Tooltip,
-        TreeView, TreeViewStyle, Typography, TypographyCopyable, TypographyDecorations,
-        TypographyEditable, TypographyEllipsis, TypographyTone, TypographyVariant, UiActionKind,
-        UiScene, Widget, WidgetId, WidgetRef,
+        ModalStyle, Popconfirm, Popover, ProgressBar, RadioButton, RadioGroup, ScrollView,
+        SegmentedControl, Select, SelectOption, Slider, Switch, TabBarVisibility, TabPage, TabView,
+        Text, TextInput, Tooltip, TreeView, TreeViewStyle, Typography, TypographyCopyable,
+        TypographyDecorations, TypographyEditable, TypographyEllipsis, TypographyTone,
+        TypographyVariant, UiActionKind, UiScene, Widget, WidgetId, WidgetRef,
     },
 };
 
@@ -56,17 +54,15 @@ use crate::widgets::{
 #[cfg(feature = "date-picker")]
 use crate::widgets::{DatePicker, DateValue};
 #[cfg(feature = "inspector")]
-use crate::widgets::{
-    Inspector, InspectorStyle,
-};
+use crate::widgets::{Inspector, InspectorStyle};
 #[cfg(feature = "time-picker")]
 use crate::widgets::{TimePicker, TimeValue};
 
-use eui_declarative::{MAX_DOCUMENT_DEPTH, MAX_DOCUMENT_NODES};
 use super::{
     DeclarativeError, PreparedWidgetStyle, ResolvedStyle, SourceElementKey, StyleSheet,
     StyleSource, UiDocument, UiElement, WidgetStyleAdapter,
 };
+use eui_declarative::{MAX_DOCUMENT_DEPTH, MAX_DOCUMENT_NODES};
 
 mod author_catalog;
 mod author_validation;
@@ -125,9 +121,15 @@ pub use registry::{
 
 mod output;
 mod parsers;
-pub use output::{BindingProperty, BuildOutput, CommandMap, UiBinding, UiValue};
 use output::ThemeStyleBinding;
+pub use output::{BindingProperty, BuildOutput, CommandMap, UiBinding, UiValue};
 use parsers::*;
+
+type FactoryInputs<'e> = (
+    std::borrow::Cow<'e, UiElement>,
+    ResolvedStyle,
+    BTreeMap<String, StyleSource>,
+);
 
 type WidgetTransform<'a> =
     dyn FnMut(&UiElement, WidgetRef) -> Result<WidgetRef, DeclarativeError> + 'a;
@@ -512,14 +514,7 @@ impl Builder<'_> {
         element: &'e UiElement,
         child_count: usize,
         registration: &FactoryRegistration,
-    ) -> Result<
-        (
-            std::borrow::Cow<'e, UiElement>,
-            ResolvedStyle,
-            BTreeMap<String, StyleSource>,
-        ),
-        DeclarativeError,
-    > {
+    ) -> Result<FactoryInputs<'e>, DeclarativeError> {
         // 先解析 CSS，再按标签选择内置构造器或应用注册的自定义工厂。
         let mut style = self.styles.resolve_with_theme(element, self.theme)?;
         reject_surface_style(element, &style)?;
@@ -645,7 +640,6 @@ impl Builder<'_> {
         Ok(())
     }
 }
-
 
 #[cfg(test)]
 mod tests;

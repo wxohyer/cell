@@ -2,6 +2,9 @@
 use crate::{SemanticsActionKind, WidgetId, WidgetSemantics};
 use std::{cell::RefCell, rc::Rc};
 
+/// 受保护语义动作在消费事务时执行的同步实时授权校验。
+pub(crate) type SemanticsValidator = dyn Fn(&crate::UiScene) -> Result<(), SemanticsRejection>;
+
 /// 单次有界观察和受保护分发共享的节点、深度、选项、字符串与扫描预算。
 /// 公开边界只允许默认上限以内的请求，拒绝无界回退。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,7 +149,7 @@ pub struct GuardedSemanticsAction {
     pub limits: SemanticsLimits,
     /// 实际消费事务时重新验证实时宿主/会话授权。
     /// 不得重入 UI 运行时，也不得执行异步工作。
-    pub validate: Box<dyn Fn(&crate::UiScene) -> Result<(), SemanticsRejection>>,
+    pub validate: Box<SemanticsValidator>,
 }
 /// 动作尚未进入运行时事务流时的排队拒绝原因。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

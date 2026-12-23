@@ -140,17 +140,17 @@ impl Window {
         if self.geometry.chrome_bounds.title_text.width() > 0. {
             renderer.push_clip(self.geometry.chrome_bounds.title_text);
             let center_y = (self.geometry.chrome_bounds.title_bar.min.y + self.geometry.chrome_bounds.title_bar.max.y) * 0.5;
-            let title = renderer.layout_text(
+            let mut title = renderer.layout_text(
                 &self.model.title,
                 self.style.title_font_size,
                 Vec2::new(self.geometry.chrome_bounds.title_text.min.x, 0.),
                 None,
             );
-            draw_centered_title(renderer, &title, center_y, self.style.title_text_color);
+            draw_centered_title(renderer, &mut title, center_y, self.style.title_text_color);
             if !self.model.subtitle.is_empty() {
                 let x = self.geometry.chrome_bounds.title_text.min.x + title.bounds.width() + 8.;
                 if x < self.geometry.chrome_bounds.title_text.max.x {
-                    let subtitle = renderer.layout_text(
+                    let mut subtitle = renderer.layout_text(
                         &self.model.subtitle,
                         self.style.subtitle_font_size,
                         Vec2::new(x, 0.),
@@ -158,7 +158,7 @@ impl Window {
                     );
                     draw_centered_title(
                         renderer,
-                        &subtitle,
+                        &mut subtitle,
                         center_y,
                         self.style.subtitle_text_color,
                     );
@@ -214,24 +214,10 @@ impl Window {
 
 fn draw_centered_title(
     renderer: &mut Renderer,
-    layout: &crate::font::TextLayout,
+    layout: &mut crate::font::TextLayout,
     center_y: f32,
     color: Color32,
 ) {
-    let ink = layout
-        .glyphs
-        .iter()
-        .fold(None::<(f32, f32)>, |bounds, glyph| {
-            Some(match bounds {
-                Some((top, bottom)) => (top.min(glyph.rect.min.y), bottom.max(glyph.rect.max.y)),
-                None => (glyph.rect.min.y, glyph.rect.max.y),
-            })
-        });
-    let text_center = ink.map_or(
-        (layout.bounds.min.y + layout.bounds.max.y) * 0.5,
-        |(top, bottom)| (top + bottom) * 0.5,
-    );
-    let translated =
-        crate::font::translate_text_layout(layout, Vec2::new(0., center_y - text_center));
-    let _ = renderer.draw_text_layout(&translated, color);
+    crate::widgets::text_helpers::center_text_layout_vertically(layout, center_y);
+    let _ = renderer.draw_text_layout(layout, color);
 }

@@ -629,9 +629,7 @@ pub(super) fn splitter_handle_centers(rect: Rect, axis: SplitterAxis) -> [Vec2; 
     }
 }
 
-pub(super) fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
+pub(super) use crate::geometry::rect_contains;
 
 pub(super) fn with_alpha(color: Color32, alpha: u8) -> Color32 {
     let [red, green, blue, _] = color.to_rgba();

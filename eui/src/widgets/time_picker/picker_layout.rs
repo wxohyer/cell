@@ -96,7 +96,7 @@ impl TimePicker {
     pub(super) fn item_value(&self, column: TimeColumn) -> u8 {
         match column {
             TimeColumn::Hour if self.parsed_format.twelve() => {
-                if self.draft.hour % 12 == 0 {
+                if self.draft.hour.is_multiple_of(12) {
                     12
                 } else {
                     self.draft.hour % 12

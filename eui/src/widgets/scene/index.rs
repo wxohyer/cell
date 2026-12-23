@@ -193,4 +193,20 @@ impl WidgetTreeIndex {
         });
         entries.into_iter().map(|entry| entry.state.id).collect()
     }
+
+    /// 不分配内存地判断控件是否位于当前焦点遍历顺序中，等价于 focus_order(roots).contains(&id)。
+    pub(super) fn focus_order_contains(&self, roots: Option<&[WidgetId]>, id: WidgetId) -> bool {
+        if self.duplicates.contains(&id) {
+            return false;
+        }
+        self.active.get(&id).is_some_and(|entry| {
+            !self.duplicates.contains(&entry.state.id)
+                && entry.state.accepts_tab_focus()
+                && entry.state.tab_index >= 0
+                && roots.is_none_or(|roots| {
+                    let path = &self.path_arena[entry.path.as_range()];
+                    roots.iter().any(|root| path.contains(root))
+                })
+        })
+    }
 }

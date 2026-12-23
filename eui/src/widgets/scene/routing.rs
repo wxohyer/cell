@@ -1,8 +1,6 @@
 use super::*;
 
-pub(super) fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
+pub(super) use crate::geometry::rect_contains;
 
 pub(super) fn blocks_host_pointer_at(root: &dyn Widget, position: Vec2) -> bool {
     match hit_result(root, position, Vec2::ZERO, true, false, None) {
@@ -131,6 +129,7 @@ pub(super) fn hits_pending_capture_surface(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn dispatch_pointer_event_on_path(
     root: &mut dyn Widget,
     pointer: PointerState,
@@ -977,16 +976,18 @@ fn hit_result_reversed(
         return HitOutcome::Target;
     }
 
+    // 子节点结果直接写入 out_path：start 之前是调用方已有内容，
+    // start.. 始终保存当前最佳命中的反向路径。未命中或阻断的子节点在返回前
+    // 把 out_path 截断回探测起点，因此每个容器节点不再需要单独分配路径缓冲。
+    let start = out_path.len();
     let mut outcome = HitOutcome::Miss;
-    let mut best_path = Vec::new();
-    let mut probe_path = Vec::new();
     if widget
         .hit_test_children_clip()
         .is_none_or(|clip| rect_contains(clip, local_position))
     {
         let child_translation = translation + widget.children_translation();
         widget.visit_children(&mut |child| {
-            probe_path.clear();
+            let probe_start = out_path.len();
             match hit_result_reversed(
                 child,
                 position,
@@ -994,23 +995,27 @@ fn hit_result_reversed(
                 block_disabled,
                 disabled,
                 pending_surface,
-                &mut probe_path,
+                out_path,
             ) {
                 HitOutcome::Target => {
-                    std::mem::swap(&mut best_path, &mut probe_path);
+                    if outcome == HitOutcome::Target {
+                        // 后出现的兄弟覆盖先前命中：移除先前最佳路径，保留本次探测路径。
+                        out_path.drain(start..probe_start);
+                    }
                     outcome = HitOutcome::Target;
                 }
                 HitOutcome::Blocked => {
-                    best_path.clear();
+                    out_path.truncate(start);
                     outcome = HitOutcome::Blocked;
                 }
-                HitOutcome::Miss => {}
+                HitOutcome::Miss => {
+                    out_path.truncate(probe_start);
+                }
             }
         });
     }
     match outcome {
         HitOutcome::Target => {
-            out_path.append(&mut best_path);
             out_path.push(widget.id());
             HitOutcome::Target
         }
@@ -1244,5 +1249,252 @@ mod overlay_dismissal_conformance_tests {
         assert_eq!(output.actions.len(), 1);
         assert_eq!(output.actions[0].source, id);
         assert_eq!(output.actions[0].kind, crate::UiActionKind::Closed);
+    }
+}
+
+#[cfg(test)]
+mod hit_result_tests {
+    use super::*;
+    use crate::HitTestBehavior;
+    use crate::widgets::widget::{WidgetPolicy, WidgetSurface};
+
+    /// 仅用于命中仲裁测试的节点：显式矩形、策略与子节点，不参与布局。
+    struct HitNode {
+        id: WidgetId,
+        bounds: Rect,
+        policy: WidgetPolicy,
+        children: Vec<Box<dyn Widget>>,
+        translation: Vec2,
+    }
+
+    impl HitNode {
+        fn new(bounds: Rect) -> Self {
+            Self {
+                id: uuid::Uuid::new_v4(),
+                bounds,
+                policy: WidgetPolicy::DEFAULT,
+                children: Vec::new(),
+                translation: Vec2::ZERO,
+            }
+        }
+
+        fn with(mut self, edit: impl FnOnce(&mut WidgetPolicy)) -> Self {
+            edit(&mut self.policy);
+            self
+        }
+
+        fn child(mut self, child: HitNode) -> Self {
+            self.children.push(Box::new(child));
+            self
+        }
+    }
+
+    impl Widget for HitNode {
+        fn id(&self) -> WidgetId {
+            self.id
+        }
+        fn preferred_size(&self) -> Vec2 {
+            self.bounds.size()
+        }
+        fn layout(&mut self, _origin: Vec2, _max_size: Vec2) {}
+        fn bounds(&self) -> Rect {
+            self.bounds
+        }
+        fn render(&self, _renderer: &mut Renderer) {}
+        fn mark_clean(&mut self) {}
+        fn widget_policy(&self) -> WidgetPolicy {
+            self.policy
+        }
+        fn as_surface(&self) -> Option<&dyn WidgetSurface> {
+            Some(self)
+        }
+        fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+            for child in &self.children {
+                visitor(child.as_ref());
+            }
+        }
+        fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+            for child in &mut self.children {
+                visitor(child.as_mut());
+            }
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+        fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+            crate::widgets::widget::WidgetInvalidation::Clean
+        }
+    }
+
+    impl WidgetSurface for HitNode {
+        fn children_translation(&self) -> Vec2 {
+            self.translation
+        }
+    }
+
+    fn rect(min_x: f32, min_y: f32, max_x: f32, max_y: f32) -> Rect {
+        Rect::from_min_max(Vec2::new(min_x, min_y), Vec2::new(max_x, max_y))
+    }
+
+    fn result(root: &HitNode, x: f32, y: f32) -> HitResult {
+        hit_result(root, Vec2::new(x, y), Vec2::ZERO, false, false, None)
+    }
+
+    #[test]
+    fn nested_containers_return_root_to_leaf_path() {
+        let leaf = HitNode::new(rect(10.0, 10.0, 30.0, 30.0));
+        let leaf_id = leaf.id;
+        let middle = HitNode::new(rect(5.0, 5.0, 60.0, 60.0)).child(leaf);
+        let middle_id = middle.id;
+        let root = HitNode::new(rect(0.0, 0.0, 100.0, 100.0)).child(middle);
+        let root_id = root.id;
+
+        assert!(
+            matches!(result(&root, 20.0, 20.0), HitResult::Target(path) if path == vec![root_id, middle_id, leaf_id])
+        );
+        // 落在中间容器但不在叶子上时，命中中间容器自身。
+        assert!(
+            matches!(result(&root, 50.0, 50.0), HitResult::Target(path) if path == vec![root_id, middle_id])
+        );
+        // 只落在根上时命中根。
+        assert!(
+            matches!(result(&root, 90.0, 90.0), HitResult::Target(path) if path == vec![root_id])
+        );
+        // 根之外未命中。
+        assert!(matches!(result(&root, 150.0, 10.0), HitResult::Miss));
+    }
+
+    #[test]
+    fn later_overlapping_sibling_overrides_earlier_one_and_misses_keep_best() {
+        let earlier = HitNode::new(rect(0.0, 0.0, 40.0, 40.0))
+            .child(HitNode::new(rect(0.0, 0.0, 20.0, 20.0)));
+        let earlier_id = earlier.id;
+        let earlier_leaf = earlier.children[0].id();
+        let later = HitNode::new(rect(10.0, 10.0, 60.0, 60.0));
+        let later_id = later.id;
+        let trailing_miss = HitNode::new(rect(80.0, 80.0, 90.0, 90.0));
+        let root = HitNode::new(rect(0.0, 0.0, 100.0, 100.0))
+            .child(earlier)
+            .child(later)
+            .child(trailing_miss);
+        let root_id = root.id;
+
+        // 重叠区域由后出现的兄弟获得。
+        assert!(
+            matches!(result(&root, 15.0, 15.0), HitResult::Target(path) if path == vec![root_id, later_id])
+        );
+        // 只在先前兄弟内的点仍命中先前兄弟及其子节点。
+        assert!(
+            matches!(result(&root, 5.0, 5.0), HitResult::Target(path) if path == vec![root_id, earlier_id, earlier_leaf])
+        );
+        // 后面的兄弟未命中时保留先前的最佳路径。
+        assert!(
+            matches!(result(&root, 50.0, 50.0), HitResult::Target(path) if path == vec![root_id, later_id])
+        );
+    }
+
+    #[test]
+    fn blocked_child_clears_earlier_hit_unless_later_sibling_hits() {
+        let earlier = HitNode::new(rect(0.0, 0.0, 50.0, 50.0));
+        let earlier_id = earlier.id;
+        let disabled =
+            HitNode::new(rect(10.0, 10.0, 60.0, 60.0)).with(|policy| policy.enabled = false);
+        let later = HitNode::new(rect(40.0, 40.0, 70.0, 70.0));
+        let later_id = later.id;
+        let blocker = HitNode::new(rect(0.0, 0.0, 100.0, 100.0))
+            .with(|policy| policy.blocks_disabled_descendants = true)
+            .child(earlier)
+            .child(disabled)
+            .child(later);
+        let blocker_id = blocker.id;
+
+        // 禁用且阻断后代的子节点清除先前命中，结果为阻断而不是穿透到容器。
+        assert!(matches!(result(&blocker, 20.0, 20.0), HitResult::Blocked));
+        assert!(hit_test_path(&blocker, Vec2::new(20.0, 20.0)).is_none());
+        // 阻断之后出现的兄弟命中会覆盖阻断。
+        assert!(
+            matches!(result(&blocker, 45.0, 45.0), HitResult::Target(path) if path == vec![blocker_id, later_id])
+        );
+        // 阻断子节点之外仍命中先前兄弟。
+        assert!(
+            matches!(result(&blocker, 5.0, 5.0), HitResult::Target(path) if path == vec![blocker_id, earlier_id])
+        );
+
+        // 阻断向上传播穿过中间容器。
+        let nested_disabled =
+            HitNode::new(rect(10.0, 10.0, 60.0, 60.0)).with(|policy| policy.enabled = false);
+        let middle = HitNode::new(rect(0.0, 0.0, 80.0, 80.0)).child(nested_disabled);
+        let outer = HitNode::new(rect(0.0, 0.0, 100.0, 100.0))
+            .with(|policy| policy.blocks_disabled_descendants = true)
+            .child(HitNode::new(rect(0.0, 0.0, 50.0, 50.0)))
+            .child(middle);
+        assert!(matches!(result(&outer, 20.0, 20.0), HitResult::Blocked));
+    }
+
+    #[test]
+    fn disabled_without_blocking_is_skipped_and_children_only_does_not_fall_back_to_self() {
+        let disabled =
+            HitNode::new(rect(10.0, 10.0, 60.0, 60.0)).with(|policy| policy.enabled = false);
+        let root = HitNode::new(rect(0.0, 0.0, 100.0, 100.0)).child(disabled);
+        let root_id = root.id;
+        // 未开启阻断时，禁用子节点视为未命中，回退到父节点自身。
+        assert!(
+            matches!(result(&root, 20.0, 20.0), HitResult::Target(path) if path == vec![root_id])
+        );
+
+        let pass_leaf = HitNode::new(rect(10.0, 10.0, 30.0, 30.0));
+        let pass_leaf_id = pass_leaf.id;
+        let children_only = HitNode::new(rect(0.0, 0.0, 100.0, 100.0))
+            .with(|policy| policy.hit_test_behavior = HitTestBehavior::ChildrenOnly)
+            .child(pass_leaf);
+        let children_only_id = children_only.id;
+        assert!(
+            matches!(result(&children_only, 20.0, 20.0), HitResult::Target(path) if path == vec![children_only_id, pass_leaf_id])
+        );
+        // ChildrenOnly 容器在子节点都未命中时整体未命中。
+        assert!(matches!(
+            result(&children_only, 70.0, 70.0),
+            HitResult::Miss
+        ));
+
+        // ChildrenOnly 的未命中不会覆盖同级先前命中，也不会退化为命中自身。
+        let under = HitNode::new(rect(0.0, 0.0, 100.0, 100.0));
+        let under_id = under.id;
+        let overlay = HitNode::new(rect(0.0, 0.0, 100.0, 100.0))
+            .with(|policy| policy.hit_test_behavior = HitTestBehavior::ChildrenOnly)
+            .child(HitNode::new(rect(10.0, 10.0, 30.0, 30.0)));
+        let overlay_leaf = overlay.children[0].id();
+        let overlay_id = overlay.id;
+        let stack = HitNode::new(rect(0.0, 0.0, 100.0, 100.0))
+            .with(|policy| policy.hit_test_behavior = HitTestBehavior::ChildrenOnly)
+            .child(under)
+            .child(overlay);
+        let stack_id = stack.id;
+        assert!(
+            matches!(result(&stack, 70.0, 70.0), HitResult::Target(path) if path == vec![stack_id, under_id])
+        );
+        assert!(
+            matches!(result(&stack, 20.0, 20.0), HitResult::Target(path) if path == vec![stack_id, overlay_id, overlay_leaf])
+        );
+    }
+
+    #[test]
+    fn children_translation_is_applied_to_descendants() {
+        let mut leaf = HitNode::new(rect(10.0, 60.0, 30.0, 80.0));
+        leaf.translation = Vec2::ZERO;
+        let leaf_id = leaf.id;
+        let mut scroll = HitNode::new(rect(0.0, 0.0, 100.0, 100.0)).child(leaf);
+        scroll.translation = Vec2::new(0.0, -50.0);
+        let scroll_id = scroll.id;
+        // 子节点局部坐标 60..80 经 -50 平移后显示在 10..30。
+        assert!(
+            matches!(result(&scroll, 20.0, 20.0), HitResult::Target(path) if path == vec![scroll_id, leaf_id])
+        );
+        assert!(
+            matches!(result(&scroll, 20.0, 70.0), HitResult::Target(path) if path == vec![scroll_id])
+        );
     }
 }

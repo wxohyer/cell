@@ -1,5 +1,6 @@
 //! 附着在目标控件附近的临时浮层。
 
+use crate::geometry::rect_contains;
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -379,10 +380,6 @@ impl Default for PopoverStyle {
     fn default() -> Self {
         Self::from_theme(&Theme::default())
     }
-}
-
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
 impl Popover {

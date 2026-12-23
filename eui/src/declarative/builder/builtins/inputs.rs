@@ -684,13 +684,13 @@ impl Builder<'_> {
             },
         );
         group.set_semantics_label(property(element, style, "semantics-label").map(str::to_owned));
-        if let Some(value) = property(element, style, "value") {
-            if !group.set_value(Some(crate::UiSelectionKey::Text(value.to_owned()))) {
-                return Err(build_error(
-                    element,
-                    "RadioGroup value must name an existing Item key",
-                ));
-            }
+        if let Some(value) = property(element, style, "value")
+            && !group.set_value(Some(crate::UiSelectionKey::Text(value.to_owned())))
+        {
+            return Err(build_error(
+                element,
+                "RadioGroup value must name an existing Item key",
+            ));
         }
         Ok(group)
     }

@@ -394,10 +394,10 @@ impl crate::widgets::widget::BoundedSemanticsWidget for SizeBox {
         }
     }
     fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
-        if index == 0 {
-            if let Some(child) = &mut self.child {
-                return Some(child.as_mut());
-            }
+        if index == 0
+            && let Some(child) = &mut self.child
+        {
+            return Some(child.as_mut());
         }
         None
     }

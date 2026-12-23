@@ -1236,11 +1236,11 @@ impl Widget for Collapse {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if {
-                self.items
-                    .iter()
-                    .any(|item| item.trigger != CollapseTrigger::Disabled)
-            } {
+            focus_policy: if self
+                .items
+                .iter()
+                .any(|item| item.trigger != CollapseTrigger::Disabled)
+            {
                 crate::widgets::widget::FocusPolicy::Strong
             } else {
                 crate::widgets::widget::FocusPolicy::None
@@ -1396,7 +1396,7 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Collapse {
     }
     fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
         let item = self.items.get(index / 2)?;
-        if index % 2 == 0 {
+        if index.is_multiple_of(2) {
             item.header_extra.as_deref()
         } else if item.motion.value() > 0.0 {
             Some(item.content.as_ref())
@@ -1406,7 +1406,7 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Collapse {
     }
     fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {
         let item = self.items.get_mut(index / 2)?;
-        if index % 2 == 0 {
+        if index.is_multiple_of(2) {
             item.header_extra
                 .as_mut()
                 .map(|extra| extra.as_mut() as &mut dyn Widget)
@@ -1417,7 +1417,7 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Collapse {
         }
     }
     fn bounded_semantics_child_clip(&self, index: usize) -> Option<Rect> {
-        if index % 2 == 0 {
+        if index.is_multiple_of(2) {
             return None;
         }
         let body = self.items.get(index / 2)?.body_bounds;

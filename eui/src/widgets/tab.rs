@@ -2,6 +2,7 @@
 
 //! 标签页控件：维护页面集合和当前活动页面。
 
+use crate::geometry::rect_contains;
 use crate::widgets::widget::WidgetSurface;
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
@@ -387,11 +388,6 @@ impl Default for TabView {
         Self::new()
     }
 }
-
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
-
 
 mod view_methods;
 mod widget_impl;

@@ -1,6 +1,5 @@
 //! 具有稳定条目身份和受约束布局的即时单选控件。
 
-use crate::widgets::widget::WidgetSurface;
 use super::{
     UiAction, UiActionKind, UiActionValue, UiSelectionKey,
     visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
@@ -10,6 +9,7 @@ use super::{
         WidgetInvalidation, WidgetSemantics, WidgetUpdate, estimate_text_size_with_options,
     },
 };
+use crate::widgets::widget::WidgetSurface;
 use crate::{
     FontRequest, FontRole, IconRef, TextLayoutOptions,
     motion::{InteractionMotion, MotionTheme, SelectionPositionMotion, TransitionSpec},
@@ -717,7 +717,7 @@ impl SegmentedControl {
             .collect();
         let (mut lo, mut hi) = (0, boundaries.len().saturating_sub(1));
         while lo < hi {
-            let mid = (lo + hi + 1) / 2;
+            let mid = (lo + hi).div_ceil(2);
             if self
                 .text_size(&format!("{}{suffix}", &text[..boundaries[mid]]))
                 .x
@@ -914,120 +914,78 @@ impl SegmentedControl {
             self.style.rounding
         }
     }
-}
 
-impl Widget for SegmentedControl {
-    fn id(&self) -> WidgetId {
-        self.id
-    }
-    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
-        if let UiEventKind::Frame { delta_seconds } = &event.kind {
-            let dt = if delta_seconds.is_finite() {
-                delta_seconds.max(0.)
+    /// 处理目标阶段的主指针事件：悬停、按下捕获、抬起提交与取消。
+    fn handle_pointer_event(&mut self, ctx: &mut EventContext<'_>, p: &super::PointerEvent) {
+        if p.button != super::PointerButton::Primary {
+            return;
+        }
+        let target = self.item_at(p.position).filter(|id| self.item_enabled(*id));
+        ctx.set_cursor_icon(
+            if self.enabled
+                && target.is_some()
+                && !matches!(p.kind, PointerEventKind::Cancel | PointerEventKind::Leave)
+            {
+                crate::CursorIcon::Pointer
             } else {
-                0.
-            };
-            self.advance_motion(dt, ctx.motion_theme());
-            return;
-        }
-        if ctx.phase() != UiEventPhase::Target {
-            return;
-        }
-        if let UiEventKind::KeyState {
-            key: input::UiInputKey::Space,
-            pressed: true,
-            repeat,
-            ..
-        } = &event.kind
-        {
-            self.key_repeat = *repeat;
-            return;
-        }
-        let repeat = if matches!(event.kind, UiEventKind::Key(_)) {
-            std::mem::take(&mut self.key_repeat)
-        } else {
-            false
-        };
-        if let UiEventKind::Focus(focus) = &event.kind {
-            self.focused = focus.kind == UiFocusEventKind::In;
-            self.focus_visible = self.focused && focus.origin == super::FocusOrigin::Keyboard;
-            if self.focused {
-                self.cursor = self.pressed.or_else(|| self.default_cursor());
-            } else {
-                self.retire_press();
-                self.cursor = None;
-                ctx.release_pointer();
-            }
-            self.dirty = true;
-            return;
-        }
-        if let UiEventKind::Pointer(p) = &event.kind {
-            if p.button != super::PointerButton::Primary {
-                return;
-            }
-            let target = self.item_at(p.position).filter(|id| self.item_enabled(*id));
-            ctx.set_cursor_icon(
-                if self.enabled
-                    && target.is_some()
-                    && !matches!(p.kind, PointerEventKind::Cancel | PointerEventKind::Leave)
-                {
-                    crate::CursorIcon::Pointer
-                } else {
-                    crate::CursorIcon::Default
-                },
-            );
-            if !self.enabled {
-                self.retire_press();
-                ctx.release_pointer();
-                return;
-            }
-            match p.kind {
-                PointerEventKind::Down => {
-                    self.retire_press();
-                    self.update_hovered(p.position);
-                    if let Some(id) = target {
-                        self.pressed = Some(id);
-                        self.cursor = Some(id);
-                        self.dirty = true;
-                        ctx.capture_pointer();
-                        ctx.request_focus();
-                        ctx.request_paint();
-                    }
-                }
-                PointerEventKind::Move | PointerEventKind::Enter => {
-                    if self.update_hovered(p.position) {
-                        ctx.request_paint();
-                    }
-                }
-                PointerEventKind::Leave => {
-                    self.hovered = None;
-                    self.dirty = true;
-                    ctx.request_paint();
-                }
-                PointerEventKind::Up => {
-                    let pressed = self.pressed.take();
-                    self.update_hovered(p.position);
-                    ctx.release_pointer();
-                    if let Some(id) = pressed.filter(|id| Some(*id) == target) {
-                        self.emit_select(ctx, id);
-                    }
-                    self.dirty = true;
-                    ctx.request_paint();
-                }
-                PointerEventKind::Cancel => {
-                    self.retire_press();
-                    self.hovered = None;
-                    ctx.release_pointer();
-                    ctx.request_paint();
-                }
-            }
-            return;
-        }
+                crate::CursorIcon::Default
+            },
+        );
         if !self.enabled {
             self.retire_press();
+            ctx.release_pointer();
             return;
         }
-        let focused = self.focused || ctx.is_focused();
+        match p.kind {
+            PointerEventKind::Down => {
+                self.retire_press();
+                self.update_hovered(p.position);
+                if let Some(id) = target {
+                    self.pressed = Some(id);
+                    self.cursor = Some(id);
+                    self.dirty = true;
+                    ctx.capture_pointer();
+                    ctx.request_focus();
+                    ctx.request_paint();
+                }
+            }
+            PointerEventKind::Move | PointerEventKind::Enter => {
+                if self.update_hovered(p.position) {
+                    ctx.request_paint();
+                }
+            }
+            PointerEventKind::Leave => {
+                self.hovered = None;
+                self.dirty = true;
+                ctx.request_paint();
+            }
+            PointerEventKind::Up => {
+                let pressed = self.pressed.take();
+                self.update_hovered(p.position);
+                ctx.release_pointer();
+                if let Some(id) = pressed.filter(|id| Some(*id) == target) {
+                    self.emit_select(ctx, id);
+                }
+                self.dirty = true;
+                ctx.request_paint();
+            }
+            PointerEventKind::Cancel => {
+                self.retire_press();
+                self.hovered = None;
+                ctx.release_pointer();
+                ctx.request_paint();
+            }
+        }
+    }
+
+    /// 处理目标阶段的键盘事件：Escape 取消、方向键移动并选择、空格按下与释放提交。
+    fn handle_key_event(
+        &mut self,
+        ctx: &mut EventContext<'_>,
+        event: &UiEvent,
+        focused: bool,
+        repeat: bool,
+    ) {
         match &event.kind {
             UiEventKind::Key(key) if key.key == UiKey::Escape => {
                 if self.pressed.is_some() || self.space_pressed.is_some() {
@@ -1081,6 +1039,64 @@ impl Widget for SegmentedControl {
             }
             _ => {}
         }
+    }
+}
+
+impl Widget for SegmentedControl {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if let UiEventKind::Frame { delta_seconds } = &event.kind {
+            let dt = if delta_seconds.is_finite() {
+                delta_seconds.max(0.)
+            } else {
+                0.
+            };
+            self.advance_motion(dt, ctx.motion_theme());
+            return;
+        }
+        if ctx.phase() != UiEventPhase::Target {
+            return;
+        }
+        if let UiEventKind::KeyState {
+            key: input::UiInputKey::Space,
+            pressed: true,
+            repeat,
+            ..
+        } = &event.kind
+        {
+            self.key_repeat = *repeat;
+            return;
+        }
+        let repeat = if matches!(event.kind, UiEventKind::Key(_)) {
+            std::mem::take(&mut self.key_repeat)
+        } else {
+            false
+        };
+        if let UiEventKind::Focus(focus) = &event.kind {
+            self.focused = focus.kind == UiFocusEventKind::In;
+            self.focus_visible = self.focused && focus.origin == super::FocusOrigin::Keyboard;
+            if self.focused {
+                self.cursor = self.pressed.or_else(|| self.default_cursor());
+            } else {
+                self.retire_press();
+                self.cursor = None;
+                ctx.release_pointer();
+            }
+            self.dirty = true;
+            return;
+        }
+        if let UiEventKind::Pointer(p) = &event.kind {
+            self.handle_pointer_event(ctx, p);
+            return;
+        }
+        if !self.enabled {
+            self.retire_press();
+            return;
+        }
+        let focused = self.focused || ctx.is_focused();
+        self.handle_key_event(ctx, event, focused, repeat);
     }
     fn preferred_size(&self) -> Vec2 {
         self.compute_preferred()
@@ -1205,53 +1221,51 @@ impl Widget for SegmentedControl {
             }
             if let (Some(text), Some(origin)) =
                 (self.display_labels.get(i), self.text_origins.get(i))
+                && !text.is_empty()
             {
-                if !text.is_empty() {
-                    let mut layout = renderer.layout_text_with_request(
-                        text,
-                        self.style.font_size,
-                        *origin,
-                        None,
-                        &FontRequest::role(FontRole::Ui),
-                    );
-                    if let Some(first) = layout.glyphs.first() {
-                        let (mut lo, mut hi) = (first.rect.min.y, first.rect.max.y);
-                        for g in &layout.glyphs {
-                            lo = lo.min(g.rect.min.y);
-                            hi = hi.max(g.rect.max.y);
-                        }
-                        let dy = (rect.min.y + rect.max.y - lo - hi) * 0.5;
-                        for g in &mut layout.glyphs {
-                            g.rect.min.y += dy;
-                            g.rect.max.y += dy;
-                        }
-                        layout.origin.y += dy;
-                        layout.bounds.min.y += dy;
-                        layout.bounds.max.y += dy;
+                let mut layout = renderer.layout_text_with_request(
+                    text,
+                    self.style.font_size,
+                    *origin,
+                    None,
+                    &FontRequest::role(FontRole::Ui),
+                );
+                if let Some(first) = layout.glyphs.first() {
+                    let (mut lo, mut hi) = (first.rect.min.y, first.rect.max.y);
+                    for g in &layout.glyphs {
+                        lo = lo.min(g.rect.min.y);
+                        hi = hi.max(g.rect.max.y);
                     }
-                    let _ = renderer.draw_text_layout(&layout, color);
+                    let dy = (rect.min.y + rect.max.y - lo - hi) * 0.5;
+                    for g in &mut layout.glyphs {
+                        g.rect.min.y += dy;
+                        g.rect.max.y += dy;
+                    }
+                    layout.origin.y += dy;
+                    layout.bounds.min.y += dy;
+                    layout.bounds.max.y += dy;
                 }
+                let _ = renderer.draw_text_layout(&layout, color);
             }
             renderer.pop_clip();
         }
         renderer.pop_clip();
-        if self.enabled && self.focus_visible && self.interaction_motion.focus() > 0. {
-            if let Some(rect) = self.cursor.and_then(|id| self.segment_bounds(id)) {
-                let amount = positive(self.style.focus_ring_gap)
-                    + positive(self.style.focus_ring_width) * 0.5;
-                renderer.draw_rounded_rect_aa(
-                    expand_rect(rect, amount),
-                    expand_radii(self.radii(rect, true), amount),
-                    None,
-                    Some(StrokeStyle::new(
-                        multiply_alpha(
-                            self.style.focus_ring_color,
-                            self.interaction_motion.focus(),
-                        ),
-                        self.style.focus_ring_width,
-                    )),
-                );
-            }
+        if self.enabled
+            && self.focus_visible
+            && self.interaction_motion.focus() > 0.
+            && let Some(rect) = self.cursor.and_then(|id| self.segment_bounds(id))
+        {
+            let amount =
+                positive(self.style.focus_ring_gap) + positive(self.style.focus_ring_width) * 0.5;
+            renderer.draw_rounded_rect_aa(
+                expand_rect(rect, amount),
+                expand_radii(self.radii(rect, true), amount),
+                None,
+                Some(StrokeStyle::new(
+                    multiply_alpha(self.style.focus_ring_color, self.interaction_motion.focus()),
+                    self.style.focus_ring_width,
+                )),
+            );
         }
     }
     fn invalidation(&self) -> WidgetInvalidation {
@@ -1284,23 +1298,27 @@ impl Widget for SegmentedControl {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if self.enabled && self.segments.iter().any(|s| s.enabled) { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if self.enabled && self.segments.iter().any(|s| s.enabled) {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             enabled: self.enabled,
             layout_support: crate::layout::LayoutSupport::Slot,
             needs_frame: {
-
-        self.interaction_motion.is_active()
-            || self.selection_motion.is_active()
-            || self.indicator_target != self.target_indicator_bounds()
-    
-},
+                self.interaction_motion.is_active()
+                    || self.selection_motion.is_active()
+                    || self.indicator_target != self.target_indicator_bounds()
+            },
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
     }
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
-    fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
     fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {

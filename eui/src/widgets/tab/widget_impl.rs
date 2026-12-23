@@ -552,13 +552,14 @@ impl Widget for TabView {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
-            focus_policy: if {
-
-        self.enabled
-            && self.tab_bar_visibility == TabBarVisibility::Visible
-            && self.pages.iter().any(|page| page.enabled)
-    
-} { crate::widgets::widget::FocusPolicy::Strong } else { crate::widgets::widget::FocusPolicy::None },
+            focus_policy: if self.enabled
+                && self.tab_bar_visibility == TabBarVisibility::Visible
+                && self.pages.iter().any(|page| page.enabled)
+            {
+                crate::widgets::widget::FocusPolicy::Strong
+            } else {
+                crate::widgets::widget::FocusPolicy::None
+            },
             enabled: self.enabled,
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }

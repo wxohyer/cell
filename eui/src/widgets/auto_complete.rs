@@ -1,5 +1,6 @@
 //! 自由文本输入框，建议弹层内容由应用控制。
 
+use crate::geometry::{place_popup_below_or_flip_above, rect_contains};
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -441,14 +442,13 @@ impl AutoComplete {
             self.input.bounds().max.y + self.style.popup_gap,
         );
         if let Some(viewport) = self.available_bounds {
-            if min.y + height > viewport.max.y
-                && self.input.bounds().min.y - self.style.popup_gap - height >= viewport.min.y
-            {
-                min.y = self.input.bounds().min.y - self.style.popup_gap - height;
-            }
-            min.x = min
-                .x
-                .clamp(viewport.min.x, (viewport.max.x - width).max(viewport.min.x));
+            min = place_popup_below_or_flip_above(
+                self.input.bounds(),
+                min,
+                Vec2::new(width, height),
+                self.style.popup_gap,
+                viewport,
+            );
         }
         self.popup_bounds = Rect::from_min_max(min, min + Vec2::new(width, height));
         self.refresh_option_geometry();
@@ -872,10 +872,6 @@ impl crate::widgets::widget::BoundedSemanticsWidget for AutoComplete {
 
 fn zero_rect() -> Rect {
     Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
-}
-
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
 fn with_alpha(color: Color32, alpha: u8) -> Color32 {

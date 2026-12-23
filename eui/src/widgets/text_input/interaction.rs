@@ -574,7 +574,7 @@ impl TextInput {
         origin: Vec2,
     ) -> EditingGeometry {
         EditingGeometry {
-            text: self.display_text(&self.model.text),
+            text: self.display_text(&self.model.text).into_owned(),
             source: self.model.text.clone(),
             masked: self.model.password && !self.model.password_visible.get(),
             font_size: self.style.font_size,

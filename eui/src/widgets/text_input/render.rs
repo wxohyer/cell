@@ -175,7 +175,7 @@ impl TextInput {
         });
         let source_text = composition.as_deref().unwrap_or(&self.model.text);
         let display = self.display_text(source_text);
-        let visual_text = display.as_str();
+        let visual_text = &*display;
         let Ok((base_layout, base_origin)) =
             self.layout_text_at_field(renderer, visual_text, available_width)
         else {

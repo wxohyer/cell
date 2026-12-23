@@ -100,7 +100,7 @@ impl ProjectController {
             .map(|session| session.manifest().project_id)
     }
 
-    pub fn current_project_revision(&self) -> Option<ProjectRevision> {
+    pub fn current_project_revision(&self) -> Option<cell_project::ProjectRevision> {
         self.session
             .as_ref()
             .and_then(|session| session.current_project_revision().ok())

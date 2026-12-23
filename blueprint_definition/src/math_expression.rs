@@ -1807,11 +1807,17 @@ mod tests {
     #[test]
     fn parses_moderately_nested_procedural_expressions_without_false_depth_error() {
         for expr in [
-            "max(abs(h - 2), abs(k + 1)) + select(sign(abs(a) - 0.05) + 1, 0, 99)",
+            "max(abs(h - 2), abs(k + 1)) + select(sign(abs(a) - 0.05) + 1 > 0, 0, 99)",
             "min((-b - sqrt(max(d, 0))) / (2 * a), (-b + sqrt(max(d, 0))) / (2 * a))",
         ] {
             assert!(MathExpression::parse(expr).is_ok(), "should parse: {expr}");
         }
+        // Even the type-invalid variant reported by users must fail on type check, not depth.
+        let type_err = MathExpression::parse(
+            "max(abs(h - 2), abs(k + 1)) + select(sign(abs(a) - 0.05) + 1, 0, 99)",
+        )
+        .unwrap_err();
+        assert!(!type_err.contains("嵌套过深"), "unexpected depth error: {type_err}");
         let val = eval_num(
             "min((-b - sqrt(max(d, 0))) / (2 * a), (-b + sqrt(max(d, 0))) / (2 * a))",
             &[("a", 1.0), ("b", -2.0), ("d", 16.0)],

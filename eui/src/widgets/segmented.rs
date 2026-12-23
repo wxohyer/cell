@@ -66,14 +66,15 @@ impl SegmentedSize {
         }
     }
     fn apply(self, style: &mut SegmentedStyle) {
-        let (height, font, padding) = match self {
-            Self::Small => (24., 14., 8.),
-            Self::Medium => (32., 14., 12.),
-            Self::Large => (40., 16., 12.),
+        let (height, font, padding, inset) = match self {
+            // 14px 文字行高约 21px，Small 只能留 1px 上下内边距。
+            Self::Small => (24., 14., 8., 1.),
+            Self::Medium => (32., 14., 12., 2.),
+            Self::Large => (40., 16., 12., 2.),
         };
         style.min_size = Vec2::new(0., height);
         style.min_segment_size = Vec2::new(0., height - 4.);
-        style.control_padding = Vec2::splat(2.);
+        style.control_padding = Vec2::new(2., inset);
         style.segment_padding = Vec2::new(padding, 0.);
         style.font_size = font;
         style.icon_size = font;

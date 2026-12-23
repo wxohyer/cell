@@ -11,60 +11,124 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="函数绘图"/>
           <Label class="page-title-en" text="Plot"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Label class="status-pill-ready" text="核心"/>
         </HBox>
-        <Label class="page-subtitle" text="由 eui_components::Plot 提供的高性能二维函数绘图控件，支持自适应采样、平滑缩放平移、多曲线对比与坐标刻度模式切换。"/>
+        <Label class="page-subtitle" text="Desmos 式函数绘图工作台：实时公式 + 参数滑杆 + 虚线基准层 + 关键点标注联动，全部由原生 eui_components::Plot 驱动。"/>
+        <WrapBox class="meta-row">
+          <Label class="meta-chip" text="来源 eui_components"/>
+          <Label class="meta-chip" text="PlotLineStyle::Dashed"/>
+          <Label class="meta-chip" text="PlotAnnotation 顶点与零点"/>
+          <Label class="meta-chip" text="明暗双主题"/>
+        </WrapBox>
       </VBox>
 
-      <Frame class="when-to-use-card">
-        <VBox class="when-to-use-body">
-          <Label class="demo-card-title" text="何时使用"/>
-          <Label class="muted-text" text="• 函数表达式可视化、动画缓动曲线调试、物理/信号响应监控与多曲线对比。"/>
-          <Label class="muted-text" text="• 通过 eui_components::register_declarative_factories 注册后即可直接在 XML 中书写 &lt;Plot/&gt;。"/>
-        </VBox>
-      </Frame>
+      <!-- 5 Pedagogical Preset Chips matching prototype -->
+      <WrapBox class="plot-presets-row">
+        <Button type="primary" size="small" text="开口向上" on-click="plot:quad:up"/>
+        <Button type="default" size="small" text="开口向下" on-click="plot:quad:down"/>
+        <Button type="default" size="small" text="完全平方 (Δ=0)" on-click="plot:quad:tangent"/>
+        <Button type="default" size="small" text="无实根 (Δ&lt;0)" on-click="plot:quad:none"/>
+        <Button type="default" size="small" text="退化为直线 (a=0)" on-click="plot:quad:linear"/>
+        <Button type="dashed" size="small" text="重置视口" on-click="plot:quad:reset"/>
+      </WrapBox>
 
-      <Label class="section-heading" text="代码演示"/>
+      <!-- Desmos-style Split Workbench -->
       <SizeBox class="demo-card-wide">
         <Frame class="demo-card">
           <VBox class="demo-card-inner">
-            <VBox class="demo-card-header">
-              <Label class="demo-card-title" text="交互式多曲线函数舞台"/>
-              <Label class="demo-card-desc" text="支持鼠标滚轮缩放、左键拖拽平移；使用下方预设按钮、频率滑块与刻度开关实时调整曲线。"/>
-            </VBox>
-            <VBox class="demo-stage">
-              <HBox class="demo-row">
-                <Button type="primary" size="small" text="三角谐波" on-click="plot:main:harmonic"/>
-                <Button type="default" size="small" text="阻尼振荡" on-click="plot:main:damped"/>
-                <Button type="default" size="small" text="高斯与导数" on-click="plot:main:gaussian"/>
-                <Button type="dashed" size="small" text="重置视口" on-click="plot:main:reset"/>
-                <Switch size="small" checked-text="轴刻度" unchecked-text="框刻度" bind="demo.plot.tick_axes"/>
-              </HBox>
-              <HBox class="demo-row">
-                <Label class="muted-text" text="频率参数 ω："/>
-                <Slider class="slider-demo" min="0.5" max="4.0" step="0.1" bind="demo.plot.freq"/>
-                <Label class="demo-state-readout" bind="demo.plot.readout"/>
-              </HBox>
-              <SizeBox height="320">
-                <Plot id="demo-main-plot" tick-placement="axes"/>
-              </SizeBox>
-            </VBox>
-            <HBox class="demo-footer">
-              <Label class="muted-text" text="当前曲线自动适配 Light / Dark 主题底色与网格线"/>
-              <Button type="text" size="small" text="复制 XML" on-click="copy:plot-basic"/>
+            <HBox class="plot-workbench">
+              <VBox class="plot-panel">
+                <Frame class="plot-expr-card">
+                  <VBox class="swatch-col">
+                    <HBox class="plot-expr-row">
+                      <SizeBox width="10" height="10">
+                        <Frame class="plot-swatch-dot"><Label text=""/></Frame>
+                      </SizeBox>
+                      <Label class="demo-card-title" text="当前抛物线"/>
+                    </HBox>
+                    <MathFormula id="plot-quad-formula" bind="demo.plot.latex" font-size="16" display="true"/>
+                  </VBox>
+                </Frame>
+
+                <VBox class="swatch-col">
+                  <HBox class="plot-param-row">
+                    <Label class="muted-text" text="a · 二次项系数"/>
+                    <Label class="plot-param-val" bind="demo.plot.a_val"/>
+                  </HBox>
+                  <Slider class="plot-param-slider" min="-3.0" max="3.0" step="0.1" bind="demo.plot.a"/>
+                </VBox>
+
+                <VBox class="swatch-col">
+                  <HBox class="plot-param-row">
+                    <Label class="muted-text" text="b · 一次项系数"/>
+                    <Label class="plot-param-val" bind="demo.plot.b_val"/>
+                  </HBox>
+                  <Slider class="plot-param-slider" min="-6.0" max="6.0" step="0.2" bind="demo.plot.b"/>
+                </VBox>
+
+                <VBox class="swatch-col">
+                  <HBox class="plot-param-row">
+                    <Label class="muted-text" text="c · 常数项"/>
+                    <Label class="plot-param-val" bind="demo.plot.c_val"/>
+                  </HBox>
+                  <Slider class="plot-param-slider" min="-6.0" max="6.0" step="0.2" bind="demo.plot.c"/>
+                </VBox>
+
+                <WrapBox class="demo-wrap">
+                  <Checkbox text="基准线" bind="demo.plot.show_ref"/>
+                  <Checkbox text="关键点" bind="demo.plot.show_kp"/>
+                  <Checkbox text="轴刻度" bind="demo.plot.tick_axes"/>
+                </WrapBox>
+
+                <Divider orientation="horizontal"/>
+
+                <VBox class="plot-readout-box">
+                  <HBox class="plot-stat-line">
+                    <Label class="plot-stat-key" text="开口方向"/>
+                    <Label class="plot-stat-val" bind="demo.plot.opening"/>
+                  </HBox>
+                  <HBox class="plot-stat-line">
+                    <Label class="plot-stat-key" text="顶点 (h, k)"/>
+                    <Label class="plot-stat-val" bind="demo.plot.vertex"/>
+                  </HBox>
+                  <HBox class="plot-stat-line">
+                    <Label class="plot-stat-key" text="判别式 Δ"/>
+                    <Label class="plot-stat-val" bind="demo.plot.disc"/>
+                  </HBox>
+                  <HBox class="plot-stat-line">
+                    <Label class="plot-stat-key" text="实根 x₁, x₂"/>
+                    <Label class="plot-stat-val" bind="demo.plot.roots"/>
+                  </HBox>
+                </VBox>
+              </VBox>
+
+              <VBox class="plot-canvas-wrap">
+                <SizeBox width="706" height="440">
+                  <Plot id="demo-main-plot" tick-placement="axes" curve-width="3.0"/>
+                </SizeBox>
+              </VBox>
             </HBox>
-            <Collapse class="code-collapse" accordion="false" bordered="false">
-              <CollapseItem key="code-plot-basic" label="查看代码" extra="XML / Rust">
-                <TabView class="code-tabs" selected="0">
-                  <Tab key="xml" title="XML">
-                    <Label class="code-block" text="&lt;SizeBox height=&quot;320&quot;&gt;&#10;  &lt;Plot id=&quot;demo-main-plot&quot; tick-placement=&quot;axes&quot;/&gt;&#10;&lt;/SizeBox&gt;"/>
-                  </Tab>
-                  <Tab key="rust" title="Rust">
-                    <Label class="code-block" text="eui_components::register_declarative_factories(&amp;mut factories)?;&#10;plot.set_function(&quot;f&quot;, &quot;sin(ωx)&quot;, color, move |x| Sample::from_finite((w * x).sin()))?;"/>
-                  </Tab>
-                </TabView>
-              </CollapseItem>
-            </Collapse>
+
+            <Divider orientation="horizontal"/>
+
+            <VBox class="demo-card-info">
+              <HBox class="demo-footer">
+                <Label class="demo-state-readout" bind="demo.plot.readout"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:plot-basic"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-plot-basic" label="查看代码" extra="代码">
+                  <TabView class="code-tabs" selected="0">
+                    <Tab key="xml" title="XML">
+                      <Label class="code-block" text="&lt;Plot id=&quot;demo-main-plot&quot; tick-placement=&quot;axes&quot; curve-width=&quot;3.0&quot; show-range-pill=&quot;true&quot;/&gt;"/>
+                    </Tab>
+                    <Tab key="rust" title="Rust">
+                      <Label class="code-block" text="plot.set_series_style(&quot;ref&quot;, Some(1.6), PlotLineStyle::Dashed)?;&#10;plot.set_annotations(vec![PlotAnnotation::Point { position, label, color }])?;"/>
+                    </Tab>
+                  </TabView>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
           </VBox>
         </Frame>
       </SizeBox>
@@ -73,10 +137,10 @@
       <Frame class="api-card">
         <VBox class="api-body">
           <Descriptions title="&lt;Plot&gt; 声明式与编程式接口" column="1" bordered="true" size="small">
+            <DescriptionItem key="style" label="curve-width / show-range-pill" text="全局线宽（0.5..=12.0）与左下角视口范围胶囊开关"/>
+            <DescriptionItem key="line_style" label="set_series_style(key, width, style)" text="按曲线独立设置线宽与实线 / 虚线 / 点线（PlotLineStyle）"/>
+            <DescriptionItem key="ann" label="annotations / set_annotations" text="支持 Point / Vertical / Horizontal 声明式静态标注与运行时动态标注"/>
             <DescriptionItem key="tick" label="tick-placement" text="刻度位置 · axes（坐标轴内侧）| frame（外框边缘）"/>
-            <DescriptionItem key="func" label="set_function(key, label, color, f)" text="注册连续函数闭包，缩放平移时自动按视口重采样"/>
-            <DescriptionItem key="view" label="set_initial_view / animate_reset_view" text="设置初始坐标系范围或平滑动画复位"/>
-            <DescriptionItem key="aspect" label="set_aspect(PlotAspect)" text="Independent 独立缩放或 EqualUnits 等比例单位坐标"/>
           </Descriptions>
         </VBox>
       </Frame>

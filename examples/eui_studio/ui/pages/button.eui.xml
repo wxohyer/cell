@@ -11,54 +11,55 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="按钮"/>
           <Label class="page-title-en" text="Button"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Label class="status-pill-ready" text="核心"/>
         </HBox>
-        <Label class="page-subtitle" text="按钮用于触发即时业务逻辑，支持五种视觉层级、三种尺寸、危险态、幽灵态、通栏与加载态。"/>
+        <Label class="page-subtitle" text="触发即时操作。同一视觉区域内最多出现一个主按钮，次要操作降级为默认、虚线或文本按钮。"/>
+        <WrapBox class="meta-row">
+          <Label class="meta-chip" text="来源 eui"/>
+          <Label class="meta-chip" text="use eui::Button;"/>
+          <Label class="meta-chip" text="明暗双主题"/>
+          <Label class="meta-chip" text="舒适 / 紧凑密度"/>
+        </WrapBox>
       </VBox>
 
-      <Frame class="when-to-use-card">
-        <VBox class="when-to-use-body">
-          <Label class="demo-card-title" text="何时使用"/>
-          <Label class="muted-text" text="• 主按钮（Primary）：同一视觉区域内最多出现一个，代表最重要的提交或确认动作。"/>
-          <Label class="muted-text" text="• 默认/虚线/文本/链接按钮：用于次要操作、添加条目、工具栏动作或内联跳转。"/>
-        </VBox>
-      </Frame>
-
-      <Label class="section-heading" text="代码演示"/>
+      <Label class="section-heading" text="交互演示"/>
       <WrapBox class="demo-grid">
         <!-- Card 1: Button Types -->
         <SizeBox class="demo-card-wrap">
           <Frame class="demo-card">
             <VBox class="demo-card-inner">
-              <VBox class="demo-card-header">
-                <Label class="demo-card-title" text="按钮类型"/>
-                <Label class="demo-card-desc" text="主按钮、默认按钮、虚线按钮、文本按钮与链接按钮五种语义层级。"/>
-              </VBox>
               <VBox class="demo-stage">
                 <WrapBox class="demo-wrap">
-                  <Button type="primary" text="Primary" on-click="demo:button:Primary"/>
-                  <Button type="default" text="Default" on-click="demo:button:Default"/>
-                  <Button type="dashed" text="Dashed" on-click="demo:button:Dashed"/>
-                  <Button type="text" text="Text" on-click="demo:button:Text"/>
-                  <Button type="link" text="Link" on-click="demo:button:Link"/>
+                  <Button type="primary" text="保存项目" on-click="demo:button:保存项目"/>
+                  <Button type="default" text="取消" on-click="demo:button:取消"/>
+                  <Button type="dashed" text="+ 添加节点" on-click="demo:button:添加节点"/>
+                  <Button type="text" text="查看文档" on-click="demo:button:查看文档"/>
+                  <Button type="link" text="跳转详情 →" on-click="demo:button:跳转详情"/>
                 </WrapBox>
               </VBox>
-              <HBox class="demo-footer">
-                <Label class="demo-state-readout" bind="demo.button.state"/>
-                <Button type="text" size="small" text="复制 XML" on-click="copy:button-types"/>
-              </HBox>
-              <Collapse class="code-collapse" accordion="false" bordered="false">
-                <CollapseItem key="code-btn-types" label="查看代码" extra="XML / Rust">
-                  <TabView class="code-tabs" selected="0">
-                    <Tab key="xml" title="XML">
-                      <Label class="code-block" text="&lt;Button type=&quot;primary&quot; text=&quot;Primary&quot; on-click=&quot;submit&quot;/&gt;&#10;&lt;Button type=&quot;default&quot; text=&quot;Default&quot;/&gt;&#10;&lt;Button type=&quot;dashed&quot; text=&quot;Dashed&quot;/&gt;&#10;&lt;Button type=&quot;text&quot; text=&quot;Text&quot;/&gt;&#10;&lt;Button type=&quot;link&quot; text=&quot;Link&quot;/&gt;"/>
-                    </Tab>
-                    <Tab key="rust" title="Rust">
-                      <Label class="code-block" text="if action.kind == UiActionKind::Activated {&#10;    if let Some(cmd) = ui.command_for(action.source) {&#10;        handle_command(cmd);&#10;    }&#10;}"/>
-                    </Tab>
-                  </TabView>
-                </CollapseItem>
-              </Collapse>
+              <Divider orientation="horizontal"/>
+              <VBox class="demo-card-info">
+                <VBox class="demo-card-header">
+                  <Label class="demo-card-title" text="按钮类型"/>
+                  <Label class="demo-card-desc" text="主按钮强调唯一主操作；虚线用于添加类动作；文本与链接降级至最低权重。"/>
+                </VBox>
+                <HBox class="demo-footer">
+                  <Label class="demo-state-readout" bind="demo.button.state"/>
+                  <Button type="text" size="small" text="复制 XML" on-click="copy:button-types"/>
+                </HBox>
+                <Collapse class="code-collapse" accordion="false" bordered="false">
+                  <CollapseItem key="code-btn-types" label="查看代码" extra="代码">
+                    <TabView class="code-tabs" selected="0">
+                      <Tab key="xml" title="XML">
+                        <Label class="code-block" text="&lt;Button type=&quot;primary&quot; text=&quot;保存项目&quot; on-click=&quot;save&quot;/&gt;&#10;&lt;Button type=&quot;default&quot; text=&quot;取消&quot;/&gt;&#10;&lt;Button type=&quot;dashed&quot; text=&quot;+ 添加节点&quot;/&gt;&#10;&lt;Button type=&quot;text&quot; text=&quot;查看文档&quot;/&gt;&#10;&lt;Button type=&quot;link&quot; text=&quot;跳转详情 →&quot;/&gt;"/>
+                      </Tab>
+                      <Tab key="rust" title="Rust">
+                        <Label class="code-block" text="if action.kind == UiActionKind::Activated {&#10;    if let Some(cmd) = ui.command_for(action.source) {&#10;        handle_command(cmd);&#10;    }&#10;}"/>
+                      </Tab>
+                    </TabView>
+                  </CollapseItem>
+                </Collapse>
+              </VBox>
             </VBox>
           </Frame>
         </SizeBox>
@@ -67,35 +68,38 @@
         <SizeBox class="demo-card-wrap">
           <Frame class="demo-card">
             <VBox class="demo-card-inner">
-              <VBox class="demo-card-header">
-                <Label class="demo-card-title" text="尺寸与圆角形态"/>
-                <Label class="demo-card-desc" text="通过 size=&quot;small|medium|large&quot; 与 shape=&quot;default|round|circle&quot; 控制比例。"/>
-              </VBox>
               <VBox class="demo-stage">
                 <WrapBox class="demo-wrap">
-                  <Button type="primary" size="small" text="Small" on-click="demo:button:Small"/>
-                  <Button type="primary" size="medium" text="Medium" on-click="demo:button:Medium"/>
-                  <Button type="primary" size="large" text="Large" on-click="demo:button:Large"/>
-                  <Button type="default" shape="round" text="Round" on-click="demo:button:Round"/>
+                  <Button type="primary" size="large" text="大按钮" on-click="demo:button:Large"/>
+                  <Button type="primary" size="medium" text="中按钮" on-click="demo:button:Medium"/>
+                  <Button type="primary" size="small" text="小按钮" on-click="demo:button:Small"/>
+                  <Button type="default" shape="round" text="胶囊圆角" on-click="demo:button:Round"/>
                   <Button type="primary" shape="circle" icon-ref="cell/navigation/search" on-click="demo:button:Circle"/>
                 </WrapBox>
               </VBox>
-              <HBox class="demo-footer">
-                <Label class="muted-text" text="高度自动跟随当前 舒适 / 紧凑 密度"/>
-                <Button type="text" size="small" text="复制 XML" on-click="copy:button-sizes"/>
-              </HBox>
-              <Collapse class="code-collapse" accordion="false" bordered="false">
-                <CollapseItem key="code-btn-sizes" label="查看代码" extra="XML / Rust">
-                  <TabView class="code-tabs" selected="0">
-                    <Tab key="xml" title="XML">
-                      <Label class="code-block" text="&lt;Button type=&quot;primary&quot; size=&quot;small&quot; text=&quot;Small&quot;/&gt;&#10;&lt;Button type=&quot;primary&quot; size=&quot;large&quot; text=&quot;Large&quot;/&gt;&#10;&lt;Button type=&quot;default&quot; shape=&quot;round&quot; text=&quot;Round&quot;/&gt;&#10;&lt;Button type=&quot;primary&quot; shape=&quot;circle&quot; icon-ref=&quot;cell/navigation/search&quot;/&gt;"/>
-                    </Tab>
-                    <Tab key="rust" title="Rust">
-                      <Label class="code-block" text="button.set_size(ButtonSize::Large);&#10;button.set_shape(ButtonShape::Round);"/>
-                    </Tab>
-                  </TabView>
-                </CollapseItem>
-              </Collapse>
+              <Divider orientation="horizontal"/>
+              <VBox class="demo-card-info">
+                <VBox class="demo-card-header">
+                  <Label class="demo-card-title" text="尺寸与圆角形态"/>
+                  <Label class="demo-card-desc" text="大 / 中 / 小三档高度自动与顶部「舒适 / 紧凑」密度令牌联动。"/>
+                </VBox>
+                <HBox class="demo-footer">
+                  <Label class="muted-text" text="同一操作行内避免混用不同尺寸"/>
+                  <Button type="text" size="small" text="复制 XML" on-click="copy:button-sizes"/>
+                </HBox>
+                <Collapse class="code-collapse" accordion="false" bordered="false">
+                  <CollapseItem key="code-btn-sizes" label="查看代码" extra="代码">
+                    <TabView class="code-tabs" selected="0">
+                      <Tab key="xml" title="XML">
+                        <Label class="code-block" text="&lt;Button type=&quot;primary&quot; size=&quot;small&quot; text=&quot;小按钮&quot;/&gt;&#10;&lt;Button type=&quot;primary&quot; size=&quot;large&quot; text=&quot;大按钮&quot;/&gt;&#10;&lt;Button type=&quot;default&quot; shape=&quot;round&quot; text=&quot;胶囊圆角&quot;/&gt;&#10;&lt;Button type=&quot;primary&quot; shape=&quot;circle&quot; icon-ref=&quot;cell/navigation/search&quot;/&gt;"/>
+                      </Tab>
+                      <Tab key="rust" title="Rust">
+                        <Label class="code-block" text="button.set_size(ButtonSize::Large);&#10;button.set_shape(ButtonShape::Round);"/>
+                      </Tab>
+                    </TabView>
+                  </CollapseItem>
+                </Collapse>
+              </VBox>
             </VBox>
           </Frame>
         </SizeBox>
@@ -104,34 +108,37 @@
         <SizeBox class="demo-card-wrap">
           <Frame class="demo-card">
             <VBox class="demo-card-inner">
-              <VBox class="demo-card-header">
-                <Label class="demo-card-title" text="危险态、加载态与禁用"/>
-                <Label class="demo-card-desc" text="点击「触发加载」按钮可实时切换 loading 状态。"/>
-              </VBox>
               <VBox class="demo-stage">
                 <WrapBox class="demo-wrap">
-                  <Button type="primary" danger="true" text="危险主按钮" on-click="demo:button:DangerPrimary"/>
-                  <Button type="default" danger="true" text="危险默认" on-click="demo:button:DangerDefault"/>
-                  <Button id="demo-loading-btn" type="primary" text="触发加载" on-click="demo:button:toggle-loading"/>
+                  <Button type="primary" danger="true" text="删除节点" on-click="demo:button:删除节点"/>
+                  <Button type="default" danger="true" text="危险次要" on-click="demo:button:危险次要"/>
+                  <Button id="demo-loading-btn" type="primary" icon-ref="cell/actions/save" text="开始导出" on-click="demo:button:toggle-loading"/>
                   <Button type="default" disabled="true" text="已禁用"/>
                 </WrapBox>
               </VBox>
-              <HBox class="demo-footer">
-                <Label class="demo-state-readout" bind="demo.button.loading_text"/>
-                <Button type="text" size="small" text="复制 XML" on-click="copy:button-states"/>
-              </HBox>
-              <Collapse class="code-collapse" accordion="false" bordered="false">
-                <CollapseItem key="code-btn-states" label="查看代码" extra="XML / Rust">
-                  <TabView class="code-tabs" selected="0">
-                    <Tab key="xml" title="XML">
-                      <Label class="code-block" text="&lt;Button type=&quot;primary&quot; danger=&quot;true&quot; text=&quot;危险主按钮&quot;/&gt;&#10;&lt;Button id=&quot;save-btn&quot; type=&quot;primary&quot; loading=&quot;true&quot; text=&quot;保存中&quot;/&gt;&#10;&lt;Button type=&quot;default&quot; disabled=&quot;true&quot; text=&quot;已禁用&quot;/&gt;"/>
-                    </Tab>
-                    <Tab key="rust" title="Rust">
-                      <Label class="code-block" text="if let Some(btn) = w.as_any_mut().downcast_mut::&lt;eui::Button&gt;() {&#10;    btn.set_loading(true);&#10;}"/>
-                    </Tab>
-                  </TabView>
-                </CollapseItem>
-              </Collapse>
+              <Divider orientation="horizontal"/>
+              <VBox class="demo-card-info">
+                <VBox class="demo-card-header">
+                  <Label class="demo-card-title" text="危险态、加载态与禁用"/>
+                  <Label class="demo-card-desc" text="点击「开始导出」实时切换 loading 态，防止异步操作重复提交。"/>
+                </VBox>
+                <HBox class="demo-footer">
+                  <Label class="demo-state-readout" bind="demo.button.loading_text"/>
+                  <Button type="text" size="small" text="复制 XML" on-click="copy:button-states"/>
+                </HBox>
+                <Collapse class="code-collapse" accordion="false" bordered="false">
+                  <CollapseItem key="code-btn-states" label="查看代码" extra="代码">
+                    <TabView class="code-tabs" selected="0">
+                      <Tab key="xml" title="XML">
+                        <Label class="code-block" text="&lt;Button type=&quot;primary&quot; danger=&quot;true&quot; text=&quot;删除节点&quot;/&gt;&#10;&lt;Button id=&quot;export-btn&quot; type=&quot;primary&quot; loading=&quot;true&quot; text=&quot;导出中…&quot;/&gt;&#10;&lt;Button type=&quot;default&quot; disabled=&quot;true&quot; text=&quot;已禁用&quot;/&gt;"/>
+                      </Tab>
+                      <Tab key="rust" title="Rust">
+                        <Label class="code-block" text="if let Some(btn) = w.as_any_mut().downcast_mut::&lt;eui::Button&gt;() {&#10;    btn.set_loading(true);&#10;}"/>
+                      </Tab>
+                    </TabView>
+                  </CollapseItem>
+                </Collapse>
+              </VBox>
             </VBox>
           </Frame>
         </SizeBox>
@@ -140,34 +147,37 @@
         <SizeBox class="demo-card-wrap">
           <Frame class="demo-card">
             <VBox class="demo-card-inner">
-              <VBox class="demo-card-header">
-                <Label class="demo-card-title" text="图标位置、幽灵与通栏"/>
-                <Label class="demo-card-desc" text="支持 icon-placement=&quot;start|end&quot;、ghost 透明背景与 block 通栏按钮。"/>
-              </VBox>
               <VBox class="demo-stage">
                 <WrapBox class="demo-wrap">
-                  <Button type="primary" icon-ref="cell/actions/add" icon-placement="start" text="新建项目" on-click="demo:button:IconStart"/>
-                  <Button type="default" icon-ref="cell/navigation/forward" icon-placement="end" text="下一步" on-click="demo:button:IconEnd"/>
-                  <Button type="primary" ghost="true" text="Ghost 幽灵" on-click="demo:button:Ghost"/>
+                  <Button type="primary" icon-ref="cell/actions/add" icon-placement="start" text="新建场景" on-click="demo:button:新建场景"/>
+                  <Button type="default" icon-ref="cell/navigation/forward" icon-placement="end" text="渲染预览" on-click="demo:button:渲染预览"/>
+                  <Button type="primary" ghost="true" text="幽灵描边" on-click="demo:button:幽灵描边"/>
                 </WrapBox>
-                <Button type="primary" block="true" text="Block 通栏主按钮" on-click="demo:button:Block"/>
+                <Button type="primary" block="true" text="发布课件产物 (.cellapp)" on-click="demo:button:发布课件"/>
               </VBox>
-              <HBox class="demo-footer">
-                <Label class="muted-text" text="图标来自 cell_icons::builtin"/>
-                <Button type="text" size="small" text="复制 XML" on-click="copy:button-block"/>
-              </HBox>
-              <Collapse class="code-collapse" accordion="false" bordered="false">
-                <CollapseItem key="code-btn-block" label="查看代码" extra="XML / Rust">
-                  <TabView class="code-tabs" selected="0">
-                    <Tab key="xml" title="XML">
-                      <Label class="code-block" text="&lt;Button type=&quot;primary&quot; icon-ref=&quot;cell/actions/add&quot; icon-placement=&quot;start&quot; text=&quot;新建项目&quot;/&gt;&#10;&lt;Button type=&quot;primary&quot; ghost=&quot;true&quot; text=&quot;Ghost&quot;/&gt;&#10;&lt;Button type=&quot;primary&quot; block=&quot;true&quot; text=&quot;通栏主按钮&quot;/&gt;"/>
-                    </Tab>
-                    <Tab key="rust" title="Rust">
-                      <Label class="code-block" text="// 注册内置图标包即可在任意 Button 上使用 icon-ref&#10;registry.register_pack(cell_icons::builtin::pack()?)?;"/>
-                    </Tab>
-                  </TabView>
-                </CollapseItem>
-              </Collapse>
+              <Divider orientation="horizontal"/>
+              <VBox class="demo-card-info">
+                <VBox class="demo-card-header">
+                  <Label class="demo-card-title" text="图标按钮、幽灵态与整行按钮"/>
+                  <Label class="demo-card-desc" text="图标与文字保持统一基线与间距；block 按钮用于窄面板或弹窗主提交。"/>
+                </VBox>
+                <HBox class="demo-footer">
+                  <Label class="muted-text" text="图标来自 cell_icons::builtin"/>
+                  <Button type="text" size="small" text="复制 XML" on-click="copy:button-block"/>
+                </HBox>
+                <Collapse class="code-collapse" accordion="false" bordered="false">
+                  <CollapseItem key="code-btn-block" label="查看代码" extra="代码">
+                    <TabView class="code-tabs" selected="0">
+                      <Tab key="xml" title="XML">
+                        <Label class="code-block" text="&lt;Button type=&quot;primary&quot; icon-ref=&quot;cell/actions/add&quot; icon-placement=&quot;start&quot; text=&quot;新建场景&quot;/&gt;&#10;&lt;Button type=&quot;primary&quot; ghost=&quot;true&quot; text=&quot;幽灵描边&quot;/&gt;&#10;&lt;Button type=&quot;primary&quot; block=&quot;true&quot; text=&quot;发布课件产物&quot;/&gt;"/>
+                      </Tab>
+                      <Tab key="rust" title="Rust">
+                        <Label class="code-block" text="registry.register_pack(cell_icons::builtin::pack()?)?;"/>
+                      </Tab>
+                    </TabView>
+                  </CollapseItem>
+                </Collapse>
+              </VBox>
             </VBox>
           </Frame>
         </SizeBox>
@@ -184,7 +194,7 @@
             <DescriptionItem key="ghost" label="ghost" text="透明背景幽灵样式 · bool（默认 false）"/>
             <DescriptionItem key="block" label="block" text="是否撑满父容器宽度 · bool（默认 false）"/>
             <DescriptionItem key="loading" label="loading" text="加载态（禁用重复点击并显示旋转指示）· bool（默认 false）"/>
-            <DescriptionItem key="icon-ref" label="icon-ref / icon-placement" text="图标引用名（如 cell/search）与位置 start | end"/>
+            <DescriptionItem key="icon-ref" label="icon-ref / icon-placement" text="图标引用名（如 cell/actions/add）与位置 start | end"/>
             <DescriptionItem key="on-click" label="on-click" text="点击触发的命令字符串，可在 Runtime 通过 command_for 读取"/>
           </Descriptions>
         </VBox>

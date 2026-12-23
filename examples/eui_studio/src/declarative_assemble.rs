@@ -93,7 +93,7 @@ fn build_sidebar_xml() -> String {
             .iter()
             .filter(|e| e.status == PageStatus::Ready)
             .count();
-        let extra = format!("{ready_count}/{}", items.len());
+        let extra = format!("{ready_count}");
         xml.push_str(&format!(
             r#"  <CollapseItem key="{}" label="{}" extra="{}">"#,
             cat.key,

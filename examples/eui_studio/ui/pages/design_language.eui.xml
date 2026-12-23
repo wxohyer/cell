@@ -22,6 +22,47 @@
         </VBox>
       </Frame>
 
+      <Label class="section-heading" text="四级表面层级（Surface Elevation）"/>
+      <Label class="section-desc" text="依靠底色亮度差与 1px 细边框分层，而非堆砌厚重阴影；浮层单独提升并配柔和环境光影。"/>
+      <WrapBox class="demo-grid">
+        <SizeBox class="elevation-card-wrap">
+          <Frame class="elevation-0">
+            <VBox class="swatch-col">
+              <Label class="demo-card-title" text="surface-0 · Canvas"/>
+              <Label class="token-mono" text="页面主背景画布"/>
+              <Label class="token-mono" bind="tokens.color.canvas"/>
+            </VBox>
+          </Frame>
+        </SizeBox>
+        <SizeBox class="elevation-card-wrap">
+          <Frame class="elevation-1">
+            <VBox class="swatch-col">
+              <Label class="demo-card-title" text="surface-1 · Surface"/>
+              <Label class="token-mono" text="侧栏、卡片、输入容器"/>
+              <Label class="token-mono" bind="tokens.color.surface"/>
+            </VBox>
+          </Frame>
+        </SizeBox>
+        <SizeBox class="elevation-card-wrap">
+          <Frame class="elevation-2">
+            <VBox class="swatch-col">
+              <Label class="demo-card-title" text="surface-2 · Elevated"/>
+              <Label class="token-mono" text="内嵌面板、分段轨道、代码抽屉"/>
+              <Label class="token-mono" bind="tokens.color.elevated"/>
+            </VBox>
+          </Frame>
+        </SizeBox>
+        <SizeBox class="elevation-card-wrap">
+          <Frame class="elevation-3">
+            <VBox class="swatch-col">
+              <Label class="demo-card-title" text="surface-3 · Overlay"/>
+              <Label class="token-mono" text="Modal、Dropdown、Toast 浮层"/>
+              <Label class="token-mono" bind="tokens.color.accent"/>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
       <Label class="section-heading" text="语义色板（Semantic Palette）"/>
       <WrapBox class="demo-grid">
         <SizeBox class="swatch-card">

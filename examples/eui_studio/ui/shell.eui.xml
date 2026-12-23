@@ -5,9 +5,11 @@
         <Frame class="topbar-frame">
           <HBox class="topbar">
             <HBox class="brand-group">
-              <Frame class="brand-mark">
-                <Icon class="brand-icon" icon-ref="cell/menu/sparkles" size="18"/>
-              </Frame>
+              <SizeBox width="32" height="32">
+                <Frame class="brand-mark">
+                  <Icon class="brand-icon" icon-ref="cell/menu/sparkles" size="18"/>
+                </Frame>
+              </SizeBox>
               <VBox class="brand-text-col">
                 <Label class="brand-title" text="EUI Studio"/>
                 <Label class="brand-sub" text="cell 组件库设计系统"/>
@@ -46,7 +48,7 @@
         </Frame>
       </Top>
 
-      <Left size="252" min-size="220" max-size="300" resizable="true">
+      <Left size="264" min-size="228" max-size="312" resizable="true">
         <Frame class="sidebar-frame">
           <ScrollView id="sidebar-scroll" class="sidebar-scroll">
             <VBox class="sidebar">

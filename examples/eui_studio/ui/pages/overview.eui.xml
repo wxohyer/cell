@@ -1,11 +1,13 @@
 <Tab key="overview/components" title="组件总览">
   <ScrollView class="page-scroll">
     <VBox class="page">
+      <!-- Prototype-grade tech-blue Hero banner -->
       <Frame class="hero-card">
         <VBox class="hero-content">
           <Label class="hero-eyebrow" text="CELL ENGINE · MICA DESIGN SYSTEM"/>
-          <Label class="hero-headline" text="EUI Studio 声明式组件库与演练场"/>
-          <Label class="hero-subtitle" text="一套完全由 .eui.xml + .eui.css 声明式描述的实时组件库展示台：支持 Light / Dark Mica 主题、密度切换、双栏演练卡片、XML / Rust 代码示例与真实原生渲染。"/>
+          <Label class="hero-headline" text="EUI 组件库"/>
+          <Label class="hero-subtitle" text="cell 编辑器的界面语言：Ant Design 式的文档秩序，Blender 式的属性网格密度，tech-blue 贯穿明暗双主题。"/>
+          <Label class="hero-subtitle" text="全部为真实原生控件渲染，支持实时交互、密度切换与 XML / Rust 代码一键复制。"/>
           <HBox class="hero-stats-row">
             <VBox class="hero-stat-item">
               <Label class="hero-stat-value" text="30"/>
@@ -20,34 +22,98 @@
               <Label class="hero-stat-label" text="内置矢量图标"/>
             </VBox>
             <VBox class="hero-stat-item">
-              <Label class="hero-stat-value" text="2"/>
-              <Label class="hero-stat-label" text="Mica 主题模式"/>
+              <Label class="hero-stat-value" text="2 × 2"/>
+              <Label class="hero-stat-label" text="明暗主题 × 密度"/>
             </VBox>
           </HBox>
           <HBox class="hero-actions">
-            <Button type="primary" text="开始体验 Button" on-click="nav:general/button"/>
-            <Button type="default" text="浏览设计语言" on-click="nav:overview/design-language"/>
-            <Button type="text" text="交互函数绘图 Plot →" on-click="nav:data-display/plot"/>
+            <Button class="hero-btn-primary" type="primary" text="开始体验 Button" on-click="nav:general/button"/>
+            <Button class="hero-btn-ghost" type="default" text="浏览设计令牌" on-click="nav:overview/design-language"/>
+            <Button class="hero-btn-ghost" type="default" text="函数绘图工作台 Plot →" on-click="nav:data-display/plot"/>
           </HBox>
-
-          <Frame class="hero-plot-wrap">
-            <VBox class="hero-plot-inner">
-              <HBox class="demo-footer">
-                <Label class="demo-card-title" text="实时能力预览 · eui_components::Plot"/>
-                <Label class="muted-text" text="支持滚轮缩放、拖拽平移与预设切换"/>
-                <Button type="text" size="small" text="谐波叠加" on-click="plot:hero:harmonic"/>
-                <Button type="text" size="small" text="阻尼振荡" on-click="plot:hero:damped"/>
-                <Button type="text" size="small" text="重置视图" on-click="plot:hero:reset"/>
-              </HBox>
-              <SizeBox height="220">
-                <Plot id="hero-plot" tick-placement="axes"/>
-              </SizeBox>
-            </VBox>
-          </Frame>
         </VBox>
       </Frame>
 
-      <Label class="section-heading" text="已上线组件（30 个页面 · 9 大分类全覆盖）"/>
+      <!-- 4 Principle cards matching prototype -->
+      <Label class="section-heading" text="设计原则"/>
+      <Label class="section-desc" text="高质量编辑器界面先立规矩，再谈单个控件：层级、等宽、栅格、双主题同源。"/>
+      <WrapBox class="overview-grid">
+        <SizeBox class="principle-box">
+          <Frame class="overview-card">
+            <VBox class="overview-card-body">
+              <SizeBox width="36" height="36">
+                <Frame class="principle-icon-box">
+                  <Icon class="principle-icon" icon-ref="cell/widgets/frame" size="18"/>
+                </Frame>
+              </SizeBox>
+              <Label class="overview-card-title" text="四级层级"/>
+              <Label class="muted-text" text="surface 0-3 区分画布、卡片、"/>
+              <Label class="muted-text" text="内嵌舞台与浮层，克制清晰。"/>
+            </VBox>
+          </Frame>
+        </SizeBox>
+        <SizeBox class="principle-box">
+          <Frame class="overview-card">
+            <VBox class="overview-card-body">
+              <SizeBox width="36" height="36">
+                <Frame class="principle-icon-box">
+                  <Icon class="principle-icon" icon-ref="cell/widgets/slider" size="18"/>
+                </Frame>
+              </SizeBox>
+              <Label class="overview-card-title" text="数值不抖动"/>
+              <Label class="muted-text" text="读数统一等宽与固定小数位，"/>
+              <Label class="muted-text" text="拖动滑杆时布局零漂移。"/>
+            </VBox>
+          </Frame>
+        </SizeBox>
+        <SizeBox class="principle-box">
+          <Frame class="overview-card">
+            <VBox class="overview-card-body">
+              <SizeBox width="36" height="36">
+                <Frame class="principle-icon-box">
+                  <Icon class="principle-icon" icon-ref="cell/menu/grid-2x2" size="18"/>
+                </Frame>
+              </SizeBox>
+              <Label class="overview-card-title" text="8px 栅格"/>
+              <Label class="muted-text" text="间距取 4 倍数，圆角 6/8/12，"/>
+              <Label class="muted-text" text="控件高 36/30 两档密度。"/>
+            </VBox>
+          </Frame>
+        </SizeBox>
+        <SizeBox class="principle-box">
+          <Frame class="overview-card">
+            <VBox class="overview-card-body">
+              <SizeBox width="36" height="36">
+                <Frame class="principle-icon-box">
+                  <Icon class="principle-icon" icon-ref="cell/editor/design" size="18"/>
+                </Frame>
+              </SizeBox>
+              <Label class="overview-card-title" text="双主题同源"/>
+              <Label class="muted-text" text="明暗共用 token(color.*) 令牌，"/>
+              <Label class="muted-text" text="切换全站即时同步生效。"/>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <!-- Live Plot capability strip -->
+      <Label class="section-heading" text="实时能力预览 · 函数绘图"/>
+      <Frame class="hero-plot-wrap">
+        <VBox class="hero-plot-inner">
+          <HBox class="demo-footer">
+            <Label class="demo-card-title" text="eui_components::Plot（实线主曲线 + 虚线基准线 + 关键点标注）"/>
+            <Button type="default" size="small" text="谐波叠加" on-click="plot:hero:harmonic"/>
+            <Button type="default" size="small" text="阻尼振荡" on-click="plot:hero:damped"/>
+            <Button type="dashed" size="small" text="重置视图" on-click="plot:hero:reset"/>
+          </HBox>
+          <SizeBox height="240">
+            <Plot id="hero-plot" tick-placement="axes"/>
+          </SizeBox>
+        </VBox>
+      </Frame>
+
+      <!-- Component Wall -->
+      <Label class="section-heading" text="全部组件（30 个页面 · 9 大分类）"/>
       <WrapBox class="overview-grid">
         <SizeBox class="overview-card-box">
           <Frame class="overview-card">
@@ -161,34 +227,6 @@
               <WrapBox class="demo-wrap">
                 <Button type="link" size="small" text="Vectors &amp; Formulas →" on-click="nav:labs/vectors-formulas"/>
               </WrapBox>
-            </VBox>
-          </Frame>
-        </SizeBox>
-      </WrapBox>
-
-      <Label class="section-heading" text="EUI 三大设计原则"/>
-      <WrapBox class="overview-grid">
-        <SizeBox class="principle-box">
-          <Frame class="overview-card">
-            <VBox class="overview-card-body">
-              <Label class="overview-card-title" text="1. 声明式优先（XML + CSS）"/>
-              <Label class="muted-text" text="XML 描述结构，CSS token 驱动外观。"/>
-            </VBox>
-          </Frame>
-        </SizeBox>
-        <SizeBox class="principle-box">
-          <Frame class="overview-card">
-            <VBox class="overview-card-body">
-              <Label class="overview-card-title" text="2. 真实渲染零假样例"/>
-              <Label class="muted-text" text="全部为真实原生控件，切换主题不丢状态。"/>
-            </VBox>
-          </Frame>
-        </SizeBox>
-        <SizeBox class="principle-box">
-          <Frame class="overview-card">
-            <VBox class="overview-card-body">
-              <Label class="overview-card-title" text="3. 代码即文档"/>
-              <Label class="muted-text" text="每个示例附带 XML / Rust 代码并支持复制。"/>
             </VBox>
           </Frame>
         </SizeBox>

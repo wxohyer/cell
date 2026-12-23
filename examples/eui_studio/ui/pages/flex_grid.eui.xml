@@ -45,7 +45,7 @@
                 <Button type="text" size="small" text="复制 XML" on-click="copy:uniform-grid"/>
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
-                <CollapseItem key="code-ugrid" label="查看代码" extra="XML / Rust">
+                <CollapseItem key="code-ugrid" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
                       <Label class="code-block" text="&lt;UniformGridPanel id=&quot;grid&quot; columns=&quot;2&quot; spacing=&quot;8 8&quot;&gt;&#10;  &lt;Frame&gt;&lt;Label text=&quot;Cell 01&quot;/&gt;&lt;/Frame&gt;&#10;  &lt;Frame&gt;&lt;Label text=&quot;Cell 02&quot;/&gt;&lt;/Frame&gt;&#10;&lt;/UniformGridPanel&gt;"/>

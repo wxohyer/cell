@@ -45,7 +45,7 @@
                 <Button type="text" size="small" text="复制 XML" on-click="copy:checkbox-basic"/>
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
-                <CollapseItem key="code-cb-basic" label="查看代码" extra="XML / Rust">
+                <CollapseItem key="code-cb-basic" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
                       <Label class="code-block" text="&lt;Checkbox text=&quot;启用实时热重载&quot; bind=&quot;opt.hotreload&quot;/&gt;&#10;&lt;Checkbox text=&quot;禁用已勾选&quot; checked=&quot;true&quot; disabled=&quot;true&quot;/&gt;"/>
@@ -81,7 +81,7 @@
                 <Button type="text" size="small" text="复制 XML" on-click="copy:checkbox-all"/>
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
-                <CollapseItem key="code-cb-all" label="查看代码" extra="XML / Rust">
+                <CollapseItem key="code-cb-all" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
                       <Label class="code-block" text="&lt;Checkbox id=&quot;cb-all&quot; text=&quot;全选&quot; indeterminate=&quot;true&quot;/&gt;&#10;&lt;Checkbox text=&quot;macOS&quot; bind=&quot;target.macos&quot;/&gt;&#10;&lt;Checkbox text=&quot;WebGPU&quot; bind=&quot;target.web&quot;/&gt;"/>

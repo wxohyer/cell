@@ -46,7 +46,7 @@
                 <Button type="text" size="small" text="复制 XML" on-click="copy:input-variants"/>
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
-                <CollapseItem key="code-input-variants" label="查看代码" extra="XML / Rust">
+                <CollapseItem key="code-input-variants" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
                       <Label class="code-block" text="&lt;TextInput variant=&quot;outlined&quot; bind=&quot;form.name&quot; allow-clear=&quot;true&quot; placeholder=&quot;请输入&quot;/&gt;&#10;&lt;TextInput variant=&quot;filled&quot; placeholder=&quot;填充风格&quot;/&gt;&#10;&lt;TextInput variant=&quot;borderless&quot; placeholder=&quot;无边框&quot;/&gt;&#10;&lt;TextInput variant=&quot;underlined&quot; placeholder=&quot;下划线&quot;/&gt;"/>
@@ -78,7 +78,7 @@
                 <Button type="text" size="small" text="复制 XML" on-click="copy:input-affix"/>
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
-                <CollapseItem key="code-input-affix" label="查看代码" extra="XML / Rust">
+                <CollapseItem key="code-input-affix" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
                       <Label class="code-block" text="&lt;TextInput prefix-icon=&quot;cell/navigation/search&quot; suffix=&quot;.eui.xml&quot; show-count=&quot;true&quot; max-length=&quot;32&quot;/&gt;&#10;&lt;TextInput password=&quot;true&quot; password-reveal=&quot;true&quot; placeholder=&quot;密码&quot;/&gt;"/>
@@ -114,7 +114,7 @@
                 <Button type="text" size="small" text="复制 XML" on-click="copy:input-status"/>
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
-                <CollapseItem key="code-input-status" label="查看代码" extra="XML / Rust">
+                <CollapseItem key="code-input-status" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
                       <Label class="code-block" text="&lt;TextInput status=&quot;error&quot; placeholder=&quot;校验错误&quot;/&gt;&#10;&lt;TextInput status=&quot;warning&quot; placeholder=&quot;警示提示&quot;/&gt;&#10;&lt;TextInput read-only=&quot;true&quot;/&gt;&#10;&lt;TextInput disabled=&quot;true&quot;/&gt;"/>
@@ -145,7 +145,7 @@
                 <Button type="text" size="small" text="复制 XML" on-click="copy:input-multiline"/>
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
-                <CollapseItem key="code-input-multi" label="查看代码" extra="XML / Rust">
+                <CollapseItem key="code-input-multi" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
                       <Label class="code-block" text="&lt;TextInput multiline=&quot;true&quot; show-count=&quot;true&quot; max-length=&quot;160&quot; bind=&quot;demo.notes&quot;/&gt;"/>

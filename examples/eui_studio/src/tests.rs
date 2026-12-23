@@ -482,3 +482,44 @@ fn active_nav_highlight_tracks_navigation_and_theme_switch() {
         Some(&UiValue::Text("8 px".into()))
     );
 }
+
+#[test]
+#[ignore]
+fn export_visual_snapshots_for_review() {
+    let out_dir = std::env::temp_dir().join("eui_studio_shots");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let size = Vec2::new(1440.0, 900.0);
+    let mut studio = EuiStudio::new();
+
+    let dump = |s: &mut EuiStudio, name: &str| {
+        for _ in 0..4 {
+            let _ = s.runtime_mut().update(size);
+        }
+        let bg = s.declarative().theme().palette.canvas;
+        let snap = s.runtime_mut().scene_mut().mesh_snapshot(size);
+        let (w, h, rgba) = snap.rasterize_rgba(bg.into());
+        let path = out_dir.join(format!("{name}.ppm"));
+        let mut bytes = format!("P6\n{w} {h}\n255\n").into_bytes();
+        bytes.reserve((w * h * 3) as usize);
+        for px in rgba.chunks_exact(4) {
+            bytes.extend_from_slice(&px[..3]);
+        }
+        std::fs::write(path, bytes).unwrap();
+    };
+
+    dump(&mut studio, "01_overview_dark");
+    assert!(studio.navigate_to_route("general/button"));
+    dump(&mut studio, "02_button_dark");
+    assert!(studio.navigate_to_route("data-display/plot"));
+    dump(&mut studio, "03_plot_dark");
+    assert!(studio.navigate_to_route("data-entry/slider"));
+    dump(&mut studio, "04_slider_dark");
+    assert!(studio.navigate_to_route("overview/design-language"));
+    dump(&mut studio, "05_design_dark");
+
+    assert!(studio.set_appearance(ThemeChoice::Light, ThemeDensity::Comfortable));
+    assert!(studio.navigate_to_route("overview/components"));
+    dump(&mut studio, "06_overview_light");
+    assert!(studio.navigate_to_route("general/button"));
+    dump(&mut studio, "07_button_light");
+}

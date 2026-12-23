@@ -44,7 +44,7 @@
         <VBox class="demo-card-inner">
           <Label class="demo-card-title" text="声明式与 Rust 注册示例"/>
           <Collapse class="code-collapse" accordion="false" bordered="false">
-            <CollapseItem key="code-icon-usage" label="查看代码" extra="XML / Rust">
+            <CollapseItem key="code-icon-usage" label="查看代码" extra="代码">
               <TabView class="code-tabs" selected="0">
                 <Tab key="xml" title="XML">
                   <Label class="code-block" text="&lt;Icon icon-ref=&quot;cell/menu/sparkles&quot; size=&quot;20&quot;/&gt;&#10;&lt;Button type=&quot;primary&quot; icon-ref=&quot;cell/actions/save&quot; text=&quot;保存&quot;/&gt;&#10;&lt;TextInput prefix-icon=&quot;cell/navigation/search&quot; placeholder=&quot;搜索...&quot;/&gt;"/>

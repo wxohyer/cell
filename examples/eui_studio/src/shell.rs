@@ -20,7 +20,7 @@ use crate::{
     declarative_assemble::{
         STUDIO_CSS, assemble_document, builtin_icon_count, route_slug, snippet_for_key,
     },
-    pages::{apply_plot_preset, sync_demo_readouts, sync_theme_tokens},
+    pages::{apply_plot_preset, apply_quadratic_plot, sync_demo_readouts, sync_theme_tokens},
     registry::{
         PageStatus, category_spec, entry_by_route, resolve_legacy_showcase_page, search_entries,
     },
@@ -73,6 +73,11 @@ pub struct EuiStudio {
     button_loading: bool,
     plot_preset: &'static str,
     plot_freq: f64,
+    plot_a: f64,
+    plot_b: f64,
+    plot_c: f64,
+    plot_show_ref: bool,
+    plot_show_kp: bool,
     plot_tick_axes: bool,
     cb_all_prev: bool,
     msg_count: usize,
@@ -127,7 +132,7 @@ impl EuiStudio {
             density_label(density),
         );
         apply_plot_preset(&mut declarative, "hero-plot", "harmonic", 1.2, true, true);
-        apply_plot_preset(&mut declarative, "demo-main-plot", "harmonic", 1.2, true, true);
+        apply_quadratic_plot(&mut declarative, 0.5, 0.0, -2.0, true, true, true, true);
         sync_demo_readouts(&mut declarative);
         declarative.apply_bindings();
 
@@ -145,6 +150,11 @@ impl EuiStudio {
             button_loading: false,
             plot_preset: "harmonic",
             plot_freq: 1.2,
+            plot_a: 0.5,
+            plot_b: 0.0,
+            plot_c: -2.0,
+            plot_show_ref: true,
+            plot_show_kp: true,
             plot_tick_axes: true,
             cb_all_prev: false,
             msg_count: 0,
@@ -775,6 +785,35 @@ impl EuiStudio {
             apply_plot_preset(&mut self.declarative, "hero-plot", preset, 1.2, true, true);
             return true;
         }
+        if let Some(quad_cmd) = command.strip_prefix("plot:quad:") {
+            let (a, b, c) = match quad_cmd {
+                "up" => (0.5, 0.0, -2.0),
+                "down" => (-0.5, 0.0, 3.0),
+                "tangent" => (0.5, -2.0, 2.0),
+                "none" => (0.5, 0.0, 1.5),
+                "linear" => (0.0, 1.0, -1.0),
+                "reset" => (self.plot_a, self.plot_b, self.plot_c),
+                _ => (self.plot_a, self.plot_b, self.plot_c),
+            };
+            self.plot_a = a;
+            self.plot_b = b;
+            self.plot_c = c;
+            let vm = self.declarative.view_model_mut();
+            vm.insert("demo.plot.a".into(), UiValue::Number(a));
+            vm.insert("demo.plot.b".into(), UiValue::Number(b));
+            vm.insert("demo.plot.c".into(), UiValue::Number(c));
+            apply_quadratic_plot(
+                &mut self.declarative,
+                self.plot_a,
+                self.plot_b,
+                self.plot_c,
+                self.plot_show_ref,
+                self.plot_show_kp,
+                self.plot_tick_axes,
+                quad_cmd == "reset",
+            );
+            return true;
+        }
         if let Some(main_cmd) = command.strip_prefix("plot:main:") {
             let reset = main_cmd == "reset";
             if !reset {
@@ -1266,32 +1305,53 @@ impl EuiApplication for EuiStudio {
         if changed {
             self.sync_search_query(false);
             self.sync_checkbox_group_visual();
-            // 检查 Plot 滑块与刻度开关是否变化
-            let freq = match self.declarative.view_model().get("demo.plot.freq") {
+            // 检查 Plot 二次函数参数滑块与图层开关是否变化
+            let a = match self.declarative.view_model().get("demo.plot.a") {
                 Some(UiValue::Number(v)) => *v,
-                _ => self.plot_freq,
+                _ => self.plot_a,
+            };
+            let b = match self.declarative.view_model().get("demo.plot.b") {
+                Some(UiValue::Number(v)) => *v,
+                _ => self.plot_b,
+            };
+            let c = match self.declarative.view_model().get("demo.plot.c") {
+                Some(UiValue::Number(v)) => *v,
+                _ => self.plot_c,
+            };
+            let show_ref = match self.declarative.view_model().get("demo.plot.show_ref") {
+                Some(UiValue::Bool(v)) => *v,
+                _ => self.plot_show_ref,
+            };
+            let show_kp = match self.declarative.view_model().get("demo.plot.show_kp") {
+                Some(UiValue::Bool(v)) => *v,
+                _ => self.plot_show_kp,
             };
             let tick_axes = match self.declarative.view_model().get("demo.plot.tick_axes") {
-                Some(UiValue::Bool(b)) => *b,
+                Some(UiValue::Bool(v)) => *v,
                 _ => self.plot_tick_axes,
             };
-            if (freq - self.plot_freq).abs() > 1e-4 || tick_axes != self.plot_tick_axes {
-                self.plot_freq = freq;
+            if (a - self.plot_a).abs() > 1e-4
+                || (b - self.plot_b).abs() > 1e-4
+                || (c - self.plot_c).abs() > 1e-4
+                || show_ref != self.plot_show_ref
+                || show_kp != self.plot_show_kp
+                || tick_axes != self.plot_tick_axes
+            {
+                self.plot_a = a;
+                self.plot_b = b;
+                self.plot_c = c;
+                self.plot_show_ref = show_ref;
+                self.plot_show_kp = show_kp;
                 self.plot_tick_axes = tick_axes;
-                apply_plot_preset(
+                apply_quadratic_plot(
                     &mut self.declarative,
-                    "demo-main-plot",
-                    self.plot_preset,
-                    self.plot_freq,
+                    self.plot_a,
+                    self.plot_b,
+                    self.plot_c,
+                    self.plot_show_ref,
+                    self.plot_show_kp,
                     self.plot_tick_axes,
                     false,
-                );
-                self.declarative.view_model_mut().insert(
-                    "demo.plot.readout".into(),
-                    UiValue::Text(format!(
-                        "预设：{} · ω = {:.1}",
-                        self.plot_preset, self.plot_freq
-                    )),
                 );
             }
             sync_demo_readouts(&mut self.declarative);
@@ -1327,9 +1387,9 @@ fn resolve_theme(mode: ThemeMode, density: ThemeDensity) -> eui::Theme {
                 surface: SrgbColor::rgb(0x13, 0x17, 0x20),
                 elevated: SrgbColor::rgb(0x1a, 0x1f, 0x2a),
                 field: SrgbColor::rgb(0x10, 0x14, 0x1c),
-                border: SrgbColor::rgb(0x23, 0x2b, 0x3a),
+                border: SrgbColor::rgb(0x26, 0x30, 0x42),
                 text: SrgbColor::rgb(0xe8, 0xed, 0xf6),
-                muted: SrgbColor::rgb(0x9b, 0xa9, 0xbf),
+                muted: SrgbColor::rgb(0x94, 0xa3, 0xb8),
                 accent: SrgbColor::rgb(0x3b, 0x82, 0xf6),
                 on_accent: SrgbColor::rgb(0x08, 0x12, 0x26),
                 success: SrgbColor::rgb(0x4a, 0xde, 0x80),
@@ -1412,7 +1472,9 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
         ("demo.switch.main".into(), UiValue::Bool(true)),
         ("demo.switch.compact".into(), UiValue::Bool(false)),
         ("demo.switch.labeled".into(), UiValue::Bool(true)),
-        ("demo.slider.single".into(), UiValue::Number(36.0)),
+        ("demo.slider.single".into(), UiValue::Number(72.0)),
+        ("demo.slider.roughness".into(), UiValue::Number(0.35)),
+        ("demo.slider.metallic".into(), UiValue::Number(0.90)),
         ("demo.slider.marks".into(), UiValue::Number(50.0)),
         (
             "demo.slider.range".into(),
@@ -1422,8 +1484,21 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
             },
         ),
         ("demo.plot.freq".into(), UiValue::Number(1.2)),
+        ("demo.plot.a".into(), UiValue::Number(0.5)),
+        ("demo.plot.b".into(), UiValue::Number(0.0)),
+        ("demo.plot.c".into(), UiValue::Number(-2.0)),
+        ("demo.plot.show_ref".into(), UiValue::Bool(true)),
+        ("demo.plot.show_kp".into(), UiValue::Bool(true)),
         ("demo.plot.tick_axes".into(), UiValue::Bool(true)),
-        ("demo.plot.readout".into(), UiValue::Text("预设：harmonic · ω = 1.2".into())),
+        ("demo.plot.latex".into(), UiValue::Text("y = 0.50x^2 - 2.00".into())),
+        ("demo.plot.a_val".into(), UiValue::Text("0.50".into())),
+        ("demo.plot.b_val".into(), UiValue::Text("0.00".into())),
+        ("demo.plot.c_val".into(), UiValue::Text("-2.00".into())),
+        ("demo.plot.opening".into(), UiValue::Text("向上 ↑".into())),
+        ("demo.plot.vertex".into(), UiValue::Text("(0.00, -2.00)".into())),
+        ("demo.plot.disc".into(), UiValue::Text("4.00".into())),
+        ("demo.plot.roots".into(), UiValue::Text("-2.00 , 2.00".into())),
+        ("demo.plot.readout".into(), UiValue::Text("a=0.50 · b=0.00 · c=-2.00".into())),
         ("demo.progress.value".into(), UiValue::Number(64.0)),
         ("demo.message.readout".into(), UiValue::Text("累计触发提示：0 次".into())),
         ("demo.modal.readout".into(), UiValue::Text("等待打开对话框".into())),

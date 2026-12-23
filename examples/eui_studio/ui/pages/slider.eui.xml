@@ -11,47 +11,62 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="滑动输入条"/>
           <Label class="page-title-en" text="Slider"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Label class="status-pill-ready" text="核心"/>
         </HBox>
-        <Label class="page-subtitle" text="通过拖拽滑块在连续或离散区间内选择单个数值或双端范围，支持刻度标记、步进吸附、反向与自定义气泡。"/>
+        <Label class="page-subtitle" text="用于调节具有明确上下界的连续或离散参数。右侧等宽固定小数位读数确保拖滑杆时布局零抖动。"/>
+        <WrapBox class="meta-row">
+          <Label class="meta-chip" text="来源 eui"/>
+          <Label class="meta-chip" text="use eui::Slider;"/>
+          <Label class="meta-chip" text="tabular-nums 零抖动"/>
+          <Label class="meta-chip" text="舒适 / 紧凑密度"/>
+        </WrapBox>
       </VBox>
 
-      <Frame class="when-to-use-card">
-        <VBox class="when-to-use-body">
-          <Label class="demo-card-title" text="何时使用"/>
-          <Label class="muted-text" text="• 调节透明度、缩放比例、色温、时间区间等具有明确上下界的数值参数。"/>
-        </VBox>
-      </Frame>
-
-      <Label class="section-heading" text="代码演示"/>
+      <Label class="section-heading" text="交互演示"/>
       <WrapBox class="demo-grid">
         <SizeBox class="demo-card-wrap">
           <Frame class="demo-card">
             <VBox class="demo-card-inner">
-              <VBox class="demo-card-header">
-                <Label class="demo-card-title" text="基础单值与刻度标记"/>
-                <Label class="demo-card-desc" text="拖拽滑块实时同步数值，下方演示带 marks 刻度与 dots 离散步进。"/>
-              </VBox>
               <VBox class="demo-stage">
-                <Slider class="slider-demo" min="0" max="100" step="1" tooltip="auto" tooltip-format="{}%" bind="demo.slider.single"/>
-                <Slider class="slider-demo" min="0" max="100" step="25" dots="true" marks="0:0°C;25:25°C;50:50°C;75:75°C;100:100°C" bind="demo.slider.marks"/>
+                <HBox class="slider-pbr-row">
+                  <Label class="slider-pbr-label" text="透明度"/>
+                  <Slider class="slider-demo" min="0" max="100" step="1" tooltip="auto" tooltip-format="{}%" bind="demo.slider.single"/>
+                  <Label class="slider-pbr-val" bind="demo.slider.single_num"/>
+                </HBox>
+                <HBox class="slider-pbr-row">
+                  <Label class="slider-pbr-label" text="粗糙度"/>
+                  <Slider class="slider-demo" min="0" max="1" step="0.01" tooltip="auto" bind="demo.slider.roughness"/>
+                  <Label class="slider-pbr-val" bind="demo.slider.roughness_num"/>
+                </HBox>
+                <HBox class="slider-pbr-row">
+                  <Label class="slider-pbr-label" text="金属度"/>
+                  <Slider class="slider-demo" min="0" max="1" step="0.01" tooltip="auto" bind="demo.slider.metallic"/>
+                  <Label class="slider-pbr-val" bind="demo.slider.metallic_num"/>
+                </HBox>
               </VBox>
-              <HBox class="demo-footer">
-                <Label class="demo-state-readout" bind="demo.slider.single_readout"/>
-                <Button type="text" size="small" text="复制 XML" on-click="copy:slider-basic"/>
-              </HBox>
-              <Collapse class="code-collapse" accordion="false" bordered="false">
-                <CollapseItem key="code-sl-basic" label="查看代码" extra="XML / Rust">
-                  <TabView class="code-tabs" selected="0">
-                    <Tab key="xml" title="XML">
-                      <Label class="code-block" text="&lt;Slider min=&quot;0&quot; max=&quot;100&quot; step=&quot;1&quot; tooltip-format=&quot;{}%&quot; bind=&quot;demo.val&quot;/&gt;&#10;&lt;Slider min=&quot;0&quot; max=&quot;100&quot; step=&quot;25&quot; dots=&quot;true&quot; marks=&quot;0:0°C;50:50°C;100:100°C&quot;/&gt;"/>
-                    </Tab>
-                    <Tab key="rust" title="Rust">
-                      <Label class="code-block" text="// 单值滑块绑定 UiValue::Number(f64)"/>
-                    </Tab>
-                  </TabView>
-                </CollapseItem>
-              </Collapse>
+              <Divider orientation="horizontal"/>
+              <VBox class="demo-card-info">
+                <VBox class="demo-card-header">
+                  <Label class="demo-card-title" text="PBR 材质参数滑杆组"/>
+                  <Label class="demo-card-desc" text="真实编辑器场景：拖动滑杆时右侧等宽数值实时更新且不触发换行或抖动。"/>
+                </VBox>
+                <HBox class="demo-footer">
+                  <Label class="demo-state-readout" bind="demo.slider.single_readout"/>
+                  <Button type="text" size="small" text="复制 XML" on-click="copy:slider-basic"/>
+                </HBox>
+                <Collapse class="code-collapse" accordion="false" bordered="false">
+                  <CollapseItem key="code-sl-basic" label="查看代码" extra="代码">
+                    <TabView class="code-tabs" selected="0">
+                      <Tab key="xml" title="XML">
+                        <Label class="code-block" text="&lt;Slider min=&quot;0&quot; max=&quot;1&quot; step=&quot;0.01&quot; bind=&quot;mat.roughness&quot;/&gt;&#10;&lt;Slider min=&quot;0&quot; max=&quot;1&quot; step=&quot;0.01&quot; bind=&quot;mat.metallic&quot;/&gt;"/>
+                      </Tab>
+                      <Tab key="rust" title="Rust">
+                        <Label class="code-block" text="// 单值滑块绑定 UiValue::Number(f64)"/>
+                      </Tab>
+                    </TabView>
+                  </CollapseItem>
+                </Collapse>
+              </VBox>
             </VBox>
           </Frame>
         </SizeBox>
@@ -59,31 +74,35 @@
         <SizeBox class="demo-card-wrap">
           <Frame class="demo-card">
             <VBox class="demo-card-inner">
-              <VBox class="demo-card-header">
-                <Label class="demo-card-title" text="双端范围、反向与禁用"/>
-                <Label class="demo-card-desc" text="启用 range=&quot;true&quot; 与 draggable-track=&quot;true&quot; 可整体拖动高亮区间。"/>
-              </VBox>
               <VBox class="demo-stage">
+                <Slider class="slider-demo" min="0" max="100" step="25" dots="true" marks="0:0°C;25:25°C;50:50°C;75:75°C;100:100°C" bind="demo.slider.marks"/>
                 <Slider class="slider-demo" min="0" max="100" range="true" draggable-track="true" bind="demo.slider.range"/>
                 <Slider class="slider-demo" min="0" max="100" value="40" reverse="true" tooltip="auto"/>
                 <Slider class="slider-demo" min="0" max="100" value="65" disabled="true"/>
               </VBox>
-              <HBox class="demo-footer">
-                <Label class="demo-state-readout" bind="demo.slider.range_readout"/>
-                <Button type="text" size="small" text="复制 XML" on-click="copy:slider-range"/>
-              </HBox>
-              <Collapse class="code-collapse" accordion="false" bordered="false">
-                <CollapseItem key="code-sl-range" label="查看代码" extra="XML / Rust">
-                  <TabView class="code-tabs" selected="0">
-                    <Tab key="xml" title="XML">
-                      <Label class="code-block" text="&lt;Slider min=&quot;0&quot; max=&quot;100&quot; range=&quot;true&quot; draggable-track=&quot;true&quot; bind=&quot;demo.range&quot;/&gt;&#10;&lt;Slider min=&quot;0&quot; max=&quot;100&quot; value=&quot;40&quot; reverse=&quot;true&quot;/&gt;"/>
-                    </Tab>
-                    <Tab key="rust" title="Rust">
-                      <Label class="code-block" text="// 范围滑块绑定 UiValue::Range { start, end }"/>
-                    </Tab>
-                  </TabView>
-                </CollapseItem>
-              </Collapse>
+              <Divider orientation="horizontal"/>
+              <VBox class="demo-card-info">
+                <VBox class="demo-card-header">
+                  <Label class="demo-card-title" text="刻度吸附、双端范围、反向与禁用"/>
+                  <Label class="demo-card-desc" text="启用 range=&quot;true&quot; 与 draggable-track=&quot;true&quot; 可整体拖动高亮区间。"/>
+                </VBox>
+                <HBox class="demo-footer">
+                  <Label class="demo-state-readout" bind="demo.slider.range_readout"/>
+                  <Button type="text" size="small" text="复制 XML" on-click="copy:slider-range"/>
+                </HBox>
+                <Collapse class="code-collapse" accordion="false" bordered="false">
+                  <CollapseItem key="code-sl-range" label="查看代码" extra="代码">
+                    <TabView class="code-tabs" selected="0">
+                      <Tab key="xml" title="XML">
+                        <Label class="code-block" text="&lt;Slider min=&quot;0&quot; max=&quot;100&quot; range=&quot;true&quot; draggable-track=&quot;true&quot; bind=&quot;demo.range&quot;/&gt;&#10;&lt;Slider min=&quot;0&quot; max=&quot;100&quot; step=&quot;25&quot; dots=&quot;true&quot; marks=&quot;0:0°C;50:50°C;100:100°C&quot;/&gt;"/>
+                      </Tab>
+                      <Tab key="rust" title="Rust">
+                        <Label class="code-block" text="// 范围滑块绑定 UiValue::Range { start, end }"/>
+                      </Tab>
+                    </TabView>
+                  </CollapseItem>
+                </Collapse>
+              </VBox>
             </VBox>
           </Frame>
         </SizeBox>

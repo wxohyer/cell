@@ -45,7 +45,7 @@
                 <Button type="text" size="small" text="复制 XML" on-click="copy:select-basic"/>
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
-                <CollapseItem key="code-select-basic" label="查看代码" extra="XML / Rust">
+                <CollapseItem key="code-select-basic" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
                       <Label class="code-block" text="&lt;Select bind=&quot;form.backend&quot; allow-clear=&quot;true&quot; placeholder=&quot;选择渲染后端&quot;&gt;&#10;  &lt;Option value=&quot;metal&quot; label=&quot;Metal&quot;/&gt;&#10;  &lt;Option value=&quot;webgpu&quot; label=&quot;WebGPU&quot;/&gt;&#10;  &lt;Option value=&quot;dx12&quot; label=&quot;DX12&quot; disabled=&quot;true&quot;/&gt;&#10;&lt;/Select&gt;"/>
@@ -87,7 +87,7 @@
                 <Button type="text" size="small" text="复制 XML" on-click="copy:select-search"/>
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
-                <CollapseItem key="code-select-search" label="查看代码" extra="XML / Rust">
+                <CollapseItem key="code-select-search" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
                       <Label class="code-block" text="&lt;Select bind=&quot;form.layout&quot; show-search=&quot;true&quot; allow-clear=&quot;true&quot; placeholder=&quot;搜索布局&quot;&gt;&#10;  &lt;Option value=&quot;dock&quot; label=&quot;DockPanel&quot;/&gt;&#10;&lt;/Select&gt;"/>

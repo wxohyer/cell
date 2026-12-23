@@ -46,7 +46,7 @@
                 <Button type="text" size="small" text="复制 XML" on-click="copy:message-basic"/>
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
-                <CollapseItem key="code-msg-basic" label="查看代码" extra="XML / Rust">
+                <CollapseItem key="code-msg-basic" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
                       <Label class="code-block" text="&lt;OverlayPanel&gt;&#10;  &lt;!-- 主内容 --&gt;&#10;  &lt;Message id=&quot;studio-message&quot; duration=&quot;3.2&quot; max-count=&quot;5&quot; top=&quot;76&quot;/&gt;&#10;&lt;/OverlayPanel&gt;"/>
@@ -78,7 +78,7 @@
                 <Button type="text" size="small" text="复制 Rust" on-click="copy:message-burst"/>
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
-                <CollapseItem key="code-msg-burst" label="查看代码" extra="XML / Rust">
+                <CollapseItem key="code-msg-burst" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
                       <Label class="code-block" text="&lt;Message id=&quot;studio-message&quot; duration=&quot;3.2&quot; max-count=&quot;5&quot; top=&quot;76&quot;/&gt;"/>

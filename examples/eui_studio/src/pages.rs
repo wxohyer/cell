@@ -2,14 +2,16 @@
 
 use eui::{DeclarativeUi, Theme, UiValue};
 use eui_components::{
-    Plot, PlotTickPlacement, PlotView,
-    plot::Sample,
+    Plot, PlotAnnotation, PlotTickPlacement, PlotView,
+    plot::{PlotLineStyle, PlotPoint, Sample},
 };
 use math::Color32;
 
-const COLOR_PRIMARY_CURVE: Color32 = Color32::from_rgb(0x4c, 0x91, 0xff);
-const COLOR_SECONDARY_CURVE: Color32 = Color32::from_rgb(0x46, 0xc9, 0x94);
-const COLOR_ACCENT_CURVE: Color32 = Color32::from_rgb(0xf2, 0xb0, 0x4a);
+const COLOR_PRIMARY_CURVE: Color32 = Color32::from_rgb(0x3b, 0x82, 0xf6);
+const COLOR_SECONDARY_CURVE: Color32 = Color32::from_rgb(0x34, 0xd3, 0x99);
+const COLOR_ACCENT_CURVE: Color32 = Color32::from_rgb(0xfb, 0xbf, 0x24);
+const COLOR_REF_CURVE: Color32 = Color32::from_rgb(0x64, 0x74, 0x8b);
+const COLOR_ROOT_POINT: Color32 = Color32::from_rgb(0x60, 0xa5, 0xfa);
 
 fn format_color_hex(c: Color32) -> String {
     format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b())
@@ -90,6 +92,7 @@ pub fn apply_plot_preset(
                     let _ = plot.set_function("g", "±e^(-0.25|x|)", COLOR_ACCENT_CURVE, |x| {
                         Sample::from_finite((-0.25 * x.abs()).exp())
                     });
+                    let _ = plot.set_series_style("g", Some(1.6), PlotLineStyle::Dashed);
                     PlotView::new([-8.0, 8.0], [-1.4, 1.4])
                 }
                 "gaussian" => {
@@ -101,6 +104,7 @@ pub fn apply_plot_preset(
                         let t = 0.5 * w * x;
                         Sample::from_finite(-w * t * (-t * t).exp())
                     });
+                    let _ = plot.set_series_style("g", Some(1.8), PlotLineStyle::Dashed);
                     PlotView::new([-6.0, 6.0], [-1.5, 1.5])
                 }
                 _ => {
@@ -110,6 +114,7 @@ pub fn apply_plot_preset(
                     let _ = plot.set_function("g", "0.5·cos(2ωx)", COLOR_SECONDARY_CURVE, move |x| {
                         Sample::from_finite(0.5 * (2.0 * w * x).cos())
                     });
+                    let _ = plot.set_series_style("g", Some(1.8), PlotLineStyle::Dashed);
                     PlotView::new([-6.5, 6.5], [-1.6, 1.6])
                 }
             };
@@ -117,6 +122,166 @@ pub fn apply_plot_preset(
                 let _ = plot.set_initial_view(view);
             }
         });
+}
+
+/// Desmos 式二次函数工作台：主曲线（加粗实线）+ 基准 y=x²（虚线）+ 顶点/根标注点。
+pub fn apply_quadratic_plot(
+    declarative: &mut DeclarativeUi,
+    a: f64,
+    b: f64,
+    c: f64,
+    show_ref: bool,
+    show_kp: bool,
+    tick_axes: bool,
+    reset_view: bool,
+) {
+    let is_linear = a.abs() < 0.005;
+    let mut annotations = Vec::new();
+    let (opening, vertex_text, disc_text, roots_text) = if is_linear {
+        let root_str = if b.abs() < 0.005 {
+            "无零点".to_owned()
+        } else {
+            let x0 = -c / b;
+            if show_kp {
+                annotations.push(PlotAnnotation::Point {
+                    position: PlotPoint::new(x0, 0.0),
+                    label: format!("({x0:.2}, 0)"),
+                    color: COLOR_ROOT_POINT,
+                });
+            }
+            format!("x = {x0:.2}")
+        };
+        (
+            "直线 (a = 0)".to_owned(),
+            "无顶点".to_owned(),
+            "不适用".to_owned(),
+            root_str,
+        )
+    } else {
+        let h = -b / (2.0 * a);
+        let k = a * h * h + b * h + c;
+        let disc = b * b - 4.0 * a * c;
+        let opening = if a > 0.0 {
+            "向上 ↑".to_owned()
+        } else {
+            "向下 ↓".to_owned()
+        };
+        if show_kp {
+            annotations.push(PlotAnnotation::Vertical {
+                x: h,
+                label: format!("x={h:.2}"),
+                color: COLOR_REF_CURVE,
+            });
+            annotations.push(PlotAnnotation::Point {
+                position: PlotPoint::new(h, k),
+                label: format!("({h:.2}, {k:.2})"),
+                color: COLOR_ACCENT_CURVE,
+            });
+        }
+        let roots_text = if disc < -1e-6 {
+            "无实数根".to_owned()
+        } else if disc.abs() <= 1e-6 {
+            if show_kp {
+                annotations.push(PlotAnnotation::Point {
+                    position: PlotPoint::new(h, 0.0),
+                    label: format!("({h:.2}, 0)"),
+                    color: COLOR_ROOT_POINT,
+                });
+            }
+            format!("重根 {h:.2}")
+        } else {
+            let s = disc.sqrt();
+            let r1 = (-b - s) / (2.0 * a);
+            let r2 = (-b + s) / (2.0 * a);
+            let (lo, hi) = if r1 <= r2 { (r1, r2) } else { (r2, r1) };
+            if show_kp {
+                annotations.push(PlotAnnotation::Point {
+                    position: PlotPoint::new(lo, 0.0),
+                    label: format!("{lo:.2}"),
+                    color: COLOR_ROOT_POINT,
+                });
+                annotations.push(PlotAnnotation::Point {
+                    position: PlotPoint::new(hi, 0.0),
+                    label: format!("{hi:.2}"),
+                    color: COLOR_ROOT_POINT,
+                });
+            }
+            format!("{lo:.2} , {hi:.2}")
+        };
+        (
+            opening,
+            format!("({h:.2}, {k:.2})"),
+            format!("{disc:.2}"),
+            roots_text,
+        )
+    };
+
+    let format_signed = |v: f64, suffix: &str| {
+        if v.abs() < 0.005 {
+            String::new()
+        } else if v > 0.0 {
+            format!(" + {v:.2}{suffix}")
+        } else {
+            format!(" - {:.2}{suffix}", v.abs())
+        }
+    };
+    let latex = if is_linear {
+        format!("y = {b:.2}x{}", format_signed(c, ""))
+    } else {
+        format!(
+            "y = {a:.2}x^2{}{}",
+            format_signed(b, "x"),
+            format_signed(c, "")
+        )
+    };
+
+    if let Some(plot_id) = declarative.output().id("demo-main-plot") {
+        let _ = declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(plot_id, |widget| {
+                let Some(plot) = widget.as_any_mut().downcast_mut::<Plot>() else {
+                    return;
+                };
+                plot.set_tick_placement(if tick_axes {
+                    PlotTickPlacement::Axes
+                } else {
+                    PlotTickPlacement::Frame
+                });
+                plot.remove_series("f");
+                plot.remove_series("g");
+                plot.remove_series("h");
+                plot.remove_series("ref");
+                if show_ref {
+                    let _ = plot.set_function("ref", "y = x²", COLOR_REF_CURVE, |x| {
+                        Sample::from_finite(x * x)
+                    });
+                    let _ = plot.set_series_style("ref", Some(1.6), PlotLineStyle::Dashed);
+                }
+                let _ = plot.set_function("f", "f(x)", COLOR_PRIMARY_CURVE, move |x| {
+                    Sample::from_finite(a * x * x + b * x + c)
+                });
+                let _ = plot.set_series_style("f", Some(3.0), PlotLineStyle::Solid);
+                let _ = plot.set_annotations(annotations);
+                if reset_view && let Ok(view) = PlotView::new([-8.0, 8.0], [-6.0, 6.0]) {
+                    let _ = plot.set_initial_view(view);
+                }
+            });
+    }
+
+    let vm = declarative.view_model_mut();
+    vm.insert("demo.plot.latex".into(), UiValue::Text(latex));
+    vm.insert("demo.plot.a_val".into(), UiValue::Text(format!("{a:.2}")));
+    vm.insert("demo.plot.b_val".into(), UiValue::Text(format!("{b:.2}")));
+    vm.insert("demo.plot.c_val".into(), UiValue::Text(format!("{c:.2}")));
+    vm.insert("demo.plot.opening".into(), UiValue::Text(opening));
+    vm.insert("demo.plot.vertex".into(), UiValue::Text(vertex_text));
+    vm.insert("demo.plot.disc".into(), UiValue::Text(disc_text));
+    vm.insert("demo.plot.roots".into(), UiValue::Text(roots_text));
+    vm.insert(
+        "demo.plot.readout".into(),
+        UiValue::Text(format!("a={a:.2} · b={b:.2} · c={c:.2}")),
+    );
 }
 
 /// 刷新数据录入演示页的实时状态读数文案。
@@ -149,8 +314,20 @@ pub fn sync_demo_readouts(declarative: &mut DeclarativeUi) {
         if sw_compact { "开" } else { "关" }
     );
     let sl_single = match vm.get("demo.slider.single") {
-        Some(UiValue::Number(n)) => format!("当前单值：{:.0}%", n),
-        _ => "当前单值：36%".into(),
+        Some(UiValue::Number(n)) => format!("当前透明度：{:.0}%", n),
+        _ => "当前透明度：72%".into(),
+    };
+    let sl_single_num = match vm.get("demo.slider.single") {
+        Some(UiValue::Number(n)) => format!("{:.0}%", n),
+        _ => "72%".into(),
+    };
+    let sl_rough_num = match vm.get("demo.slider.roughness") {
+        Some(UiValue::Number(n)) => format!("{:.2}", n),
+        _ => "0.35".into(),
+    };
+    let sl_metal_num = match vm.get("demo.slider.metallic") {
+        Some(UiValue::Number(n)) => format!("{:.2}", n),
+        _ => "0.90".into(),
     };
     let sl_range = match vm.get("demo.slider.range") {
         Some(UiValue::Range { start, end }) => format!("当前范围：[{:.0}, {:.0}]", start, end),
@@ -199,6 +376,9 @@ pub fn sync_demo_readouts(declarative: &mut DeclarativeUi) {
     vm_mut.insert("demo.checkbox.basic_readout".into(), UiValue::Text(cb_basic));
     vm_mut.insert("demo.switch.readout".into(), UiValue::Text(sw_readout));
     vm_mut.insert("demo.slider.single_readout".into(), UiValue::Text(sl_single));
+    vm_mut.insert("demo.slider.single_num".into(), UiValue::Text(sl_single_num));
+    vm_mut.insert("demo.slider.roughness_num".into(), UiValue::Text(sl_rough_num));
+    vm_mut.insert("demo.slider.metallic_num".into(), UiValue::Text(sl_metal_num));
     vm_mut.insert("demo.slider.range_readout".into(), UiValue::Text(sl_range));
     vm_mut.insert("demo.progress.readout".into(), UiValue::Text(prog_val));
     vm_mut.insert("demo.typography.readout".into(), UiValue::Text(typo_edit));

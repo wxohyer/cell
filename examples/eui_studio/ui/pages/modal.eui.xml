@@ -43,7 +43,7 @@
                 <Button type="text" size="small" text="复制 XML" on-click="copy:modal-basic"/>
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
-                <CollapseItem key="code-modal-basic" label="查看代码" extra="XML / Rust">
+                <CollapseItem key="code-modal-basic" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
                       <Label class="code-block" text="&lt;Modal id=&quot;my-modal&quot; open=&quot;false&quot; dismiss-on-background=&quot;true&quot; dismiss-on-escape=&quot;true&quot;&gt;&#10;  &lt;Frame class=&quot;modal-card&quot;&gt;...&lt;/Frame&gt;&#10;&lt;/Modal&gt;"/>
@@ -75,7 +75,7 @@
                 <Button type="text" size="small" text="复制 XML" on-click="copy:modal-locked"/>
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
-                <CollapseItem key="code-modal-locked" label="查看代码" extra="XML / Rust">
+                <CollapseItem key="code-modal-locked" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
                       <Label class="code-block" text="&lt;Modal id=&quot;locked-modal&quot; open=&quot;false&quot;&#10;       dismiss-on-background=&quot;false&quot;&#10;       dismiss-on-escape=&quot;false&quot;&gt;&#10;  &lt;Frame&gt;...&lt;/Frame&gt;&#10;&lt;/Modal&gt;"/>

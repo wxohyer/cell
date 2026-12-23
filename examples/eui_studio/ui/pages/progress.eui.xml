@@ -49,7 +49,7 @@
                 <Button type="text" size="small" text="复制 XML" on-click="copy:progress-line"/>
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
-                <CollapseItem key="code-prog-line" label="查看代码" extra="XML / Rust">
+                <CollapseItem key="code-prog-line" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
                       <Label class="code-block" text="&lt;ProgressBar type=&quot;line&quot; bind=&quot;task.percent&quot;/&gt;&#10;&lt;ProgressBar type=&quot;line&quot; value=&quot;100&quot; status=&quot;success&quot;/&gt;&#10;&lt;ProgressBar type=&quot;line&quot; value=&quot;48&quot; status=&quot;exception&quot;/&gt;"/>
@@ -83,7 +83,7 @@
                 <Button type="text" size="small" text="复制 XML" on-click="copy:progress-circle"/>
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
-                <CollapseItem key="code-prog-circle" label="查看代码" extra="XML / Rust">
+                <CollapseItem key="code-prog-circle" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
                       <Label class="code-block" text="&lt;ProgressBar type=&quot;circle&quot; bind=&quot;task.percent&quot;/&gt;&#10;&lt;ProgressBar type=&quot;dashboard&quot; gap-degree=&quot;90&quot; bind=&quot;task.percent&quot;/&gt;&#10;&lt;ProgressBar type=&quot;line&quot; steps=&quot;6&quot; bind=&quot;task.percent&quot;/&gt;"/>

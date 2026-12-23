@@ -1,4 +1,4 @@
-/* EUI Studio — Mica / Fluent 2 设计语言（对齐 eui-showcase-prototype.vercel.app） */
+/* EUI Studio — 对齐 eui-showcase-prototype.vercel.app 的四级表面与无套娃质感 */
 Label { font-family: system-ui, sans-serif; }
 
 /* ── Root & 3-Region DockPanel Shell ─────────────────────────────────────── */
@@ -15,7 +15,7 @@ Label { font-family: system-ui, sans-serif; }
   splitter-active-color: token(color.accent);
 }
 
-/* ── Topbar (56px, clean single bottom hairline via DockPanel splitter) ──── */
+/* ── Topbar (56px, clean frosted-feel hairline) ──────────────────────────── */
 .topbar-frame {
   padding: 0;
   background: token(color.surface);
@@ -25,7 +25,7 @@ Label { font-family: system-ui, sans-serif; }
 }
 .topbar {
   padding: 10 20;
-  spacing: 12;
+  spacing: 14;
   background: token(color.surface);
   border-color: none;
 }
@@ -43,8 +43,8 @@ Label { font-family: system-ui, sans-serif; }
   corner-radius: 8;
 }
 .brand-icon {
-  size: 28;
-  color: token(color.on-accent);
+  size: 30;
+  color: #FFFFFF;
   background: none;
   border-color: none;
   border-width: 0;
@@ -60,25 +60,25 @@ Label { font-family: system-ui, sans-serif; }
   font-size: 15;
   font-weight: 700;
   padding: 0;
-  min-width: 78;
+  min-width: 40;
 }
 .brand-sub {
   color: token(color.muted);
   font-size: 11;
   padding: 0;
-  min-width: 96;
+  min-width: 78;
 }
 .brand-version-btn {
   height: 24;
   padding: 2 8;
   font-size: 11;
-  font-weight: 500;
+  font-weight: 600;
   color: token(color.muted);
   background: token(color.elevated);
   hover-background: token(color.field);
   hover-color: token(color.accent);
-  border-color: none;
-  border-width: 0;
+  border-color: token(color.border);
+  border-width: 1;
   corner-radius: 6;
 }
 .global-search {
@@ -91,7 +91,7 @@ Label { font-family: system-ui, sans-serif; }
   color: token(color.text);
   placeholder-color: token(color.muted);
   border-color: token(color.border);
-  hover-border-color: token(color.border);
+  hover-border-color: token(color.accent);
   focus-border-color: token(color.accent);
   font-size: 13;
   corner-radius: 8;
@@ -99,17 +99,17 @@ Label { font-family: system-ui, sans-serif; }
 .search-hint {
   color: token(color.muted);
   font-size: 11;
-  padding: 8 4;
-  min-width: 116;
+  padding: 8 2;
+  min-width: 68;
 }
-.topbar-seg-theme-wrap { width: 236; height: 34; }
-.topbar-seg-density-wrap { width: 120; height: 34; }
+.topbar-seg-theme-wrap { width: 224; height: 34; }
+.topbar-seg-density-wrap { width: 118; height: 34; }
 .topbar-spacer { background: token(color.surface); border-color: none; }
 .theme-segment {
-  width: 236;
+  width: 224;
   height: 34;
   block: true;
-  background: token(color.field);
+  background: token(color.elevated);
   border-color: token(color.border);
   border-width: 1;
   corner-radius: 8;
@@ -122,10 +122,10 @@ Label { font-family: system-ui, sans-serif; }
   font-size: 12;
 }
 .density-segment {
-  width: 120;
+  width: 118;
   height: 34;
   block: true;
-  background: token(color.field);
+  background: token(color.elevated);
   border-color: token(color.border);
   border-width: 1;
   corner-radius: 8;
@@ -140,16 +140,16 @@ Label { font-family: system-ui, sans-serif; }
 .platform-badge {
   color: token(color.muted);
   background: token(color.elevated);
-  border-color: none;
-  border-width: 0;
+  border-color: token(color.border);
+  border-width: 1;
   font-size: 11;
-  font-weight: 500;
-  padding: 6 10;
+  font-weight: 600;
+  padding: 5 10;
   text-align: center;
   min-width: 64;
 }
 
-/* ── Left Sidebar Navigation (252px clean Mica rail) ─────────────────────── */
+/* ── Left Sidebar Navigation (264px rail matching prototype) ─────────────── */
 .sidebar-frame {
   padding: 0;
   background: token(color.surface);
@@ -166,15 +166,15 @@ Label { font-family: system-ui, sans-serif; }
 }
 .sidebar {
   padding: 14 12;
-  spacing: 6;
+  spacing: 4;
   background: token(color.surface);
   border-color: none;
 }
 .sidebar-collapse {
-  min-width: 226;
+  min-width: 238;
   header-height: 30;
   header-padding: 6 10;
-  body-padding: 4 0;
+  body-padding: 3 0;
   background: token(color.surface);
   header-background: token(color.surface);
   header-hover-background: token(color.elevated);
@@ -193,7 +193,7 @@ Label { font-family: system-ui, sans-serif; }
 }
 .nav-group { padding: 0; spacing: 2; background: token(color.surface); border-color: none; }
 .nav-item-btn {
-  width: 220;
+  width: 232;
   height: 34;
   padding: 6 12;
   background: token(color.surface);
@@ -207,7 +207,7 @@ Label { font-family: system-ui, sans-serif; }
   font-weight: 400;
 }
 .nav-item-planned {
-  width: 220;
+  width: 232;
   height: 30;
   padding: 5 12;
   background: token(color.surface);
@@ -219,7 +219,7 @@ Label { font-family: system-ui, sans-serif; }
 }
 .sidebar-footer {
   padding: 10 10;
-  spacing: 2;
+  spacing: 3;
   background: token(color.surface);
   border-color: none;
 }
@@ -264,64 +264,99 @@ Label { font-family: system-ui, sans-serif; }
   border-color: none;
 }
 
-/* ── Breadcrumb & PageHeader ─────────────────────────────────────────────── */
-.page-header { padding: 0; spacing: 8; background: token(color.canvas); border-color: none; }
+/* ── Breadcrumb, PageHeader & Meta Chips ─────────────────────────────────── */
+.page-header { padding: 0; spacing: 10; background: token(color.canvas); border-color: none; }
 .title-row { padding: 0; spacing: 12; background: token(color.canvas); border-color: none; }
-.page-title-zh { color: token(color.text); font-size: 28; font-weight: 700; padding: 0; }
-.page-title-en { color: token(color.muted); font-size: 16; font-weight: 500; font-family: monospace; padding: 4 0; }
+.page-title-zh { color: token(color.text); font-size: 30; font-weight: 700; padding: 0; }
+.page-title-en { color: token(color.muted); font-size: 17; font-weight: 500; font-family: monospace; padding: 5 0; }
 .status-pill-ready {
   color: token(color.success);
   background: token(color.elevated);
-  border-color: none;
-  border-width: 0;
+  border-color: token(color.border);
+  border-width: 1;
   font-size: 11;
   font-weight: 600;
-  padding: 4 10;
+  padding: 3 10;
   text-align: center;
 }
-.page-subtitle { color: token(color.muted); font-size: 14; padding: 2 0; }
-.when-to-use-card {
-  padding: 0;
-  background: token(color.elevated);
-  border-color: none;
-  border-width: 0;
-  corner-radius: 10;
+.meta-row { padding: 2 0; spacing: 8 8; background: token(color.canvas); border-color: none; }
+.meta-chip {
+  color: token(color.muted);
+  background: token(color.surface);
+  border-color: token(color.border);
+  border-width: 1;
+  font-size: 11;
+  font-family: monospace;
+  padding: 4 10;
 }
-.when-to-use-body { padding: 14 18; spacing: 5; background: token(color.elevated); border-color: none; }
-.section-heading { color: token(color.text); font-size: 18; font-weight: 700; padding: 8 0; }
-.body-text { color: token(color.text); font-size: 13; padding: 2 0; }
-.muted-text { color: token(color.muted); font-size: 12; padding: 1 0; }
-.accent-text { color: token(color.accent); font-size: 12; font-weight: 500; padding: 1 0; }
-
-/* ── Overview Hero & Category Wall ───────────────────────────────────────── */
-.hero-card {
+.page-subtitle { color: token(color.muted); font-size: 14; padding: 0; }
+.when-to-use-card {
   padding: 0;
   background: token(color.surface);
   border-color: token(color.border);
   border-width: 1;
-  corner-radius: 14;
-  shadow-color: #0B122014;
-  shadow-offset: 0 4;
-  shadow-blur: 16;
-  shadow-spread: 0;
-}
-.hero-content { padding: 28 32; spacing: 16; background: token(color.surface); border-color: none; }
-.hero-eyebrow { color: token(color.accent); font-size: 11; font-weight: 600; font-family: monospace; padding: 0; }
-.hero-headline { color: token(color.text); font-size: 30; font-weight: 700; padding: 0; }
-.hero-subtitle { color: token(color.muted); font-size: 14; padding: 2 0; }
-.hero-actions { padding: 4 0; spacing: 10; background: token(color.surface); border-color: none; }
-.hero-stats-row { padding: 6 0; spacing: 28; background: token(color.surface); border-color: none; }
-.hero-stat-item { padding: 0; spacing: 2; background: token(color.surface); border-color: none; }
-.hero-stat-value { color: token(color.text); font-size: 22; font-weight: 700; font-family: monospace; padding: 0; }
-.hero-stat-label { color: token(color.muted); font-size: 12; padding: 0; }
-.hero-plot-wrap {
-  padding: 6;
-  background: token(color.field);
-  border-color: none;
-  border-width: 0;
   corner-radius: 10;
 }
-.hero-plot-inner { padding: 14 16; spacing: 10; background: token(color.field); border-color: none; }
+.when-to-use-body { padding: 14 18; spacing: 6; background: token(color.surface); border-color: none; }
+.section-heading { color: token(color.text); font-size: 19; font-weight: 700; padding: 6 0; }
+.section-desc { color: token(color.muted); font-size: 13; padding: 2 0; }
+.body-text { color: token(color.text); font-size: 13; padding: 2 0; }
+.muted-text { color: token(color.muted); font-size: 12; padding: 1 0; }
+.accent-text { color: token(color.accent); font-size: 12; font-weight: 600; padding: 1 0; }
+
+/* ── Overview Hero Banner (signature tech-blue banner matching prototype) ── */
+.hero-card {
+  padding: 0;
+  background: #2563EB;
+  border-color: #3B82F6;
+  border-width: 1;
+  corner-radius: 16;
+  shadow-color: #1E40AF4D;
+  shadow-offset: 0 10;
+  shadow-blur: 28;
+  shadow-spread: 0;
+}
+.hero-content { padding: 34 38; spacing: 18; background: #2563EB; border-color: none; }
+.hero-eyebrow { color: #DBEAFE; font-size: 11; font-weight: 600; font-family: monospace; padding: 0; }
+.hero-headline { color: #FFFFFF; font-size: 34; font-weight: 700; padding: 0; }
+.hero-subtitle { color: #EFF6FF; font-size: 14; padding: 2 0; }
+.hero-actions { padding: 4 0; spacing: 10; background: #2563EB; border-color: none; }
+.hero-btn-primary {
+  background: #FFFFFF;
+  hover-background: #EFF6FF;
+  color: #1D4ED8;
+  hover-color: #1E40AF;
+  border-color: none;
+  border-width: 0;
+  font-weight: 600;
+  corner-radius: 8;
+}
+.hero-btn-ghost {
+  background: #1E40AF;
+  hover-background: #1D4ED8;
+  color: #FFFFFF;
+  hover-color: #FFFFFF;
+  border-color: #60A5FA;
+  border-width: 1;
+  font-weight: 500;
+  corner-radius: 8;
+}
+.hero-stats-row { padding: 6 0; spacing: 36; background: #2563EB; border-color: none; }
+.hero-stat-item { padding: 0; spacing: 2; background: #2563EB; border-color: none; }
+.hero-stat-value { color: #FFFFFF; font-size: 26; font-weight: 700; font-family: monospace; padding: 0; }
+.hero-stat-label { color: #DBEAFE; font-size: 12; padding: 0; }
+.hero-plot-wrap {
+  padding: 0;
+  background: token(color.surface);
+  border-color: token(color.border);
+  border-width: 1;
+  corner-radius: 12;
+  shadow-color: #00000040;
+  shadow-offset: 0 2;
+  shadow-blur: 10;
+  shadow-spread: 0;
+}
+.hero-plot-inner { padding: 16 20; spacing: 12; background: token(color.surface); border-color: none; }
 .overview-grid { padding: 0; spacing: 16 16; }
 .overview-card {
   padding: 0;
@@ -329,17 +364,25 @@ Label { font-family: system-ui, sans-serif; }
   border-color: token(color.border);
   border-width: 1;
   corner-radius: 12;
-  shadow-color: #0B12200D;
-  shadow-offset: 0 1;
-  shadow-blur: 3;
+  shadow-color: #00000033;
+  shadow-offset: 0 2;
+  shadow-blur: 8;
   shadow-spread: 0;
 }
-.overview-card-box { width: 336; }
-.overview-card-body { padding: 18 20; spacing: 8; background: token(color.surface); border-color: none; }
+.overview-card-box { width: 256; }
+.overview-card-body { padding: 18 18; spacing: 6; background: token(color.surface); border-color: none; }
 .overview-card-title { color: token(color.text); font-size: 15; font-weight: 600; padding: 0; }
-.principle-box { width: 336; }
+.principle-box { width: 252; }
+.principle-icon-box {
+  padding: 0;
+  background: token(color.elevated);
+  border-color: token(color.border);
+  border-width: 1;
+  corner-radius: 8;
+}
+.principle-icon { size: 36; color: token(color.accent); background: none; border-color: none; border-width: 0; }
 
-/* ── DemoCard Grid & Structure (stage sits cleanly without inner box) ────── */
+/* ── DemoCard (flush stage on top, crisp info footer below — NO nested box!) ─ */
 .demo-grid { padding: 0; spacing: 20 20; }
 .demo-card-wrap { width: 516; }
 .demo-card-wide { width: 1052; }
@@ -349,27 +392,56 @@ Label { font-family: system-ui, sans-serif; }
   border-color: token(color.border);
   border-width: 1;
   corner-radius: 12;
-  shadow-color: #0B12200D;
-  shadow-offset: 0 1;
-  shadow-blur: 3;
+  shadow-color: #00000038;
+  shadow-offset: 0 2;
+  shadow-blur: 10;
   shadow-spread: 0;
 }
-.demo-card-inner { padding: 18 20; spacing: 14; background: token(color.surface); border-color: none; }
+.demo-card-inner { padding: 0; spacing: 0; background: token(color.surface); border-color: none; }
+.demo-card-info { padding: 16 20; spacing: 10; background: token(color.surface); border-color: none; }
 .demo-card-header { padding: 0; spacing: 4; background: token(color.surface); border-color: none; }
 .demo-card-title { color: token(color.text); font-size: 14; font-weight: 600; padding: 0; }
 .demo-card-desc { color: token(color.muted); font-size: 12; padding: 0; }
 .demo-stage {
-  padding: 20 20;
-  spacing: 12;
+  padding: 26 24;
+  spacing: 14;
   background: token(color.field);
   border-color: none;
   border-width: 0;
-  corner-radius: 8;
+  corner-radius: 0;
 }
 .demo-row { padding: 0; spacing: 10; background: token(color.field); border-color: none; }
 .demo-wrap { padding: 0; spacing: 10 10; }
 .demo-footer { padding: 0; spacing: 10; background: token(color.surface); border-color: none; }
-.demo-state-readout { color: token(color.accent); font-size: 12; font-weight: 500; padding: 4 0; }
+.demo-state-readout { color: token(color.accent); font-size: 12; font-weight: 600; font-family: monospace; padding: 4 0; }
+
+/* ── Desmos-Style Plot Workbench ─────────────────────────────────────────── */
+.plot-presets-row { padding: 0; spacing: 8 8; background: token(color.canvas); border-color: none; }
+.plot-workbench { padding: 0; spacing: 0; background: token(color.surface); border-color: none; }
+.plot-panel {
+  width: 316;
+  padding: 20 20;
+  spacing: 14;
+  background: token(color.field);
+  border-color: none;
+}
+.plot-expr-card {
+  padding: 12 14;
+  background: token(color.surface);
+  border-color: token(color.border);
+  border-width: 1;
+  corner-radius: 8;
+}
+.plot-swatch-dot { width: 10; height: 10; background: #3B82F6; border-color: none; border-width: 0; corner-radius: 5; }
+.plot-expr-row { padding: 0; spacing: 8; background: token(color.surface); border-color: none; align-items: center; }
+.plot-param-row { padding: 0; spacing: 8; background: token(color.field); border-color: none; }
+.plot-param-val { color: token(color.accent); font-size: 12; font-weight: 600; font-family: monospace; min-width: 48; text-align: right; }
+.plot-param-slider { width: 276; }
+.plot-readout-box { padding: 6 0; spacing: 6; background: token(color.field); border-color: none; }
+.plot-stat-line { padding: 0; spacing: 8; background: token(color.field); border-color: none; }
+.plot-stat-key { color: token(color.muted); font-size: 12; min-width: 84; }
+.plot-stat-val { color: token(color.text); font-size: 12; font-weight: 600; font-family: monospace; }
+.plot-canvas-wrap { padding: 14 14; background: token(color.surface); border-color: none; }
 
 /* ── Code Drawer (XML / Rust Dual-Tab inside Collapse) ───────────────────── */
 .code-collapse {
@@ -381,8 +453,8 @@ Label { font-family: system-ui, sans-serif; }
   header-background: token(color.elevated);
   header-hover-background: token(color.field);
   body-background: token(color.elevated);
-  border-color: none;
-  border-width: 0;
+  border-color: token(color.border);
+  border-width: 1;
   corner-radius: 8;
   color: token(color.muted);
   extra-color: token(color.accent);
@@ -421,7 +493,7 @@ Label { font-family: system-ui, sans-serif; }
   padding: 10 14;
 }
 
-/* ── Design Language Token Swatches (accessible chip + neutral meta body) ── */
+/* ── Design Language Token Swatches & Elevation Cards ────────────────────── */
 .swatch-card { width: 248; }
 .swatch-frame {
   padding: 0;
@@ -429,14 +501,14 @@ Label { font-family: system-ui, sans-serif; }
   border-color: token(color.border);
   border-width: 1;
   corner-radius: 10;
-  shadow-color: #0B12200D;
-  shadow-offset: 0 1;
-  shadow-blur: 2;
+  shadow-color: #0000002E;
+  shadow-offset: 0 2;
+  shadow-blur: 6;
   shadow-spread: 0;
 }
 .swatch-col { padding: 0; spacing: 0; background: token(color.surface); border-color: none; }
 .swatch-color-bar { padding: 0; border-color: none; border-width: 0; corner-radius: 0; }
-.swatch-bar-label { min-width: 248; min-height: 56; padding: 0; background: none; border-color: none; border-width: 0; }
+.swatch-bar-label { min-width: 248; min-height: 64; padding: 0; background: none; border-color: none; border-width: 0; }
 .swatch-meta { padding: 12 14; spacing: 3; background: token(color.surface); border-color: none; }
 .swatch-canvas { background: token(color.canvas); }
 .swatch-surface { background: token(color.surface); }
@@ -446,9 +518,14 @@ Label { font-family: system-ui, sans-serif; }
 .swatch-success { background: token(color.success); }
 .swatch-warning { background: token(color.warning); }
 .swatch-danger { background: token(color.danger); }
+.elevation-card-wrap { width: 248; }
+.elevation-0 { padding: 18 18; spacing: 6; background: token(color.canvas); border-color: token(color.border); border-width: 1; corner-radius: 12; }
+.elevation-1 { padding: 18 18; spacing: 6; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 12; shadow-color: #00000030; shadow-offset: 0 1; shadow-blur: 4; shadow-spread: 0; }
+.elevation-2 { padding: 18 18; spacing: 6; background: token(color.elevated); border-color: token(color.border); border-width: 1; corner-radius: 12; shadow-color: #00000040; shadow-offset: 0 4; shadow-blur: 14; shadow-spread: 0; }
+.elevation-3 { padding: 18 18; spacing: 6; background: token(color.surface); border-color: token(color.accent); border-width: 1; corner-radius: 12; shadow-color: #00000055; shadow-offset: 0 10; shadow-blur: 28; shadow-spread: 0; }
 .token-mono { color: token(color.muted); font-size: 11; font-family: monospace; padding: 0; }
 
-/* ── Icon Gallery (clean vertical centered cards matching prototype) ──────── */
+/* ── Icon Gallery ────────────────────────────────────────────────────────── */
 .icon-categories-stack { padding: 0; spacing: 20; background: token(color.canvas); border-color: none; }
 .icon-cat-header { padding: 0; spacing: 10; background: token(color.surface); border-color: none; }
 .icon-wrap-grid { padding: 0; spacing: 10 10; }
@@ -486,11 +563,14 @@ Label { font-family: system-ui, sans-serif; }
 .icon-path-label { color: token(color.muted); font-size: 10; font-family: monospace; padding: 0; text-align: center; }
 
 /* ── Widget Specific Helpers ─────────────────────────────────────────────── */
-.input-demo { width: 240; }
+.input-demo { width: 220; }
 .input-demo-wide { width: 420; }
 .input-demo-multi { width: 440; height: 76; }
 .select-demo { width: 220; }
-.slider-demo { width: 380; }
+.slider-demo { width: 320; }
+.slider-pbr-row { padding: 0; spacing: 10; background: token(color.field); border-color: none; }
+.slider-pbr-label { color: token(color.text); font-size: 12; font-weight: 500; min-width: 72; }
+.slider-pbr-val { color: token(color.accent); font-size: 12; font-weight: 600; font-family: monospace; min-width: 54; text-align: right; }
 .progress-line-demo { width: 340; }
 .ghost-stage { padding: 16; spacing: 10; background: token(color.elevated); border-color: none; border-width: 0; corner-radius: 8; }
 
@@ -501,13 +581,13 @@ Label { font-family: system-ui, sans-serif; }
   border-color: token(color.border);
   border-width: 1;
   corner-radius: 12;
-  shadow-color: #0B12200D;
-  shadow-offset: 0 1;
-  shadow-blur: 3;
+  shadow-color: #00000033;
+  shadow-offset: 0 2;
+  shadow-blur: 8;
   shadow-spread: 0;
 }
 .api-body { padding: 18 20; spacing: 10; background: token(color.surface); border-color: none; }
-.prev-next-bar { padding: 12 0; spacing: 14; background: token(color.canvas); border-color: none; }
+.prev-next-bar { padding: 14 0; spacing: 14; background: token(color.canvas); border-color: none; }
 
 /* ── Overlays: Message & Modal ───────────────────────────────────────────── */
 .message-host {
@@ -516,7 +596,7 @@ Label { font-family: system-ui, sans-serif; }
   height: 44;
   gap: 10;
   padding: 12;
-  background: token(color.surface);
+  background: token(color.elevated);
   color: token(color.text);
   border-color: token(color.border);
   border-width: 1;
@@ -533,9 +613,9 @@ Label { font-family: system-ui, sans-serif; }
   border-color: token(color.border);
   border-width: 1;
   corner-radius: 14;
-  shadow-color: #0B12202E;
-  shadow-offset: 0 16;
-  shadow-blur: 40;
+  shadow-color: #00000066;
+  shadow-offset: 0 18;
+  shadow-blur: 48;
   shadow-spread: 0;
 }
 .modal-body { padding: 22 24; spacing: 14; background: token(color.surface); border-color: none; }

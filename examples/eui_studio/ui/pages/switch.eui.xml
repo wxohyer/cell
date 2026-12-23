@@ -45,7 +45,7 @@
                 <Button type="text" size="small" text="复制 XML" on-click="copy:switch-basic"/>
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
-                <CollapseItem key="code-sw-basic" label="查看代码" extra="XML / Rust">
+                <CollapseItem key="code-sw-basic" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
                       <Label class="code-block" text="&lt;Switch size=&quot;medium&quot; bind=&quot;opt.enabled&quot;/&gt;&#10;&lt;Switch size=&quot;small&quot; checked=&quot;true&quot;/&gt;"/>
@@ -80,7 +80,7 @@
                 <Button type="text" size="small" text="复制 XML" on-click="copy:switch-states"/>
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
-                <CollapseItem key="code-sw-states" label="查看代码" extra="XML / Rust">
+                <CollapseItem key="code-sw-states" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
                       <Label class="code-block" text="&lt;Switch checked-text=&quot;开&quot; unchecked-text=&quot;关&quot; bind=&quot;opt.mode&quot;/&gt;&#10;&lt;Switch checked=&quot;true&quot; loading=&quot;true&quot;/&gt;&#10;&lt;Switch disabled=&quot;true&quot;/&gt;"/>

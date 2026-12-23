@@ -1,0 +1,94 @@
+<Tab key="general/divider" title="分割线">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-divider">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="general" label="通用" enabled="false"/>
+        <BreadcrumbItem key="current" label="分割线 Divider" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="分割线"/>
+          <Label class="page-title-en" text="Divider"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="用于区隔不同内容章节或行内操作组的语义分隔线，支持水平与垂直两种方向。"/>
+      </VBox>
+
+      <Label class="section-heading" text="代码演示"/>
+      <WrapBox class="demo-grid">
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="水平分割线"/>
+                <Label class="demo-card-desc" text="在 VBox 垂直流中分隔不同段落或表单分组。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <Label class="body-text" text="第一区块：基础配置（渲染管线与主题模式）"/>
+                <Divider orientation="horizontal"/>
+                <Label class="body-text" text="第二区块：高级参数（采样精度与抗锯齿选项）"/>
+                <Divider orientation="horizontal"/>
+                <Label class="muted-text" text="第三区块：底部说明与版本元数据"/>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="线条颜色自动取自 token(color.border)"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:divider-horizontal"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-div-h" label="查看代码" extra="XML">
+                  <Label class="code-block" text="&lt;VBox&gt;&#10;  &lt;Label text=&quot;段落 A&quot;/&gt;&#10;  &lt;Divider orientation=&quot;horizontal&quot;/&gt;&#10;  &lt;Label text=&quot;段落 B&quot;/&gt;&#10;&lt;/VBox&gt;"/>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="垂直行内分割线"/>
+                <Label class="demo-card-desc" text="在 HBox 工具栏或链接组中用 orientation=&quot;vertical&quot; 分隔操作项。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <HBox class="demo-row">
+                  <Button type="link" size="small" text="编辑" on-click="demo:button:DividerEdit"/>
+                  <Divider orientation="vertical"/>
+                  <Button type="link" size="small" text="复制" on-click="demo:button:DividerCopy"/>
+                  <Divider orientation="vertical"/>
+                  <Button type="link" size="small" danger="true" text="删除" on-click="demo:button:DividerDelete"/>
+                </HBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="适合工具条、表格操作列与面包屑旁路"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:divider-vertical"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-div-v" label="查看代码" extra="XML">
+                  <Label class="code-block" text="&lt;HBox&gt;&#10;  &lt;Button type=&quot;link&quot; text=&quot;编辑&quot;/&gt;&#10;  &lt;Divider orientation=&quot;vertical&quot;/&gt;&#10;  &lt;Button type=&quot;link&quot; text=&quot;复制&quot;/&gt;&#10;&lt;/HBox&gt;"/>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="&lt;Divider&gt; 声明式属性" column="1" bordered="true" size="small">
+            <DescriptionItem key="orientation" label="orientation" text="分割线方向 · horizontal | vertical（默认 horizontal）"/>
+            <DescriptionItem key="style" label="CSS 属性" text="支持 color / thickness / margin 等主题与样式字段"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：排版 (Typography)" on-click="nav:general/typography"/>
+        <Button type="default" text="下一页：停靠面板 (DockPanel) →" on-click="nav:layout/dock-panel"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

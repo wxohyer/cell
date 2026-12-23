@@ -1,0 +1,164 @@
+<Tab key="general/typography" title="排版">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-typography">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="general" label="通用" enabled="false"/>
+        <BreadcrumbItem key="current" label="排版 Typography" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="排版"/>
+          <Label class="page-title-en" text="Typography"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="原生 Typography 控件提供 H1–H5 标题阶梯、语义着色、标记/代码/键盘装饰、可复制、可编辑与多行省略展开。"/>
+      </VBox>
+
+      <Frame class="when-to-use-card">
+        <VBox class="when-to-use-body">
+          <Label class="demo-card-title" text="何时使用"/>
+          <Label class="muted-text" text="• 需要统一文档标题层级、正文语义色或行内代码/快捷键标记时。"/>
+          <Label class="muted-text" text="• 需要开箱即用的文本复制、双击/点击行内编辑或长段落折叠展开时。"/>
+        </VBox>
+      </Frame>
+
+      <Label class="section-heading" text="代码演示"/>
+      <WrapBox class="demo-grid">
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="标题阶梯 (Title Level 1–5)"/>
+                <Label class="demo-card-desc" text="通过 variant=&quot;title&quot; 与 level=&quot;1..5&quot; 声明标准视觉层级。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <Typography variant="title" level="1" text="H1 · EUI Declarative"/>
+                <Typography variant="title" level="2" text="H2 · 声明式原生界面"/>
+                <Typography variant="title" level="3" text="H3 · 主题 Token 驱动"/>
+                <Typography variant="title" level="4" text="H4 · 零样板状态绑定"/>
+                <Typography variant="title" level="5" text="H5 · 桌面与 Web 同构"/>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="字号与字重自动跟随 Theme 排版阶梯"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:typography-titles"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-typo-titles" label="查看代码" extra="XML">
+                  <Label class="code-block" text="&lt;Typography variant=&quot;title&quot; level=&quot;1&quot; text=&quot;H1 · EUI Declarative&quot;/&gt;&#10;&lt;Typography variant=&quot;title&quot; level=&quot;3&quot; text=&quot;H3 · 主题 Token 驱动&quot;/&gt;"/>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="语义类型与文本装饰"/>
+                <Label class="demo-card-desc" text="支持 secondary / success / warning / danger 以及 mark / code / keyboard / underline / delete。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <WrapBox class="demo-wrap">
+                  <Typography text="默认正文 Default"/>
+                  <Typography type="secondary" text="次要文本 Secondary"/>
+                  <Typography type="success" text="成功状态 Success"/>
+                  <Typography type="warning" text="警示信息 Warning"/>
+                  <Typography type="danger" text="危险错误 Danger"/>
+                </WrapBox>
+                <WrapBox class="demo-wrap">
+                  <Typography mark="true" text="高亮 Mark"/>
+                  <Typography code="true" text="eui::Theme"/>
+                  <Typography keyboard="true" text="⌘K"/>
+                  <Typography underline="true" text="下划线"/>
+                  <Typography delete="true" text="删除线"/>
+                  <Typography strong="true" text="加粗 Strong"/>
+                </WrapBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="支持多个装饰布尔属性自由组合"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:typography-decor"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-typo-decor" label="查看代码" extra="XML">
+                  <Label class="code-block" text="&lt;Typography type=&quot;success&quot; text=&quot;成功状态&quot;/&gt;&#10;&lt;Typography code=&quot;true&quot; text=&quot;eui::Theme&quot;/&gt;&#10;&lt;Typography keyboard=&quot;true&quot; text=&quot;⌘K&quot;/&gt;"/>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="可复制与可编辑文本"/>
+                <Label class="demo-card-desc" text="通过 copyable / editable 与 bind 双向同步 ViewModel 文本。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <Typography copyable="true" text="cargo run -p eui_studio"/>
+                <Typography id="demo-typo-editable" editable="true" bind="demo.typography.editable"/>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="demo-state-readout" bind="demo.typography.readout"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:typography-interactive"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-typo-inter" label="查看代码" extra="XML">
+                  <Label class="code-block" text="&lt;Typography copyable=&quot;true&quot; text=&quot;cargo run -p eui_studio&quot;/&gt;&#10;&lt;Typography editable=&quot;true&quot; bind=&quot;demo.typography.editable&quot;/&gt;"/>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="多行省略与展开收起"/>
+                <Label class="demo-card-desc" text="使用 ellipsis + ellipsis-rows + expandable + collapsible 控制长段落展示。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <Typography
+                  variant="paragraph"
+                  ellipsis="true"
+                  ellipsis-rows="2"
+                  expandable="true"
+                  collapsible="true"
+                  expand-symbol="展开全文"
+                  collapse-symbol="收起"
+                  text="EUI 是面向 Cell 引擎的原生声明式界面框架，通过 .eui.xml 描述控件树、.eui.css 绑定语义化 Design Tokens，并在桌面端与 Web 端保持一致的 GPU 渲染管线、键盘焦点域与交互响应。"
+                />
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="点击行尾「展开全文 / 收起」即时切换"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:typography-ellipsis"/>
+              </HBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="&lt;Typography&gt; 声明式属性" column="1" bordered="true" size="small">
+            <DescriptionItem key="variant" label="variant / level" text="text | paragraph | title；title 时支持 level=1..5"/>
+            <DescriptionItem key="type" label="type" text="语义色 · default | secondary | success | warning | danger"/>
+            <DescriptionItem key="decor" label="装饰布尔" text="mark | code | keyboard | underline | delete | strong | italic"/>
+            <DescriptionItem key="interact" label="交互能力" text="copyable | editable | ellipsis | ellipsis-rows | expandable | collapsible"/>
+            <DescriptionItem key="bind" label="bind" text="与 ViewModel UiValue::Text 双向绑定"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：图标 (Icon)" on-click="nav:general/icon"/>
+        <Button type="default" text="下一页：分割线 (Divider) →" on-click="nav:general/divider"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

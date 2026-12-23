@@ -1,0 +1,104 @@
+<Tab key="layout/dock-panel" title="停靠面板">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-dock-panel">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="layout" label="布局" enabled="false"/>
+        <BreadcrumbItem key="current" label="停靠面板 DockPanel" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="停靠面板"/>
+          <Label class="page-title-en" text="DockPanel"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="五区停靠布局容器（Top / Bottom / Left / Right / Center），支持固定像素或分数比例尺寸与拖拽分隔条。EUI Studio 自身外壳即由 DockPanel 驱动。"/>
+      </VBox>
+
+      <Label class="section-heading" text="代码演示"/>
+      <WrapBox class="demo-grid">
+        <SizeBox class="demo-card-wide">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="IDE 五区停靠沙盒（可拖拽左右与底部边界）"/>
+                <Label class="demo-card-desc" text="Left / Right / Bottom 均设置 resizable=&quot;true&quot; 与 min-size / max-size，可直接拖动分隔线体验实时重排。"/>
+              </VBox>
+              <SizeBox height="340">
+                <DockPanel class="demo-dock-sandbox">
+                  <Top size="40">
+                    <Frame class="demo-dock-bar">
+                      <HBox class="demo-row">
+                        <Icon icon-ref="cell/widgets/dock-panel" size="16"/>
+                        <Label class="body-text" text="Top · 工具栏（固定 40px）"/>
+                      </HBox>
+                    </Frame>
+                  </Top>
+                  <Left size="180" min-size="120" max-size="280" resizable="true">
+                    <Frame class="demo-dock-pane">
+                      <VBox class="demo-card-header">
+                        <Label class="demo-card-title" text="Left · 导航树"/>
+                        <Label class="muted-text" text="180px · 可拖拽 120–280"/>
+                      </VBox>
+                    </Frame>
+                  </Left>
+                  <Right size="200" min-size="140" max-size="300" resizable="true">
+                    <Frame class="demo-dock-pane">
+                      <VBox class="demo-card-header">
+                        <Label class="demo-card-title" text="Right · 属性面板"/>
+                        <Label class="muted-text" text="200px · 可拖拽 140–300"/>
+                      </VBox>
+                    </Frame>
+                  </Right>
+                  <Bottom size="64" min-size="48" max-size="140" resizable="true">
+                    <Frame class="demo-dock-bar">
+                      <HBox class="demo-row">
+                        <Label class="muted-text" text="Bottom · 输出控制台（64px · 可垂直拖拽）"/>
+                      </HBox>
+                    </Frame>
+                  </Bottom>
+                  <Center>
+                    <Frame class="demo-dock-center">
+                      <VBox class="demo-card-header">
+                        <Label class="demo-card-title" text="Center · 主工作视口"/>
+                        <Label class="muted-text" text="自动占满四周停靠区之外的全部剩余空间"/>
+                      </VBox>
+                    </Frame>
+                  </Center>
+                </DockPanel>
+              </SizeBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="提示：把鼠标悬停在沙盒区域分隔线上即可拖拽调整宽度与高度"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:dock-panel"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-dock" label="查看代码" extra="XML">
+                  <Label class="code-block" text="&lt;DockPanel&gt;&#10;  &lt;Top size=&quot;40&quot;&gt;...&lt;/Top&gt;&#10;  &lt;Left size=&quot;180&quot; min-size=&quot;120&quot; max-size=&quot;280&quot; resizable=&quot;true&quot;&gt;...&lt;/Left&gt;&#10;  &lt;Right size=&quot;200&quot; resizable=&quot;true&quot;&gt;...&lt;/Right&gt;&#10;  &lt;Bottom size=&quot;64&quot; resizable=&quot;true&quot;&gt;...&lt;/Bottom&gt;&#10;  &lt;Center&gt;...&lt;/Center&gt;&#10;&lt;/DockPanel&gt;"/>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="&lt;DockPanel&gt; 与区域槽属性" column="1" bordered="true" size="small">
+            <DescriptionItem key="regions" label="结构子标签" text="Top | Bottom | Left | Right | Center（每个区域仅包含 1 个子控件）"/>
+            <DescriptionItem key="size" label="size" text="固定像素（如 240）、分数比例（如 0.25fr）或 auto"/>
+            <DescriptionItem key="bounds" label="min-size / max-size" text="拖拽分隔条时的最小与最大像素限制"/>
+            <DescriptionItem key="resizable" label="resizable" text="是否允许用户拖拽该停靠区边界 · bool"/>
+            <DescriptionItem key="splitter" label="CSS 分隔条" text="splitter-size / splitter-hit-extend / splitter-color / splitter-hover-color"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：分割线 (Divider)" on-click="nav:general/divider"/>
+        <Button type="default" text="下一页：弹性与网格 (Flex &amp; Grid) →" on-click="nav:layout/flex-grid"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

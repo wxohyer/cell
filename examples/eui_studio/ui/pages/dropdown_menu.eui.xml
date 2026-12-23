@@ -1,0 +1,101 @@
+<Tab key="navigation/dropdown-menu" title="下拉与菜单">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-dropdown-menu">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="navigation" label="导航" enabled="false"/>
+        <BreadcrumbItem key="current" label="下拉与菜单 Dropdown &amp; Menu" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="下拉与菜单"/>
+          <Label class="page-title-en" text="Dropdown &amp; Menu"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="Dropdown 收纳下拉命令浮层，Menu 提供水平/垂直/内联多级导航菜单与危险操作条目。"/>
+      </VBox>
+
+      <Label class="section-heading" text="代码演示"/>
+      <WrapBox class="demo-grid">
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="Dropdown 触发方式与分组"/>
+                <Label class="demo-card-desc" text="支持 click / hover 触发、分隔线、子菜单与危险操作项。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <WrapBox class="demo-wrap">
+                  <Dropdown id="demo-dropdown-click" label="点击展开菜单" trigger="click" placement="bottom-left" arrow="true">
+                    <MenuItem key="new-scene" label="新建场景" icon-ref="cell/actions/add" extra="⌘N"/>
+                    <MenuItem key="save-scene" label="保存当前快照" icon-ref="cell/actions/save" extra="⌘S"/>
+                    <MenuDivider/>
+                    <MenuItem key="delete-scene" label="删除草稿" icon-ref="cell/actions/trash" danger="true"/>
+                  </Dropdown>
+                  <Dropdown id="demo-dropdown-hover" label="悬停触发 (Hover)" trigger="hover" placement="bottom-left">
+                    <MenuItem key="export-xml" label="导出 .eui.xml"/>
+                    <MenuItem key="export-css" label="导出 .eui.css"/>
+                    <MenuItem key="export-disabled" label="导出 PDF（禁用）" disabled="true"/>
+                  </Dropdown>
+                </WrapBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="demo-state-readout" bind="demo.dropdown.readout"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:dropdown-basic"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-dd" label="查看代码" extra="XML">
+                  <Label class="code-block" text="&lt;Dropdown label=&quot;点击展开菜单&quot; trigger=&quot;click&quot; arrow=&quot;true&quot;&gt;&#10;  &lt;MenuItem key=&quot;new&quot; label=&quot;新建场景&quot; icon-ref=&quot;cell/actions/add&quot;/&gt;&#10;  &lt;MenuDivider/&gt;&#10;  &lt;MenuItem key=&quot;del&quot; label=&quot;删除草稿&quot; danger=&quot;true&quot;/&gt;&#10;&lt;/Dropdown&gt;"/>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="Inline Menu 内联多级导航"/>
+                <Label class="demo-card-desc" text="支持 SubMenu 展开收起、MenuGroup 分组标题与当前选中项高亮。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <Menu id="demo-inline-menu" mode="inline" selectable="true" selected-key="scene-graph">
+                  <MenuGroup label="工作区视图">
+                    <MenuItem key="scene-graph" label="场景层级" icon-ref="cell/navigation/folder"/>
+                    <MenuItem key="shader-nodes" label="材质节点" icon-ref="cell/menu/sparkles"/>
+                  </MenuGroup>
+                  <SubMenu key="settings-group" label="渲染设置" icon-ref="cell/editor/settings" open="true">
+                    <MenuItem key="render-quality" label="抗锯齿与采样"/>
+                    <MenuItem key="render-profile" label="性能分析器"/>
+                  </SubMenu>
+                </Menu>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="demo-state-readout" bind="demo.menu.readout"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:menu-inline"/>
+              </HBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="&lt;Dropdown&gt; 与 &lt;Menu&gt; 属性" column="1" bordered="true" size="small">
+            <DescriptionItem key="dd" label="Dropdown" text="label | trigger (click|hover|manual) | placement | arrow | close-on-select"/>
+            <DescriptionItem key="menu" label="Menu" text="mode (horizontal|vertical|inline) | selectable | selected-key"/>
+            <DescriptionItem key="entries" label="条目子标签" text="MenuItem (key, label, icon-ref, extra, danger, disabled) | SubMenu | MenuGroup | MenuDivider"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：标签页与分段 (Tabs &amp; Segmented)" on-click="nav:navigation/tabs-segmented"/>
+        <Button type="default" text="下一页：输入框 (TextInput) →" on-click="nav:data-entry/text-input"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

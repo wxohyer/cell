@@ -1,0 +1,97 @@
+<Tab key="data-display/descriptions" title="描述列表">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-descriptions">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="data-display" label="数据展示" enabled="false"/>
+        <BreadcrumbItem key="current" label="描述列表 Descriptions" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="描述列表"/>
+          <Label class="page-title-en" text="Descriptions"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="成组展示只读键值元数据，支持多列网格、带边框表格风格、垂直布局、跨列 span 以及直接 bind 动态字段。"/>
+      </VBox>
+
+      <Label class="section-heading" text="代码演示"/>
+      <WrapBox class="demo-grid">
+        <SizeBox class="demo-card-wide">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="带边框多列网格 + 原生 DescriptionItem bind"/>
+                <Label class="demo-card-desc" text="直接在 &lt;DescriptionItem bind=&quot;...&quot;/&gt; 绑定实时 ViewModel 数据，切换顶部主题/密度时下方数值同步刷新。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <Descriptions title="运行时环境快照" column="3" bordered="true" size="small">
+                  <DescriptionItem key="platform" label="运行平台" bind="runtime.platform"/>
+                  <DescriptionItem key="spacing" label="基础间距" bind="tokens.metric.spacing"/>
+                  <DescriptionItem key="radius" label="控件圆角" bind="tokens.metric.radius"/>
+                  <DescriptionItem key="canvas" label="Canvas 主色" bind="tokens.color.canvas"/>
+                  <DescriptionItem key="accent" label="Accent 强调色" bind="tokens.color.accent"/>
+                  <DescriptionItem key="ctrl" label="默认控件高" bind="tokens.metric.ctrl_default"/>
+                  <DescriptionItem key="summary" label="实时摘要" span="3" bind="tokens.summary"/>
+                </Descriptions>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="支持 span=&quot;N&quot; 横跨多列，也支持在 DescriptionItem 内嵌任意子控件"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:descriptions-bind"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-desc-bind" label="查看代码" extra="XML">
+                  <Label class="code-block" text="&lt;Descriptions title=&quot;运行时环境快照&quot; column=&quot;3&quot; bordered=&quot;true&quot;&gt;&#10;  &lt;DescriptionItem key=&quot;spacing&quot; label=&quot;基础间距&quot; bind=&quot;tokens.metric.spacing&quot;/&gt;&#10;  &lt;DescriptionItem key=&quot;summary&quot; label=&quot;实时摘要&quot; span=&quot;3&quot; bind=&quot;tokens.summary&quot;/&gt;&#10;&lt;/Descriptions&gt;"/>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wide">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="无边框垂直布局与自定义子控件内容"/>
+                <Label class="demo-card-desc" text="layout=&quot;vertical&quot; 将标签置于值上方，DescriptionItem 内可放 Badge 或 Button。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <Descriptions title="构建流水线状态" column="3" layout="vertical" bordered="false" size="small">
+                  <DescriptionItem key="crate" label="当前 Crate" text="eui_studio v0.1.0"/>
+                  <DescriptionItem key="status" label="编译状态">
+                    <Badge status="success" text="全部通过"/>
+                  </DescriptionItem>
+                  <DescriptionItem key="action" label="快捷操作">
+                    <Button type="link" size="small" text="查看设计语言 →" on-click="nav:overview/design-language"/>
+                  </DescriptionItem>
+                </Descriptions>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="text、bind 与子控件三者互斥，构建期自动校验"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:descriptions-vertical"/>
+              </HBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="&lt;Descriptions&gt; 与 &lt;DescriptionItem&gt; 属性" column="1" bordered="true" size="small">
+            <DescriptionItem key="cols" label="column" text="每行列数 · 正整数（默认 3）"/>
+            <DescriptionItem key="layout" label="layout" text="排列方向 · horizontal | vertical"/>
+            <DescriptionItem key="bordered" label="bordered / colon / size" text="边框表格样式、冒号开关与 small | middle | default 尺寸"/>
+            <DescriptionItem key="item" label="DescriptionItem" text="key | label | span | text | bind | format | 或单个自定义子控件"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：函数绘图 (Plot)" on-click="nav:data-display/plot"/>
+        <Button type="default" text="下一页：折叠面板与徽标 (Collapse &amp; Badge) →" on-click="nav:data-display/collapse-badge"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

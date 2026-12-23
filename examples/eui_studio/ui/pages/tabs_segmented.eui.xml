@@ -1,0 +1,101 @@
+<Tab key="navigation/tabs-segmented" title="标签页与分段">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-tabs-segmented">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="navigation" label="导航" enabled="false"/>
+        <BreadcrumbItem key="current" label="标签页与分段 Tabs &amp; Segmented" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="标签页与分段"/>
+          <Label class="page-title-en" text="TabView &amp; SegmentedControl"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="TabView 用于大区块内容视图切换并保留各页状态，SegmentedControl 用于紧凑的 2–5 项单选切换。"/>
+      </VBox>
+
+      <Label class="section-heading" text="代码演示"/>
+      <WrapBox class="demo-grid">
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="TabView 图标与禁用页签"/>
+                <Label class="demo-card-desc" text="每个 Tab 拥有稳定 key，切换页签时保留内部控件状态。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <TabView id="demo-tabview" class="code-tabs" selected-key="overview">
+                  <Tab key="overview" title="概览" icon-ref="cell/menu/sparkles">
+                    <VBox class="demo-card-header">
+                      <Label class="body-text" text="概览面板 · 支持图标与默认选中 key"/>
+                      <Label class="muted-text" text="切换页签不会销毁此处的保留式控件树。"/>
+                    </VBox>
+                  </Tab>
+                  <Tab key="metrics" title="性能指标" icon-ref="cell/menu/bolt">
+                    <VBox class="demo-card-header">
+                      <Label class="body-text" text="性能面板 · 120fps 增量布局更新"/>
+                      <Label class="muted-text" text="仅脏子树重新测量并生成渲染网格。"/>
+                    </VBox>
+                  </Tab>
+                  <Tab key="disabled" title="已锁定" disabled="true">
+                    <Label class="muted-text" text="禁用页签内容"/>
+                  </Tab>
+                </TabView>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="也支持 tab-bar=&quot;hidden&quot; 作为路由视图容器"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:tabs-basic"/>
+              </HBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="SegmentedControl 形态与绑定"/>
+                <Label class="demo-card-desc" text="支持 round / default 外观、small / medium / large 尺寸与 ViewModel 双向绑定。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <SegmentedControl id="demo-seg-view" size="medium" shape="round" bind="demo.segmented.view">
+                  <Item key="list" text="列表"/>
+                  <Item key="kanban" text="看板"/>
+                  <Item key="timeline" text="时间线"/>
+                </SegmentedControl>
+                <SegmentedControl size="small" block="true" selected="0">
+                  <Item key="day" text="按日"/>
+                  <Item key="week" text="按周"/>
+                  <Item key="month" text="按月"/>
+                  <Item key="year" text="按年"/>
+                </SegmentedControl>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="demo-state-readout" bind="demo.segmented.readout"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:segmented-basic"/>
+              </HBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="&lt;TabView&gt; 与 &lt;SegmentedControl&gt; 属性" column="1" bordered="true" size="small">
+            <DescriptionItem key="tabview" label="TabView" text="selected | selected-key | tab-bar (visible|hidden) | disabled"/>
+            <DescriptionItem key="tab" label="Tab 子项" text="key | title | icon-ref | closable | disabled"/>
+            <DescriptionItem key="seg" label="SegmentedControl" text="selected | bind | size | shape (default|round) | orientation | block | disabled"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：面包屑 (Breadcrumb)" on-click="nav:navigation/breadcrumb"/>
+        <Button type="default" text="下一页：下拉与菜单 (Dropdown &amp; Menu) →" on-click="nav:navigation/dropdown-menu"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

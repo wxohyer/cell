@@ -1,0 +1,144 @@
+<Tab key="data-entry/pickers" title="日期时间与取色">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-pickers">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="data-entry" label="数据录入" enabled="false"/>
+        <BreadcrumbItem key="current" label="日期时间与取色 Pickers" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="日期时间与取色"/>
+          <Label class="page-title-en" text="DatePicker / TimePicker / ColorPicker"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="EUI 内置的复合弹出录入控件：全部支持声明式 bind 与 ViewModel 字符串双向同步。"/>
+      </VBox>
+
+      <Label class="section-heading" text="代码演示"/>
+      <WrapBox class="demo-grid">
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="DatePicker 日期选择"/>
+                <Label class="demo-card-desc" text="支持日期格式、快捷「今天」、清除按钮与日期上下界约束。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <DatePicker
+                  id="demo-date-picker"
+                  class="input-demo"
+                  bind="demo.picker.date"
+                  format="YYYY-MM-DD"
+                  show-today="true"
+                  allow-clear="true"
+                  placeholder="请选择日期"
+                />
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="demo-state-readout" bind="demo.picker.date_readout"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:picker-date"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-dp" label="查看代码" extra="XML">
+                  <Label class="code-block" text="&lt;DatePicker bind=&quot;form.date&quot; format=&quot;YYYY-MM-DD&quot; show-today=&quot;true&quot; allow-clear=&quot;true&quot;/&gt;"/>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="TimePicker 时间选择"/>
+                <Label class="demo-card-desc" text="支持时分秒步进、此刻按钮与 24/12 小时制。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <TimePicker
+                  id="demo-time-picker"
+                  class="input-demo"
+                  bind="demo.picker.time"
+                  format="HH:mm:ss"
+                  minute-step="5"
+                  show-now="true"
+                  allow-clear="true"
+                  placeholder="请选择时间"
+                />
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="demo-state-readout" bind="demo.picker.time_readout"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:picker-time"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-tp" label="查看代码" extra="XML">
+                  <Label class="code-block" text="&lt;TimePicker bind=&quot;form.time&quot; format=&quot;HH:mm:ss&quot; minute-step=&quot;5&quot; show-now=&quot;true&quot;/&gt;"/>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wide">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="ColorPicker 颜色选择器"/>
+                <Label class="demo-card-desc" text="支持 HEX / RGB / HSB 格式切换、透明度滑条、色板预设与色值文本回显。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <WrapBox class="demo-wrap">
+                  <ColorPicker
+                    id="demo-color-picker"
+                    bind="demo.picker.color"
+                    show-text="true"
+                    allow-clear="true"
+                    presets="#4C91FF,#46C994,#F2B04A,#F26B6B,#A855F7"
+                  />
+                  <ColorPicker
+                    value="#46C994"
+                    size="small"
+                    disabled-alpha="true"
+                    show-text="true"
+                  />
+                  <ColorPicker
+                    value="#F2B04A"
+                    size="large"
+                    show-text="true"
+                  />
+                </WrapBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="demo-state-readout" bind="demo.picker.color_readout"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:picker-color"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-cp" label="查看代码" extra="XML">
+                  <Label class="code-block" text="&lt;ColorPicker bind=&quot;theme.accent&quot; show-text=&quot;true&quot; presets=&quot;#4C91FF,#46C994,#F2B04A&quot;/&gt;"/>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="Pickers 声明式属性" column="1" bordered="true" size="small">
+            <DescriptionItem key="dp" label="DatePicker" text="value | bind | format | min-date | max-date | show-today | need-confirm | allow-clear"/>
+            <DescriptionItem key="tp" label="TimePicker" text="value | bind | format | hour-step | minute-step | second-step | use-12-hours | show-now"/>
+            <DescriptionItem key="cp" label="ColorPicker" text="value | bind | format | size | presets | show-text | disabled-alpha | inline-palette"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：滑动输入条 (Slider)" on-click="nav:data-entry/slider"/>
+        <Button type="default" text="下一页：函数绘图 (Plot) →" on-click="nav:data-display/plot"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

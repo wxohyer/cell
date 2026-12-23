@@ -1,0 +1,123 @@
+<Tab key="layout/splitter" title="可拖分栏">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-splitter">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="layout" label="布局" enabled="false"/>
+        <BreadcrumbItem key="current" label="可拖分栏 Splitter" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="可拖分栏"/>
+          <Label class="page-title-en" text="Splitter"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="支持水平/垂直方向、嵌套分栏、拖拽实时或延迟（lazy）调整比例以及一键折叠面板。"/>
+      </VBox>
+
+      <Label class="section-heading" text="代码演示"/>
+      <WrapBox class="demo-grid">
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="水平三栏与可折叠侧板"/>
+                <Label class="demo-card-desc" text="设置 collapsible=&quot;true&quot; 与 collapse-icons=&quot;always&quot;，支持拖拽与快捷收起。"/>
+              </VBox>
+              <SizeBox height="220">
+                <Splitter id="demo-splitter-h" orientation="horizontal" collapse-icons="always">
+                  <SplitterPanel default-size="30%" min="80" collapsible="true">
+                    <Frame class="demo-dock-pane">
+                      <VBox class="demo-card-header">
+                        <Label class="demo-card-title" text="左栏 (30%)"/>
+                        <Label class="muted-text" text="min=80 · 可折叠"/>
+                      </VBox>
+                    </Frame>
+                  </SplitterPanel>
+                  <SplitterPanel default-size="45%" min="100">
+                    <Frame class="demo-dock-center">
+                      <VBox class="demo-card-header">
+                        <Label class="demo-card-title" text="主内容区 (45%)"/>
+                        <Label class="muted-text" text="拖动两侧手柄实时缩放"/>
+                      </VBox>
+                    </Frame>
+                  </SplitterPanel>
+                  <SplitterPanel default-size="25%" min="80" collapsible="true">
+                    <Frame class="demo-dock-pane">
+                      <VBox class="demo-card-header">
+                        <Label class="demo-card-title" text="右栏 (25%)"/>
+                        <Label class="muted-text" text="min=80 · 可折叠"/>
+                      </VBox>
+                    </Frame>
+                  </SplitterPanel>
+                </Splitter>
+              </SizeBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="点击分隔条上的折叠箭头可快速收起/恢复"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:splitter-basic"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-split-h" label="查看代码" extra="XML">
+                  <Label class="code-block" text="&lt;Splitter orientation=&quot;horizontal&quot; collapse-icons=&quot;always&quot;&gt;&#10;  &lt;SplitterPanel default-size=&quot;30%&quot; min=&quot;80&quot; collapsible=&quot;true&quot;&gt;...&lt;/SplitterPanel&gt;&#10;  &lt;SplitterPanel default-size=&quot;70%&quot;&gt;...&lt;/SplitterPanel&gt;&#10;&lt;/Splitter&gt;"/>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="垂直分栏与延迟拖拽 (lazy)"/>
+                <Label class="demo-card-desc" text="orientation=&quot;vertical&quot; 搭配 lazy=&quot;true&quot;，拖拽松手后再重排重绘子视图。"/>
+              </VBox>
+              <SizeBox height="220">
+                <Splitter id="demo-splitter-v" orientation="vertical" lazy="true">
+                  <SplitterPanel default-size="55%" min="64">
+                    <Frame class="demo-dock-center">
+                      <VBox class="demo-card-header">
+                        <Label class="demo-card-title" text="上视口 (55%)"/>
+                        <Label class="muted-text" text="lazy=true 适合重型画布或大表格"/>
+                      </VBox>
+                    </Frame>
+                  </SplitterPanel>
+                  <SplitterPanel default-size="45%" min="64">
+                    <Frame class="demo-dock-pane">
+                      <VBox class="demo-card-header">
+                        <Label class="demo-card-title" text="下控制台 (45%)"/>
+                        <Label class="muted-text" text="拖动中显示预览线，松手提交"/>
+                      </VBox>
+                    </Frame>
+                  </SplitterPanel>
+                </Splitter>
+              </SizeBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="也支持在 SplitterPanel 内嵌套另一个 Splitter"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:splitter-lazy"/>
+              </HBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="&lt;Splitter&gt; 与 &lt;SplitterPanel&gt; 属性" column="1" bordered="true" size="small">
+            <DescriptionItem key="orientation" label="orientation" text="分栏方向 · horizontal | vertical（默认 horizontal）"/>
+            <DescriptionItem key="lazy" label="lazy" text="延迟提交模式（松手后再更新尺寸）· bool"/>
+            <DescriptionItem key="collapse-icons" label="collapse-icons" text="折叠按钮显示策略 · auto | always | hidden"/>
+            <DescriptionItem key="panel" label="SplitterPanel" text="default-size / size（px 或 %）、min、max、resizable、collapsible"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：弹性与网格 (Flex &amp; Grid)" on-click="nav:layout/flex-grid"/>
+        <Button type="default" text="下一页：面包屑 (Breadcrumb) →" on-click="nav:navigation/breadcrumb"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

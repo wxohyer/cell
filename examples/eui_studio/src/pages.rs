@@ -160,6 +160,31 @@ pub fn sync_demo_readouts(declarative: &mut DeclarativeUi) {
         Some(UiValue::Number(n)) => format!("当前进度：{:.0}%", n.clamp(0.0, 100.0)),
         _ => "当前进度：64%".into(),
     };
+    let typo_edit = match vm.get("demo.typography.editable") {
+        Some(UiValue::Text(s)) => format!("当前可编辑文案：\"{s}\""),
+        _ => "当前可编辑文案：（空）".into(),
+    };
+    let seg_view = match vm.get("demo.segmented.view") {
+        Some(UiValue::Text(s)) => format!("当前视图模式：{s}"),
+        Some(UiValue::Number(n)) => format!("当前视图下标：{:.0}", n),
+        _ => "当前视图模式：list".into(),
+    };
+    let picker_date = match vm.get("demo.picker.date") {
+        Some(UiValue::Text(s)) if !s.is_empty() => format!("已选日期：{s}"),
+        _ => "已选日期：（未选择）".into(),
+    };
+    let picker_time = match vm.get("demo.picker.time") {
+        Some(UiValue::Text(s)) if !s.is_empty() => format!("已选时间：{s}"),
+        _ => "已选时间：（未选择）".into(),
+    };
+    let picker_color = match vm.get("demo.picker.color") {
+        Some(UiValue::Text(s)) if !s.is_empty() => format!("已选颜色：{s}"),
+        _ => "已选颜色：（未选择）".into(),
+    };
+    let badge_count = match vm.get("demo.badge.count") {
+        Some(UiValue::Number(n)) => format!("当前未读数：{:.0}", n.max(0.0)),
+        _ => "当前未读数：5".into(),
+    };
 
     let vm_mut = declarative.view_model_mut();
     vm_mut.insert("demo.input.basic_readout".into(), UiValue::Text(input_basic));
@@ -176,4 +201,10 @@ pub fn sync_demo_readouts(declarative: &mut DeclarativeUi) {
     vm_mut.insert("demo.slider.single_readout".into(), UiValue::Text(sl_single));
     vm_mut.insert("demo.slider.range_readout".into(), UiValue::Text(sl_range));
     vm_mut.insert("demo.progress.readout".into(), UiValue::Text(prog_val));
+    vm_mut.insert("demo.typography.readout".into(), UiValue::Text(typo_edit));
+    vm_mut.insert("demo.segmented.readout".into(), UiValue::Text(seg_view));
+    vm_mut.insert("demo.picker.date_readout".into(), UiValue::Text(picker_date));
+    vm_mut.insert("demo.picker.time_readout".into(), UiValue::Text(picker_time));
+    vm_mut.insert("demo.picker.color_readout".into(), UiValue::Text(picker_color));
+    vm_mut.insert("demo.badge.readout".into(), UiValue::Text(badge_count));
 }

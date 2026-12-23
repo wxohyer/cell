@@ -1,0 +1,105 @@
+<Tab key="data-display/collapse-badge" title="折叠面板与徽标">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-collapse-badge">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="data-display" label="数据展示" enabled="false"/>
+        <BreadcrumbItem key="current" label="折叠面板与徽标 Collapse &amp; Badge" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="折叠面板与徽标"/>
+          <Label class="page-title-en" text="Collapse &amp; Badge"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="Collapse 用于收纳复杂分组内容（支持手风琴互斥展开），Badge 与 BadgeRibbon 用于呈现计数、状态点与角标丝带。"/>
+      </VBox>
+
+      <Label class="section-heading" text="代码演示"/>
+      <WrapBox class="demo-grid">
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="Collapse 手风琴模式"/>
+                <Label class="demo-card-desc" text="accordion=&quot;true&quot; 确保同一时间仅展开一个面板，支持图标、extra 提示与禁用项。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <Collapse id="demo-accordion" accordion="true" active-keys="p1">
+                  <CollapseItem key="p1" label="1. 声明式文档解析" extra="eui_declarative" icon-ref="cell/menu/sparkles">
+                    <Label class="body-text" text="通过 UiDocument::parse_with_includes 展开多模块 XML 并生成稳定的 SourceElementKey。"/>
+                  </CollapseItem>
+                  <CollapseItem key="p2" label="2. 主题 Token 级联" extra="eui::Theme" icon-ref="cell/editor/settings">
+                    <Label class="body-text" text="CSS 中的 token(color.*) 与 token(metric.*) 会在切换主题或密度时无损刷新。"/>
+                  </CollapseItem>
+                  <CollapseItem key="p3" label="3. 已禁用面板" extra="Locked" disabled="true">
+                    <Label class="muted-text" text="禁用态内容"/>
+                  </CollapseItem>
+                </Collapse>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="点击面板标题切换展开状态"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:collapse-accordion"/>
+              </HBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="Badge 计数、状态点与丝带角标"/>
+                <Label class="demo-card-desc" text="数字徽标支持 ViewModel 数值绑定，点击按钮实时增减未读数。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <HBox class="demo-row">
+                  <Badge id="demo-badge-count" bind="demo.badge.count">
+                    <Button type="default" text="通知收件箱" on-click="demo:badge:inc"/>
+                  </Badge>
+                  <Button type="text" size="small" text="+1" on-click="demo:badge:inc"/>
+                  <Button type="text" size="small" text="-1" on-click="demo:badge:dec"/>
+                  <Button type="text" size="small" text="清零" on-click="demo:badge:zero"/>
+                </HBox>
+                <Divider orientation="horizontal"/>
+                <WrapBox class="demo-wrap">
+                  <Badge status="success" text="运行中"/>
+                  <Badge status="processing" text="构建中"/>
+                  <Badge status="warning" text="警告"/>
+                  <Badge status="error" text="异常"/>
+                  <Badge status="default" text="离线"/>
+                </WrapBox>
+                <BadgeRibbon text="Phase 2">
+                  <Frame class="demo-grid-cell">
+                    <Label class="body-text" text="BadgeRibbon 角标丝带包裹卡片"/>
+                  </Frame>
+                </BadgeRibbon>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="demo-state-readout" bind="demo.badge.readout"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:badge-basic"/>
+              </HBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="&lt;Collapse&gt; 与 &lt;Badge&gt; 属性" column="1" bordered="true" size="small">
+            <DescriptionItem key="collapse" label="Collapse" text="accordion | bordered | ghost | size | active-keys"/>
+            <DescriptionItem key="citem" label="CollapseItem" text="key | label | extra | icon-ref | expanded | disabled"/>
+            <DescriptionItem key="badge" label="Badge / BadgeRibbon" text="count | bind (UiValue::Number) | status (success|processing|warning|error|default) | text"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：描述列表 (Descriptions)" on-click="nav:data-display/descriptions"/>
+        <Button type="default" text="下一页：进度条 (Progress) →" on-click="nav:feedback/progress"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

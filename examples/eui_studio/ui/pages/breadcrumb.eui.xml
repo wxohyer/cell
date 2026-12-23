@@ -1,0 +1,88 @@
+<Tab key="navigation/breadcrumb" title="面包屑">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-breadcrumb">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="navigation" label="导航" enabled="false"/>
+        <BreadcrumbItem key="current" label="面包屑 Breadcrumb" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="面包屑"/>
+          <Label class="page-title-en" text="Breadcrumb"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="显示当前页面在层级结构中的位置，并允许点击任意可交互祖先节点快速返回。"/>
+      </VBox>
+
+      <Label class="section-heading" text="代码演示"/>
+      <WrapBox class="demo-grid">
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="基础路径与点击反馈"/>
+                <Label class="demo-card-desc" text="点击任意启用状态的 BreadcrumbItem，触发 UiActionKind::Activated 并返回稳定 key。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <Breadcrumb id="demo-bc-interactive">
+                  <BreadcrumbItem key="demo:bc:Workspace" label="Cell Workspace"/>
+                  <BreadcrumbItem key="demo:bc:Examples" label="examples"/>
+                  <BreadcrumbItem key="demo:bc:Studio" label="eui_studio"/>
+                  <BreadcrumbItem key="demo:bc:Current" label="breadcrumb.eui.xml" enabled="false"/>
+                </Breadcrumb>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="demo-state-readout" bind="demo.breadcrumb.readout"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:breadcrumb-basic"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-bc" label="查看代码" extra="XML">
+                  <Label class="code-block" text="&lt;Breadcrumb id=&quot;bc&quot;&gt;&#10;  &lt;BreadcrumbItem key=&quot;home&quot; label=&quot;首页&quot;/&gt;&#10;  &lt;BreadcrumbItem key=&quot;docs&quot; label=&quot;组件文档&quot;/&gt;&#10;  &lt;BreadcrumbItem key=&quot;cur&quot; label=&quot;当前页&quot; enabled=&quot;false&quot;/&gt;&#10;&lt;/Breadcrumb&gt;"/>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="路由直连模式（Studio 真实用法）"/>
+                <Label class="demo-card-desc" text="将 key 设为 nav:&lt;route&gt; 即可直接驱动 Studio 内部页面跳转。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <Breadcrumb id="demo-bc-route">
+                  <BreadcrumbItem key="nav:overview/components" label="组件总览"/>
+                  <BreadcrumbItem key="nav:overview/design-language" label="设计语言"/>
+                  <BreadcrumbItem key="nav:general/button" label="按钮 Button"/>
+                </Breadcrumb>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="点击上方任意一项都会真实跳转到对应页面"/>
+              </HBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="&lt;Breadcrumb&gt; 与 &lt;BreadcrumbItem&gt; 属性" column="1" bordered="true" size="small">
+            <DescriptionItem key="key" label="BreadcrumbItem key" text="必填且同一 Breadcrumb 内唯一的稳定字符串键"/>
+            <DescriptionItem key="label" label="BreadcrumbItem label" text="显示文本"/>
+            <DescriptionItem key="enabled" label="enabled" text="是否允许点击激活（当前末尾节点通常设为 false）"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：可拖分栏 (Splitter)" on-click="nav:layout/splitter"/>
+        <Button type="default" text="下一页：标签页与分段 (Tabs &amp; Segmented) →" on-click="nav:navigation/tabs-segmented"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

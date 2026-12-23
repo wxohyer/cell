@@ -1,6 +1,6 @@
 //! 声明式 UI 文档装配器：
 //! 将 `ui/shell.eui.xml`、由 `registry.rs` 派生的 9 分组侧边栏导航 XML、
-//! 内置图标画廊片段以及 13 个独立的 `ui/pages/*.eui.xml` 页面装配为完整的 EUI 声明式文档。
+//! 内置图标画廊片段以及 25 个独立的 `ui/pages/*.eui.xml` 页面装配为完整的 EUI 声明式文档。
 
 use eui::UiDocument;
 
@@ -23,6 +23,18 @@ const PAGE_INCLUDES: &[(&str, &str)] = &[
     ("pages/progress.eui.xml", include_str!("../ui/pages/progress.eui.xml")),
     ("pages/message.eui.xml", include_str!("../ui/pages/message.eui.xml")),
     ("pages/modal.eui.xml", include_str!("../ui/pages/modal.eui.xml")),
+    ("pages/typography.eui.xml", include_str!("../ui/pages/typography.eui.xml")),
+    ("pages/divider.eui.xml", include_str!("../ui/pages/divider.eui.xml")),
+    ("pages/dock_panel.eui.xml", include_str!("../ui/pages/dock_panel.eui.xml")),
+    ("pages/flex_grid.eui.xml", include_str!("../ui/pages/flex_grid.eui.xml")),
+    ("pages/splitter.eui.xml", include_str!("../ui/pages/splitter.eui.xml")),
+    ("pages/breadcrumb.eui.xml", include_str!("../ui/pages/breadcrumb.eui.xml")),
+    ("pages/tabs_segmented.eui.xml", include_str!("../ui/pages/tabs_segmented.eui.xml")),
+    ("pages/dropdown_menu.eui.xml", include_str!("../ui/pages/dropdown_menu.eui.xml")),
+    ("pages/pickers.eui.xml", include_str!("../ui/pages/pickers.eui.xml")),
+    ("pages/descriptions.eui.xml", include_str!("../ui/pages/descriptions.eui.xml")),
+    ("pages/collapse_badge.eui.xml", include_str!("../ui/pages/collapse_badge.eui.xml")),
+    ("pages/drawer_popover.eui.xml", include_str!("../ui/pages/drawer_popover.eui.xml")),
 ];
 
 /// 精选内置图标（全部来自 `cell_icons::builtin` 真实清单）
@@ -57,6 +69,13 @@ pub fn route_slug(route: &str) -> String {
     route.replace('/', "-")
 }
 
+fn xml_escape(raw: &str) -> String {
+    raw.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
 fn build_sidebar_xml() -> String {
     let mut xml = String::with_capacity(4096);
     xml.push_str(
@@ -72,7 +91,9 @@ fn build_sidebar_xml() -> String {
         let extra = format!("{ready_count}/{}", items.len());
         xml.push_str(&format!(
             r#"  <CollapseItem key="{}" label="{}" extra="{}">"#,
-            cat.key, cat.label_zh, extra
+            cat.key,
+            xml_escape(cat.label_zh),
+            extra
         ));
         xml.push('\n');
         xml.push_str(r#"    <VBox class="nav-group">"#);
@@ -83,14 +104,16 @@ fn build_sidebar_xml() -> String {
                     let slug = route_slug(entry.route);
                     xml.push_str(&format!(
                         r#"      <Button id="nav-btn-{slug}" class="nav-item-btn" type="text" text="{} {}" on-click="nav:{}"/>"#,
-                        entry.title_zh, entry.title_en, entry.route
+                        xml_escape(entry.title_zh),
+                        xml_escape(entry.title_en),
+                        entry.route
                     ));
                     xml.push('\n');
                 }
                 PageStatus::Planned => {
                     xml.push_str(&format!(
                         r#"      <Button class="nav-item-planned" type="text" disabled="true" text="{} · 规划中"/>"#,
-                        entry.title_zh
+                        xml_escape(entry.title_zh)
                     ));
                     xml.push('\n');
                 }
@@ -162,6 +185,31 @@ pub fn snippet_for_key(key: &str) -> Option<&'static str> {
         "message-burst" => "messages.open(MessageConfig::new(\"操作成功\", MessageKind::Success).closable(true));",
         "modal-basic" => "<Modal id=\"my-modal\" open=\"false\" dismiss-on-background=\"true\" dismiss-on-escape=\"true\">\n  <Frame class=\"modal-card\">...</Frame>\n</Modal>",
         "modal-locked" => "<Modal id=\"locked-modal\" open=\"false\" dismiss-on-background=\"false\" dismiss-on-escape=\"false\">\n  <Frame>...</Frame>\n</Modal>",
+        "typography-titles" => "<Typography variant=\"title\" level=\"1\" text=\"H1 · EUI Declarative\"/>\n<Typography variant=\"title\" level=\"3\" text=\"H3 · 主题 Token 驱动\"/>",
+        "typography-decor" => "<Typography type=\"success\" text=\"成功状态\"/>\n<Typography code=\"true\" text=\"eui::Theme\"/>\n<Typography keyboard=\"true\" text=\"⌘K\"/>",
+        "typography-interactive" => "<Typography copyable=\"true\" text=\"cargo run -p eui_studio\"/>\n<Typography editable=\"true\" bind=\"demo.typography.editable\"/>",
+        "typography-ellipsis" => "<Typography variant=\"paragraph\" ellipsis=\"true\" ellipsis-rows=\"2\" expandable=\"true\" collapsible=\"true\" text=\"...\"/>",
+        "divider-horizontal" => "<VBox>\n  <Label text=\"段落 A\"/>\n  <Divider orientation=\"horizontal\"/>\n  <Label text=\"段落 B\"/>\n</VBox>",
+        "divider-vertical" => "<HBox>\n  <Button type=\"link\" text=\"编辑\"/>\n  <Divider orientation=\"vertical\"/>\n  <Button type=\"link\" text=\"复制\"/>\n</HBox>",
+        "dock-panel" => "<DockPanel>\n  <Top size=\"40\">...</Top>\n  <Left size=\"180\" min-size=\"120\" max-size=\"280\" resizable=\"true\">...</Left>\n  <Center>...</Center>\n</DockPanel>",
+        "uniform-grid" => "<UniformGridPanel id=\"grid\" columns=\"2\" spacing=\"8 8\">\n  <Frame><Label text=\"Cell 01\"/></Frame>\n</UniformGridPanel>",
+        "flex-wrap" => "<HBox distribution=\"space-between\" spacing=\"8\">...</HBox>\n<WrapBox spacing=\"8 8\">...</WrapBox>",
+        "splitter-basic" => "<Splitter orientation=\"horizontal\" collapse-icons=\"always\">\n  <SplitterPanel default-size=\"30%\" min=\"80\" collapsible=\"true\">...</SplitterPanel>\n  <SplitterPanel default-size=\"70%\">...</SplitterPanel>\n</Splitter>",
+        "splitter-lazy" => "<Splitter orientation=\"vertical\" lazy=\"true\">\n  <SplitterPanel default-size=\"55%\">...</SplitterPanel>\n  <SplitterPanel default-size=\"45%\">...</SplitterPanel>\n</Splitter>",
+        "breadcrumb-basic" => "<Breadcrumb>\n  <BreadcrumbItem key=\"home\" label=\"首页\"/>\n  <BreadcrumbItem key=\"cur\" label=\"当前页\" enabled=\"false\"/>\n</Breadcrumb>",
+        "tabs-basic" => "<TabView selected-key=\"overview\">\n  <Tab key=\"overview\" title=\"概览\">...</Tab>\n</TabView>",
+        "segmented-basic" => "<SegmentedControl shape=\"round\" bind=\"demo.segmented.view\">\n  <Item key=\"list\" text=\"列表\"/>\n  <Item key=\"kanban\" text=\"看板\"/>\n</SegmentedControl>",
+        "dropdown-basic" => "<Dropdown label=\"点击展开菜单\" trigger=\"click\" arrow=\"true\">\n  <MenuItem key=\"new\" label=\"新建场景\" icon-ref=\"cell/actions/add\"/>\n</Dropdown>",
+        "menu-inline" => "<Menu mode=\"inline\" selectable=\"true\" selected-key=\"scene-graph\">\n  <MenuItem key=\"scene-graph\" label=\"场景层级\"/>\n</Menu>",
+        "picker-date" => "<DatePicker bind=\"form.date\" format=\"YYYY-MM-DD\" show-today=\"true\" allow-clear=\"true\"/>",
+        "picker-time" => "<TimePicker bind=\"form.time\" format=\"HH:mm:ss\" minute-step=\"5\" show-now=\"true\"/>",
+        "picker-color" => "<ColorPicker bind=\"theme.accent\" show-text=\"true\" presets=\"#4C91FF,#46C994,#F2B04A\"/>",
+        "descriptions-bind" => "<Descriptions title=\"运行时快照\" column=\"3\" bordered=\"true\">\n  <DescriptionItem key=\"spacing\" label=\"基础间距\" bind=\"tokens.metric.spacing\"/>\n</Descriptions>",
+        "descriptions-vertical" => "<Descriptions column=\"3\" layout=\"vertical\" bordered=\"false\">...</Descriptions>",
+        "collapse-accordion" => "<Collapse accordion=\"true\" active-keys=\"p1\">\n  <CollapseItem key=\"p1\" label=\"面板一\">...</CollapseItem>\n</Collapse>",
+        "badge-basic" => "<Badge bind=\"demo.badge.count\"><Button text=\"通知\"/></Badge>\n<Badge status=\"success\" text=\"运行中\"/>",
+        "drawer-basic" => "<Drawer id=\"detail-drawer\" title=\"节点属性抽屉\" placement=\"right\" size=\"380\" open=\"false\">\n  <VBox>...</VBox>\n</Drawer>",
+        "popconfirm-basic" => "<Popconfirm id=\"confirm\" text=\"确定重置当前演练状态？\" confirm-text=\"确定重置\" cancel-text=\"取消\"/>",
         _ => return None,
     })
 }

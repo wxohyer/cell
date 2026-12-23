@@ -1,0 +1,114 @@
+<Tab key="layout/flex-grid" title="弹性与网格">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-flex-grid">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="layout" label="布局" enabled="false"/>
+        <BreadcrumbItem key="current" label="弹性与网格 Flex &amp; Grid" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="弹性与网格"/>
+          <Label class="page-title-en" text="Flex &amp; Grid"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="覆盖 HBox、VBox、WrapBox、GridPanel 与 UniformGridPanel，支持运行时调用 UniformGridPanel::set_columns 动态切列。"/>
+      </VBox>
+
+      <Label class="section-heading" text="代码演示"/>
+      <WrapBox class="demo-grid">
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="UniformGridPanel 动态列数重排"/>
+                <Label class="demo-card-desc" text="切换下方分段控件，实时调用 UniformGridPanel::set_columns(1 | 2 | 3) 重排等分网格。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <SegmentedControl id="demo-grid-cols" size="small" shape="round" selected="1">
+                  <Item key="1" text="1 列"/>
+                  <Item key="2" text="2 列"/>
+                  <Item key="3" text="3 列"/>
+                </SegmentedControl>
+                <UniformGridPanel id="demo-uniform-grid" columns="2" padding="4" spacing="8 8">
+                  <Frame class="demo-grid-cell"><Label class="body-text" text="Cell 01 · Metal"/></Frame>
+                  <Frame class="demo-grid-cell"><Label class="body-text" text="Cell 02 · WebGPU"/></Frame>
+                  <Frame class="demo-grid-cell"><Label class="body-text" text="Cell 03 · Vulkan"/></Frame>
+                  <Frame class="demo-grid-cell"><Label class="body-text" text="Cell 04 · DX12"/></Frame>
+                  <Frame class="demo-grid-cell"><Label class="body-text" text="Cell 05 · OpenGL"/></Frame>
+                  <Frame class="demo-grid-cell"><Label class="body-text" text="Cell 06 · Software"/></Frame>
+                </UniformGridPanel>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="demo-state-readout" bind="demo.grid.readout"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:uniform-grid"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-ugrid" label="查看代码" extra="XML / Rust">
+                  <TabView class="code-tabs" selected="0">
+                    <Tab key="xml" title="XML">
+                      <Label class="code-block" text="&lt;UniformGridPanel id=&quot;grid&quot; columns=&quot;2&quot; spacing=&quot;8 8&quot;&gt;&#10;  &lt;Frame&gt;&lt;Label text=&quot;Cell 01&quot;/&gt;&lt;/Frame&gt;&#10;  &lt;Frame&gt;&lt;Label text=&quot;Cell 02&quot;/&gt;&lt;/Frame&gt;&#10;&lt;/UniformGridPanel&gt;"/>
+                    </Tab>
+                    <Tab key="rust" title="Rust">
+                      <Label class="code-block" text="if let Some(grid) = w.as_any_mut().downcast_mut::&lt;UniformGridPanel&gt;() {&#10;    let _ = grid.set_columns(cols);&#10;}"/>
+                    </Tab>
+                  </TabView>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="HBox 分布模式与 WrapBox 流式换行"/>
+                <Label class="demo-card-desc" text="HBox 支持 distribution=&quot;start|center|end|space-between&quot;，WrapBox 自动按可用宽度折行。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <Label class="muted-text" text="HBox (distribution=&quot;space-between&quot;)"/>
+                <HBox distribution="space-between" padding="6" spacing="8">
+                  <Frame class="demo-grid-cell"><Label class="muted-text" text="Left"/></Frame>
+                  <Frame class="demo-grid-cell"><Label class="muted-text" text="Center"/></Frame>
+                  <Frame class="demo-grid-cell"><Label class="muted-text" text="Right"/></Frame>
+                </HBox>
+                <Divider orientation="horizontal"/>
+                <Label class="muted-text" text="WrapBox (spacing=&quot;8 8&quot;)"/>
+                <WrapBox padding="4" spacing="8 8">
+                  <Frame class="demo-grid-cell"><Label class="muted-text" text="Tag · Rust"/></Frame>
+                  <Frame class="demo-grid-cell"><Label class="muted-text" text="Tag · EUI"/></Frame>
+                  <Frame class="demo-grid-cell"><Label class="muted-text" text="Tag · Declarative"/></Frame>
+                  <Frame class="demo-grid-cell"><Label class="muted-text" text="Tag · Theme"/></Frame>
+                  <Frame class="demo-grid-cell"><Label class="muted-text" text="Tag · Layout"/></Frame>
+                </WrapBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="所有间距与留白均支持单值或 4 边 Insets"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:flex-wrap"/>
+              </HBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="弹性与网格容器属性" column="1" bordered="true" size="small">
+            <DescriptionItem key="linear" label="HBox / VBox" text="padding | spacing | gap | distribution (start|center|end|space-between)"/>
+            <DescriptionItem key="wrap" label="WrapBox" text="padding | spacing | gap（超出宽度自动折行）"/>
+            <DescriptionItem key="ugrid" label="UniformGridPanel" text="columns | cell-size | padding | spacing | 运行时 set_columns(usize)"/>
+            <DescriptionItem key="grid" label="GridPanel" text="子元素通过 row / column 指定精确网格坐标"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：停靠面板 (DockPanel)" on-click="nav:layout/dock-panel"/>
+        <Button type="default" text="下一页：可拖分栏 (Splitter) →" on-click="nav:layout/splitter"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

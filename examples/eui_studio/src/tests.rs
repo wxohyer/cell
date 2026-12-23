@@ -24,7 +24,7 @@ fn declarative_document_builds_cleanly_and_renders_first_frame() {
 }
 
 #[test]
-fn registry_has_9_categories_unique_routes_and_13_contiguous_phase1_tabs() {
+fn registry_has_9_categories_unique_routes_and_25_contiguous_ready_tabs() {
     assert_eq!(CATEGORIES.len(), 9, "导航应固定为 9 大分类");
 
     let mut routes = BTreeSet::new();
@@ -50,8 +50,8 @@ fn registry_has_9_categories_unique_routes_and_13_contiguous_phase1_tabs() {
         }
     }
     tabs.sort_unstable();
-    assert_eq!(tabs, (0..13).collect::<Vec<_>>(), "Phase 1 应精确包含 13 个连续 Tab 页");
-    assert_eq!(ready_entries().count(), 13);
+    assert_eq!(tabs, (0..25).collect::<Vec<_>>(), "Phase 1 + 2 应精确包含 25 个连续 Tab 页");
+    assert_eq!(ready_entries().count(), 25);
 
     // 验证首尾 Prev/Next 链接
     let (prev0, next0) = prev_next_ready("overview/components");
@@ -114,19 +114,19 @@ fn legacy_ui_showcase_page_env_maps_all_16_routes() {
         ("overview", "overview/components"),
         ("  FOUNDATIONS ", "overview/design-language"),
         ("general", "general/button"),
-        ("navigation", "overview/components"),
+        ("navigation", "navigation/tabs-segmented"),
         ("data-entry", "data-entry/text-input"),
         ("data-display", "data-display/plot"),
-        ("descriptions", "data-display/plot"),
+        ("descriptions", "data-display/descriptions"),
         ("feedback", "feedback/progress"),
         ("progress", "feedback/progress"),
         ("tooltip", "feedback/progress"),
-        ("layout", "overview/components"),
+        ("layout", "layout/dock-panel"),
         ("composites", "overview/components"),
         ("diagnostics", "overview/components"),
         ("icons", "general/icon"),
         ("vectors", "overview/components"),
-        ("slot-layout", "overview/components"),
+        ("slot-layout", "layout/flex-grid"),
         ("formulas", "data-display/plot"),
         ("plots", "data-display/plot"),
         ("border-beam", "general/button"),
@@ -194,7 +194,7 @@ fn theme_and_density_switch_preserves_active_page_and_tokens() {
 fn planned_page_navigation_does_not_enter_empty_page() {
     let mut studio = EuiStudio::new();
     assert!(studio.navigate_to_route("general/button"));
-    assert!(!studio.navigate_to_route("layout/splitter"));
+    assert!(!studio.navigate_to_route("editor-components/workbench-shell"));
     assert_eq!(studio.active_route(), "general/button");
     assert_eq!(active_tab_route(&studio), Some("general/button"));
 }
@@ -290,4 +290,33 @@ fn system_theme_hook_updates_studio_when_choice_is_system() {
         studio.declarative().view_model().get("tokens.color.canvas"),
         Some(&UiValue::Text("#15181E".into()))
     );
+}
+
+#[test]
+fn phase2_pages_are_navigable_and_interactive() {
+    let mut studio = EuiStudio::new();
+    let phase2_routes = [
+        "general/typography",
+        "general/divider",
+        "layout/dock-panel",
+        "layout/flex-grid",
+        "layout/splitter",
+        "navigation/breadcrumb",
+        "navigation/tabs-segmented",
+        "navigation/dropdown-menu",
+        "data-entry/pickers",
+        "data-display/descriptions",
+        "data-display/collapse-badge",
+        "feedback/drawer-popover",
+    ];
+    for route in phase2_routes {
+        assert!(studio.navigate_to_route(route), "二期路由 {route} 应可导航");
+        assert_eq!(studio.active_route(), route);
+        assert_eq!(active_tab_route(&studio), Some(route));
+    }
+    assert!(studio.set_demo_grid_columns(3));
+    assert!(studio.set_drawer_open("right", true));
+    assert!(studio.set_drawer_open("right", false));
+    assert!(studio.set_popconfirm_open(true));
+    assert!(studio.set_popconfirm_open(false));
 }

@@ -65,6 +65,18 @@
           <Include src="pages/progress.eui.xml"/>
           <Include src="pages/message.eui.xml"/>
           <Include src="pages/modal.eui.xml"/>
+          <Include src="pages/typography.eui.xml"/>
+          <Include src="pages/divider.eui.xml"/>
+          <Include src="pages/dock_panel.eui.xml"/>
+          <Include src="pages/flex_grid.eui.xml"/>
+          <Include src="pages/splitter.eui.xml"/>
+          <Include src="pages/breadcrumb.eui.xml"/>
+          <Include src="pages/tabs_segmented.eui.xml"/>
+          <Include src="pages/dropdown_menu.eui.xml"/>
+          <Include src="pages/pickers.eui.xml"/>
+          <Include src="pages/descriptions.eui.xml"/>
+          <Include src="pages/collapse_badge.eui.xml"/>
+          <Include src="pages/drawer_popover.eui.xml"/>
         </TabView>
       </Center>
     </DockPanel>
@@ -72,6 +84,34 @@
 
   <!-- 全局轻提示队列 -->
   <Message id="studio-message" class="message-host" duration="3.2" max-count="5" top="76"/>
+
+  <!-- Drawer / Popover / Popconfirm 二期演示浮层 -->
+  <Drawer id="demo-drawer-right" title="右侧详情抽屉 · Drawer" placement="right" size="380" open="false" mask="true" mask-closable="true" keyboard="true">
+    <VBox class="drawer-body">
+      <Label class="body-text" text="右侧滑出抽屉非常适合承载属性配置、节点详情或次级表单，打开时不会挤压底层 DockPanel。"/>
+      <Divider orientation="horizontal"/>
+      <Descriptions title="当前主题状态" column="1" bordered="true" size="small">
+        <DescriptionItem key="drawer-platform" label="运行平台" bind="runtime.platform"/>
+        <DescriptionItem key="drawer-spacing" label="基础间距" bind="tokens.metric.spacing"/>
+        <DescriptionItem key="drawer-accent" label="强调色" bind="tokens.color.accent"/>
+      </Descriptions>
+      <HBox class="modal-footer">
+        <Button type="primary" text="完成并关闭" on-click="drawer:close:right"/>
+      </HBox>
+    </VBox>
+  </Drawer>
+
+  <Drawer id="demo-drawer-left" title="左侧导航抽屉 · Left Drawer" placement="left" size="320" open="false" mask="true" mask-closable="true" keyboard="true">
+    <VBox class="drawer-body">
+      <Label class="body-text" text="支持 left / right / top / bottom 四方向滑出，也可点击遮罩或按 Escape 关闭。"/>
+      <HBox class="modal-footer">
+        <Button type="default" text="关闭抽屉" on-click="drawer:close:left"/>
+      </HBox>
+    </VBox>
+  </Drawer>
+
+  <Popover id="demo-popover" open="false" text="Popover 气泡提示：按 ⌘K 可随时聚焦顶部全局搜索框。"/>
+  <Popconfirm id="demo-popconfirm" open="false" text="确认重置当前演练场状态吗？" confirm-text="确认重置" cancel-text="取消"/>
 
   <!-- Modal 演示浮层（全部声明式定义，由 ViewModel 双向绑定控制显隐） -->
   <Modal id="demo-modal-basic" open="false" bind="modal.basic.open" dismiss-on-background="true" dismiss-on-escape="true">

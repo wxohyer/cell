@@ -3,10 +3,10 @@
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use eui::{
-    Button, Checkbox, Collapse, DeclarativeUi, DeclarativeUiResources, FontAtlas, Icon, Message,
-    MessageConfig, MessageKind, SegmentedControl, SizeBox, TabView, ThemeDefinition, ThemeDensity,
-    ThemeMode, UiActionKind, UiActionValue, UiFrame, UiRuntime, UiTextureAtlas, UiValue,
-    WidgetFactoryRegistry,
+    Button, Checkbox, Collapse, DeclarativeUi, DeclarativeUiResources, Drawer, FontAtlas, Icon,
+    Message, MessageConfig, MessageKind, Popconfirm, Popover, SegmentedControl, SizeBox, TabView,
+    ThemeDefinition, ThemeDensity, ThemeMode, UiActionKind, UiActionValue, UiFrame, UiRuntime,
+    UiTextureAtlas, UiValue, UniformGridPanel, WidgetFactoryRegistry,
 };
 use eui_winit::{EuiApplication, FrameOutput};
 use input::{InputConfig, InputFrame, UiInputEventKind, UiInputKey};
@@ -329,6 +329,113 @@ impl EuiStudio {
         true
     }
 
+    /// 动态切换「弹性与网格」页 UniformGridPanel 列数（调用 `UniformGridPanel::set_columns`）。
+    pub fn set_demo_grid_columns(&mut self, columns: usize) -> bool {
+        let Some(grid_id) = self.declarative.output().id("demo-uniform-grid") else {
+            return false;
+        };
+        let mut ok = false;
+        let _ = self
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(grid_id, |w| {
+                if let Some(grid) = w.as_any_mut().downcast_mut::<UniformGridPanel>() {
+                    ok = grid.set_columns(columns).is_ok();
+                }
+            });
+        if ok {
+            self.declarative.view_model_mut().insert(
+                "demo.grid.readout".into(),
+                UiValue::Text(format!("当前网格列数：{columns} 列（UniformGridPanel::set_columns）")),
+            );
+        }
+        ok
+    }
+
+    pub fn set_drawer_open(&mut self, which: &str, open: bool) -> bool {
+        let id_name = match which {
+            "right" => "demo-drawer-right",
+            "left" => "demo-drawer-left",
+            _ => return false,
+        };
+        let Some(id) = self.declarative.output().id(id_name) else {
+            return false;
+        };
+        let mut updated = false;
+        let _ = self
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(id, |w| {
+                if let Some(drawer) = w.as_any_mut().downcast_mut::<Drawer>() {
+                    drawer.set_open(open);
+                    updated = true;
+                }
+            });
+        if updated {
+            self.declarative.view_model_mut().insert(
+                "demo.drawer.readout".into(),
+                UiValue::Text(if open {
+                    format!("已打开 {which} 侧抽屉")
+                } else {
+                    format!("已关闭 {which} 侧抽屉")
+                }),
+            );
+        }
+        updated
+    }
+
+    fn toggle_popover(&mut self) -> bool {
+        let Some(id) = self.declarative.output().id("demo-popover") else {
+            return false;
+        };
+        let mut next = false;
+        let _ = self
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(id, |w| {
+                if let Some(pop) = w.as_any_mut().downcast_mut::<Popover>() {
+                    next = !pop.is_visible();
+                    pop.set_visible(next);
+                }
+            });
+        self.declarative.view_model_mut().insert(
+            "demo.popover.readout".into(),
+            UiValue::Text(if next {
+                "Popover 气泡已展开".into()
+            } else {
+                "Popover 气泡已收起".into()
+            }),
+        );
+        true
+    }
+
+    pub fn set_popconfirm_open(&mut self, open: bool) -> bool {
+        let Some(id) = self.declarative.output().id("demo-popconfirm") else {
+            return false;
+        };
+        let mut updated = false;
+        let _ = self
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(id, |w| {
+                if let Some(pc) = w.as_any_mut().downcast_mut::<Popconfirm>() {
+                    pc.set_visible(open);
+                    updated = true;
+                }
+            });
+        if updated && open {
+            self.declarative.view_model_mut().insert(
+                "demo.popover.readout".into(),
+                UiValue::Text("等待 Popconfirm 二次确认...".into()),
+            );
+        }
+        updated
+    }
+
     fn sync_checkbox_group_visual(&mut self) {
         let vm = self.declarative.view_model();
         let all_now = matches!(vm.get("demo.checkbox.all"), Some(UiValue::Bool(true)));
@@ -526,6 +633,46 @@ impl EuiStudio {
                 _ => {}
             }
         }
+        if let Some(bc_node) = command.strip_prefix("demo:bc:") {
+            self.declarative.view_model_mut().insert(
+                "demo.breadcrumb.readout".into(),
+                UiValue::Text(format!("最近点击面包屑节点：{bc_node}")),
+            );
+            return true;
+        }
+        if let Some(badge_cmd) = command.strip_prefix("demo:badge:") {
+            let current = match self.declarative.view_model().get("demo.badge.count") {
+                Some(UiValue::Number(v)) => *v,
+                _ => 5.0,
+            };
+            let next = match badge_cmd {
+                "inc" => (current + 1.0).min(99.0),
+                "dec" => (current - 1.0).max(0.0),
+                "zero" => 0.0,
+                _ => current,
+            };
+            self.declarative
+                .view_model_mut()
+                .insert("demo.badge.count".into(), UiValue::Number(next));
+            sync_demo_readouts(&mut self.declarative);
+            return true;
+        }
+        if let Some(drawer_cmd) = command.strip_prefix("drawer:") {
+            let mut parts = drawer_cmd.split(':');
+            let verb = parts.next().unwrap_or("");
+            let which = parts.next().unwrap_or("");
+            return match verb {
+                "open" => self.set_drawer_open(which, true),
+                "close" => self.set_drawer_open(which, false),
+                _ => false,
+            };
+        }
+        if command == "overlay:toggle:popover" {
+            return self.toggle_popover();
+        }
+        if command == "overlay:open:popconfirm" {
+            return self.set_popconfirm_open(true);
+        }
         false
     }
 
@@ -684,6 +831,11 @@ impl EuiApplication for EuiStudio {
         let theme_seg_id = self.declarative.output().id("theme-selector");
         let density_seg_id = self.declarative.output().id("density-selector");
         let icon_size_seg_id = self.declarative.output().id("icon-size-selector");
+        let grid_cols_seg_id = self.declarative.output().id("demo-grid-cols");
+        let dd_click_id = self.declarative.output().id("demo-dropdown-click");
+        let dd_hover_id = self.declarative.output().id("demo-dropdown-hover");
+        let inline_menu_id = self.declarative.output().id("demo-inline-menu");
+        let popconfirm_id = self.declarative.output().id("demo-popconfirm");
         let search_id = self.declarative.output().id("global-search");
 
         for action in &frame.actions {
@@ -724,14 +876,84 @@ impl EuiApplication for EuiStudio {
                 };
                 changed |= self.set_icon_gallery_size(px);
             }
+            // 弹性与网格页 UniformGridPanel 列数切换
+            if Some(action.source) == grid_cols_seg_id
+                && action.kind == UiActionKind::SelectionChanged
+                && let UiActionValue::Selection { index, .. } = action.value
+            {
+                changed |= self.set_demo_grid_columns((index + 1).clamp(1, 3));
+            }
+            // Dropdown 菜单选择反馈
+            if (Some(action.source) == dd_click_id || Some(action.source) == dd_hover_id)
+                && action.kind == UiActionKind::SelectionChanged
+            {
+                let selected = match &action.value {
+                    UiActionValue::Text(key) => key.clone(),
+                    UiActionValue::Selection {
+                        key: Some(eui::UiSelectionKey::Text(k)),
+                        ..
+                    } => k.clone(),
+                    UiActionValue::Selection { index, .. } => format!("#{index}"),
+                    UiActionValue::Item { key: Some(k), .. } => k.clone(),
+                    _ => "item".into(),
+                };
+                self.declarative.view_model_mut().insert(
+                    "demo.dropdown.readout".into(),
+                    UiValue::Text(format!("已触发下拉命令：{selected}")),
+                );
+                changed = true;
+            }
+            // Inline Menu 选择反馈
+            if Some(action.source) == inline_menu_id
+                && matches!(action.kind, UiActionKind::SelectionChanged | UiActionKind::Activated)
+            {
+                let selected = match &action.value {
+                    UiActionValue::Text(key) => key.clone(),
+                    UiActionValue::Selection {
+                        key: Some(eui::UiSelectionKey::Text(k)),
+                        ..
+                    } => k.clone(),
+                    UiActionValue::Selection { index, .. } => format!("#{index}"),
+                    UiActionValue::Item { key: Some(k), .. } => k.clone(),
+                    _ => "menu-item".into(),
+                };
+                self.declarative.view_model_mut().insert(
+                    "demo.menu.readout".into(),
+                    UiValue::Text(format!("当前选中菜单项：{selected}")),
+                );
+                changed = true;
+            }
+            // Popconfirm 确认 / 取消反馈
+            if Some(action.source) == popconfirm_id {
+                match action.kind {
+                    UiActionKind::Confirmed => {
+                        self.set_popconfirm_open(false);
+                        self.declarative.view_model_mut().insert(
+                            "demo.popover.readout".into(),
+                            UiValue::Text("Popconfirm：用户已确认重置".into()),
+                        );
+                        self.push_message("已通过 Popconfirm 确认操作", MessageKind::Success);
+                        changed = true;
+                    }
+                    UiActionKind::Cancelled => {
+                        self.set_popconfirm_open(false);
+                        self.declarative.view_model_mut().insert(
+                            "demo.popover.readout".into(),
+                            UiValue::Text("Popconfirm：用户已取消".into()),
+                        );
+                        changed = true;
+                    }
+                    _ => {}
+                }
+            }
             // 搜索框按 Enter 立即跳转首个匹配页
             if Some(action.source) == search_id && action.kind == UiActionKind::Submitted {
                 changed |= self.sync_search_query(true);
             }
-            // 面包屑点击导航
+            // 面包屑点击导航或演练反馈
             if action.kind == UiActionKind::Activated
                 && let UiActionValue::Text(key) = &action.value
-                && key.starts_with("nav:")
+                && (key.starts_with("nav:") || key.starts_with("demo:bc:"))
             {
                 changed |= self.handle_command(key);
             }
@@ -846,6 +1068,20 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
         ("modal.basic.open".into(), UiValue::Bool(false)),
         ("modal.confirm.open".into(), UiValue::Bool(false)),
         ("modal.locked.open".into(), UiValue::Bool(false)),
+        ("demo.typography.editable".into(), UiValue::Text("点击此处直接行内编辑文本".into())),
+        ("demo.typography.readout".into(), UiValue::Text("当前可编辑文案：\"点击此处直接行内编辑文本\"".into())),
+        ("demo.grid.readout".into(), UiValue::Text("当前网格列数：2 列（UniformGridPanel::set_columns）".into())),
+        ("demo.breadcrumb.readout".into(), UiValue::Text("点击上方任意面包屑节点测试回调".into())),
+        ("demo.segmented.view".into(), UiValue::Text("list".into())),
+        ("demo.segmented.readout".into(), UiValue::Text("当前视图模式：list".into())),
+        ("demo.dropdown.readout".into(), UiValue::Text("等待点击下拉菜单项".into())),
+        ("demo.menu.readout".into(), UiValue::Text("当前选中菜单项：scene-graph".into())),
+        ("demo.picker.date".into(), UiValue::Text("2026-12-23".into())),
+        ("demo.picker.time".into(), UiValue::Text("09:30:00".into())),
+        ("demo.picker.color".into(), UiValue::Text("#4C91FF".into())),
+        ("demo.badge.count".into(), UiValue::Number(5.0)),
+        ("demo.drawer.readout".into(), UiValue::Text("等待打开侧边抽屉".into())),
+        ("demo.popover.readout".into(), UiValue::Text("等待触发 Popover / Popconfirm".into())),
     ])
 }
 

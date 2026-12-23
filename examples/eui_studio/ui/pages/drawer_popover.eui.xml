@@ -1,0 +1,91 @@
+<Tab key="feedback/drawer-popover" title="抽屉与气泡">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-drawer-popover">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="feedback" label="反馈" enabled="false"/>
+        <BreadcrumbItem key="current" label="抽屉与气泡 Drawer &amp; Popover" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="抽屉与气泡"/>
+          <Label class="page-title-en" text="Drawer / Popover / Popconfirm"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="侧边滑出抽屉 Drawer 承载详情编辑与配置表单，Popover 与 Popconfirm 提供轻量级浮层提示与二次确认。"/>
+      </VBox>
+
+      <Label class="section-heading" text="代码演示"/>
+      <WrapBox class="demo-grid">
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="Drawer 侧边抽屉（右侧 / 左侧）"/>
+                <Label class="demo-card-desc" text="Drawer 挂载在顶层 OverlayPanel，打开时不挤压底层 DockPanel 布局，支持遮罩与 Esc 关闭。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <WrapBox class="demo-wrap">
+                  <Button type="primary" text="打开右侧抽屉 (Right)" on-click="drawer:open:right"/>
+                  <Button type="default" text="打开左侧抽屉 (Left)" on-click="drawer:open:left"/>
+                </WrapBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="demo-state-readout" bind="demo.drawer.readout"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:drawer-basic"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-drawer" label="查看代码" extra="XML">
+                  <Label class="code-block" text="&lt;Drawer id=&quot;detail-drawer&quot; title=&quot;节点属性抽屉&quot; placement=&quot;right&quot; size=&quot;380&quot; open=&quot;false&quot;&gt;&#10;  &lt;VBox&gt;...&lt;/VBox&gt;&#10;&lt;/Drawer&gt;"/>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="Popover 气泡与 Popconfirm 二次确认"/>
+                <Label class="demo-card-desc" text="点击下方按钮切换轻量浮层，Popconfirm 确认或取消后会发送全局 Message 反馈。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <WrapBox class="demo-wrap">
+                  <Button type="default" text="切换 Popover 提示" on-click="overlay:toggle:popover"/>
+                  <Button type="primary" danger="true" text="触发 Popconfirm 确认" on-click="overlay:open:popconfirm"/>
+                </WrapBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="demo-state-readout" bind="demo.popover.readout"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:popconfirm-basic"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-popconfirm" label="查看代码" extra="XML">
+                  <Label class="code-block" text="&lt;Popover id=&quot;tip&quot; text=&quot;快捷键 ⌘K 可快速搜索所有组件&quot; open=&quot;false&quot;/&gt;&#10;&lt;Popconfirm id=&quot;confirm&quot; text=&quot;确定重置当前演练状态？&quot; confirm-text=&quot;确定重置&quot; cancel-text=&quot;取消&quot;/&gt;"/>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="&lt;Drawer&gt; / &lt;Popover&gt; / &lt;Popconfirm&gt; 属性" column="1" bordered="true" size="small">
+            <DescriptionItem key="drawer" label="Drawer" text="title | placement (left|right|top|bottom) | size (default|large|px) | open | mask | mask-closable | keyboard"/>
+            <DescriptionItem key="popover" label="Popover" text="text | open（触发 UiActionKind::Closed）"/>
+            <DescriptionItem key="popconfirm" label="Popconfirm" text="text | confirm-text | cancel-text | open（触发 Confirmed / Cancelled / Closed）"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：对话框 (Modal)" on-click="nav:feedback/modal"/>
+        <Button type="default" text="返回：组件总览 (Overview) →" on-click="nav:overview/components"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

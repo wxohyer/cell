@@ -29,16 +29,19 @@
         </VBox>
       </Frame>
 
-      <Label class="section-heading" text="第一期已上线组件（13 个页面）"/>
+      <Label class="section-heading" text="已上线组件（25 个页面 · 一期 + 二期核心组件全覆盖）"/>
       <WrapBox class="overview-grid">
         <SizeBox class="overview-card-box">
           <Frame class="overview-card">
             <VBox class="overview-card-body">
-              <Label class="overview-card-title" text="概览 · Overview"/>
-              <Label class="muted-text" text="设计语言实时读取 eui::Theme 色板、排版与间距 Token。"/>
-              <HBox class="demo-footer">
-                <Button type="link" size="small" text="设计语言 →" on-click="nav:overview/design-language"/>
-              </HBox>
+              <Label class="overview-card-title" text="通用 · General"/>
+              <Label class="muted-text" text="Button、Icon 矢量图库、Typography 排版阶梯与 Divider 分割线。"/>
+              <WrapBox class="demo-wrap">
+                <Button type="link" size="small" text="Button →" on-click="nav:general/button"/>
+                <Button type="link" size="small" text="Icon →" on-click="nav:general/icon"/>
+                <Button type="link" size="small" text="Typography →" on-click="nav:general/typography"/>
+                <Button type="link" size="small" text="Divider →" on-click="nav:general/divider"/>
+              </WrapBox>
             </VBox>
           </Frame>
         </SizeBox>
@@ -46,12 +49,27 @@
         <SizeBox class="overview-card-box">
           <Frame class="overview-card">
             <VBox class="overview-card-body">
-              <Label class="overview-card-title" text="通用 · General"/>
-              <Label class="muted-text" text="Button 五种类型/尺寸/危险/加载态，Icon 矢量图库与一键复制。"/>
-              <HBox class="demo-footer">
-                <Button type="link" size="small" text="Button →" on-click="nav:general/button"/>
-                <Button type="link" size="small" text="Icon →" on-click="nav:general/icon"/>
-              </HBox>
+              <Label class="overview-card-title" text="布局 · Layout"/>
+              <Label class="muted-text" text="DockPanel 五区停靠、Flex/UniformGrid 动态切列与 Splitter 可拖分栏。"/>
+              <WrapBox class="demo-wrap">
+                <Button type="link" size="small" text="DockPanel →" on-click="nav:layout/dock-panel"/>
+                <Button type="link" size="small" text="Flex &amp; Grid →" on-click="nav:layout/flex-grid"/>
+                <Button type="link" size="small" text="Splitter →" on-click="nav:layout/splitter"/>
+              </WrapBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="overview-card-box">
+          <Frame class="overview-card">
+            <VBox class="overview-card-body">
+              <Label class="overview-card-title" text="导航 · Navigation"/>
+              <Label class="muted-text" text="Breadcrumb 面包屑、TabView/Segmented 分段与 Dropdown/Menu 菜单。"/>
+              <WrapBox class="demo-wrap">
+                <Button type="link" size="small" text="Breadcrumb →" on-click="nav:navigation/breadcrumb"/>
+                <Button type="link" size="small" text="Tabs &amp; Segmented →" on-click="nav:navigation/tabs-segmented"/>
+                <Button type="link" size="small" text="Dropdown &amp; Menu →" on-click="nav:navigation/dropdown-menu"/>
+              </WrapBox>
             </VBox>
           </Frame>
         </SizeBox>
@@ -60,13 +78,14 @@
           <Frame class="overview-card">
             <VBox class="overview-card-body">
               <Label class="overview-card-title" text="数据录入 · Data Entry"/>
-              <Label class="muted-text" text="TextInput、Select、Checkbox、Switch、Slider 全状态双向绑定。"/>
+              <Label class="muted-text" text="TextInput、Select、Checkbox、Switch、Slider 与日期/时间/取色器。"/>
               <WrapBox class="demo-wrap">
                 <Button type="link" size="small" text="TextInput →" on-click="nav:data-entry/text-input"/>
                 <Button type="link" size="small" text="Select →" on-click="nav:data-entry/select"/>
                 <Button type="link" size="small" text="Checkbox →" on-click="nav:data-entry/checkbox"/>
                 <Button type="link" size="small" text="Switch →" on-click="nav:data-entry/switch"/>
                 <Button type="link" size="small" text="Slider →" on-click="nav:data-entry/slider"/>
+                <Button type="link" size="small" text="Pickers →" on-click="nav:data-entry/pickers"/>
               </WrapBox>
             </VBox>
           </Frame>
@@ -76,23 +95,11 @@
           <Frame class="overview-card">
             <VBox class="overview-card-body">
               <Label class="overview-card-title" text="数据展示 · Data Display"/>
-              <Label class="muted-text" text="eui_components::Plot 实时曲线采样、双曲线对比与坐标轴切换。"/>
-              <HBox class="demo-footer">
-                <Button type="link" size="small" text="Plot 函数绘图 →" on-click="nav:data-display/plot"/>
-              </HBox>
-            </VBox>
-          </Frame>
-        </SizeBox>
-
-        <SizeBox class="overview-card-box">
-          <Frame class="overview-card">
-            <VBox class="overview-card-body">
-              <Label class="overview-card-title" text="反馈 · Feedback"/>
-              <Label class="muted-text" text="Progress 线/环/仪表盘、Message 全局通知队列与 Modal 模态浮层。"/>
+              <Label class="muted-text" text="Plot 实时函数绘图、Descriptions 动态描述列表、Collapse 与 Badge。"/>
               <WrapBox class="demo-wrap">
-                <Button type="link" size="small" text="Progress →" on-click="nav:feedback/progress"/>
-                <Button type="link" size="small" text="Message →" on-click="nav:feedback/message"/>
-                <Button type="link" size="small" text="Modal →" on-click="nav:feedback/modal"/>
+                <Button type="link" size="small" text="Plot →" on-click="nav:data-display/plot"/>
+                <Button type="link" size="small" text="Descriptions →" on-click="nav:data-display/descriptions"/>
+                <Button type="link" size="small" text="Collapse &amp; Badge →" on-click="nav:data-display/collapse-badge"/>
               </WrapBox>
             </VBox>
           </Frame>
@@ -101,9 +108,14 @@
         <SizeBox class="overview-card-box">
           <Frame class="overview-card">
             <VBox class="overview-card-body">
-              <Label class="overview-card-title" text="编辑器组件与实验室"/>
-              <Label class="muted-text" text="规划中：Workbench、Inspector、ConsoleDrawer、矢量与公式实验场。"/>
-              <Label class="accent-text" text="侧边栏已按 9 大分类完整建档并与 eui_components 导出对账"/>
+              <Label class="overview-card-title" text="反馈 · Feedback"/>
+              <Label class="muted-text" text="Progress 进度条、Message 全局提示、Modal 对话框与 Drawer/Popover。"/>
+              <WrapBox class="demo-wrap">
+                <Button type="link" size="small" text="Progress →" on-click="nav:feedback/progress"/>
+                <Button type="link" size="small" text="Message →" on-click="nav:feedback/message"/>
+                <Button type="link" size="small" text="Modal →" on-click="nav:feedback/modal"/>
+                <Button type="link" size="small" text="Drawer &amp; Popover →" on-click="nav:feedback/drawer-popover"/>
+              </WrapBox>
             </VBox>
           </Frame>
         </SizeBox>

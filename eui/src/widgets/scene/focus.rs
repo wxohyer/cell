@@ -43,6 +43,15 @@ pub(super) fn navigate_focus(
     roots: Option<&[WidgetId]>,
 ) -> Option<WidgetId> {
     let focusable = index.focus_order(roots);
+    navigate_focus_in_order(&focusable, current, direction)
+}
+
+/// 在已构建的焦点顺序中按方向移动一步。
+pub(super) fn navigate_focus_in_order(
+    focusable: &[WidgetId],
+    current: Option<WidgetId>,
+    direction: i8,
+) -> Option<WidgetId> {
     if focusable.is_empty() {
         return None;
     }

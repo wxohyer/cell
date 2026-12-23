@@ -195,6 +195,25 @@ pub struct Select {
     declarative_managed: bool,
     dirty: bool,
     layout_dirty: bool,
+    /// 选项或分组集合被替换的次数，用于校验弹层内容宽度缓存。
+    content_revision: u64,
+    popup_width_cache: Option<PopupContentWidthCache>,
+}
+
+/// 弹层内容宽度的派生缓存及其全部输入；任一输入变化即重新测量。
+#[derive(Clone, Debug)]
+struct PopupContentWidthCache {
+    content_revision: u64,
+    rows: Vec<SelectRow>,
+    scrollable: bool,
+    multiple: bool,
+    font_size: f32,
+    option_height: f32,
+    popup_padding_x: f32,
+    option_padding_x: f32,
+    empty_text: String,
+    stamp: crate::font::MeasurementStamp,
+    width: f32,
 }
 
 // 仅当同一 key 在旧列表和新列表中各有唯一所有者时保留 ID。
@@ -312,6 +331,8 @@ impl Select {
             declarative_managed: false,
             dirty: true,
             layout_dirty: true,
+            content_revision: 0,
+            popup_width_cache: None,
         }
     }
 
@@ -407,6 +428,7 @@ impl Select {
             })
             .collect();
         self.groups = groups;
+        self.content_revision = self.content_revision.wrapping_add(1);
         self.refresh_popup_rows(highlighted_id);
         self.dirty = true;
     }
@@ -434,6 +456,7 @@ impl Select {
             Some((&self.options, &self.option_semantic_ids)),
         );
         self.options = options;
+        self.content_revision = self.content_revision.wrapping_add(1);
         self.option_semantic_ids = ids;
         if self.multiple {
             self.selected_indices = selected_values
@@ -734,8 +757,8 @@ impl Select {
             .enumerate()
             .filter_map(|(index, option)| {
                 (query.is_empty()
-                    || option.label.to_lowercase().contains(&query)
-                    || option.value.to_lowercase().contains(&query))
+                    || super::text_helpers::contains_ignore_case(&option.label, &query)
+                    || super::text_helpers::contains_ignore_case(&option.value, &query))
                 .then_some(index)
             })
             .collect()
@@ -897,7 +920,59 @@ impl Select {
         true
     }
 
-    fn popup_content_width(&self, scrollable: bool) -> f32 {
+    fn popup_content_width(&mut self, scrollable: bool) -> f32 {
+        let stamp = super::widget::font_measurement_stamp();
+        if let Some(cache) = &self.popup_width_cache
+            && cache.content_revision == self.content_revision
+            && cache.rows == self.rows
+            && cache.scrollable == scrollable
+            && cache.multiple == self.multiple
+            && cache.font_size == self.style.font_size
+            && cache.option_height == self.style.option_height
+            && cache.popup_padding_x == self.style.popup_padding.x
+            && cache.option_padding_x == self.style.option_padding.x
+            && cache.empty_text == self.style.empty_text
+            && cache.stamp == stamp
+        {
+            return cache.width;
+        }
+        let width = self.measure_popup_content_width(scrollable);
+        match &mut self.popup_width_cache {
+            Some(cache) => {
+                cache.content_revision = self.content_revision;
+                cache.rows.clear();
+                cache.rows.extend_from_slice(&self.rows);
+                cache.scrollable = scrollable;
+                cache.multiple = self.multiple;
+                cache.font_size = self.style.font_size;
+                cache.option_height = self.style.option_height;
+                cache.popup_padding_x = self.style.popup_padding.x;
+                cache.option_padding_x = self.style.option_padding.x;
+                cache.empty_text.clear();
+                cache.empty_text.push_str(&self.style.empty_text);
+                cache.stamp = stamp;
+                cache.width = width;
+            }
+            None => {
+                self.popup_width_cache = Some(PopupContentWidthCache {
+                    content_revision: self.content_revision,
+                    rows: self.rows.clone(),
+                    scrollable,
+                    multiple: self.multiple,
+                    font_size: self.style.font_size,
+                    option_height: self.style.option_height,
+                    popup_padding_x: self.style.popup_padding.x,
+                    option_padding_x: self.style.option_padding.x,
+                    empty_text: self.style.empty_text.clone(),
+                    stamp,
+                    width,
+                });
+            }
+        }
+        width
+    }
+
+    fn measure_popup_content_width(&self, scrollable: bool) -> f32 {
         let scrollbar_gutter = if scrollable { 10.0 } else { 0.0 };
         let horizontal_chrome =
             self.style.popup_padding.x * 2.0 + self.style.option_padding.x * 2.0 + scrollbar_gutter;
@@ -914,6 +989,8 @@ impl Select {
             0.0
         };
         let trailing_check = if self.multiple { 0.0 } else { 20.0 };
+        let group_keys: BTreeMap<&str, ()> =
+            self.groups.iter().map(|group| (group.key(), ())).collect();
         let mut max_width: f32 = 0.0;
         for &row in &self.rows {
             let (label, inset, trailing) = match row {
@@ -929,7 +1006,7 @@ impl Select {
                     let option = &self.options[index];
                     let grouped = option
                         .group()
-                        .is_some_and(|key| self.groups.iter().any(|group| group.key() == key));
+                        .is_some_and(|key| group_keys.contains_key(key));
                     let mut inset = if grouped { group_inset + 4.0 } else { 0.0 };
                     inset += checkbox_inset;
                     if option.marker().is_some() {
@@ -1483,30 +1560,14 @@ impl Widget for Select {
                     origin_x - content.min.x,
                 );
         }
-        let base = renderer.layout_text(
+        let mut label = renderer.layout_text(
             text.as_ref(),
             self.style.font_size,
             Vec2::new(origin_x, 0.),
             None,
         );
-        let ink = base
-            .glyphs
-            .iter()
-            .fold(None::<(f32, f32)>, |bounds, glyph| {
-                Some(match bounds {
-                    Some((top, bottom)) => {
-                        (top.min(glyph.rect.min.y), bottom.max(glyph.rect.max.y))
-                    }
-                    None => (glyph.rect.min.y, glyph.rect.max.y),
-                })
-            });
-        let text_center = ink.map_or(
-            (base.bounds.min.y + base.bounds.max.y) * 0.5,
-            |(top, bottom)| (top + bottom) * 0.5,
-        );
         let center_y = (self.field_bounds.min.y + self.field_bounds.max.y) * 0.5;
-        let label =
-            crate::font::translate_text_layout(&base, Vec2::new(0., center_y - text_center));
+        super::text_helpers::center_text_layout_vertically(&mut label, center_y);
         // 选中标签占一行；长选项不能覆盖箭头或超出紧凑工具栏字段。
         // 弹层和辅助功能值仍保留完整选项。
         let text_clip = Rect::from_min_max(

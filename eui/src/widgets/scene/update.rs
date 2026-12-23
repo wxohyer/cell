@@ -306,8 +306,7 @@ impl UiScene {
             if let Some(widget) = self.pending_keyboard_focus.take()
                 && self
                     .widget_index
-                    .focus_order(self.focus.active_roots())
-                    .contains(&widget)
+                    .focus_order_contains(self.focus.active_roots(), widget)
             {
                 self.focus.take_request();
                 self.focus.take_traversal();
@@ -737,13 +736,10 @@ impl UiScene {
         let pending_focus_traversal = self.focus.take_traversal();
         if pending_focus_traversal != 0 {
             let direction = pending_focus_traversal.signum();
+            // 遍历期间索引不变，焦点顺序只构建一次并在各步之间复用。
+            let focus_order = self.widget_index.focus_order(self.focus.active_roots());
             for _ in 0..pending_focus_traversal.unsigned_abs() {
-                let next = navigate_focus(
-                    &self.widget_index,
-                    self.focus.current(),
-                    direction,
-                    self.focus.active_roots(),
-                );
+                let next = navigate_focus_in_order(&focus_order, self.focus.current(), direction);
                 self.focus.set_keyboard_focus(next);
             }
             self.dirty = true;

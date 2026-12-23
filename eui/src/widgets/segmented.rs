@@ -914,6 +914,133 @@ impl SegmentedControl {
             self.style.rounding
         }
     }
+
+
+    /// 处理目标阶段的主指针事件：悬停、按下捕获、抬起提交与取消。
+    fn handle_pointer_event(&mut self, ctx: &mut EventContext<'_>, p: &super::PointerEvent) {
+        if p.button != super::PointerButton::Primary {
+            return;
+        }
+        let target = self.item_at(p.position).filter(|id| self.item_enabled(*id));
+        ctx.set_cursor_icon(
+            if self.enabled
+                && target.is_some()
+                && !matches!(p.kind, PointerEventKind::Cancel | PointerEventKind::Leave)
+            {
+                crate::CursorIcon::Pointer
+            } else {
+                crate::CursorIcon::Default
+            },
+        );
+        if !self.enabled {
+            self.retire_press();
+            ctx.release_pointer();
+            return;
+        }
+        match p.kind {
+            PointerEventKind::Down => {
+                self.retire_press();
+                self.update_hovered(p.position);
+                if let Some(id) = target {
+                    self.pressed = Some(id);
+                    self.cursor = Some(id);
+                    self.dirty = true;
+                    ctx.capture_pointer();
+                    ctx.request_focus();
+                    ctx.request_paint();
+                }
+            }
+            PointerEventKind::Move | PointerEventKind::Enter => {
+                if self.update_hovered(p.position) {
+                    ctx.request_paint();
+                }
+            }
+            PointerEventKind::Leave => {
+                self.hovered = None;
+                self.dirty = true;
+                ctx.request_paint();
+            }
+            PointerEventKind::Up => {
+                let pressed = self.pressed.take();
+                self.update_hovered(p.position);
+                ctx.release_pointer();
+                if let Some(id) = pressed.filter(|id| Some(*id) == target) {
+                    self.emit_select(ctx, id);
+                }
+                self.dirty = true;
+                ctx.request_paint();
+            }
+            PointerEventKind::Cancel => {
+                self.retire_press();
+                self.hovered = None;
+                ctx.release_pointer();
+                ctx.request_paint();
+            }
+        }
+    }
+
+    /// 处理目标阶段的键盘事件：Escape 取消、方向键移动并选择、空格按下与释放提交。
+    fn handle_key_event(
+        &mut self,
+        ctx: &mut EventContext<'_>,
+        event: &UiEvent,
+        focused: bool,
+        repeat: bool,
+    ) {
+    match &event.kind {
+        UiEventKind::Key(key) if key.key == UiKey::Escape => {
+            if self.pressed.is_some() || self.space_pressed.is_some() {
+                self.retire_press();
+                ctx.release_pointer();
+                ctx.request_paint();
+                ctx.stop_propagation();
+            }
+        }
+        UiEventKind::Key(key)
+            if focused
+                && matches!(
+                    key.key,
+                    UiKey::ArrowLeft | UiKey::ArrowUp | UiKey::ArrowRight | UiKey::ArrowDown
+                ) =>
+        {
+            self.retire_press();
+            ctx.release_pointer();
+            if let Some(id) =
+                self.move_cursor(matches!(key.key, UiKey::ArrowRight | UiKey::ArrowDown))
+            {
+                self.emit_select(ctx, id);
+            }
+            // 组合控件在 Bubble 阶段同步保留的子状态；
+            // 此处已解释选择操作，祖先无需重复处理。
+        }
+        UiEventKind::Key(key) if key.key == UiKey::Space && focused => {
+            if ctx.is_semantic_activation() {
+                if let Some(id) = self.cursor.or_else(|| self.default_cursor()) {
+                    self.emit_select(ctx, id);
+                }
+            } else if !repeat && self.space_pressed.is_none() {
+                self.space_pressed = self.cursor.or_else(|| self.default_cursor());
+                self.dirty = true;
+                ctx.request_paint();
+            }
+            ctx.stop_propagation();
+        }
+        UiEventKind::KeyState {
+            key: input::UiInputKey::Space,
+            pressed: false,
+            ..
+        } => {
+            if let Some(id) = self.space_pressed.take() {
+                if focused {
+                    self.emit_select(ctx, id);
+                }
+                ctx.request_paint();
+                self.dirty = true;
+            }
+        }
+        _ => {}
+    }
+    }
 }
 
 impl Widget for SegmentedControl {
@@ -962,65 +1089,7 @@ impl Widget for SegmentedControl {
             return;
         }
         if let UiEventKind::Pointer(p) = &event.kind {
-            if p.button != super::PointerButton::Primary {
-                return;
-            }
-            let target = self.item_at(p.position).filter(|id| self.item_enabled(*id));
-            ctx.set_cursor_icon(
-                if self.enabled
-                    && target.is_some()
-                    && !matches!(p.kind, PointerEventKind::Cancel | PointerEventKind::Leave)
-                {
-                    crate::CursorIcon::Pointer
-                } else {
-                    crate::CursorIcon::Default
-                },
-            );
-            if !self.enabled {
-                self.retire_press();
-                ctx.release_pointer();
-                return;
-            }
-            match p.kind {
-                PointerEventKind::Down => {
-                    self.retire_press();
-                    self.update_hovered(p.position);
-                    if let Some(id) = target {
-                        self.pressed = Some(id);
-                        self.cursor = Some(id);
-                        self.dirty = true;
-                        ctx.capture_pointer();
-                        ctx.request_focus();
-                        ctx.request_paint();
-                    }
-                }
-                PointerEventKind::Move | PointerEventKind::Enter => {
-                    if self.update_hovered(p.position) {
-                        ctx.request_paint();
-                    }
-                }
-                PointerEventKind::Leave => {
-                    self.hovered = None;
-                    self.dirty = true;
-                    ctx.request_paint();
-                }
-                PointerEventKind::Up => {
-                    let pressed = self.pressed.take();
-                    self.update_hovered(p.position);
-                    ctx.release_pointer();
-                    if let Some(id) = pressed.filter(|id| Some(*id) == target) {
-                        self.emit_select(ctx, id);
-                    }
-                    self.dirty = true;
-                    ctx.request_paint();
-                }
-                PointerEventKind::Cancel => {
-                    self.retire_press();
-                    self.hovered = None;
-                    ctx.release_pointer();
-                    ctx.request_paint();
-                }
-            }
+            self.handle_pointer_event(ctx, p);
             return;
         }
         if !self.enabled {
@@ -1028,59 +1097,7 @@ impl Widget for SegmentedControl {
             return;
         }
         let focused = self.focused || ctx.is_focused();
-        match &event.kind {
-            UiEventKind::Key(key) if key.key == UiKey::Escape => {
-                if self.pressed.is_some() || self.space_pressed.is_some() {
-                    self.retire_press();
-                    ctx.release_pointer();
-                    ctx.request_paint();
-                    ctx.stop_propagation();
-                }
-            }
-            UiEventKind::Key(key)
-                if focused
-                    && matches!(
-                        key.key,
-                        UiKey::ArrowLeft | UiKey::ArrowUp | UiKey::ArrowRight | UiKey::ArrowDown
-                    ) =>
-            {
-                self.retire_press();
-                ctx.release_pointer();
-                if let Some(id) =
-                    self.move_cursor(matches!(key.key, UiKey::ArrowRight | UiKey::ArrowDown))
-                {
-                    self.emit_select(ctx, id);
-                }
-                // 组合控件在 Bubble 阶段同步保留的子状态；
-                // 此处已解释选择操作，祖先无需重复处理。
-            }
-            UiEventKind::Key(key) if key.key == UiKey::Space && focused => {
-                if ctx.is_semantic_activation() {
-                    if let Some(id) = self.cursor.or_else(|| self.default_cursor()) {
-                        self.emit_select(ctx, id);
-                    }
-                } else if !repeat && self.space_pressed.is_none() {
-                    self.space_pressed = self.cursor.or_else(|| self.default_cursor());
-                    self.dirty = true;
-                    ctx.request_paint();
-                }
-                ctx.stop_propagation();
-            }
-            UiEventKind::KeyState {
-                key: input::UiInputKey::Space,
-                pressed: false,
-                ..
-            } => {
-                if let Some(id) = self.space_pressed.take() {
-                    if focused {
-                        self.emit_select(ctx, id);
-                    }
-                    ctx.request_paint();
-                    self.dirty = true;
-                }
-            }
-            _ => {}
-        }
+        self.handle_key_event(ctx, event, focused, repeat);
     }
     fn preferred_size(&self) -> Vec2 {
         self.compute_preferred()

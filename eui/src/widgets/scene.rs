@@ -632,8 +632,7 @@ impl UiScene {
         self.rebuild_widget_index();
         if !self
             .widget_index
-            .focus_order(self.focus.active_roots())
-            .contains(&widget)
+            .focus_order_contains(self.focus.active_roots(), widget)
         {
             return false;
         }

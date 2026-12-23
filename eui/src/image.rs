@@ -184,10 +184,24 @@ impl UiTextureAtlas {
     }
 
     /// 向图集中插入一张 RGBA8 图像并返回句柄。
+    ///
+    /// # Panics
+    ///
+    /// 当宽或高为零、pixels 长度不等于 width * height * 4、尺寸计算溢出，
+    /// 或插入后超出图集尺寸／字节上限（AtlasInsertError 描述的任一失败）时 panic。
+    /// 需要自行处理失败的调用方应改用 try_insert_rgba8。
     pub fn insert_rgba8(&mut self, width: u32, height: u32, pixels: &[u8]) -> ImageHandle {
         self.insert_rgba8_with_sdf_range(width, height, pixels, None)
     }
 
+    /// 向图集中插入一张带 SDF 距离范围的 RGBA8 图像并返回句柄。
+    ///
+    /// # Panics
+    ///
+    /// 当 distance_range 不是有限正数时 panic；此外与 insert_rgba8 相同，
+    /// 当宽或高为零、pixels 长度不等于 width * height * 4、尺寸计算溢出，
+    /// 或插入后超出图集尺寸／字节上限时 panic。
+    /// 需要自行处理失败的调用方应改用 try_insert_rgba8。
     pub fn insert_sdf_rgba8(
         &mut self,
         width: u32,

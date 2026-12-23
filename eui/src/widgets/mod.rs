@@ -103,6 +103,7 @@ pub mod slider;
 pub mod switch;
 pub mod tab;
 pub mod text;
+pub(crate) mod text_helpers;
 pub mod text_input;
 #[cfg(feature = "time-picker")]
 pub mod time_picker;

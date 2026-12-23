@@ -977,6 +977,219 @@ impl Slider {
         }
         Rect::from_min_max(origin, origin + size)
     }
+
+
+    /// 绘制滑轨底色与已选区间填充。
+    fn render_track(&self, renderer: &mut Renderer) {
+        let track = self.track_rect();
+        let rounding = self
+            .style
+            .track_corner_radii
+            .map(|r| r.min(self.style.track_height * 0.5));
+        let rail = if self.enabled {
+            lerp_color(
+                self.style.track_color,
+                self.style.rail_hover_color,
+                self.motion.hover(),
+            )
+        } else {
+            self.style.disabled_track_color
+        };
+        let stroke = self
+            .style
+            .track_border_color
+            .map(|c| StrokeStyle::new(c, self.style.track_border_width));
+        if self.style.track_shadow.is_some() {
+            renderer.draw_rounded_rect_with_shadow(
+                track,
+                rounding,
+                Some(rail),
+                stroke,
+                self.style.track_shadow,
+            );
+        } else {
+            renderer.draw_rounded_rect_aa(track, rounding, Some(rail), stroke);
+        }
+        let fill = self.fill_rect();
+        if self.included && fill.width() > 0. && fill.height() > 0. {
+            renderer.draw_rounded_rect_aa(
+                fill,
+                self.style.fill_corner_radii.min(rounding),
+                Some(if self.enabled {
+                    lerp_color(
+                        self.style.fill_color,
+                        self.style.fill_hover_color,
+                        self.motion.hover(),
+                    )
+                } else {
+                    self.style.disabled_fill_color
+                }),
+                None,
+            );
+        }
+    }
+
+    /// 绘制刻度点与刻度标签，并按是否落在选中区间着色。
+    fn render_dots_and_marks(&self, renderer: &mut Renderer) {
+        let selected = |value: f32| {
+            if self.included {
+                value >= if self.range { self.value } else { self.min }
+                    && value <= if self.range { self.upper } else { self.value }
+            } else {
+                value == self.value || (self.range && value == self.upper)
+            }
+        };
+        let mut dots = self.marks.iter().map(|m| m.value).collect::<Vec<_>>();
+        if self.dots
+            && let Some(step) = self.step
+        {
+            let count = ((f64::from(self.max) - f64::from(self.min)) / f64::from(step)).floor();
+            if count <= 256. {
+                for i in 0..=count as usize {
+                    dots.push(
+                        self.quantize((f64::from(self.min) + i as f64 * f64::from(step)) as f32),
+                    );
+                }
+            }
+        }
+        dots.sort_by(f32::total_cmp);
+        dots.dedup();
+        for value in dots {
+            let c = self.center_for(value);
+            renderer.draw_rounded_rect_aa(
+                Rect::from_center_size(c, Vec2::splat(self.style.dot_size)),
+                self.style.dot_size * 0.5,
+                Some(self.style.handle_color),
+                Some(StrokeStyle::new(
+                    if selected(value) {
+                        self.style.fill_color
+                    } else {
+                        self.style.track_color
+                    },
+                    2.,
+                )),
+            );
+        }
+        for mark in &self.marks {
+            let p = self.center_for(mark.value);
+            let measured =
+                renderer.layout_text(&mark.label, self.style.mark_font_size, Vec2::ZERO, None);
+            let size = measured.bounds.size();
+            let origin = if self.orientation == SliderOrientation::Vertical {
+                p + Vec2::new(14., -size.y * 0.5)
+            } else {
+                p + Vec2::new(-size.x * 0.5, 12.)
+            };
+            renderer.draw_text(
+                origin,
+                &mark.label,
+                if selected(mark.value) {
+                    self.style.mark_active_color
+                } else {
+                    self.style.mark_color
+                },
+                self.style.mark_font_size,
+                None,
+            );
+        }
+    }
+
+    /// 绘制一个或两个滑块手柄，包括焦点环、描边与阴影。
+    fn render_handles(&self, renderer: &mut Renderer) {
+        for index in 0..if self.range { 2 } else { 1 } {
+            let amount = self.handle_activity(index);
+            let rect = self.handle_rect_at(index, true);
+            let center = self.center_for(self.values()[index]);
+            let border = self.style.handle_border_color.map(|color| {
+                StrokeStyle::new(
+                    if !self.enabled {
+                        self.style.disabled_handle_border_color
+                    } else {
+                        lerp_color(
+                            color,
+                            self.style.handle_active_border_color,
+                            amount.max(self.motion.hover() * 0.45),
+                        )
+                    },
+                    self.style.handle_border_width
+                        + (self.style.handle_hover_border_width - self.style.handle_border_width)
+                            * amount,
+                )
+            });
+            let border_width = border.as_ref().map_or(0., |b| b.width.max(0.));
+            if amount > 0. && self.enabled {
+                let extent =
+                    border_width + self.style.focus_ring_gap + self.style.focus_ring_width * amount;
+                self.style.handle_shape.draw(
+                    renderer,
+                    center,
+                    Rect::from_min_max(
+                        rect.min - Vec2::splat(extent),
+                        rect.max + Vec2::splat(extent),
+                    ),
+                    multiply_alpha(self.style.focus_ring_color, 0.2 * amount),
+                    None,
+                    None,
+                );
+            }
+            let color = if self.enabled {
+                lerp_color(
+                    lerp_color(
+                        self.style.handle_color,
+                        self.style.handle_hover_color,
+                        self.motion.hover(),
+                    ),
+                    self.style.handle_drag_color,
+                    if self.active_handle == index {
+                        self.motion.press()
+                    } else {
+                        0.
+                    },
+                )
+            } else {
+                self.style.handle_color
+            };
+            if matches!(self.style.handle_shape, SliderHandleShape::Circle { .. }) {
+                // 配置的 10/12px 尺寸表示白色内核；与 AntD 的外侧 box-shadow 一致，
+                // 2/2.5px 外环不会缩小内核。
+                if let Some(border) = border {
+                    let outer = Rect::from_min_max(
+                        rect.min - Vec2::splat(border_width),
+                        rect.max + Vec2::splat(border_width),
+                    );
+                    self.style.handle_shape.draw(
+                        renderer,
+                        center,
+                        outer,
+                        border.color,
+                        None,
+                        self.style.handle_shadow,
+                    );
+                }
+                self.style.handle_shape.draw(
+                    renderer,
+                    center,
+                    rect,
+                    color,
+                    None,
+                    if border.is_none() {
+                        self.style.handle_shadow
+                    } else {
+                        None
+                    },
+                );
+            } else {
+                self.style.handle_shape.draw(
+                    renderer,
+                    center,
+                    rect,
+                    color,
+                    border,
+                    self.style.handle_shadow,
+                );
+            }
+        }
+    }
 }
 fn canonical(value: f32) -> f64 {
     value.to_string().parse().unwrap_or(f64::from(value))
@@ -1156,206 +1369,9 @@ impl Widget for Slider {
         self.bounds
     }
     fn render(&self, renderer: &mut Renderer) {
-        let track = self.track_rect();
-        let rounding = self
-            .style
-            .track_corner_radii
-            .map(|r| r.min(self.style.track_height * 0.5));
-        let rail = if self.enabled {
-            lerp_color(
-                self.style.track_color,
-                self.style.rail_hover_color,
-                self.motion.hover(),
-            )
-        } else {
-            self.style.disabled_track_color
-        };
-        let stroke = self
-            .style
-            .track_border_color
-            .map(|c| StrokeStyle::new(c, self.style.track_border_width));
-        if self.style.track_shadow.is_some() {
-            renderer.draw_rounded_rect_with_shadow(
-                track,
-                rounding,
-                Some(rail),
-                stroke,
-                self.style.track_shadow,
-            );
-        } else {
-            renderer.draw_rounded_rect_aa(track, rounding, Some(rail), stroke);
-        }
-        let fill = self.fill_rect();
-        if self.included && fill.width() > 0. && fill.height() > 0. {
-            renderer.draw_rounded_rect_aa(
-                fill,
-                self.style.fill_corner_radii.min(rounding),
-                Some(if self.enabled {
-                    lerp_color(
-                        self.style.fill_color,
-                        self.style.fill_hover_color,
-                        self.motion.hover(),
-                    )
-                } else {
-                    self.style.disabled_fill_color
-                }),
-                None,
-            );
-        }
-        let selected = |value: f32| {
-            if self.included {
-                value >= if self.range { self.value } else { self.min }
-                    && value <= if self.range { self.upper } else { self.value }
-            } else {
-                value == self.value || (self.range && value == self.upper)
-            }
-        };
-        let mut dots = self.marks.iter().map(|m| m.value).collect::<Vec<_>>();
-        if self.dots
-            && let Some(step) = self.step
-        {
-            let count = ((f64::from(self.max) - f64::from(self.min)) / f64::from(step)).floor();
-            if count <= 256. {
-                for i in 0..=count as usize {
-                    dots.push(
-                        self.quantize((f64::from(self.min) + i as f64 * f64::from(step)) as f32),
-                    );
-                }
-            }
-        }
-        dots.sort_by(f32::total_cmp);
-        dots.dedup();
-        for value in dots {
-            let c = self.center_for(value);
-            renderer.draw_rounded_rect_aa(
-                Rect::from_center_size(c, Vec2::splat(self.style.dot_size)),
-                self.style.dot_size * 0.5,
-                Some(self.style.handle_color),
-                Some(StrokeStyle::new(
-                    if selected(value) {
-                        self.style.fill_color
-                    } else {
-                        self.style.track_color
-                    },
-                    2.,
-                )),
-            );
-        }
-        for mark in &self.marks {
-            let p = self.center_for(mark.value);
-            let measured =
-                renderer.layout_text(&mark.label, self.style.mark_font_size, Vec2::ZERO, None);
-            let size = measured.bounds.size();
-            let origin = if self.orientation == SliderOrientation::Vertical {
-                p + Vec2::new(14., -size.y * 0.5)
-            } else {
-                p + Vec2::new(-size.x * 0.5, 12.)
-            };
-            renderer.draw_text(
-                origin,
-                &mark.label,
-                if selected(mark.value) {
-                    self.style.mark_active_color
-                } else {
-                    self.style.mark_color
-                },
-                self.style.mark_font_size,
-                None,
-            );
-        }
-        for index in 0..if self.range { 2 } else { 1 } {
-            let amount = self.handle_activity(index);
-            let rect = self.handle_rect_at(index, true);
-            let center = self.center_for(self.values()[index]);
-            let border = self.style.handle_border_color.map(|color| {
-                StrokeStyle::new(
-                    if !self.enabled {
-                        self.style.disabled_handle_border_color
-                    } else {
-                        lerp_color(
-                            color,
-                            self.style.handle_active_border_color,
-                            amount.max(self.motion.hover() * 0.45),
-                        )
-                    },
-                    self.style.handle_border_width
-                        + (self.style.handle_hover_border_width - self.style.handle_border_width)
-                            * amount,
-                )
-            });
-            let border_width = border.as_ref().map_or(0., |b| b.width.max(0.));
-            if amount > 0. && self.enabled {
-                let extent =
-                    border_width + self.style.focus_ring_gap + self.style.focus_ring_width * amount;
-                self.style.handle_shape.draw(
-                    renderer,
-                    center,
-                    Rect::from_min_max(
-                        rect.min - Vec2::splat(extent),
-                        rect.max + Vec2::splat(extent),
-                    ),
-                    multiply_alpha(self.style.focus_ring_color, 0.2 * amount),
-                    None,
-                    None,
-                );
-            }
-            let color = if self.enabled {
-                lerp_color(
-                    lerp_color(
-                        self.style.handle_color,
-                        self.style.handle_hover_color,
-                        self.motion.hover(),
-                    ),
-                    self.style.handle_drag_color,
-                    if self.active_handle == index {
-                        self.motion.press()
-                    } else {
-                        0.
-                    },
-                )
-            } else {
-                self.style.handle_color
-            };
-            if matches!(self.style.handle_shape, SliderHandleShape::Circle { .. }) {
-                // 配置的 10/12px 尺寸表示白色内核；与 AntD 的外侧 box-shadow 一致，
-                // 2/2.5px 外环不会缩小内核。
-                if let Some(border) = border {
-                    let outer = Rect::from_min_max(
-                        rect.min - Vec2::splat(border_width),
-                        rect.max + Vec2::splat(border_width),
-                    );
-                    self.style.handle_shape.draw(
-                        renderer,
-                        center,
-                        outer,
-                        border.color,
-                        None,
-                        self.style.handle_shadow,
-                    );
-                }
-                self.style.handle_shape.draw(
-                    renderer,
-                    center,
-                    rect,
-                    color,
-                    None,
-                    if border.is_none() {
-                        self.style.handle_shadow
-                    } else {
-                        None
-                    },
-                );
-            } else {
-                self.style.handle_shape.draw(
-                    renderer,
-                    center,
-                    rect,
-                    color,
-                    border,
-                    self.style.handle_shadow,
-                );
-            }
-        }
+        self.render_track(renderer);
+        self.render_dots_and_marks(renderer);
+        self.render_handles(renderer);
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self

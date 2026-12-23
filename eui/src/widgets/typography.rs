@@ -1,6 +1,9 @@
 //! 围绕 Ant Design Typography 角色统一的语义文本展示。
 
-use std::cell::Cell;
+use std::{
+    borrow::Cow,
+    cell::{Cell, RefCell},
+};
 
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
@@ -117,6 +120,61 @@ struct TypographyLayout {
     action_bounds: Vec<(TypographyAction, Rect)>,
 }
 
+/// measure 布局缓存：记录计算时的全部输入，以及原点为零时的布局结果。
+#[derive(Clone, Debug)]
+struct TypographyMeasureCache {
+    max_size: Vec2,
+    exact_width: bool,
+    stamp: crate::font::MeasurementStamp,
+    text: String,
+    editing: bool,
+    edit_buffer: String,
+    preedit: String,
+    cursor: usize,
+    variant: TypographyVariant,
+    decorations: TypographyDecorations,
+    copyable: bool,
+    editable: bool,
+    ellipsis: Option<TypographyEllipsis>,
+    expanded: bool,
+    style: TypographyStyle,
+    code_role: FontRole,
+    strong_weight: FontWeight,
+    layout: TypographyLayout,
+}
+
+impl Default for TypographyMeasureCache {
+    fn default() -> Self {
+        let typography = Typography::text("");
+        Self {
+            max_size: Vec2::ZERO,
+            exact_width: false,
+            stamp: super::widget::font_measurement_stamp(),
+            text: String::new(),
+            editing: false,
+            edit_buffer: String::new(),
+            preedit: String::new(),
+            cursor: 0,
+            variant: TypographyVariant::Text,
+            decorations: TypographyDecorations::default(),
+            copyable: false,
+            editable: false,
+            ellipsis: None,
+            expanded: false,
+            style: typography.style,
+            code_role: FontRole::Ui,
+            strong_weight: FontWeight::REGULAR,
+            layout: TypographyLayout {
+                size: Vec2::ZERO,
+                content_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+                display_text: String::new(),
+                ellipsized: false,
+                action_bounds: Vec::new(),
+            },
+        }
+    }
+}
+
 /// 排版文字、块级留白及装饰表面的视觉配置。
 #[derive(Clone, Debug, PartialEq)]
 pub struct TypographyStyle {
@@ -194,6 +252,8 @@ pub struct Typography {
     display_text: String,
     ellipsized: bool,
     action_bounds: Vec<(TypographyAction, Rect)>,
+    /// measure 计算出的原点为零的布局结果，输入未变时供随后的 layout 复用。
+    measured_layout: RefCell<Option<TypographyMeasureCache>>,
     pressed_action: Option<TypographyAction>,
     copy_feedback_remaining: f32,
     style: TypographyStyle,
@@ -248,6 +308,7 @@ impl Typography {
             display_text: String::new(),
             ellipsized: false,
             action_bounds: Vec::new(),
+            measured_layout: RefCell::new(None),
             pressed_action: None,
             copy_feedback_remaining: 0.0,
             style: TypographyStyle::from_theme(&theme, variant, TypographyTone::Default),
@@ -529,14 +590,17 @@ impl Typography {
         self.style.font_size * self.style.line_height.max(0.1)
     }
 
-    fn source_text(&self) -> String {
+    fn source_text(&self) -> Cow<'_, str> {
         if self.editing {
+            if self.preedit.is_empty() {
+                return Cow::Borrowed(&self.edit_buffer);
+            }
             let cursor = self.cursor.min(self.edit_buffer.len());
             let mut text = self.edit_buffer.clone();
             text.insert_str(cursor, &self.preedit);
-            text
+            Cow::Owned(text)
         } else {
-            self.text.clone()
+            Cow::Borrowed(&self.text)
         }
     }
 
@@ -550,21 +614,27 @@ impl Typography {
     }
 
     fn truncate_to_rows(&self, text: &str, width: f32, rows: u16, suffix: &str) -> String {
-        let characters = text
-            .char_indices()
+        use unicode_segmentation::UnicodeSegmentation;
+        // 只在字素簇边界截断，避免拆开 emoji 序列或组合字符。
+        let boundaries = text
+            .grapheme_indices(true)
             .map(|(index, _)| index)
             .chain([text.len()])
             .collect::<Vec<_>>();
         let max_height = self.line_height_px() * f32::from(rows.max(1));
         let mut low = 0usize;
-        let mut high = characters.len().saturating_sub(1);
-        let mut best = String::new();
+        let mut high = boundaries.len().saturating_sub(1);
+        let mut best: Option<usize> = None;
+        let mut candidate = String::with_capacity(text.len() + "…".len() + suffix.len());
         while low <= high {
             let middle = (low + high) / 2;
-            let prefix = &text[..characters[middle]];
-            let candidate = format!("{}…{}", prefix.trim_end(), suffix);
+            let prefix = &text[..boundaries[middle]];
+            candidate.clear();
+            candidate.push_str(prefix.trim_end());
+            candidate.push('…');
+            candidate.push_str(suffix);
             if self.measure_text(&candidate, Some(width)).y <= max_height + 0.5 {
-                best = candidate;
+                best = Some(middle);
                 low = middle.saturating_add(1);
             } else if middle == 0 {
                 break;
@@ -572,15 +642,111 @@ impl Typography {
                 high = middle - 1;
             }
         }
-        if best.is_empty() {
-            format!("…{suffix}")
-        } else {
-            best
+        candidate.clear();
+        if let Some(middle) = best {
+            candidate.push_str(text[..boundaries[middle]].trim_end());
         }
+        candidate.push('…');
+        candidate.push_str(suffix);
+        candidate
     }
 
-    fn compute_layout(&self, origin: Vec2, max_size: Vec2) -> TypographyLayout {
-        self.compute_layout_with_width(origin, max_size, false)
+    /// 判断缓存的测量布局是否仍对应当前全部排版输入。
+    fn measure_cache_matches(
+        &self,
+        cache: &TypographyMeasureCache,
+        max_size: Vec2,
+        exact_width: bool,
+    ) -> bool {
+        cache.max_size == max_size
+            && cache.exact_width == exact_width
+            && cache.stamp == super::widget::font_measurement_stamp()
+            && cache.text == self.text
+            && cache.editing == self.editing
+            && (!self.editing
+                || (cache.edit_buffer == self.edit_buffer && cache.preedit == self.preedit))
+            && (!self.editing
+                || self.preedit.is_empty()
+                || cache.cursor == self.cursor.min(self.edit_buffer.len()))
+            && cache.variant == self.variant
+            && cache.decorations == self.decorations
+            && cache.copyable == self.copyable.is_some()
+            && cache.editable == self.editable.is_some()
+            && cache.ellipsis == self.ellipsis
+            && cache.expanded == self.expanded
+            && cache.style == self.style
+            && cache.code_role == self.theme.typography.code
+            && cache.strong_weight == self.theme.typography.strong_weight
+    }
+
+    fn store_measure_cache(&self, max_size: Vec2, exact_width: bool, layout: &TypographyLayout) {
+        let mut slot = self.measured_layout.borrow_mut();
+        let cache = slot.get_or_insert_with(TypographyMeasureCache::default);
+        cache.max_size = max_size;
+        cache.exact_width = exact_width;
+        cache.stamp = super::widget::font_measurement_stamp();
+        cache.text.clear();
+        cache.text.push_str(&self.text);
+        cache.editing = self.editing;
+        cache.edit_buffer.clear();
+        cache.preedit.clear();
+        if self.editing {
+            cache.edit_buffer.push_str(&self.edit_buffer);
+            cache.preedit.push_str(&self.preedit);
+        }
+        cache.cursor = self.cursor.min(self.edit_buffer.len());
+        cache.variant = self.variant;
+        cache.decorations = self.decorations;
+        cache.copyable = self.copyable.is_some();
+        cache.editable = self.editable.is_some();
+        cache.ellipsis = self.ellipsis.clone();
+        cache.expanded = self.expanded;
+        cache.style = self.style.clone();
+        cache.code_role = self.theme.typography.code;
+        cache.strong_weight = self.theme.typography.strong_weight;
+        cache.layout.size = layout.size;
+        cache.layout.content_bounds = layout.content_bounds;
+        cache.layout.display_text.clear();
+        cache.layout.display_text.push_str(&layout.display_text);
+        cache.layout.ellipsized = layout.ellipsized;
+        cache.layout.action_bounds.clear();
+        cache
+            .layout
+            .action_bounds
+            .extend_from_slice(&layout.action_bounds);
+    }
+
+    /// 与 compute_layout_with_width 结果一致；命中缓存时直接平移缓存结果，否则计算并记录。
+    fn cached_layout(&self, origin: Vec2, max_size: Vec2, exact_width: bool) -> TypographyLayout {
+        {
+            let slot = self.measured_layout.borrow();
+            if let Some(cache) = slot.as_ref()
+                && self.measure_cache_matches(cache, max_size, exact_width)
+            {
+                let mut layout = cache.layout.clone();
+                layout.content_bounds = Rect::from_min_max(
+                    layout.content_bounds.min + origin,
+                    layout.content_bounds.max + origin,
+                );
+                for (_, bounds) in &mut layout.action_bounds {
+                    *bounds = Rect::from_min_max(bounds.min + origin, bounds.max + origin);
+                }
+                return layout;
+            }
+        }
+        // 始终以原点零计算并缓存，再按请求原点平移，保证与直接计算逐位一致。
+        let mut layout = self.compute_layout_with_width(Vec2::ZERO, max_size, exact_width);
+        self.store_measure_cache(max_size, exact_width, &layout);
+        if origin != Vec2::ZERO {
+            layout.content_bounds = Rect::from_min_max(
+                layout.content_bounds.min + origin,
+                layout.content_bounds.max + origin,
+            );
+            for (_, bounds) in &mut layout.action_bounds {
+                *bounds = Rect::from_min_max(bounds.min + origin, bounds.max + origin);
+            }
+        }
+        layout
     }
 
     fn compute_layout_with_width(
@@ -649,7 +815,7 @@ impl Typography {
         };
         let display_text = if ellipsized {
             let config = self.ellipsis.as_ref().expect("ellipsis config");
-            self.truncate_to_rows(
+            Cow::Owned(self.truncate_to_rows(
                 &source,
                 text_width,
                 if matches!(self.variant, TypographyVariant::Text) {
@@ -658,7 +824,7 @@ impl Typography {
                     config.rows
                 },
                 &config.suffix,
-            )
+            ))
         } else {
             source
         };
@@ -709,7 +875,7 @@ impl Typography {
         TypographyLayout {
             size,
             content_bounds,
-            display_text,
+            display_text: display_text.into_owned(),
             ellipsized,
             action_bounds,
         }
@@ -753,6 +919,59 @@ impl Typography {
 
     fn cursor_from_pointer(&self, position: Vec2) -> usize {
         let target_x = (position.x - self.content_bounds.min.x).max(0.0);
+        let text = self.edit_buffer.as_str();
+        let boundaries = text
+            .char_indices()
+            .map(|(index, _)| index)
+            .chain([text.len()])
+            .collect::<Vec<_>>();
+        let prefix_width = |slot: usize| self.measure_text(&text[..boundaries[slot]], None).x;
+        let last = boundaries.len() - 1;
+
+        // 二分查找第一个前缀宽度不小于 target_x 的字符边界。
+        let mut low = 0usize;
+        let mut high = last;
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if prefix_width(middle) < target_x {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        let mut candidate = low;
+        // 等宽的相邻边界距离相同，线性扫描会选择更靠后的边界。
+        if prefix_width(candidate) == target_x {
+            while candidate < last && prefix_width(candidate + 1) == target_x {
+                candidate += 1;
+            }
+        } else if candidate > 0 {
+            let previous_distance = (prefix_width(candidate - 1) - target_x).abs();
+            let distance = (prefix_width(candidate) - target_x).abs();
+            // 距离相等时线性扫描选择更靠后的边界。
+            if previous_distance < distance {
+                candidate -= 1;
+            }
+        }
+        let chosen_width = prefix_width(candidate);
+        while candidate < last && prefix_width(candidate + 1) == chosen_width {
+            candidate += 1;
+        }
+
+        // 前缀宽度并非单调（例如连字或字距调整）时，二分结果可能与逐边界扫描不同；
+        // 检查相邻边界，发现逆序则退回原始线性扫描，保证结果完全一致。
+        let candidate_width = prefix_width(candidate);
+        let ordered = (candidate == 0 || prefix_width(candidate - 1) <= candidate_width)
+            && (candidate == last || candidate_width <= prefix_width(candidate + 1))
+            && (prefix_width(candidate) >= target_x || candidate == last);
+        if ordered {
+            boundaries[candidate]
+        } else {
+            self.cursor_from_pointer_linear(target_x)
+        }
+    }
+
+    fn cursor_from_pointer_linear(&self, target_x: f32) -> usize {
         let mut best = 0usize;
         let mut best_distance = target_x;
         for (index, _) in self
@@ -813,11 +1032,11 @@ impl Widget for Typography {
     }
 
     fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
-        constraints.constrain(self.compute_layout(Vec2::ZERO, constraints.max).size)
+        constraints.constrain(self.cached_layout(Vec2::ZERO, constraints.max, false).size)
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-        let layout = self.compute_layout(origin, max_size);
+        let layout = self.cached_layout(origin, max_size, false);
         self.apply_layout(Rect::from_min_max(origin, origin + layout.size), layout);
     }
 
@@ -1544,7 +1763,7 @@ impl crate::widgets::widget::WidgetSurface for Typography {
             input.known_outer_size[1].unwrap_or(input.constraints.max.y),
         );
         let mut size = self
-            .compute_layout_with_width(Vec2::ZERO, available, input.known_outer_size[0].is_some())
+            .cached_layout(Vec2::ZERO, available, input.known_outer_size[0].is_some())
             .size;
         size.x = input.known_outer_size[0].unwrap_or(size.x);
         size.y = input.known_outer_size[1].unwrap_or(size.y);
@@ -1552,7 +1771,7 @@ impl crate::widgets::widget::WidgetSurface for Typography {
     }
 
     fn arrange_in_slot(&mut self, rect: Rect) {
-        let layout = self.compute_layout_with_width(rect.min, rect.size(), true);
+        let layout = self.cached_layout(rect.min, rect.size(), true);
         self.apply_layout(rect, layout);
         self.caret_rect.set(None);
     }

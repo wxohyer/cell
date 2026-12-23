@@ -656,21 +656,9 @@ impl Widget for Checkbox {
             );
             // 按实际字形墨迹居中，不根据字号或行度量猜测位置。
             // 固定 Slot 裁剪文字时，语义信息仍保留完整文本。
-            if let Some(first) = layout.glyphs.first() {
-                let mut min_y = first.rect.min.y;
-                let mut max_y = first.rect.max.y;
-                for glyph in &layout.glyphs {
-                    min_y = min_y.min(glyph.rect.min.y);
-                    max_y = max_y.max(glyph.rect.max.y);
-                }
-                let dy = (self.bounds.min.y + self.bounds.max.y - min_y - max_y) * 0.5;
-                for glyph in &mut layout.glyphs {
-                    glyph.rect.min.y += dy;
-                    glyph.rect.max.y += dy;
-                }
-                layout.origin.y += dy;
-                layout.bounds.min.y += dy;
-                layout.bounds.max.y += dy;
+            if !layout.glyphs.is_empty() {
+                let center_y = (self.bounds.min.y + self.bounds.max.y) * 0.5;
+                super::text_helpers::center_text_layout_vertically(&mut layout, center_y);
             }
             let _ = renderer.draw_text_layout(&layout, visual.label_color);
         }

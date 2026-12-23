@@ -3,17 +3,17 @@
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use eui::{
-    Button, Checkbox, Collapse, DeclarativeUi, DeclarativeUiResources, FontAtlas, Message,
-    MessageConfig, MessageKind, Modal, SegmentedControl, SizeBox, TabView, ThemeDefinition,
-    ThemeDensity, ThemeMode, UiActionKind, UiActionValue, UiFrame, UiRuntime, UiTextureAtlas,
-    UiValue, WidgetFactoryRegistry,
+    Button, Checkbox, Collapse, DeclarativeUi, DeclarativeUiResources, FontAtlas, Icon, Message,
+    MessageConfig, MessageKind, SegmentedControl, SizeBox, TabView, ThemeDefinition, ThemeDensity,
+    ThemeMode, UiActionKind, UiActionValue, UiFrame, UiRuntime, UiTextureAtlas, UiValue,
+    WidgetFactoryRegistry,
 };
 use eui_winit::{EuiApplication, FrameOutput};
 use input::{InputConfig, InputFrame, UiInputEventKind, UiInputKey};
 use math::Vec2;
 
 use crate::{
-    declarative_assemble::{STUDIO_CSS, assemble_document, snippet_for_key},
+    declarative_assemble::{FEATURED_ICONS, STUDIO_CSS, assemble_document, snippet_for_key},
     pages::{apply_plot_preset, sync_demo_readouts, sync_theme_tokens},
     registry::{
         category_spec, entry_by_route, first_ready_search_match, resolve_legacy_showcase_page,
@@ -34,18 +34,22 @@ pub enum ThemeChoice {
 }
 
 impl ThemeChoice {
-    pub fn resolved_mode(self) -> ThemeMode {
+    pub fn resolved_mode(self, system_mode: ThemeMode) -> ThemeMode {
         match self {
             ThemeChoice::Light => ThemeMode::Light,
-            ThemeChoice::Dark | ThemeChoice::System => ThemeMode::Dark,
+            ThemeChoice::Dark => ThemeMode::Dark,
+            ThemeChoice::System => system_mode,
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self, system_mode: ThemeMode) -> &'static str {
         match self {
             ThemeChoice::Light => "Light",
             ThemeChoice::Dark => "Dark",
-            ThemeChoice::System => "跟随系统 (Dark)",
+            ThemeChoice::System => match system_mode {
+                ThemeMode::Light => "跟随系统 (Light)",
+                ThemeMode::Dark => "跟随系统 (Dark)",
+            },
         }
     }
 }
@@ -54,6 +58,7 @@ pub struct EuiStudio {
     declarative: DeclarativeUi,
     active_route: &'static str,
     theme_choice: ThemeChoice,
+    system_mode: ThemeMode,
     density: ThemeDensity,
     last_size: Option<Vec2>,
     last_search_query: String,

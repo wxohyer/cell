@@ -1,4 +1,5 @@
 pub mod declarative_assemble;
+pub mod frame_effects_lab;
 pub mod pages;
 pub mod registry;
 pub mod shell;

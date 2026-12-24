@@ -50,9 +50,9 @@ fn registry_has_9_categories_unique_routes_and_30_contiguous_ready_tabs() {
         }
     }
     tabs.sort_unstable();
-    assert_eq!(tabs, (0..34).collect::<Vec<_>>(), "应精确包含 34 个连续 Tab 页");
-    assert_eq!(ready_entries().count(), 34);
-    assert_eq!(ENTRIES.len(), 34);
+    assert_eq!(tabs, (0..35).collect::<Vec<_>>(), "应精确包含 35 个连续 Tab 页");
+    assert_eq!(ready_entries().count(), 35);
+    assert_eq!(ENTRIES.len(), 35);
 
     // 验证首尾 Prev/Next 链接
     let (prev0, next0) = prev_next_ready("overview/components");
@@ -161,6 +161,40 @@ fn search_supports_cn_en_and_aliases() {
     assert_eq!(
         first_ready_search_match("弹窗").map(|e| e.route),
         Some("feedback/modal")
+    );
+    assert_eq!(
+        first_ready_search_match("玻璃").map(|e| e.route),
+        Some("labs/frame-effects")
+    );
+}
+
+#[test]
+fn frame_effects_lab_enforces_mutex_and_generates_declarative_xml() {
+    use crate::frame_effects_lab::{EffectId, FrameEffectsState};
+
+    let mut fx = FrameEffectsState::default();
+    assert!(fx.glass.enabled);
+    assert!(!fx.background_blur.enabled);
+
+    // Enabling BackgroundBlur automatically turns off Glass and returns an explanation toast
+    let toast = fx.set_enabled(EffectId::BackgroundBlur, true);
+    assert!(toast.is_some());
+    assert!(fx.background_blur.enabled);
+    assert!(!fx.glass.enabled);
+
+    let xml = fx.to_xml_snippet();
+    assert!(xml.contains("backdrop-blur-mode="));
+    assert!(!xml.contains("glass-enabled=\"true\""));
+
+    // Navigating to labs/frame-effects renders cleanly
+    let mut studio = EuiStudio::new();
+    assert!(studio.navigate_to_route("labs/frame-effects"));
+    assert_eq!(active_tab_route(&studio), Some("labs/frame-effects"));
+    let frame = studio.runtime_mut().update(Vec2::new(1600.0, 1000.0));
+    assert!(!frame.mesh.indices.is_empty());
+    assert!(
+        !frame.mesh.backdrop_requests.is_empty(),
+        "Frame 特效实验室首帧应包含真实的 Glass 背景快照请求"
     );
 }
 

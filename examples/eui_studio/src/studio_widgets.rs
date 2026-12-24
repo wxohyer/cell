@@ -65,6 +65,9 @@ pub fn register_studio_factories(registry: &mut WidgetFactoryRegistry) -> Result
     registry.register("StudioSvgGallery", |_, _| {
         Ok(Box::new(StudioSvgGallery::new()))
     })?;
+    registry.register("StudioFrameEffectsStage", |_, _| {
+        Ok(Box::new(crate::frame_effects_lab::StudioFrameEffectsStage::new()))
+    })?;
     Ok(())
 }
 

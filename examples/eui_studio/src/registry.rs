@@ -532,6 +532,32 @@ pub const ENTRIES: &[ComponentEntry] = &[
         aliases: &["svg", "vector", "矢量图", "svg矢量图"],
         eui_component_exports: &[],
     },
+    ComponentEntry {
+        route: "labs/frame-effects",
+        category: CategoryId::Labs,
+        title_zh: "Frame 特效实验室",
+        title_en: "Frame Effects",
+        status: PageStatus::Ready,
+        tab_index: Some(34),
+        summary: "7 种官方 Frame 视觉特效实时调参、拖拽背景穿透对比、7 卡总览与 XML 代码生成",
+        aliases: &[
+            "frame",
+            "frame-effects",
+            "effects",
+            "glass",
+            "blur",
+            "shadow",
+            "noise",
+            "texture",
+            "特效",
+            "玻璃",
+            "毛玻璃",
+            "阴影",
+            "噪点",
+            "纹理",
+        ],
+        eui_component_exports: &[],
+    },
 ];
 
 pub fn category_spec(id: CategoryId) -> &'static CategorySpec {

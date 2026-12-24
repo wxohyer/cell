@@ -97,6 +97,7 @@
           <Include src="pages/math_formula.eui.xml"/>
           <Include src="pages/border_beam.eui.xml"/>
           <Include src="pages/svg_vector.eui.xml"/>
+          <Include src="pages/frame_effects.eui.xml"/>
         </TabView>
       </Center>
     </DockPanel>

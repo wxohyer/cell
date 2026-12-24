@@ -44,6 +44,7 @@ const PAGE_INCLUDES: &[(&str, &str)] = &[
     ("pages/math_formula.eui.xml", include_str!("../ui/pages/math_formula.eui.xml")),
     ("pages/border_beam.eui.xml", include_str!("../ui/pages/border_beam.eui.xml")),
     ("pages/svg_vector.eui.xml", include_str!("../ui/pages/svg_vector.eui.xml")),
+    ("pages/frame_effects.eui.xml", include_str!("../ui/pages/frame_effects.eui.xml")),
 ];
 
 /// 返回内置图标包中的图标总数（供运行时批量切换预览尺寸等使用）。

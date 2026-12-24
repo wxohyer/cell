@@ -38,7 +38,7 @@
 
       <HBox class="prev-next-bar">
         <Button type="default" text="← 上一页：流光边框 (BorderBeam)" on-click="nav:labs/border-beam"/>
-        <Button type="default" text="返回总览 (Overview) →" on-click="nav:overview/components"/>
+        <Button type="default" text="下一页：Frame 特效实验室 →" on-click="nav:labs/frame-effects"/>
       </HBox>
     </VBox>
   </ScrollView>

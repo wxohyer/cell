@@ -737,12 +737,53 @@ impl crate::widgets::widget::OverlayWidget for Dropdown {
 
 impl crate::widgets::widget::BoundedSemanticsWidget for Dropdown {
     fn semantics(&self) -> WidgetSemantics {
+        let mut actions = Vec::new();
+        if !self.disabled {
+            actions.push(crate::SemanticsActionKind::Activate);
+            actions.push(if self.open {
+                crate::SemanticsActionKind::Collapse
+            } else {
+                crate::SemanticsActionKind::Expand
+            });
+            if self.open {
+                actions.push(crate::SemanticsActionKind::Dismiss);
+            }
+        }
         WidgetSemantics {
             role: SemanticsRole::Button,
             label: Some(self.label.clone()),
             expanded: Some(self.open),
+            actions,
             ..WidgetSemantics::default()
         }
+    }
+
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        if target != self.id || self.disabled {
+            return None;
+        }
+        let next_open = match action {
+            crate::SemanticsAction::Activate => !self.open,
+            crate::SemanticsAction::Expand => true,
+            crate::SemanticsAction::Collapse | crate::SemanticsAction::Dismiss => false,
+            _ => return None,
+        };
+        let mut update = WidgetUpdate::default();
+        if self.set_open_internal(next_open) {
+            update.actions.push(UiAction::new(
+                self.id,
+                if next_open {
+                    UiActionKind::Opened
+                } else {
+                    UiActionKind::Closed
+                },
+            ));
+        }
+        Some(update)
     }
 }
 

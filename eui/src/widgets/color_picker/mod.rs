@@ -311,10 +311,21 @@ impl crate::widgets::widget::BoundedSemanticsWidget for ColorPicker {
                     .expect("unlimited built-in semantics")
             }),
             actions: if self.model.enabled {
-                vec![
+                let mut actions = vec![
                     crate::SemanticsActionKind::Activate,
                     crate::SemanticsActionKind::SetValue,
-                ]
+                ];
+                if !self.model.inline_palette {
+                    actions.push(if self.model.open {
+                        crate::SemanticsActionKind::Collapse
+                    } else {
+                        crate::SemanticsActionKind::Expand
+                    });
+                    if self.model.open {
+                        actions.push(crate::SemanticsActionKind::Dismiss);
+                    }
+                }
+                actions
             } else {
                 vec![]
             },

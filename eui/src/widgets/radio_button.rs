@@ -444,12 +444,43 @@ impl crate::widgets::widget::BoundedSemanticsWidget for RadioButton {
             }),
             selected: Some(self.selected),
             actions: if self.enabled {
-                vec![crate::SemanticsActionKind::Activate]
+                vec![
+                    crate::SemanticsActionKind::Activate,
+                    crate::SemanticsActionKind::SetValue,
+                ]
             } else {
                 Vec::new()
             },
             ..WidgetSemantics::default()
         }
+    }
+
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<crate::WidgetUpdate> {
+        if target != self.id || !self.enabled {
+            return None;
+        }
+        let should_select = match action {
+            crate::SemanticsAction::Activate => true,
+            crate::SemanticsAction::SetValue(val) if val.eq_ignore_ascii_case("true") => true,
+            _ => return None,
+        };
+        if !should_select {
+            return None;
+        }
+        let mut update = crate::WidgetUpdate::default();
+        if !self.selected {
+            self.selected = true;
+            self.dirty = true;
+            update.actions.push(
+                crate::UiAction::new(self.id, crate::UiActionKind::SelectionChanged)
+                    .with_value(crate::UiActionValue::Bool(true)),
+            );
+        }
+        Some(update)
     }
 }
 

@@ -2577,6 +2577,7 @@ fn time_picker_author_registry_matches_the_runtime_exact_slot_contract() {
             .iter()
             .any(|field| field == "spacing")
     );
+    use crate::widgets::widget::WidgetSurface;
     let mut picker = crate::TimePicker::new();
     assert_eq!(picker.layout_support(), crate::layout::LayoutSupport::Slot);
     assert_eq!(

@@ -570,6 +570,38 @@ impl ColorPicker {
             return None;
         }
         match action {
+            crate::SemanticsAction::Activate if !self.model.inline_palette => {
+                let next = !self.model.open;
+                self.set_open(next);
+                let mut update = WidgetUpdate::default();
+                update.actions.push(UiAction::new(
+                    self.id,
+                    if next {
+                        UiActionKind::Opened
+                    } else {
+                        UiActionKind::Closed
+                    },
+                ));
+                Some(update)
+            }
+            crate::SemanticsAction::Expand if !self.model.inline_palette => {
+                let mut update = WidgetUpdate::default();
+                if !self.model.open {
+                    self.set_open(true);
+                    update.actions.push(UiAction::new(self.id, UiActionKind::Opened));
+                }
+                Some(update)
+            }
+            crate::SemanticsAction::Collapse | crate::SemanticsAction::Dismiss
+                if !self.model.inline_palette =>
+            {
+                let mut update = WidgetUpdate::default();
+                if self.model.open {
+                    self.set_open(false);
+                    update.actions.push(UiAction::new(self.id, UiActionKind::Closed));
+                }
+                Some(update)
+            }
             crate::SemanticsAction::SetValue(text) => {
                 let before = self.css_value();
                 let old = self.model.picker_value.clone();

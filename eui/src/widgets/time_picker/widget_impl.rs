@@ -369,12 +369,91 @@ impl crate::widgets::widget::ClipboardWidget for TimePicker {
 
 impl crate::widgets::widget::BoundedSemanticsWidget for TimePicker {
     fn semantics(&self) -> WidgetSemantics {
+        let mut actions = Vec::new();
+        if self.is_enabled() {
+            actions.push(crate::SemanticsActionKind::Activate);
+            actions.push(crate::SemanticsActionKind::SetValue);
+            actions.push(if self.open {
+                crate::SemanticsActionKind::Collapse
+            } else {
+                crate::SemanticsActionKind::Expand
+            });
+            if self.open {
+                actions.push(crate::SemanticsActionKind::Dismiss);
+            }
+        }
         WidgetSemantics {
             role: SemanticsRole::ComboBox,
             label: Some(self.placeholder.clone()),
             value: Some(self.formatted_value()),
             expanded: Some(self.open),
+            actions,
             ..Default::default()
+        }
+    }
+
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        if target != self.id || !self.is_enabled() {
+            return None;
+        }
+        match action {
+            crate::SemanticsAction::Activate => {
+                if self.open {
+                    Some(self.close_with(false))
+                } else {
+                    self.open = true;
+                    self.sync_status();
+                    self.update_popup_bounds();
+                    self.dirty = true;
+                    let mut out = WidgetUpdate::default();
+                    out.actions.push(UiAction::new(self.id, UiActionKind::Opened));
+                    Some(out)
+                }
+            }
+            crate::SemanticsAction::Expand => {
+                let mut out = WidgetUpdate::default();
+                if !self.open {
+                    self.open = true;
+                    self.sync_status();
+                    self.update_popup_bounds();
+                    self.dirty = true;
+                    out.actions.push(UiAction::new(self.id, UiActionKind::Opened));
+                }
+                Some(out)
+            }
+            crate::SemanticsAction::Collapse | crate::SemanticsAction::Dismiss => {
+                Some(self.close_with(false))
+            }
+            crate::SemanticsAction::SetValue(text) => {
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    if !self.allow_clear {
+                        return None;
+                    }
+                    return Some(self.clear_value());
+                }
+                let parsed = TimeValue::parse(trimmed)?;
+                if !self.is_user_value_allowed(parsed) {
+                    return None;
+                }
+                let mut out = WidgetUpdate::default();
+                if self.value != Some(parsed) {
+                    self.value = Some(parsed);
+                    out.actions.push(self.changed_action(parsed));
+                }
+                self.draft = parsed;
+                self.text_dirty = false;
+                self.text_error = false;
+                self.input.set_text(self.format_value(parsed));
+                self.sync_status();
+                self.dirty = true;
+                Some(out)
+            }
+            _ => None,
         }
     }
 }

@@ -529,6 +529,15 @@ impl crate::widgets::widget::BoundedSemanticsWidget for RadioGroup {
         target: WidgetId,
         action: &SemanticsAction,
     ) -> Option<WidgetUpdate> {
+        if target == self.inner.id()
+            && let SemanticsAction::SetValue(key) = action
+        {
+            let index = self.options.iter().position(|option| match &option.key {
+                UiSelectionKey::Text(s) => s == key,
+                UiSelectionKey::StableId(id) => id.to_string() == *key,
+            })?;
+            return self.inner.perform_activate_index(index);
+        }
         self.inner.perform_semantics_action(target, action)
     }
 }

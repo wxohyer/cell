@@ -1349,6 +1349,11 @@ impl crate::widgets::widget::BoundedSemanticsWidget for SegmentedControl {
                 .selected_index()
                 .map(|i| budget.copy_text(self.item_accessible_label(&self.segments[i])))
                 .transpose()?,
+            actions: if self.is_enabled() && !self.segments.is_empty() {
+                vec![crate::SemanticsActionKind::SetValue]
+            } else {
+                Vec::new()
+            },
             ..Default::default()
         })
     }
@@ -1417,6 +1422,16 @@ impl crate::widgets::widget::BoundedSemanticsWidget for SegmentedControl {
         target: WidgetId,
         action: &crate::SemanticsAction,
     ) -> Option<WidgetUpdate> {
+        if target == self.id {
+            if let crate::SemanticsAction::SetValue(key) = action {
+                let idx = self
+                    .segments
+                    .iter()
+                    .position(|s| s.id.as_uuid().to_string() == *key)?;
+                return self.perform_activate_index(idx);
+            }
+            return None;
+        }
         let id = self
             .segments
             .iter()
@@ -1436,6 +1451,20 @@ impl crate::widgets::widget::BoundedSemanticsWidget for SegmentedControl {
             crate::SemanticsAction::Focus => Some(WidgetUpdate::default()),
             _ => None,
         }
+    }
+}
+
+impl SegmentedControl {
+    pub(crate) fn perform_activate_index(&mut self, index: usize) -> Option<WidgetUpdate> {
+        let id = self.segments.get(index)?.id;
+        if !self.item_enabled(id) {
+            return Some(WidgetUpdate::default());
+        }
+        self.retire_press();
+        self.cursor = Some(id);
+        self.dirty = true;
+        let event = self.user_select(id);
+        Some(self.event_update(event))
     }
 }
 

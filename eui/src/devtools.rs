@@ -95,6 +95,19 @@ fn parse_action(params: &Value) -> Result<SemanticsAction, String> {
                 .ok_or_else(|| "set_value requires string field 'value'".to_owned())?;
             SemanticsAction::SetValue(value.to_owned())
         }
+        "set_text_selection" | "settextselection" => {
+            let anchor = params
+                .get("anchor")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| "set_text_selection requires integer field 'anchor'".to_owned())?
+                as usize;
+            let focus = params
+                .get("focus")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| "set_text_selection requires integer field 'focus'".to_owned())?
+                as usize;
+            SemanticsAction::SetTextSelection { anchor, focus }
+        }
         "expand" => SemanticsAction::Expand,
         "collapse" => SemanticsAction::Collapse,
         "dismiss" => SemanticsAction::Dismiss,
@@ -380,5 +393,108 @@ mod tests {
 
         let bad_raw = handle_devtools_request(ui.runtime_mut(), vp, "{not json");
         assert!(bad_raw.contains("-32700"));
+    }
+
+    #[test]
+    fn devtools_and_form_widgets_support_semantics_actions() {
+        let xml = r#"<VBox id="root">
+          <TextInput id="ti" text="hello world"/>
+          <RadioGroup id="rg" value="a"><Item key="a" text="A"/><Item key="b" text="B"/></RadioGroup>
+          <RadioButton id="rb" text="Single"/>
+          <Dropdown id="dd" label="More"><MenuItem key="m1" label="One"/></Dropdown>
+        </VBox>"#;
+        let registry = WidgetFactoryRegistry::new();
+        let mut ui = DeclarativeUi::new(
+            xml,
+            "",
+            &registry,
+            std::collections::BTreeMap::new(),
+            Color32::from_rgb(16, 18, 24),
+            FontAtlas::default(),
+        )
+        .unwrap();
+        let vp = Vec2::new(640.0, 480.0);
+
+        let sel = handle_devtools_json(
+            ui.runtime_mut(),
+            vp,
+            &json!({ "id": 1, "method": "ui.act", "params": { "test_id": "ti", "action": "set_text_selection", "anchor": 0, "focus": 5 } }),
+        );
+        assert_eq!(sel["result"]["ok"], true);
+
+        let rg = handle_devtools_json(
+            ui.runtime_mut(),
+            vp,
+            &json!({ "id": 2, "method": "ui.act", "params": { "test_id": "rg", "action": "set_value", "value": "b" } }),
+        );
+        assert_eq!(rg["result"]["ok"], true);
+
+        let rb = handle_devtools_json(
+            ui.runtime_mut(),
+            vp,
+            &json!({ "id": 3, "method": "ui.act", "params": { "test_id": "rb", "action": "set_value", "value": "true" } }),
+        );
+        assert_eq!(rb["result"]["ok"], true);
+        assert_eq!(rb["result"]["actions"][0]["kind"], "SelectionChanged");
+
+        let dd_open = handle_devtools_json(
+            ui.runtime_mut(),
+            vp,
+            &json!({ "id": 4, "method": "ui.act", "params": { "test_id": "dd", "action": "expand" } }),
+        );
+        assert_eq!(dd_open["result"]["ok"], true);
+        assert_eq!(dd_open["result"]["actions"][0]["kind"], "Opened");
+
+        let dd_close = handle_devtools_json(
+            ui.runtime_mut(),
+            vp,
+            &json!({ "id": 5, "method": "ui.act", "params": { "test_id": "dd", "action": "dismiss" } }),
+        );
+        assert_eq!(dd_close["result"]["ok"], true);
+        assert_eq!(dd_close["result"]["actions"][0]["kind"], "Closed");
+    }
+
+    #[cfg(all(feature = "color-picker", feature = "time-picker"))]
+    #[test]
+    fn devtools_color_and_time_picker_semantics_actions() {
+        let xml = r#"<VBox id="root">
+          <ColorPicker id="cp"/>
+          <TimePicker id="tp" value="09:30:00"/>
+        </VBox>"#;
+        let registry = WidgetFactoryRegistry::new();
+        let mut ui = DeclarativeUi::new(
+            xml,
+            "",
+            &registry,
+            std::collections::BTreeMap::new(),
+            Color32::from_rgb(16, 18, 24),
+            FontAtlas::default(),
+        )
+        .unwrap();
+        let vp = Vec2::new(640.0, 480.0);
+
+        let cp_open = handle_devtools_json(
+            ui.runtime_mut(),
+            vp,
+            &json!({ "id": 6, "method": "ui.act", "params": { "test_id": "cp", "action": "activate" } }),
+        );
+        assert_eq!(cp_open["result"]["ok"], true);
+        assert_eq!(cp_open["result"]["actions"][0]["kind"], "Opened");
+
+        let cp_close = handle_devtools_json(
+            ui.runtime_mut(),
+            vp,
+            &json!({ "id": 7, "method": "ui.act", "params": { "test_id": "cp", "action": "activate" } }),
+        );
+        assert_eq!(cp_close["result"]["ok"], true);
+        assert_eq!(cp_close["result"]["actions"][0]["kind"], "Closed");
+
+        let tp_set = handle_devtools_json(
+            ui.runtime_mut(),
+            vp,
+            &json!({ "id": 8, "method": "ui.act", "params": { "test_id": "tp", "action": "set_value", "value": "14:45:00" } }),
+        );
+        assert_eq!(tp_set["result"]["ok"], true);
+        assert_eq!(tp_set["result"]["actions"][0]["kind"], "ValueChanged");
     }
 }

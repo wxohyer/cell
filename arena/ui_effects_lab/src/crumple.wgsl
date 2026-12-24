@@ -128,6 +128,10 @@ struct R {
     org: vec2f, res: vec2f,
     size: f32, scale: f32, rot: f32, art: f32,
     nx: f32, ny: f32, image_aspect: f32, dissolve: f32, // 消解阶段 0..1（仅揉团消解）
+    normal_smooth: f32, // 法线柔和 0=逐面硬法线 1=插值平滑法线
+    normal_radius: f32, // 法线采样半径（格）
+    light_wrap: f32,    // 光照包裹：光绕到背光面，阴影更软
+    ember: f32,         // 余烬强度（揉团消解）
 }
 @group(0) @binding(0) var<uniform> ru: R;
 @group(0) @binding(1) var<storage, read> pos: array<vec4f>;
@@ -201,23 +205,43 @@ struct V {
     @builtin(position) p: vec4f,
     @location(0) uv: vec2f,
     @location(1) w: vec3f,
+    @location(2) n: vec3f, // 顶点平滑法线（邻居中心差分，插值后与面法线混合）
 }
 
-@vertex
-fn vs(@builtin(vertex_index) i: u32) -> V {
-    var q = pos[i].xyz;
+fn rotate(q0: vec3f) -> vec3f {
+    var q = q0;
     let c = cos(ru.rot);
     let s = sin(ru.rot);
     q = vec3f(c * q.x - s * q.y, s * q.x + c * q.y, q.z);
     let cb = cos(ru.rot * 0.7);
     let sb = sin(ru.rot * 0.7);
-    q = vec3f(cb * q.x + sb * q.z, q.y, cb * q.z - sb * q.x);
+    return vec3f(cb * q.x + sb * q.z, q.y, cb * q.z - sb * q.x);
+}
+
+@vertex
+fn vs(@builtin(vertex_index) i: u32) -> V {
+    let q = rotate(pos[i].xyz);
     let px = ru.org + vec2f(q.x, -q.y) * ru.size * ru.scale * (1.0 + q.z * 0.12);
-    let nx = u32(ru.nx);
+    let nx = i32(ru.nx);
+    let ny = i32(ru.ny);
+    let cx = i32(i) % nx;
+    let cy = i32(i) / nx;
+    // 法线采样半径：取相隔 r 格的邻居做中心差分，r 越大明暗过渡越宽越柔，
+    // 折痕处的逐面硬边被摊到数格宽的渐变里，不再锐利
+    let r = max(i32(ru.normal_radius + 0.5), 1);
+    let xl = pos[u32(cy * nx + max(cx - r, 0))].xyz;
+    let xr = pos[u32(cy * nx + min(cx + r, nx - 1))].xyz;
+    let yu = pos[u32(max(cy - r, 0) * nx + cx)].xyz;
+    let yd = pos[u32(min(cy + r, ny - 1) * nx + cx)].xyz;
+    // 网格 y 向下、卡面法线朝 +z：cross(下-上, 右-左) 朝外
+    var n = cross(yd - yu, xr - xl);
+    let nl = length(n);
+    n = select(vec3f(0.0, 0.0, 1.0), n / max(nl, 1e-6), nl > 1e-6);
     var o: V;
     o.p = vec4f(px.x / ru.res.x * 2.0 - 1.0, 1.0 - px.y / ru.res.y * 2.0, 0.5 - q.z * 0.2, 1.0);
-    o.uv = vec2f(f32(i % nx) / (ru.nx - 1.0), f32(i / nx) / (ru.ny - 1.0));
+    o.uv = vec2f(f32(cx) / (ru.nx - 1.0), f32(cy) / (ru.ny - 1.0));
     o.w = q;
+    o.n = rotate(n);
     return o;
 }
 
@@ -243,11 +267,19 @@ fn dissolve_field(uv: vec2f) -> f32 {
 
 @fragment
 fn fs(v: V, @builtin(front_facing) front: bool) -> @location(0) vec4f {
-    var n = normalize(cross(dpdx(v.w), dpdy(v.w)));
-    if (n.z < 0.0) { n = -n; }
+    // 逐面导数法线（硬边网格痕迹来源）与插值顶点法线按「法线柔和」混合
+    var flat_n = normalize(cross(dpdx(v.w), dpdy(v.w)));
+    if (flat_n.z < 0.0) { flat_n = -flat_n; }
+    var smooth_n = normalize(v.n);
+    if (dot(smooth_n, flat_n) < 0.0) { smooth_n = -smooth_n; }
+    let n = normalize(mix(flat_n, smooth_n, clamp(ru.normal_smooth, 0.0, 1.0)));
     let t = art_color(v.uv);
     var col = select(mix(vec3f(0.93), t, 0.08), t, front);
-    let l = 0.5 + 0.75 * max(dot(n, normalize(vec3f(-0.5, 0.6, 0.7))), 0.0);
+    // 光照包裹（wrap lighting）：dot 经 (x+wrap)/(1+wrap) 软化，
+    // 明暗交界不再是锐利折线，背光面也有柔和过渡
+    let wrap = clamp(ru.light_wrap, 0.0, 1.0);
+    let ndl = clamp((dot(n, normalize(vec3f(-0.5, 0.6, 0.7))) + wrap) / (1.0 + wrap), 0.0, 1.0);
+    let l = 0.58 + 0.62 * pow(ndl, 1.25);
     col *= l;
     var alpha = 1.0;
     if (ru.dissolve > 0.0) {
@@ -256,7 +288,7 @@ fn fs(v: V, @builtin(front_facing) front: bool) -> @location(0) vec4f {
         if (field < front_d) { discard; }
         // 余烬前沿：啃食边缘烧亮
         let ember = exp(-abs(field - front_d) * 34.0);
-        col += vec3f(1.0, 0.45, 0.12) * ember * 1.1;
+        col += vec3f(1.0, 0.45, 0.12) * ember * 1.1 * ru.ember; // 余烬强度
         alpha = 1.0 - smoothstep(0.86, 1.0, ru.dissolve);
     }
     return vec4f(col, alpha);

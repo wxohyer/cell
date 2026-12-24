@@ -70,6 +70,39 @@ fn main() {
             write_png(&path, &pixels);
             eprintln!("wrote {}", path.display());
         }
+        // 法线柔和对照：同一成团帧，硬法线（柔和=0/半径=1/包裹=0）vs 默认柔和
+        for (name, smooth, radius, wrap) in [
+            (
+                "9-paper-crumple-demo-ball-flat-normal",
+                0.0f32,
+                1.0f32,
+                0.0f32,
+            ),
+            ("9-paper-crumple-demo-ball-smooth-normal", 0.88, 4.0, 0.45),
+        ] {
+            let mut state = State::preset(Effect::PaperCrumpleDemo, W as f32, H as f32);
+            state.progress = 0.95 / ui_effects_lab::sim::CRUMPLE_TOTAL;
+            state.params[9] = smooth;
+            state.params[10] = radius;
+            state.params[11] = wrap;
+            let pixels = render_once(&device, &queue, &mut renderer, &state, format).await;
+            let path = out_dir.join(format!("{name}.png"));
+            write_png(&path, &pixels);
+            eprintln!("wrote {}", path.display());
+        }
+        // 网格密度对照：32 列粗网格 vs 96 列细网格（同一时刻）
+        for (name, cols) in [
+            ("9-paper-crumple-demo-mesh32", 32.0f32),
+            ("9-paper-crumple-demo-mesh96", 96.0),
+        ] {
+            let mut state = State::preset(Effect::PaperCrumpleDemo, W as f32, H as f32);
+            state.progress = 0.62 / ui_effects_lab::sim::CRUMPLE_TOTAL;
+            state.params[4] = cols;
+            let pixels = render_once(&device, &queue, &mut renderer, &state, format).await;
+            let path = out_dir.join(format!("{name}.png"));
+            write_png(&path, &pixels);
+            eprintln!("wrote {}", path.display());
+        }
         // 拖放图片卡面代表帧（合成渐变图验证纹理/cover 裁切）
         let (iw, ih) = (640u32, 400u32);
         let mut rgba = Vec::with_capacity((iw * ih * 4) as usize);

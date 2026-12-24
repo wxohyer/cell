@@ -19,6 +19,10 @@ struct Uniforms {
     f: [f32; 4],
     g: [f32; 4],
     h: [f32; 4],
+    // params[4..16]（前四项在 f.zw / g.xy，保持旧索引不变）
+    p: [f32; 4],
+    q: [f32; 4],
+    r: [f32; 4],
 }
 
 impl Uniforms {
@@ -59,7 +63,11 @@ impl Uniforms {
                 s.effect.params().len() as f32,
                 0.0,
             ],
-            h: [s.image_aspect, 0.0, 0.0, 0.0],
+            // h.y = 揉团消解阶段进度（分段时长可调后由 CPU 算好传入颗粒 shader）
+            h: [s.image_aspect, s.dissolve_phase(), 0.0, 0.0],
+            p: [s.params[4], s.params[5], s.params[6], s.params[7]],
+            q: [s.params[8], s.params[9], s.params[10], s.params[11]],
+            r: [s.params[12], s.params[13], s.params[14], s.params[15]],
         }
     }
 }

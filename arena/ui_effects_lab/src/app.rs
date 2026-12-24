@@ -19,7 +19,7 @@ use math::Vec2;
 
 use crate::{
     render::Renderer,
-    sim::{Effect, State},
+    sim::{Effect, MAX_PARAMS, State},
 };
 
 pub fn run() -> anyhow::Result<()> {
@@ -82,13 +82,18 @@ impl Lab {
                 None => "卡面：程序化（拖放图片可替换）".into(),
             }),
         );
-        for i in 0..4 {
-            let (name, text) = match defs.get(i) {
-                Some(def) => (def.0.to_string(), format!("{:.3}", s.params[i])),
-                None => (String::new(), String::new()),
+        for i in 0..MAX_PARAMS {
+            let (name, text, note) = match defs.get(i) {
+                Some(def) => (
+                    def.label.to_string(),
+                    format!("{:.*}{}", def.decimals, s.params[i], def.unit),
+                    def.note.to_string(),
+                ),
+                None => (String::new(), String::new(), String::new()),
             };
             model.insert(format!("p{i}Name"), UiValue::Text(name));
             model.insert(format!("p{i}Text"), UiValue::Text(text));
+            model.insert(format!("p{i}Note"), UiValue::Text(note));
         }
         model.insert(
             "progressText".into(),
@@ -97,8 +102,10 @@ impl Lab {
         self.ui.apply_bindings();
 
         // 滑杆真实范围/值、行可见性、特效按钮选中态、卡面按钮文案（命令式同步）
-        let row_ids: Vec<_> = (0..4).map(|i| self.id(&format!("row{i}"))).collect();
-        let slider_ids: Vec<_> = (0..4).map(|i| self.id(&format!("p{i}"))).collect();
+        let row_ids: Vec<_> = (0..MAX_PARAMS)
+            .map(|i| self.id(&format!("row{i}")))
+            .collect();
+        let slider_ids: Vec<_> = (0..MAX_PARAMS).map(|i| self.id(&format!("p{i}"))).collect();
         let fx_ids: Vec<_> = (0..Effect::ALL.len())
             .map(|i| self.id(&format!("fx{i}")))
             .collect();
@@ -106,7 +113,7 @@ impl Lab {
         let progress_slider_id = self.id("progress");
         let art_btn_id = self.id("art");
         let scene = self.ui.runtime_mut().scene_mut();
-        for i in 0..4 {
+        for i in 0..MAX_PARAMS {
             let row = row_ids[i];
             let visible = defs.get(i).is_some();
             scene.with_widget_mut_as::<Visibility, _>(row, |w| {
@@ -120,7 +127,7 @@ impl Lab {
                 let slider = slider_ids[i];
                 let value = s.params[i];
                 scene.with_widget_mut_as::<Slider, _>(slider, |sl| {
-                    sl.set_bounds(def.2, def.3);
+                    sl.set_bounds(def.min, def.max);
                     sl.set_value(value);
                 });
             }
@@ -166,7 +173,7 @@ impl Lab {
     fn action(&mut self, action: &UiAction) {
         // 滑杆（参数/进度）
         if let UiActionValue::Number(v) = action.value {
-            for i in 0..4 {
+            for i in 0..MAX_PARAMS {
                 if action.source == self.id(&format!("p{i}")) {
                     self.state.set_param(i, v as f32);
                     self.dirty = true;
@@ -515,5 +522,12 @@ mod tests {
         lab.state.set_param(0, 300.0);
         lab.sync();
         assert!(lab.state.params_json().contains("\"wind\":300.0000"));
+        // 面板中文标签 + 注释已同步进 view model
+        lab.switch(Effect::CrumpleDissolve);
+        lab.sync();
+        match lab.ui.view_model().get("p9Name") {
+            Some(UiValue::Text(t)) => assert_eq!(t, "法线柔和"),
+            other => panic!("p9Name={other:?}"),
+        }
     }
 }

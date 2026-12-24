@@ -11,7 +11,10 @@ struct Uniforms {
     e: vec4f, // grab_uv.xy, canvas_offset.xy
     f: vec4f, // trash.xy, param0, param1
     g: vec4f, // param2, param3, param_count, mouse_down
-    h: vec4f, // image_aspect, reserved
+    h: vec4f, // image_aspect, dissolve_phase（揉团消解）, reserved
+    p: vec4f, // param4..7
+    q: vec4f, // param8..11
+    r: vec4f, // param12..15
 }
 @group(0) @binding(0) var<uniform> U: Uniforms;
 @group(0) @binding(1) var card_image: texture_2d<f32>;
@@ -266,7 +269,7 @@ fn node_canvas(p: vec2f, dark: f32) -> vec4f {
             d = min(d, sd_seg(p, prev, pt));
             prev = pt;
         }
-        col = mix(col, accent, aa(d - 1.6) * 0.85);
+        col = mix(col, accent, aa(d - U.p.y) * 0.85); // 连线线宽
     }
     // 节点卡
     for (var i = 0; i < 4; i++) {
@@ -274,7 +277,7 @@ fn node_canvas(p: vec2f, dark: f32) -> vec4f {
         let c = centers[i];
         let q = p - c;
         let shadow = exp(-max(sd_round_box(q - vec2f(0.0, 7.0), n.zw, 12.0), 0.0) * 0.09);
-        col *= 1.0 - shadow * 0.16 * aa(sd_round_box(q, n.zw + 26.0, 20.0));
+        col *= 1.0 - shadow * U.p.z * aa(sd_round_box(q, n.zw + 26.0, 20.0)); // 节点阴影
         let body = aa(sd_round_box(q, n.zw, 12.0));
         let surf = mix(vec3f(1.0), vec3f(0.19, 0.19, 0.21), dark);
         col = mix(col, surf, body);
@@ -295,7 +298,7 @@ fn node_canvas(p: vec2f, dark: f32) -> vec4f {
     // 边框：bow 形变 —— 边中点随偏移外鼓、角部几乎不动
     let qn = (p - center) / half;
     let bow_off = off * vec2f(1.0 - qn.y * qn.y, 1.0 - qn.x * qn.x) * 0.34 * U.g.x; // params[2]=border_bow
-    let frame_d = abs(sd_round_box(p - center - bow_off, half, 18.0)) - 1.8;
+    let frame_d = abs(sd_round_box(p - center - bow_off, half, 18.0)) - U.p.x; // 边框线宽
     col = mix(col, accent, aa(frame_d));
     alpha = max(alpha, aa(frame_d));
     return vec4f(col, alpha);
@@ -358,7 +361,7 @@ fn vs_card(@location(0) uv: vec2f) -> CardOut {
     let center = U.b.xy;
     let size = U.b.zw;
     let half = size * 0.5;
-    let radius = min(size.x, size.y) * 0.12;
+    let radius = min(size.x, size.y) * select(0.12, U.p.x, e == 0); // jelly 圆角半径比例
     var rel = (uv - 0.5) * size;
     var pos = center + rel;
     var shade = 1.0;
@@ -383,20 +386,20 @@ fn vs_card(@location(0) uv: vec2f) -> CardOut {
         pos += normal * U.c.z * w * wave;
         // 切向微涟漪，避免纯径向的机械感
         let tangent = vec2f(-normal.y, normal.x);
-        pos += tangent * U.c.z * 0.22 * w * sin(U.c.w * 1.31 + (uv.x + uv.y) * 9.0);
-        shade = 1.0 + U.c.z * 0.006 * w * cos(U.c.w - depth * 0.045 + (uv.x * 2.2 - uv.y * 1.7) * 2.4);
+        pos += tangent * U.c.z * U.p.y * w * sin(U.c.w * 1.31 + (uv.x + uv.y) * 9.0); // 切向涟漪
+        shade = 1.0 + U.c.z * U.p.z * w * cos(U.c.w - depth * 0.045 + (uv.x * 2.2 - uv.y * 1.7) * 2.4); // 明暗强度
     } else if (e == 1) {
         // 软拖拽：抓握高斯滞后 + 体积守恒挤压 + 边缘微震
         let grab = center + (U.e.xy - 0.5) * size;
         let d2 = dot(pos - grab, pos - grab);
-        let gauss = exp(-d2 / (2.0 * 190.0 * 190.0));
+        let gauss = exp(-d2 / (2.0 * U.p.x * U.p.x)); // 抓握影响半径
         pos -= U.c.xy * 0.075 * U.g.x * gauss; // params[2]=trail
         let speed = length(U.c.xy);
         if (speed > 1.0) {
             let dir = U.c.xy / speed;
             let along = dot(rel, dir);
             let perp = rel - dir * along;
-            let squash = min(speed * 0.00016, 0.15);
+            let squash = min(speed * 0.00016 * U.p.y, 0.15 * max(U.p.y, 0.01)); // 速度挤压
             pos = center + dir * along * (1.0 - squash) + perp * (1.0 + squash * 0.85)
                 - U.c.xy * 0.075 * U.g.x * gauss;
             shade = 1.0 + squash * 0.9;
@@ -409,20 +412,20 @@ fn vs_card(@location(0) uv: vec2f) -> CardOut {
         let lead = uv.x * 0.58 + (1.0 - uv.y) * 0.42;
         let lt = clamp(t * 1.45 - (1.0 - lead) * 0.45, 0.0, 1.0);
         let le = lt * lt * (3.0 - 2.0 * lt);
-        let mouth = U.f.xy + vec2f(0.0, -52.0);
+        let mouth = U.f.xy + vec2f(0.0, -U.p.z); // 桶口高度偏移
         let lift = sin(le * 3.14159) * U.g.x; // params[2]=lift
-        let wrinkle = (fbm(uv * 7.0 + progress * 3.0) - 0.5) * 46.0 * U.f.w * le * (1.0 - le);
+        let wrinkle = (fbm(uv * U.p.y + progress * 3.0) - 0.5) * 46.0 * U.f.w * le * (1.0 - le); // 褶皱频率
         var suck_target = mouth + vec2f(wrinkle, -lift * 0.25);
         pos = mix(pos, suck_target, le);
         // 收窄：越接近桶口横向越细
-        pos.x = mix(pos.x, mouth.x + (pos.x - mouth.x) * 0.16, le * le);
+        pos.x = mix(pos.x, mouth.x + (pos.x - mouth.x) * U.p.x, le * le); // 收窄程度
         pos.y -= lift * (1.0 - le);
         shade = 1.0 - le * 0.25 + wrinkle * 0.004;
     } else if (e == 4) {
         // 揉纸（解析版）：折痕噪声同时驱动位移与明暗；两段时序
-        let crumple = smootherstep(0.0, 0.55, progress);
-        let throw_t = smootherstep(0.55, 1.0, progress);
-        let n = fbm(uv * 6.5);
+        let crumple = smootherstep(0.0, U.p.x, progress); // 揉皱阶段占比
+        let throw_t = smootherstep(U.p.x, 1.0, progress);
+        let n = fbm(uv * U.p.w); // 折痕频率
         let n2 = fbm(uv * 13.0 + 31.0);
         let ang = (n - 0.5) * 0.55 * crumple;
         let rot = mat2x2f(cos(ang), -sin(ang), sin(ang), cos(ang));
@@ -431,8 +434,8 @@ fn vs_card(@location(0) uv: vec2f) -> CardOut {
         local += vec2f(n - 0.5, n2 - 0.5) * 24.0 * U.f.w * crumple * (1.0 - throw_t * 0.6);
         let mouth = U.f.xy + vec2f(0.0, -46.0);
         let arc_center = mix(center, mouth, throw_t)
-            + vec2f(0.0, -sin(throw_t * 3.14159) * 190.0);
-        let spin = throw_t * 5.2;
+            + vec2f(0.0, -sin(throw_t * 3.14159) * U.p.y); // 抛物线高度
+        let spin = throw_t * U.p.z; // 飞行翻滚
         let srot = mat2x2f(cos(spin), -sin(spin), sin(spin), cos(spin));
         pos = arc_center + srot * local * mix(1.0, 0.42, throw_t);
         shade = mix(1.0, 0.42 + n * 1.05 + (n2 - 0.5) * 0.5, crumple);
@@ -457,7 +460,7 @@ fn fs_card(in: CardOut) -> @location(0) vec4f {
     let e = effect();
     let size = U.b.zw;
     let half = size * 0.5;
-    let radius = min(size.x, size.y) * 0.12;
+    let radius = min(size.x, size.y) * select(0.12, U.p.x, e == 0);
     let rel = (in.uv - 0.5) * size;
     let sdf = sd_round_box(rel, half, radius);
     var alpha = aa(sdf);
@@ -470,7 +473,7 @@ fn fs_card(in: CardOut) -> @location(0) vec4f {
         let front = U.d.x * 1.12 - 0.04;
         if (field < front) { discard; }
         let ember_strength = select(1.0, U.g.x, e == 5); // swipe params[2]=ember
-        let ember = exp(-abs(field - front) * 40.0) * ember_strength;
+        let ember = exp(-abs(field - front) * select(40.0, U.p.z, e == 5)) * ember_strength; // 余烬锐度
         col += vec3f(1.0, 0.45, 0.12) * ember * 0.85;
         alpha *= 1.0 - smootherstep(0.92, 1.0, U.d.x);
     }
@@ -508,18 +511,20 @@ fn vs_particle(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32)
     let field = dissolve_field(uv);
     var front = U.d.x * 1.12 - 0.04;
     if (e == 9) {
-        // 消解阶段 t=1.20..2.35s，与 crumple.wgsl 前沿一致
-        let dp = clamp((U.d.x * 2.35 - 1.20) / 1.15, 0.0, 1.0);
-        front = dp * 1.15 - 0.05;
+        // 消解阶段由 CPU 按可调分段时长算好（U.h.y），与 crumple.wgsl 前沿一致
+        front = U.h.y * 1.15 - 0.05;
     }
     let age = clamp((front - field) / 0.34, 0.0, 1.0);
     var size_px = 2.6;
     var wind = 150.0;
-    if (e == 6) { size_px = U.f.w; wind = U.f.z; }       // dust grain/wind
-    if (e == 7) { wind = U.f.z; }                        // ash wind
-    if (e == 5) { wind = -U.c.x * 0.22; }
-    if (e == 9) { size_px = 2.6; wind = 175.0; } // 揉团消解：余烬颗粒随风右上散
+    var rise = 1.0;
+    var ember_k = 1.0;
+    if (e == 6) { size_px = U.f.w; wind = U.f.z; rise = U.p.x; ember_k = U.p.y; } // dust 上升/余烬
+    if (e == 7) { wind = U.f.z; size_px = U.p.x; rise = U.p.y; ember_k = U.p.z; } // ash 颗粒/上升/余烬
+    if (e == 5) { wind = -U.c.x * 0.22; size_px = U.p.y; }                        // swipe 颗粒大小
+    if (e == 9) { size_px = 2.6; wind = 175.0; ember_k = U.r.w; } // 揉团消解：余烬颗粒随风右上散，余烬强度=params[15]
     var density_ok = select(1.0, step(hash1(id * 4.3 + 9.0), U.f.w), e == 7);
+    if (e == 6) { density_ok = step(hash1(id * 4.3 + 9.0), U.p.z); } // dust 颗粒密度
     if (e == 9) { density_ok = step(hash1(id * 4.3 + 9.0), 0.55); }
     let alive = step(0.001, age) * (1.0 - step(0.999, age)) * density_ok
         * select(0.0, 1.0, e >= 5);
@@ -529,23 +534,23 @@ fn vs_particle(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32)
     if (e == 9) {
         // 出生点在纸团圆盘内（U.f.xy=舞台中心，U.f.z=radius 参数），
         // 随消解上浮与纸团同步（-26px）
-        let dp = clamp((U.d.x * 2.35 - 1.20) / 1.15, 0.0, 1.0);
+        let dp = U.h.y;
         let size = min(res().x * 0.24, res().y * 0.29);
         let ball_r = U.f.z * size * 1.12;
         let ang = h1 * 6.28318;
         let rr = ball_r * sqrt(h2);
-        start = U.f.xy + vec2f(cos(ang), sin(ang)) * rr - vec2f(0.0, dp * 26.0);
+        start = U.f.xy + vec2f(cos(ang), sin(ang)) * rr - vec2f(0.0, dp * U.q.x); // 消解上浮高度=params[8]
     }
     let drift = vec2f(
         wind * (0.55 + h1 * 0.9) * age + sin(age * 9.0 + h2 * 6.28) * 22.0 * age,
-        (-36.0 - h2 * 85.0) * age + age * age * 95.0);
+        (-36.0 - h2 * 85.0) * rise * age + age * age * 95.0);
     let center = start + drift;
     let r = size_px * (0.6 + h1 * 0.9) * (1.0 - age * 0.55) * alive;
     var out: ParticleOut;
     out.pos = to_ndc(center + corner * r);
     out.local = corner;
     var col = art_color_vertex(uv);
-    col = mix(col, vec3f(1.0, 0.48, 0.14), exp(-age * 7.0) * 0.75); // 余烬
+    col = mix(col, vec3f(1.0, 0.48, 0.14), clamp(exp(-age * 7.0) * 0.75 * ember_k, 0.0, 1.0)); // 余烬
     out.color = vec4f(col, (1.0 - age) * 0.95 * alive);
     return out;
 }

@@ -17,6 +17,45 @@ pub enum Effect {
     CrumpleDissolve = 9,
 }
 
+/// 面板最多同时展示的参数行数（右侧面板可滚动）。
+pub const MAX_PARAMS: usize = 16;
+
+/// 一个可调参数的完整定义：面板显示中文标签与注释，
+/// 复制 JSON 时用英文 key（贴回代码定版）。
+#[derive(Clone, Copy, Debug)]
+pub struct ParamDef {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub note: &'static str,
+    pub unit: &'static str,
+    pub default: f32,
+    pub min: f32,
+    pub max: f32,
+    pub decimals: usize,
+}
+
+const fn param(
+    key: &'static str,
+    label: &'static str,
+    note: &'static str,
+    unit: &'static str,
+    default: f32,
+    min: f32,
+    max: f32,
+    decimals: usize,
+) -> ParamDef {
+    ParamDef {
+        key,
+        label,
+        note,
+        unit,
+        default,
+        min,
+        max,
+        decimals,
+    }
+}
+
 impl Effect {
     pub const ALL: [Effect; 10] = [
         Effect::Jelly,
@@ -61,59 +100,920 @@ impl Effect {
             Effect::CrumpleDissolve => "空格原地揉成团，停顿一拍后消解消失",
         }
     }
-    /// (参数名, 默认值, 最小, 最大)
-    pub fn params(self) -> &'static [(&'static str, f32, f32, f32)] {
+    /// 全部可调参数：中文标签 + 注释上（面板），英文 key 进 JSON。
+    pub fn params(self) -> &'static [ParamDef] {
         match self {
-            Effect::Jelly => &[
-                ("elasticity", 170.0, 40.0, 420.0),
-                ("damping", 0.10, 0.02, 0.60),
-                ("edge_width", 95.0, 30.0, 220.0),
-                ("poke", 1.0, 0.2, 2.5),
-            ],
-            Effect::SoftDrag => &[
-                ("elasticity", 85.0, 25.0, 260.0),
-                ("damping", 0.52, 0.10, 1.20),
-                ("trail", 0.65, 0.0, 1.5),
-                ("bounce", 0.72, 0.1, 0.95),
-            ],
-            Effect::Rubberband => &[
-                ("resistance", 190.0, 60.0, 480.0),
-                ("elasticity", 130.0, 40.0, 360.0),
-                ("border_bow", 1.0, 0.0, 2.0),
-                ("damping", 0.62, 0.15, 1.20),
-            ],
-            Effect::CornerSuck => &[
-                ("duration", 0.95, 0.35, 2.2),
-                ("wrinkle", 1.0, 0.0, 2.2),
-                ("lift", 85.0, 0.0, 220.0),
-            ],
-            Effect::PaperCrumple => &[
-                ("duration", 1.25, 0.5, 2.6),
-                ("wrinkle", 1.0, 0.0, 2.2),
-                ("ball_size", 0.24, 0.10, 0.45),
-            ],
-            Effect::SwipeDissolve => &[
-                ("threshold", 850.0, 300.0, 2200.0),
-                ("dissolve_speed", 1.0, 0.3, 2.5),
-                ("ember", 1.0, 0.0, 2.5),
-            ],
-            Effect::Dust => &[
-                ("wind", 170.0, 0.0, 460.0),
-                ("grain_size", 3.2, 1.2, 7.0),
-                ("duration", 1.7, 0.6, 3.6),
-            ],
-            Effect::Ash => &[
-                ("wind", 150.0, 0.0, 460.0),
-                ("density", 1.0, 0.25, 1.0),
-                ("duration", 2.4, 0.8, 5.0),
-            ],
-            // demo DEF 原参数/默认值/范围（其余 demo 参数取默认值常量，见 crumple.rs）
-            Effect::PaperCrumpleDemo | Effect::CrumpleDissolve => &[
-                ("radius", 0.36, 0.15, 0.7),
-                ("amp", 11.0, 0.0, 30.0),
-                ("pull", 0.16, 0.02, 0.6),
-                ("twist", 2.0, -8.0, 8.0),
-            ],
+            Effect::Jelly => {
+                const {
+                    &[
+                        param(
+                            "elasticity",
+                            "弹性刚度",
+                            "边缘弹簧硬度，越大回弹越快、震颤越硬",
+                            "",
+                            170.0,
+                            40.0,
+                            420.0,
+                            0,
+                        ),
+                        param(
+                            "damping",
+                            "阻尼比",
+                            "越大振荡衰减越快；太小会抖很久",
+                            "",
+                            0.10,
+                            0.02,
+                            0.60,
+                            2,
+                        ),
+                        param(
+                            "edge_width",
+                            "边缘波及宽度",
+                            "震颤从边缘向卡片内部扩散的范围",
+                            "px",
+                            95.0,
+                            30.0,
+                            220.0,
+                            0,
+                        ),
+                        param(
+                            "poke",
+                            "戳击强度",
+                            "点击戳击与甩动松手时注入的冲量倍率",
+                            "×",
+                            1.0,
+                            0.2,
+                            2.5,
+                            2,
+                        ),
+                        param(
+                            "corner_radius",
+                            "圆角半径比例",
+                            "相对卡片短边的圆角大小，越大角越圆",
+                            "",
+                            0.12,
+                            0.02,
+                            0.30,
+                            2,
+                        ),
+                        param(
+                            "tangent_ripple",
+                            "切向涟漪",
+                            "沿边缘切向的微波，避免纯径向的机械感",
+                            "×",
+                            0.22,
+                            0.0,
+                            0.8,
+                            2,
+                        ),
+                        param(
+                            "shade_strength",
+                            "明暗强度",
+                            "波峰与波谷之间的亮度变化幅度",
+                            "",
+                            0.006,
+                            0.0,
+                            0.02,
+                            3,
+                        ),
+                    ]
+                }
+            }
+            Effect::SoftDrag => {
+                const {
+                    &[
+                        param(
+                            "elasticity",
+                            "抓握弹簧刚度",
+                            "拖动时卡片追赶指针的弹簧硬度",
+                            "",
+                            85.0,
+                            25.0,
+                            260.0,
+                            0,
+                        ),
+                        param(
+                            "damping",
+                            "抓握阻尼比",
+                            "越大追赶越稳，越小越容易 overshoot 晃动",
+                            "",
+                            0.52,
+                            0.10,
+                            1.20,
+                            2,
+                        ),
+                        param(
+                            "trail",
+                            "抓握滞后",
+                            "抓点附近跟随指针的延迟强度，软体感来源",
+                            "×",
+                            0.65,
+                            0.0,
+                            1.5,
+                            2,
+                        ),
+                        param(
+                            "bounce",
+                            "撞边回弹系数",
+                            "滑行撞到舞台边缘时保留的速度比例",
+                            "",
+                            0.72,
+                            0.1,
+                            0.95,
+                            2,
+                        ),
+                        param(
+                            "grab_radius",
+                            "抓握影响半径",
+                            "滞后形变以抓点为中心的影响范围",
+                            "px",
+                            190.0,
+                            60.0,
+                            420.0,
+                            0,
+                        ),
+                        param(
+                            "squash",
+                            "速度挤压",
+                            "高速移动时沿运动方向压扁、横向鼓出的程度",
+                            "×",
+                            1.0,
+                            0.0,
+                            2.5,
+                            2,
+                        ),
+                        param(
+                            "home_pull",
+                            "回位拉力",
+                            "松手滑行时被吸回舞台中心的强度",
+                            "",
+                            14.0,
+                            0.0,
+                            60.0,
+                            0,
+                        ),
+                        param(
+                            "glide_friction",
+                            "滑行摩擦",
+                            "松手后速度衰减快慢，越大停得越快",
+                            "",
+                            1.15,
+                            0.0,
+                            3.0,
+                            2,
+                        ),
+                    ]
+                }
+            }
+            Effect::Rubberband => {
+                const {
+                    &[
+                        param(
+                            "resistance",
+                            "越界阻力上限",
+                            "拖出边界后画布最大可视偏移，越界越拖越沉",
+                            "px",
+                            190.0,
+                            60.0,
+                            480.0,
+                            0,
+                        ),
+                        param(
+                            "elasticity",
+                            "回弹弹簧刚度",
+                            "松手后画布弹回原位的弹簧硬度",
+                            "",
+                            130.0,
+                            40.0,
+                            360.0,
+                            0,
+                        ),
+                        param(
+                            "border_bow",
+                            "边框外鼓",
+                            "越界时边框中点向外鼓出的强度",
+                            "×",
+                            1.0,
+                            0.0,
+                            2.0,
+                            2,
+                        ),
+                        param(
+                            "damping",
+                            "回弹阻尼比",
+                            "越大回弹越稳，越小来回晃动越多",
+                            "",
+                            0.62,
+                            0.15,
+                            1.20,
+                            2,
+                        ),
+                        param(
+                            "frame_width",
+                            "边框线宽",
+                            "画布外框描边粗细",
+                            "px",
+                            1.8,
+                            0.5,
+                            6.0,
+                            1,
+                        ),
+                        param(
+                            "link_width",
+                            "连线线宽",
+                            "节点之间贝塞尔连线的粗细",
+                            "px",
+                            1.6,
+                            0.5,
+                            6.0,
+                            1,
+                        ),
+                        param(
+                            "node_shadow",
+                            "节点阴影",
+                            "节点卡下方软阴影的浓淡",
+                            "",
+                            0.16,
+                            0.0,
+                            0.5,
+                            2,
+                        ),
+                    ]
+                }
+            }
+            Effect::CornerSuck => {
+                const {
+                    &[
+                        param(
+                            "duration",
+                            "总时长",
+                            "从开始吸入到完全进桶的整段时长",
+                            "s",
+                            0.95,
+                            0.35,
+                            2.2,
+                            2,
+                        ),
+                        param(
+                            "wrinkle",
+                            "褶皱强度",
+                            "吸入过程中卡片起皱的幅度",
+                            "×",
+                            1.0,
+                            0.0,
+                            2.2,
+                            2,
+                        ),
+                        param(
+                            "lift",
+                            "抬升高度",
+                            "吸入前半段卡片被抬起的高度",
+                            "px",
+                            85.0,
+                            0.0,
+                            220.0,
+                            0,
+                        ),
+                        param(
+                            "narrow",
+                            "收窄程度",
+                            "接近桶口时横向保留的宽度比例，越小越细",
+                            "",
+                            0.16,
+                            0.02,
+                            0.6,
+                            2,
+                        ),
+                        param(
+                            "wrinkle_freq",
+                            "褶皱频率",
+                            "褶皱噪声的细密程度，越大皱纹越碎",
+                            "",
+                            7.0,
+                            2.0,
+                            18.0,
+                            1,
+                        ),
+                        param(
+                            "mouth_offset",
+                            "桶口高度偏移",
+                            "吸入目标点高出垃圾桶中心的距离",
+                            "px",
+                            52.0,
+                            0.0,
+                            140.0,
+                            0,
+                        ),
+                    ]
+                }
+            }
+            Effect::PaperCrumple => {
+                const {
+                    &[
+                        param(
+                            "duration",
+                            "总时长",
+                            "揉皱加抛入垃圾桶的整段时长",
+                            "s",
+                            1.25,
+                            0.5,
+                            2.6,
+                            2,
+                        ),
+                        param(
+                            "wrinkle",
+                            "褶皱强度",
+                            "解析折痕位移的幅度",
+                            "×",
+                            1.0,
+                            0.0,
+                            2.2,
+                            2,
+                        ),
+                        param(
+                            "ball_size",
+                            "纸团大小",
+                            "揉成团后的相对尺寸",
+                            "×",
+                            0.24,
+                            0.10,
+                            0.45,
+                            2,
+                        ),
+                        param(
+                            "crumple_frac",
+                            "揉皱阶段占比",
+                            "前段揉皱、后段抛入的时间分配",
+                            "",
+                            0.55,
+                            0.2,
+                            0.85,
+                            2,
+                        ),
+                        param(
+                            "arc_height",
+                            "抛物线高度",
+                            "纸团飞向垃圾桶时弧线隆起的高度",
+                            "px",
+                            190.0,
+                            0.0,
+                            420.0,
+                            0,
+                        ),
+                        param(
+                            "spin",
+                            "飞行翻滚",
+                            "抛入过程中纸团旋转的总角度",
+                            "rad",
+                            5.2,
+                            0.0,
+                            14.0,
+                            1,
+                        ),
+                        param(
+                            "wrinkle_freq",
+                            "折痕频率",
+                            "折痕噪声的细密程度，越大折面越碎",
+                            "",
+                            6.5,
+                            2.0,
+                            16.0,
+                            1,
+                        ),
+                    ]
+                }
+            }
+            Effect::SwipeDissolve => {
+                const {
+                    &[
+                        param(
+                            "threshold",
+                            "甩出速度阈值",
+                            "松手速度超过此值才触发消散",
+                            "px/s",
+                            850.0,
+                            300.0,
+                            2200.0,
+                            0,
+                        ),
+                        param(
+                            "dissolve_speed",
+                            "消散速度倍率",
+                            "越大消散完成得越快",
+                            "×",
+                            1.0,
+                            0.3,
+                            2.5,
+                            2,
+                        ),
+                        param(
+                            "ember",
+                            "余烬强度",
+                            "消散前沿烧亮边缘的亮度",
+                            "×",
+                            1.0,
+                            0.0,
+                            2.5,
+                            2,
+                        ),
+                        param(
+                            "fly_decay",
+                            "飞行衰减",
+                            "甩出后飞行速度衰减快慢",
+                            "",
+                            1.6,
+                            0.0,
+                            4.0,
+                            2,
+                        ),
+                        param(
+                            "particle_size",
+                            "颗粒大小",
+                            "消散颗粒的半径",
+                            "px",
+                            2.6,
+                            1.0,
+                            7.0,
+                            1,
+                        ),
+                        param(
+                            "ember_sharpness",
+                            "余烬锐度",
+                            "越大余烬亮带越窄、越锐利",
+                            "",
+                            40.0,
+                            8.0,
+                            90.0,
+                            0,
+                        ),
+                    ]
+                }
+            }
+            Effect::Dust => {
+                const {
+                    &[
+                        param(
+                            "wind",
+                            "风力",
+                            "颗粒被风吹向右侧的速度",
+                            "px/s",
+                            170.0,
+                            0.0,
+                            460.0,
+                            0,
+                        ),
+                        param(
+                            "grain_size",
+                            "颗粒大小",
+                            "化沙颗粒的半径",
+                            "px",
+                            3.2,
+                            1.2,
+                            7.0,
+                            1,
+                        ),
+                        param(
+                            "duration",
+                            "总时长",
+                            "从开始化沙到完全散去的时长",
+                            "s",
+                            1.7,
+                            0.6,
+                            3.6,
+                            2,
+                        ),
+                        param(
+                            "rise",
+                            "上升强度",
+                            "颗粒出生后向上飘升的程度",
+                            "×",
+                            1.0,
+                            0.0,
+                            2.5,
+                            2,
+                        ),
+                        param(
+                            "ember",
+                            "余烬强度",
+                            "颗粒刚出生时带余烬色的程度",
+                            "×",
+                            1.0,
+                            0.0,
+                            2.0,
+                            2,
+                        ),
+                        param(
+                            "density",
+                            "颗粒密度",
+                            "参与消散的颗粒比例，越小越稀疏",
+                            "",
+                            1.0,
+                            0.1,
+                            1.0,
+                            2,
+                        ),
+                    ]
+                }
+            }
+            Effect::Ash => {
+                const {
+                    &[
+                        param(
+                            "wind",
+                            "风力",
+                            "灰烬被风吹向右侧的速度",
+                            "px/s",
+                            150.0,
+                            0.0,
+                            460.0,
+                            0,
+                        ),
+                        param(
+                            "density",
+                            "颗粒密度",
+                            "参与消散的颗粒比例，越小越稀疏",
+                            "",
+                            1.0,
+                            0.25,
+                            1.0,
+                            2,
+                        ),
+                        param(
+                            "duration",
+                            "总时长",
+                            "灰飞烟灭整段播放时长，可拖进度回放",
+                            "s",
+                            2.4,
+                            0.8,
+                            5.0,
+                            2,
+                        ),
+                        param(
+                            "grain_size",
+                            "颗粒大小",
+                            "灰烬颗粒的半径",
+                            "px",
+                            2.6,
+                            1.0,
+                            7.0,
+                            1,
+                        ),
+                        param(
+                            "rise",
+                            "上升强度",
+                            "灰烬向上飘升的程度",
+                            "×",
+                            1.0,
+                            0.0,
+                            2.5,
+                            2,
+                        ),
+                        param(
+                            "ember",
+                            "余烬强度",
+                            "颗粒刚出生时带余烬色的程度",
+                            "×",
+                            1.0,
+                            0.0,
+                            2.0,
+                            2,
+                        ),
+                    ]
+                }
+            }
+            // demo 布料：前四项为 demo DEF 原参数，其余把原常量/时序/网格/法线全放出
+            Effect::PaperCrumpleDemo => {
+                const {
+                    &[
+                        param(
+                            "radius",
+                            "纸团半径",
+                            "揉团收拢的目标球半径，越小团得越紧",
+                            "",
+                            0.36,
+                            0.15,
+                            0.7,
+                            2,
+                        ),
+                        param(
+                            "amp",
+                            "褶皱力度",
+                            "噪声褶皱力的幅度，越大折痕越野",
+                            "",
+                            11.0,
+                            0.0,
+                            30.0,
+                            1,
+                        ),
+                        param(
+                            "pull",
+                            "收拢拉力",
+                            "把布料往球半径内拉的强度",
+                            "",
+                            0.16,
+                            0.02,
+                            0.6,
+                            2,
+                        ),
+                        param(
+                            "twist",
+                            "扭转",
+                            "揉团时的旋转扭力，可正可负",
+                            "",
+                            2.0,
+                            -8.0,
+                            8.0,
+                            1,
+                        ),
+                        param(
+                            "mesh_cols",
+                            "网格密度",
+                            "布料模拟列数（行数按卡面比例推导）；改动会重建网格并重放，越大折面越细、越吃性能",
+                            "列",
+                            64.0,
+                            24.0,
+                            128.0,
+                            0,
+                        ),
+                        param(
+                            "crumple_secs",
+                            "揉皱时长",
+                            "第一段：平整卡片揉成团的时长",
+                            "s",
+                            0.85,
+                            0.3,
+                            2.5,
+                            2,
+                        ),
+                        param(
+                            "pause_secs",
+                            "停顿时长",
+                            "第二段：成团后停顿一拍再飞的时长",
+                            "s",
+                            0.25,
+                            0.0,
+                            1.2,
+                            2,
+                        ),
+                        param(
+                            "fly_secs",
+                            "飞行时长",
+                            "第三段：纸团抛向垃圾桶的时长",
+                            "s",
+                            0.55,
+                            0.2,
+                            1.8,
+                            2,
+                        ),
+                        param(
+                            "settle_secs",
+                            "沉降时长",
+                            "第四段：入桶后下沉落定的时长",
+                            "s",
+                            0.7,
+                            0.0,
+                            1.8,
+                            2,
+                        ),
+                        param(
+                            "normal_smooth",
+                            "法线柔和",
+                            "0 为逐面硬法线（网格痕迹锐利），1 为插值平滑法线（折面过渡柔和）",
+                            "",
+                            0.78,
+                            0.0,
+                            1.0,
+                            2,
+                        ),
+                        param(
+                            "normal_radius",
+                            "法线采样半径",
+                            "计算顶点法线时取邻居的格数，越大明暗过渡越宽、越柔",
+                            "格",
+                            3.0,
+                            1.0,
+                            8.0,
+                            0,
+                        ),
+                        param(
+                            "light_wrap",
+                            "光照包裹",
+                            "让光绕到背光面，越大阴影越软、硬边越不明显",
+                            "",
+                            0.38,
+                            0.0,
+                            1.0,
+                            2,
+                        ),
+                        param(
+                            "bend",
+                            "弯曲刚度",
+                            "布料抗弯折的约束强度，越大折痕越圆润",
+                            "",
+                            0.12,
+                            0.0,
+                            0.6,
+                            2,
+                        ),
+                        param(
+                            "freq",
+                            "褶皱频率",
+                            "褶皱噪声的细密程度，越大折面越碎",
+                            "",
+                            3.5,
+                            1.0,
+                            9.0,
+                            1,
+                        ),
+                        param(
+                            "damping",
+                            "布料阻尼",
+                            "速度保留比例，越小运动衰减越快、越绵软",
+                            "",
+                            0.96,
+                            0.80,
+                            0.995,
+                            3,
+                        ),
+                        param(
+                            "arc_height",
+                            "飞行弧高",
+                            "纸团飞向垃圾桶时弧线隆起的高度",
+                            "px",
+                            150.0,
+                            0.0,
+                            360.0,
+                            0,
+                        ),
+                    ]
+                }
+            }
+            Effect::CrumpleDissolve => {
+                const {
+                    &[
+                        param(
+                            "radius",
+                            "纸团半径",
+                            "揉团收拢的目标球半径，越小团得越紧",
+                            "",
+                            0.36,
+                            0.15,
+                            0.7,
+                            2,
+                        ),
+                        param(
+                            "amp",
+                            "褶皱力度",
+                            "噪声褶皱力的幅度，越大折痕越野",
+                            "",
+                            11.0,
+                            0.0,
+                            30.0,
+                            1,
+                        ),
+                        param(
+                            "pull",
+                            "收拢拉力",
+                            "把布料往球半径内拉的强度",
+                            "",
+                            0.16,
+                            0.02,
+                            0.6,
+                            2,
+                        ),
+                        param(
+                            "twist",
+                            "扭转",
+                            "揉团时的旋转扭力，可正可负",
+                            "",
+                            2.0,
+                            -8.0,
+                            8.0,
+                            1,
+                        ),
+                        param(
+                            "mesh_cols",
+                            "网格密度",
+                            "布料模拟列数（行数按卡面比例推导）；改动会重建网格并重放，越大折面越细、越吃性能",
+                            "列",
+                            64.0,
+                            24.0,
+                            128.0,
+                            0,
+                        ),
+                        param(
+                            "crumple_secs",
+                            "揉皱时长",
+                            "第一段：原地把卡片揉成团的时长",
+                            "s",
+                            0.85,
+                            0.3,
+                            2.5,
+                            2,
+                        ),
+                        param(
+                            "pause_secs",
+                            "停顿时长",
+                            "第二段：成团后停顿一拍的时长",
+                            "s",
+                            0.35,
+                            0.0,
+                            1.2,
+                            2,
+                        ),
+                        param(
+                            "dissolve_secs",
+                            "消解时长",
+                            "第三段：纸团被余烬前沿啃食至完全消失的时长",
+                            "s",
+                            1.15,
+                            0.3,
+                            3.0,
+                            2,
+                        ),
+                        param(
+                            "rise_px",
+                            "消解上浮高度",
+                            "消解过程中纸团缓缓上浮的距离",
+                            "px",
+                            26.0,
+                            0.0,
+                            90.0,
+                            0,
+                        ),
+                        param(
+                            "normal_smooth",
+                            "法线柔和",
+                            "0 为逐面硬法线（网格痕迹锐利），1 为插值平滑法线（折面过渡柔和）",
+                            "",
+                            0.78,
+                            0.0,
+                            1.0,
+                            2,
+                        ),
+                        param(
+                            "normal_radius",
+                            "法线采样半径",
+                            "计算顶点法线时取邻居的格数，越大明暗过渡越宽、越柔",
+                            "格",
+                            3.0,
+                            1.0,
+                            8.0,
+                            0,
+                        ),
+                        param(
+                            "light_wrap",
+                            "光照包裹",
+                            "让光绕到背光面，越大阴影越软、硬边越不明显",
+                            "",
+                            0.38,
+                            0.0,
+                            1.0,
+                            2,
+                        ),
+                        param(
+                            "bend",
+                            "弯曲刚度",
+                            "布料抗弯折的约束强度，越大折痕越圆润",
+                            "",
+                            0.12,
+                            0.0,
+                            0.6,
+                            2,
+                        ),
+                        param(
+                            "freq",
+                            "褶皱频率",
+                            "褶皱噪声的细密程度，越大折面越碎",
+                            "",
+                            3.5,
+                            1.0,
+                            9.0,
+                            1,
+                        ),
+                        param(
+                            "damping",
+                            "布料阻尼",
+                            "速度保留比例，越小运动衰减越快、越绵软",
+                            "",
+                            0.96,
+                            0.80,
+                            0.995,
+                            3,
+                        ),
+                        param(
+                            "ember",
+                            "余烬强度",
+                            "消解前沿烧亮边缘的亮度",
+                            "×",
+                            1.0,
+                            0.0,
+                            2.5,
+                            2,
+                        ),
+                    ]
+                }
+            }
         }
     }
     pub fn is_progress(self) -> bool {
@@ -140,10 +1040,19 @@ pub const CRUMPLE_DISSOLVE_TOTAL: f32 = 2.35;
 pub const CRUMPLE_DISSOLVE_START: f32 = 1.20; // 0.85 揉皱 + 0.35 停顿
 pub const CRUMPLE_DISSOLVE_SECS: f32 = 1.15;
 
-/// 消解阶段进度 0..1（揉皱/停顿期为 0）。
+/// 消解阶段进度 0..1（揉皱/停顿期为 0，默认时序）。
 pub fn crumple_dissolve_phase(progress: f32) -> f32 {
-    ((progress * CRUMPLE_DISSOLVE_TOTAL - CRUMPLE_DISSOLVE_START) / CRUMPLE_DISSOLVE_SECS)
-        .clamp(0.0, 1.0)
+    crumple_dissolve_phase_with(
+        progress,
+        CRUMPLE_DISSOLVE_TOTAL,
+        CRUMPLE_DISSOLVE_START,
+        CRUMPLE_DISSOLVE_SECS,
+    )
+}
+
+/// 消解阶段进度 0..1（分段时长可调版）。
+pub fn crumple_dissolve_phase_with(progress: f32, total: f32, start: f32, secs: f32) -> f32 {
+    ((progress * total - start) / secs.max(0.01)).clamp(0.0, 1.0)
 }
 
 /// iOS 式 rubberband：单调、有界（渐近 limit），小位移近似线性。
@@ -179,7 +1088,7 @@ pub struct State {
     pub canvas_offset: [f32; 2],
     pub canvas_vel: [f32; 2],
     pub trash: [f32; 2],
-    pub params: [f32; 4],
+    pub params: [f32; MAX_PARAMS],
     pub selected_param: usize,
     /// 揉纸布料噪声 seed（demo 每次 Delete 随机；一次触发内不变以便拖进度重放）
     pub crumple_seed: f32,
@@ -216,7 +1125,7 @@ impl State {
             canvas_offset: [0.0; 2],
             canvas_vel: [0.0; 2],
             trash: [0.0; 2],
-            params: [0.0; 4],
+            params: [0.0; MAX_PARAMS],
             selected_param: 0,
             crumple_seed: 37.0,
             crumple_generation: 0,
@@ -258,7 +1167,7 @@ impl State {
         self.finished_at = None;
         self.selected_param = 0;
         for (i, p) in self.params.iter_mut().enumerate() {
-            *p = effect.params().get(i).map(|d| d.1).unwrap_or(0.0);
+            *p = effect.params().get(i).map(|d| d.default).unwrap_or(0.0);
         }
         // 入场冲量：一进来就是活的。
         self.amp = 0.0;
@@ -279,24 +1188,59 @@ impl State {
         if self.selected_param >= defs.len() {
             return;
         }
-        let (_, _, lo, hi) = defs[self.selected_param];
+        let (lo, hi) = (defs[self.selected_param].min, defs[self.selected_param].max);
         let step = (hi - lo) * 0.04 * dir;
         let v = &mut self.params[self.selected_param];
         *v = (*v + step).clamp(lo, hi);
     }
 
-    pub fn param_norms(&self) -> [f32; 4] {
-        let mut out = [0.0; 4];
+    pub fn param_norms(&self) -> [f32; MAX_PARAMS] {
+        let mut out = [0.0; MAX_PARAMS];
         for (i, d) in self.effect.params().iter().enumerate() {
-            out[i] = ((self.params[i] - d.2) / (d.3 - d.2)).clamp(0.0, 1.0);
+            out[i] = ((self.params[i] - d.min) / (d.max - d.min)).clamp(0.0, 1.0);
         }
         out
     }
 
+    /// 揉纸 demo 版总时长 = 揉皱 + 停顿 + 飞行 + 沉降（各段可调）。
+    pub fn crumple_total(&self) -> f32 {
+        self.params[5] + self.params[6] + self.params[7] + self.params[8]
+    }
+
+    /// 揉团消解总时长 = 揉皱 + 停顿 + 消解（各段可调）。
+    pub fn crumple_dissolve_total(&self) -> f32 {
+        self.params[5] + self.params[6] + self.params[7]
+    }
+
+    /// 当前参数下的消解阶段进度 0..1。
+    pub fn dissolve_phase(&self) -> f32 {
+        crumple_dissolve_phase_with(
+            self.progress,
+            self.crumple_dissolve_total(),
+            self.params[5] + self.params[6],
+            self.params[7],
+        )
+    }
+
     pub fn set_param(&mut self, index: usize, value: f32) {
         if let Some(def) = self.effect.params().get(index) {
-            self.params[index] = value.clamp(def.2, def.3);
+            // 网格密度取整列，避免滑杆小数导致频繁重建
+            let value = if def.key == "mesh_cols" {
+                value.round()
+            } else {
+                value
+            };
+            self.params[index] = value.clamp(def.min, def.max);
             self.selected_param = index;
+            // 布料模拟类参数改动后从平整网格确定性重放到当前进度，
+            // 否则已模拟步数不回退，调参看不到效果（法线/光照类纯绘制不重放）
+            if matches!(
+                self.effect,
+                Effect::PaperCrumpleDemo | Effect::CrumpleDissolve
+            ) && !matches!(index, 9 | 10 | 11 | 15)
+            {
+                self.crumple_generation = self.crumple_generation.wrapping_add(1);
+            }
         }
     }
 
@@ -312,7 +1256,7 @@ impl State {
     pub fn params_json(&self) -> String {
         let mut out = format!("{{\"effect\":\"{}\"", self.effect.name());
         for (i, def) in self.effect.params().iter().enumerate() {
-            out += &format!(",\"{}\":{:.4}", def.0, self.params[i]);
+            out += &format!(",\"{}\":{:.4}", def.key, self.params[i]);
         }
         out + "}"
     }
@@ -554,8 +1498,8 @@ impl State {
                 } else {
                     // 滑行 + 撞边回弹 + 弱回 home
                     for i in 0..2 {
-                        self.vel[i] += (self.home[i] - self.center[i]) * 14.0 * dt;
-                        self.vel[i] *= (-1.15 * dt).exp();
+                        self.vel[i] += (self.home[i] - self.center[i]) * self.params[6] * dt;
+                        self.vel[i] *= (-self.params[7] * dt).exp();
                         self.center[i] += self.vel[i] * dt;
                     }
                     let min_x = 24.0 + self.size[0] * 0.5;
@@ -604,8 +1548,8 @@ impl State {
         if self.playing && self.effect.is_progress() {
             let duration = match self.effect {
                 Effect::CornerSuck | Effect::PaperCrumple => self.params[0],
-                Effect::PaperCrumpleDemo => CRUMPLE_TOTAL,
-                Effect::CrumpleDissolve => CRUMPLE_DISSOLVE_TOTAL,
+                Effect::PaperCrumpleDemo => self.crumple_total(),
+                Effect::CrumpleDissolve => self.crumple_dissolve_total(),
                 Effect::SwipeDissolve => 0.85 / self.params[1],
                 Effect::Dust => self.params[2],
                 Effect::Ash => self.params[2],
@@ -615,8 +1559,8 @@ impl State {
             if self.effect == Effect::SwipeDissolve {
                 self.center[0] += self.fly_vel[0] * dt;
                 self.center[1] += self.fly_vel[1] * dt;
-                self.fly_vel[0] *= (-1.6 * dt).exp();
-                self.fly_vel[1] *= (-1.6 * dt).exp();
+                self.fly_vel[0] *= (-self.params[4] * dt).exp();
+                self.fly_vel[1] *= (-self.params[4] * dt).exp();
                 self.vel = self.fly_vel;
             }
             if self.progress >= 1.0 {
@@ -731,7 +1675,8 @@ mod tests {
         let mut s = State::new(1280.0, 800.0);
         s.switch(Effect::PaperCrumpleDemo);
         // demo DEF 默认值
-        assert_eq!(&s.params, &[0.36, 11.0, 0.16, 2.0]);
+        assert_eq!(&s.params[..4], &[0.36, 11.0, 0.16, 2.0]);
+        assert!((s.crumple_total() - CRUMPLE_TOTAL).abs() < 1e-6);
         let generation = s.crumple_generation;
         s.trigger();
         assert!(s.playing && s.progress == 0.0);
@@ -755,7 +1700,8 @@ mod tests {
         let mut s = State::new(1280.0, 800.0);
         s.switch(Effect::CrumpleDissolve);
         // 参数复用 demo DEF
-        assert_eq!(&s.params, &[0.36, 11.0, 0.16, 2.0]);
+        assert_eq!(&s.params[..4], &[0.36, 11.0, 0.16, 2.0]);
+        assert!((s.crumple_dissolve_total() - CRUMPLE_DISSOLVE_TOTAL).abs() < 1e-6);
         let generation = s.crumple_generation;
         s.trigger();
         assert!(s.playing && s.progress == 0.0);
@@ -765,6 +1711,60 @@ mod tests {
         }
         assert_eq!(s.progress, 1.0);
         assert!(!s.playing);
+    }
+
+    #[test]
+    fn all_params_have_chinese_label_and_note() {
+        for effect in Effect::ALL {
+            let defs = effect.params();
+            assert!(!defs.is_empty() && defs.len() <= MAX_PARAMS, "{effect:?}");
+            for d in defs {
+                assert!(
+                    d.label
+                        .chars()
+                        .any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)),
+                    "{}",
+                    d.key
+                );
+                assert!(d.note.chars().count() >= 6, "{}", d.key);
+                assert!(
+                    d.min < d.max && d.default >= d.min && d.default <= d.max,
+                    "{}",
+                    d.key
+                );
+            }
+        }
+        // 揉纸两版放出网格密度/分段时长/法线柔和
+        for effect in [Effect::PaperCrumpleDemo, Effect::CrumpleDissolve] {
+            let keys: Vec<_> = effect.params().iter().map(|d| d.key).collect();
+            for key in [
+                "mesh_cols",
+                "crumple_secs",
+                "pause_secs",
+                "normal_smooth",
+                "normal_radius",
+                "light_wrap",
+            ] {
+                assert!(keys.contains(&key), "{effect:?} missing {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn crumple_segment_durations_are_adjustable() {
+        let mut s = State::new(1280.0, 800.0);
+        s.switch(Effect::CrumpleDissolve);
+        s.set_param(5, 1.7); // 揉皱
+        s.set_param(6, 0.0); // 停顿
+        s.set_param(7, 2.3); // 消解
+        assert!((s.crumple_dissolve_total() - 4.0).abs() < 1e-6);
+        s.progress = 1.7 / 4.0;
+        assert_eq!(s.dissolve_phase(), 0.0);
+        s.progress = (1.7 + 1.15) / 4.0;
+        assert!((s.dissolve_phase() - 0.5).abs() < 1e-6);
+        // 网格密度取整列
+        s.set_param(4, 71.6);
+        assert_eq!(s.params[4], 72.0);
     }
 
     #[test]

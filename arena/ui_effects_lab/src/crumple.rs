@@ -11,37 +11,33 @@
 //!   拖放图片走纹理采样；完成一轮后日落/文档自动交替（同 demo doc^=1）。
 //! - 进度可拖动：布料是状态模拟，拖回/复位时从平整网格按固定步长
 //!   确定性重放到目标时刻（seed 在一次触发内不变）。
-//! - 面板暴露 demo 的 radius/amp/pull/twist 四个参数（默认值/范围同 demo），
-//!   其余参数取 demo 默认值常量。
+//! - 面板参数全部中文化带注释：demo 的 radius/amp/pull/twist 之外，
+//!   网格密度、各段动画时长、弯曲/频率/阻尼、法线柔和/采样半径/光照包裹
+//!   均可调（默认值同 demo / 原常量）。法线柔和解决逐面导数法线的
+//!   网格硬边痕迹：顶点法线（邻居中心差分）插值与面法线按参数混合。
 
 use wgpu::util::DeviceExt;
 
-use crate::sim::{CRUMPLE_TOTAL, Effect, State, crumple_dissolve_phase};
+use crate::sim::{Effect, State};
 
-// demo DEF 默认值（未上滑杆的全部取此）
-const COLS: u32 = 64;
+// demo DEF 默认值（已上滑杆的见 sim.rs 参数表，默认值同此）
+const DEFAULT_COLS: u32 = 64;
 const SUB: u32 = 4;
 const ITER: u32 = 10;
 const THICK: f32 = 1.1;
 const FRIC: f32 = 0.1;
 const STRETCH: f32 = 0.85;
 const SHEAR: f32 = 0.5;
-const BEND: f32 = 0.12;
-const DAMP: f32 = 0.96;
-const FREQ: f32 = 3.5;
-const CRUMPLE_SECS: f32 = 0.85;
-const FLY_SECS: f32 = 0.55;
-const ARC: f32 = 150.0;
 const SPIN: f32 = 6.0;
 const CARD_W: f32 = 1.44; // demo 平整网格 x ∈ [-0.72, 0.72], y ∈ [-1, 1]
 
-fn rows() -> u32 {
+fn rows(cols: u32) -> u32 {
     // demo: ny = round((nx-1)*2/1.44)+1
-    (((COLS - 1) as f32 * 2.0 / CARD_W).round() as u32) + 1
+    (((cols - 1) as f32 * 2.0 / CARD_W).round() as u32) + 1
 }
 
-fn flat_positions() -> Vec<f32> {
-    let (nx, ny) = (COLS, rows());
+fn flat_positions(cols: u32) -> Vec<f32> {
+    let (nx, ny) = (cols, rows(cols));
     let mut flat = Vec::with_capacity((nx * ny * 4) as usize);
     for j in 0..ny {
         for i in 0..nx {
@@ -56,8 +52,8 @@ fn flat_positions() -> Vec<f32> {
     flat
 }
 
-fn indices() -> Vec<u32> {
-    let (nx, ny) = (COLS, rows());
+fn indices(cols: u32) -> Vec<u32> {
+    let (nx, ny) = (cols, rows(cols));
     let mut idx = Vec::new();
     for j in 0..ny - 1 {
         for i in 0..nx - 1 {
@@ -69,23 +65,24 @@ fn indices() -> Vec<u32> {
 }
 
 /// demo step() 的 uniform 数组（顺序同 SIM struct U，末尾补 pad）。
-fn step_uniform(step: u32, state: &State) -> [f32; 20] {
+fn step_uniform(step: u32, state: &State, cols: u32) -> [f32; 20] {
     let t = step as f32 / 60.0;
-    let k = (t / CRUMPLE_SECS).min(1.0);
+    // 揉皱时长可调（params[5]）；步进仍固定 1/60，拖进度确定性重放不变
+    let k = (t / state.params[5].max(0.01)).min(1.0);
     let e = k * k * (3.0 - 2.0 * k);
-    let (nx, ny) = (COLS as f32, rows() as f32);
+    let (nx, ny) = (cols as f32, rows(cols) as f32);
     [
         nx,
         ny,
         1.0 / 60.0 / SUB as f32,
-        DAMP.powf(1.0 / SUB as f32),
+        state.params[14].powf(1.0 / SUB as f32), // 布料阻尼
         STRETCH,
         SHEAR,
-        BEND,
+        state.params[12],                  // 弯曲刚度
         1.3 + (state.params[0] - 1.3) * e, // radius
         state.params[2],                   // pull
         state.params[1],                   // amp
-        FREQ,
+        state.params[13],                  // 褶皱频率
         state.crumple_seed,
         state.params[3], // twist
         k,
@@ -101,40 +98,48 @@ fn step_uniform(step: u32, state: &State) -> [f32; 20] {
 /// demo frame() 的舞台几何：A 卡片位、B 垃圾桶位、size、飞行贝塞尔。
 /// 揉团消解（第 10 项）复用同一布料：原地（舞台中心）揉团、不飞行，
 /// 末位 pad 传消解阶段进度给 fs 做阈值消解 + 余烬前沿。
-fn draw_uniform(state: &State, width: f32, height: f32) -> [f32; 12] {
+fn draw_uniform(state: &State, width: f32, height: f32, cols: u32) -> [f32; 16] {
     if state.effect == Effect::CrumpleDissolve {
-        let dp = crumple_dissolve_phase(state.progress);
+        let dp = state.dissolve_phase();
         let e = dp * dp * (3.0 - 2.0 * dp);
         return [
             state.home[0],
-            state.home[1] - e * 26.0, // 消解时缓缓上浮（灰飞感）
+            state.home[1] - e * state.params[8], // 消解上浮高度（灰飞感）
             width,
             height,
             (width * 0.24).min(height * 0.29),
             1.0 - e * 0.16, // 消解中微微收缩
             e * 0.9,        // 缓慢翻转，露出不同折面被啃食
             state.art,
-            COLS as f32,
-            rows() as f32,
+            cols as f32,
+            rows(cols) as f32,
             state.image_aspect,
             dp,
+            state.params[9],  // 法线柔和
+            state.params[10], // 法线采样半径
+            state.params[11], // 光照包裹
+            state.params[15], // 余烬强度
         ];
     }
     let size = (width * 0.14).min(height * 0.17);
     let a = [width * 0.22, height * 0.5];
     let b = [width * 0.82, height * 0.52];
-    let t = state.progress * CRUMPLE_TOTAL;
+    // 各段时长可调：揉皱 params[5] / 停顿 [6] / 飞行 [7] / 沉降 [8]
+    let t = state.progress * state.crumple_total();
     let mut org = a;
     let mut scale = 1.0f32;
     let mut rot = 0.0f32;
-    let u = (t - CRUMPLE_SECS - 0.25) / FLY_SECS;
+    let u = (t - state.params[5] - state.params[6]) / state.params[7].max(0.01);
     if u > 0.0 {
         let v = u.min(1.0);
-        let c = [(a[0] + b[0]) / 2.0, a[1].min(b[1]) - ARC * 2.0];
+        let c = [(a[0] + b[0]) / 2.0, a[1].min(b[1]) - state.params[15] * 2.0]; // 飞行弧高
         for i in 0..2 {
             org[i] = (1.0 - v).powi(2) * a[i] + 2.0 * v * (1.0 - v) * c[i] + v * v * b[i];
         }
-        org[1] += (44.0f32).min(((u - 1.0) * FLY_SECS * 220.0).max(0.0));
+        let settle = ((t - state.params[5] - state.params[6] - state.params[7])
+            / state.params[8].max(0.01))
+        .clamp(0.0, 1.0);
+        org[1] += 44.0 * settle;
         scale = 1.0 + ((28.0 / (state.params[0] * size)).min(1.0) - 1.0) * v;
         rot = SPIN * v;
     }
@@ -147,10 +152,14 @@ fn draw_uniform(state: &State, width: f32, height: f32) -> [f32; 12] {
         scale,
         rot,
         state.art,
-        COLS as f32,
-        rows() as f32,
+        cols as f32,
+        rows(cols) as f32,
         state.image_aspect,
         0.0,
+        state.params[9],  // 法线柔和
+        state.params[10], // 法线采样半径
+        state.params[11], // 光照包裹
+        1.0,
     ]
 }
 
@@ -170,6 +179,10 @@ pub struct Crumple {
     draw: wgpu::RenderPipeline,
     composite: wgpu::RenderPipeline,
     compute_groups: [wgpu::BindGroup; 2],
+    compute_layout: wgpu::BindGroupLayout,
+    image: wgpu::Texture,
+    /// 当前布料网格列数（面板「网格密度」可调，改动时重建缓冲）
+    cols: u32,
     draw_layout: wgpu::BindGroupLayout,
     composite_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
@@ -401,7 +414,7 @@ impl Crumple {
             cache: None,
         });
 
-        let flat = flat_positions();
+        let flat = flat_positions(DEFAULT_COLS);
         let mk = |size: u64, usage: wgpu::BufferUsages| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("crumple buffer"),
@@ -416,11 +429,11 @@ impl Crumple {
             mk(flat.len() as u64 * 4, wgpu::BufferUsages::STORAGE),
         ];
         let hash = mk(
-            (65536 + COLS * rows()) as u64 * 4,
+            (65536 + DEFAULT_COLS * rows(DEFAULT_COLS)) as u64 * 4,
             wgpu::BufferUsages::STORAGE,
         );
         let uniform_slots = mk(SLOT * SLOTS, wgpu::BufferUsages::UNIFORM);
-        let draw_uniform = mk(48, wgpu::BufferUsages::UNIFORM);
+        let draw_uniform = mk(64, wgpu::BufferUsages::UNIFORM);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("crumple sampler"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -459,7 +472,7 @@ impl Crumple {
                 ],
             })
         });
-        let idx = indices();
+        let idx = indices(DEFAULT_COLS);
         let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("crumple indices"),
             contents: bytemuck::cast_slice(&idx),
@@ -480,6 +493,9 @@ impl Crumple {
             draw,
             composite,
             compute_groups,
+            compute_layout,
+            image: image.clone(),
+            cols: DEFAULT_COLS,
             draw_layout,
             composite_layout,
             sampler,
@@ -535,6 +551,7 @@ impl Crumple {
 
     /// 拖放图片替换卡面后重建绘制 bind group（pos 双缓冲各一份）。
     pub fn set_image(&mut self, device: &wgpu::Device, image: &wgpu::Texture) {
+        self.image = image.clone();
         self.draw_groups = Self::make_draw_groups(
             device,
             &self.draw_layout,
@@ -543,6 +560,76 @@ impl Crumple {
             &self.sampler,
             image,
         );
+    }
+
+    /// 网格密度变化时重建位置/哈希/索引缓冲与 bind group，并强制重放。
+    fn rebuild_mesh(&mut self, device: &wgpu::Device, cols: u32) {
+        self.cols = cols;
+        self.flat = flat_positions(cols);
+        let mk = |size: u64| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("crumple buffer"),
+                size,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        self.pos_bufs = [
+            mk(self.flat.len() as u64 * 4),
+            mk(self.flat.len() as u64 * 4),
+            mk(self.flat.len() as u64 * 4),
+        ];
+        self.hash = mk((65536 + cols * rows(cols)) as u64 * 4);
+        let idx = indices(cols);
+        self.index_count = idx.len() as u32;
+        self.index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("crumple indices"),
+            contents: bytemuck::cast_slice(&idx),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        self.compute_groups = [0usize, 1].map(|c| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("crumple compute group"),
+                layout: &self.compute_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &self.uniform_slots,
+                            offset: 0,
+                            size: wgpu::BufferSize::new(80),
+                        }),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: self.pos_bufs[c].as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: self.pos_bufs[1 - c].as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: self.pos_bufs[2].as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: self.hash.as_entire_binding(),
+                    },
+                ],
+            })
+        });
+        self.draw_groups = Self::make_draw_groups(
+            device,
+            &self.draw_layout,
+            &self.draw_uniform,
+            &self.pos_bufs,
+            &self.sampler,
+            &self.image,
+        );
+        self.cur = 0;
+        self.simulated_steps = 0;
+        self.generation = u32::MAX; // 强制写平整网格并重放到当前进度
     }
 
     fn dispatch(
@@ -637,7 +724,17 @@ impl Crumple {
         target_height: u32,
     ) {
         self.ensure_target(device, target_width.max(1), target_height.max(1));
-        let target_steps = (state.progress * CRUMPLE_TOTAL * 60.0).round() as u32;
+        // 网格密度（params[4]，列数取整）变化时重建布料缓冲
+        let want_cols = (state.params[4].round() as u32).clamp(24, 128);
+        if want_cols != self.cols {
+            self.rebuild_mesh(device, want_cols);
+        }
+        let total = if state.effect == Effect::CrumpleDissolve {
+            state.crumple_dissolve_total()
+        } else {
+            state.crumple_total()
+        };
+        let target_steps = (state.progress * total * 60.0).round() as u32;
         if state.crumple_generation != self.generation || target_steps < self.simulated_steps {
             // demo reset()：三份位置缓冲全写平整网格
             for buf in &self.pos_bufs {
@@ -647,14 +744,14 @@ impl Crumple {
             self.simulated_steps = 0;
             self.generation = state.crumple_generation;
         }
-        let dispatch = (COLS * rows()).div_ceil(64);
+        let dispatch = (self.cols * rows(self.cols)).div_ceil(64);
         while self.simulated_steps < target_steps {
             let step = self.simulated_steps + 1;
             let slot = ((step - 1) as u64 % SLOTS) * SLOT;
             queue.write_buffer(
                 &self.uniform_slots,
                 slot,
-                bytemuck::cast_slice(&step_uniform(step, state)),
+                bytemuck::cast_slice(&step_uniform(step, state, self.cols)),
             );
             for _ in 0..SUB {
                 // 只清桶头区（前 65536 个 i32）；链槽每子步 insert 全量覆写
@@ -699,7 +796,7 @@ impl Crumple {
         queue.write_buffer(
             &self.draw_uniform,
             0,
-            bytemuck::cast_slice(&draw_uniform(state, width, height)),
+            bytemuck::cast_slice(&draw_uniform(state, width, height, self.cols)),
         );
         let target = self.target.as_ref().expect("target");
         {

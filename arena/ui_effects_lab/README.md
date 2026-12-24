@@ -21,7 +21,7 @@ cargo run --bin shots -- shots/
 
 ## 操作（二期：EUI 参数面板）
 
-左侧特效列表、右侧参数滑杆面板（真实范围、即时生效）、进度滑杆、
+左侧特效列表、右侧参数滑杆面板（全部中文标签 + 滑杆下方注释、真实范围、即时生效、可滚动至 16 项）、进度滑杆、
 触发/复位、明暗主题、卡面切换、复制参数 JSON 均为 cell EUI 控件
 （声明式 ui/lab.eui.xml/css，token 样式）。拖放 PNG/JPG 到窗口替换卡面。
 键盘快捷键保留：
@@ -48,8 +48,8 @@ cargo run --bin shots -- shots/
 6. 滑动消散 swipe-dissolve — 90ms 速度估计 + 余烬前沿 + 颗粒拖尾
 7. 消解 dust — 噪声阈值 + 继承卡面色的圆形软边颗粒
 8. 灰飞烟灭 ash — 确定性颗粒（9000 实例），进度纯函数可回放
-9. 揉纸 demo 版 paper-crumple-demo — 原样移植 paper-crumple-webgpu.html：compute 布料（Verlet + 12 邻居约束 + 空间哈希自碰撞）、demo 参数/时序/飞行入桶，与解析版并存对比；滑杆为 demo 的 radius/amp/pull/twist
-10. 揉团消解 crumple-dissolve — demo 布料原地揉成团（不飞行），停顿一拍后同噪声场阈值消解 + 余烬颗粒完全消失；参数复用 radius/amp/pull/twist
+9. 揉纸 demo 版 paper-crumple-demo — 原样移植 paper-crumple-webgpu.html：compute 布料（Verlet + 12 邻居约束 + 空间哈希自碰撞）、demo 参数/时序/飞行入桶，与解析版并存对比；参数含纸团半径/褶皱力度/收拢拉力/扭转、网格密度（24–128 列，改动重建重放）、揉皱/停顿/飞行/沉降各段时长、法线柔和/采样半径/光照包裹、弯曲刚度/褶皱频率/布料阻尼/飞行弧高
+10. 揉团消解 crumple-dissolve — demo 布料原地揉成团（不飞行），停顿一拍后同噪声场阈值消解 + 余烬颗粒完全消失；参数同上，飞行/沉降换为消解时长/上浮高度/余烬强度。法线柔和默认 0.88 + 采样半径 4 格 + 光照包裹 0.45，折面明暗渐变过渡、无锐利网格硬边（调到 0 可对比逐面硬法线）
 
 ## 已知限制
 

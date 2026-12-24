@@ -290,6 +290,55 @@ impl BlueprintPaint {
         }
     }
 
+    /// 在静态连线与静态节点卡片之间插入唯一一次共享背景快照（`O(1)` Pass 数，
+    /// 无论画布上有 10 个还是 300 个节点均复用同一份模糊金字塔）。
+    #[allow(dead_code)]
+    pub(crate) fn push_shared_node_backdrop(
+        renderer: &mut Renderer<'_>,
+        bounds: Rect,
+        scale: f32,
+    ) -> Option<u32> {
+        if scale < 0.45 {
+            return None;
+        }
+        let max_blur = (12.0 * scale).clamp(4.0, 24.0);
+        let expanded = Rect::from_min_max(
+            bounds.min - Vec2::splat(max_blur),
+            bounds.max + Vec2::splat(max_blur),
+        );
+        renderer.push_backdrop_snapshot(1, expanded, max_blur, false)
+    }
+
+    /// 供顶层拖拽抬起态节点、搜索面板或右键菜单使用液态玻璃折射叠加（默认仅少量浮层开启）。
+    #[allow(dead_code)]
+    pub(crate) fn draw_glass_overlay_surface(
+        renderer: &mut Renderer<'_>,
+        rect: Rect,
+        radius: f32,
+        fill: Color32,
+        stroke: StrokeStyle,
+        shadow: Shadow,
+        frost: f32,
+    ) {
+        let effects = eui::SurfaceEffects::default()
+            .with_drop_shadow_show_behind(false)
+            .with_backdrop(Some(eui::BackdropEffect::Glass {
+                refraction: 0.72,
+                depth: 0.46,
+                dispersion: 0.58,
+                frost: frost.clamp(0.0, 1.0),
+                angle_deg: 315.0,
+            }));
+        renderer.draw_rounded_surface(
+            rect,
+            radius,
+            Some(fill),
+            Some(stroke),
+            Some(shadow),
+            Some(effects),
+        );
+    }
+
     /// 返回节点外轮廓圆角半径，供选区描边与按压抬起微反馈共享。
     pub(crate) fn node_corner_radius(node: &BlueprintNode, rect: Rect, scale: f32) -> f32 {
         if Self::is_get(node) {
@@ -353,7 +402,38 @@ impl BlueprintPaint {
             colors.outline()
         };
         let border_width = (if selected { 2.0 } else { 1.2 }) * scale;
-        renderer.draw_rounded_rect_with_shadow(
+        let card_effects = if scale >= 0.45 {
+            // Zoom LOD: 正常阅读倍率启用透明挖空外阴影 + 顶部微高光内阴影 + 细微单色噪点；
+            // 缩小到鸟瞰倍率 (< 0.45) 时自动退回轻量解析路径，确保大图缩放丝滑。
+            let highlight_alpha = if colors.mode == eui::ThemeMode::Light {
+                70
+            } else {
+                26
+            };
+            let mut effects = eui::SurfaceEffects::default()
+                .with_drop_shadow_show_behind(false)
+                .with_inner_shadow(Some(eui::InnerShadow {
+                    offset: Vec2::new(0.0, 1.0) * scale,
+                    spread: 0.0,
+                    blur: 3.0 * scale,
+                    color: Color32::from_rgba_unmultiplied(255, 255, 255, highlight_alpha),
+                }));
+            if scale >= 0.75 {
+                effects = effects.with_noise(Some(eui::NoiseEffect {
+                    mode: eui::NoiseMode::Mono,
+                    size: 1.5,
+                    opacity: if colors.mode == eui::ThemeMode::Light {
+                        0.03
+                    } else {
+                        0.035
+                    },
+                }));
+            }
+            Some(effects)
+        } else {
+            None
+        };
+        renderer.draw_rounded_surface(
             rect,
             7.0 * scale,
             Some(if node.enabled {
@@ -368,6 +448,7 @@ impl BlueprintPaint {
                 blur: 6.0 * scale,
                 color: colors.shadow(90),
             }),
+            card_effects,
         );
 
         if !Self::headerless_formula(node) {

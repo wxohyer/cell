@@ -80,14 +80,14 @@ fn selected_node_has_distinct_perimeter_and_inset_header() {
         let inset = if selected { 1.0 } else { 0.6 };
         assert!((fill_min - node_min - Vec2::splat(inset)).length() < 0.001);
         assert!((half.x * 2.0 - (node.size.x - 2.0 * inset)).abs() < 0.001);
-        has_normal_perimeter[index] = mesh
-            .vertices
-            .iter()
-            .any(|vertex| vertex.mode == -2. && vertex.color == normal_perimeter);
-        has_selected_perimeter[index] = mesh
-            .vertices
-            .iter()
-            .any(|vertex| vertex.mode == -2. && vertex.color == selected_perimeter);
+        has_normal_perimeter[index] = mesh.vertices.iter().any(|vertex| {
+            (vertex.mode == -2. || vertex.mode == cell_graphics::EFFECT_ROUNDED_STROKE_MODE)
+                && vertex.color == normal_perimeter
+        });
+        has_selected_perimeter[index] = mesh.vertices.iter().any(|vertex| {
+            (vertex.mode == -2. || vertex.mode == cell_graphics::EFFECT_ROUNDED_STROKE_MODE)
+                && vertex.color == selected_perimeter
+        });
     }
     assert!(has_normal_perimeter[0]);
     assert!(!has_selected_perimeter[0]);

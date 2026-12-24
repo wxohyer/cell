@@ -35,6 +35,10 @@ pub(super) fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> Widget
         | "RadioGroup"
         | "Descriptions"
         | "ProgressBar"
+        | "Alert"
+        | "Tag"
+        | "Empty"
+        | "Spinner"
         | "Switch" => WidgetLayoutCapability::Slot,
         _ => WidgetLayoutCapability::LegacyIntrinsic,
     };

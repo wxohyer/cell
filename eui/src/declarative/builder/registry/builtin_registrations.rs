@@ -577,6 +577,42 @@ impl WidgetFactoryRegistry {
             NoChildren
         );
         builtin!(
+            "Alert",
+            None,
+            None,
+            build_alert,
+            &["kind", "title", "description", "show-icon", "closable", "open"],
+            &[Dismissed],
+            NoChildren
+        );
+        builtin!(
+            "Tag",
+            None,
+            None,
+            build_tag,
+            &["tone", "text", "bordered", "closable", "clickable", "selected"],
+            &[Activated, Dismissed],
+            NoChildren
+        );
+        builtin!(
+            "Empty",
+            None,
+            None,
+            build_empty,
+            &["title", "description"],
+            &[],
+            OptionalSingle
+        );
+        builtin!(
+            "Spinner",
+            None,
+            None,
+            build_spinner,
+            &["size", "label", "spinning"],
+            &[],
+            NoChildren
+        );
+        builtin!(
             "ProgressBar",
             Some(Value),
             Some(progress_bar_binding()),

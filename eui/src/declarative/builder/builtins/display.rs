@@ -354,6 +354,133 @@ impl Builder<'_> {
         Ok(divider)
     }
 
+    /// 构建内联 `Alert` 提示横幅。
+    pub(in crate::declarative::builder) fn build_alert(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<crate::Alert, DeclarativeError> {
+        let kind = match property(element, style, "kind").unwrap_or("info") {
+            "info" => crate::AlertKind::Info,
+            "success" => crate::AlertKind::Success,
+            "warning" => crate::AlertKind::Warning,
+            "error" => crate::AlertKind::Error,
+            other => {
+                return Err(build_error(
+                    element,
+                    format!("Alert kind must be info, success, warning, or error, got '{other}'"),
+                ));
+            }
+        };
+        let title = property(element, style, "title")
+            .or_else(|| (!element.text.trim().is_empty()).then_some(element.text.trim()))
+            .unwrap_or("");
+        let mut alert = crate::Alert::with_kind(kind, title);
+        if let Some(desc) = property(element, style, "description") {
+            alert.set_description(Some(desc.to_owned()));
+        }
+        if let Some(show_icon) = bool_property(element, style, "show-icon")? {
+            alert.set_show_icon(show_icon);
+        }
+        if let Some(closable) = bool_property(element, style, "closable")? {
+            alert.set_closable(closable);
+        }
+        if let Some(open) = bool_property(element, style, "open")? {
+            alert.set_open(open);
+        }
+        Ok(alert)
+    }
+
+    /// 构建紧凑胶囊 `Tag` 标签。
+    pub(in crate::declarative::builder) fn build_tag(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<crate::Tag, DeclarativeError> {
+        let tone = match property(element, style, "tone").unwrap_or("neutral") {
+            "neutral" => crate::TagTone::Neutral,
+            "accent" => crate::TagTone::Accent,
+            "success" => crate::TagTone::Success,
+            "warning" => crate::TagTone::Warning,
+            "danger" => crate::TagTone::Danger,
+            other => {
+                return Err(build_error(
+                    element,
+                    format!(
+                        "Tag tone must be neutral, accent, success, warning, or danger, got '{other}'"
+                    ),
+                ));
+            }
+        };
+        let text = property(element, style, "text")
+            .or_else(|| (!element.text.trim().is_empty()).then_some(element.text.trim()))
+            .unwrap_or("");
+        let mut tag = crate::Tag::with_tone(tone, text);
+        if let Some(bordered) = bool_property(element, style, "bordered")? {
+            tag.set_bordered(bordered);
+        }
+        if let Some(closable) = bool_property(element, style, "closable")? {
+            tag.set_closable(closable);
+        }
+        if let Some(clickable) = bool_property(element, style, "clickable")? {
+            tag.set_clickable(clickable);
+        }
+        if let Some(selected) = bool_property(element, style, "selected")? {
+            tag.set_selected(selected);
+        }
+        Ok(tag)
+    }
+
+    /// 构建 `Empty` 空状态占位控件（支持可选单个操作子控件）。
+    pub(in crate::declarative::builder) fn build_empty(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<crate::Empty, DeclarativeError> {
+        let title = property(element, style, "title")
+            .or_else(|| (!element.text.trim().is_empty()).then_some(element.text.trim()))
+            .unwrap_or("暂无内容");
+        let mut empty = crate::Empty::new(title);
+        if let Some(desc) = property(element, style, "description") {
+            empty.set_description(Some(desc.to_owned()));
+        }
+        if element.children.len() > 1 {
+            return Err(build_error(element, "Empty accepts at most one child widget"));
+        }
+        if let Some(child_el) = element.children.first() {
+            let child = self.build_element(child_el)?;
+            empty.set_child(Some(child));
+        }
+        Ok(empty)
+    }
+
+    /// 构建独立 `Spinner` 加载旋转指示器。
+    pub(in crate::declarative::builder) fn build_spinner(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<crate::Spinner, DeclarativeError> {
+        let size = match property(element, style, "size").unwrap_or("medium") {
+            "small" => crate::SpinnerSize::Small,
+            "medium" => crate::SpinnerSize::Medium,
+            "large" => crate::SpinnerSize::Large,
+            other => {
+                return Err(build_error(
+                    element,
+                    format!("Spinner size must be small, medium, or large, got '{other}'"),
+                ));
+            }
+        };
+        let mut spinner = crate::Spinner::with_size(size);
+        if let Some(label) = property(element, style, "label") {
+            spinner.set_label(Some(label.to_owned()));
+        }
+        if let Some(spinning) = bool_property(element, style, "spinning")? {
+            spinner.set_spinning(spinning);
+        }
+        Ok(spinner)
+    }
+
     /// 解析初始数值、范围与样式；仅设置显示状态，不产生用户数值事件。
     pub(in crate::declarative::builder) fn build_progress_bar(
         &self,

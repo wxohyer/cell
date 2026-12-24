@@ -47,6 +47,7 @@ macro_rules! declarative_style_methods {
 }
 
 pub mod action;
+pub mod alert;
 pub mod application_layer_host;
 pub mod auto_complete;
 pub mod badge;
@@ -68,6 +69,7 @@ pub mod divider;
 pub mod drawer;
 pub mod dropdown;
 pub(crate) mod edit_context_menu;
+pub mod empty;
 pub mod external_image;
 pub mod focus;
 pub mod frame_container;
@@ -100,8 +102,10 @@ pub mod scroll_view;
 pub mod segmented;
 pub mod select;
 pub mod slider;
+pub mod spinner;
 pub mod switch;
 pub mod tab;
+pub mod tag;
 pub mod text;
 pub(crate) mod text_helpers;
 pub mod text_input;
@@ -126,6 +130,7 @@ pub use action::{
     UiAction, UiActionKind, UiActionValue, UiCloseReason, UiColorSource, UiDockRegion,
     UiOpenSource, UiPropertyValue, UiSelectionKey,
 };
+pub use alert::{Alert, AlertKind, AlertStyle};
 pub use application_layer_host::ApplicationLayerHost;
 pub use auto_complete::{AutoComplete, AutoCompleteOption, AutoCompleteStyle};
 pub use badge::{
@@ -170,6 +175,7 @@ pub use drawer::{Drawer, DrawerCloseSource, DrawerEvent, DrawerPlacement, Drawer
 pub use dropdown::{
     Dropdown, DropdownEvent, DropdownOpenSource, DropdownPlacement, DropdownStyle, DropdownTrigger,
 };
+pub use empty::{Empty, EmptyStyle};
 pub use external_image::ExternalImage;
 pub use focus::{FocusManager, FocusOrigin};
 pub use frame_container::{FrameClip, FrameContainer};
@@ -230,8 +236,10 @@ pub use slider::{
     Slider, SliderHandleShape, SliderMark, SliderOrientation, SliderResponse, SliderStyle,
     SliderTooltipVisibility,
 };
+pub use spinner::{Spinner, SpinnerSize, SpinnerStyle};
 pub use switch::{Switch, SwitchEvent, SwitchSize, SwitchStyle};
 pub use tab::{TabBarVisibility, TabEvent, TabId, TabPage, TabStyle, TabView};
+pub use tag::{Tag, TagStyle, TagTone};
 pub use text::{Text, TextStyle};
 pub use text_input::{
     TextInput, TextInputCountMode, TextInputEvent, TextInputSize, TextInputStatus, TextInputStyle,

@@ -9,7 +9,8 @@ pub use crate::layout::{
 };
 
 pub use crate::widgets::{
-    ActivationFocusPolicy, ApplicationLayerHost, AutoComplete, AutoCompleteOption,
+    ActivationFocusPolicy, Alert, AlertKind, AlertStyle, ApplicationLayerHost, AutoComplete,
+    AutoCompleteOption,
     AutoCompleteStyle, Badge, BadgeIndicator, BadgeRibbon, BadgeRibbonPlacement, BadgeRibbonStyle,
     BadgeSize, BadgeStatus, BadgeStyle, Breadcrumb, BreadcrumbItem, BreadcrumbStyle, Button,
     ButtonEvent, ButtonIconPlacement, ButtonKind, ButtonShape, ButtonSize, ButtonStyle,
@@ -20,7 +21,7 @@ pub use crate::widgets::{
     CursorIcon, Divider, DividerOrientation, DividerStyle, DockItem, DockPanel, DockPanelStyle,
     DockRegion, DockSize, Drawer, DrawerCloseSource, DrawerEvent, DrawerPlacement, DrawerStyle,
     Dropdown, DropdownEvent, DropdownOpenSource, DropdownPlacement, DropdownStyle, DropdownTrigger,
-    EventContext, EventState, ExternalImage, FocusManager, FocusOrigin, FocusPolicy, FrameClip,
+    Empty, EmptyStyle, EventContext, EventState, ExternalImage, FocusManager, FocusOrigin, FocusPolicy, FrameClip,
     FrameContainer, GridPanel, HBox, HitTestBehavior, Icon, IconStyle, Image, ImageAlignment,
     ImageDrawType, ImageFill, ImageFillDirection, ImageFit, ImageNineSlice, ImageSource,
     ImageStyle, ImageTiling, InputNumber, InputNumberEvent, InputNumberStyle, Label, LabelStyle,
@@ -43,8 +44,9 @@ pub use crate::widgets::{
     SelectStyle, SemanticsNode, SemanticsRole, SharedUiMesh, SizeBox, Slider, SliderHandleShape,
     SliderMark, SliderOrientation, SliderResponse, SliderStyle, SliderTooltipVisibility, Splitter,
     SplitterCollapseIconMode, SplitterError, SplitterOrientation, SplitterPanel,
-    SplitterPanelConfig, SplitterSize, SplitterStyle, Switch, SwitchEvent, SwitchSize, SwitchStyle,
-    TabBarVisibility, TabEvent, TabId, TabPage, TabStyle, TabView, Text, TextEditState, TextInput,
+    SplitterPanelConfig, SplitterSize, SplitterStyle, Spinner, SpinnerSize, SpinnerStyle, Switch,
+    SwitchEvent, SwitchSize, SwitchStyle, TabBarVisibility, TabEvent, TabId, TabPage, TabStyle,
+    TabView, Tag, TagStyle, TagTone, Text, TextEditState, TextInput,
     TextInputCountMode, TextInputEvent, TextInputSize, TextInputStatus, TextInputStyle,
     TextInputVariant, TextStyle, ThemedMarker, Tooltip, TooltipPlacement, TooltipStyle,
     TooltipTrigger, TreeNode, TreeNodeIcon, TreeNodeId, TreeView, TreeViewEvent, TreeViewState,

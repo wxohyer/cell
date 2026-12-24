@@ -98,6 +98,21 @@ impl UiFilterLayer {
         self.bounds = Rect::from_min_max(self.bounds.min + delta, self.bounds.max + delta);
         self
     }
+
+    pub fn scale_xy_translate(mut self, delta: Vec2, scale: Vec2) -> Self {
+        self.bounds = Rect::from_min_max(
+            Vec2::new(
+                self.bounds.min.x * scale.x + delta.x,
+                self.bounds.min.y * scale.y + delta.y,
+            ),
+            Vec2::new(
+                self.bounds.max.x * scale.x + delta.x,
+                self.bounds.max.y * scale.y + delta.y,
+            ),
+        );
+        self.padding *= (scale.x * scale.y).sqrt();
+        self
+    }
 }
 
 /// 一处背景快照抓取请求（Phase 3 `BackgroundBlur` / `Glass`）。
@@ -125,6 +140,21 @@ impl UiBackdropRequest {
 
     pub fn translate(mut self, delta: Vec2) -> Self {
         self.bounds = Rect::from_min_max(self.bounds.min + delta, self.bounds.max + delta);
+        self
+    }
+
+    pub fn scale_xy_translate(mut self, delta: Vec2, scale: Vec2) -> Self {
+        self.bounds = Rect::from_min_max(
+            Vec2::new(
+                self.bounds.min.x * scale.x + delta.x,
+                self.bounds.min.y * scale.y + delta.y,
+            ),
+            Vec2::new(
+                self.bounds.max.x * scale.x + delta.x,
+                self.bounds.max.y * scale.y + delta.y,
+            ),
+        );
+        self.max_blur_px *= (scale.x * scale.y).sqrt();
         self
     }
 }

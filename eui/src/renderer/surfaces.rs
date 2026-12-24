@@ -265,9 +265,13 @@ impl<'a> Renderer<'a> {
             .take()
             .expect("active surface paint");
         self.surface_replacements = parent_replacements;
-        let direct =
-            self.builder
-                .split_since(start.vertex_start, start.index_start, start.glyph_start);
+        let direct = self.builder.split_since_with_effects(
+            start.vertex_start,
+            start.index_start,
+            start.glyph_start,
+            start.filter_layer_start,
+            start.backdrop_request_start,
+        );
         let overlay = if registration.exported
             && self.imported_surfaces.is_none()
             && let Some(paint) = self.surface_overlays
@@ -427,15 +431,19 @@ impl<'a> Renderer<'a> {
             vertex_start: self.builder.vertex_count(),
             index_start: self.builder.index_count(),
             glyph_start: self.builder.glyph_count(),
+            filter_layer_start: self.builder.filter_layer_count(),
+            backdrop_request_start: self.builder.backdrop_request_count(),
         }
     }
 
     /// 从本构建器移出捕获起点后的几何，并按当前图集版本完成采样坐标。
     pub fn end_capture(&mut self, capture: RenderCapture) -> UiMesh {
-        let mesh = self.builder.split_since(
+        let mesh = self.builder.split_since_with_effects(
             capture.vertex_start,
             capture.index_start,
             capture.glyph_start,
+            capture.filter_layer_start,
+            capture.backdrop_request_start,
         );
         if self.font_error().is_some() {
             return self.rejected_capture();
@@ -494,6 +502,11 @@ impl<'a> Renderer<'a> {
             capture.glyph_start,
             delta,
             Some(destination_clip),
+        );
+        self.builder.translate_effects_since(
+            capture.filter_layer_start,
+            capture.backdrop_request_start,
+            delta,
         );
         self.transform_replacements(replacements, delta, 1.0, destination_clip);
         self.clip_stack.pop();
@@ -611,6 +624,12 @@ impl<'a> Renderer<'a> {
             }
             return Err(invalid(reason));
         }
+        self.builder.scale_xy_translate_effects_since(
+            capture.filter_layer_start,
+            capture.backdrop_request_start,
+            delta,
+            Vec2::splat(scale),
+        );
         self.transform_replacements(replacements, delta, scale, destination_clip);
         Ok(())
     }
@@ -695,6 +714,12 @@ impl<'a> Renderer<'a> {
             }
             return Err(invalid(reason));
         }
+        self.builder.scale_xy_translate_effects_since(
+            capture.filter_layer_start,
+            capture.backdrop_request_start,
+            delta,
+            scale,
+        );
         self.transform_replacements_xy(replacements, delta, scale, destination_clip);
         Ok(())
     }

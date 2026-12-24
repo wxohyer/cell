@@ -1000,4 +1000,67 @@ impl crate::widgets::widget::WidgetSurface for MeasureProbe {
             "expected mutex error, got: {err}"
         );
     }
+
+    #[test]
+    fn scroll_translation_and_capture_split_keep_backdrop_and_filter_bounds_synced() {
+        let mut font = crate::FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        let viewport = Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(800.0, 600.0));
+        let delta = Vec2::new(0.0, -180.0);
+        let card = Rect::from_min_max(Vec2::new(100.0, 300.0), Vec2::new(300.0, 420.0));
+
+        let glass_effects = crate::SurfaceEffects::default()
+            .with_layer_blur(Some(crate::BlurEffect::Uniform { radius: 10.0 }))
+            .with_backdrop(Some(crate::BackdropEffect::Glass {
+                refraction: 0.7,
+                depth: 0.5,
+                dispersion: 0.4,
+                frost: 0.1,
+                angle_deg: 315.0,
+            }));
+
+        renderer.render_translated_clipped(viewport, delta, |r| {
+            let cap = r.begin_capture();
+            let fid = r.begin_filter_layer(card, crate::BlurEffect::Uniform { radius: 10.0 });
+            r.draw_rounded_surface(
+                card,
+                CornerRadii::same(20.0),
+                Some(Color32::from_rgba_unmultiplied(255, 255, 255, 36)),
+                None,
+                None,
+                Some(glass_effects),
+            );
+            if let Some(id) = fid {
+                r.end_filter_layer(id);
+            }
+            let captured = r.end_capture(cap);
+            assert_eq!(captured.filter_layers.len(), 1);
+            assert_eq!(captured.backdrop_requests.len(), 1);
+            assert!(
+                captured
+                    .draw_ranges
+                    .iter()
+                    .any(|range| range.kind == cell_graphics::UiDrawKind::BackdropSnapshot)
+            );
+            assert!(
+                captured
+                    .draw_ranges
+                    .iter()
+                    .any(|range| range.kind == cell_graphics::UiDrawKind::BeginFilterLayer)
+            );
+            r.draw_mesh(&captured).unwrap();
+        });
+
+        let mesh = renderer.into_mesh();
+        assert_eq!(mesh.filter_layers.len(), 1);
+        assert_eq!(mesh.backdrop_requests.len(), 1);
+        assert_eq!(mesh.filter_layers[0].bounds.min.y, card.min.y + delta.y);
+        assert_eq!(mesh.filter_layers[0].bounds.max.y, card.max.y + delta.y);
+        assert!(
+            mesh.backdrop_requests[0].bounds.min.y <= card.min.y + delta.y + 0.01
+                && mesh.backdrop_requests[0].bounds.max.y >= card.max.y + delta.y - 0.01,
+            "backdrop bounds must translate with card on scroll: {:?}",
+            mesh.backdrop_requests[0].bounds
+        );
+    }
 }

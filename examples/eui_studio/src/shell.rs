@@ -709,7 +709,7 @@ impl EuiStudio {
             "euler" => r"e^{i\pi} + 1 = 0",
             "quadratic" => r"x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}",
             "aligned" => r"\begin{aligned}y&=x^2-2x-3\\&=(x-1)^2-4\\&=(x+1)(x-3)\end{aligned}",
-            "matrix" => r"\begin{pmatrix}1 & 0\\0 & 1\end{pmatrix}\begin{pmatrix}x\\y\end{pmatrix}",
+            "cases" => r"f(x)=\begin{cases}x^2&x\geq0\\-x&x<0\end{cases}",
             "error" => r"x=\frac{1}{",
             _ => return false,
         };

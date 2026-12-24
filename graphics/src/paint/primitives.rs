@@ -353,6 +353,59 @@ impl UiMeshBuilder {
         self.mesh.glyphs.len()
     }
 
+    pub fn filter_layer_count(&self) -> usize {
+        self.mesh.filter_layers.len()
+    }
+
+    pub fn backdrop_request_count(&self) -> usize {
+        self.mesh.backdrop_requests.len()
+    }
+
+    /// Translates `filter_layers` and `backdrop_requests` appended after the
+    /// supplied checkpoints so `LayerBlur` / `BackgroundBlur` / `Glass` bounds
+    /// stay locked to their host widgets during scroll/translate passes.
+    pub fn translate_effects_since(
+        &mut self,
+        filter_layer_start: usize,
+        backdrop_request_start: usize,
+        delta: Vec2,
+    ) {
+        if delta.length_squared() <= f32::EPSILON {
+            return;
+        }
+        if filter_layer_start < self.mesh.filter_layers.len() {
+            for layer in &mut self.mesh.filter_layers[filter_layer_start..] {
+                *layer = layer.translate(delta);
+            }
+        }
+        if backdrop_request_start < self.mesh.backdrop_requests.len() {
+            for req in &mut self.mesh.backdrop_requests[backdrop_request_start..] {
+                *req = req.translate(delta);
+            }
+        }
+    }
+
+    /// Scales and translates `filter_layers` and `backdrop_requests` appended
+    /// after the supplied checkpoints to match transformed vertex geometry.
+    pub fn scale_xy_translate_effects_since(
+        &mut self,
+        filter_layer_start: usize,
+        backdrop_request_start: usize,
+        delta: Vec2,
+        scale: Vec2,
+    ) {
+        if filter_layer_start < self.mesh.filter_layers.len() {
+            for layer in &mut self.mesh.filter_layers[filter_layer_start..] {
+                *layer = layer.scale_xy_translate(delta, scale);
+            }
+        }
+        if backdrop_request_start < self.mesh.backdrop_requests.len() {
+            for req in &mut self.mesh.backdrop_requests[backdrop_request_start..] {
+                *req = req.scale_xy_translate(delta, scale);
+            }
+        }
+    }
+
     /// Translates geometry appended after the supplied checkpoints without
     /// rebuilding or re-tessellating it. Source clips move with the subtree and
     /// are intersected with `destination_clip` in final paint coordinates.
@@ -528,13 +581,38 @@ impl UiMeshBuilder {
         index_start: usize,
         glyph_start: usize,
     ) -> UiMesh {
+        let filter_start = self.mesh.filter_layers.len();
+        let backdrop_start = self.mesh.backdrop_requests.len();
+        self.split_since_with_effects(
+            vertex_start,
+            index_start,
+            glyph_start,
+            filter_start,
+            backdrop_start,
+        )
+    }
+
+    /// Splits appended geometry, glyphs, filter layers, and backdrop snapshot
+    /// barriers from the supplied checkpoints into a standalone [`UiMesh`].
+    pub fn split_since_with_effects(
+        &mut self,
+        vertex_start: usize,
+        index_start: usize,
+        glyph_start: usize,
+        filter_layer_start: usize,
+        backdrop_request_start: usize,
+    ) -> UiMesh {
         debug_assert!(vertex_start <= self.mesh.vertices.len());
         debug_assert!(index_start <= self.mesh.indices.len());
         debug_assert!(glyph_start <= self.mesh.glyphs.len());
+        debug_assert!(filter_layer_start <= self.mesh.filter_layers.len());
+        debug_assert!(backdrop_request_start <= self.mesh.backdrop_requests.len());
 
         let vertices = self.mesh.vertices.split_off(vertex_start);
         let mut indices = self.mesh.indices.split_off(index_start);
         let glyphs = self.mesh.glyphs.split_off(glyph_start);
+        let filter_layers = self.mesh.filter_layers.split_off(filter_layer_start);
+        let backdrop_requests = self.mesh.backdrop_requests.split_off(backdrop_request_start);
         let primitive_split = {
             let index_threshold = index_start as u32;
             self.mesh
@@ -561,10 +639,27 @@ impl UiMeshBuilder {
         let mut split_draw_ranges = Vec::new();
         for range in self.mesh.draw_ranges.drain(..) {
             match range.kind {
-                UiDrawKind::BeginFilterLayer
-                | UiDrawKind::EndFilterLayer
-                | UiDrawKind::BackdropSnapshot => {
-                    retained_draw_ranges.push(range);
+                UiDrawKind::BeginFilterLayer | UiDrawKind::EndFilterLayer => {
+                    let threshold = filter_layer_start as u32;
+                    if range.start < threshold {
+                        retained_draw_ranges.push(range);
+                    } else {
+                        split_draw_ranges.push(UiDrawRange {
+                            start: range.start - threshold,
+                            ..range
+                        });
+                    }
+                }
+                UiDrawKind::BackdropSnapshot => {
+                    let threshold = backdrop_request_start as u32;
+                    if range.start < threshold {
+                        retained_draw_ranges.push(range);
+                    } else {
+                        split_draw_ranges.push(UiDrawRange {
+                            start: range.start - threshold,
+                            ..range
+                        });
+                    }
                 }
                 UiDrawKind::Geometry | UiDrawKind::Glyph => {
                     let threshold = match range.kind {
@@ -609,8 +704,8 @@ impl UiMeshBuilder {
             image_mapping: self.mesh.image_mapping,
             post_process: Default::default(),
             effect_params: self.mesh.effect_params.clone(),
-            filter_layers: Vec::new(),
-            backdrop_requests: Vec::new(),
+            filter_layers,
+            backdrop_requests,
         };
         self.mesh.compact_paint_images();
         self.mesh.compact_effect_params();

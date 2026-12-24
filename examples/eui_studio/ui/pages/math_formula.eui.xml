@@ -28,7 +28,7 @@
               <Button type="default" size="small" text="欧拉恒等式" on-click="demo:formula:euler"/>
               <Button type="default" size="small" text="求根公式" on-click="demo:formula:quadratic"/>
               <Button type="default" size="small" text="对齐方程组" on-click="demo:formula:aligned"/>
-              <Button type="default" size="small" text="矩阵" on-click="demo:formula:matrix"/>
+              <Button type="default" size="small" text="分段函数" on-click="demo:formula:cases"/>
               <Button type="default" size="small" danger="true" text="语法错误样本" on-click="demo:formula:error"/>
             </WrapBox>
             <TextInput class="input-demo-wide" placeholder="输入 LaTeX 公式源码..." bind="demo.lab.formula"/>
@@ -48,13 +48,19 @@
         <SizeBox class="demo-card-wrap">
           <Frame class="demo-card">
             <VBox class="demo-card-inner">
-              <Label class="demo-card-title" text="块级公式 Display"/>
-              <Frame class="demo-dock-center">
-                <MathFormula math-style="display" text="\sum_{n=1}^{\infty}\frac{1}{n^2}=\frac{\pi^2}{6}"/>
-              </Frame>
-              <Frame class="demo-dock-center">
-                <MathFormula math-style="display" text="\begin{aligned}y&amp;=x^2-2x-3\\&amp;=(x-1)^2-4\\&amp;=(x+1)(x-3)\end{aligned}"/>
-              </Frame>
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="块级公式 Display"/>
+                <Label class="demo-card-desc" text="支持求和、对齐方程组（aligned）与分段函数（cases）。"/>
+              </VBox>
+              <Divider orientation="horizontal"/>
+              <VBox class="demo-stage">
+                <Frame class="demo-dock-center">
+                  <MathFormula math-style="display" text="\sum_{n=1}^{\infty}\frac{1}{n^2}=\frac{\pi^2}{6}"/>
+                </Frame>
+                <Frame class="demo-dock-center">
+                  <MathFormula math-style="display" text="\begin{aligned}y&amp;=x^2-2x-3\\&amp;=(x-1)^2-4\\&amp;=(x+1)(x-3)\end{aligned}"/>
+                </Frame>
+              </VBox>
             </VBox>
           </Frame>
         </SizeBox>
@@ -62,7 +68,11 @@
         <SizeBox class="demo-card-wrap">
           <Frame class="demo-card">
             <VBox class="demo-card-inner">
-              <Label class="demo-card-title" text="行内公式 Text"/>
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="行内公式 Text"/>
+                <Label class="demo-card-desc" text="适合与正文或标签混排的紧凑公式排版。"/>
+              </VBox>
+              <Divider orientation="horizontal"/>
               <VBox class="demo-stage">
                 <HBox class="demo-row">
                   <Label class="muted-text" text="质能方程："/>

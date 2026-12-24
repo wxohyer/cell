@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<DockPanel class="root" padding="0">
+  <Top size="56">
+    <Frame class="bar"><DockPanel class="toolbar">
+      <Left size="300"><VBox class="brand-col">
+        <Label class="brand" text="UI 特效实验室"/>
+        <Label class="small" bind="hint"/>
+      </VBox></Left>
+      <Right size="430"><HBox class="tools">
+        <Button id="theme" class="btn" text="明暗主题" on-click="theme"/>
+        <Button id="art" class="btn wide" on-click="art"/>
+        <Button id="copy" class="btn wide" text="复制参数 JSON" on-click="copy"/>
+      </HBox></Right>
+      <Center><Label class="effect-title" bind="effectName"/></Center>
+    </DockPanel></Frame>
+  </Top>
+  <Bottom size="34">
+    <Frame class="bar"><DockPanel class="status">
+      <Right size="360"><Label class="small" text="拖放 PNG/JPG 到窗口替换卡面 · 空格触发 · R 复位"/></Right>
+      <Center><Label class="notice" bind="notice"/></Center>
+    </DockPanel></Frame>
+  </Bottom>
+  <Left size="196">
+    <Frame class="side"><VBox class="panel">
+      <Label class="heading" text="特效"/>
+      <Button id="fx0" class="fx" text="1 果冻边缘" on-click="effect:0"/>
+      <Button id="fx1" class="fx" text="2 软体惯性" on-click="effect:1"/>
+      <Button id="fx2" class="fx" text="3 节点画布回弹" on-click="effect:2"/>
+      <Button id="fx3" class="fx" text="4 拽角吸入" on-click="effect:3"/>
+      <Button id="fx4" class="fx" text="5 揉纸删除" on-click="effect:4"/>
+      <Button id="fx5" class="fx" text="6 滑动消散" on-click="effect:5"/>
+      <Button id="fx6" class="fx" text="7 消解" on-click="effect:6"/>
+      <Button id="fx7" class="fx" text="8 灰飞烟灭" on-click="effect:7"/>
+      <Button id="fx8" class="fx" text="9 揉纸 demo 版" on-click="effect:8"/>
+      <Button id="fx9" class="fx" text="0 揉团消解" on-click="effect:9"/>
+    </VBox></Frame>
+  </Left>
+  <Right size="300">
+    <Frame class="side"><ScrollView class="scroll" padding="0" horizontal-scroll="false">
+      <VBox class="panel">
+        <Label class="heading" text="参数"/>
+        <Visibility id="row0" state="visible"><VBox class="section">
+          <HBox><Label class="key" bind="p0Name"/><Label class="value" bind="p0Text"/></HBox>
+          <Slider id="p0" class="slider" min="0" max="1" value="0"/>
+          <Label class="note" bind="p0Note"/>
+        </VBox></Visibility>
+        <Visibility id="row1" state="visible"><VBox class="section">
+          <HBox><Label class="key" bind="p1Name"/><Label class="value" bind="p1Text"/></HBox>
+          <Slider id="p1" class="slider" min="0" max="1" value="0"/>
+          <Label class="note" bind="p1Note"/>
+        </VBox></Visibility>
+        <Visibility id="row2" state="visible"><VBox class="section">
+          <HBox><Label class="key" bind="p2Name"/><Label class="value" bind="p2Text"/></HBox>
+          <Slider id="p2" class="slider" min="0" max="1" value="0"/>
+          <Label class="note" bind="p2Note"/>
+        </VBox></Visibility>
+        <Visibility id="row3" state="visible"><VBox class="section">
+          <HBox><Label class="key" bind="p3Name"/><Label class="value" bind="p3Text"/></HBox>
+          <Slider id="p3" class="slider" min="0" max="1" value="0"/>
+          <Label class="note" bind="p3Note"/>
+        </VBox></Visibility>
+        <Visibility id="row4" state="visible"><VBox class="section">
+          <HBox><Label class="key" bind="p4Name"/><Label class="value" bind="p4Text"/></HBox>
+          <Slider id="p4" class="slider" min="0" max="1" value="0"/>
+          <Label class="note" bind="p4Note"/>
+        </VBox></Visibility>
+        <Visibility id="row5" state="visible"><VBox class="section">
+          <HBox><Label class="key" bind="p5Name"/><Label class="value" bind="p5Text"/></HBox>
+          <Slider id="p5" class="slider" min="0" max="1" value="0"/>
+          <Label class="note" bind="p5Note"/>
+        </VBox></Visibility>
+        <Visibility id="row6" state="visible"><VBox class="section">
+          <HBox><Label class="key" bind="p6Name"/><Label class="value" bind="p6Text"/></HBox>
+          <Slider id="p6" class="slider" min="0" max="1" value="0"/>
+          <Label class="note" bind="p6Note"/>
+        </VBox></Visibility>
+        <Visibility id="row7" state="visible"><VBox class="section">
+          <HBox><Label class="key" bind="p7Name"/><Label class="value" bind="p7Text"/></HBox>
+          <Slider id="p7" class="slider" min="0" max="1" value="0"/>
+          <Label class="note" bind="p7Note"/>
+        </VBox></Visibility>
+        <Visibility id="row8" state="visible"><VBox class="section">
+          <HBox><Label class="key" bind="p8Name"/><Label class="value" bind="p8Text"/></HBox>
+          <Slider id="p8" class="slider" min="0" max="1" value="0"/>
+          <Label class="note" bind="p8Note"/>
+        </VBox></Visibility>
+        <Visibility id="row9" state="visible"><VBox class="section">
+          <HBox><Label class="key" bind="p9Name"/><Label class="value" bind="p9Text"/></HBox>
+          <Slider id="p9" class="slider" min="0" max="1" value="0"/>
+          <Label class="note" bind="p9Note"/>
+        </VBox></Visibility>
+        <Visibility id="row10" state="visible"><VBox class="section">
+          <HBox><Label class="key" bind="p10Name"/><Label class="value" bind="p10Text"/></HBox>
+          <Slider id="p10" class="slider" min="0" max="1" value="0"/>
+          <Label class="note" bind="p10Note"/>
+        </VBox></Visibility>
+        <Visibility id="row11" state="visible"><VBox class="section">
+          <HBox><Label class="key" bind="p11Name"/><Label class="value" bind="p11Text"/></HBox>
+          <Slider id="p11" class="slider" min="0" max="1" value="0"/>
+          <Label class="note" bind="p11Note"/>
+        </VBox></Visibility>
+        <Visibility id="row12" state="visible"><VBox class="section">
+          <HBox><Label class="key" bind="p12Name"/><Label class="value" bind="p12Text"/></HBox>
+          <Slider id="p12" class="slider" min="0" max="1" value="0"/>
+          <Label class="note" bind="p12Note"/>
+        </VBox></Visibility>
+        <Visibility id="row13" state="visible"><VBox class="section">
+          <HBox><Label class="key" bind="p13Name"/><Label class="value" bind="p13Text"/></HBox>
+          <Slider id="p13" class="slider" min="0" max="1" value="0"/>
+          <Label class="note" bind="p13Note"/>
+        </VBox></Visibility>
+        <Visibility id="row14" state="visible"><VBox class="section">
+          <HBox><Label class="key" bind="p14Name"/><Label class="value" bind="p14Text"/></HBox>
+          <Slider id="p14" class="slider" min="0" max="1" value="0"/>
+          <Label class="note" bind="p14Note"/>
+        </VBox></Visibility>
+        <Visibility id="row15" state="visible"><VBox class="section">
+          <HBox><Label class="key" bind="p15Name"/><Label class="value" bind="p15Text"/></HBox>
+          <Slider id="p15" class="slider" min="0" max="1" value="0"/>
+          <Label class="note" bind="p15Note"/>
+        </VBox></Visibility>
+        <Visibility id="progress-row" state="visible"><VBox class="section">
+          <HBox><Label class="key" text="进度"/><Label class="value" bind="progressText"/></HBox>
+          <Slider id="progress" class="slider" min="0" max="1" value="0"/>
+        </VBox></Visibility>
+        <HBox class="tools">
+          <Button id="trigger" class="btn main" text="触发" on-click="trigger"/>
+          <Button id="reset" class="btn" text="复位" on-click="reset"/>
+        </HBox>
+        <Label class="small" text="参数即时生效，滑杆下方为注释。复制 JSON（英文 key）可贴回代码定版。"/>
+        <Label class="small" bind="imageName"/>
+      </VBox>
+    </ScrollView></Frame>
+  </Right>
+  <Center><ImageViewport id="viewport" alt="UI 特效舞台，拖动卡片、点击戳击、快速甩出"/></Center>
+</DockPanel>

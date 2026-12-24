@@ -180,10 +180,14 @@ impl UiMeshRenderer {
         let (max_w, max_h) = self.max_effect_crop_physical_size(physical_size);
         let device = ctx.device();
         let format = self.target_format;
+        let has_filters = !self.filter_layers.is_empty();
         let blur = self
             .blur_pipeline
             .get_or_insert_with(|| DualKawaseBlur::new(device, format));
         blur.ensure_main_rt(device, &self.scope, physical_size)?;
+        if has_filters {
+            blur.ensure_filter_src(device, &self.scope, physical_size)?;
+        }
         blur.ensure_pyramid(device, &self.scope, (max_w, max_h), tier)?;
         blur.pin_all(pins)?;
         if !self.backdrop_requests.is_empty() && self.backdrop_renderer.is_none() {
@@ -603,12 +607,12 @@ impl UiMeshRenderer {
             match *step {
                 mesh_compile::CompiledEffectStep::Draw { start, end } => {
                     if active_filter.is_some()
-                        && let Some(src) = &blur.src
+                        && let Some(filter_src) = &blur.filter_src
                     {
                         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                             label: Some("render.ui.filter_layer.draw"),
                             color_attachments: &[Some(RenderPassColorAttachment {
-                                view: &src.view,
+                                view: &filter_src.view,
                                 resolve_target: None,
                                 depth_slice: None,
                                 ops: wgpu::Operations {
@@ -652,12 +656,12 @@ impl UiMeshRenderer {
                 mesh_compile::CompiledEffectStep::BeginFilter { layer_index } => {
                     if active_filter.is_none()
                         && layer_index < self.filter_layers.len()
-                        && let Some(src) = &blur.src
+                        && let Some(filter_src) = &blur.filter_src
                     {
                         let _pass = encoder.begin_render_pass(&RenderPassDescriptor {
                             label: Some("render.ui.filter_layer.clear"),
                             color_attachments: &[Some(RenderPassColorAttachment {
-                                view: &src.view,
+                                view: &filter_src.view,
                                 resolve_target: None,
                                 depth_slice: None,
                                 ops: wgpu::Operations {
@@ -684,9 +688,18 @@ impl UiMeshRenderer {
                     };
                     if close {
                         active_filter = None;
-                        if let Some(layer) = self.filter_layers.get(layer_index) {
+                        if let (Some(layer), Some(filter_src)) =
+                            (self.filter_layers.get(layer_index), &blur.filter_src)
+                        {
                             let max_r = layer.blur.max_radius();
-                            blur.encode_pyramid(device, encoder, (max_r * 0.12).clamp(0.75, 3.0));
+                            blur.encode_pyramid_from(
+                                device,
+                                encoder,
+                                &filter_src.view,
+                                filter_src.size,
+                                [1.0, 1.0],
+                                (max_r * 0.14).clamp(0.75, 3.5),
+                            );
                             let (mode, start_r, end_r, angle_rad) = match layer.blur {
                                 cell_graphics::UiFilterBlur::Uniform { radius } => {
                                     (0.0, radius, radius, 0.0)
@@ -716,11 +729,25 @@ impl UiMeshRenderer {
                                 });
                                 cleared = true;
                             }
+                            let pad = (max_r * 1.5).max(2.0);
+                            let min_x = ((layer.bounds.min.x - pad + self.translation.x) * sx
+                                / phys_w as f32)
+                                .clamp(0.0, 1.0);
+                            let min_y = ((layer.bounds.min.y - pad + self.translation.y) * sy
+                                / phys_h as f32)
+                                .clamp(0.0, 1.0);
+                            let max_x = ((layer.bounds.max.x + pad + self.translation.x) * sx
+                                / phys_w as f32)
+                                .clamp(min_x, 1.0);
+                            let max_y = ((layer.bounds.max.y + pad + self.translation.y) * sy
+                                / phys_h as f32)
+                                .clamp(min_y, 1.0);
                             blur.encode_composite_layer(
                                 device,
                                 encoder,
+                                &filter_src.view,
                                 &main_rt.view,
-                                [0.0, 0.0, 1.0, 1.0],
+                                [min_x, min_y, (max_x - min_x).max(0.001), (max_y - min_y).max(0.001)],
                                 mode,
                                 start_r,
                                 end_r,
@@ -760,6 +787,8 @@ impl UiMeshRenderer {
                         let (cx, cy, cw, ch) = clamp_crop(req.bounds);
                         let copy_w = cw.min(src.size.0);
                         let copy_h = ch.min(src.size.1);
+                        let valid_u = copy_w as f32 / src.size.0.max(1) as f32;
+                        let valid_v = copy_h as f32 / src.size.1.max(1) as f32;
                         encoder.copy_texture_to_texture(
                             wgpu::TexelCopyTextureInfo {
                                 texture: &main_rt.texture,
@@ -780,7 +809,14 @@ impl UiMeshRenderer {
                             },
                         );
                         let blur_scale = (req.max_blur_px * 0.1).clamp(0.75, 3.0);
-                        blur.encode_pyramid(device, encoder, blur_scale);
+                        blur.encode_pyramid_from(
+                            device,
+                            encoder,
+                            &src.view,
+                            src.size,
+                            [valid_u, valid_v],
+                            blur_scale,
+                        );
                         let tier_f = match self.quality_governor.effective_tier() {
                             EffectiveQualityTier::Full => 0.0,
                             EffectiveQualityTier::Fast => 1.0,
@@ -794,6 +830,7 @@ impl UiMeshRenderer {
                                 src.size.1.max(1) as f32,
                             ],
                             params: [tier_f, req.max_blur_px.max(1.0), dpr, 0.0],
+                            uv_bounds: [valid_u, valid_v, 0.0, 0.0],
                         };
                         let (_buf, bg) = bd_renderer.create_bind_group(
                             device, &uniform, &src.view, &m1.view, &m2.view, &m3.view,
@@ -805,10 +842,17 @@ impl UiMeshRenderer {
                     if let (Some(bd_renderer), Some((_, bg))) =
                         (&self.backdrop_renderer, &active_backdrop)
                     {
+                        let target_view = if active_filter.is_some()
+                            && let Some(filter_src) = &blur.filter_src
+                        {
+                            &filter_src.view
+                        } else {
+                            &main_rt.view
+                        };
                         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                             label: Some("render.ui.effects.backdrop_draw"),
                             color_attachments: &[Some(RenderPassColorAttachment {
-                                view: &main_rt.view,
+                                view: target_view,
                                 resolve_target: None,
                                 depth_slice: None,
                                 ops: wgpu::Operations {

@@ -10,10 +10,12 @@ struct ScreenUniform {
 };
 
 struct BackdropUniform {
-    // (crop_origin_x_px, crop_origin_y_px, crop_width_px, crop_height_px)
+    // (crop_origin_x_px, crop_origin_y_px, src_tex_width_px, src_tex_height_px)
     crop_rect_px: vec4<f32>,
     // (quality_tier: 0=Full, 1=Fast, 2=Minimal; max_blur_px; dpr; reserved)
     params: vec4<f32>,
+    // (valid_max_u, valid_max_v, 0, 0) matching the copied sub-rect inside backdrop_src
+    uv_bounds: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -124,7 +126,8 @@ fn rounded_box_normal(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> v
 }
 
 fn sample_pyramid(uv: vec2<f32>, level: f32) -> vec4<f32> {
-    let c_uv = clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0));
+    let max_uv = max(u_bd.uv_bounds.xy, vec2<f32>(0.001));
+    let c_uv = clamp(uv, vec2<f32>(0.0), max_uv);
     let clamped = clamp(level, 0.0, 3.0);
     let c0 = textureSampleLevel(backdrop_src, linear_sampler, c_uv, 0.0);
     let c1 = textureSampleLevel(backdrop_mip1, linear_sampler, c_uv, 0.0);
@@ -222,16 +225,15 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
     let bevel_width = max(6.0, depth * min_dim * 0.42);
     let refract_px = refraction * (10.0 + depth * 34.0) * dpr;
 
-    var normal = rounded_box_normal(input.uv, half_size, radii);
-    var lens_t = 0.08;
-    if (edge_dist < bevel_width) {
-        let u = 1.0 - edge_dist / bevel_width;
-        lens_t = u * u * (2.2 - 1.2 * u);
-    } else {
-        normal = (input.uv / max(half_size, vec2<f32>(1.0))) * 0.5;
-    }
-
-    let disp_uv = (-normal * lens_t * refract_px) / crop_size;
+    let edge_normal = rounded_box_normal(input.uv, half_size, radii);
+    let bevel_u = clamp(1.0 - edge_dist / bevel_width, 0.0, 1.0);
+    // Smooth continuous meniscus curve: zero at bevel_width (no hard crease/seam), steep at outer rim.
+    let lens_t = bevel_u * bevel_u * (3.0 - 2.0 * bevel_u) * 0.92;
+    let bevel_disp = -edge_normal * lens_t * refract_px;
+    // Gentle continuous center lens curvature across the interior.
+    let center_disp = -(input.uv / max(half_size, vec2<f32>(1.0))) * (refraction * 4.5 * dpr);
+    let disp_uv = (bevel_disp + center_disp * (1.0 - bevel_u)) / crop_size;
+    let normal = edge_normal;
     let mip_level = frost * 3.0;
     var glass_rgb = sample_pyramid(crop_uv + disp_uv, mip_level).rgb;
 

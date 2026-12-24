@@ -647,3 +647,12 @@ Label { font-family: system-ui, sans-serif; }
 .drawer-body { padding: 18 20; spacing: 14; background: token(color.surface); border-color: none; }
 .code-box { padding: 12 14; background: token(color.field); border-color: token(color.border); border-width: 1; corner-radius: 8; }
 .code-text { font-size: 12; font-family: monospace; color: token(color.text); }
+
+/* ── BorderBeam Sample Host Cards (visible border matching ui_showcase) ──── */
+.beam-host { padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 10; }
+.beam-host-sm { padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 8; }
+.beam-host-w2 { padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 2; corner-radius: 8; }
+.beam-host-w4 { padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 4; corner-radius: 8; }
+.beam-host-r24 { padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 24; }
+.beam-host-sq { padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 0; }
+.beam-content { padding: 16 18; spacing: 6; background: none; border-color: none; }

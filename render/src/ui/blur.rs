@@ -232,8 +232,10 @@ pub(super) struct DualKawaseBlur {
     up_pipeline: RenderPipeline,
     composite_pipeline: RenderPipeline,
     blit_pipeline: RenderPipeline,
-    /// 供 `LayerBlur` / `Backdrop` 复用的源与 3 级金字塔。
+    /// 供 `BackdropSnapshot` 复用的源与 3 级金字塔。
     pub src: Option<EffectTexture>,
+    /// 供 `FilterLayer`（`BeginFilter`/`EndFilter`）独占使用的离屏源，防止内部 `CaptureBackdrop` 互相覆盖。
+    pub filter_src: Option<EffectTexture>,
     pub mip1: Option<EffectTexture>,
     pub mip2: Option<EffectTexture>,
     pub mip3: Option<EffectTexture>,
@@ -338,6 +340,7 @@ impl DualKawaseBlur {
             ),
             blit_pipeline: make_pipeline("render.ui.blur.blit", "vs_fullscreen", "fs_blit", None),
             src: None,
+            filter_src: None,
             mip1: None,
             mip2: None,
             mip3: None,
@@ -366,6 +369,25 @@ impl DualKawaseBlur {
             TextureUsages::RENDER_ATTACHMENT
                 | TextureUsages::TEXTURE_BINDING
                 | TextureUsages::COPY_SRC,
+        )?;
+        Ok(())
+    }
+
+    /// 仅当帧内存在 `FilterLayer` 时分配，避免与 `CaptureBackdrop` 抢占同一张 `src` 纹理。
+    pub fn ensure_filter_src(
+        &mut self,
+        device: &wgpu::Device,
+        scope: &UiResourceScope,
+        size: (u32, u32),
+    ) -> Result<(), ResourceBudgetError> {
+        EffectTexture::ensure(
+            &mut self.filter_src,
+            device,
+            scope,
+            "render.ui.effects.filter_src",
+            size,
+            self.format,
+            TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
         )?;
         Ok(())
     }
@@ -427,9 +449,16 @@ impl DualKawaseBlur {
     }
 
     pub fn pin_all(&self, pins: &mut FramePins) -> Result<(), ResourceBudgetError> {
-        for slot in [&self.main_rt, &self.src, &self.mip1, &self.mip2, &self.mip3]
-            .into_iter()
-            .flatten()
+        for slot in [
+            &self.main_rt,
+            &self.src,
+            &self.filter_src,
+            &self.mip1,
+            &self.mip2,
+            &self.mip3,
+        ]
+        .into_iter()
+        .flatten()
         {
             slot.pin(pins)?;
         }
@@ -483,21 +512,25 @@ impl DualKawaseBlur {
         (buf, bg)
     }
 
-    /// 编码 `src -> mip1 -> mip2 -> mip3` 的三级 Dual Kawase 降采样模糊金字塔。
-    pub fn encode_pyramid(
+    /// 编码 `src_view -> mip1 -> mip2 -> mip3` 的三级 Dual Kawase 降采样模糊金字塔，
+    /// 并将采样 UV 严格钳位至 `valid_max_uv` 防止子矩形复制外的陈旧像素渗入 mip。
+    pub fn encode_pyramid_from(
         &self,
         device: &wgpu::Device,
         encoder: &mut CommandEncoder,
+        src_view: &TextureView,
+        src_size: (u32, u32),
+        valid_max_uv: [f32; 2],
         blur_scale: f32,
     ) {
-        let (Some(src), Some(m1), Some(m2), Some(m3)) =
-            (&self.src, &self.mip1, &self.mip2, &self.mip3)
-        else {
+        let (Some(m1), Some(m2), Some(m3)) = (&self.mip1, &self.mip2, &self.mip3) else {
             return;
         };
         let offset = blur_scale.clamp(0.5, 4.0);
+        let max_u = valid_max_uv[0].clamp(0.0, 1.0);
+        let max_v = valid_max_uv[1].clamp(0.0, 1.0);
         let steps = [
-            (&src.view, src.size, &m1.view, "render.ui.blur.down1"),
+            (src_view, src_size, &m1.view, "render.ui.blur.down1"),
             (&m1.view, m1.size, &m2.view, "render.ui.blur.down2"),
             (&m2.view, m2.size, &m3.view, "render.ui.blur.down3"),
         ];
@@ -510,7 +543,7 @@ impl DualKawaseBlur {
                     0.0,
                 ],
                 prog_params: [0.0; 4],
-                dst_rect: [0.0, 0.0, 1.0, 1.0],
+                dst_rect: [max_u, max_v, 0.0, 0.0],
             };
             let (_buf, bg) = self.make_bind_group(device, &uniform, in_view, in_view, in_view, in_view);
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
@@ -541,6 +574,7 @@ impl DualKawaseBlur {
         &self,
         device: &wgpu::Device,
         encoder: &mut CommandEncoder,
+        src_view: &TextureView,
         dst_view: &TextureView,
         dst_rect_uv: [f32; 4],
         mode: f32,
@@ -548,9 +582,7 @@ impl DualKawaseBlur {
         end_radius: f32,
         angle_rad: f32,
     ) {
-        let (Some(src), Some(m1), Some(m2), Some(m3)) =
-            (&self.src, &self.mip1, &self.mip2, &self.mip3)
-        else {
+        let (Some(m1), Some(m2), Some(m3)) = (&self.mip1, &self.mip2, &self.mip3) else {
             return;
         };
         let max_radius = start_radius.max(end_radius).max(1.0);
@@ -559,7 +591,7 @@ impl DualKawaseBlur {
             prog_params: [start_radius, end_radius, angle_rad, max_radius],
             dst_rect: dst_rect_uv,
         };
-        let (_buf, bg) = self.make_bind_group(device, &uniform, &src.view, &m1.view, &m2.view, &m3.view);
+        let (_buf, bg) = self.make_bind_group(device, &uniform, src_view, &m1.view, &m2.view, &m3.view);
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             label: Some("render.ui.blur.composite_layer"),
             color_attachments: &[Some(RenderPassColorAttachment {

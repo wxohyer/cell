@@ -297,21 +297,21 @@ fn shade_effect_primitive(
         );
     }
     if (kind > 0.5) {
-        // Woven linen warp/weft
-        let step_px = 6.0;
+        // Woven linen warp/weft with smooth rounded thread shading (no harsh checkerboard).
+        let step_px = 4.0;
         let cell = floor(local_p / step_px);
         let sub = fract(local_p / step_px);
         let parity = cell.x + cell.y - 2.0 * floor((cell.x + cell.y) * 0.5);
         let is_odd = parity > 0.5;
-        let thread = select(
-            select(0.0, 1.0, sub.x > 0.16 && sub.x < 0.84 && sub.y < 0.84),
-            select(0.0, 1.0, sub.y > 0.16 && sub.y < 0.84 && sub.x < 0.84),
-            is_odd,
-        );
-        let base_alpha = 0.2 + roughness * 0.55;
-        let a = thread * select(base_alpha * 0.85, base_alpha, is_odd);
-        let srgb = select(vec3<f32>(0.0), vec3<f32>(1.0), is_odd);
-        return encode_clipped(vec4<f32>(srgb_to_linear(srgb), inside * opacity * a), clip_coverage);
+        let warp_profile = sin(sub.x * 3.14159265);
+        let weft_profile = sin(sub.y * 3.14159265);
+        let cross_len = select(sin(sub.y * 3.14159265), sin(sub.x * 3.14159265), is_odd);
+        let thread = select(warp_profile, weft_profile, is_odd) * (0.45 + 0.55 * cross_len);
+        let fiber = hash21(vec2<i32>(i32(cell.x), i32(cell.y)), 5171u);
+        let tone = select(0.28, 0.82, is_odd) + (fiber - 0.5) * 0.14;
+        let base_alpha = (0.14 + roughness * 0.28) * thread;
+        let srgb = vec3<f32>(clamp(tone, 0.0, 1.0));
+        return encode_clipped(vec4<f32>(srgb_to_linear(srgb), inside * opacity * base_alpha), clip_coverage);
     }
     // Paper grain + organic fiber noise
     let fine = hash21(vec2<i32>(floor(local_p)), 4201u);

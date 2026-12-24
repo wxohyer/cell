@@ -42,6 +42,10 @@
                 <Item key="compact" text="紧凑"/>
               </SegmentedControl>
             </SizeBox>
+
+            <Tooltip title="选择界面元素以检查 (⌘⇧C)" placement="bottom">
+              <Button id="inspect-toggle-btn" class="inspect-toggle-btn" type="default" size="small" icon-ref="cell/editor/select" text="检查" on-click="inspect:toggle"/>
+            </Tooltip>
           </HBox>
         </Frame>
       </Top>
@@ -115,6 +119,34 @@
 
   <!-- 全局轻提示队列 -->
   <Message id="studio-message" class="message-host" duration="3.2" max-count="5" top="68"/>
+
+  <!-- DevTools 元素检查器抽屉（非模态，支持 Inspect It 拾取与节点属性查看） -->
+  <Drawer id="studio-inspector-drawer" title="元素检查器 · Inspector" placement="right" size="380" open="false" mask="false" mask-closable="false" keyboard="false">
+    <VBox class="drawer-body">
+      <WrapBox class="demo-wrap">
+        <Button id="inspect-pick-btn" type="primary" size="small" icon-ref="cell/editor/select" text="继续拾取 (⌘⇧C)" on-click="inspect:pick"/>
+        <Button type="default" size="small" text="复制 ID" on-click="inspect:copy-id"/>
+        <Button type="default" size="small" text="复制 JSON" on-click="inspect:copy-json"/>
+        <Button type="text" size="small" text="关闭" on-click="inspect:close"/>
+      </WrapBox>
+      <Divider orientation="horizontal"/>
+      <Descriptions title="节点与布局" column="1" bordered="true" size="small">
+        <DescriptionItem key="insp-selector" label="选择器" bind="inspect.selector"/>
+        <DescriptionItem key="insp-uuid" label="WidgetId" bind="inspect.uuid"/>
+        <DescriptionItem key="insp-bounds" label="边界 Rect" bind="inspect.bounds"/>
+        <DescriptionItem key="insp-layout" label="布局 / 可见性" bind="inspect.layout"/>
+        <DescriptionItem key="insp-focus" label="焦点 / 失效" bind="inspect.focus"/>
+        <DescriptionItem key="insp-path" label="祖先链" bind="inspect.path"/>
+      </Descriptions>
+      <Descriptions title="无障碍语义" column="1" bordered="true" size="small">
+        <DescriptionItem key="insp-role" label="Role" bind="inspect.sem_role"/>
+        <DescriptionItem key="insp-label" label="Label" bind="inspect.sem_label"/>
+        <DescriptionItem key="insp-value" label="Value" bind="inspect.sem_value"/>
+        <DescriptionItem key="insp-state" label="状态" bind="inspect.sem_state"/>
+        <DescriptionItem key="insp-actions" label="Actions" bind="inspect.sem_actions"/>
+      </Descriptions>
+    </VBox>
+  </Drawer>
 
   <!-- 浮动工具窗口与右键菜单演示浮层 -->
   <Window id="demo-floating-window" title="浮动窗口 · Window" position="380 960" size="210 380" open="false" closable="true" collapsible="true" resizable="true">

@@ -121,6 +121,11 @@ pub struct EuiStudio {
     wb_panel_visible: bool,
     log_seq: u64,
     fx_state: crate::frame_effects_lab::FrameEffectsState,
+    font_atlas: Rc<RefCell<FontAtlas>>,
+    inspect_picking: bool,
+    inspect_drawer_open: bool,
+    inspect_hovered: Option<crate::inspect_tool::WidgetInspectInfo>,
+    inspect_selected: Option<crate::inspect_tool::WidgetInspectInfo>,
     #[cfg(not(target_arch = "wasm32"))]
     hot_reload: Option<HotReloadWatcher>,
 }
@@ -131,7 +136,7 @@ impl EuiStudio {
     }
 
     pub fn build(theme_choice: ThemeChoice, density: ThemeDensity) -> Self {
-        let (factories, resources) = build_factories_and_resources();
+        let (factories, resources, font_atlas) = build_factories_and_resources();
         let icon_count = builtin_icon_count();
         let system_mode = ThemeMode::Dark;
         let theme = resolve_theme(theme_choice.resolved_mode(system_mode), density);
@@ -189,6 +194,11 @@ impl EuiStudio {
             wb_panel_visible: true,
             log_seq: 0,
             fx_state: crate::frame_effects_lab::FrameEffectsState::default(),
+            font_atlas,
+            inspect_picking: false,
+            inspect_drawer_open: false,
+            inspect_hovered: None,
+            inspect_selected: None,
             #[cfg(not(target_arch = "wasm32"))]
             hot_reload: HotReloadWatcher::from_env(),
         };
@@ -202,12 +212,209 @@ impl EuiStudio {
         studio
     }
 
+    fn pointer_inside_widget(&self, id: Option<WidgetId>, pos: Vec2) -> bool {
+        let Some(id) = id else {
+            return false;
+        };
+        self.declarative
+            .runtime()
+            .scene()
+            .with_widget(id, |w| {
+                let b = w.bounds();
+                b.width() > 0.0
+                    && b.height() > 0.0
+                    && pos.x >= b.min.x
+                    && pos.x <= b.max.x
+                    && pos.y >= b.min.y
+                    && pos.y <= b.max.y
+            })
+            .unwrap_or(false)
+    }
+
+    fn set_inspect_picking(&mut self, picking: bool) {
+        if self.inspect_picking == picking {
+            return;
+        }
+        self.inspect_picking = picking;
+        if !picking {
+            self.inspect_hovered = None;
+        }
+        self.sync_inspect_toggle_button();
+        if picking {
+            self.push_message("Inspect 模式已开启：悬停预览，单击检查，Esc 取消", MessageKind::Info);
+        }
+    }
+
+    fn sync_inspect_toggle_button(&mut self) {
+        let Some(btn_id) = self.declarative.output().id("inspect-toggle-btn") else {
+            return;
+        };
+        let picking = self.inspect_picking;
+        let palette = self.declarative.theme().palette;
+        let _ = self
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(btn_id, |w| {
+                if let Some(btn) = w.as_any_mut().downcast_mut::<Button>() {
+                    btn.set_label(if picking { "拾取中…" } else { "检查" });
+                    if picking {
+                        let style = btn.style_mut();
+                        style.normal.background = palette.accent;
+                        style.normal.text_color = palette.on_accent;
+                        style.normal.border_color = Some(palette.accent);
+                    } else {
+                        let style = btn.style_mut();
+                        style.normal.background = palette.elevated;
+                        style.normal.text_color = palette.text;
+                        style.normal.border_color = Some(palette.border);
+                    }
+                }
+            });
+    }
+
+    fn set_inspector_drawer_open(&mut self, open: bool) {
+        self.inspect_drawer_open = open;
+        if let Some(id) = self.declarative.output().id("studio-inspector-drawer") {
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(id, |w| {
+                    if let Some(drawer) = w.as_any_mut().downcast_mut::<Drawer>() {
+                        drawer.set_open(open);
+                    }
+                });
+        }
+    }
+
+    pub fn select_inspected_widget(&mut self, info: crate::inspect_tool::WidgetInspectInfo) {
+        let vm = self.declarative.view_model_mut();
+        vm.insert("inspect.selector".into(), UiValue::Text(info.selector()));
+        vm.insert("inspect.uuid".into(), UiValue::Text(info.id.to_string()));
+        vm.insert(
+            "inspect.bounds".into(),
+            UiValue::Text(format!(
+                "x={:.1} y={:.1} · {:.1}×{:.1}",
+                info.bounds.min.x,
+                info.bounds.min.y,
+                info.bounds.width(),
+                info.bounds.height()
+            )),
+        );
+        vm.insert(
+            "inspect.layout".into(),
+            UiValue::Text(format!("{} · {}", info.layout_support, info.visibility)),
+        );
+        vm.insert(
+            "inspect.focus".into(),
+            UiValue::Text(format!("{} · {}", info.focus_policy, info.invalidation)),
+        );
+        vm.insert("inspect.path".into(), UiValue::Text(info.path_string()));
+        vm.insert(
+            "inspect.sem_role".into(),
+            UiValue::Text(info.role.clone().unwrap_or_else(|| "—".into())),
+        );
+        vm.insert(
+            "inspect.sem_label".into(),
+            UiValue::Text(info.label.clone().unwrap_or_else(|| "—".into())),
+        );
+        vm.insert(
+            "inspect.sem_value".into(),
+            UiValue::Text(info.value.clone().unwrap_or_else(|| "—".into())),
+        );
+        let mut states = Vec::new();
+        states.push(if info.enabled { "enabled" } else { "disabled" }.to_owned());
+        if info.focused {
+            states.push("focused".to_owned());
+        }
+        if let Some(exp) = info.expanded {
+            states.push(if exp { "expanded" } else { "collapsed" }.to_owned());
+        }
+        if let Some(chk) = &info.checked {
+            states.push(format!("checked={chk}"));
+        }
+        vm.insert("inspect.sem_state".into(), UiValue::Text(states.join(" · ")));
+        vm.insert(
+            "inspect.sem_actions".into(),
+            UiValue::Text(if info.actions.is_empty() {
+                "—".into()
+            } else {
+                info.actions.join(", ")
+            }),
+        );
+        self.inspect_selected = Some(info);
+        self.set_inspector_drawer_open(true);
+        self.declarative.apply_bindings();
+    }
+
+    fn handle_inspect_command(&mut self, sub: &str) -> bool {
+        match sub {
+            "toggle" => {
+                self.set_inspect_picking(!self.inspect_picking);
+                true
+            }
+            "pick" => {
+                self.set_inspect_picking(true);
+                true
+            }
+            "close" => {
+                self.set_inspect_picking(false);
+                self.inspect_selected = None;
+                self.set_inspector_drawer_open(false);
+                true
+            }
+            "copy-id" => {
+                if let Some(info) = &self.inspect_selected {
+                    let text = info
+                        .test_id
+                        .clone()
+                        .unwrap_or_else(|| info.id.to_string());
+                    self.clipboard_pending = Some(text.clone());
+                    self.push_message(format!("已复制节点 ID：{text}"), MessageKind::Success);
+                } else {
+                    self.push_message("请先拾取一个节点", MessageKind::Warning);
+                }
+                true
+            }
+            "copy-json" => {
+                if let Some(info) = &self.inspect_selected {
+                    self.clipboard_pending = Some(info.to_json_pretty());
+                    self.push_message("已复制节点诊断 JSON", MessageKind::Success);
+                } else {
+                    self.push_message("请先拾取一个节点", MessageKind::Warning);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn inspect_picking_for_test(&self) -> bool {
+        self.inspect_picking
+    }
+
+    #[cfg(test)]
+    pub fn inspect_selected_for_test(&self) -> Option<&crate::inspect_tool::WidgetInspectInfo> {
+        self.inspect_selected.as_ref()
+    }
+
+    #[cfg(test)]
+    pub fn font_atlas_for_test(&self) -> &Rc<RefCell<FontAtlas>> {
+        &self.font_atlas
+    }
+
+    pub fn clipboard_pending_for_test(&self) -> Option<&str> {
+        self.clipboard_pending.as_deref()
+    }
+
     /// 原子性从磁盘重载 `ui/` 下的 XML 与 CSS，保留当前路由、主题、密度与特效状态；
     /// 任何读取/解析/构建错误都会保留旧界面并返回错误文本。
     #[cfg(not(target_arch = "wasm32"))]
     pub fn try_reload_from_disk(&mut self, ui_dir: &std::path::Path) -> Result<(), String> {
         let (document, css) = crate::declarative_assemble::try_assemble_document_from_disk(ui_dir)?;
-        let (factories, resources) = build_factories_and_resources();
+        let (factories, resources, font_atlas) = build_factories_and_resources();
         let theme = resolve_theme(
             self.theme_choice.resolved_mode(self.system_mode),
             self.density,
@@ -240,7 +447,11 @@ impl EuiStudio {
         next.apply_bindings();
 
         self.declarative = next;
+        self.font_atlas = font_atlas;
         self.active_nav_btn_id = None;
+        self.inspect_hovered = None;
+        self.inspect_selected = None;
+        self.inspect_drawer_open = false;
         if let Some(size) = self.last_size
             && let Some(root_id) = self.declarative.output().id("studio-root")
         {
@@ -897,6 +1108,9 @@ impl EuiStudio {
     }
 
     pub(crate) fn handle_command(&mut self, command: &str) -> bool {
+        if let Some(insp_cmd) = command.strip_prefix("inspect:") {
+            return self.handle_inspect_command(insp_cmd);
+        }
         if let Some(route) = command.strip_prefix("nav:") {
             return self.navigate_to_route(route);
         }
@@ -1821,15 +2035,34 @@ impl EuiApplication for EuiStudio {
             self.declarative.runtime_mut().focus_widget(id);
         }
 
-        // Esc 在搜索框聚焦时清空搜索词
-        if ui_input.cancel_requested()
-            && self.declarative.runtime().scene().focused_widget() == search_id
-        {
-            self.declarative
-                .view_model_mut()
-                .insert("search.query".into(), UiValue::Text(String::new()));
-            self.sync_search_query(false);
-            self.declarative.apply_bindings();
+        // ⌘⇧C / Ctrl+Shift+C 切换 DevTools Inspect It 元素拾取模式
+        let cmd_shift_c = (mods.command || mods.control)
+            && mods.shift
+            && ui_input.events().iter().any(|ev| {
+                matches!(
+                    ev.kind,
+                    UiInputEventKind::Key {
+                        key: UiInputKey::Character(ref c),
+                        pressed: true,
+                        ..
+                    } if c.eq_ignore_ascii_case("c")
+                )
+            });
+        if cmd_shift_c {
+            self.set_inspect_picking(!self.inspect_picking);
+        }
+
+        // Esc 优先退出 Inspect 拾取模式，其次在搜索框聚焦时清空搜索词
+        if ui_input.cancel_requested() {
+            if self.inspect_picking {
+                self.set_inspect_picking(false);
+            } else if self.declarative.runtime().scene().focused_widget() == search_id {
+                self.declarative
+                    .view_model_mut()
+                    .insert("search.query".into(), UiValue::Text(String::new()));
+                self.sync_search_query(false);
+                self.declarative.apply_bindings();
+            }
         }
     }
 
@@ -1851,9 +2084,52 @@ impl EuiApplication for EuiStudio {
                     });
             }
         }
+        let mut suppress_pointer_click = false;
+        if self.inspect_picking
+            && let Some(pos) = input.pointer_position()
+        {
+            let toggle_id = self.declarative.output().id("inspect-toggle-btn");
+            let drawer_id = self.declarative.output().id("studio-inspector-drawer");
+            let msg_id = self.declarative.output().id("studio-message");
+            let over_controls = self.pointer_inside_widget(toggle_id, pos)
+                || (self.inspect_drawer_open && self.pointer_inside_widget(drawer_id, pos));
+            if !over_controls {
+                let mut exclude = Vec::with_capacity(3);
+                if let Some(id) = toggle_id {
+                    exclude.push(id);
+                }
+                if let Some(id) = drawer_id {
+                    exclude.push(id);
+                }
+                if let Some(id) = msg_id {
+                    exclude.push(id);
+                }
+                let hit = crate::inspect_tool::inspect_widget_at(
+                    self.declarative.runtime().scene(),
+                    pos,
+                    &exclude,
+                );
+                self.inspect_hovered = hit.clone();
+                if input.pointer_pressed() {
+                    suppress_pointer_click = true;
+                    if let Some(info) = hit {
+                        self.select_inspected_widget(info);
+                    }
+                    self.set_inspect_picking(false);
+                }
+            } else {
+                self.inspect_hovered = None;
+            }
+        }
+        let neutral = eui::UiInputFrame::default();
+        let effective_input = if suppress_pointer_click {
+            &neutral
+        } else {
+            input
+        };
         self.declarative
             .runtime_mut()
-            .update_with_input(size, input)
+            .update_with_input(size, effective_input)
     }
 
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
@@ -1871,6 +2147,7 @@ impl EuiApplication for EuiStudio {
         let align_h_id = self.declarative.output().id("demo-align-h");
         let align_v_id = self.declarative.output().id("demo-align-v");
         let anchor_id = self.declarative.output().id("demo-anchor-picker");
+        let inspect_drawer_id = self.declarative.output().id("studio-inspector-drawer");
         let fx_stage_id = self.declarative.output().id("studio-frame-effects-stage");
         let fx_seg_view_id = self.declarative.output().id("fx-seg-view");
         let fx_seg_shape_id = self.declarative.output().id("fx-seg-shape");
@@ -2001,6 +2278,15 @@ impl EuiApplication for EuiStudio {
                     changed = true;
                     continue;
                 }
+            }
+            // Inspect 抽屉被用户关闭（点 ×）时同步状态与高亮
+            if Some(action.source) == inspect_drawer_id
+                && matches!(action.kind, UiActionKind::Dismissed | UiActionKind::Closed)
+            {
+                self.inspect_drawer_open = false;
+                self.inspect_selected = None;
+                changed = true;
+                continue;
             }
             // 顶部主题分段切换
             if Some(action.source) == theme_seg_id
@@ -2137,7 +2423,7 @@ impl EuiApplication for EuiStudio {
             }
         }
 
-        if changed {
+        let (base, mut overlay, mut mesh_changed) = if changed {
             self.sync_search_query(false);
             self.sync_checkbox_group_visual();
             // 检查 Plot 二次函数参数滑块与图层开关是否变化
@@ -2204,10 +2490,30 @@ impl EuiApplication for EuiStudio {
             sync_demo_readouts(&mut self.declarative);
             self.declarative.apply_bindings();
             let (base, overlay) = self.declarative.runtime_mut().render_split(size);
-            FrameOutput::with_overlay(base, overlay, true)
+            (base, overlay, true)
         } else {
-            FrameOutput::with_overlay(frame.mesh, frame.overlay_mesh, frame.mesh_changed)
+            (frame.mesh, frame.overlay_mesh, frame.mesh_changed)
+        };
+
+        // DevTools Inspect It 蓝色高亮框与尺寸胶囊叠加到 overlay_mesh（关闭时零开销）
+        let highlight_target = if self.inspect_picking {
+            self.inspect_hovered.as_ref().map(|info| (info, true))
+        } else if self.inspect_drawer_open {
+            self.inspect_selected.as_ref().map(|info| (info, false))
+        } else {
+            None
+        };
+        if let Some((target, is_picking)) = highlight_target {
+            overlay = Some(crate::inspect_tool::compose_inspect_overlay(
+                overlay,
+                &self.font_atlas,
+                size,
+                target,
+                is_picking,
+            ));
+            mesh_changed = true;
         }
+        FrameOutput::with_overlay(base, overlay, mesh_changed)
     }
 }
 
@@ -2377,6 +2683,17 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
             "demo.lab.formula".into(),
             UiValue::Text(r"\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}".into()),
         ),
+        ("inspect.selector".into(), UiValue::Text("—".into())),
+        ("inspect.uuid".into(), UiValue::Text("—".into())),
+        ("inspect.bounds".into(), UiValue::Text("—".into())),
+        ("inspect.layout".into(), UiValue::Text("—".into())),
+        ("inspect.focus".into(), UiValue::Text("—".into())),
+        ("inspect.path".into(), UiValue::Text("—".into())),
+        ("inspect.sem_role".into(), UiValue::Text("—".into())),
+        ("inspect.sem_label".into(), UiValue::Text("—".into())),
+        ("inspect.sem_value".into(), UiValue::Text("—".into())),
+        ("inspect.sem_state".into(), UiValue::Text("—".into())),
+        ("inspect.sem_actions".into(), UiValue::Text("—".into())),
     ])
 }
 
@@ -2388,7 +2705,11 @@ impl EuiStudio {
     }
 }
 
-fn build_factories_and_resources() -> (WidgetFactoryRegistry, DeclarativeUiResources) {
+fn build_factories_and_resources() -> (
+    WidgetFactoryRegistry,
+    DeclarativeUiResources,
+    Rc<RefCell<FontAtlas>>,
+) {
     let mut factories = WidgetFactoryRegistry::new();
     eui_components::register_declarative_factories(&mut factories)
         .expect("register eui_components declarative factories");
@@ -2417,12 +2738,10 @@ fn build_factories_and_resources() -> (WidgetFactoryRegistry, DeclarativeUiResou
         );
     }
 
-    let resources = DeclarativeUiResources::new(
-        Rc::new(RefCell::new(FontAtlas::default())),
-        image_atlas,
-    )
-    .with_icons(icons);
-    (factories, resources)
+    let font_atlas = Rc::new(RefCell::new(FontAtlas::default()));
+    let resources = DeclarativeUiResources::new(Rc::clone(&font_atlas), image_atlas)
+        .with_icons(icons);
+    (factories, resources, font_atlas)
 }
 
 /// 生成用于 `Image` 控件演示的程序化 RGBA8 风景位图（黄昏渐变、太阳、远近山脉与水面反光）。

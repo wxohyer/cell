@@ -792,3 +792,66 @@ fn hot_reload_from_disk_preserves_route_and_rejects_broken_xml() {
     assert_eq!(studio.active_route(), "data-display/list-tree");
     assert_eq!(active_tab_route(&studio), Some("data-display/list-tree"));
 }
+
+#[test]
+fn inspect_it_picks_widget_opens_drawer_exports_json_and_builds_overlay() {
+    let mut studio = EuiStudio::new();
+    let size = Vec2::new(1440.0, 900.0);
+    let _ = studio.runtime_mut().update(size);
+    assert!(studio.navigate_to_route("data-display/list-tree"));
+    for _ in 0..3 {
+        let _ = studio.runtime_mut().update(size);
+    }
+
+    // 1. Enter pick mode via button command
+    assert!(studio.handle_command("inspect:toggle"));
+    assert!(studio.inspect_picking_for_test());
+
+    // 2. Hit-test ListView directly by center point and select it
+    let list_id = studio
+        .declarative()
+        .output()
+        .id("demo-listview-main")
+        .expect("demo-listview-main must exist");
+    let center = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(list_id, |w| {
+            let b = eui::Widget::bounds(w);
+            Vec2::new((b.min.x + b.max.x) * 0.5, (b.min.y + b.max.y) * 0.5)
+        })
+        .unwrap();
+    let hit = crate::inspect_tool::inspect_widget_at(
+        studio.declarative().runtime().scene(),
+        center,
+        &[],
+    )
+    .expect("hit-test must locate ListView");
+    assert_eq!(hit.test_id.as_deref(), Some("demo-listview-main"));
+    assert_eq!(hit.type_name, "ListView");
+    assert_eq!(hit.layout_support, "Slot");
+    assert!(hit.to_json_pretty().contains("\"selector\": \"ListView#demo-listview-main\""));
+
+    studio.select_inspected_widget(hit.clone());
+    studio.handle_command("inspect:copy-json");
+    assert!(studio
+        .clipboard_pending_for_test()
+        .is_some_and(|s| s.contains("ListView#demo-listview-main")));
+
+    // 3. Overlay mesh builds non-empty geometry with highlight rect & badge pill
+    let overlay = crate::inspect_tool::compose_inspect_overlay(
+        None,
+        studio.font_atlas_for_test(),
+        size,
+        &hit,
+        true,
+    );
+    assert!(!overlay.indices.is_empty());
+    assert!(!overlay.glyphs.is_empty());
+
+    // 4. Close inspector cleanly
+    assert!(studio.handle_command("inspect:close"));
+    assert!(!studio.inspect_picking_for_test());
+    assert!(studio.inspect_selected_for_test().is_none());
+}

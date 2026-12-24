@@ -47,6 +47,9 @@ impl Uniforms {
                     s.params[0],
                     s.params[1],
                 ]
+            } else if s.effect == Effect::CrumpleDissolve {
+                // 颗粒出生圆盘：舞台中心 + radius 参数
+                [s.home[0], s.home[1], s.params[0], s.params[1]]
             } else {
                 [s.trash[0], s.trash[1], s.params[0], s.params[1]]
             },
@@ -380,7 +383,10 @@ impl Renderer {
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.set_pipeline(&self.bg_pipeline);
             pass.draw(0..3, 0..1);
-            if state.effect != Effect::PaperCrumpleDemo {
+            if !matches!(
+                state.effect,
+                Effect::PaperCrumpleDemo | Effect::CrumpleDissolve
+            ) {
                 pass.set_pipeline(&self.card_pipeline);
                 pass.set_vertex_buffer(0, self.card_vertices.slice(..));
                 pass.set_index_buffer(self.card_indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -389,8 +395,11 @@ impl Renderer {
                 pass.draw(0..6, 0..PARTICLES);
             }
         }
-        if state.effect == Effect::PaperCrumpleDemo {
-            // demo z 序：lid(背景) < 纸团 < 桶身
+        if matches!(
+            state.effect,
+            Effect::PaperCrumpleDemo | Effect::CrumpleDissolve
+        ) {
+            // demo z 序：lid(背景) < 纸团 < 桶身；揉团消解颗粒在纸团之上
             self.crumple.encode(
                 device,
                 queue,
@@ -419,8 +428,14 @@ impl Renderer {
                 multiview_mask: None,
             });
             pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.set_pipeline(&self.trash_pipeline);
-            pass.draw(0..3, 0..1);
+            if state.effect == Effect::PaperCrumpleDemo {
+                pass.set_pipeline(&self.trash_pipeline);
+                pass.draw(0..3, 0..1);
+            } else {
+                // 余烬颗粒压在纸团之上，消解衔接不被纸团遮挡
+                pass.set_pipeline(&self.particle_pipeline);
+                pass.draw(0..6, 0..PARTICLES);
+            }
         }
     }
 }

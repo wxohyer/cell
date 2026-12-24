@@ -16,7 +16,7 @@
 
 use wgpu::util::DeviceExt;
 
-use crate::sim::{CRUMPLE_TOTAL, State};
+use crate::sim::{CRUMPLE_TOTAL, Effect, State, crumple_dissolve_phase};
 
 // demo DEF 默认值（未上滑杆的全部取此）
 const COLS: u32 = 64;
@@ -99,7 +99,27 @@ fn step_uniform(step: u32, state: &State) -> [f32; 20] {
 }
 
 /// demo frame() 的舞台几何：A 卡片位、B 垃圾桶位、size、飞行贝塞尔。
+/// 揉团消解（第 10 项）复用同一布料：原地（舞台中心）揉团、不飞行，
+/// 末位 pad 传消解阶段进度给 fs 做阈值消解 + 余烬前沿。
 fn draw_uniform(state: &State, width: f32, height: f32) -> [f32; 12] {
+    if state.effect == Effect::CrumpleDissolve {
+        let dp = crumple_dissolve_phase(state.progress);
+        let e = dp * dp * (3.0 - 2.0 * dp);
+        return [
+            state.home[0],
+            state.home[1] - e * 26.0, // 消解时缓缓上浮（灰飞感）
+            width,
+            height,
+            (width * 0.24).min(height * 0.29),
+            1.0 - e * 0.16, // 消解中微微收缩
+            e * 0.9,        // 缓慢翻转，露出不同折面被啃食
+            state.art,
+            COLS as f32,
+            rows() as f32,
+            state.image_aspect,
+            dp,
+        ];
+    }
     let size = (width * 0.14).min(height * 0.17);
     let a = [width * 0.22, height * 0.5];
     let b = [width * 0.82, height * 0.52];

@@ -1,6 +1,6 @@
 # UI 特效实验室（ui_effects_lab）
 
-9 个 HTML 草稿（实际 8 个特效）整理优化的 native Rust + wgpu 版，另加揉纸 demo 版共 9 项。
+9 个 HTML 草稿（实际 8 个特效）整理优化的 native Rust + wgpu 版，另加揉纸 demo 版与揉团消解共 10 项。
 一个渲染核 + 一套 CPU 状态机，形变多为 GPU 解析场；揉纸 demo 版原样移植草稿的 compute 布料算法。
 独立 workspace，不修改 cell 任何代码；EUI 类库只读 path 引用，wgpu/字体栈 vendored patch 复制 cell 根配置（见 EUI_REQUIREMENTS.md）。
 设计与草稿分析见 DESIGN.md / ANALYSIS.md。
@@ -28,7 +28,7 @@ cargo run --bin shots -- shots/
 
 | 键 | 作用 |
 | --- | --- |
-| 1–9 / 点击左侧栏 | 切换特效 |
+| 1–9、0 / 点击左侧栏 | 切换特效 |
 | 空格 | 触发（戳击/甩出/吸入/揉纸/消散/播放暂停） |
 | , / . | 拖进度（消散/吸入类，ash 可倒放） |
 | R | 复位 |
@@ -49,6 +49,7 @@ cargo run --bin shots -- shots/
 7. 消解 dust — 噪声阈值 + 继承卡面色的圆形软边颗粒
 8. 灰飞烟灭 ash — 确定性颗粒（9000 实例），进度纯函数可回放
 9. 揉纸 demo 版 paper-crumple-demo — 原样移植 paper-crumple-webgpu.html：compute 布料（Verlet + 12 邻居约束 + 空间哈希自碰撞）、demo 参数/时序/飞行入桶，与解析版并存对比；滑杆为 demo 的 radius/amp/pull/twist
+10. 揉团消解 crumple-dissolve — demo 布料原地揉成团（不飞行），停顿一拍后同噪声场阈值消解 + 余烬颗粒完全消失；参数复用 radius/amp/pull/twist
 
 ## 已知限制
 

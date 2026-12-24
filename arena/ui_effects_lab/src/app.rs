@@ -321,8 +321,9 @@ impl EuiApplication for Lab {
             {
                 match key {
                     UiInputKey::Character(c) => match c.as_str() {
-                        "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => {
-                            let i = c.parse::<usize>().unwrap() - 1;
+                        "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "0" => {
+                            // 1-9 对应前九项，0 对应第 10 项
+                            let i = (c.parse::<usize>().unwrap() + 9) % 10;
                             self.switch(Effect::from_index(i));
                         }
                         "r" | "R" => self.state.reset(),

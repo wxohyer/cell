@@ -127,7 +127,7 @@ fn solve(@builtin(global_invocation_id) g: vec3u) {
 struct R {
     org: vec2f, res: vec2f,
     size: f32, scale: f32, rot: f32, art: f32,
-    nx: f32, ny: f32, image_aspect: f32, pad: f32,
+    nx: f32, ny: f32, image_aspect: f32, dissolve: f32, // 消解阶段 0..1（仅揉团消解）
 }
 @group(0) @binding(0) var<uniform> ru: R;
 @group(0) @binding(1) var<storage, read> pos: array<vec4f>;
@@ -221,14 +221,45 @@ fn vs(@builtin(vertex_index) i: u32) -> V {
     return o;
 }
 
+// 消解阈值场：与 shader.wgsl dissolve_field(e==9) 同公式同 hash，
+// 纸团表面啃食前沿与颗粒出生时刻严格衔接。
+fn dhash(p: vec2f) -> f32 {
+    return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453);
+}
+fn dnoise(p: vec2f) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(dhash(i), dhash(i + vec2f(1.0, 0.0)), u.x),
+               mix(dhash(i + vec2f(0.0, 1.0)), dhash(i + vec2f(1.0, 1.0)), u.x), u.y);
+}
+fn dfbm(p: vec2f) -> f32 {
+    return dnoise(p) * 0.55 + dnoise(p * 2.13 + 7.0) * 0.28 + dnoise(p * 4.41 + 13.0) * 0.17;
+}
+fn dissolve_field(uv: vec2f) -> f32 {
+    let raw = dfbm(uv * 6.0) * 0.55 + dfbm(uv * 13.0 + 31.0) * 0.45;
+    return clamp((raw - 0.5) * 1.9 + 0.5, 0.0, 1.0);
+}
+
 @fragment
 fn fs(v: V, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     var n = normalize(cross(dpdx(v.w), dpdy(v.w)));
     if (n.z < 0.0) { n = -n; }
     let t = art_color(v.uv);
-    let col = select(mix(vec3f(0.93), t, 0.08), t, front);
+    var col = select(mix(vec3f(0.93), t, 0.08), t, front);
     let l = 0.5 + 0.75 * max(dot(n, normalize(vec3f(-0.5, 0.6, 0.7))), 0.0);
-    return vec4f(col * l, 1.0);
+    col *= l;
+    var alpha = 1.0;
+    if (ru.dissolve > 0.0) {
+        let field = dissolve_field(v.uv);
+        let front_d = ru.dissolve * 1.15 - 0.05;
+        if (field < front_d) { discard; }
+        // 余烬前沿：啃食边缘烧亮
+        let ember = exp(-abs(field - front_d) * 34.0);
+        col += vec3f(1.0, 0.45, 0.12) * ember * 1.1;
+        alpha = 1.0 - smoothstep(0.86, 1.0, ru.dissolve);
+    }
+    return vec4f(col, alpha);
 }
 
 // ---------- 合成：MSAA 离屏 -> 舞台，复刻 CSS drop-shadow(8px 16px 12px #0004) ----------
@@ -263,7 +294,7 @@ fn fs_composite(in: COut) -> @location(0) vec4f {
         let d = vec2f(cos(a), sin(a)) * blur;
         sa += textureSample(ctex, csmp, in.uv - off + d).a * 0.09375;
     }
-    sa *= 0.25; // #0004
+    sa *= 0.25 * (1.0 - cu.dissolve * 0.9); // #0004；消解时阴影同步消失
     let alpha = main.a + sa * (1.0 - main.a);
     if (alpha <= 0.001) { discard; }
     let rgb = main.rgb * main.a / alpha;

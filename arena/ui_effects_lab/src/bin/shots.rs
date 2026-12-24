@@ -29,6 +29,7 @@ fn main() {
             "7-dust",
             "8-ash",
             "9-paper-crumple-demo",
+            "10-crumple-dissolve",
         ];
         for (i, effect) in Effect::ALL.iter().enumerate() {
             // 日落卡面 + 一张 UI 卡面版 jelly 对照
@@ -52,6 +53,18 @@ fn main() {
         ] {
             let mut state = State::preset(Effect::PaperCrumpleDemo, W as f32, H as f32);
             state.progress = t / ui_effects_lab::sim::CRUMPLE_TOTAL;
+            let pixels = render_once(&device, &queue, &mut renderer, &state, format).await;
+            let path = out_dir.join(format!("{name}.png"));
+            write_png(&path, &pixels);
+            eprintln!("wrote {}", path.display());
+        }
+        // 揉团消解代表帧：成团停顿（t=1.05s）与消解中段（t=1.80s，余烬颗粒）
+        for (name, t) in [
+            ("10-crumple-dissolve-ball", 1.05f32),
+            ("10-crumple-dissolve-ember", 1.80),
+        ] {
+            let mut state = State::preset(Effect::CrumpleDissolve, W as f32, H as f32);
+            state.progress = t / ui_effects_lab::sim::CRUMPLE_DISSOLVE_TOTAL;
             let pixels = render_once(&device, &queue, &mut renderer, &state, format).await;
             let path = out_dir.join(format!("{name}.png"));
             write_png(&path, &pixels);

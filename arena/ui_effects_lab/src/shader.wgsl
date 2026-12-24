@@ -160,6 +160,9 @@ fn dissolve_field(uv: vec2f) -> f32 {
     let e = effect();
     if (e == 7) { return uv.x * 0.84 + fbm(uv * 6.0) * 0.16; }        // ash 左->右
     if (e == 6) { return fbm(uv * 5.0) * 0.78 + (uv.x + uv.y) * 0.11; } // dust 噪声
+    // 揉团消解：与 crumple.wgsl dissolve_field 同公式，颗粒与纸团啃食衔接
+    if (e == 9) { let raw = fbm(uv * 6.0) * 0.55 + fbm(uv * 13.0 + 31.0) * 0.45;
+    return clamp((raw - 0.5) * 1.9 + 0.5, 0.0, 1.0); }
     return uv.x * 0.52 + fbm(uv * 7.0) * 0.48;                          // swipe
 }
 
@@ -313,7 +316,7 @@ fn fs_bg(in: BgOut) -> @location(0) vec4f {
     col *= 1.0 - smootherstep(0.55, 1.05, vig) * 0.16;
 
     // 卡片软阴影（SDF，随进度收缩；rubberband 无卡片）
-    if (e != 2 && e != 8) {
+    if (e != 2 && e != 8 && e != 9) {
         let shrink = 1.0 - U.d.x * select(0.0, 0.92, e == 3 || e == 4);
         let sd = sd_round_box(p - U.b.xy - vec2f(0.0, 26.0), U.b.zw * 0.5 * shrink, 42.0);
         col *= 1.0 - exp(-max(sd, 0.0) * 0.028) * 0.30 * (1.0 - U.d.x * select(0.0, 0.92, e >= 3));
@@ -370,7 +373,7 @@ fn vs_card(@location(0) uv: vec2f) -> CardOut {
         normal = sign(rel) * normalize(max(q, vec2f(0.0)) + vec2f(1e-4));
     }
 
-    if (e == 2 || e == 8) {
+    if (e == 2 || e == 8 || e == 9) {
         pos = vec2f(-10000.0); // 节点画布隐藏卡片；demo 版揉纸走 crumple 布料管线
     } else if (e == 0) {
         // 果冻：SDF 距离权重 + smootherstep + 沿法线行波
@@ -503,19 +506,36 @@ fn vs_particle(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32)
     let jitter = vec2f(hash1(id * 1.7), hash1(id * 2.9 + 40.0)) - 0.5;
     let uv = (vec2f(gx, gy) + 0.5 + jitter * 0.85) / vec2f(120.0, 75.0);
     let field = dissolve_field(uv);
-    let front = U.d.x * 1.12 - 0.04;
+    var front = U.d.x * 1.12 - 0.04;
+    if (e == 9) {
+        // 消解阶段 t=1.20..2.35s，与 crumple.wgsl 前沿一致
+        let dp = clamp((U.d.x * 2.35 - 1.20) / 1.15, 0.0, 1.0);
+        front = dp * 1.15 - 0.05;
+    }
     let age = clamp((front - field) / 0.34, 0.0, 1.0);
     var size_px = 2.6;
     var wind = 150.0;
     if (e == 6) { size_px = U.f.w; wind = U.f.z; }       // dust grain/wind
     if (e == 7) { wind = U.f.z; }                        // ash wind
     if (e == 5) { wind = -U.c.x * 0.22; }
-    let density_ok = select(1.0, step(hash1(id * 4.3 + 9.0), U.f.w), e == 7);
+    if (e == 9) { size_px = 2.6; wind = 175.0; } // 揉团消解：余烬颗粒随风右上散
+    var density_ok = select(1.0, step(hash1(id * 4.3 + 9.0), U.f.w), e == 7);
+    if (e == 9) { density_ok = step(hash1(id * 4.3 + 9.0), 0.55); }
     let alive = step(0.001, age) * (1.0 - step(0.999, age)) * density_ok
         * select(0.0, 1.0, e >= 5);
-    let start = U.b.xy + (uv - 0.5) * U.b.zw;
+    var start = U.b.xy + (uv - 0.5) * U.b.zw;
     let h1 = hash1(id * 5.1 + 3.0);
     let h2 = hash1(id * 6.7 + 17.0);
+    if (e == 9) {
+        // 出生点在纸团圆盘内（U.f.xy=舞台中心，U.f.z=radius 参数），
+        // 随消解上浮与纸团同步（-26px）
+        let dp = clamp((U.d.x * 2.35 - 1.20) / 1.15, 0.0, 1.0);
+        let size = min(res().x * 0.24, res().y * 0.29);
+        let ball_r = U.f.z * size * 1.12;
+        let ang = h1 * 6.28318;
+        let rr = ball_r * sqrt(h2);
+        start = U.f.xy + vec2f(cos(ang), sin(ang)) * rr - vec2f(0.0, dp * 26.0);
+    }
     let drift = vec2f(
         wind * (0.55 + h1 * 0.9) * age + sin(age * 9.0 + h2 * 6.28) * 22.0 * age,
         (-36.0 - h2 * 85.0) * age + age * age * 95.0);

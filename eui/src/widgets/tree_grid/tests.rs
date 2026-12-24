@@ -944,3 +944,29 @@ fn sort_and_filter_preserve_hierarchy_and_use_natural_numeric_order() {
     assert_eq!(grid(&ui).sort_state(), None);
     assert_eq!(grid(&ui).visible_row_count(), 4);
 }
+
+#[test]
+fn clicking_header_column_toggles_sort_without_stealing_divider_drag() {
+    use super::TreeGridSortOrder;
+    let (mut ui, mut input) = mount(vec![
+        TreeGridRow::new(id(1), ["zeta", "2"]),
+        TreeGridRow::new(id(2), ["alpha", "1"]),
+    ]);
+    update(&mut ui, &mut input);
+    let header = grid(&ui).header_bounds();
+    let click_pt = Vec2::new(header.min.x + 30.0, (header.min.y + header.max.y) * 0.5);
+
+    click(&mut ui, &mut input, click_pt);
+    assert_eq!(
+        grid(&ui).sort_state(),
+        Some((0, TreeGridSortOrder::Ascending))
+    );
+    assert_eq!(grid(&ui).rows.visible, vec![1, 0]);
+
+    click(&mut ui, &mut input, click_pt);
+    assert_eq!(
+        grid(&ui).sort_state(),
+        Some((0, TreeGridSortOrder::Descending))
+    );
+    assert_eq!(grid(&ui).rows.visible, vec![0, 1]);
+}

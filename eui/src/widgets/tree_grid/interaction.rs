@@ -317,6 +317,18 @@ impl TreeGrid {
                     self.request_paint();
                     ctx.stop_propagation();
                     return;
+                } else if contains(self.header_bounds(), point) {
+                    let clicked_column = self
+                        .column_rects(self.row_viewport())
+                        .find(|(_, rect)| point.x >= rect.min.x && point.x < rect.max.x)
+                        .map(|(index, _)| index);
+                    if let Some(column) = clicked_column {
+                        self.last_cell_click = None;
+                        self.toggle_sort(column);
+                        ctx.request_paint();
+                        ctx.stop_propagation();
+                    }
+                    return;
                 } else if let Some(bar) = self.scrollbar().filter(|bar| contains(bar.track, point))
                 {
                     let grab_offset = if contains(bar.thumb, point) {

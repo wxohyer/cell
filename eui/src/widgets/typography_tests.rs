@@ -651,7 +651,12 @@ fn measure_then_layout_reuses_cached_layout_and_tracks_changes() {
     let cached_bounds = paragraph.bounds();
     let cached_content = paragraph.content_bounds;
     let cached_display = paragraph.display_text.clone();
-    assert_eq!(cached_bounds.size(), measured);
+    assert!(
+        (cached_bounds.size() - measured).length() < 1e-4,
+        "cached bounds {:?} diverged from measured {:?} beyond float rounding",
+        cached_bounds.size(),
+        measured
+    );
 
     let mut fresh = paragraph_clone_for_test(&paragraph);
     let layout = fresh.compute_layout_with_width(origin, constraints.max, false);

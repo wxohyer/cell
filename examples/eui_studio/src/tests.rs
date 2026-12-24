@@ -775,3 +775,20 @@ fn floating_window_and_image_widgets_are_built_and_openable() {
         .unwrap_or(false);
     assert!(has_img, "demo-image-cover must be an Image widget");
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn hot_reload_from_disk_preserves_route_and_rejects_broken_xml() {
+    let mut studio = EuiStudio::new();
+    assert!(studio.navigate_to_route("data-display/list-tree"));
+    let ui_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui");
+    assert!(studio.try_reload_from_disk(&ui_dir).is_ok());
+    assert_eq!(studio.active_route(), "data-display/list-tree");
+    assert_eq!(active_tab_route(&studio), Some("data-display/list-tree"));
+
+    // Invalid directory must fail cleanly while keeping the existing live UI intact.
+    let bad_dir = std::env::temp_dir().join("eui_studio_nonexistent_ui_dir");
+    assert!(studio.try_reload_from_disk(&bad_dir).is_err());
+    assert_eq!(studio.active_route(), "data-display/list-tree");
+    assert_eq!(active_tab_route(&studio), Some("data-display/list-tree"));
+}

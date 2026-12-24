@@ -216,6 +216,68 @@ pub fn assemble_document() -> UiDocument {
     .expect("EUI Studio declarative document includes must resolve cleanly")
 }
 
+/// 从磁盘目录加载并装配 XML/CSS（供桌面端可选热重载使用，解析失败返回可读错误而不 panic）。
+#[cfg(not(target_arch = "wasm32"))]
+pub fn try_assemble_document_from_disk(
+    ui_dir: &std::path::Path,
+) -> Result<(UiDocument, String), String> {
+    let shell_path = ui_dir.join("shell.eui.xml");
+    let css_path = ui_dir.join("studio.eui.css");
+    let shell_xml = std::fs::read_to_string(&shell_path)
+        .map_err(|err| format!("读取 {} 失败：{err}", shell_path.display()))?;
+    let css = std::fs::read_to_string(&css_path)
+        .map_err(|err| format!("读取 {} 失败：{err}", css_path.display()))?;
+    let sidebar = build_sidebar_xml();
+    let icon_gallery = build_icon_gallery_xml();
+    let doc = UiDocument::parse_with_includes(&shell_xml, |src| {
+        if src == "virtual/sidebar" {
+            return Ok(sidebar.clone());
+        }
+        let page_path = ui_dir.join(src);
+        let raw_page = std::fs::read_to_string(&page_path)
+            .map_err(|err| format!("读取 {} 失败：{err}", page_path.display()))?;
+        if src == "pages/icon.eui.xml" {
+            Ok(raw_page.replace("<!--__ICON_GALLERY__-->", &icon_gallery))
+        } else {
+            Ok(raw_page)
+        }
+    })
+    .map_err(|err| format!("解析 XML 失败：{err}"))?;
+    Ok((doc, css))
+}
+
+/// 计算 `ui/` 目录内 XML/CSS 文件的轻量修改指纹（mtime + 文件长度）。
+#[cfg(not(target_arch = "wasm32"))]
+pub fn ui_dir_stamp(ui_dir: &std::path::Path) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let mut paths = vec![ui_dir.join("shell.eui.xml"), ui_dir.join("studio.eui.css")];
+    if let Ok(entries) = std::fs::read_dir(ui_dir.join("pages")) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext == "xml") {
+                paths.push(path);
+            }
+        }
+    }
+    paths.sort();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut seen = 0usize;
+    for path in paths {
+        if let Ok(meta) = std::fs::metadata(&path) {
+            seen += 1;
+            path.hash(&mut hasher);
+            meta.len().hash(&mut hasher);
+            if let Ok(modified) = meta.modified()
+                && let Ok(dur) = modified.duration_since(std::time::UNIX_EPOCH)
+            {
+                dur.as_secs().hash(&mut hasher);
+                dur.subsec_nanos().hash(&mut hasher);
+            }
+        }
+    }
+    (seen > 0).then(|| hasher.finish())
+}
+
 /// 返回 DemoCard「复制 XML / 复制 Rust」按钮对应的完整片段。
 pub fn snippet_for_key(key: &str) -> Option<&'static str> {
     Some(match key {

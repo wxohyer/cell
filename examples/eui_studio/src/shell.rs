@@ -60,6 +60,39 @@ impl ThemeChoice {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+struct HotReloadWatcher {
+    ui_dir: std::path::PathBuf,
+    last_stamp: Option<u64>,
+    last_check: std::time::Instant,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl HotReloadWatcher {
+    fn from_env() -> Option<Self> {
+        let explicit_dir = std::env::var("EUI_STUDIO_UI_DIR")
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty());
+        let enabled = explicit_dir.is_some()
+            || std::env::var("EUI_STUDIO_HOT_RELOAD")
+                .ok()
+                .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"));
+        if !enabled {
+            return None;
+        }
+        let ui_dir = explicit_dir
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui"));
+        let last_stamp = crate::declarative_assemble::ui_dir_stamp(&ui_dir);
+        Some(Self {
+            ui_dir,
+            last_stamp,
+            last_check: std::time::Instant::now(),
+        })
+    }
+}
+
 pub struct EuiStudio {
     declarative: DeclarativeUi,
     active_route: &'static str,
@@ -88,6 +121,8 @@ pub struct EuiStudio {
     wb_panel_visible: bool,
     log_seq: u64,
     fx_state: crate::frame_effects_lab::FrameEffectsState,
+    #[cfg(not(target_arch = "wasm32"))]
+    hot_reload: Option<HotReloadWatcher>,
 }
 
 impl EuiStudio {
@@ -96,40 +131,7 @@ impl EuiStudio {
     }
 
     pub fn build(theme_choice: ThemeChoice, density: ThemeDensity) -> Self {
-        let mut factories = WidgetFactoryRegistry::new();
-        eui_components::register_declarative_factories(&mut factories)
-            .expect("register eui_components declarative factories");
-        crate::studio_widgets::register_studio_factories(&mut factories)
-            .expect("register eui_studio demo factories");
-
-        let mut icon_registry = cell_icons::IconRegistry::default();
-        icon_registry
-            .register_pack(cell_icons::builtin::pack().expect("embedded builtin icon pack"))
-            .expect("register builtin icon pack");
-        let icons = eui::IconResourceContext::shared(icon_registry);
-
-        let image_atlas = Rc::new(RefCell::new(UiTextureAtlas::default()));
-        {
-            const W: u32 = 240;
-            const H: u32 = 140;
-            let pixels = build_sample_image_rgba(W, H);
-            let handle = image_atlas.borrow_mut().insert_rgba8(W, H, &pixels);
-            factories.set_image_resource(
-                "studio/sample-artwork",
-                eui::DeclarativeImageResource {
-                    handle,
-                    size: Vec2::new(W as f32, H as f32),
-                    sdf_distance_range: None,
-                },
-            );
-        }
-
-        let resources = DeclarativeUiResources::new(
-            Rc::new(RefCell::new(FontAtlas::default())),
-            image_atlas,
-        )
-        .with_icons(icons);
-
+        let (factories, resources) = build_factories_and_resources();
         let icon_count = builtin_icon_count();
         let system_mode = ThemeMode::Dark;
         let theme = resolve_theme(theme_choice.resolved_mode(system_mode), density);
@@ -187,6 +189,8 @@ impl EuiStudio {
             wb_panel_visible: true,
             log_seq: 0,
             fx_state: crate::frame_effects_lab::FrameEffectsState::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            hot_reload: HotReloadWatcher::from_env(),
         };
         studio.sync_fx_stage();
         studio.seed_demo_logs();
@@ -196,6 +200,93 @@ impl EuiStudio {
         studio.sync_top_controls();
         studio.declarative.apply_bindings();
         studio
+    }
+
+    /// 原子性从磁盘重载 `ui/` 下的 XML 与 CSS，保留当前路由、主题、密度与特效状态；
+    /// 任何读取/解析/构建错误都会保留旧界面并返回错误文本。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn try_reload_from_disk(&mut self, ui_dir: &std::path::Path) -> Result<(), String> {
+        let (document, css) = crate::declarative_assemble::try_assemble_document_from_disk(ui_dir)?;
+        let (factories, resources) = build_factories_and_resources();
+        let theme = resolve_theme(
+            self.theme_choice.resolved_mode(self.system_mode),
+            self.density,
+        );
+        let mut vm = default_view_model();
+        self.fx_state.sync_view_model(&mut vm);
+        vm.insert(
+            "stats.icon_count".into(),
+            UiValue::Text(format!("{}", self.icon_count)),
+        );
+        let mut next = DeclarativeUi::with_document_and_resources_and_theme(
+            document,
+            &css,
+            &factories,
+            vm,
+            theme,
+            resources,
+        )
+        .map_err(|err| format!("构建声明式界面失败：{err}"))?;
+
+        sync_theme_tokens(
+            &mut next,
+            self.theme_choice.label(self.system_mode),
+            density_label(self.density),
+        );
+        apply_plot_preset(&mut next, "hero-plot", self.plot_preset, self.plot_freq, self.plot_show_ref, self.plot_show_kp);
+        apply_quadratic_plot(&mut next, self.plot_a, self.plot_b, self.plot_c, self.plot_show_ref, self.plot_show_kp, self.plot_tick_axes, true);
+        configure_demo_images(&mut next);
+        sync_demo_readouts(&mut next);
+        next.apply_bindings();
+
+        self.declarative = next;
+        self.active_nav_btn_id = None;
+        if let Some(size) = self.last_size
+            && let Some(root_id) = self.declarative.output().id("studio-root")
+        {
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(root_id, |w| {
+                    if let Some(root) = w.as_any_mut().downcast_mut::<SizeBox>() {
+                        root.set_width(Some(size.x));
+                        root.set_height(Some(size.y));
+                    }
+                });
+        }
+        let route = self.active_route;
+        self.sync_fx_stage();
+        self.seed_demo_logs();
+        self.sync_checkbox_group_visual();
+        self.navigate_to_route(route);
+        self.sync_top_controls();
+        self.declarative.apply_bindings();
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn poll_hot_reload(&mut self) {
+        let Some(watcher) = self.hot_reload.as_mut() else {
+            return;
+        };
+        if watcher.last_check.elapsed() < std::time::Duration::from_millis(500) {
+            return;
+        }
+        watcher.last_check = std::time::Instant::now();
+        let next_stamp = crate::declarative_assemble::ui_dir_stamp(&watcher.ui_dir);
+        if next_stamp == watcher.last_stamp {
+            return;
+        }
+        watcher.last_stamp = next_stamp;
+        let ui_dir = watcher.ui_dir.clone();
+        match self.try_reload_from_disk(&ui_dir) {
+            Ok(()) => self.push_message("XML/CSS 热重载成功", MessageKind::Success),
+            Err(err) => {
+                eprintln!("EUI Studio hot reload failed: {err}");
+                self.push_message(format!("热重载失败（已保留旧界面）：{err}"), MessageKind::Error);
+            }
+        }
     }
 
     pub fn active_route(&self) -> &'static str {
@@ -1743,6 +1834,8 @@ impl EuiApplication for EuiStudio {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll_hot_reload();
         if self.last_size != Some(size) {
             self.last_size = Some(size);
             if let Some(root_id) = self.declarative.output().id("studio-root") {
@@ -2293,6 +2386,43 @@ impl EuiStudio {
     pub fn declarative_mut_for_test(&mut self) -> &mut DeclarativeUi {
         &mut self.declarative
     }
+}
+
+fn build_factories_and_resources() -> (WidgetFactoryRegistry, DeclarativeUiResources) {
+    let mut factories = WidgetFactoryRegistry::new();
+    eui_components::register_declarative_factories(&mut factories)
+        .expect("register eui_components declarative factories");
+    crate::studio_widgets::register_studio_factories(&mut factories)
+        .expect("register eui_studio demo factories");
+
+    let mut icon_registry = cell_icons::IconRegistry::default();
+    icon_registry
+        .register_pack(cell_icons::builtin::pack().expect("embedded builtin icon pack"))
+        .expect("register builtin icon pack");
+    let icons = eui::IconResourceContext::shared(icon_registry);
+
+    let image_atlas = Rc::new(RefCell::new(UiTextureAtlas::default()));
+    {
+        const W: u32 = 240;
+        const H: u32 = 140;
+        let pixels = build_sample_image_rgba(W, H);
+        let handle = image_atlas.borrow_mut().insert_rgba8(W, H, &pixels);
+        factories.set_image_resource(
+            "studio/sample-artwork",
+            eui::DeclarativeImageResource {
+                handle,
+                size: Vec2::new(W as f32, H as f32),
+                sdf_distance_range: None,
+            },
+        );
+    }
+
+    let resources = DeclarativeUiResources::new(
+        Rc::new(RefCell::new(FontAtlas::default())),
+        image_atlas,
+    )
+    .with_icons(icons);
+    (factories, resources)
 }
 
 /// 生成用于 `Image` 控件演示的程序化 RGBA8 风景位图（黄昏渐变、太阳、远近山脉与水面反光）。

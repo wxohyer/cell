@@ -184,6 +184,7 @@ impl Widget for ColorPicker {
             )
         });
         crate::widgets::widget::WidgetPolicy {
+            layout_support: crate::layout::LayoutSupport::Slot,
             focus_policy: if self.model.enabled {
                 crate::widgets::widget::FocusPolicy::Strong
             } else {
@@ -341,6 +342,29 @@ impl crate::widgets::widget::BoundedSemanticsWidget for ColorPicker {
 }
 
 impl crate::widgets::widget::WidgetSurface for ColorPicker {
+    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
+        let mut size = self.preferred_size_impl();
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        if self.geometry.trigger_bounds != rect {
+            self.geometry.trigger_bounds = rect;
+            self.model.dirty = true;
+        }
+        self.geometry.trigger_clear_bounds = Rect::from_min_max(
+            Vec2::new(
+                self.geometry.trigger_bounds.max.x - self.style.action_width,
+                self.geometry.trigger_bounds.min.y,
+            ),
+            self.geometry.trigger_bounds.max,
+        );
+        self.update_popup_bounds();
+        self.model.layout_dirty = false;
+    }
+
     fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         visitor(&self.children.format_select);
         visitor(&self.children.hex_field);

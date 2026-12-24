@@ -8,6 +8,8 @@ mod accessibility;
 mod app;
 mod clipboard;
 pub mod control;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod devtools_host;
 mod frame_admission;
 mod host_state;
 mod input_trace;
@@ -43,6 +45,8 @@ pub use app::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use app::{HostScreenshotPixels, HostScreenshotRequest, NativeHostWindow};
+#[cfg(not(target_arch = "wasm32"))]
+pub use devtools_host::{DevToolsConfig, DevToolsTransport};
 #[cfg(not(target_arch = "wasm32"))]
 pub use native_loop::{run_app, run_multi_window_app};
 pub use platform::{

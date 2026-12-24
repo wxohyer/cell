@@ -141,9 +141,18 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
     {
         state.scrub_cursor = Some(event_loop.create_custom_cursor(macos_scrub_cursor::source()));
     }
-    state
-        .app
-        .set_host_waker(application_waker(accessibility_proxy.clone(), window.id()));
+    let host_waker = application_waker(accessibility_proxy.clone(), window.id());
+    state.app.set_host_waker(host_waker.clone());
+    let devtools = match crate::devtools_host::DevToolsTransport::start(
+        &crate::devtools_host::DevToolsConfig::from_env(),
+        host_waker,
+    ) {
+        Ok(transport) => transport,
+        Err(error) => {
+            log::error!("failed to start EUI DevTools transport: {error}");
+            None
+        }
+    };
     if let Some(theme) = window.theme() {
         let _ = state.app.on_system_theme_changed(map_winit_theme(theme));
     }
@@ -270,6 +279,11 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                     window.request_redraw();
                 }
             }
+            if let Some(transport) = &devtools
+                && transport.drain(&mut state.app, state.logical_size)
+            {
+                window.request_redraw();
+            }
             #[cfg(target_os = "macos")]
             with_live_native_menu(native_menu_retired, || {
                 let latest = state.app.native_menu_groups();
@@ -344,9 +358,8 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
     {
         state.scrub_cursor = Some(event_loop.create_custom_cursor(macos_scrub_cursor::source()));
     }
-    state
-        .app
-        .set_host_waker(application_waker(accessibility_proxy.clone(), window.id()));
+    let host_waker = application_waker(accessibility_proxy.clone(), window.id());
+    state.app.set_host_waker(host_waker);
     if let Some(theme) = window.theme() {
         let _ = state.app.on_system_theme_changed(map_winit_theme(theme));
     }

@@ -895,6 +895,12 @@ impl Widget for EditorWorkspaceShell {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            layout_support: eui::LayoutSupport::Slot,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
     fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
         Some(self)
     }
@@ -904,6 +910,15 @@ impl Widget for EditorWorkspaceShell {
 }
 
 impl eui::WidgetSurface for EditorWorkspaceShell {
+    fn measure_with(&self, input: eui::MeasureInput) -> Vec2 {
+        let mut size = self.preferred_size();
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout(rect.min, rect.size());
+    }
 
     fn captures_pointer_before_children(&self, position: Vec2) -> bool {
         self.side_splitter_bounds.width() > 0.0

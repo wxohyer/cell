@@ -750,6 +750,7 @@ impl Widget for SideBarHost {
     }
     fn widget_policy(&self) -> eui::WidgetPolicy {
         eui::WidgetPolicy {
+            layout_support: eui::LayoutSupport::Slot,
             visibility: {
 
         if self.visible {
@@ -805,6 +806,15 @@ impl eui::BoundedSemanticsWidget for SideBarHost {
 }
 
 impl eui::WidgetSurface for SideBarHost {
+    fn measure_with(&self, input: eui::MeasureInput) -> Vec2 {
+        let mut size = self.preferred_size();
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout(rect.min, rect.size());
+    }
     fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
         if self.visible
             && self.tabs.tab_bar_visibility() == TabBarVisibility::Hidden

@@ -901,6 +901,7 @@ impl Widget for ProjectAssetView {
     }
     fn widget_policy(&self) -> eui::WidgetPolicy {
         eui::WidgetPolicy {
+            layout_support: eui::LayoutSupport::Slot,
             focus_policy: if true { eui::FocusPolicy::Strong } else { eui::FocusPolicy::None },
             ..eui::WidgetPolicy::DEFAULT
         }
@@ -1028,6 +1029,15 @@ impl eui::BoundedSemanticsWidget for ProjectAssetView {
 }
 
 impl eui::WidgetSurface for ProjectAssetView {
+    fn measure_with(&self, input: eui::MeasureInput) -> Vec2 {
+        let mut size = self.measure(input.constraints);
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout(rect.min, rect.size());
+    }
     fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
         for index in self.visible_range(collector.clip(), 0) {
             if self.thumbnail(&self.items[index]).is_some() {

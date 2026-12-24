@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use eui::{
     DeclarativeError, HBox, SizeBox, UiScene, VBox, WidgetChildPolicy, WidgetDescriptor,
     WidgetFactoryRegistry, WidgetId, WidgetRef,
-    layout::{Align, LayoutSupport, LinearSlot},
+    layout::{Align, LinearSlot},
 };
 use math::Vec2;
 
@@ -181,13 +181,6 @@ pub fn register_row_factory(registry: &mut WidgetFactoryRegistry) -> Result<(), 
             },
         )
         .map_err(|cause| error(cause.to_string()))?;
-        if field.layout_support() == LayoutSupport::LegacyIntrinsic {
-            // Select 等控件按内容测量，由 SizeBox 承接可伸展的槽位，输入仍发给原控件。
-            let mut holder = SizeBox::new();
-            holder.set_padding(Vec2::ZERO);
-            holder.set_child(field);
-            field = Box::new(holder);
-        }
         line.add_child_with_slot(
             field,
             LinearSlot {

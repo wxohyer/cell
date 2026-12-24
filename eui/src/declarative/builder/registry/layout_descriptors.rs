@@ -40,6 +40,7 @@ pub(super) fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> Widget
         | "Empty"
         | "Spinner"
         | "Form"
+        | "RichText"
         | "ListView"
         | "TreeView"
         | "Select"

@@ -98,6 +98,7 @@ pub mod radio_button;
 pub mod radio_group;
 #[cfg(feature = "retainer")]
 pub mod retainer;
+pub mod rich_text;
 pub mod scene;
 pub mod scroll_view;
 pub mod segmented;
@@ -227,6 +228,10 @@ pub use radio_group::{
 };
 #[cfg(feature = "retainer")]
 pub use retainer::{RetainerPanel, RetainerUpdateMode};
+pub use rich_text::{
+    MAX_RICH_TEXT_BLOCKS, MAX_RICH_TEXT_BYTES, RichBlock, RichInline, RichText, RichTextStyle,
+    parse_rich_blocks, parse_rich_inlines,
+};
 pub use scene::{SharedUiMesh, UiEventRecord, UiFrame, UiInput, UiScene};
 pub use scroll_view::ScrollView;
 pub use segmented::{

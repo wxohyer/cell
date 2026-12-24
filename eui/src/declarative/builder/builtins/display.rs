@@ -540,6 +540,18 @@ impl Builder<'_> {
         Ok(form)
     }
 
+    /// 构建 `RichText` 富文本/Markdown + 公式展示控件。
+    pub(in crate::declarative::builder) fn build_rich_text(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<crate::RichText, DeclarativeError> {
+        let source = property(element, style, "text")
+            .or_else(|| (!element.text.trim().is_empty()).then_some(element.text.as_str()))
+            .unwrap_or("");
+        Ok(crate::RichText::new(source))
+    }
+
     /// 解析初始数值、范围与样式；仅设置显示状态，不产生用户数值事件。
     pub(in crate::declarative::builder) fn build_progress_bar(
         &self,

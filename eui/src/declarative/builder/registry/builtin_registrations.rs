@@ -622,6 +622,15 @@ impl WidgetFactoryRegistry {
             KeyedMultiple
         );
         builtin!(
+            "RichText",
+            None,
+            None,
+            build_rich_text,
+            &["text"],
+            &[],
+            NoChildren
+        );
+        builtin!(
             "ProgressBar",
             Some(Value),
             Some(progress_bar_binding()),

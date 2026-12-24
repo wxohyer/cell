@@ -126,7 +126,7 @@ fn published_xml_example_is_valid_authoring_and_builds() {
 #[test]
 fn builtin_registry_count_matches_published_catalog() {
     let registry = WidgetFactoryRegistry::new();
-    assert_eq!(registry.descriptors().len(), 67);
+    assert_eq!(registry.descriptors().len(), 68);
     assert!(registry.descriptor("BorderBeam").is_some());
 }
 

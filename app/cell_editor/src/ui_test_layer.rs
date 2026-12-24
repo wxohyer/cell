@@ -221,10 +221,17 @@ impl Widget for TestBackdrop {
     }
     fn widget_policy(&self) -> eui::WidgetPolicy {
         eui::WidgetPolicy {
+            layout_support: eui::LayoutSupport::Slot,
             activation_focus_policy: eui::ActivationFocusPolicy::Preserve,
             layout_participation: eui::LayoutParticipation::Overlay,
             ..eui::WidgetPolicy::DEFAULT
         }
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
     }
     fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
         Some(self)
@@ -245,6 +252,17 @@ impl eui::OverlayWidget for TestBackdrop {
             portal: true,
             creates_stacking_context: false,
         })
+    }
+}
+impl eui::WidgetSurface for TestBackdrop {
+    fn measure_with(&self, input: eui::MeasureInput) -> Vec2 {
+        let mut size = self.preferred_size();
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout(rect.min, rect.size());
     }
 }
 impl Widget for UiTestLayer {
@@ -316,6 +334,7 @@ impl Widget for UiTestLayer {
     }
     fn widget_policy(&self) -> eui::WidgetPolicy {
         eui::WidgetPolicy {
+            layout_support: eui::LayoutSupport::Slot,
             layout_participation: eui::LayoutParticipation::Overlay,
             hit_test_behavior: eui::HitTestBehavior::ChildrenOnly,
             visibility: {
@@ -362,6 +381,15 @@ impl eui::OverlayWidget for UiTestLayer {
 }
 
 impl eui::WidgetSurface for UiTestLayer {
+    fn measure_with(&self, input: eui::MeasureInput) -> Vec2 {
+        let mut size = self.preferred_size();
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout(rect.min, rect.size());
+    }
     fn visit_all_children(&self, visit: &mut dyn FnMut(&dyn Widget)) {
         self.visit_children(visit);
     }

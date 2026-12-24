@@ -494,6 +494,27 @@ impl Widget for VectorLab {
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
     }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            layout_support: eui::LayoutSupport::Slot,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl eui::WidgetSurface for VectorLab {
+    fn measure_with(&self, input: eui::MeasureInput) -> Vec2 {
+        self.measure(input.constraints)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout(rect.min, rect.size());
+    }
 }
 
 #[cfg(test)]

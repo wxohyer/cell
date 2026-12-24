@@ -1,8 +1,8 @@
 use eui::layout::panel::ScrollbarStyle;
 use eui::{
-    AutoCompleteStyle, Button, ButtonStyle, Inspector, ListItem, ListView, ListViewStyle, Modal,
-    ModalStyle, Renderer, StrokeStyle, TextInput, TextInputStyle, TreeView, Widget, WidgetId,
-    WidgetInvalidation,
+    AutoCompleteStyle, Button, ButtonStyle, Inspector, LayoutSupport, ListItem, ListView,
+    ListViewStyle, MeasureInput, Modal, ModalStyle, Renderer, StrokeStyle, TextInput,
+    TextInputStyle, TreeView, Widget, WidgetId, WidgetInvalidation, WidgetPolicy, WidgetSurface,
 };
 use eui_components::{
     CommandInput, EditorWorkspaceShell, LogView, StatOverlay, WorkspaceChrome, WorkspacePane,
@@ -243,6 +243,30 @@ impl Widget for ConsoleLeftPane {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
+    fn widget_policy(&self) -> WidgetPolicy {
+        WidgetPolicy {
+            layout_support: LayoutSupport::Slot,
+            ..WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_surface(&self) -> Option<&dyn WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl WidgetSurface for ConsoleLeftPane {
+    fn measure_with(&self, input: MeasureInput) -> Vec2 {
+        let mut size = self.preferred_size();
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout(rect.min, rect.size());
+    }
 }
 
 struct ConsoleCenterPane {
@@ -344,6 +368,30 @@ impl Widget for ConsoleCenterPane {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> WidgetPolicy {
+        WidgetPolicy {
+            layout_support: LayoutSupport::Slot,
+            ..WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_surface(&self) -> Option<&dyn WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl WidgetSurface for ConsoleCenterPane {
+    fn measure_with(&self, input: MeasureInput) -> Vec2 {
+        let mut size = self.preferred_size();
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout(rect.min, rect.size());
     }
 }
 
@@ -456,6 +504,30 @@ impl Widget for ConsoleCommandPopup {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn widget_policy(&self) -> WidgetPolicy {
+        WidgetPolicy {
+            layout_support: LayoutSupport::Slot,
+            ..WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_surface(&self) -> Option<&dyn WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl WidgetSurface for ConsoleCommandPopup {
+    fn measure_with(&self, input: MeasureInput) -> Vec2 {
+        let mut size = self.preferred_size();
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout(rect.min, rect.size());
     }
 }
 

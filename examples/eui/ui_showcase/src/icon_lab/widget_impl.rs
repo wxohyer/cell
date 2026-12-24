@@ -201,6 +201,12 @@ impl Widget for IconLab {
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
     }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            layout_support: eui::LayoutSupport::Slot,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
     fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
         Some(self)
     }
@@ -210,6 +216,12 @@ impl Widget for IconLab {
 }
 
 impl eui::WidgetSurface for IconLab {
+    fn measure_with(&self, input: eui::MeasureInput) -> Vec2 {
+        self.measure(input.constraints)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout(rect.min, rect.size());
+    }
     fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         self.visit_fixed(visitor);
         for item in &self.catalog {

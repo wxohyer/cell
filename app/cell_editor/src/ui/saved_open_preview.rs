@@ -512,10 +512,17 @@ impl Widget for SavedPreviewSurface {
     }
     fn widget_policy(&self) -> eui::WidgetPolicy {
         eui::WidgetPolicy {
+            layout_support: eui::LayoutSupport::Slot,
             needs_frame: self.repaint_needed.get(),
             hit_test_visible: false,
             ..eui::WidgetPolicy::DEFAULT
         }
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
     }
     fn as_bounded_semantics(&self) -> Option<&dyn eui::BoundedSemanticsWidget> {
         Some(self)
@@ -533,5 +540,17 @@ impl eui::BoundedSemanticsWidget for SavedPreviewSurface {
             read_only: true,
             ..Default::default()
         }
+    }
+}
+
+impl eui::WidgetSurface for SavedPreviewSurface {
+    fn measure_with(&self, input: eui::MeasureInput) -> Vec2 {
+        let mut size = self.preferred_size();
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout(rect.min, rect.size());
     }
 }

@@ -18,13 +18,16 @@ use crate::{
     renderer::Renderer,
     style::Theme,
     widgets::{
-        CursorIcon, UiAction, UiActionKind, UiActionValue, UiDockRegion,
+        CursorIcon, PointerButton, PointerEventKind, UiAction, UiActionKind, UiActionValue,
+        UiDockRegion, UiEventKind, UiEventPhase, UiKey,
         widget::{
-            EventContext, EventState, LayoutConstraints, UiEvent, Widget, WidgetId, WidgetRef,
-            WidgetUpdate, dispatch_event_state,
+            EventContext, LayoutConstraints, UiEvent, Widget, WidgetId, WidgetRef, WidgetUpdate,
         },
     },
 };
+
+#[cfg(test)]
+use crate::widgets::widget::EventState;
 
 /// 停靠面板的四边或中心区域标识，用于稳定定位区域内容和分隔条。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,13 +86,14 @@ impl DockPanelStyle {
         Self {
             container: ContainerStyle::from_theme(theme),
             padding: Vec2::splat(theme.metrics.spacing * 1.5),
-            // 参考 VS Code 的分隔条：静止时保留四像素间隔，悬停/拖动时高亮，
-            // 并使用更大的不可见命中区域。
-            splitter_size: 4.0,
-            splitter_highlight_size: 4.0,
-            splitter_hit_extend: 3.0,
-            splitter_color: with_alpha(theme.palette.border, 80),
-            splitter_hover_color: theme.palette.accent,
+            // 现代编辑器（VS Code / Figma / Zed）风格分隔条：
+            // 静止态保持克制的 1px 发丝线，悬停/拖拽时以主题强调色平滑展开至 3px，
+            // 并提供更宽的不可见热区防止 1px 线难以抓中。
+            splitter_size: 1.0,
+            splitter_highlight_size: 3.0,
+            splitter_hit_extend: 5.0,
+            splitter_color: with_alpha(theme.palette.border, 175),
+            splitter_hover_color: with_alpha(theme.palette.accent, 210),
             splitter_active_color: theme.palette.accent,
         }
     }
@@ -246,11 +250,13 @@ impl Splitter {
     }
 }
 
-/// 当前停靠分隔条索引与抓取偏移；区域结构变化时整体退役。
-#[derive(Clone, Copy, Debug)]
+/// 当前停靠分隔条拖拽状态（按 `DockRegion` 稳定定位，支持 Cancel/Escape 回滚基线）。
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct DragState {
-    splitter: usize,
+    region: DockRegion,
+    axis: SplitterAxis,
     grab_offset: f32,
+    baseline_size: f32,
 }
 
 /// 拥有各停靠区域及分隔条交互状态的容器。
@@ -269,8 +275,7 @@ pub struct DockPanel {
     padding_override: Option<Insets>,
     last_layout_error: Option<LayoutError>,
     splitters: Vec<Splitter>,
-    hovered_splitter: Option<usize>,
-    dragging_splitter: Option<usize>,
+    hovered_region: Option<DockRegion>,
     drag_state: Option<DragState>,
     dirty: bool,
     layout_dirty: bool,
@@ -289,7 +294,7 @@ impl Default for DockPanel {
 mod panel_methods;
 mod widget_impl;
 
-use widget_impl::{arrange_dock_child, rect_contains, splitter_handle_centers, validate_dock_slot, with_alpha};
+use widget_impl::{arrange_dock_child, rect_contains, validate_dock_slot, with_alpha};
 
 #[cfg(test)]
 mod tests;

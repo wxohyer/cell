@@ -26,8 +26,7 @@ impl DockPanel {
             padding_override: None,
             last_layout_error: None,
             splitters: Vec::new(),
-            hovered_splitter: None,
-            dragging_splitter: None,
+            hovered_region: None,
             drag_state: None,
             dirty: true,
             layout_dirty: true,
@@ -55,10 +54,9 @@ impl DockPanel {
     }
 
     pub(super) fn reset_splitter_interaction(&mut self) {
-        // 替换或移除区域会使分隔条索引与拖动所有权失效。
+        // 替换或移除区域会使分隔条与拖动所有权失效。
         self.splitters.clear();
-        self.hovered_splitter = None;
-        self.dragging_splitter = None;
+        self.hovered_region = None;
         self.drag_state = None;
     }
 
@@ -328,12 +326,230 @@ impl DockPanel {
     }
 
     pub(crate) fn hit_test_splitter(&self, position: Vec2) -> bool {
-        self.splitters
-            .iter()
-            .any(|splitter| splitter.contains(position))
+        self.splitter_at(position).is_some()
     }
 
-    /// 推进停靠分隔条悬停和拖动，返回本次 UI 交互更新；不提交项目作者修改。
+    pub(super) fn splitter_at(&self, position: Vec2) -> Option<&Splitter> {
+        self.splitters
+            .iter()
+            .find(|splitter| splitter.contains(position))
+    }
+
+    pub(super) fn splitter_for_region(&self, region: DockRegion) -> Option<&Splitter> {
+        self.splitters
+            .iter()
+            .find(|splitter| splitter.region == region)
+    }
+
+    fn cursor_for_axis(axis: SplitterAxis) -> CursorIcon {
+        match axis {
+            SplitterAxis::Horizontal => CursorIcon::NsResize,
+            SplitterAxis::Vertical => CursorIcon::EwResize,
+        }
+    }
+
+    fn begin_drag(&mut self, region: DockRegion, axis: SplitterAxis, position: Vec2) -> bool {
+        let Some(baseline_size) = self.current_size(region) else {
+            return false;
+        };
+        let boundary = self.splitter_boundary_for_region(region);
+        let grab_offset = match axis {
+            SplitterAxis::Horizontal => position.y - boundary,
+            SplitterAxis::Vertical => position.x - boundary,
+        };
+        self.hovered_region = Some(region);
+        self.drag_state = Some(DragState {
+            region,
+            axis,
+            grab_offset,
+            baseline_size,
+        });
+        self.dirty = true;
+        true
+    }
+
+    pub(super) fn cancel_drag(&mut self, relayout_now: bool) -> bool {
+        let Some(drag) = self.drag_state.take() else {
+            return false;
+        };
+        let restored = self.apply_splitter_delta(drag.region, drag.baseline_size, relayout_now);
+        self.dirty = true;
+        if restored {
+            self.layout_dirty = true;
+        }
+        true
+    }
+
+    /// 处理由 `UiScene` 路由到 Target 阶段的指针与键盘取消事件。
+    /// 仅在真正命中分隔条时捕获指针，且 `PointerLeave` 绝不打断已捕获的拖拽。
+    pub(super) fn handle_target_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() != UiEventPhase::Target {
+            return;
+        }
+        match &event.kind {
+            UiEventKind::Key(key) if key.key == UiKey::Escape => {
+                if self.cancel_drag(false) {
+                    ctx.release_pointer();
+                    ctx.set_cursor_icon(CursorIcon::Default);
+                    ctx.request_layout();
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                }
+            }
+            UiEventKind::Pointer(pointer) => {
+                if pointer.kind == PointerEventKind::Cancel {
+                    if self.cancel_drag(false) {
+                        ctx.release_pointer();
+                        ctx.set_cursor_icon(CursorIcon::Default);
+                        ctx.request_layout();
+                        ctx.request_paint();
+                        ctx.stop_propagation();
+                    }
+                    return;
+                }
+                if pointer.kind == PointerEventKind::Leave {
+                    // 拖拽捕获期间光标移出 DockPanel 或滑过子区域触发 Leave 时，
+                    // 严禁丢失拖拽状态；仅在空闲悬停态清理高亮。
+                    if self.drag_state.is_none() && self.hovered_region.take().is_some() {
+                        self.dirty = true;
+                        ctx.set_cursor_icon(CursorIcon::Default);
+                        ctx.request_paint();
+                    }
+                    return;
+                }
+                if pointer.button != PointerButton::Primary {
+                    return;
+                }
+                match pointer.kind {
+                    PointerEventKind::Down => {
+                        if let Some(splitter) = self.splitter_at(pointer.position) {
+                            let region = splitter.region;
+                            let axis = splitter.axis;
+                            if self.begin_drag(region, axis, pointer.position) {
+                                ctx.capture_pointer();
+                                ctx.set_cursor_icon(Self::cursor_for_axis(axis));
+                                ctx.request_paint();
+                                ctx.stop_propagation();
+                            }
+                        }
+                    }
+                    PointerEventKind::Move => {
+                        if let Some(drag) = self.drag_state {
+                            let mut resized = None;
+                            if let Some(target) = self.compute_drag_target(drag, pointer.position)
+                                && self.apply_splitter_delta(drag.region, target, false)
+                            {
+                                self.dirty = true;
+                                self.layout_dirty = true;
+                                resized = self
+                                    .current_size(drag.region)
+                                    .map(|size| (drag.region, size));
+                            }
+                            if !pointer.pressed {
+                                // 若鼠标在窗口外松开导致未收到 Up，Move(pressed=false) 收口释放。
+                                self.drag_state = None;
+                                self.hovered_region =
+                                    self.splitter_at(pointer.position).map(|s| s.region);
+                                self.dirty = true;
+                                ctx.release_pointer();
+                                ctx.set_cursor_icon(
+                                    self.hovered_region
+                                        .and_then(|r| self.splitter_for_region(r))
+                                        .map(|s| Self::cursor_for_axis(s.axis))
+                                        .unwrap_or(CursorIcon::Default),
+                                );
+                            } else {
+                                ctx.set_cursor_icon(Self::cursor_for_axis(drag.axis));
+                            }
+                            if let Some((region, size)) = resized {
+                                ctx.apply_widget_update(self.resized_update(
+                                    Some(Self::cursor_for_axis(drag.axis)),
+                                    Some((region, size)),
+                                ));
+                            } else {
+                                ctx.request_paint();
+                            }
+                            ctx.stop_propagation();
+                        } else {
+                            let hit = self
+                                .splitter_at(pointer.position)
+                                .map(|s| (s.region, s.axis));
+                            let next_hovered = hit.map(|(r, _)| r);
+                            if next_hovered != self.hovered_region {
+                                self.hovered_region = next_hovered;
+                                self.dirty = true;
+                                ctx.request_paint();
+                            }
+                            if let Some((_, axis)) = hit {
+                                ctx.set_cursor_icon(Self::cursor_for_axis(axis));
+                            }
+                        }
+                    }
+                    PointerEventKind::Up => {
+                        if let Some(drag) = self.drag_state.take() {
+                            let mut resized = None;
+                            if let Some(target) = self.compute_drag_target(drag, pointer.position)
+                                && self.apply_splitter_delta(drag.region, target, false)
+                            {
+                                self.layout_dirty = true;
+                                resized = self
+                                    .current_size(drag.region)
+                                    .map(|size| (drag.region, size));
+                            }
+                            self.hovered_region =
+                                self.splitter_at(pointer.position).map(|s| s.region);
+                            self.dirty = true;
+                            ctx.release_pointer();
+                            let cursor = self
+                                .hovered_region
+                                .and_then(|r| self.splitter_for_region(r))
+                                .map(|s| Self::cursor_for_axis(s.axis))
+                                .unwrap_or(CursorIcon::Default);
+                            ctx.apply_widget_update(self.resized_update(Some(cursor), resized));
+                            ctx.request_paint();
+                            ctx.stop_propagation();
+                        }
+                    }
+                    PointerEventKind::Enter
+                    | PointerEventKind::Leave
+                    | PointerEventKind::Cancel => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn resized_update(
+        &self,
+        cursor_icon: Option<CursorIcon>,
+        resized: Option<(DockRegion, f32)>,
+    ) -> WidgetUpdate {
+        let mut output = WidgetUpdate {
+            cursor_icon,
+            layout_requested: resized.is_some(),
+            ..WidgetUpdate::default()
+        };
+        if let Some((region, size)) = resized {
+            let ui_region = match region {
+                DockRegion::Top => UiDockRegion::Top,
+                DockRegion::Bottom => UiDockRegion::Bottom,
+                DockRegion::Left => UiDockRegion::Left,
+                DockRegion::Right => UiDockRegion::Right,
+                DockRegion::Center => return output,
+            };
+            output
+                .actions
+                .push(UiAction::new(self.id, UiActionKind::Resized).with_value(
+                    UiActionValue::DockSize {
+                        region: ui_region,
+                        size,
+                    },
+                ));
+        }
+        output
+    }
+
+    /// 推进停靠分隔条悬停和拖动（兼容直接单测/无场景驱动接口）；不提交项目作者修改。
     pub fn update_interaction(
         &mut self,
         pointer: Option<crate::widgets::widget::PointerState>,
@@ -348,71 +564,57 @@ impl DockPanel {
         let mut cursor = None;
         let mut resized = None;
         if let Some(pointer) = pointer {
-            let hovered = self
-                .splitters
-                .iter()
-                .enumerate()
-                .find(|(_, splitter)| splitter.contains(pointer.position))
-                .map(|(index, _)| index);
-            if hovered != self.hovered_splitter {
-                self.hovered_splitter = hovered;
+            let hit = self
+                .splitter_at(pointer.position)
+                .map(|s| (s.region, s.axis));
+            let hovered = hit.map(|(r, _)| r);
+            if self.drag_state.is_none() && hovered != self.hovered_region {
+                self.hovered_region = hovered;
                 self.dirty = true;
             }
 
-            if let Some(index) = self.dragging_splitter.or(hovered) {
-                let axis = self.splitters[index].axis;
-                cursor = Some(match axis {
-                    SplitterAxis::Horizontal => CursorIcon::NsResize,
-                    SplitterAxis::Vertical => CursorIcon::EwResize,
-                });
+            if let Some(drag) = self.drag_state {
+                cursor = Some(Self::cursor_for_axis(drag.axis));
+            } else if let Some((_, axis)) = hit {
+                cursor = Some(Self::cursor_for_axis(axis));
             }
 
             if pointer.pressed
-                && let Some(index) = hovered
+                && self.drag_state.is_none()
+                && let Some((region, axis)) = hit
             {
-                let boundary = self.splitter_boundary(index);
-                let axis = self.splitters[index].axis;
-                let grab_offset = match axis {
-                    SplitterAxis::Horizontal => pointer.position.y - boundary,
-                    SplitterAxis::Vertical => pointer.position.x - boundary,
-                };
-                self.dragging_splitter = Some(index);
-                self.drag_state = Some(DragState {
-                    splitter: index,
-                    grab_offset,
-                });
-                self.dirty = true;
+                self.begin_drag(region, axis, pointer.position);
+                cursor = Some(Self::cursor_for_axis(axis));
             }
 
             if let Some(drag) = self.drag_state {
                 let mut updated = false;
                 if let Some(size) = self.compute_drag_target(drag, pointer.position) {
-                    updated = self.apply_splitter_delta(drag.splitter, size);
+                    updated = self.apply_splitter_delta(drag.region, size, true);
                 }
                 if pointer.released {
-                    self.dragging_splitter = None;
                     self.drag_state = None;
+                    self.hovered_region = hovered;
                 }
                 if updated {
                     self.dirty = true;
                     self.layout_dirty = true;
-                    let region = self.splitters[drag.splitter].region;
-                    resized = self.current_size(region).map(|size| (region, size));
+                    resized = self
+                        .current_size(drag.region)
+                        .map(|size| (drag.region, size));
                 }
             }
 
-            if pointer.released && (self.dragging_splitter.is_some() || self.drag_state.is_some()) {
-                self.dragging_splitter = None;
+            if pointer.released && self.drag_state.is_some() {
                 self.drag_state = None;
                 self.dirty = true;
             }
         } else {
-            if self.hovered_splitter.is_some() {
-                self.hovered_splitter = None;
+            if self.hovered_region.is_some() {
+                self.hovered_region = None;
                 self.dirty = true;
             }
-            if self.dragging_splitter.is_some() || self.drag_state.is_some() {
-                self.dragging_splitter = None;
+            if self.drag_state.is_some() {
                 self.drag_state = None;
                 self.dirty = true;
             }
@@ -432,22 +634,13 @@ impl DockPanel {
     }
 
     pub(super) fn compute_drag_target(&self, drag: DragState, position: Vec2) -> Option<f32> {
-        let axis = self.splitters[drag.splitter].axis;
-        let value = match axis {
+        let value = match drag.axis {
             SplitterAxis::Horizontal => position.y - drag.grab_offset,
             SplitterAxis::Vertical => position.x - drag.grab_offset,
         };
-        let uses_slots = self.center_slot.is_some()
-            || [&self.top, &self.bottom, &self.left, &self.right]
-                .into_iter()
-                .flatten()
-                .any(|child| child.slot.is_some());
-        let padding = if uses_slots || self.padding_override.is_some() {
-            self.padding()
-        } else {
-            Insets::default()
-        };
-        Some(match self.splitters[drag.splitter].region {
+        // 与 layout() 使用完全一致的 padding，消除存在 padding 时拖拽首帧坐标跳变。
+        let padding = self.padding();
+        Some(match drag.region {
             DockRegion::Top => value - self.bounds.min.y - padding.top,
             DockRegion::Bottom => self.bounds.max.y - value - padding.bottom,
             DockRegion::Left => value - self.bounds.min.x - padding.left,
@@ -456,8 +649,12 @@ impl DockPanel {
         })
     }
 
-    pub(super) fn apply_splitter_delta(&mut self, splitter: usize, size: f32) -> bool {
-        let region = self.splitters[splitter].region;
+    pub(super) fn apply_splitter_delta(
+        &mut self,
+        region: DockRegion,
+        size: f32,
+        relayout_now: bool,
+    ) -> bool {
         let available = match region {
             DockRegion::Top => self.available_for_top(),
             DockRegion::Bottom => self.available_for_bottom(),
@@ -490,7 +687,7 @@ impl DockPanel {
             DockRegion::Center => false,
         };
 
-        if changed && !self.in_layout {
+        if changed && relayout_now && !self.in_layout {
             let size = self.bounds.size();
             self.layout(self.bounds.min, size);
         }
@@ -498,8 +695,8 @@ impl DockPanel {
         changed
     }
 
-    pub(super) fn splitter_boundary(&self, index: usize) -> f32 {
-        match self.splitters[index].region {
+    pub(super) fn splitter_boundary_for_region(&self, region: DockRegion) -> f32 {
+        match region {
             DockRegion::Top => self
                 .top
                 .as_ref()
@@ -614,45 +811,38 @@ impl DockPanel {
     }
 }
 
-
 impl DockPanel {
+    #[cfg(test)]
     pub(super) fn apply_event_state_impl(&mut self, interaction: EventState) -> WidgetUpdate {
         let (cursor_icon, resized) = self.update_interaction_output(interaction.pointer);
-        let mut output = WidgetUpdate {
-            cursor_icon,
-            layout_requested: resized.is_some(),
-            ..WidgetUpdate::default()
-        };
-        if let Some((region, size)) = resized {
-            output
-                .actions
-                .push(UiAction::new(self.id, UiActionKind::Resized).with_value(
-                    UiActionValue::DockSize {
-                        region: match region {
-                            DockRegion::Top => UiDockRegion::Top,
-                            DockRegion::Bottom => UiDockRegion::Bottom,
-                            DockRegion::Left => UiDockRegion::Left,
-                            DockRegion::Right => UiDockRegion::Right,
-                            DockRegion::Center => return output,
-                        },
-                        size,
-                    },
-                ));
-        }
-        output
+        self.resized_update(cursor_icon, resized)
     }
 
-    pub(super) fn render_splitter_handle(
+    /// 仅在悬停或拖拽激活时绘制居中的圆角胶囊握柄，静止态保持干净发丝线。
+    pub(super) fn render_splitter_pill(
         &self,
         renderer: &mut Renderer,
         rect: Rect,
         axis: SplitterAxis,
-        color: Color32,
+        active: bool,
     ) {
-        let radius = 1.2;
-        for center in splitter_handle_centers(rect, axis) {
-            renderer.draw_circle(center, radius, Some(color), None);
+        let length = match axis {
+            SplitterAxis::Horizontal => (rect.width() * 0.16).clamp(18.0, 36.0).min(rect.width()),
+            SplitterAxis::Vertical => (rect.height() * 0.16).clamp(18.0, 36.0).min(rect.height()),
+        };
+        if length < 8.0 {
+            return;
         }
+        let thickness = if active { 2.0 } else { 1.5 };
+        let center = (rect.min + rect.max) * 0.5;
+        let size = match axis {
+            SplitterAxis::Horizontal => Vec2::new(length, thickness),
+            SplitterAxis::Vertical => Vec2::new(thickness, length),
+        };
+        let pill = Rect::from_center_size(center, size);
+        let pill_color =
+            Color32::from_rgba_unmultiplied(255, 255, 255, if active { 215 } else { 155 });
+        renderer.draw_rounded_rect(pill, thickness * 0.5, Some(pill_color), None);
     }
 
     pub(super) fn splitter_highlight_rect(&self, splitter: &Splitter) -> Rect {
@@ -660,7 +850,8 @@ impl DockPanel {
         let highlight_size = self
             .style
             .splitter_highlight_size
-            .max(self.style.splitter_size);
+            .max(self.style.splitter_size)
+            .max(2.0);
         let size = match splitter.axis {
             SplitterAxis::Horizontal => Vec2::new(splitter.visual.width(), highlight_size),
             SplitterAxis::Vertical => Vec2::new(highlight_size, splitter.visual.height()),
@@ -668,7 +859,6 @@ impl DockPanel {
         Rect::from_center_size(center, size)
     }
 }
-
 
 impl DockPanel {
     pub(super) fn apply_resolved_style(&mut self, style: DockPanelStyle) {
@@ -702,4 +892,3 @@ impl DockPanel {
         !self.declarative_managed
     }
 }
-

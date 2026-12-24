@@ -4,8 +4,8 @@ use super::*;
 
 #[cfg(test)]
 mod tests {
-    use crate::widgets::widget::WidgetSurface;
     use super::*;
+    use crate::widgets::widget::WidgetSurface;
     use crate::widgets::{
         Label, UiDockRegion,
         widget::{PointerState, WidgetInvalidation},
@@ -21,7 +21,10 @@ mod tests {
             panel.style().container.background,
             Some(light.palette.surface)
         );
-        assert_eq!(panel.style().splitter_hover_color, light.palette.accent);
+        assert_eq!(
+            panel.style().splitter_hover_color,
+            with_alpha(light.palette.accent, 210)
+        );
         assert_eq!(panel.style().splitter_active_color, light.palette.accent);
     }
 
@@ -69,7 +72,7 @@ mod tests {
     }
 
     #[test]
-    fn default_splitter_matches_vscode_resting_and_highlight_widths() {
+    fn default_splitter_uses_modern_hairline_resting_and_centered_highlight() {
         let mut panel = DockPanel::new();
         panel.set_left(
             DockItem::new(Label::new("Explorer"), DockSize::Pixels(160.0)).resizable(true),
@@ -80,21 +83,16 @@ mod tests {
 
         for splitter in &panel.splitters {
             let highlight = panel.splitter_highlight_rect(splitter);
-            let handle_centers = splitter_handle_centers(highlight, splitter.axis);
             match splitter.axis {
                 SplitterAxis::Horizontal => {
-                    assert_eq!(splitter.visual.height(), 4.0);
-                    assert_eq!(highlight.height(), 4.0);
+                    assert_eq!(splitter.visual.height(), 1.0);
+                    assert_eq!(highlight.height(), 3.0);
                     assert_eq!(highlight.width(), splitter.visual.width());
-                    assert_eq!(handle_centers[1].x - handle_centers[0].x, 4.5);
-                    assert_eq!(handle_centers[2].x - handle_centers[1].x, 4.5);
                 }
                 SplitterAxis::Vertical => {
-                    assert_eq!(splitter.visual.width(), 4.0);
-                    assert_eq!(highlight.width(), 4.0);
+                    assert_eq!(splitter.visual.width(), 1.0);
+                    assert_eq!(highlight.width(), 3.0);
                     assert_eq!(highlight.height(), splitter.visual.height());
-                    assert_eq!(handle_centers[1].y - handle_centers[0].y, 4.5);
-                    assert_eq!(handle_centers[2].y - handle_centers[1].y, 4.5);
                 }
             }
             assert_eq!(
@@ -238,14 +236,14 @@ mod tests {
             panel.left().unwrap().bounds().size(),
             Vec2::new(80.0, 400.0)
         );
-        assert_eq!(panel.center().unwrap().bounds().width(), 238.0);
+        assert_eq!(panel.center().unwrap().bounds().width(), 239.5);
         assert_eq!(panel.region_rect(DockRegion::Left).unwrap().width(), 160.0);
         assert_eq!(
             panel.region_rect(DockRegion::Center).unwrap().width(),
-            476.0
+            479.0
         );
         assert_eq!(panel.region_rect(DockRegion::Top), None);
-        assert!(panel.apply_splitter_delta(0, 240.0));
+        assert!(panel.apply_splitter_delta(DockRegion::Left, 240.0, true));
         assert_eq!(panel.left().unwrap().bounds().width(), 120.0);
         assert_eq!(panel.region_rect(DockRegion::Left).unwrap().width(), 240.0);
         let old_splitter = panel.splitters[0].visual;
@@ -255,7 +253,7 @@ mod tests {
         panel.set_slot(id, slot).unwrap();
         panel.arrange_in_slot(panel.bounds());
         assert_eq!(panel.splitters[0].visual, old_splitter);
-        assert_eq!(panel.splitter_boundary(0), 250.0);
+        assert_eq!(panel.splitter_boundary_for_region(DockRegion::Left), 250.0);
         let hit = panel.splitters[0].hit;
         assert!(panel.captures_pointer_before_children(hit.min + hit.size() * 0.5));
         panel.update_interaction(Some(PointerState {
@@ -434,5 +432,134 @@ mod tests {
             released: false,
         }));
         assert_eq!(panel.left.as_ref().unwrap().current, 180.0);
+    }
+
+    #[test]
+    fn scene_drag_survives_pointer_leave_child_bubbles_and_cancels_on_escape() {
+        use crate::widgets::widget::PointerCaptureRequest;
+        use crate::widgets::{PointerEvent, UiEventKind, UiKeyEvent};
+        use input::UiModifiers;
+
+        let mut panel = DockPanel::new();
+        let left_id = panel.set_left(
+            DockItem::new(crate::Button::new("left"), DockSize::Pixels(160.0))
+                .min_size(80.0)
+                .max_size(Some(320.0))
+                .resizable(true),
+        );
+        panel.set_center(crate::Button::new("center"));
+        panel.layout(Vec2::ZERO, Vec2::new(800.0, 400.0));
+        let start = panel.splitters[0].hit.min + Vec2::new(1.0, 40.0);
+        let dock_id = panel.id();
+
+        let dispatch =
+            |panel: &mut DockPanel, phase: UiEventPhase, target: WidgetId, kind: UiEventKind| {
+                let path = [dock_id, target];
+                let mut ctx = EventContext::new(phase, target, dock_id, &path);
+                let event = UiEvent { target, kind };
+                panel.handle_event(&mut ctx, &event);
+                ctx.finish().1
+            };
+
+        // 1. Primary Down on splitter captures pointer and starts drag (baseline=160).
+        let down = dispatch(
+            &mut panel,
+            UiEventPhase::Target,
+            dock_id,
+            UiEventKind::Pointer(PointerEvent {
+                kind: PointerEventKind::Down,
+                button: PointerButton::Primary,
+                position: start,
+                pressed: true,
+                modifiers: UiModifiers::default(),
+            }),
+        );
+        assert_eq!(
+            down.pointer_capture,
+            Some(PointerCaptureRequest::Capture(dock_id))
+        );
+        assert!(panel.drag_state.is_some());
+
+        // 2. PointerLeave while dragging MUST NOT drop the active drag!
+        let _ = dispatch(
+            &mut panel,
+            UiEventPhase::Target,
+            dock_id,
+            UiEventKind::Pointer(PointerEvent {
+                kind: PointerEventKind::Leave,
+                button: PointerButton::Primary,
+                position: Vec2::new(-50.0, 40.0),
+                pressed: true,
+                modifiers: UiModifiers::default(),
+            }),
+        );
+        assert!(
+            panel.drag_state.is_some(),
+            "PointerLeave must not drop active drag"
+        );
+
+        // 3. Bubbled events from child widgets MUST NOT interfere with drag.
+        let _ = dispatch(
+            &mut panel,
+            UiEventPhase::Bubble,
+            left_id,
+            UiEventKind::Pointer(PointerEvent {
+                kind: PointerEventKind::Up,
+                button: PointerButton::Primary,
+                position: start,
+                pressed: false,
+                modifiers: UiModifiers::default(),
+            }),
+        );
+        assert!(
+            panel.drag_state.is_some(),
+            "Bubbled child Up must not cancel drag"
+        );
+
+        // 4. Right-click Down/Up must not hijack or drop active drag.
+        let _ = dispatch(
+            &mut panel,
+            UiEventPhase::Target,
+            dock_id,
+            UiEventKind::Pointer(PointerEvent {
+                kind: PointerEventKind::Down,
+                button: PointerButton::Secondary,
+                position: start,
+                pressed: true,
+                modifiers: UiModifiers::default(),
+            }),
+        );
+        assert!(panel.drag_state.is_some());
+
+        // 5. Drag move updates size smoothly (zero padding jump even without slots!).
+        let mv = dispatch(
+            &mut panel,
+            UiEventPhase::Target,
+            dock_id,
+            UiEventKind::Pointer(PointerEvent {
+                kind: PointerEventKind::Move,
+                button: PointerButton::Primary,
+                position: start + Vec2::new(60.0, 0.0),
+                pressed: true,
+                modifiers: UiModifiers::default(),
+            }),
+        );
+        assert_eq!(panel.left.as_ref().unwrap().current, 220.0);
+        assert_eq!(mv.invalidation, WidgetInvalidation::Layout);
+
+        // 6. Escape cancels drag, releases pointer capture, and restores baseline=160!
+        let esc = dispatch(
+            &mut panel,
+            UiEventPhase::Target,
+            dock_id,
+            UiEventKind::Key(UiKeyEvent {
+                key: UiKey::Escape,
+                repeat_count: 1,
+                modifiers: UiModifiers::default(),
+            }),
+        );
+        assert!(panel.drag_state.is_none());
+        assert_eq!(panel.left.as_ref().unwrap().current, 160.0);
+        assert_eq!(esc.pointer_capture, Some(PointerCaptureRequest::Release));
     }
 }

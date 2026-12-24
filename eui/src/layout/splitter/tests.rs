@@ -1,5 +1,5 @@
-use crate::widgets::widget::{BoundedSemanticsWidget, WidgetExt, WidgetSurface};
 use super::*;
+use crate::widgets::widget::{BoundedSemanticsWidget, WidgetExt, WidgetSurface};
 use crate::{Label, UiRuntime, UiScene};
 use input::{UiInputCollector, UiInputKey};
 
@@ -114,7 +114,7 @@ fn splitter_exact_slot_zero_gap_geometry_and_resize_preserve_proportions() {
     settle(&mut s);
     for i in 0..2 {
         assert_eq!(s.panels[i].bounds.max.x, s.panels[i + 1].bounds.min.x);
-        assert!((s.separator_bounds(i).unwrap().width() - 6.).abs() < 0.001);
+        assert!((s.separator_bounds(i).unwrap().width() - 8.).abs() < 0.001);
     }
     assert_eq!(s.panels[2].bounds.max, s.bounds.max);
     near(&[s.sizes.iter().sum()], &[600.]);

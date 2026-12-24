@@ -97,9 +97,9 @@ impl SplitterStyle {
     pub fn from_theme(t: &Theme) -> Self {
         Self {
             preferred_size: Vec2::new(400., 200.),
-            bar_size: 2.,
-            trigger_size: 6.,
-            grip_size: 20.,
+            bar_size: 1.,
+            trigger_size: 8.,
+            grip_size: 28.,
             keyboard_step: 10.,
             bar_color: t.palette.border,
             hover_color: t.palette.accent,
@@ -1182,34 +1182,49 @@ impl Widget for Splitter {
                 Hit::Bar(j) | Hit::Collapse(j, _) => j == i,
             });
             let selected = self.lease.as_ref().is_some_and(|l| l.separator == i);
+            let highlighted = selected || (hovering && self.can_resize(i));
             let color = if selected {
                 self.style.active_color
             } else if hovering && self.can_resize(i) {
-                self.style.hover_color
+                let [rr, gg, bb, _] = self.style.hover_color.to_rgba();
+                Color32::from_rgba_unmultiplied(rr, gg, bb, 210)
             } else {
                 self.style.bar_color
             };
-            let half = self.style.bar_size * 0.5;
-            r.draw_rect(
-                Rect::from_min_max(
-                    self.point(self.axis(c) - half, self.cross(self.bounds.min)),
-                    self.point(self.axis(c) + half, self.cross(self.bounds.max)),
-                ),
-                Some(color),
-                None,
+            let visual_thickness = if highlighted {
+                self.style.bar_size.max(3.0)
+            } else {
+                self.style.bar_size
+            };
+            let half = visual_thickness * 0.5;
+            let bar_rect = Rect::from_min_max(
+                self.point(self.axis(c) - half, self.cross(self.bounds.min)),
+                self.point(self.axis(c) + half, self.cross(self.bounds.max)),
             );
-            let grip = self
-                .style
-                .grip_size
-                .min((self.cross(self.bounds.max) - self.cross(self.bounds.min)).max(0.));
-            r.draw_polyline(
-                &[
-                    self.point(self.axis(c), self.cross(c) - grip * 0.5),
-                    self.point(self.axis(c), self.cross(c) + grip * 0.5),
-                ],
-                StrokeStyle::new(self.style.grip_color, 3.),
-                false,
-            );
+            if highlighted {
+                r.draw_rounded_rect(bar_rect, half.min(1.5), Some(color), None);
+                // 悬停/拖拽态呈现柔和的居中圆角胶囊握柄，静止态保持克制细线
+                let grip = self
+                    .style
+                    .grip_size
+                    .min((self.cross(self.bounds.max) - self.cross(self.bounds.min)).max(0.));
+                if grip >= 8.0 {
+                    let pill_half_w = if selected { 1.0 } else { 0.85 };
+                    let pill_rect = Rect::from_min_max(
+                        self.point(self.axis(c) - pill_half_w, self.cross(c) - grip * 0.5),
+                        self.point(self.axis(c) + pill_half_w, self.cross(c) + grip * 0.5),
+                    );
+                    let pill_col = Color32::from_rgba_unmultiplied(
+                        255,
+                        255,
+                        255,
+                        if selected { 220 } else { 165 },
+                    );
+                    r.draw_rounded_rect(pill_rect, pill_half_w, Some(pill_col), None);
+                }
+            } else {
+                r.draw_rect(bar_rect, Some(color), None);
+            }
             if self.focus_visible
                 && self.active == i
                 && let Some(b) = self.separator_bounds(i)
@@ -1222,7 +1237,24 @@ impl Widget for Splitter {
                 };
                 let index = i + usize::from(end);
                 let center = (b.min + b.max) * 0.5;
-                r.draw_rect(b, Some(self.style.bar_color), None);
+                let btn_hovered = self.hovered == Some(Hit::Collapse(i, end));
+                let bg = if btn_hovered {
+                    self.style.hover_color
+                } else {
+                    let [rr, gg, bb, _] = self.style.bar_color.to_rgba();
+                    Color32::from_rgba_unmultiplied(rr, gg, bb, 220)
+                };
+                let fg = if btn_hovered {
+                    Color32::white()
+                } else {
+                    self.style.grip_color
+                };
+                r.draw_rounded_rect(
+                    b,
+                    4.0,
+                    Some(bg),
+                    Some(StrokeStyle::new(self.style.bar_color, 1.0)),
+                );
                 let direction = if end != self.panels[index].collapsed {
                     1.
                 } else {
@@ -1234,7 +1266,7 @@ impl Widget for Splitter {
                         self.point(self.axis(center) + direction * 2., self.cross(center)),
                         self.point(self.axis(center) - direction * 2., self.cross(center) + 3.),
                     ],
-                    StrokeStyle::new(self.style.grip_color, 1.5),
+                    StrokeStyle::new(fg, 1.5),
                     false,
                 );
             }

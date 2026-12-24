@@ -8,9 +8,7 @@ impl Widget for DockPanel {
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
-        dispatch_event_state(ctx, event, |interaction, _, _| {
-            self.apply_event_state_impl(interaction)
-        });
+        self.handle_target_event(ctx, event);
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -302,12 +300,15 @@ impl Widget for DockPanel {
             renderer.render_widget(child.widget());
         }
 
-        for (index, splitter) in self.splitters.iter().enumerate() {
-            let highlighted =
-                self.dragging_splitter == Some(index) || self.hovered_splitter == Some(index);
-            let color = if self.dragging_splitter == Some(index) {
+        for splitter in &self.splitters {
+            let active = self
+                .drag_state
+                .is_some_and(|drag| drag.region == splitter.region);
+            let hovered = self.hovered_region == Some(splitter.region);
+            let highlighted = active || hovered;
+            let color = if active {
                 self.style.splitter_active_color
-            } else if self.hovered_splitter == Some(index) {
+            } else if hovered {
                 self.style.splitter_hover_color
             } else {
                 self.style.splitter_color
@@ -317,14 +318,13 @@ impl Widget for DockPanel {
             } else {
                 splitter.visual
             };
-            renderer.draw_rect(paint_rect, Some(color), None);
-
-            let handle_color = if highlighted {
-                Color32::from_rgba_unmultiplied(220, 235, 248, 210)
+            if highlighted {
+                let radius = (paint_rect.width().min(paint_rect.height()) * 0.5).min(2.0);
+                renderer.draw_rounded_rect(paint_rect, radius, Some(color), None);
+                self.render_splitter_pill(renderer, paint_rect, splitter.axis, active);
             } else {
-                Color32::from_rgba_unmultiplied(140, 150, 172, 170)
-            };
-            self.render_splitter_handle(renderer, paint_rect, splitter.axis, handle_color);
+                renderer.draw_rect(paint_rect, Some(color), None);
+            }
         }
     }
 
@@ -407,6 +407,7 @@ impl Widget for DockPanel {
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
             layout_support: LayoutSupport::Slot,
+            escape_cancels_pointer_capture: true,
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
     }
@@ -419,7 +420,6 @@ impl Widget for DockPanel {
 }
 
 impl crate::widgets::widget::WidgetSurface for DockPanel {
-
     fn measure_with(&self, input: MeasureInput) -> Vec2 {
         if input.validate().is_err() {
             return Vec2::ZERO;
@@ -515,8 +515,10 @@ impl crate::widgets::widget::WidgetSurface for DockPanel {
     }
 }
 
-
-pub(super) fn validate_dock_slot(widget: &dyn Widget, slot: &OverlaySlot) -> Result<(), LayoutError> {
+pub(super) fn validate_dock_slot(
+    widget: &dyn Widget,
+    slot: &OverlaySlot,
+) -> Result<(), LayoutError> {
     slot.validate()?;
     if widget.layout_support() == LayoutSupport::LegacyIntrinsic
         && (slot.item.size.width != LayoutLength::Auto
@@ -612,27 +614,9 @@ pub(super) fn arrange_dock_child(
     Ok(())
 }
 
-pub(super) fn splitter_handle_centers(rect: Rect, axis: SplitterAxis) -> [Vec2; 3] {
-    let gap = 4.5;
-    let center = (rect.min + rect.max) * 0.5;
-    match axis {
-        SplitterAxis::Horizontal => [
-            Vec2::new(center.x - gap, center.y),
-            center,
-            Vec2::new(center.x + gap, center.y),
-        ],
-        SplitterAxis::Vertical => [
-            Vec2::new(center.x, center.y - gap),
-            center,
-            Vec2::new(center.x, center.y + gap),
-        ],
-    }
-}
-
 pub(super) use crate::geometry::rect_contains;
 
 pub(super) fn with_alpha(color: Color32, alpha: u8) -> Color32 {
     let [red, green, blue, _] = color.to_rgba();
     Color32::from_rgba_unmultiplied(red, green, blue, alpha)
 }
-

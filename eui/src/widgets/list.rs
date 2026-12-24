@@ -664,6 +664,11 @@ impl Widget for ListView {
         } else {
             (0, self.items.len())
         };
+        let clip_items = self.bounds.max.x > self.bounds.min.x
+            && self.bounds.max.y > self.bounds.min.y;
+        if clip_items {
+            renderer.push_clip(self.bounds);
+        }
         for (offset, item) in self.items[start_index..end_index].iter().enumerate() {
             let index = start_index + offset;
             if let Some(rect) = self.item_bounds.get(index).copied() {
@@ -796,6 +801,9 @@ impl Widget for ListView {
                     );
                 }
             }
+        }
+        if clip_items {
+            renderer.pop_clip();
         }
     }
 

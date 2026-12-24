@@ -1,23 +1,58 @@
-<Tab key="feedback/overlays-more" title="气泡与基础原语">
+<Tab key="feedback/overlays-more" title="图片、气泡与原语">
   <ScrollView class="page-scroll">
     <VBox class="page">
       <Breadcrumb id="bc-overlays-more">
         <BreadcrumbItem key="nav:overview/components" label="概览"/>
         <BreadcrumbItem key="feedback" label="反馈" enabled="false"/>
-        <BreadcrumbItem key="current" label="气泡与基础原语 Tooltip / Window / Canvas / Visibility" enabled="false"/>
+        <BreadcrumbItem key="current" label="图片、气泡与原语 Image / Tooltip / Window / Canvas / Visibility" enabled="false"/>
       </Breadcrumb>
 
       <VBox class="page-header">
         <HBox class="title-row">
-          <Label class="page-title-zh" text="气泡与基础原语"/>
-          <Label class="page-title-en" text="Tooltip · Window · Canvas · Visibility"/>
+          <Label class="page-title-zh" text="图片、气泡与基础原语"/>
+          <Label class="page-title-en" text="Image · Tooltip · Window · Canvas · Visibility"/>
           <Label class="status-pill-ready" text="已就绪"/>
         </HBox>
-        <Label class="page-subtitle" text="补齐 Tooltip、ContextMenu、Window 浮窗、Visibility、Canvas、Panel 与 Text 等此前缺失展示的控件。"/>
+        <Label class="page-subtitle" text="补齐 Image 图片绘制、Tooltip、ContextMenu、Window 浮窗、Visibility、Canvas、Panel 与 Text 等此前缺失展示的控件。"/>
       </VBox>
 
       <Label class="section-heading" text="交互演示"/>
       <WrapBox class="demo-grid">
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="Image 图片控件"/>
+                <Label class="demo-card-desc" text="共享 UiTextureAtlas 程序化位图，演示四种填充模式。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <WrapBox class="demo-row">
+                  <VBox spacing="4">
+                    <Image id="demo-image-cover" source="studio/sample-artwork" width="128" height="88" background="#1A2230"/>
+                    <Label class="muted-text" text="Cover 裁切填满"/>
+                  </VBox>
+                  <VBox spacing="4">
+                    <Image id="demo-image-contain" source="studio/sample-artwork" width="128" height="88" background="#243044"/>
+                    <Label class="muted-text" text="Contain 等比留边"/>
+                  </VBox>
+                  <VBox spacing="4">
+                    <Image id="demo-image-stretch" source="studio/sample-artwork" width="128" height="88" background="#1A2230"/>
+                    <Label class="muted-text" text="Stretch 拉伸填满"/>
+                  </VBox>
+                  <VBox spacing="4">
+                    <Image id="demo-image-tiled" source="studio/sample-artwork" width="128" height="88" background="#1A2230"/>
+                    <Label class="muted-text" text="Tiled 平铺重复"/>
+                  </VBox>
+                </WrapBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="XML 支持 source / width / height / background / color（着色）"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:demo-image"/>
+              </HBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
         <SizeBox class="demo-card-wrap">
           <Frame class="demo-card">
             <VBox class="demo-card-inner">
@@ -85,7 +120,7 @@
               </VBox>
               <VBox class="demo-stage">
                 <SizeBox height="110" slot-width="100%">
-                  <Canvas padding="8" content-size="360 120" zoom="1.0">
+                  <Canvas padding="8" content-size="120 360" zoom="1.0">
                     <Panel>
                       <Text text="Text 原语：零额外装饰的轻量文字节点"/>
                       <Label class="muted-text" text="位于 Panel → Canvas 局部坐标空间内"/>
@@ -94,7 +129,7 @@
                 </SizeBox>
               </VBox>
               <HBox class="demo-footer">
-                <Label class="muted-text" text="FrameContainer 为 Frame 别名；ApplicationLayerHost 为根浮层宿主"/>
+                <Label class="muted-text" text="别名/宿主：FrameContainer=Frame，DetailsPanel=Inspector，ApplicationLayerHost/Retainer"/>
               </HBox>
             </VBox>
           </Frame>

@@ -108,9 +108,25 @@ impl EuiStudio {
             .expect("register builtin icon pack");
         let icons = eui::IconResourceContext::shared(icon_registry);
 
+        let image_atlas = Rc::new(RefCell::new(UiTextureAtlas::default()));
+        {
+            const W: u32 = 240;
+            const H: u32 = 140;
+            let pixels = build_sample_image_rgba(W, H);
+            let handle = image_atlas.borrow_mut().insert_rgba8(W, H, &pixels);
+            factories.set_image_resource(
+                "studio/sample-artwork",
+                eui::DeclarativeImageResource {
+                    handle,
+                    size: Vec2::new(W as f32, H as f32),
+                    sdf_distance_range: None,
+                },
+            );
+        }
+
         let resources = DeclarativeUiResources::new(
             Rc::new(RefCell::new(FontAtlas::default())),
-            Rc::new(RefCell::new(UiTextureAtlas::default())),
+            image_atlas,
         )
         .with_icons(icons);
 
@@ -139,6 +155,7 @@ impl EuiStudio {
         );
         apply_plot_preset(&mut declarative, "hero-plot", "harmonic", 1.2, true, true);
         apply_quadratic_plot(&mut declarative, 0.5, 0.0, -2.0, true, true, true, true);
+        configure_demo_images(&mut declarative);
         sync_demo_readouts(&mut declarative);
         declarative.apply_bindings();
 
@@ -2275,6 +2292,120 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
 impl EuiStudio {
     pub fn declarative_mut_for_test(&mut self) -> &mut DeclarativeUi {
         &mut self.declarative
+    }
+}
+
+/// 生成用于 `Image` 控件演示的程序化 RGBA8 风景位图（黄昏渐变、太阳、远近山脉与水面反光）。
+fn build_sample_image_rgba(width: u32, height: u32) -> Vec<u8> {
+    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+    let wf = width.max(1) as f32;
+    let hf = height.max(1) as f32;
+    let sun_x = wf * 0.68;
+    let sun_y = hf * 0.34;
+    let sun_r = hf * 0.16;
+    let horizon = hf * 0.72;
+
+    for y in 0..height {
+        let yf = y as f32;
+        let v = yf / hf;
+        for x in 0..width {
+            let xf = x as f32;
+            let u = xf / wf;
+
+            // 黄昏天空渐变
+            let mut r = 24.0 + u * 58.0 + (1.0 - (v - 0.62).abs().min(0.62) / 0.62) * 140.0;
+            let mut g = 34.0 + (1.0 - v) * 48.0 + (1.0 - (v - 0.68).abs().min(0.68) / 0.68) * 90.0;
+            let mut b = 88.0 + (1.0 - u) * 70.0 + (1.0 - v) * 42.0;
+
+            // 太阳光晕与圆盘
+            let dx = xf - sun_x;
+            let dy = yf - sun_y;
+            let dist = (dx * dx + dy * dy).sqrt();
+            let halo = (1.0 - dist / (sun_r * 3.4)).max(0.0).powi(2);
+            r += halo * 120.0;
+            g += halo * 86.0;
+            b += halo * 34.0;
+            if dist <= sun_r {
+                let edge = ((sun_r - dist) / 2.0).clamp(0.0, 1.0);
+                r = r * (1.0 - edge) + 255.0 * edge;
+                g = g * (1.0 - edge) + 224.0 * edge;
+                b = b * (1.0 - edge) + 148.0 * edge;
+            }
+
+            // 远山
+            let far_ridge =
+                hf * 0.56 - (u * 5.2).sin() * hf * 0.08 - (u * 11.7 + 0.8).cos() * hf * 0.04;
+            if yf >= far_ridge && yf < horizon {
+                r = 48.0 + u * 26.0;
+                g = 52.0 + u * 18.0;
+                b = 98.0 + (1.0 - v) * 28.0;
+            }
+
+            // 近山
+            let near_ridge =
+                hf * 0.64 - (u * 3.8 + 1.9).sin() * hf * 0.11 - (u * 9.3 + 2.1).sin() * hf * 0.035;
+            if yf >= near_ridge && yf < horizon {
+                r = 22.0 + u * 16.0;
+                g = 30.0 + u * 18.0;
+                b = 54.0 + (1.0 - u) * 18.0;
+            }
+
+            // 水面与波纹高光
+            if yf >= horizon {
+                let depth = ((yf - horizon) / (hf - horizon).max(1.0)).clamp(0.0, 1.0);
+                let shimmer = ((yf * 0.7).sin() * 0.5 + 0.5)
+                    * (1.0 - ((xf - sun_x).abs() / (sun_r * 1.9 + depth * 28.0))).max(0.0);
+                r = 18.0 + (1.0 - depth) * 52.0 + shimmer * 195.0;
+                g = 30.0 + (1.0 - depth) * 56.0 + shimmer * 145.0;
+                b = 62.0 + (1.0 - depth) * 62.0 + shimmer * 78.0;
+            }
+
+            // 极细对角比例参照框，便于直观观察 Cover/Contain/Stretch
+            if x < 2 || x + 2 >= width || y < 2 || y + 2 >= height {
+                r = 255.0;
+                g = 255.0;
+                b = 255.0;
+            }
+
+            pixels.push(r.clamp(0.0, 255.0) as u8);
+            pixels.push(g.clamp(0.0, 255.0) as u8);
+            pixels.push(b.clamp(0.0, 255.0) as u8);
+            pixels.push(255);
+        }
+    }
+    pixels
+}
+
+/// 为 `Image` 展示页中的四张样本设置不同的绘制模式（Cover / Contain / Stretch / Tiled）。
+fn configure_demo_images(declarative: &mut DeclarativeUi) {
+    use eui::widgets::image::{Image, ImageDrawType, ImageFit, ImageTiling};
+    let configs = [
+        ("demo-image-cover", ImageDrawType::Simple(ImageFit::Cover)),
+        (
+            "demo-image-contain",
+            ImageDrawType::Simple(ImageFit::Contain),
+        ),
+        (
+            "demo-image-stretch",
+            ImageDrawType::Simple(ImageFit::Stretch),
+        ),
+        (
+            "demo-image-tiled",
+            ImageDrawType::Tiled(ImageTiling {
+                tile_size: Some(Vec2::new(48.0, 28.0)),
+                spacing: Vec2::new(3.0, 3.0),
+                offset: Vec2::ZERO,
+            }),
+        ),
+    ];
+    for (id_name, draw) in configs {
+        if let Some(id) = declarative.output().id(id_name) {
+            let _ = declarative.runtime_mut().scene_mut().with_widget_mut(id, |w| {
+                if let Some(img) = w.as_any_mut().downcast_mut::<Image>() {
+                    img.style_mut().draw = draw;
+                }
+            });
+        }
     }
 }
 

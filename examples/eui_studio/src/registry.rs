@@ -447,12 +447,12 @@ pub const ENTRIES: &[ComponentEntry] = &[
     ComponentEntry {
         route: "feedback/overlays-more",
         category: CategoryId::Feedback,
-        title_zh: "气泡与基础原语",
-        title_en: "Tooltip & More",
+        title_zh: "图片、气泡与原语",
+        title_en: "Image, Tooltip & More",
         status: PageStatus::Ready,
         tab_index: Some(38),
-        summary: "Tooltip 悬停提示、ContextMenu、Window 浮窗、Visibility、Canvas、Panel 与 Text",
-        aliases: &["tooltip", "contextmenu", "window", "visibility", "canvas", "panel", "text", "气泡", "浮窗", "画布"],
+        summary: "Image 图片绘制（Cover/Contain/Stretch/Tiled）、Tooltip、ContextMenu、Window 浮窗、Visibility、Canvas、Panel 与 Text",
+        aliases: &["image", "img", "picture", "tooltip", "contextmenu", "window", "visibility", "canvas", "panel", "text", "图片", "气泡", "浮窗", "画布"],
         eui_component_exports: &[],
     },
     // ── 8. 编辑器组件（覆盖 eui_components/src/lib.rs 全部公开导出）───────────

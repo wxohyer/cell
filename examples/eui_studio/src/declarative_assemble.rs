@@ -284,6 +284,7 @@ pub fn snippet_for_key(key: &str) -> Option<&'static str> {
         "demo-listview" => "<ListView selected=\"pass-ui\">\n  <ListItem key=\"pass-geo\" label=\"GeometryPass\" secondary=\"1.4 ms\"/>\n  <ListItem key=\"pass-ui\" label=\"EuiOverlayPass\" secondary=\"0.4 ms\"/>\n</ListView>",
         "demo-treeview" => "<TreeView compact=\"true\">\n  <TreeNode key=\"scene\" label=\"MainScene\" expanded=\"true\">\n    <TreeNode key=\"cam\" label=\"MainCamera\" badge=\"Active\"/>\n  </TreeNode>\n</TreeView>",
         "demo-radio" => "<RadioGroup value=\"medium\">\n  <Item key=\"low\" text=\"低质量\"/>\n  <Item key=\"medium\" text=\"中质量\"/>\n</RadioGroup>",
+        "demo-image" => "<Image source=\"studio/sample-artwork\" width=\"160\" height=\"96\"/>",
         _ => return None,
     })
 }

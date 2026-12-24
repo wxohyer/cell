@@ -26,7 +26,7 @@
                 <Label class="demo-card-desc" text="支持稳定 key 身份、辅助副标题、禁用项、键盘上下选择与视口二分裁剪。"/>
               </VBox>
               <VBox class="demo-stage">
-                <SizeBox height="240" slot-width="100%">
+                <SizeBox height="304" slot-width="100%">
                   <ListView id="demo-listview-main" selected="pass-ui">
                     <ListItem key="pass-shadow" label="ShadowDepthPass" secondary="0.6 ms"/>
                     <ListItem key="pass-geo" label="GeometryPass" secondary="1.4 ms"/>
@@ -60,7 +60,7 @@
                 <Label class="demo-card-desc" text="支持多级展开/折叠、类型图标、缩进引导线、徽标与副标题显示。"/>
               </VBox>
               <VBox class="demo-stage">
-                <SizeBox height="240" slot-width="100%">
+                <SizeBox height="304" slot-width="100%">
                   <TreeView id="demo-treeview-main" compact="true">
                     <TreeNode key="scene" label="MainScene" icon-ref="cell/navigation/folder" secondary="Scene" expanded="true">
                       <TreeNode key="cameras" label="Cameras" icon-ref="cell/navigation/folder" expanded="true">

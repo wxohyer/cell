@@ -724,3 +724,54 @@ fn export_visual_snapshots_for_review() {
     snap.write_png(out_dir.join("17_overlays_more_dark.png"), bg.into())
         .unwrap();
 }
+
+#[test]
+fn floating_window_and_image_widgets_are_built_and_openable() {
+    let mut studio = EuiStudio::new();
+    let size = Vec2::new(1440.0, 900.0);
+    assert!(studio.navigate_to_route("feedback/overlays-more"));
+    for _ in 0..2 {
+        let _ = studio.runtime_mut().update(size);
+    }
+    let win_id = studio
+        .declarative()
+        .output()
+        .id("demo-floating-window")
+        .expect("demo-floating-window must exist");
+    assert!(studio.handle_command("demo:button:toggle-window"));
+    for _ in 0..2 {
+        let _ = studio.runtime_mut().update(size);
+    }
+    let (open, bounds) = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(win_id, |w| {
+            let win = w.as_any().downcast_ref::<eui::Window>().unwrap();
+            (win.is_open(), eui::Widget::bounds(win))
+        })
+        .unwrap();
+    assert!(open, "floating window should open on toggle command");
+    assert!(
+        bounds.width() > 100.0 && bounds.height() > 80.0,
+        "floating window bounds must be non-empty: {bounds:?}"
+    );
+    assert!(
+        bounds.max.x <= size.x && bounds.max.y <= size.y,
+        "floating window must sit inside 1440x900 viewport: {bounds:?}"
+    );
+    let img_id = studio
+        .declarative()
+        .output()
+        .id("demo-image-cover")
+        .expect("demo-image-cover must exist");
+    let has_img = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(img_id, |w| {
+            w.as_any().downcast_ref::<eui::widgets::image::Image>().is_some()
+        })
+        .unwrap_or(false);
+    assert!(has_img, "demo-image-cover must be an Image widget");
+}

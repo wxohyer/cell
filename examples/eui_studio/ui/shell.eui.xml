@@ -117,7 +117,7 @@
   <Message id="studio-message" class="message-host" duration="3.2" max-count="5" top="68"/>
 
   <!-- 浮动工具窗口与右键菜单演示浮层 -->
-  <Window id="demo-floating-window" title="浮动窗口 · Window" position="960 140" size="320 200" open="false" closable="true" collapsible="true" resizable="true">
+  <Window id="demo-floating-window" title="浮动窗口 · Window" position="140 960" size="200 320" open="false" closable="true" collapsible="true" resizable="true">
     <VBox class="drawer-body">
       <Label class="body-text" text="这是一个可拖动、折叠与调整大小的 eui::Window 浮窗。"/>
       <Label class="muted-text" text="点击右上角 × 关闭。"/>
@@ -126,8 +126,8 @@
   <ContextMenu id="demo-standalone-ctx-menu" open="false">
     <MenuItem key="inspect" label="检查节点" icon-ref="cell/editor/settings"/>
     <MenuItem key="duplicate" label="复制副本" icon-ref="cell/actions/add"/>
-    <MenuDivider/>
-    <MenuItem key="remove" label="删除（禁用示例）" enabled="false"/>
+    <MenuItem key="sep-1" kind="separator"/>
+    <MenuItem key="remove" label="删除（禁用示例）" disabled="true"/>
   </ContextMenu>
 
   <!-- Drawer / Popover / Popconfirm 二期演示浮层 -->

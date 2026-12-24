@@ -24,6 +24,341 @@ pub(super) struct FrameStyleFields {
     sdf_stroke_width: Option<f32>,
     sdf_glow_color: Option<Option<Color32>>,
     sdf_glow_width: Option<f32>,
+    effects: Option<Option<crate::SurfaceEffects>>,
+}
+
+/// 解析 Phase 1 表面特效字段（外阴影挖空、内阴影、噪点、纹理）。
+/// 未声明任何特效字段时返回 `Ok(None)`，保留基线值。
+pub(in crate::declarative::builder) fn parse_surface_effects(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    baseline: Option<crate::SurfaceEffects>,
+) -> Result<Option<Option<crate::SurfaceEffects>>, DeclarativeError> {
+    const EFFECT_FIELDS: &[&str] = &[
+        "shadow-show-behind",
+        "inner-shadow-color",
+        "inner-shadow-offset",
+        "inner-shadow-blur",
+        "inner-shadow-spread",
+        "noise-mode",
+        "noise-size",
+        "noise-opacity",
+        "texture-type",
+        "texture-opacity",
+        "texture-scale",
+        "texture-roughness",
+        "layer-blur-mode",
+        "layer-blur-radius",
+        "layer-blur-start",
+        "layer-blur-end",
+        "layer-blur-angle",
+        "backdrop-blur-mode",
+        "backdrop-blur-radius",
+        "backdrop-blur-start",
+        "backdrop-blur-end",
+        "backdrop-blur-angle",
+        "backdrop-blur-saturation",
+        "glass-enabled",
+        "glass-refraction",
+        "glass-depth",
+        "glass-dispersion",
+        "glass-frost",
+        "glass-angle",
+    ];
+    if !has_any_property(element, style, EFFECT_FIELDS) {
+        return Ok(None);
+    }
+    let mut effects = baseline.unwrap_or_default();
+    if let Some(show_behind) = bool_property(element, style, "shadow-show-behind")? {
+        effects.drop_shadow_show_behind = show_behind;
+    }
+    if has_any_property(
+        element,
+        style,
+        &[
+            "inner-shadow-color",
+            "inner-shadow-offset",
+            "inner-shadow-blur",
+            "inner-shadow-spread",
+        ],
+    ) {
+        let current = effects.inner_shadow.unwrap_or(crate::InnerShadow::NONE);
+        let next = crate::InnerShadow {
+            offset: optional_vector(element, style, "inner-shadow-offset")?.unwrap_or(current.offset),
+            blur: number(element, style, "inner-shadow-blur")?
+                .unwrap_or(current.blur)
+                .max(0.0),
+            spread: number(element, style, "inner-shadow-spread")?.unwrap_or(current.spread),
+            color: color(element, style, "inner-shadow-color")?
+                .unwrap_or(Some(current.color))
+                .unwrap_or(Color32::transparent()),
+        };
+        effects.inner_shadow = next.is_visible().then_some(next);
+    }
+    if has_any_property(element, style, &["noise-mode", "noise-size", "noise-opacity"]) {
+        let current = effects.noise.unwrap_or_default();
+        let mode_raw = property(element, style, "noise-mode").map(str::trim);
+        let mode = match mode_raw {
+            None => Some(current.mode),
+            Some("none") => None,
+            Some("mono") => Some(crate::NoiseMode::Mono),
+            Some("duo") => Some(crate::NoiseMode::Duo),
+            Some("multicolor" | "multi") => Some(crate::NoiseMode::MultiColor),
+            Some(other) => {
+                return Err(build_error(
+                    element,
+                    format!("invalid noise-mode '{other}'; expected none, mono, duo, or multicolor"),
+                ));
+            }
+        };
+        if let Some(mode) = mode {
+            let size = number(element, style, "noise-size")?
+                .unwrap_or(current.size)
+                .clamp(1.0, 8.0);
+            let opacity = number(element, style, "noise-opacity")?
+                .unwrap_or(current.opacity)
+                .clamp(0.0, 1.0);
+            effects.noise = (opacity > f32::EPSILON).then_some(crate::NoiseEffect {
+                mode,
+                size,
+                opacity,
+            });
+        } else {
+            effects.noise = None;
+        }
+    }
+    if has_any_property(
+        element,
+        style,
+        &[
+            "texture-type",
+            "texture-opacity",
+            "texture-scale",
+            "texture-roughness",
+        ],
+    ) {
+        let current = effects.texture.unwrap_or_default();
+        let kind_raw = property(element, style, "texture-type").map(str::trim);
+        let kind = match kind_raw {
+            None => Some(current.kind),
+            Some("none") => None,
+            Some("paper") => Some(crate::TextureKind::Paper),
+            Some("linen") => Some(crate::TextureKind::Linen),
+            Some("dots") => Some(crate::TextureKind::Dots),
+            Some(other) => {
+                return Err(build_error(
+                    element,
+                    format!("invalid texture-type '{other}'; expected none, paper, linen, or dots"),
+                ));
+            }
+        };
+        if let Some(kind) = kind {
+            let opacity = number(element, style, "texture-opacity")?
+                .unwrap_or(current.opacity)
+                .clamp(0.0, 1.0);
+            let scale = number(element, style, "texture-scale")?
+                .unwrap_or(current.scale)
+                .clamp(0.4, 3.0);
+            let roughness = number(element, style, "texture-roughness")?
+                .unwrap_or(current.roughness)
+                .clamp(0.0, 1.0);
+            effects.texture = (opacity > f32::EPSILON).then_some(crate::TextureEffect {
+                kind,
+                opacity,
+                scale,
+                roughness,
+            });
+        } else {
+            effects.texture = None;
+        }
+    }
+    if has_any_property(
+        element,
+        style,
+        &[
+            "layer-blur-mode",
+            "layer-blur-radius",
+            "layer-blur-start",
+            "layer-blur-end",
+            "layer-blur-angle",
+        ],
+    ) {
+        let mode_raw = property(element, style, "layer-blur-mode").map(str::trim);
+        let default_mode = match effects.layer_blur {
+            Some(crate::BlurEffect::Progressive { .. }) => Some("progressive"),
+            Some(crate::BlurEffect::Uniform { .. }) => Some("uniform"),
+            None => Some("uniform"),
+        };
+        let mode = mode_raw.or(default_mode);
+        effects.layer_blur = match mode {
+            Some("none") | None => None,
+            Some("uniform") => {
+                let radius = number(element, style, "layer-blur-radius")?
+                    .unwrap_or(match effects.layer_blur {
+                        Some(crate::BlurEffect::Uniform { radius }) => radius,
+                        _ => 10.0,
+                    })
+                    .clamp(0.0, 100.0);
+                (radius > 0.25).then_some(crate::BlurEffect::Uniform { radius })
+            }
+            Some("progressive") => {
+                let (cur_s, cur_e, cur_a) = match effects.layer_blur {
+                    Some(crate::BlurEffect::Progressive {
+                        start,
+                        end,
+                        angle_deg,
+                    }) => (start, end, angle_deg),
+                    _ => (0.0, 26.0, 180.0),
+                };
+                let start = number(element, style, "layer-blur-start")?
+                    .unwrap_or(cur_s)
+                    .clamp(0.0, 100.0);
+                let end = number(element, style, "layer-blur-end")?
+                    .unwrap_or(cur_e)
+                    .clamp(0.0, 100.0);
+                let angle_deg = number(element, style, "layer-blur-angle")?
+                    .unwrap_or(cur_a)
+                    .rem_euclid(360.0);
+                (start.max(end) > 0.25).then_some(crate::BlurEffect::Progressive {
+                    start,
+                    end,
+                    angle_deg,
+                })
+            }
+            Some(other) => {
+                return Err(build_error(
+                    element,
+                    format!("invalid layer-blur-mode '{other}'; expected none, uniform, or progressive"),
+                ));
+            }
+        };
+    }
+
+    let wants_backdrop_blur = has_any_property(
+        element,
+        style,
+        &[
+            "backdrop-blur-mode",
+            "backdrop-blur-radius",
+            "backdrop-blur-start",
+            "backdrop-blur-end",
+            "backdrop-blur-angle",
+            "backdrop-blur-saturation",
+        ],
+    );
+    let wants_glass = has_any_property(
+        element,
+        style,
+        &[
+            "glass-enabled",
+            "glass-refraction",
+            "glass-depth",
+            "glass-dispersion",
+            "glass-frost",
+            "glass-angle",
+        ],
+    );
+    let explicit_bb_mode = property(element, style, "backdrop-blur-mode").map(str::trim);
+    let explicit_glass_enabled = bool_property(element, style, "glass-enabled")?;
+    let bb_active = match explicit_bb_mode {
+        Some("none") => false,
+        Some("uniform" | "progressive") => true,
+        Some(other) => {
+            return Err(build_error(
+                element,
+                format!("invalid backdrop-blur-mode '{other}'; expected none, uniform, or progressive"),
+            ));
+        }
+        None => wants_backdrop_blur && !matches!(explicit_glass_enabled, Some(true)),
+    };
+    let glass_active = explicit_glass_enabled
+        .unwrap_or_else(|| wants_glass && !bb_active);
+    if bb_active && glass_active {
+        return Err(build_error(
+            element,
+            "glass and backdrop-blur are mutually exclusive (Figma official specification)",
+        ));
+    }
+    if glass_active {
+        let (cur_ref, cur_dep, cur_disp, cur_frost, cur_ang) = match effects.backdrop {
+            Some(crate::BackdropEffect::Glass {
+                refraction,
+                depth,
+                dispersion,
+                frost,
+                angle_deg,
+            }) => (refraction, depth, dispersion, frost, angle_deg),
+            _ => (0.74, 0.48, 0.62, 0.14, 315.0),
+        };
+        effects.backdrop = Some(crate::BackdropEffect::Glass {
+            refraction: number(element, style, "glass-refraction")?
+                .unwrap_or(cur_ref)
+                .clamp(0.0, 1.0),
+            depth: number(element, style, "glass-depth")?
+                .unwrap_or(cur_dep)
+                .clamp(0.0, 1.0),
+            dispersion: number(element, style, "glass-dispersion")?
+                .unwrap_or(cur_disp)
+                .clamp(0.0, 1.0),
+            frost: number(element, style, "glass-frost")?
+                .unwrap_or(cur_frost)
+                .clamp(0.0, 1.0),
+            angle_deg: number(element, style, "glass-angle")?
+                .unwrap_or(cur_ang)
+                .rem_euclid(360.0),
+        });
+    } else if bb_active {
+        let (cur_blur, cur_sat) = match effects.backdrop {
+            Some(crate::BackdropEffect::BackgroundBlur { blur, saturation }) => (Some(blur), saturation),
+            _ => (None, 1.45),
+        };
+        let mode = explicit_bb_mode.unwrap_or(match cur_blur {
+            Some(crate::BlurEffect::Progressive { .. }) => "progressive",
+            _ => "uniform",
+        });
+        let blur = match mode {
+            "progressive" => {
+                let (cur_s, cur_e, cur_a) = match cur_blur {
+                    Some(crate::BlurEffect::Progressive {
+                        start,
+                        end,
+                        angle_deg,
+                    }) => (start, end, angle_deg),
+                    _ => (0.0, 42.0, 180.0),
+                };
+                crate::BlurEffect::Progressive {
+                    start: number(element, style, "backdrop-blur-start")?
+                        .unwrap_or(cur_s)
+                        .clamp(0.0, 100.0),
+                    end: number(element, style, "backdrop-blur-end")?
+                        .unwrap_or(cur_e)
+                        .clamp(0.0, 100.0),
+                    angle_deg: number(element, style, "backdrop-blur-angle")?
+                        .unwrap_or(cur_a)
+                        .rem_euclid(360.0),
+                }
+            }
+            _ => {
+                let radius = number(element, style, "backdrop-blur-radius")?
+                    .unwrap_or(match cur_blur {
+                        Some(crate::BlurEffect::Uniform { radius }) => radius,
+                        _ => 26.0,
+                    })
+                    .clamp(0.0, 100.0);
+                crate::BlurEffect::Uniform { radius }
+            }
+        };
+        let saturation = number(element, style, "backdrop-blur-saturation")?
+            .unwrap_or(cur_sat)
+            .clamp(0.0, 2.5);
+        effects.backdrop = Some(crate::BackdropEffect::BackgroundBlur { blur, saturation });
+    } else if matches!(explicit_bb_mode, Some("none"))
+        || matches!(explicit_glass_enabled, Some(false))
+    {
+        effects.backdrop = None;
+    }
+
+    Ok(Some((!effects.is_empty()).then_some(effects)))
 }
 pub(super) fn initial_style_fields(
     style: &ResolvedStyle,
@@ -51,6 +386,7 @@ pub(super) fn initial_style_fields(
     let sdf_stroke_width = number(&element, style, "sdf-stroke-width")?;
     let sdf_glow_color = color(&element, style, "sdf-glow-color")?;
     let sdf_glow_width = number(&element, style, "sdf-glow-width")?;
+    let effects = parse_surface_effects(&element, style, None)?;
     Ok(FrameStyleFields {
         inner,
         outer,
@@ -68,6 +404,7 @@ pub(super) fn initial_style_fields(
         sdf_stroke_width,
         sdf_glow_color,
         sdf_glow_width,
+        effects,
     })
 }
 
@@ -100,6 +437,7 @@ pub(super) fn adapter() -> WidgetStyleAdapter {
                 ("stroke", current.stroke() != previous.frame.stroke()),
                 ("rounding", current.rounding() != previous.frame.rounding()),
                 ("shadow", current.shadow() != previous.frame.shadow()),
+                ("effects", current.effects() != previous.frame.effects()),
             ] {
                 if changed {
                     owned.insert(group);
@@ -123,6 +461,7 @@ pub(super) fn adapter() -> WidgetStyleAdapter {
             sdf_stroke_width,
             sdf_glow_color,
             sdf_glow_width,
+            effects,
         } = initial_style_fields(style)?;
         let mut frame = container.frame_for_theme(theme);
         let mut groups = HashSet::new();
@@ -178,6 +517,9 @@ pub(super) fn adapter() -> WidgetStyleAdapter {
                 || shadow_spread.is_some(),
             frame.with_shadow(shadow)
         );
+        if let Some(effects_val) = effects {
+            update!("effects", true, frame.with_effects(effects_val));
+        }
         // 命名图片已由工厂解析；换肤保留句柄，只更新作者声明的着色、描边与发光参数。
         if !owned.contains("brush") {
             match container.frame().brush() {
@@ -254,6 +596,9 @@ pub(super) fn adapter() -> WidgetStyleAdapter {
             }
             if groups.contains("shadow") {
                 container.set_shadow(frame.shadow());
+            }
+            if groups.contains("effects") {
+                container.set_effects(frame.effects());
             }
         })
         .with_state(state))

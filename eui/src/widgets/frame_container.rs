@@ -4,7 +4,7 @@ use math::{Color32, CornerRadii, Rect, Stroke, Vec2};
 use uuid::Uuid;
 
 use crate::{
-    frame::{Frame, FrameBrush, FrameRole, Margin, Shadow},
+    frame::{Frame, FrameBrush, FrameRole, Margin, Shadow, SurfaceEffects},
     layout::{LayoutSupport, MeasureInput},
     renderer::{Renderer, StrokeStyle},
     style::{StyleOverride, Theme},
@@ -30,6 +30,7 @@ struct FrameOverrides {
     stroke: StyleOverride<Option<Stroke>>,
     rounding: StyleOverride<CornerRadii>,
     shadow: StyleOverride<Shadow>,
+    effects: StyleOverride<Option<SurfaceEffects>>,
 }
 
 impl FrameOverrides {
@@ -54,6 +55,9 @@ impl FrameOverrides {
         }
         if let StyleOverride::Override(value) = self.shadow {
             frame = frame.with_shadow(value);
+        }
+        if let StyleOverride::Override(value) = self.effects {
+            frame = frame.with_effects(value);
         }
         frame
     }
@@ -232,6 +236,14 @@ impl FrameContainer {
         self.apply_frame(self.frame.with_shadow(shadow));
     }
 
+    /// 设置局部表面视觉特效覆盖，仅在外观变化时请求绘制。
+    pub fn set_effects(&mut self, effects: Option<SurfaceEffects>) {
+        if self.role.is_some() {
+            self.overrides.effects = StyleOverride::explicit(effects);
+        }
+        self.apply_frame(self.frame.with_effects(effects));
+    }
+
     /// 获取子控件的不可变引用。
     pub fn content(&self) -> &WidgetRef {
         &self.content
@@ -334,80 +346,184 @@ impl Widget for FrameContainer {
             None
         };
 
-        if shadow.is_some() {
-            renderer.draw_rounded_rect_with_shadow(
-                fill_rect,
-                self.frame.rounding(),
-                None,
-                None,
-                shadow,
-            );
-        }
-        match self.frame.brush() {
-            FrameBrush::None => {}
-            FrameBrush::Solid(fill) => renderer.draw_rounded_rect_with_shadow(
-                fill_rect,
-                self.frame.rounding(),
-                Some(fill),
-                None,
-                None,
-            ),
-            FrameBrush::NineSlice(brush) => {
-                if let Some(info) = renderer.image_info(brush.image) {
-                    renderer.draw_nine_slice(
-                        fill_rect,
-                        &info,
-                        brush.slice,
-                        brush.tint,
-                        false,
-                        false,
-                    );
-                }
+        let effects = self.frame.effects().filter(|e| !e.is_empty());
+        let mut active_filter_layer = None;
+        if let Some(effects) = effects {
+            let solid_fill = match self.frame.brush() {
+                FrameBrush::Solid(fill) => Some(fill),
+                _ => None,
+            };
+            // DropShadow 必须在 LayerBlur 离屏层之外先绘制，避免外阴影被一起模糊裁剪
+            if shadow.is_some() {
+                renderer.draw_rounded_surface(
+                    fill_rect,
+                    self.frame.rounding(),
+                    None,
+                    None,
+                    shadow,
+                    Some(
+                        SurfaceEffects::default()
+                            .with_drop_shadow_show_behind(effects.drop_shadow_show_behind),
+                    ),
+                );
             }
-            FrameBrush::SdfNineSlice(brush) => {
-                if let Some(info) = renderer.image_info(brush.image) {
-                    let range = if brush.distance_range.is_finite() && brush.distance_range > 0.0 {
-                        brush.distance_range
-                    } else {
-                        info.sdf_distance_range.unwrap_or(1.0)
-                    };
-                    if let Some(glow) = brush.glow.filter(|glow| glow.width > 0.0) {
-                        renderer.draw_sdf_glow_nine_slice(
+            if let Some(layer_blur) = effects.layer_blur {
+                active_filter_layer = renderer.begin_filter_layer(fill_rect, layer_blur);
+            }
+            let inner_effects = SurfaceEffects {
+                drop_shadow_show_behind: true,
+                layer_blur: None,
+                ..effects
+            };
+            if matches!(self.frame.brush(), FrameBrush::Solid(_) | FrameBrush::None) {
+                renderer.draw_rounded_surface(
+                    fill_rect,
+                    self.frame.rounding(),
+                    solid_fill,
+                    stroke,
+                    None,
+                    Some(inner_effects),
+                );
+            } else {
+                // 非纯色画刷（九宫格 / SDF 九宫格）保留画刷底图，在其后挂载叠加特效
+                match self.frame.brush() {
+                    FrameBrush::NineSlice(brush) => {
+                        if let Some(info) = renderer.image_info(brush.image) {
+                            renderer.draw_nine_slice(
+                                fill_rect,
+                                &info,
+                                brush.slice,
+                                brush.tint,
+                                false,
+                                false,
+                            );
+                        }
+                    }
+                    FrameBrush::SdfNineSlice(brush) => {
+                        if let Some(info) = renderer.image_info(brush.image) {
+                            let range = if brush.distance_range.is_finite()
+                                && brush.distance_range > 0.0
+                            {
+                                brush.distance_range
+                            } else {
+                                info.sdf_distance_range.unwrap_or(1.0)
+                            };
+                            if let Some(glow) = brush.glow.filter(|glow| glow.width > 0.0) {
+                                renderer.draw_sdf_glow_nine_slice(
+                                    fill_rect,
+                                    &info,
+                                    brush.slice,
+                                    range,
+                                    glow.width,
+                                    glow.color,
+                                );
+                            }
+                            renderer.draw_sdf_fill_nine_slice(
+                                fill_rect,
+                                &info,
+                                brush.slice,
+                                range,
+                                brush.fill,
+                            );
+                            if let Some(stroke) = brush.stroke.filter(|stroke| stroke.width > 0.0) {
+                                renderer.draw_sdf_stroke_nine_slice(
+                                    fill_rect,
+                                    &info,
+                                    brush.slice,
+                                    range,
+                                    stroke,
+                                );
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                renderer.draw_rounded_surface(
+                    fill_rect,
+                    self.frame.rounding(),
+                    None,
+                    stroke,
+                    None,
+                    Some(inner_effects),
+                );
+            }
+        } else {
+            if shadow.is_some() {
+                renderer.draw_rounded_rect_with_shadow(
+                    fill_rect,
+                    self.frame.rounding(),
+                    None,
+                    None,
+                    shadow,
+                );
+            }
+            match self.frame.brush() {
+                FrameBrush::None => {}
+                FrameBrush::Solid(fill) => renderer.draw_rounded_rect_with_shadow(
+                    fill_rect,
+                    self.frame.rounding(),
+                    Some(fill),
+                    None,
+                    None,
+                ),
+                FrameBrush::NineSlice(brush) => {
+                    if let Some(info) = renderer.image_info(brush.image) {
+                        renderer.draw_nine_slice(
+                            fill_rect,
+                            &info,
+                            brush.slice,
+                            brush.tint,
+                            false,
+                            false,
+                        );
+                    }
+                }
+                FrameBrush::SdfNineSlice(brush) => {
+                    if let Some(info) = renderer.image_info(brush.image) {
+                        let range =
+                            if brush.distance_range.is_finite() && brush.distance_range > 0.0 {
+                                brush.distance_range
+                            } else {
+                                info.sdf_distance_range.unwrap_or(1.0)
+                            };
+                        if let Some(glow) = brush.glow.filter(|glow| glow.width > 0.0) {
+                            renderer.draw_sdf_glow_nine_slice(
+                                fill_rect,
+                                &info,
+                                brush.slice,
+                                range,
+                                glow.width,
+                                glow.color,
+                            );
+                        }
+                        renderer.draw_sdf_fill_nine_slice(
                             fill_rect,
                             &info,
                             brush.slice,
                             range,
-                            glow.width,
-                            glow.color,
+                            brush.fill,
                         );
-                    }
-                    renderer.draw_sdf_fill_nine_slice(
-                        fill_rect,
-                        &info,
-                        brush.slice,
-                        range,
-                        brush.fill,
-                    );
-                    if let Some(stroke) = brush.stroke.filter(|stroke| stroke.width > 0.0) {
-                        renderer.draw_sdf_stroke_nine_slice(
-                            fill_rect,
-                            &info,
-                            brush.slice,
-                            range,
-                            stroke,
-                        );
+                        if let Some(stroke) = brush.stroke.filter(|stroke| stroke.width > 0.0) {
+                            renderer.draw_sdf_stroke_nine_slice(
+                                fill_rect,
+                                &info,
+                                brush.slice,
+                                range,
+                                stroke,
+                            );
+                        }
                     }
                 }
             }
-        }
-        if stroke.is_some() {
-            renderer.draw_rounded_rect_with_shadow(
-                fill_rect,
-                self.frame.rounding(),
-                None,
-                stroke,
-                None,
-            );
+            if stroke.is_some() {
+                renderer.draw_rounded_rect_with_shadow(
+                    fill_rect,
+                    self.frame.rounding(),
+                    None,
+                    stroke,
+                    None,
+                );
+            }
         }
 
         let clip = match self.clip {
@@ -421,6 +537,9 @@ impl Widget for FrameContainer {
         renderer.render_widget(self.content.as_ref());
         if clip.is_some() {
             renderer.pop_clip();
+        }
+        if let Some(layer_id) = active_filter_layer {
+            renderer.end_filter_layer(layer_id);
         }
     }
 
@@ -749,5 +868,136 @@ impl crate::widgets::widget::WidgetSurface for MeasureProbe {
         assert!(mesh.vertices.iter().any(|vertex| vertex.mode == 7.0));
         assert!(mesh.vertices.iter().any(|vertex| vertex.mode == 8.0));
         assert!(mesh.vertices.iter().all(|vertex| vertex.data[0] == 12.0));
+    }
+
+    #[test]
+    fn phase1_effects_emit_expected_modes_and_param_table() {
+        let effects = SurfaceEffects::default()
+            .with_drop_shadow_show_behind(false)
+            .with_inner_shadow(Some(crate::InnerShadow {
+                offset: Vec2::new(0.0, 2.0),
+                spread: 0.0,
+                blur: 8.0,
+                color: Color32::from_rgba_unmultiplied(255, 255, 255, 120),
+            }))
+            .with_noise(Some(crate::NoiseEffect::default()))
+            .with_texture(Some(crate::TextureEffect::default()));
+        let mut frame = FrameContainer::new(
+            Frame::none()
+                .with_fill(Color32::from_rgb(30, 40, 50))
+                .with_rounding(CornerRadii::new(4.0, 12.0, 8.0, 16.0))
+                .with_shadow(Shadow {
+                    offset: Vec2::new(0.0, 6.0),
+                    spread: 0.0,
+                    blur: 16.0,
+                    color: Color32::from_rgba_unmultiplied(0, 0, 0, 120),
+                })
+                .with_effects(effects),
+            Box::new(Label::new("ok")),
+        );
+        frame.layout(Vec2::ZERO, Vec2::new(160.0, 90.0));
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        frame.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+
+        assert!(!mesh.effect_params.is_empty());
+        for expected_mode in [
+            cell_graphics::EFFECT_ROUNDED_FILL_MODE,
+            cell_graphics::EFFECT_DROP_SHADOW_MODE,
+            cell_graphics::EFFECT_INNER_SHADOW_MODE,
+            cell_graphics::EFFECT_NOISE_MODE,
+            cell_graphics::EFFECT_TEXTURE_MODE,
+        ] {
+            assert!(
+                mesh.vertices.iter().any(|v| v.mode == expected_mode),
+                "missing vertex mode {expected_mode}"
+            );
+        }
+    }
+
+    #[test]
+    fn phase2_layer_blur_and_phase3_backdrop_emit_barriers() {
+        let mut font = FontAtlas::default();
+
+        // LayerBlur wraps children between BeginFilterLayer and EndFilterLayer
+        let blur_effects = SurfaceEffects::default()
+            .with_layer_blur(Some(crate::BlurEffect::Progressive {
+                start: 0.0,
+                end: 24.0,
+                angle_deg: 180.0,
+            }));
+        let mut frame = FrameContainer::new(
+            Frame::none()
+                .with_fill(Color32::from_rgb(30, 40, 50))
+                .with_effects(blur_effects),
+            Box::new(Label::new("blur")),
+        );
+        frame.layout(Vec2::ZERO, Vec2::new(140.0, 60.0));
+        let mut renderer = Renderer::new(&mut font, None);
+        frame.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+        assert_eq!(mesh.filter_layers.len(), 1);
+        assert!(
+            mesh.draw_ranges
+                .iter()
+                .any(|r| r.kind == cell_graphics::UiDrawKind::BeginFilterLayer)
+        );
+        assert!(
+            mesh.draw_ranges
+                .iter()
+                .any(|r| r.kind == cell_graphics::UiDrawKind::EndFilterLayer)
+        );
+
+        // Glass emits a sharp BackdropSnapshot and EFFECT_GLASS_MODE quad
+        let glass_effects = SurfaceEffects::default().with_backdrop(Some(crate::BackdropEffect::Glass {
+            refraction: 0.74,
+            depth: 0.48,
+            dispersion: 0.62,
+            frost: 0.14,
+            angle_deg: 315.0,
+        }));
+        let mut glass_frame = FrameContainer::new(
+            Frame::none()
+                .with_fill(Color32::from_rgba_unmultiplied(255, 255, 255, 40))
+                .with_effects(glass_effects),
+            Box::new(Label::new("glass")),
+        );
+        glass_frame.layout(Vec2::ZERO, Vec2::new(200.0, 120.0));
+        let mut renderer = Renderer::new(&mut font, None);
+        glass_frame.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+        assert_eq!(mesh.backdrop_requests.len(), 1);
+        assert!(mesh.backdrop_requests[0].need_sharp_src);
+        assert!(
+            mesh.draw_ranges
+                .iter()
+                .any(|r| r.kind == cell_graphics::UiDrawKind::BackdropSnapshot)
+        );
+        assert!(
+            mesh.vertices
+                .iter()
+                .any(|v| v.mode == cell_graphics::EFFECT_GLASS_MODE)
+        );
+    }
+
+    #[test]
+    fn declarative_frame_enforces_glass_and_backdrop_blur_mutex() {
+        let factories = crate::WidgetFactoryRegistry::new();
+        let err = match crate::DeclarativeUi::new(
+            r#"<Frame backdrop-blur-mode="uniform" backdrop-blur-radius="20" glass-enabled="true"><Label text="conflict"/></Frame>"#,
+            "",
+            &factories,
+            std::collections::BTreeMap::new(),
+            Color32::transparent(),
+            crate::FontAtlas::default(),
+        ) {
+            Ok(_) => panic!("expected mutex error"),
+            Err(err) => err,
+        };
+        assert!(
+            err.to_string().contains("mutually exclusive"),
+            "expected mutex error, got: {err}"
+        );
     }
 }

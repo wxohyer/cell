@@ -105,7 +105,9 @@ pub use font::{
 };
 /// 视觉框架的构建块（容器、边距、阴影等）。
 pub use frame::{
-    Frame, FrameBrush, FrameRects, FrameRole, Margin, NineSliceBrush, SdfBrush, SdfGlow, Shadow,
+    BackdropEffect, BlurEffect, Frame, FrameBrush, FrameRects, FrameRole, InnerShadow, Margin,
+    NineSliceBrush, NoiseEffect, NoiseMode, SdfBrush, SdfGlow, Shadow, SurfaceEffects,
+    TextureEffect, TextureKind,
 };
 /// UI 图片图集相关的类型。
 pub use image::{

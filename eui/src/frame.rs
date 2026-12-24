@@ -86,6 +86,7 @@ pub struct Frame {
     stroke: Option<Stroke>,
     rounding: CornerRadii,
     shadow: Shadow,
+    effects: Option<SurfaceEffects>,
 }
 
 /// 从一个已分配外部矩形派生的归一化分层矩形。
@@ -107,6 +108,7 @@ impl Frame {
             stroke: None,
             rounding: CornerRadii::ZERO,
             shadow: Shadow::NONE,
+            effects: None,
         }
     }
 
@@ -161,6 +163,7 @@ impl Frame {
             stroke: visuals.stroke,
             rounding: visuals.rounding,
             shadow: visuals.shadow,
+            effects: None,
         }
     }
 
@@ -205,6 +208,12 @@ impl Frame {
         self
     }
 
+    /// 设置可选的表面视觉特效（内阴影、外阴影挖空、噪点、纹理等）。
+    pub fn with_effects(mut self, effects: impl Into<Option<SurfaceEffects>>) -> Self {
+        self.effects = effects.into();
+        self
+    }
+
     /// 将所有已存颜色乘以给定不透明度。
     pub fn multiply_alpha(mut self, alpha: f32) -> Self {
         let alpha = alpha.clamp(0.0, 1.0);
@@ -235,6 +244,18 @@ impl Frame {
             });
         }
         self.shadow.color = multiply_color_alpha(self.shadow.color, alpha);
+        if let Some(mut effects) = self.effects {
+            if let Some(inner) = effects.inner_shadow.as_mut() {
+                inner.color = multiply_color_alpha(inner.color, alpha);
+            }
+            if let Some(noise) = effects.noise.as_mut() {
+                noise.opacity *= alpha;
+            }
+            if let Some(texture) = effects.texture.as_mut() {
+                texture.opacity *= alpha;
+            }
+            self.effects = Some(effects);
+        }
         self
     }
 
@@ -273,6 +294,11 @@ impl Frame {
     /// 读取阴影配置。
     pub const fn shadow(&self) -> Shadow {
         self.shadow
+    }
+
+    /// 读取可选表面视觉特效。
+    pub const fn effects(&self) -> Option<SurfaceEffects> {
+        self.effects
     }
 
     fn stroke_margin(&self) -> Margin {
@@ -448,6 +474,190 @@ impl Shadow {
         blur: 0.0,
         color: Color32::transparent(),
     };
+}
+
+/// 噪点颗粒模式。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum NoiseMode {
+    #[default]
+    Mono,
+    Duo,
+    MultiColor,
+}
+
+/// 程序化噪点特效参数。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NoiseEffect {
+    pub mode: NoiseMode,
+    /// 颗粒尺寸（逻辑像素，`1.0..=8.0`）。
+    pub size: f32,
+    /// 叠加不透明度（`0.0..=1.0`）。
+    pub opacity: f32,
+}
+
+impl Default for NoiseEffect {
+    fn default() -> Self {
+        Self {
+            mode: NoiseMode::Mono,
+            size: 1.5,
+            opacity: 0.16,
+        }
+    }
+}
+
+/// 程序化纹理类型。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TextureKind {
+    #[default]
+    Paper,
+    Linen,
+    Dots,
+}
+
+/// 程序化纹理特效参数。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextureEffect {
+    pub kind: TextureKind,
+    /// 叠加不透明度（`0.0..=1.0`）。
+    pub opacity: f32,
+    /// 纹理缩放倍率（`0.4..=3.0`）。
+    pub scale: f32,
+    /// 粗糙度 / 颗粒感（`0.0..=1.0`）。
+    pub roughness: f32,
+}
+
+impl Default for TextureEffect {
+    fn default() -> Self {
+        Self {
+            kind: TextureKind::Paper,
+            opacity: 0.4,
+            scale: 1.0,
+            roughness: 0.55,
+        }
+    }
+}
+
+/// 圆角矩形内阴影参数（语义对齐 Figma Inner Shadow）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InnerShadow {
+    pub offset: Vec2,
+    pub spread: f32,
+    pub blur: f32,
+    pub color: Color32,
+}
+
+impl InnerShadow {
+    pub const NONE: Self = Self {
+        offset: Vec2::new(0.0, 0.0),
+        spread: 0.0,
+        blur: 0.0,
+        color: Color32::transparent(),
+    };
+
+    pub fn is_visible(&self) -> bool {
+        self.color.a() > 0
+            && (self.blur > 0.0
+                || self.spread.abs() > f32::EPSILON
+                || self.offset.length_squared() > f32::EPSILON)
+    }
+}
+
+/// 均匀 / 渐进模糊参数（Phase 2/3 使用）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BlurEffect {
+    Uniform {
+        radius: f32,
+    },
+    Progressive {
+        start: f32,
+        end: f32,
+        angle_deg: f32,
+    },
+}
+
+/// 编译期互斥的背景采样特效（Phase 3 使用）：`BackgroundBlur` 与 `Glass` 二选一。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BackdropEffect {
+    BackgroundBlur {
+        blur: BlurEffect,
+        /// 饱和度倍率（`1.0` 为原饱和度，范围 `0.0..=2.5`）。
+        saturation: f32,
+    },
+    Glass {
+        refraction: f32,
+        depth: f32,
+        dispersion: f32,
+        frost: f32,
+        angle_deg: f32,
+    },
+}
+
+/// 固定槽位、零堆分配、全 `Copy` 的表面视觉特效集合。
+///
+/// 由 `Frame`（UI 控件/主题）和蓝图画布卡片（`Renderer::draw_rounded_surface`）共用。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceEffects {
+    /// 外阴影是否透出在卡片内部透明区域后方（默认 `true`，对齐现有行为；`false` 时执行精确挖空）。
+    pub drop_shadow_show_behind: bool,
+    pub inner_shadow: Option<InnerShadow>,
+    pub layer_blur: Option<BlurEffect>,
+    pub backdrop: Option<BackdropEffect>,
+    pub noise: Option<NoiseEffect>,
+    pub texture: Option<TextureEffect>,
+}
+
+impl Default for SurfaceEffects {
+    fn default() -> Self {
+        Self {
+            drop_shadow_show_behind: true,
+            inner_shadow: None,
+            layer_blur: None,
+            backdrop: None,
+            noise: None,
+            texture: None,
+        }
+    }
+}
+
+impl SurfaceEffects {
+    pub fn is_empty(&self) -> bool {
+        self.drop_shadow_show_behind
+            && self.inner_shadow.is_none_or(|s| !s.is_visible())
+            && self.layer_blur.is_none()
+            && self.backdrop.is_none()
+            && self.noise.is_none_or(|n| n.opacity <= f32::EPSILON)
+            && self.texture.is_none_or(|t| t.opacity <= f32::EPSILON)
+    }
+
+    pub fn with_drop_shadow_show_behind(mut self, show_behind: bool) -> Self {
+        self.drop_shadow_show_behind = show_behind;
+        self
+    }
+
+    pub fn with_inner_shadow(mut self, inner_shadow: Option<InnerShadow>) -> Self {
+        self.inner_shadow = inner_shadow;
+        self
+    }
+
+    pub fn with_noise(mut self, noise: Option<NoiseEffect>) -> Self {
+        self.noise = noise;
+        self
+    }
+
+    pub fn with_texture(mut self, texture: Option<TextureEffect>) -> Self {
+        self.texture = texture;
+        self
+    }
+
+    pub fn with_layer_blur(mut self, layer_blur: Option<BlurEffect>) -> Self {
+        self.layer_blur = layer_blur;
+        self
+    }
+
+    pub fn with_backdrop(mut self, backdrop: Option<BackdropEffect>) -> Self {
+        self.backdrop = backdrop;
+        self
+    }
 }
 
 fn multiply_color_alpha(color: Color32, alpha: f32) -> Color32 {

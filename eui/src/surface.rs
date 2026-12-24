@@ -82,6 +82,7 @@ pub enum UiSurfaceFallbackReason {
     InvalidGeometry,
     Transformed,
     NestedDepth,
+    BackdropSampling,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -835,6 +836,10 @@ impl UiSurfaces {
         }
         if mesh.vertices.len() + mesh.indices.len() + mesh.glyphs.len() > MAX_CAPTURE_ELEMENTS {
             self.fallback(owner, CaptureBudget);
+            return None;
+        }
+        if !mesh.backdrop_requests.is_empty() {
+            self.fallback(owner, BackdropSampling);
             return None;
         }
         // Ancestor surfaces containing a live interactive canvas (Blueprint / UI Editor)

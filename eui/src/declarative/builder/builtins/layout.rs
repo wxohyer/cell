@@ -975,6 +975,11 @@ impl Builder<'_> {
         } else {
             None
         };
+        let effects = crate::declarative::builder::frame_style::parse_surface_effects(
+            element,
+            style,
+            baseline.effects(),
+        )?;
         let clip = bool_property(element, style, "clip-content")?.unwrap_or(false);
         Ok(move |child| {
             let mut container = match role {
@@ -1001,6 +1006,9 @@ impl Builder<'_> {
             }
             if let Some(value) = shadow {
                 container.set_shadow(value);
+            }
+            if let Some(value) = effects {
+                container.set_effects(value);
             }
             if clip {
                 container.set_clip(FrameClip::FillRect);

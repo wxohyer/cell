@@ -763,6 +763,16 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                     "retained UI layer deferred to direct paint: {error}"
                 );
             }
+            if let Err(error) = self.renderer.prepare_effects_frame(
+                context,
+                &mut pins,
+                physical_size,
+            ) {
+                log::debug!(
+                    target: "cell_ui_surface",
+                    "UI segmented effects deferred to direct paint: {error}"
+                );
+            }
             if let Err(error) = self.renderer.prepare_post_process(
                 context,
                 &mut pins,
@@ -1139,6 +1149,16 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             log::debug!(
                 target: "cell_ui_surface",
                 "offscreen screenshot retained UI layer deferred to direct paint: {error}"
+            );
+        }
+        if let Err(error) = self.renderer.prepare_effects_frame(
+            context,
+            &mut pins,
+            physical_size,
+        ) {
+            log::debug!(
+                target: "cell_ui_surface",
+                "offscreen screenshot UI segmented effects deferred to direct paint: {error}"
             );
         }
         if let Err(error) = self.renderer.prepare_post_process(

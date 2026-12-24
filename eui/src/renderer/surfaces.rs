@@ -826,6 +826,12 @@ impl<'a> Renderer<'a> {
             glyph.clip_min = clip.min;
             glyph.clip_max = clip.max;
         }
+        for layer in &mut translated.filter_layers {
+            *layer = layer.translate(delta);
+        }
+        for request in &mut translated.backdrop_requests {
+            *request = request.translate(delta);
+        }
         rebase_mesh(&mut translated, font, images)?;
         sampling::into_build_coordinates(&mut translated, font);
         self.builder.append_mesh(&translated);

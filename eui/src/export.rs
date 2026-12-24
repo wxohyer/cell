@@ -618,6 +618,7 @@ fn bake_ui_with_background(
             height,
             vertices,
             &snapshot.image_atlas,
+            &snapshot.combined_mesh.effect_params,
             None,
         );
     }
@@ -671,6 +672,7 @@ fn raster_glyph(
         height,
         [vertices[0], vertices[1], vertices[2]],
         atlas,
+        &[],
         Some(true),
     );
     raster_triangle(
@@ -679,6 +681,7 @@ fn raster_glyph(
         height,
         [vertices[0], vertices[2], vertices[3]],
         atlas,
+        &[],
         Some(true),
     );
 }
@@ -702,6 +705,7 @@ fn raster_triangle(
     height: u32,
     vertices: [Vertex; 3],
     atlas: &UiAtlasPixels,
+    effect_params: &[cell_graphics::UiEffectParam],
     glyph: Option<bool>,
 ) {
     let min_x = vertices
@@ -777,6 +781,8 @@ fn raster_triangle(
             let source = if glyph.is_some() || mode > 0.5 && mode < 1.5 {
                 let coverage = sample_atlas(atlas, uv)[0].clamp(0.0, 1.0).powf(0.72);
                 [color[0], color[1], color[2], color[3] * coverage]
+            } else if mode < -9.5 {
+                raster_effect_primitive(mode, uv, color, data, effect_params)
             } else if mode < -3.5 {
                 let fusion_softness = (-mode - 4.0).max(0.0001);
                 let fusion_source = uv.length() - data[2].max(0.0);
@@ -888,6 +894,211 @@ fn raster_triangle(
 
 fn edge(a: Vec2, b: Vec2, point: Vec2) -> f32 {
     (point.x - a.x) * (b.y - a.y) - (point.y - a.y) * (b.x - a.x)
+}
+
+fn pcg2d_cpu(x: u32, y: u32) -> (u32, u32) {
+    let mut vx = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+    let mut vy = y.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+    vx = vx.wrapping_add(vy.wrapping_mul(1_664_525));
+    vy = vy.wrapping_add(vx.wrapping_mul(1_664_525));
+    vx ^= vx >> 16;
+    vy ^= vy >> 16;
+    vx = vx.wrapping_add(vy.wrapping_mul(1_664_525));
+    vy = vy.wrapping_add(vx.wrapping_mul(1_664_525));
+    vx ^= vx >> 16;
+    vy ^= vy >> 16;
+    (vx, vy)
+}
+
+fn hash21_cpu(cx: i32, cy: i32, seed: u32) -> f32 {
+    let (h, _) = pcg2d_cpu((cx as u32) ^ seed, (cy as u32) ^ seed.wrapping_mul(2_654_435_761));
+    (h & 0x00ff_ffff) as f32 / 16_777_215.0
+}
+
+fn value_noise_cpu(px: f32, py: f32, seed: u32) -> f32 {
+    let ix = px.floor() as i32;
+    let iy = py.floor() as i32;
+    let fx = px - px.floor();
+    let fy = py - py.floor();
+    let ux = fx * fx * (3.0 - 2.0 * fx);
+    let uy = fy * fy * (3.0 - 2.0 * fy);
+    let a = hash21_cpu(ix, iy, seed);
+    let b = hash21_cpu(ix + 1, iy, seed);
+    let c = hash21_cpu(ix, iy + 1, seed);
+    let d = hash21_cpu(ix + 1, iy + 1, seed);
+    let top = a + (b - a) * ux;
+    let bot = c + (d - c) * ux;
+    top + (bot - top) * uy
+}
+
+fn raster_effect_primitive(
+    mode: f32,
+    uv: Vec2,
+    color: [f32; 4],
+    data: [f32; 4],
+    effect_params: &[cell_graphics::UiEffectParam],
+) -> [f32; 4] {
+    let idx = data[0].max(0.0).round() as usize;
+    let Some(param) = effect_params.get(idx) else {
+        return [0.0; 4];
+    };
+    let half = Vec2::new(param.p0[0].max(0.0), param.p0[1].max(0.0));
+    let radii = param.p1;
+    let aa = 1.0_f32;
+    if mode > -10.5 {
+        let d = cell_graphics::sd_rounded_box(uv, half, radii);
+        let cov = 1.0 - smoothstep(-aa, aa, d);
+        return [color[0], color[1], color[2], color[3] * cov];
+    }
+    if mode > -11.5 {
+        let d = cell_graphics::sd_rounded_box(uv, half, radii);
+        let half_stroke = (data[1] * 0.5).max(0.0);
+        let cov = 1.0 - smoothstep((half_stroke - aa).max(0.0), half_stroke + aa, d.abs());
+        return [color[0], color[1], color[2], color[3] * cov];
+    }
+    if mode > -12.5 {
+        let offset = Vec2::new(param.p2[0], param.p2[1]);
+        let blur = data[1].max(aa);
+        let spread = data[2];
+        let show_behind = data[3];
+        let s_half = Vec2::new((half.x + spread).max(0.0), (half.y + spread).max(0.0));
+        let s_radii = cell_graphics::normalize_radii(
+            s_half,
+            math::CornerRadii::new(
+                (radii[0] + spread).max(0.0),
+                (radii[1] + spread).max(0.0),
+                (radii[2] + spread).max(0.0),
+                (radii[3] + spread).max(0.0),
+            ),
+        );
+        let sd = cell_graphics::sd_rounded_box(uv - offset, s_half, s_radii);
+        let mut cov = 1.0 - smoothstep(-blur, blur, sd);
+        if show_behind < 0.5 {
+            let hd = cell_graphics::sd_rounded_box(uv, half, radii);
+            cov *= smoothstep(-aa, aa, hd);
+        }
+        return [color[0], color[1], color[2], color[3] * cov];
+    }
+    if mode > -13.5 {
+        let offset = Vec2::new(param.p2[0], param.p2[1]);
+        let blur = data[1].max(aa);
+        let spread = data[2];
+        let hd = cell_graphics::sd_rounded_box(uv, half, radii);
+        let inside = 1.0 - smoothstep(-aa, aa, hd);
+        let h_half = Vec2::new((half.x - spread).max(0.0), (half.y - spread).max(0.0));
+        let h_radii = cell_graphics::normalize_radii(
+            h_half,
+            math::CornerRadii::new(
+                (radii[0] - spread).max(0.0),
+                (radii[1] - spread).max(0.0),
+                (radii[2] - spread).max(0.0),
+                (radii[3] - spread).max(0.0),
+            ),
+        );
+        let sd = cell_graphics::sd_rounded_box(uv - offset, h_half, h_radii);
+        let shadow_cov = smoothstep(-blur, blur, sd);
+        return [color[0], color[1], color[2], color[3] * inside * shadow_cov];
+    }
+    if mode > -14.5 {
+        let hd = cell_graphics::sd_rounded_box(uv, half, radii);
+        let inside = 1.0 - smoothstep(-aa, aa, hd);
+        let grain = data[1].max(1.0);
+        let noise_mode = data[2];
+        let opacity = data[3].clamp(0.0, 1.0);
+        let cx = ((uv.x + half.x) / grain).floor() as i32;
+        let cy = ((uv.y + half.y) / grain).floor() as i32;
+        let h_a = hash21_cpu(cx, cy, 1337);
+        let srgb = if noise_mode > 1.5 {
+            [h_a, hash21_cpu(cx, cy, 7919), hash21_cpu(cx, cy, 104_729)]
+        } else if noise_mode > 0.5 {
+            if h_a > 0.5 {
+                [1.0, 0.98, 0.94]
+            } else {
+                [0.086, 0.11, 0.188]
+            }
+        } else {
+            [h_a, h_a, h_a]
+        };
+        let a_grain = 0.6 + 0.4 * hash21_cpu(cx, cy, 4201);
+        return [
+            math::linear_from_gamma(srgb[0]),
+            math::linear_from_gamma(srgb[1]),
+            math::linear_from_gamma(srgb[2]),
+            inside * opacity * a_grain,
+        ];
+    }
+    if mode > -15.5 {
+        let hd = cell_graphics::sd_rounded_box(uv, half, radii);
+        let inside = 1.0 - smoothstep(-aa, aa, hd);
+        let scale = data[1].max(0.4);
+        let kind = data[2];
+        let opacity = data[3].clamp(0.0, 1.0);
+        let roughness = param.p3[0].clamp(0.0, 1.0);
+        let lx = (uv.x + half.x) / scale;
+        let ly = (uv.y + half.y) / scale;
+        if kind > 1.5 {
+            let step_px = 12.0;
+            let px = (lx / step_px).rem_euclid(1.0) * step_px - step_px * 0.5;
+            let py = (ly / step_px).rem_euclid(1.0) * step_px - step_px * 0.5;
+            let dot_r = 1.6 + roughness * 2.6;
+            let main_cov = (1.0 - smoothstep(-0.7, 0.7, (px * px + py * py).sqrt() - dot_r)) * 0.72;
+            let shadow_cov = (1.0
+                - smoothstep(
+                    -0.7,
+                    0.7,
+                    ((px - 0.8).powi(2) + (py - 0.8).powi(2)).sqrt() - dot_r * 0.65,
+                ))
+                * 0.45;
+            let tone = main_cov / (main_cov + shadow_cov).max(0.001);
+            let lin = math::linear_from_gamma(tone);
+            return [
+                lin,
+                lin,
+                lin,
+                inside * opacity * (main_cov + shadow_cov * 0.6).clamp(0.0, 1.0),
+            ];
+        }
+        if kind > 0.5 {
+            let step_px = 6.0;
+            let cx = (lx / step_px).floor();
+            let cy = (ly / step_px).floor();
+            let sx = (lx / step_px).rem_euclid(1.0);
+            let sy = (ly / step_px).rem_euclid(1.0);
+            let odd = (cx + cy).rem_euclid(2.0) > 0.5;
+            let thread = if odd {
+                sy > 0.16 && sy < 0.84 && sx < 0.84
+            } else {
+                sx > 0.16 && sx < 0.84 && sy < 0.84
+            };
+            let base_a = 0.2 + roughness * 0.55;
+            let a = if thread {
+                if odd { base_a } else { base_a * 0.85 }
+            } else {
+                0.0
+            };
+            let lin = if odd { 1.0 } else { 0.0 };
+            return [lin, lin, lin, inside * opacity * a];
+        }
+        let fine = hash21_cpu(lx.floor() as i32, ly.floor() as i32, 4201);
+        let coarse = value_noise_cpu(lx * 0.14, ly * 0.14, 9137);
+        let fa = value_noise_cpu(lx * 0.45 + ly * 0.12, ly * 0.06, 3119);
+        let fb = value_noise_cpu(lx * 0.06, ly * 0.45 - lx * 0.12, 6197);
+        let fiber = smoothstep(0.72, 0.92, fa.max(fb)) * (0.15 + roughness * 0.35);
+        let tone = (0.5 + (fine - 0.5) * (0.35 + roughness * 0.55) + (coarse - 0.5) * 0.25 + fiber)
+            .clamp(0.0, 1.0);
+        let alpha = ((0.35 + roughness * 0.5) + fiber * 0.4).clamp(0.0, 1.0);
+        return [
+            math::linear_from_gamma(tone),
+            math::linear_from_gamma(tone),
+            math::linear_from_gamma((tone + 0.02).min(1.0)),
+            inside * opacity * alpha,
+        ];
+    }
+    // -16 / -17: CPU 软件导出对 BackdropBlur / Glass 退化为柔和半透明磨砂底
+    let hd = cell_graphics::sd_rounded_box(uv, half, radii);
+    let inside = 1.0 - smoothstep(-aa, aa, hd);
+    let alpha = if mode > -16.5 { 0.18 } else { 0.14 };
+    [0.85, 0.9, 1.0, inside * alpha]
 }
 
 fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
@@ -1018,6 +1229,7 @@ mod tests {
                 height,
                 std::array::from_fn(|i| mesh.vertices[triangle[i] as usize]),
                 &atlas,
+                &mesh.effect_params,
                 None,
             );
         }

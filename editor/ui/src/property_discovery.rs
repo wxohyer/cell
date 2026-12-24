@@ -43,6 +43,15 @@ pub fn is_color_property(key: &str) -> bool {
 
 pub fn property_choices(tag: &str, key: &str) -> Option<Vec<&'static str>> {
     match key {
+        "noise-mode" if matches!(tag, "Frame" | "FrameContainer") => {
+            Some(vec!["none", "mono", "duo", "multicolor"])
+        }
+        "texture-type" if matches!(tag, "Frame" | "FrameContainer") => {
+            Some(vec!["none", "paper", "linen", "dots"])
+        }
+        "layer-blur-mode" | "backdrop-blur-mode" if matches!(tag, "Frame" | "FrameContainer") => {
+            Some(vec!["none", "uniform", "progressive"])
+        }
         WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE => Some(vec!["direct", "cached"]),
         "state" if tag == "Visibility" => Some(vec!["visible", "hidden", "collapsed"]),
         "type" if tag == "ProgressBar" => Some(vec!["line", "circle", "dashboard"]),
@@ -109,6 +118,8 @@ fn is_boolean_property(tag: &str, key: &str) -> bool {
             | "input-read-only"
             | "change-on-scroll"
             | "hide-disabled-options"
+            | "shadow-show-behind"
+            | "glass-enabled"
     ) || (tag == "ProgressBar" && matches!(key, "show-info" | "show-value" | "animate"))
         || (tag == "BorderBeam" && matches!(key, "enabled" | "hover-only"))
 }
@@ -310,6 +321,13 @@ fn contract(tag: &str, key: &str, style: bool) -> Value {
             | "spacing"
             | "gap"
             | "shadow-blur"
+            | "inner-shadow-blur"
+            | "layer-blur-radius"
+            | "layer-blur-start"
+            | "layer-blur-end"
+            | "backdrop-blur-radius"
+            | "backdrop-blur-start"
+            | "backdrop-blur-end"
             | "row-spacing"
             | "column-spacing"
     ) {

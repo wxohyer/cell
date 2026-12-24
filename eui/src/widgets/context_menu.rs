@@ -1432,6 +1432,7 @@ impl Widget for ContextMenu {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
+            layout_support: crate::layout::LayoutSupport::Slot,
             focus_policy: if self.visible {
                 crate::widgets::widget::FocusPolicy::Strong
             } else {
@@ -1668,6 +1669,15 @@ impl crate::widgets::widget::BoundedSemanticsWidget for ContextMenu {
 }
 
 impl crate::widgets::widget::WidgetSurface for ContextMenu {
+    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
+        let mut size = self.preferred_size();
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout(rect.min, rect.size());
+    }
     fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
         if !self.visible {
             return;

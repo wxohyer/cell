@@ -556,14 +556,47 @@ mod tests {
         frame.ui_events.iter().filter(|record| record.phase == UiEventPhase::Target && matches!(&record.event.kind, UiEventKind::Pointer(pointer) if pointer.kind==PointerEventKind::Down)).map(|record| record.widget).collect()
     }
 
+    struct LegacyStub {
+        id: WidgetId,
+        bounds: Rect,
+        preferred: Vec2,
+    }
+    impl LegacyStub {
+        fn new(preferred: Vec2) -> Self {
+            Self {
+                id: Uuid::new_v4(),
+                bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+                preferred,
+            }
+        }
+    }
+    impl Widget for LegacyStub {
+        fn id(&self) -> WidgetId { self.id }
+        fn preferred_size(&self) -> Vec2 { self.preferred }
+        fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+            let size = Vec2::new(
+                self.preferred.x.min(max_size.x),
+                self.preferred.y.min(max_size.y),
+            );
+            self.bounds = Rect::from_min_max(origin, origin + size);
+        }
+        fn bounds(&self) -> Rect { self.bounds }
+        fn render(&self, _: &mut Renderer) {}
+        fn invalidation(&self) -> crate::WidgetInvalidation { crate::WidgetInvalidation::Clean }
+        fn mark_clean(&mut self) {}
+        fn apply_theme(&mut self, _: &crate::Theme) {}
+        fn as_any(&self) -> &dyn std::any::Any { self }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any { self }
+    }
+
     #[test]
     fn legacy_auto_anchor_uses_intrinsic_size_when_parent_is_narrower() {
-        let checkbox = crate::RadioButton::new("Legacy radio with a long label");
-        let preferred = checkbox.preferred_size();
+        let stub = LegacyStub::new(Vec2::new(180.0, 28.0));
+        let preferred = stub.preferred_size();
         let mut panel = AnchorPanel::new();
         panel
             .push(
-                checkbox,
+                stub,
                 AnchorSlot {
                     x: AnchorAxis::Point {
                         at: 1.0,
@@ -586,7 +619,7 @@ mod tests {
     fn legacy_limits_are_rejected_and_previous_slot_is_preserved() {
         let mut panel = AnchorPanel::new();
         let id = panel
-            .push(crate::RadioButton::new("Legacy"), AnchorSlot::default())
+            .push(LegacyStub::new(Vec2::new(120.0, 28.0)), AnchorSlot::default())
             .unwrap();
         let mut slot = AnchorSlot::default();
         slot.item.limits.min.x = 200.0;
@@ -594,7 +627,7 @@ mod tests {
         assert_eq!(panel.slot(id), Some(&AnchorSlot::default()));
         slot.item.limits.min.x = 0.0;
         slot.item.limits.max[0] = Some(10.0);
-        assert!(panel.push(crate::RadioButton::new("Legacy"), slot).is_err());
+        assert!(panel.push(LegacyStub::new(Vec2::new(120.0, 28.0)), slot).is_err());
     }
 
     #[test]

@@ -979,6 +979,12 @@ impl Widget for Panel {
         }
         self.handle_pointer_event(ctx, *pointer);
     }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_support: crate::layout::LayoutSupport::Slot,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
     fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
         Some(self)
     }
@@ -988,6 +994,15 @@ impl Widget for Panel {
 }
 
 impl crate::widgets::widget::WidgetSurface for Panel {
+    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
+        let mut size = self.measure(input.constraints);
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout(rect.min, rect.size());
+    }
     fn children_translation(&self) -> Vec2 {
         Vec2::new(-self.horizontal.offset, -self.vertical.offset)
     }

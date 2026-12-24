@@ -776,6 +776,7 @@ impl Widget for Message {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
+            layout_support: crate::layout::LayoutSupport::Slot,
             needs_frame: {
                 self.items
                     .iter()
@@ -783,6 +784,12 @@ impl Widget for Message {
             },
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
     }
     fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
         Some(self)
@@ -798,6 +805,13 @@ impl Widget for Message {
     ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
+}
+
+impl crate::widgets::widget::WidgetSurface for Message {
+    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
+        input.constraints.constrain(Vec2::ZERO)
+    }
+    fn arrange_in_slot(&mut self, _rect: Rect) {}
 }
 
 impl crate::widgets::widget::OverlayWidget for Message {

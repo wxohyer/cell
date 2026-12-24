@@ -857,7 +857,7 @@ mod slot_tests {
     use crate::widgets::widget::WidgetSurface;
     use super::*;
     use crate::layout::{Align, LayoutLength, UniformGridPanel};
-    use crate::{Button, RadioButton};
+    use crate::Button;
 
     struct Probe {
         id: WidgetId,
@@ -1014,11 +1014,37 @@ impl crate::widgets::widget::WidgetSurface for Probe {
                 unknown.arrange_in_slot(rect);
                 assert!(unknown.last_layout_error().is_some());
                 assert_eq!(unknown.bounds(), before);
+                struct LegacyStub {
+                    id: WidgetId,
+                    bounds: Rect,
+                }
+                impl Widget for LegacyStub {
+                    fn id(&self) -> WidgetId { self.id }
+                    fn preferred_size(&self) -> Vec2 { Vec2::new(120.0, 40.0) }
+                    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+                        self.bounds = Rect::from_min_max(origin, origin + max_size);
+                    }
+                    fn bounds(&self) -> Rect { self.bounds }
+                    fn render(&self, _: &mut Renderer) {}
+                    fn invalidation(&self) -> crate::WidgetInvalidation { crate::WidgetInvalidation::Clean }
+                    fn mark_clean(&mut self) {}
+                    fn apply_theme(&mut self, _: &crate::Theme) {}
+                    fn as_any(&self) -> &dyn std::any::Any { self }
+                    fn as_any_mut(&mut self) -> &mut dyn std::any::Any { self }
+                }
                 let mut legacy = OverlaySlot::default();
                 legacy.horizontal = Align::Stretch;
                 assert!(
                     unknown
-                        .add_child_with_slot(RadioButton::new("legacy"), 0, 1, legacy)
+                        .add_child_with_slot(
+                            LegacyStub {
+                                id: Uuid::new_v4(),
+                                bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+                            },
+                            0,
+                            1,
+                            legacy,
+                        )
                         .is_err()
                 );
                 let mut stretch_grid = <$grid>::new();

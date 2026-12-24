@@ -566,6 +566,47 @@ impl Widget for Badge {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
+
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_support: crate::layout::LayoutSupport::Slot,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for Badge {
+    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
+        let size = if let Some(content) = self.content.as_ref() {
+            content.measure_with(input)
+        } else {
+            let mut pref = self.standalone_preferred_size();
+            pref.x = input.known_outer_size[0].unwrap_or(pref.x);
+            pref.y = input.known_outer_size[1].unwrap_or(pref.y);
+            input.constraints.constrain(pref)
+        };
+        size
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        let new_bounds = if let Some(content) = self.content.as_mut() {
+            content.arrange_in_slot(rect);
+            content.bounds()
+        } else {
+            rect
+        };
+        if self.bounds != new_bounds {
+            self.bounds = new_bounds;
+            self.dirty = true;
+        }
+        self.layout_indicator();
+        self.layout_dirty = false;
+    }
 }
 
 /// Badge 的视觉配置，尺寸命名与 Ant Design Badge 的设计令牌保持对应。
@@ -888,6 +929,35 @@ impl Widget for BadgeRibbon {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_support: crate::layout::LayoutSupport::Slot,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for BadgeRibbon {
+    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
+        self.content.measure_with(input)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.content.arrange_in_slot(rect);
+        let new_bounds = self.content.bounds();
+        if self.bounds != new_bounds {
+            self.bounds = new_bounds;
+            self.dirty = true;
+        }
+        self.layout_indicator();
+        self.layout_dirty = false;
     }
 }
 

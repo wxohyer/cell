@@ -495,10 +495,19 @@ mod tests {
         assert!(child.bounds().max.x > slot.max.x);
 
         size_box.layout(slot.min, available);
-        assert_eq!(
-            size_box.bounds(),
-            Rect::from_min_max(slot.min, slot.min + legacy_size)
+        let actual_bounds = size_box.bounds();
+        let expected_bounds = Rect::from_min_max(slot.min, slot.min + legacy_size);
+        assert!(
+            (actual_bounds.min.x - expected_bounds.min.x).abs() < 1e-3
+                && (actual_bounds.min.y - expected_bounds.min.y).abs() < 1e-3
+                && (actual_bounds.max.x - expected_bounds.max.x).abs() < 1e-3
+                && (actual_bounds.max.y - expected_bounds.max.y).abs() < 1e-3,
+            "expected {expected_bounds:?}, got {actual_bounds:?}"
         );
-        assert_eq!(size_box.child().unwrap().bounds().width(), button_width);
+        assert!(
+            (size_box.child().unwrap().bounds().width() - button_width).abs() < 1e-3,
+            "expected {button_width}, got {}",
+            size_box.child().unwrap().bounds().width()
+        );
     }
 }

@@ -230,6 +230,7 @@ impl Widget for Menu {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
+            layout_support: crate::layout::LayoutSupport::Slot,
             focus_policy: crate::widgets::widget::FocusPolicy::Strong,
             activation_focus_policy: self.activation_focus_policy,
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
@@ -415,6 +416,15 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Menu {
 }
 
 impl crate::widgets::widget::WidgetSurface for Menu {
+    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
+        let mut size = self.preferred_metrics();
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout(rect.min, rect.size());
+    }
     fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
         for row in &self.rows {
             if let Some(icon) = &row.icon_ref {

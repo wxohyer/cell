@@ -318,6 +318,7 @@ impl Widget for Modal {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
+            layout_support: crate::layout::LayoutSupport::Slot,
             layout_participation: LayoutParticipation::Overlay,
             visibility: {
 
@@ -424,6 +425,15 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Modal {
 }
 
 impl crate::widgets::widget::WidgetSurface for Modal {
+    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
+        let mut size = self.preferred_size();
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout(rect.min, rect.size());
+    }
 
     fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         visitor(self.content.as_ref());

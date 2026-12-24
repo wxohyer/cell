@@ -286,11 +286,35 @@ mod tests {
         assert!(panel.set_slot(id, invalid).is_err());
         assert_eq!(panel.slot(id), Some(&half_slot()));
         assert_eq!(panel.invalidation(), WidgetInvalidation::Clean);
+        struct LegacyStub {
+            id: WidgetId,
+            bounds: Rect,
+        }
+        impl Widget for LegacyStub {
+            fn id(&self) -> WidgetId { self.id }
+            fn preferred_size(&self) -> Vec2 { Vec2::new(120.0, 40.0) }
+            fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+                self.bounds = Rect::from_min_max(origin, origin + max_size);
+            }
+            fn bounds(&self) -> Rect { self.bounds }
+            fn render(&self, _: &mut Renderer) {}
+            fn invalidation(&self) -> WidgetInvalidation { WidgetInvalidation::Clean }
+            fn mark_clean(&mut self) {}
+            fn apply_theme(&mut self, _: &Theme) {}
+            fn as_any(&self) -> &dyn std::any::Any { self }
+            fn as_any_mut(&mut self) -> &mut dyn std::any::Any { self }
+        }
         assert!(
             panel
                 .set_item_with_slot(
                     DockRegion::Top,
-                    DockItem::new(crate::RadioButton::new("legacy"), DockSize::Pixels(60.0)),
+                    DockItem::new(
+                        LegacyStub {
+                            id: Uuid::new_v4(),
+                            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+                        },
+                        DockSize::Pixels(60.0),
+                    ),
                     half_slot()
                 )
                 .is_err()

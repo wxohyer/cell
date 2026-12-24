@@ -51,7 +51,27 @@ pub(super) fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> Widget
         | "Text"
         | "Icon"
         | "Image"
-        | "RadioButton" => WidgetLayoutCapability::Slot,
+        | "RadioButton"
+        | "AutoComplete"
+        | "DatePicker"
+        | "Badge"
+        | "BadgeRibbon"
+        | "Message"
+        | "Panel"
+        | "TabView"
+        | "Menu"
+        | "Retainer"
+        | "RetainerPanel"
+        | "Inspector"
+        | "DetailsPanel"
+        | "Modal"
+        | "Popover"
+        | "Popconfirm"
+        | "Drawer"
+        | "Window"
+        | "ContextMenu"
+        | "Collapse"
+        | "Tooltip" => WidgetLayoutCapability::Slot,
         _ => WidgetLayoutCapability::LegacyIntrinsic,
     };
     let child_slot = match tag {

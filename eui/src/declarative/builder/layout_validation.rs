@@ -831,10 +831,45 @@ mod tests {
     }
 
     #[test]
+    fn all_builtin_widgets_declare_slot_capability() {
+        let registry = WidgetFactoryRegistry::new();
+        for descriptor in registry.descriptors() {
+            if !descriptor.builtin {
+                continue;
+            }
+            let layout = registry.layout_descriptor(&descriptor.tag).unwrap();
+            assert_eq!(
+                layout.capability,
+                WidgetLayoutCapability::Slot,
+                "builtin widget '{}' must declare WidgetLayoutCapability::Slot",
+                descriptor.tag
+            );
+        }
+    }
+
+    #[test]
     fn legacy_minimum_and_linear_main_axis_conflicts_are_rejected() {
-        let legacy = check(
-            r#"<AnchorPanel><Badge slot-min-width="200"/></AnchorPanel>"#,
-            "",
+        let mut registry = WidgetFactoryRegistry::new();
+        registry
+            .register("LegacyStub", |_el, _style| {
+                unreachable!("layout validation must never invoke custom factories")
+            })
+            .unwrap();
+        registry
+            .register_layout_descriptor(
+                "LegacyStub",
+                WidgetLayoutDescriptor {
+                    capability: WidgetLayoutCapability::LegacyIntrinsic,
+                    ..WidgetLayoutDescriptor::default()
+                },
+            )
+            .unwrap();
+        let legacy = validate_layout_document(
+            &UiDocument::parse(r#"<AnchorPanel><LegacyStub slot-min-width="200"/></AnchorPanel>"#)
+                .unwrap(),
+            &StyleSheet::default(),
+            &registry,
+            &Theme::default(),
         );
         assert!(!legacy.is_valid());
         assert!(legacy.diagnostics[0].message.contains("LegacyIntrinsic"));

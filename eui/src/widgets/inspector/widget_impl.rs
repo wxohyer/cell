@@ -134,6 +134,7 @@ impl Widget for Inspector {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
+            layout_support: crate::layout::LayoutSupport::Slot,
             needs_frame: self.collapse().is_some_and(WidgetExt::needs_frame),
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
@@ -198,6 +199,15 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Inspector {
 }
 
 impl crate::widgets::widget::WidgetSurface for Inspector {
+    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
+        let mut size = self.measure(input.constraints);
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout(rect.min, rect.size());
+    }
 
     fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         visitor(&self.header);

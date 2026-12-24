@@ -9,7 +9,7 @@
 
 ## 目录
 
-- [`fonts/`](fonts/)：Cell 自带字体与许可证；
+- [`fonts/`](../../cell_content/runtime/fonts/)：Cell 自带字体与许可证；
 - [`Cell 图标包`](../../icons/packs/cell/manifest.json)：分类、引用、来源与规格的统一清单。
 
 新增或修改共享图标只维护 `icons/` 下的正式源和清单，不在这里、应用目录和设计目录

@@ -37,8 +37,8 @@ P4 生产页或容量、P5 实际删除、GUI/属性面板/渲染与 Preview 优
 | 当前源码事实 | 正式入口 | 本片需要补齐 |
 | --- | --- | --- |
 | 完整领域结果含 bytes、正反 SemanticDiff | [domain](../../project/src/domain.rs)、[transaction](../../project/src/transaction.rs) | 复用完整 reducer、文档/引用与关系验证，不另写简化语义 |
-| Reference 正式接受/preview 要求 descriptor 和 typed prepare | [reference_session](../../project/src/reference_session.rs)、[reference_lifecycle](../../project/src/reference_lifecycle.rs) | 仅扩大 operations 不形成完整 fallback；prepare/preview/accept 同准入 |
-| `Effect::Domain` 强制 delta；Full Image 已有 RawBody 与 semantic_digest | [schema](../../project/src/reference_format/schema.rs)、[runtime](../../project/src/reference_format/runtime.rs) | 新增明确的完整领域 effect；不把缺 delta 的旧 Domain 猜成 Full |
+| Reference 正式接受/preview 要求 descriptor 和 typed prepare | reference_session（`../../project/src/reference_session.rs`）、reference_lifecycle（`../../project/src/reference_lifecycle.rs`） | 仅扩大 operations 不形成完整 fallback；prepare/preview/accept 同准入 |
+| `Effect::Domain` 强制 delta；Full Image 已有 RawBody 与 semantic_digest | schema（`../../project/src/reference_format/schema.rs`）、runtime（`../../project/src/reference_format/runtime.rs`） | 新增明确的完整领域 effect；不把缺 delta 的旧 Domain 猜成 Full |
 | UI 已有可覆盖无附件正文的 owning root | [UI Adapter](../../editor/ui/src/project_adapter.rs)、[owning_working](../../editor/ui/src/owning_working.rs) | 复用真实 LayoutDocument/root，补 canonical、profile 与持久 producer |
 | Scene 无 Inline attachment 时 opener 返回 None | [Scene opener](../../editor/scene/src/blueprint_incremental.rs) | 补真实 full-only immutable root；不能自动加 Inline 附件绕过 |
 | UI 局部创建、Scene reducer 仍用 SystemIdGenerator | [UI model](../../ui/src/model.rs)、[layout reducer](../../editor/ui/src/layout_adapter.rs)、[Scene reducer](../../editor/scene/src/project_adapter.rs) | 注入原 CID 绑定的确定性分配上下文，支持 cold 原因重算 |

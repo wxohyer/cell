@@ -84,7 +84,7 @@ Tombstone 和历史版本的关系，不能通过直接删除历史 Revision 来
 ### C03 · P1 · 外部 Content 修改被“成功重载”后仍会丢失
 
 [history.rs](../../project/src/history.rs) 204–218 行只重载
-`.cell/session/resource-state.json`；[open.rs](../../project/src/open.rs) 520–524 行随后
+`.cell/session/resource-state.json`；open.rs（`../../project/src/open.rs`） 520–524 行随后
 刷新外部变化基线，清除告警，没有把已变化的 Content 字节同步进工作副本。
 
 **复现：** 导入文本并重开 clean 会话 → 外部修改 Content → 收到 ReloadAvailable →
@@ -322,7 +322,7 @@ db 的 AuthorizedResourceRepository 则按资源 scope 授权。
 
 ### Q02 · Web Remote 超时只覆盖响应头
 
-[remote_http.rs](../../project/src/remote_http.rs) 983–997 行 fetch 返回后立即清除 abort timer，
+remote_http.rs（`../../project/src/remote_http.rs`） 983–997 行 fetch 返回后立即清除 abort timer，
 然后才等待完整 array_buffer。响应正文没有保留这个 deadline，也没有显式正文大小预算。
 这是源码层面的超时/资源边界缺口；本次没有慢响应浏览器或远程服务复现。
 

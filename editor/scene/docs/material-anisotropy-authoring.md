@@ -75,7 +75,7 @@ Apply 发送一次完整 `material.definition_set`，Cancel 丢弃未提交 Draf
 
 - [领域测试](../../../three_d/tests/material_extensions.rs)：默认省略、严格编解码、范围、关闭时保留旋转及能力查询。
 - [作者 reducer 测试](../src/material_actions_tests.rs)：独立／完整请求、完整正反 Diff、旧操作保留、no-change 与严格预算。
-- [Project 测试](../tests/material_actions.rs)及[完整定义 fixture](../tests/support/material_definition_actions.rs)：取消、单事务、命令等价、Undo/Redo、保存与只读重开。
+- Project 测试（`../tests/material_actions.rs`）及完整定义 fixture（`../tests/support/material_definition_actions.rs`）：取消、单事务、命令等价、Undo/Redo、保存与只读重开。
 - [Inspector 测试](../../../frontend/asset_preview/src/material_definition_inspector_tests.rs)：连续 Draft 更新、Cancel/Apply、参数精度、非法值、来源失效及命令载荷。
 
 以上是验证入口与覆盖要求；实际编译、测试、应用运行及视觉结果分别由本次执行证据记录。

@@ -23,7 +23,7 @@ packed 使用 `cell-packed-project/1` 与 `packed_v1`；更早 Reference 阶段�
 
 保存可将同一 ImageId 的增量改写为完整正文。独立蓝图的正文只包含存活成员，工作根还记录
 已删除的节点、引脚、处理器及插入证明。领域通过 `recover_reanchored_identities` 声明这种差异。
-[冷打开](../src/reference_format/load/reanchored_identities.rs) 在校验检查点、日志和历史端点后，
+冷打开（`../src/reference_format/load/reanchored_identities.rs`） 在校验检查点、日志和历史端点后，
 从仍在撤销栈内、首次改写为完整正文的增量前像继续应用已验证操作。后续未保存的日志修改与
 再次保存的修改都按原顺序接续。每次重放使用原有预算，恢复结果须匹配当前资产、镜像、版本、
 引用和正文，且只交给作者会话。独立 Saved 读取及按原始字节复用完整正文的逻辑不继承该根。
@@ -123,7 +123,7 @@ root reducer 对完整输入确定、没有可变外部规则或必需副作用�
 及完整双向 Diff；命中才省去第二次 validator／transition 和未发生工作的预算。
 证明自身的分配和比较照常预收，Full 及未命中路径保留独立验证。局部证明保留在
 原 resolver 内，格式、历史和预算总量沿用原口径。实现见
-[冷恢复 Delta 复用](../src/reference_format/load_transition_reuse.rs)。
+冷恢复 Delta 复用（`../src/reference_format/load_transition_reuse.rs`）。
 
 冻结 Save N 的恢复另有默认关闭的 `supports_same_job_frozen_save_reuse` 合同。
 它只在同一次冷恢复中，对无并发 tail 的 `Preserve` 保存、同一 Adapter 实例与稳定
@@ -145,7 +145,7 @@ Saved 和闭包内 Image 别名均为完整 ObjectRef 交集时借用。每份�
 hash，读取前后核当前 opening profile，当前原因 validator 和 N 权限仍执行。已有借用后规则变化会
 明确拒绝，N 返回前还会复核一次。新分配与比较从原 Cold
 预算预收，不继承 M 的库存信用，也不改变保存语义、持久格式或预算总量。实现见
-[冷恢复原因复用](../src/reference_format/load_entry_reuse.rs)。
+冷恢复原因复用（`../src/reference_format/load_entry_reuse.rs`）。
 
 Saved 正文证明与最终物理 Saved 组装使用独立、默认关闭的
 `supports_same_job_saved_image_reuse`。它只借用同次冷恢复中已完成验证的闭合 Image；
@@ -181,14 +181,14 @@ Image 索引和完整 Catalog；最终物理组装还要求 Catalog、Settings�
 需要 owning Image 或 WorkingCopy domain String 的边界仍单独预付真实深复制费用。
 共享 record 不包含 typed body 或 resolver 的验证证明；鲜读、完整 Ref、当前领域规则
 及权限校验不变，exact profile 也不因此延长 body 生命周期。实现见
-[Image record 所有权](../src/reference_format/load_image_record.rs)。
+Image record 所有权（`../src/reference_format/load_image_record.rs`）。
 
 Saved 内容仍执行原 revision／auxiliary／codec／当前 profile 绑定并鲜读 RawBody。
 只有当前 Full 的完整正文 Ref 相同、已有不可变 baseline 已物化，且预付比较后实际
 字节完全相等时，才共享该 baseline 的 Arc，避免把新读出的 Vec 再保存为第二份正文。
 读取缓冲的 I/O、Work、Stage 和新 metadata 继续收费；少收的 Resident 只对应未发生
 的第二份 owning baseline。资格或比较失败明确拒绝，不能少付预算后退到留存新正文。
-实现见 [Saved baseline 复用](../src/reference_format/load_saved_baseline.rs)。
+实现见 Saved baseline 复用（`../src/reference_format/load_saved_baseline.rs`）。
 
 无已验证 prior state 的历史叶任务先执行原 ObjectRef 检查，直接进入原 entry 解析，
 不分配一个必定立即返回 `None` 的 reuse Future。存在 prior 时保留原叶任务的
@@ -222,7 +222,7 @@ Work／Stage 仍锁定原 `16 × bound + 65536` 临时工作上界；Resident �
 实际分配及容量守卫成功后，按整个新 buffer 的真实 capacity 和载体余量结算；
 不扣旧 buffer、不继承 clone/import 的付款、不改变账本事实或验证信用。失败仍消费
 完整预留，已发生费用不退回。对应回归检查先拒绝、累计扩容、失败和容量边界，见
-[canonical 预算测试](../src/reference_resource_save_budget_tests.rs)（V2 历史复用预算测试已随纯 V3 清理移除）。
+canonical 预算测试（`../src/reference_resource_save_budget_tests.rs`）（V2 历史复用预算测试已随纯 V3 清理移除）。
 
 Saved 的 acted proof 仅在同一已取得资格的 SavedImages resolver、原 Delta 与当前
 Full 完整等价时，移动已经生成并付费的旧 canonical Vec 给随后一次比较使用。
@@ -236,14 +236,14 @@ Blueprint 的 begin hook 继承原 `Ok(None)`，没有辅助验证器或正文�
 辅助费用与环境准备费用也保持；同步 callback 得到与原路径相同的可用额度。
 只有实际成功返回 None 且资格仍有效时，未使用的正文预留才不消费。错误、意外 Some
 或资格变化均完整计费，Some 仍执行 finish 后拒绝。默认 Adapter 和非空辅助内容
-继续执行原全部读取、hash、逐块与跨块验证。见[辅助验证预算](../src/reference_format/saved_anchor.rs)（V2 六项边界回归测试已随纯 V3 清理移除）。
+继续执行原全部读取、hash、逐块与跨块验证。见辅助验证预算（`../src/reference_format/saved_anchor.rs`）（V2 六项边界回归测试已随纯 V3 清理移除）。
 
 历史树恢复使用有界的迭代后序遍历，每个 undo／redo 根只分配一次由原预算预付的
 walker Future；每条叶子的 retained／ordinary Future 内联在这个已付费容器中。
 原叶子的 Work／Stage 和 32 KiB 类型门保持，新增的 33 帧显式栈独立预付实际容量。
 只有确实不再分配的逐叶 Box 不再消费 Resident；Saved／Full 等子路径保留原容器。
 节点仍按原左到右 DFS 鲜读与记账，两个根共享重复节点和 Entry 检查；原深度、AVL、
-计数、费用与完整历史树校验顺序保持。见[有界历史遍历](../src/reference_format/load_history_walk.rs)（V2 真实遍历回归测试已随纯 V3 清理移除）。
+计数、费用与完整历史树校验顺序保持。见有界历史遍历（`../src/reference_format/load_history_walk.rs`）（V2 真实遍历回归测试已随纯 V3 清理移除）。
 
 
 ## 既有会话读取与命令 API

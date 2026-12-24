@@ -16,9 +16,9 @@
 | [岩石](../../arena/fire_editor/assets/fire-pro/assets/rock_07-B-ZCzXbc.glb) | 14844 | 1 | 3 | 84232 |
 | [树干](../../arena/fire_editor/assets/fire-pro/assets/dead_tree_trunk_02-CH_ZGYfW.glb) | 83128 | 1 | 3 | 20788 |
 
-- 每个模型依次覆盖 [Lebombo 室内](../../app/cell_editor/src/ui/model_controls/hdr/lebombo.hdr)、
-  [Forest Slope 林地](../../app/cell_editor/src/ui/model_controls/hdr/forest_slope.hdr)、
-  [Venice Sunset 日落](../../app/cell_editor/src/ui/model_controls/hdr/venice_sunset.hdr)。
+- 每个模型依次覆盖 [Lebombo 室内](../../cell_content/runtime/environments/hdr/lebombo.hdr)、
+  [Forest Slope 林地](../../cell_content/runtime/environments/hdr/forest_slope.hdr)、
+  [Venice Sunset 日落](../../cell_content/runtime/environments/hdr/venice_sunset.hdr)。
   原始 HDR 均为 1024 × 512，强度 1、旋转 0，无额外灯光。各端自行解码 HDR。
 - 在本地示例替换模型和环境，按包围盒中心及外接球半径归一化。向 Cell 的 TraceScene 传入示例实际的
   世界矩阵、位置、法线、UV0、索引、岩石顶点色、基色、金属度与粗糙度、法线贴图及因子。
@@ -236,7 +236,7 @@ cargo test --locked --release -p render --features pathtrace-denoise-oidn --lib 
 平均绝对误差的最大值为 0.00015305，单通道绝对差的最大值为 0.01472712。
 所有覆盖率与采样检查通过。本轮使用调试构建，机器同时编译其他项目，耗时不用于性能比较。
 
-[视口回归](../../frontend/asset_preview/src/trace_recipe_gpu_tests.rs)在真实 Metal 设备上验证了预热复用、GPU 繁忙时的 CPU 回退、
+视口回归（`../../frontend/asset_preview/src/trace_recipe_gpu_tests.rs`）在真实 Metal 设备上验证了预热复用、GPU 繁忙时的 CPU 回退、
 移动相机后丢弃迟到结果、关闭选项后恢复实时画面，以及在上传预算耗尽时等待下一帧。
 另用不含 Metal 插件的 OIDN 运行库复测，最终由 CPU 完成降噪。
 

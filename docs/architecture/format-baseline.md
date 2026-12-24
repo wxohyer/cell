@@ -218,7 +218,7 @@ profile 不变，未增加原 publication wire 格式。静态登记不代替独
 
 P3.0a 另登记 8 个 **codec-only / 未接线**固定角色对象：`EntryRecord`、`EffectRecord`、
 `StackNode`、`HistoryRoot`、`AuthorRootSet`、`PublicationContext`、`RootDescriptor` 和
-`WalFrameV2`。其 owner 为 [history_objects.rs](../../project/src/history_objects.rs)，
+`WalFrameV2`。其 owner 为 history_objects.rs（`../../project/src/history_objects.rs`），
 真实 wire 使用必填的 `header.role / header.schema_version / header.project`，没有
 `schema_id` 字段；登记的 `cell.project.history.*` 是逻辑 family ID。对象版本为 1，
 只有独立的 WAL frame 为 2；新 codec 不改变现行项目能力列表、迁移、History、保存或恢复路径。

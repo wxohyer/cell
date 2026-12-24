@@ -190,11 +190,11 @@ creation recovery/晚完成；详情过期仍 CID 可核且异 payload 拒绝；
 
 | 文件 | 当前作用 |
 | --- | --- |
-| [schema.rs](../../project/src/reference_format/schema.rs) | 22 Role、Folders/Archive、ResourceMetadataRoots、Effect、StateRoot 与耐久退休水位 |
-| [saved_anchor.rs](../../project/src/reference_format/saved_anchor.rs)、[load.rs](../../project/src/reference_format/load.rs) | revision.content exact anchor、Archive hydrate、Terminal fact/detail 分支与必读闭包 |
-| [load_save.rs](../../project/src/reference_format/load_save.rs)、[save_witness.rs](../../project/src/reference_format/save_witness.rs) | 最新 proof 直接 parent/N/tail/M、历史 membership path 与有限承诺 |
-| [history_ledger.rs](../../project/src/reference_format/history_ledger.rs)、[closure.rs](../../project/src/reference_format/closure.rs) | Archive exact image、resource effects、浅计费、VerifiedRefs/Coverage；不是全局 GC live set |
-| [reference_result.rs](../../project/src/reference_result.rs)、[result_budget.rs](../../project/src/reference_format/result_budget.rs) | facts/ResultDetailsExpired 与独立预算边界 |
-| [flush.rs](../../project/src/reference_format/flush.rs)、[reference_save.rs](../../project/src/reference_save.rs)、[publication.rs](../../project/src/reference_format/publication.rs) | Lane/Flight/capture、原 writer guard/plan、pre-journal 发布与未知结果 |
-| [retention.rs](../../project/src/retention.rs)、[history.rs](../../project/src/history.rs)、[session_save.rs](../../project/src/session_save.rs) | generic 只读报告及旧 registry 的明确边界 |
+| schema.rs（`../../project/src/reference_format/schema.rs`） | 22 Role、Folders/Archive、ResourceMetadataRoots、Effect、StateRoot 与耐久退休水位 |
+| saved_anchor.rs（`../../project/src/reference_format/saved_anchor.rs`）、load.rs（`../../project/src/reference_format/load.rs`） | revision.content exact anchor、Archive hydrate、Terminal fact/detail 分支与必读闭包 |
+| load_save.rs（`../../project/src/reference_format/load_save.rs`）、save_witness.rs（`../../project/src/reference_format/save_witness.rs`） | 最新 proof 直接 parent/N/tail/M、历史 membership path 与有限承诺 |
+| history_ledger.rs（`../../project/src/reference_format/history_ledger.rs`）、closure.rs（`../../project/src/reference_format/closure.rs`） | Archive exact image、resource effects、浅计费、VerifiedRefs/Coverage；不是全局 GC live set |
+| reference_result.rs（`../../project/src/reference_result.rs`）、result_budget.rs（`../../project/src/reference_format/result_budget.rs`） | facts/ResultDetailsExpired 与独立预算边界 |
+| flush.rs（`../../project/src/reference_format/flush.rs`）、reference_save.rs（`../../project/src/reference_save.rs`）、publication.rs（`../../project/src/reference_format/publication.rs`） | Lane/Flight/capture、原 writer guard/plan、pre-journal 发布与未知结果 |
+| retention.rs（`../../project/src/retention.rs`）、[history.rs](../../project/src/history.rs)、session_save.rs（`../../project/src/session_save.rs`） | generic 只读报告及旧 registry 的明确边界 |
 | [session_edit.rs](../../project/src/session_edit.rs)、[import_staging.rs](../../project/src/import_staging.rs)、[resource.rs](../../db/src/resource.rs) | resident lease、staging、版本/依赖元数据；联合 root/reader 政策仍待证明 |

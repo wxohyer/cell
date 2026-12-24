@@ -1,6 +1,6 @@
 # 恢复记录的对象传输
 
-状态：2026-10-26，[对象 IO 源码](../src/recovery_record_transport.rs)已通过独立源审及
+状态：2026-10-26，对象 IO 源码（`../src/recovery_record_transport.rs`）已通过独立源审及
 真实 Native 文件／Chrome IDB 同组十项验证。本片传输现有 `RecoveryHistoryRecord`
 投影的字段与正文精确字节，使用真实 publication CAS。
 它不是整个 `ProjectChangeSetData`，也不是可执行 effect、Entry、作者根或恢复安装凭据。

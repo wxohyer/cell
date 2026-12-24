@@ -57,7 +57,7 @@
 | [WorkingCopy](../../project/src/resource_operation.rs)，50–55 行保留正文 Vec | 网格、贴图、Mocap 不应作为可编辑大 JSON 反复复制 | 作者草稿仅存描述和引用；Undo 保存元数据与 Blob 引用 |
 | [AssetRevision](../../db/src/resource.rs)，94–102 行已有 BlobReference 列表 | 数据结构可表达多 Blob，不等于端到端已支持 | 显式发布并保留主描述、网格流、图像与动画块的归属 |
 | [commit_revision](../../db/src/resource_repository.rs)，160–207 行只写单 content Blob | 不能仅把 Blob 摘要嵌进描述就认为恢复与保留完整 | 增强多 Blob 校验、原子关联及版本闭包装载 |
-| [保留报告](../../project/src/retention.rs)，18–19、87–118 行只读、禁用删除、总扫描512 MiB | 不是面向大型三维工程的生产 GC 或流式索引 | 作者版本保留与可删除派生缓存分开规划 |
+| 保留报告（`../../project/src/retention.rs`），18–19、87–118 行只读、禁用删除、总扫描512 MiB | 不是面向大型三维工程的生产 GC 或流式索引 | 作者版本保留与可删除派生缓存分开规划 |
 
 应复用 [PreparedProjectCommand](../../project/src/prepared.rs) 的不可改写输入、已分配身份、
 版本绑定和一次消费机制。工具不得绕过 Session 直接修改 Catalog，也不得自建一套资源数据库。

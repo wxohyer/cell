@@ -1,7 +1,7 @@
 # 历史 payload 首包 codec
 
 本模块为 **P3.0b-1a 未接线纯包**。源码位于
-[`history_payloads`](../src/history_payloads.rs)，只提供四个闭合 codec 和有界冷路径结构 verifier。
+`history_payloads`（`../src/history_payloads.rs`），只提供四个闭合 codec 和有界冷路径结构 verifier。
 它不接入 OperationHistory 持久化、ProjectSession 读写、迁移、WAL、capability 或 GC，
 不提供 push/pop/trim 等 endpoint edit helper，也不产生已准入的作者根。
 
@@ -106,7 +106,7 @@ forward/reverse 为独立必填列表，每行是 typed CapabilityId/ScopePath�
 
 ## 验证状态
 
-公开 integration [`history_payloads_codec.rs`](../tests/history_payloads_codec.rs) 使用同组 Native /
+公开 integration `history_payloads_codec.rs`（`../tests/history_payloads_codec.rs`） 使用同组 Native /
 wasm-bindgen-test 入口，不打开项目或执行作者命令。覆盖 exact identity、closed fields、typed auth
 order、legacy weak edge、empty binding、1000-entry/order/object 界、aggregate budgets、坏计数/
 不平衡/重复 active entry 及旧 ref 隔离；cycle ancestry 有独立内部机制测试。

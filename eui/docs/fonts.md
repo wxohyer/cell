@@ -80,7 +80,7 @@ macOS 候选包含 SF Pro Text、Helvetica Neue 和 PingFang SC；Windows 候选
 数学公式可显式使用 `Cell Math`，包含 KaTeX 0.16.22 的 Main Regular 和 Math Italic，
 两份未经修改的 TTF 共 84,888 字节，桌面和 Web 使用相同资源。数字和运算符使用 Normal，
 数学变量使用 Italic；普通 UI、`system-ui`、`monospace` 和默认 fallback 均不加入这个 family。
-完整来源、SHA-256 和授权见 [字体资源说明](../assets/fonts/katex/README.md)。实际 TTF 的
+完整来源、SHA-256 和授权见 [字体资源说明](../../cell_content/runtime/fonts/katex/README.md)。实际 TTF 的
 name table 标记为 SIL OFL 1.1，相关版权和完整许可证随资源分发；npm 包的 MIT 许可证也
 单独保留。
 

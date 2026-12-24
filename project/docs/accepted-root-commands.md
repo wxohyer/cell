@@ -410,11 +410,11 @@ before the actual recovered projection is installed.
 
 ## Source and evidence
 
-Shared implementation: [Catalog preparation](../src/session_catalog.rs),
-[object staging](../src/session_objects.rs), [content replacement](../src/content_replace.rs),
-[acceptance](../src/session_edit.rs), [frozen save](../src/session_save.rs),
-[recovery codec](../src/session_recovery.rs), [restore](../src/session_restore.rs),
-[read-only reconciliation](../src/session_reconcile.rs).
+Shared implementation: Catalog preparation（`../src/session_catalog.rs`）,
+object staging（`../src/session_objects.rs`）, content replacement（`../src/content_replace.rs`）,
+[acceptance](../src/session_edit.rs), frozen save（`../src/session_save.rs`）,
+recovery codec（`../src/session_recovery.rs`）, restore（`../src/session_restore.rs`）,
+read-only reconciliation（`../src/session_reconcile.rs`）.
 
 Regression sources: `project/src/session_catalog_tests.rs`,
 `project/src/session_object_tests.rs`,

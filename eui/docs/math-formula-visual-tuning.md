@@ -43,7 +43,7 @@ Native/Web注册相同字节，不依赖系统数学字体。
 
 两个字体的真实name表标记SIL OFL1.1，保留原版权、保留名称和完整许可；
 软件包的MIT许可另行保留，不把它混作字体许可。来源及SHA-256见
-[字体资产说明](../assets/fonts/katex/README.md)。字体没有改名或裁剪，Cell Math仅是运行时别名。
+[字体资产说明](../../cell_content/runtime/fonts/katex/README.md)。字体没有改名或裁剪，Cell Math仅是运行时别名。
 不新增LaTeX引擎、第三方crate或GPU pipeline。
 
 ## 验证

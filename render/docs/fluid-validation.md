@@ -7,7 +7,7 @@
 1. 按[示例说明](../../examples/particles/README.md#生成可编辑的浅水工程)生成两个工程。打开 `Scene Fluid.cell`，双击 `Water.fx`，在「浅水槽」中编辑水面材质、示踪数量和反馈。拖动时只应更新草稿，确认后产生一次修改。回退和前进时观察示踪位置，保存重开后参数应保持。
 2. 打开 `Water Campfire.cell`，检查同一资源的场景实例和预制体实例。两者颜色不同，开始时间相差 90 tick。桌面特效工作台和运行器均可见水面、示踪点、营火及飞火。两个样例均经项目命令、保存重开、Native 和 Web 发布，桌面包通过校验并无窗口运行 120 tick。
 3. 使用 [Cell Web 运行器](../../app/cell/README.md) 加载 Web 发布包。本次 Chrome 实测能启动挡板绕流、暂停、继续、停止、切换营火样例和销毁。混合样例中水面、示踪和解析火星继续运行。当前浏览器设备缺少实时烟火所需能力，控制台给出降级提示，未显示体积烟火。该结果仅覆盖本机浏览器。
-4. 通过[渲染回归](../tests/linear_overlay_gpu.rs)检查俯视与斜视、水深、干格、遮挡和示踪点。通过[玻璃同框回归](../tests/static_scene_gpu/transmission.rs)检查复用同一组目标时，高档生成两次背景 mip 链，平衡和低档只有玻璃生成一次。场查询、重放、反馈和弃帧由[运行时测试](../src/fluid_scene/tests.rs)覆盖。
+4. 通过[渲染回归](../tests/linear_overlay_gpu.rs)检查俯视与斜视、水深、干格、遮挡和示踪点。通过玻璃同框回归（`../tests/static_scene_gpu/transmission.rs`）检查复用同一组目标时，高档生成两次背景 mip 链，平衡和低档只有玻璃生成一次。场查询、重放、反馈和弃帧由[运行时测试](../src/fluid_scene/tests.rs)覆盖。
 
 ## 水面白沫
 

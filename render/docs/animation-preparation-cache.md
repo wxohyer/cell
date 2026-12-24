@@ -24,7 +24,7 @@ owners. The cache does not authorize source access or extend GPU resource leases
 `preparation_stats()` reports cumulative metadata validations, fingerprints, immutable-owner
 hits, decoded source queries and pending decoded reuses. These are CPU preparation work counts,
 not GPU frame times. Regression coverage is in
-[`streamed_static/preparation.rs`](../tests/streamed_static/preparation.rs).
+`streamed_static/preparation.rs`（`../tests/streamed_static/preparation.rs`）.
 
 For rigid model preview animation, the caller can keep the committed resource snapshot
 and update only the draw transforms with `try_update_rigid_model_transforms`.

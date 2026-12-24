@@ -20,7 +20,7 @@ ProjectSession/Document 是唯一作者及保存事实来源；读取句柄是 P
 Storage 只读取字节，领域 Adapter 定义合法语义与 canonical codec。不得另建 Editor 文件服务、
 独立 Saved 选择器或由缓存决定最新版本。
 
-当前[引用格式 schema](../../project/src/reference_format/schema.rs)的 `Representation` 是
+当前引用格式 schema（`../../project/src/reference_format/schema.rs`）的 `Representation` 是
 `Full { body, semantic_digest }` 与 `Delta { base, delta, reverse }`，不是 Chunked。
 本文的“完整正文读取”也包括 Delta 链经正式领域能力还原正文；它不表示只读某个物理 Full 对象
 就能跳过版本、身份与关系校验。CAS 索引、媒体 parts、发行包 chunk 和压缩均不能充当作者语义页。
@@ -62,8 +62,8 @@ ADR-0036 批准：已注册作者文档先经领域验证及 canonical 编码，
 需要永久保留作者源排版时另存 source 资源/来源记录。
 
 R2 已实现冻结 N 的 Saved revision → 唯一 revision.content → canonical Full RawBody 不可变锚，
-见 [saved_anchor.rs](../../project/src/reference_format/saved_anchor.rs)与
-[load.rs](../../project/src/reference_format/load.rs)；读取时精确匹配该 anchor。
+见 saved_anchor.rs（`../../project/src/reference_format/saved_anchor.rs`）与
+load.rs（`../../project/src/reference_format/load.rs`）；读取时精确匹配该 anchor。
 它不要求 Saved 等于外部 raw，也不要求等于保存期间已继续编辑的当前 M。相同 Image 的重新
 表示、两个真实恢复 checkpoint、跨 Save 的 Undo/Redo/UndoSave/Preserve 与冷开，均不得使
 已选 Saved anchor 漂移。历史 R2 运行范围见

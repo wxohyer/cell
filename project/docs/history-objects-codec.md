@@ -10,7 +10,7 @@
 不消费这些对象；普通项目不能仅凭本模块存在就使用新历史格式。后续接入进度见
 [P2／P3 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p2-p3-progress.md)。
 
-入口为 [`history_objects`](../src/history_objects.rs)。它沿用 Project／db 身份与 Blob
+入口为 `history_objects`（`../src/history_objects.rs`）。它沿用 Project／db 身份与 Blob
 摘要工具，不引入新的作者、历史、存储或权限权威。
 
 ## 对象身份与 wire

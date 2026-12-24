@@ -66,7 +66,7 @@ WASM、静态描述、完整性索引、帮助和许可。用户导入一次，�
 | [运行值](../../blueprint/src/value.rs)、[受控类型](../../blueprint/src/controlled_value.rs) | Int 为 i64；Float 为 f64；名义类型来源绑定真实 Definition；无 Bytes | 基础类型严格适配；Bytes 与包来源类型分阶段新增 |
 | [HostDispatcher](../../runtime/src/host.rs)、[完成门](../../runtime/src/scheduler.rs) | 任务作用域、票据、引用和队列预算；拒绝迟到或重复完成 | 扩展执行桥与结构化诊断，复用唯一调度器 |
 | [冻结运行输入](../../app/cell_editor/src/run_input.rs) | 精确 revision、作者 fingerprint、资源闭包 | 纳入库资源、锁与模块 blob；活动运行不跟随作者升级 |
-| [导入准备](../../project/src/import_prepare.rs)、[Session 端口](../../project/src/session_port.rs) | stage/seal/prepare/apply 与原子发布 | 库领域 Adapter 和依赖解析；Project 不依赖 WASM 引擎 |
+| 导入准备（`../../project/src/import_prepare.rs`）、[Session 端口](../../project/src/session_port.rs) | stage/seal/prepare/apply 与原子发布 | 库领域 Adapter 和依赖解析；Project 不依赖 WASM 引擎 |
 
 最初基线的 Cargo manifest/lock 没有 Wasmtime 执行后端；M2 随后已接入锁定后端。
 Cell 自身可构建到 Web 不等于可导入用户 WASM，后者已有独立的静态包与双宿主验收。

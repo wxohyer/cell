@@ -82,8 +82,8 @@ D形成实际对象闭包后接入回收；生产删除仍须完整保护和隔�
 [attachment record](../../editor/blueprint/src/attachment_authoring.rs)、
 [GUI 作者控制器](../../app/cell_editor/src/project_controller/blueprint_author.rs)、
 [Inspector 门禁](../../frontend/blueprint/src/blueprint_surface.rs)、
-[Save](../../project/src/reference_save.rs)、
-[coverage checkpoint](../../project/src/reference_format/flush.rs)。
+Save（`../../project/src/reference_save.rs`）、
+coverage checkpoint（`../../project/src/reference_format/flush.rs`）。
 
 本次没有运行新的 700 节点性能测试；旧项目约 2 GB 的具体构成未知，用户已明确不再追查。
 预算中的累计 stage/resident、Storage 请求字节、新增文件字节和文件系统分配空间分别记录，不能互相代替。

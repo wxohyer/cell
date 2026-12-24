@@ -142,7 +142,7 @@ UI 字号/宽度仍可能使祖先和兄弟重新布局：< 1 ms 覆盖属性安
 - [领域事务](../../project/src/transaction.rs)：复制工作副本和项目状态，再 `from_states` 生成操作。
 - [项目历史](../../project/src/history.rs)：prepare/apply 对完整 state 序列化哈希；提交复制 state/history；
   持久成功后才安装权威状态。
-- [关系门禁](../../project/src/relation_validation.rs)和[关系遍历](../../project/src/domain_relations.rs)：
+- 关系门禁（`../../project/src/relation_validation.rs`）和[关系遍历](../../project/src/domain_relations.rs)：
   全候选、所有启用关系校验的根；同时验证保存基线和不同的作者正文。
 - [UI 布局文档](../../editor/ui/src/layout_document.rs)：已有 NodeId 映射，但 `parent_of`/`layout`
   仍扫所有边。[布局 Adapter](../../editor/ui/src/layout_adapter.rs)逐节点调用，并投影完整 children。

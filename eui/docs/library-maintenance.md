@@ -101,7 +101,7 @@ Rust，也没有重新执行构建。测试专用接口可以在后续独立评�
 
 | 符号及定义 | 实际引用与本轮处理 |
 | --- | --- |
-| [RunScript](../../eui_font/src/backend.rs) 的 `code`、`language_code` | [候选管线测试](../../eui_font/src/candidate_tests.rs)的报告与[冷进程探针](../../eui_font/src/candidate_probe.rs)读取脚本、语言标签；探针经 `cfg(test)` 的 candidate_tests 模块接入。生产整形使用不同的 `script`、`language` 方法。保留验证输出，后续可收窄两个报告方法。 |
+| [RunScript](../../eui_font/src/backend.rs) 的 `code`、`language_code` | [候选管线测试](../../eui_font/src/candidate_tests.rs)的报告与冷进程探针（`../../eui_font/src/candidate_probe.rs`）读取脚本、语言标签；探针经 `cfg(test)` 的 candidate_tests 模块接入。生产整形使用不同的 `script`、`language` 方法。保留验证输出，后续可收窄两个报告方法。 |
 | [BackendFace](../../eui_font/src/backend.rs) 的 `trim`、`outline`、`draw_outline`、`rasterize` | `trim` 被 backend/cache 的 owner 退役测试调用；单字形轮廓和栅格化入口被 backend、cache、candidate、FontAtlas 测试及冷探针调用。`draw_outline` 是 `outline` 的内部转接。生产使用 `outline_bounds_batch`、`rasterize_batch`，继续共用 `draw_outline_with_validation`、`render_raster` 等真实实现。保留独立单字形验证路径，后续只评估测试外层入口的条件编译。 |
 | [GlyphOutline](../../eui_font/src/backend.rs) 的 `instance` | backend 的坐标 owner 测试实际读取 `grown.instance.coords`，验证轮廓保留正确坐标拥有者。生产栅格化当前读取来源、TTC face 和 paint，不读取这个 instance 副本。保留测试证据；若收窄字段，须同时保持坐标 owner 生命周期验证。 |
 | [RasterGlyph](../../eui_font/src/backend.rs) 的 `bounds` | backend 的轮廓／像素范围测试、candidate 的变化字体比较及 CPU 拼图读取；生产批量回调消费像素宽高和 alpha。保留独立像素范围验证，不误报生产正在读取此字段。 |

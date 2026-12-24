@@ -103,7 +103,7 @@ HDR 全景环境第一排为实拍的林间晨光、水城暮色、纱帘日光�
 
 程序化天空支持太阳高度角、角直径、太阳强度、天空亮度、雾霭、冷暖和地面反射率。环境旋转控制方位。光源由圆盘和归一化的柔光分布组成，避免小太阳在低采样的光栅预滤波中产生孤立亮斑。调节时保留上一张完整环境图，取消过时请求，只安装与当前页签和参数一致的结果。切换预设后再返回天空会沿用本页签的参数，在程序化天空中重置可恢复默认值。
 
-实拍素材来自 Poly Haven 的 [Forest Slope](https://polyhaven.com/a/forest_slope)、[Venice Sunset](https://polyhaven.com/a/venice_sunset) 和 [Lebombo](https://polyhaven.com/a/lebombo)，采用 [CC0 许可](https://polyhaven.com/license)。[内置资源](../../app/cell_editor/src/ui/model_controls/hdr)使用 1024 × 512 的 Radiance RGBE 版本。林间晨光和纱帘日光移除了全零的 PRIMARIES 占位属性，按项目缺省的线性 Rec.709 解读，像素数据不变。三张预览图从全景取景渲染，应用运行时不联网。
+实拍素材来自 Poly Haven 的 [Forest Slope](https://polyhaven.com/a/forest_slope)、[Venice Sunset](https://polyhaven.com/a/venice_sunset) 和 [Lebombo](https://polyhaven.com/a/lebombo)，采用 [CC0 许可](https://polyhaven.com/license)。[内置资源](../../cell_content/runtime/environments/hdr)使用 1024 × 512 的 Radiance RGBE 版本。林间晨光和纱帘日光移除了全零的 PRIMARIES 占位属性，按项目缺省的线性 Rec.709 解读，像素数据不变。三张预览图从全景取景渲染，应用运行时不联网。
 
 展台页提供九种样片。圆形展台、方形展台、双层圆台和阶梯展台适合承托模型，光环展台与拱形壁龛提供背景造型，平面地面、弧形摄影棚和墙角影棚提供布景。光环是实体圆环，不额外发光。
 

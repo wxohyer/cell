@@ -79,7 +79,7 @@ max_source_bytes；预滤波阶段再加原固定packed preparation峰值（含�
 通过原 `StudioEnvironment` 视图参数更新它们；不会为factor变化重做卷积。
 原Raster强度0..16与Trace强度0..1e6依旧不同，Host必须按实际消费者校验。
 
-新[feature-off CPU／窄Metal回归](../tests/environment_texture.rs)覆盖共享解码、角色拒绝、
+新feature-off CPU／窄Metal回归（`../tests/environment_texture.rs`）覆盖共享解码、角色拒绝、
 准入／取消、同原f32 PreparedEnvironment摘要，以及实际生产sky管线的相同像素和
 更新factor/rotation零环境上传。只验证环境背景消费，不宣称PBR IBL或App／Recipe R3已闭环。
 Trace原专项测试（`../tests/pathtrace_environment_texture.rs`）继续核对API/header与全部half数值。

@@ -29,7 +29,7 @@
 | UI 来源映射可重建，SourceElementKey 不是稳定作者 ID | [layout_document.rs](../../editor/ui/src/layout_document.rs) 的 `to_ir`、[author_preview.rs](../../frontend/ui/src/author_preview.rs)。持久引用用 UiNodeId，运行时再映射 WidgetId |
 | Prefab 展开已区分实例和定义局部对象，`local_to_entity` 仅存根映射 | [projection.rs](../../three_d/src/projection.rs)。内部目标通过派生投影身份解析，不要求把全部内部实体写回作者 Scene |
 | entrypoints 与 SetEntrypoint 已存在，但无完整运行入口接入 | [project_layout.rs](../../db/src/project_layout.rs)、[command.rs](../../project/src/command.rs)、[transaction.rs](../../project/src/transaction.rs)。命令只验证资产存在，Bridge 当前未开放该命令 |
-| `manifest()` 是打开时缓存，不能作为修改入口后的当前事实 | [open.rs](../../project/src/open.rs)、[snapshot.rs](../../project/src/snapshot.rs)。需要从当前资源状态读取入口的版本绑定窄查询 |
+| `manifest()` 是打开时缓存，不能作为修改入口后的当前事实 | open.rs（`../../project/src/open.rs`）、[snapshot.rs](../../project/src/snapshot.rs)。需要从当前资源状态读取入口的版本绑定窄查询 |
 | 静态 UI 已能通过公开命令完整创作，但长流程会耗尽回执 | [验收报告](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/four-stroke-ui-public-command-report-2026-09-28.md)。128 条回执包含 query/prepare/apply，需消费确认能力与完整参数发现 |
 
 原方案的总体归属可采用，但作四项调整：复用 Scene 运行基础；补入口权威查询；把最小公开 Event/Command 接口纳入场景联动的必需范围；把公开 Command 对等验收放进每个阶段。

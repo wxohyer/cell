@@ -698,7 +698,7 @@ impl UiMeshRenderer {
                                 &filter_src.view,
                                 filter_src.size,
                                 [1.0, 1.0],
-                                (max_r * 0.14).clamp(0.75, 3.5),
+                                (max_r * 0.09).clamp(0.55, 3.4),
                             );
                             let (mode, start_r, end_r, angle_rad) = match layer.blur {
                                 cell_graphics::UiFilterBlur::Uniform { radius } => {
@@ -808,7 +808,7 @@ impl UiMeshRenderer {
                                 depth_or_array_layers: 1,
                             },
                         );
-                        let blur_scale = (req.max_blur_px * 0.1).clamp(0.75, 3.0);
+                        let blur_scale = (req.max_blur_px * 0.085).clamp(0.55, 3.5);
                         blur.encode_pyramid_from(
                             device,
                             encoder,

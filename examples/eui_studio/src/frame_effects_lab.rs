@@ -146,7 +146,20 @@ pub enum LabScene {
     Prism,
     Aurora,
     Optics,
+    Solid,
 }
+
+/// 设计常用纯色画布色卡（覆盖浅灰/纯白/暖纸/深灰/曜石蓝/品牌蓝）。
+pub const BG_SOLID_SWATCHES: [(&str, [u8; 3]); 8] = [
+    ("纯白画布", [0xFF, 0xFF, 0xFF]),
+    ("Figma 浅灰", [0xF5, 0xF5, 0xF5]),
+    ("雾灰白", [0xE2, 0xE8, 0xF0]),
+    ("暖米纸", [0xF5, 0xF0, 0xE6]),
+    ("Figma 深灰", [0x1E, 0x1E, 0x1E]),
+    ("曜石深蓝", [0x0F, 0x17, 0x2A]),
+    ("午夜靛蓝", [0x1E, 0x1B, 0x4B]),
+    ("设计品牌蓝", [0x0D, 0x99, 0xFF]),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LabShape {
@@ -248,6 +261,7 @@ pub struct FrameEffectsState {
     pub glass: GlassCfg,
     pub noise: NoiseCfg,
     pub texture: TextureCfg,
+    pub bg_solid_rgb: [u8; 3],
 }
 
 impl Default for FrameEffectsState {
@@ -262,24 +276,25 @@ impl Default for FrameEffectsState {
             stroke: true,
             dx: 0.0,
             dy: 0.0,
+            bg_solid_rgb: [0xF5, 0xF5, 0xF5],
             drop_shadow: DropShadowCfg {
                 enabled: true,
                 x: 0.0,
-                y: 18.0,
-                blur: 32.0,
-                spread: -2.0,
-                opacity: 0.46,
+                y: 12.0,
+                blur: 28.0,
+                spread: 0.0,
+                opacity: 0.30,
                 color: [0, 0, 0],
-                show_behind: true,
+                show_behind: false,
             },
             inner_shadow: InnerShadowCfg {
                 enabled: false,
                 x: 0.0,
-                y: 2.0,
-                blur: 14.0,
+                y: 4.0,
+                blur: 12.0,
                 spread: 0.0,
-                opacity: 0.58,
-                color: [255, 255, 255],
+                opacity: 0.30,
+                color: [0, 0, 0],
             },
             layer_blur: BlurCfg {
                 enabled: false,
@@ -388,6 +403,7 @@ impl FrameEffectsState {
         let base = Self {
             view: LabView::Single,
             scene: self.scene,
+            bg_solid_rgb: self.bg_solid_rgb,
             shape: self.shape,
             dx: self.dx,
             dy: self.dy,
@@ -500,7 +516,7 @@ impl FrameEffectsState {
                     spread: 4.0,
                     opacity: 0.68,
                     color: [236, 72, 153],
-                    show_behind: true,
+                    show_behind: false,
                 };
                 self.inner_shadow = InnerShadowCfg {
                     enabled: true,
@@ -630,57 +646,64 @@ impl FrameEffectsState {
         attrs.push(format!(r##"background="#{r:02X}{g:02X}{b:02X}{a:02X}""##));
         attrs.push(format!(r##"corner-radius="{corner}""##));
         if self.stroke {
-            attrs.push(r##"border-width="1" border-color="#FFFFFF56""##.to_owned());
+            attrs.push(r#"border-width="1""#.to_owned());
+            attrs.push(r##"border-color="#FFFFFF56""##.to_owned());
         }
         if self.drop_shadow.enabled {
             let d = self.drop_shadow;
             let da = (d.opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+            attrs.push(format!(r#"shadow-offset="{:.0},{:.0}""#, d.x, d.y));
+            attrs.push(format!(r#"shadow-blur="{:.0}""#, d.blur));
+            attrs.push(format!(r#"shadow-spread="{:.0}""#, d.spread));
             attrs.push(format!(
-                r##"shadow-offset="{:.0},{:.0}" shadow-blur="{:.0}" shadow-spread="{:.0}" shadow-color="#{:02X}{:02X}{:02X}{da:02X}" shadow-show-behind="{}""##,
-                d.x, d.y, d.blur, d.spread, d.color[0], d.color[1], d.color[2], d.show_behind
+                r##"shadow-color="#{:02X}{:02X}{:02X}{da:02X}""##,
+                d.color[0], d.color[1], d.color[2]
             ));
+            attrs.push(format!(r#"shadow-show-behind="{}""#, d.show_behind));
         }
         if self.inner_shadow.enabled {
             let s = self.inner_shadow;
             let sa = (s.opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+            attrs.push(format!(r#"inner-shadow-offset="{:.0},{:.0}""#, s.x, s.y));
+            attrs.push(format!(r#"inner-shadow-blur="{:.0}""#, s.blur));
+            attrs.push(format!(r#"inner-shadow-spread="{:.0}""#, s.spread));
             attrs.push(format!(
-                r##"inner-shadow-offset="{:.0},{:.0}" inner-shadow-blur="{:.0}" inner-shadow-spread="{:.0}" inner-shadow-color="#{:02X}{:02X}{:02X}{sa:02X}""##,
-                s.x, s.y, s.blur, s.spread, s.color[0], s.color[1], s.color[2]
+                r##"inner-shadow-color="#{:02X}{:02X}{:02X}{sa:02X}""##,
+                s.color[0], s.color[1], s.color[2]
             ));
         }
         if self.layer_blur.enabled {
             let lb = self.layer_blur;
             if lb.progressive {
-                attrs.push(format!(
-                    r#"layer-blur-mode="progressive" layer-blur-start="{:.0}" layer-blur-end="{:.0}" layer-blur-angle="{:.0}""#,
-                    lb.start, lb.end, lb.angle
-                ));
+                attrs.push(r#"layer-blur-mode="progressive""#.to_owned());
+                attrs.push(format!(r#"layer-blur-start="{:.0}""#, lb.start));
+                attrs.push(format!(r#"layer-blur-end="{:.0}""#, lb.end));
+                attrs.push(format!(r#"layer-blur-angle="{:.0}""#, lb.angle));
             } else {
-                attrs.push(format!(
-                    r#"layer-blur-mode="uniform" layer-blur-radius="{:.0}""#,
-                    lb.radius
-                ));
+                attrs.push(r#"layer-blur-mode="uniform""#.to_owned());
+                attrs.push(format!(r#"layer-blur-radius="{:.0}""#, lb.radius));
             }
         }
         if self.glass.enabled {
             let gs = self.glass;
-            attrs.push(format!(
-                r#"glass-enabled="true" glass-refraction="{:.2}" glass-depth="{:.2}" glass-dispersion="{:.2}" glass-frost="{:.2}" glass-angle="{:.0}""#,
-                gs.refraction, gs.depth, gs.dispersion, gs.frost, gs.angle
-            ));
+            attrs.push(r#"glass-enabled="true""#.to_owned());
+            attrs.push(format!(r#"glass-refraction="{:.2}""#, gs.refraction));
+            attrs.push(format!(r#"glass-depth="{:.2}""#, gs.depth));
+            attrs.push(format!(r#"glass-dispersion="{:.2}""#, gs.dispersion));
+            attrs.push(format!(r#"glass-frost="{:.2}""#, gs.frost));
+            attrs.push(format!(r#"glass-angle="{:.0}""#, gs.angle));
         } else if self.background_blur.enabled {
             let bb = self.background_blur;
             if bb.progressive {
-                attrs.push(format!(
-                    r#"backdrop-blur-mode="progressive" backdrop-blur-start="{:.0}" backdrop-blur-end="{:.0}" backdrop-blur-angle="{:.0}" backdrop-blur-saturation="{:.2}""#,
-                    bb.start, bb.end, bb.angle, bb.saturation
-                ));
+                attrs.push(r#"backdrop-blur-mode="progressive""#.to_owned());
+                attrs.push(format!(r#"backdrop-blur-start="{:.0}""#, bb.start));
+                attrs.push(format!(r#"backdrop-blur-end="{:.0}""#, bb.end));
+                attrs.push(format!(r#"backdrop-blur-angle="{:.0}""#, bb.angle));
             } else {
-                attrs.push(format!(
-                    r#"backdrop-blur-mode="uniform" backdrop-blur-radius="{:.0}" backdrop-blur-saturation="{:.2}""#,
-                    bb.radius, bb.saturation
-                ));
+                attrs.push(r#"backdrop-blur-mode="uniform""#.to_owned());
+                attrs.push(format!(r#"backdrop-blur-radius="{:.0}""#, bb.radius));
             }
+            attrs.push(format!(r#"backdrop-blur-saturation="{:.2}""#, bb.saturation));
         }
         if self.noise.enabled {
             let mode = match self.noise.mode {
@@ -688,10 +711,9 @@ impl FrameEffectsState {
                 NoiseMode::Duo => "duo",
                 NoiseMode::MultiColor => "multicolor",
             };
-            attrs.push(format!(
-                r#"noise-mode="{mode}" noise-size="{:.0}" noise-opacity="{:.2}""#,
-                self.noise.size, self.noise.opacity
-            ));
+            attrs.push(format!(r#"noise-mode="{mode}""#));
+            attrs.push(format!(r#"noise-size="{:.0}""#, self.noise.size));
+            attrs.push(format!(r#"noise-opacity="{:.2}""#, self.noise.opacity));
         }
         if self.texture.enabled {
             let kind = match self.texture.kind {
@@ -699,10 +721,10 @@ impl FrameEffectsState {
                 TextureKind::Linen => "linen",
                 TextureKind::Dots => "dots",
             };
-            attrs.push(format!(
-                r#"texture-type="{kind}" texture-opacity="{:.2}" texture-scale="{:.1}" texture-roughness="{:.2}""#,
-                self.texture.opacity, self.texture.scale, self.texture.roughness
-            ));
+            attrs.push(format!(r#"texture-type="{kind}""#));
+            attrs.push(format!(r#"texture-scale="{:.1}""#, self.texture.scale));
+            attrs.push(format!(r#"texture-roughness="{:.2}""#, self.texture.roughness));
+            attrs.push(format!(r#"texture-opacity="{:.2}""#, self.texture.opacity));
         }
         format!("<Frame\n  {}\n>\n  <!-- 子控件 -->\n</Frame>", attrs.join("\n  "))
     }
@@ -1205,7 +1227,7 @@ impl StudioFrameEffectsStage {
         Rect::from_min_max(min, min + Vec2::new(cw, ch))
     }
 
-    fn top_hud_scene_chip_rects(&self) -> [(LabScene, Rect); 3] {
+    fn top_hud_scene_chip_rects(&self) -> [(LabScene, Rect); 4] {
         let y0 = self.bounds.min.y + 14.0;
         let h = 24.0;
         let x0 = self.bounds.min.x + 54.0;
@@ -1219,7 +1241,25 @@ impl StudioFrameEffectsStage {
                 LabScene::Optics,
                 Rect::from_min_max(Vec2::new(x0 + 172.0, y0), Vec2::new(x0 + 258.0, y0 + h)),
             ),
+            (
+                LabScene::Solid,
+                Rect::from_min_max(Vec2::new(x0 + 262.0, y0), Vec2::new(x0 + 322.0, y0 + h)),
+            ),
         ]
+    }
+
+    fn top_hud_solid_swatch_rects(&self) -> [(usize, Rect); 8] {
+        let y0 = self.bounds.min.y + 52.0;
+        let x0 = self.bounds.min.x + 58.0;
+        let mut out = [(0usize, Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)); 8];
+        for (i, slot) in out.iter_mut().enumerate() {
+            let cx = x0 + i as f32 * 24.0;
+            *slot = (
+                i,
+                Rect::from_min_max(Vec2::new(cx, y0), Vec2::new(cx + 18.0, y0 + 18.0)),
+            );
+        }
+        out
     }
 
     fn top_hud_center_rect(&self) -> Rect {
@@ -1233,7 +1273,7 @@ impl StudioFrameEffectsStage {
         let pill_h = 32.0;
         let left_pill = Rect::from_min_max(
             Vec2::new(rect.min.x + 14.0, rect.min.y + 10.0),
-            Vec2::new(rect.min.x + 320.0, rect.min.y + 10.0 + pill_h),
+            Vec2::new(rect.min.x + 384.0, rect.min.y + 10.0 + pill_h),
         );
         renderer.draw_rounded_rect(
             left_pill,
@@ -1248,10 +1288,16 @@ impl StudioFrameEffectsStage {
             11.0,
             None,
         );
+        let solid_dot = Color32::from_rgb(
+            self.state.bg_solid_rgb[0],
+            self.state.bg_solid_rgb[1],
+            self.state.bg_solid_rgb[2],
+        );
         let swatches = [
             (LabScene::Prism, "棱镜霓虹", Color32::from_rgb(0xec, 0x48, 0x99)),
             (LabScene::Aurora, "极光亮网格", Color32::from_rgb(0x10, 0xb9, 0x81)),
             (LabScene::Optics, "赛博光学靶", Color32::from_rgb(0x3b, 0x82, 0xf6)),
+            (LabScene::Solid, "纯色", solid_dot),
         ];
         for ((scene, chip_rect), (_, label, dot_col)) in
             self.top_hud_scene_chip_rects().into_iter().zip(swatches)
@@ -1276,6 +1322,53 @@ impl StudioFrameEffectsStage {
                 label,
                 if active { Color32::white() } else { Color32::from_rgb(0xc4, 0xc4, 0xcc) },
                 11.0,
+                None,
+            );
+        }
+
+        // 当选中「纯色」背景时，紧贴上方胶囊展开 8 个设计常用纯色色卡
+        if self.state.scene == LabScene::Solid {
+            let bar = Rect::from_min_max(
+                Vec2::new(rect.min.x + 14.0, rect.min.y + 46.0),
+                Vec2::new(rect.min.x + 318.0, rect.min.y + 76.0),
+            );
+            renderer.draw_rounded_rect(
+                bar,
+                CornerRadii::same(15.0),
+                Some(Color32::from_rgba_unmultiplied(24, 24, 28, 214)),
+                Some(StrokeStyle::new(Color32::from_rgba_unmultiplied(255, 255, 255, 34), 1.0)),
+            );
+            renderer.draw_text(
+                Vec2::new(bar.min.x + 12.0, bar.min.y + 8.0),
+                "色卡",
+                Color32::from_rgb(0xa1, 0xa1, 0xaa),
+                11.0,
+                None,
+            );
+            for (idx, sw_rect) in self.top_hud_solid_swatch_rects() {
+                let rgb = BG_SOLID_SWATCHES[idx].1;
+                let selected = self.state.bg_solid_rgb == rgb;
+                let center = (sw_rect.min + sw_rect.max) * 0.5;
+                renderer.draw_circle(
+                    center,
+                    if selected { 8.0 } else { 7.0 },
+                    Some(Color32::from_rgb(rgb[0], rgb[1], rgb[2])),
+                    Some(StrokeStyle::new(
+                        if selected {
+                            Color32::from_rgb(0x0d, 0x99, 0xff)
+                        } else {
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 110)
+                        },
+                        if selected { 2.0 } else { 1.0 },
+                    )),
+                );
+            }
+            let [r, g, b] = self.state.bg_solid_rgb;
+            renderer.draw_text(
+                Vec2::new(bar.max.x - 62.0, bar.min.y + 8.0),
+                &format!("#{r:02X}{g:02X}{b:02X}"),
+                Color32::from_rgb(0xe2, 0xe8, 0xf0),
+                10.5,
                 None,
             );
         }
@@ -1322,46 +1415,59 @@ impl StudioFrameEffectsStage {
 
         match self.state.scene {
             LabScene::Prism => {
-                // Deep indigo base + vibrant diagonal ribbons + grid + sharp typography
-                renderer.draw_rect(rect, Some(Color32::from_rgb(0x13, 0x10, 0x2c)), None);
-                renderer.draw_circle(
-                    Vec2::new(rect.min.x + w * 0.24, rect.min.y + h * 0.30),
-                    h * 0.42,
-                    Some(Color32::from_rgba_unmultiplied(236, 72, 153, 140)),
-                    None,
-                );
-                renderer.draw_circle(
-                    Vec2::new(rect.min.x + w * 0.74, rect.min.y + h * 0.32),
-                    h * 0.38,
-                    Some(Color32::from_rgba_unmultiplied(14, 165, 233, 155)),
-                    None,
-                );
-                renderer.draw_circle(
-                    Vec2::new(rect.min.x + w * 0.50, rect.min.y + h * 0.78),
-                    h * 0.40,
-                    Some(Color32::from_rgba_unmultiplied(245, 158, 11, 130)),
-                    None,
-                );
-                // Crisp diagonal optical stripes
-                let stripe_colors = [
-                    Color32::from_rgba_unmultiplied(0xff, 0x2e, 0x93, 210),
-                    Color32::from_rgba_unmultiplied(0xff, 0xb7, 0x03, 210),
-                    Color32::from_rgba_unmultiplied(0x00, 0xe5, 0xff, 210),
-                    Color32::from_rgba_unmultiplied(0xa8, 0x55, 0xf7, 210),
-                ];
-                for (i, col) in stripe_colors.iter().enumerate() {
-                    let y0 = rect.min.y + 44.0 + i as f32 * 56.0;
-                    let pts = [
-                        Vec2::new(rect.min.x - 40.0, y0 + 90.0),
-                        Vec2::new(rect.max.x + 40.0, y0 - 80.0),
-                        Vec2::new(rect.max.x + 40.0, y0 - 58.0),
-                        Vec2::new(rect.min.x - 40.0, y0 + 112.0),
-                    ];
-                    renderer.draw_polygon(&pts, Some(*col), None);
+                // Gallery obsidian canvas + layered silk aurora orbs + architectural crosshair grid
+                renderer.draw_rect(rect, Some(Color32::from_rgb(0x0a, 0x0b, 0x14)), None);
+                // Layered atmospheric light blooms
+                for (fx, fy, fr, col) in [
+                    (0.22, 0.28, 0.44, Color32::from_rgba_unmultiplied(236, 72, 153, 105)),
+                    (0.26, 0.32, 0.24, Color32::from_rgba_unmultiplied(244, 114, 182, 95)),
+                    (0.76, 0.30, 0.40, Color32::from_rgba_unmultiplied(6, 182, 212, 115)),
+                    (0.74, 0.34, 0.20, Color32::from_rgba_unmultiplied(56, 189, 248, 105)),
+                    (0.48, 0.80, 0.42, Color32::from_rgba_unmultiplied(245, 158, 11, 95)),
+                    (0.56, 0.22, 0.30, Color32::from_rgba_unmultiplied(124, 58, 237, 90)),
+                ] {
+                    renderer.draw_circle(
+                        Vec2::new(rect.min.x + w * fx, rect.min.y + h * fy),
+                        h * fr,
+                        Some(col),
+                        None,
+                    );
                 }
-                // Coordinate grid
-                let grid_col = Color32::from_rgba_unmultiplied(255, 255, 255, 26);
-                let step = 42.0;
+                // Sleek diagonal chromatic prism ribbons (soft halo + razor core)
+                let ribbons = [
+                    (0xff, 0x2e, 0x93),
+                    (0xff, 0xb7, 0x03),
+                    (0x00, 0xe5, 0xff),
+                    (0xa8, 0x55, 0xf7),
+                ];
+                for (i, (r, g, b)) in ribbons.into_iter().enumerate() {
+                    let y0 = rect.min.y + 42.0 + i as f32 * 52.0;
+                    let halo = [
+                        Vec2::new(rect.min.x - 40.0, y0 + 104.0),
+                        Vec2::new(rect.max.x + 40.0, y0 - 82.0),
+                        Vec2::new(rect.max.x + 40.0, y0 - 52.0),
+                        Vec2::new(rect.min.x - 40.0, y0 + 134.0),
+                    ];
+                    renderer.draw_polygon(
+                        &halo,
+                        Some(Color32::from_rgba_unmultiplied(r, g, b, 58)),
+                        None,
+                    );
+                    let core = [
+                        Vec2::new(rect.min.x - 40.0, y0 + 112.0),
+                        Vec2::new(rect.max.x + 40.0, y0 - 74.0),
+                        Vec2::new(rect.max.x + 40.0, y0 - 60.0),
+                        Vec2::new(rect.min.x - 40.0, y0 + 126.0),
+                    ];
+                    renderer.draw_polygon(
+                        &core,
+                        Some(Color32::from_rgba_unmultiplied(r, g, b, 215)),
+                        None,
+                    );
+                }
+                // Precision 32px architectural grid + 128px calibration crosshairs
+                let grid_col = Color32::from_rgba_unmultiplied(255, 255, 255, 18);
+                let step = 32.0;
                 let mut x = rect.min.x;
                 while x < rect.max.x {
                     renderer.draw_rect(
@@ -1380,82 +1486,105 @@ impl StudioFrameEffectsStage {
                     );
                     y += step;
                 }
-                // Sharp shapes
+                let cross_col = Color32::from_rgba_unmultiplied(255, 255, 255, 58);
+                let mut gx = rect.min.x + 64.0;
+                while gx < rect.max.x - 32.0 {
+                    let mut gy = rect.min.y + 64.0;
+                    while gy < rect.max.y - 32.0 {
+                        renderer.draw_rect(
+                            Rect::from_min_max(Vec2::new(gx - 4.0, gy), Vec2::new(gx + 5.0, gy + 1.0)),
+                            Some(cross_col),
+                            None,
+                        );
+                        renderer.draw_rect(
+                            Rect::from_min_max(Vec2::new(gx, gy - 4.0), Vec2::new(gx + 1.0, gy + 5.0)),
+                            Some(cross_col),
+                            None,
+                        );
+                        gy += 128.0;
+                    }
+                    gx += 128.0;
+                }
+                // Sculptural geometric optical anchors
                 renderer.draw_circle(
-                    Vec2::new(rect.min.x + w * 0.22, rect.min.y + h * 0.62),
-                    52.0,
+                    Vec2::new(rect.min.x + w * 0.20, rect.min.y + h * 0.64),
+                    56.0,
                     None,
-                    Some(StrokeStyle::new(Color32::from_rgba_unmultiplied(255, 255, 255, 165), 3.0)),
+                    Some(StrokeStyle::new(Color32::from_rgba_unmultiplied(255, 255, 255, 140), 2.0)),
                 );
                 renderer.draw_circle(
-                    Vec2::new(rect.min.x + w * 0.78, rect.min.y + h * 0.64),
-                    38.0,
+                    Vec2::new(rect.min.x + w * 0.20, rect.min.y + h * 0.64),
+                    36.0,
+                    None,
+                    Some(StrokeStyle::new(Color32::from_rgba_unmultiplied(255, 255, 255, 56), 1.0)),
+                );
+                renderer.draw_circle(
+                    Vec2::new(rect.min.x + w * 0.80, rect.min.y + h * 0.66),
+                    34.0,
                     Some(Color32::from_rgb(0x38, 0xbd, 0xf8)),
                     None,
                 );
-                renderer.draw_rect(
-                    Rect::from_center_size(Vec2::new(rect.min.x + w * 0.66, rect.min.y + h * 0.22), Vec2::splat(56.0)),
+                renderer.draw_rounded_rect(
+                    Rect::from_center_size(Vec2::new(rect.min.x + w * 0.68, rect.min.y + h * 0.22), Vec2::splat(48.0)),
+                    CornerRadii::same(12.0),
                     Some(Color32::from_rgb(0xfa, 0xcc, 0x15)),
                     None,
                 );
-                // Crisp high-contrast text behind card
+                // Swiss editorial typography behind the lens
                 renderer.draw_text(
-                    Vec2::new(cx - 190.0, cy - 64.0),
-                    "FRAME EFFECTS",
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 235),
-                    44.0,
+                    Vec2::new(cx - 178.0, cy - 68.0),
+                    "CELL OPTICS",
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 238),
+                    46.0,
                     None,
                 );
                 renderer.draw_text(
-                    Vec2::new(cx - 175.0, cy - 8.0),
-                    "实时光学折射 · 色散 · 渐进模糊",
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 185),
+                    Vec2::new(cx - 156.0, cy - 8.0),
+                    "光影 · 折射 · 层次与触感",
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 195),
                     22.0,
                     None,
                 );
                 renderer.draw_text(
-                    Vec2::new(cx - 190.0, cy + 36.0),
-                    "SDF / REFRACTION / BLUR / NOISE / TEXTURE",
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 130),
-                    14.0,
+                    Vec2::new(cx - 176.0, cy + 36.0),
+                    "SDF / REFRACTION / KAWASE BLUR / GRAIN / TEXTURE",
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 125),
+                    12.5,
                     None,
                 );
             }
             LabScene::Aurora => {
-                renderer.draw_rect(rect, Some(Color32::from_rgb(0xf5, 0xf7, 0xfb)), None);
-                // Subtle checkerboard
-                let cs = 30.0;
-                let mut row = 0;
-                let mut y = rect.min.y;
-                while y < rect.max.y {
-                    let mut col = 0;
-                    let mut x = rect.min.x;
-                    while x < rect.max.x {
-                        if (row + col) % 2 == 0 {
-                            renderer.draw_rect(
-                                Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + cs, y + cs)),
-                                Some(Color32::from_rgb(0xe2, 0xe8, 0xf0)),
-                                None,
-                            );
-                        }
-                        x += cs;
-                        col += 1;
-                    }
-                    y += cs;
-                    row += 1;
+                // Swiss gallery alabaster + architectural dot-matrix + watercolor pastel washes
+                renderer.draw_rect(rect, Some(Color32::from_rgb(0xf6, 0xf7, 0xfb)), None);
+                for (fx, fy, fr, col) in [
+                    (0.24, 0.30, 0.38, Color32::from_rgba_unmultiplied(52, 211, 153, 95)),
+                    (0.76, 0.34, 0.36, Color32::from_rgba_unmultiplied(251, 113, 133, 95)),
+                    (0.54, 0.78, 0.36, Color32::from_rgba_unmultiplied(56, 189, 248, 95)),
+                    (0.32, 0.74, 0.24, Color32::from_rgba_unmultiplied(251, 191, 36, 85)),
+                ] {
+                    renderer.draw_circle(
+                        Vec2::new(rect.min.x + w * fx, rect.min.y + h * fy),
+                        h * fr,
+                        Some(col),
+                        None,
+                    );
                 }
-                renderer.draw_circle(
-                    Vec2::new(rect.min.x + w * 0.25, rect.min.y + h * 0.30),
-                    h * 0.36,
-                    Some(Color32::from_rgba_unmultiplied(16, 185, 129, 130)),
-                    None,
-                );
-                renderer.draw_circle(
-                    Vec2::new(rect.min.x + w * 0.76, rect.min.y + h * 0.34),
-                    h * 0.34,
-                    Some(Color32::from_rgba_unmultiplied(249, 115, 22, 130)),
-                    None,
-                );
+                // Refined dot-matrix architectural grid (replaces heavy checkerboard)
+                let dot_col = Color32::from_rgba_unmultiplied(15, 23, 42, 34);
+                let mut gy = rect.min.y + 20.0;
+                while gy < rect.max.y {
+                    let mut gx = rect.min.x + 20.0;
+                    while gx < rect.max.x {
+                        renderer.draw_rect(
+                            Rect::from_min_max(Vec2::new(gx, gy), Vec2::new(gx + 2.0, gy + 2.0)),
+                            Some(dot_col),
+                            None,
+                        );
+                        gx += 24.0;
+                    }
+                    gy += 24.0;
+                }
+                // High-contrast Bauhaus color calibration strips
                 let bars = [
                     Color32::from_rgb(0x0f, 0x17, 0x2a),
                     Color32::from_rgb(0xef, 0x44, 0x44),
@@ -1464,73 +1593,142 @@ impl StudioFrameEffectsStage {
                 ];
                 for (i, col) in bars.iter().enumerate() {
                     let by = rect.min.y + h * 0.22 + i as f32 * h * 0.17;
-                    renderer.draw_rect(
-                        Rect::from_min_max(Vec2::new(rect.min.x + w * 0.12, by), Vec2::new(rect.max.x - w * 0.12, by + 16.0)),
+                    renderer.draw_rounded_rect(
+                        Rect::from_min_max(
+                            Vec2::new(rect.min.x + w * 0.12, by),
+                            Vec2::new(rect.max.x - w * 0.12, by + 12.0),
+                        ),
+                        CornerRadii::same(6.0),
                         Some(*col),
                         None,
                     );
                 }
                 renderer.draw_text(
-                    Vec2::new(cx - 150.0, cy - 36.0),
+                    Vec2::new(cx - 150.0, cy - 38.0),
                     "光影与磨砂测试",
                     Color32::from_rgb(0x0f, 0x17, 0x2a),
-                    40.0,
+                    42.0,
+                    None,
+                );
+                renderer.draw_text(
+                    Vec2::new(cx - 134.0, cy + 20.0),
+                    "SWISS GALLERY · SATURATION & SHADOW",
+                    Color32::from_rgba_unmultiplied(15, 23, 42, 130),
+                    12.0,
                     None,
                 );
             }
             LabScene::Optics => {
-                renderer.draw_rect(rect, Some(Color32::from_rgb(0x05, 0x06, 0x0a)), None);
-                // RGB diagonal optical beams
+                // Leica/Zeiss precision darkroom optical calibration reticle
+                renderer.draw_rect(rect, Some(Color32::from_rgb(0x06, 0x07, 0x0b)), None);
                 let beams = [
-                    (-60.0, Color32::from_rgb(0xff, 0x1f, 0x5a)),
+                    (-64.0, Color32::from_rgb(0xff, 0x1f, 0x5a)),
                     (0.0, Color32::from_rgb(0x00, 0xf5, 0xa0)),
-                    (60.0, Color32::from_rgb(0x00, 0x99, 0xff)),
+                    (64.0, Color32::from_rgb(0x00, 0x99, 0xff)),
                 ];
                 for (off, col) in beams {
+                    let halo = [
+                        Vec2::new(cx - 268.0 + off, rect.max.y),
+                        Vec2::new(cx + 152.0 + off, rect.min.y),
+                        Vec2::new(cx + 194.0 + off, rect.min.y),
+                        Vec2::new(cx - 226.0 + off, rect.max.y),
+                    ];
+                    renderer.draw_polygon(
+                        &halo,
+                        Some(Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 46)),
+                        None,
+                    );
                     let pts = [
-                        Vec2::new(cx - 260.0 + off, rect.max.y),
-                        Vec2::new(cx + 160.0 + off, rect.min.y),
-                        Vec2::new(cx + 186.0 + off, rect.min.y),
-                        Vec2::new(cx - 234.0 + off, rect.max.y),
+                        Vec2::new(cx - 256.0 + off, rect.max.y),
+                        Vec2::new(cx + 164.0 + off, rect.min.y),
+                        Vec2::new(cx + 182.0 + off, rect.min.y),
+                        Vec2::new(cx - 238.0 + off, rect.max.y),
                     ];
                     renderer.draw_polygon(&pts, Some(col), None);
                 }
-                let mut r = 36.0;
+                // Crosshair axes
+                let axis_col = Color32::from_rgba_unmultiplied(255, 255, 255, 42);
+                renderer.draw_rect(
+                    Rect::from_min_max(Vec2::new(rect.min.x, cy), Vec2::new(rect.max.x, cy + 1.0)),
+                    Some(axis_col),
+                    None,
+                );
+                renderer.draw_rect(
+                    Rect::from_min_max(Vec2::new(cx, rect.min.y), Vec2::new(cx + 1.0, rect.max.y)),
+                    Some(axis_col),
+                    None,
+                );
+                // Concentric calibration rings
+                let mut r = 40.0;
+                let mut ring_idx = 0usize;
                 while r < w.max(h) * 0.55 {
+                    let alpha = if ring_idx % 2 == 0 { 72 } else { 32 };
                     renderer.draw_circle(
                         Vec2::new(cx, cy),
                         r,
                         None,
-                        Some(StrokeStyle::new(Color32::from_rgba_unmultiplied(255, 255, 255, 68), 1.5)),
+                        Some(StrokeStyle::new(
+                            Color32::from_rgba_unmultiplied(255, 255, 255, alpha),
+                            if ring_idx % 2 == 0 { 1.25 } else { 1.0 },
+                        )),
                     );
-                    r += 36.0;
+                    r += 40.0;
+                    ring_idx += 1;
                 }
-                let mut ty = rect.min.y + 18.0;
-                while ty < rect.max.y - 16.0 {
+                let mut ty = rect.min.y + 62.0;
+                while ty < rect.max.y - 54.0 {
                     renderer.draw_text(
-                        Vec2::new(rect.min.x + 24.0, ty),
-                        "R/G/B DISPERSION  |  IOR 1.52  |  REFRACTION TEST  |  OPTICAL GRID",
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 165),
-                        13.0,
-                        Some(w - 48.0),
+                        Vec2::new(rect.min.x + 28.0, ty),
+                        "IOR 1.52   ·   R/G/B CHROMATIC DISPERSION   ·   OPTICAL RETICLE   ·   CELL RENDER",
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 145),
+                        12.0,
+                        Some(w - 56.0),
                     );
-                    ty += 42.0;
+                    ty += 48.0;
                 }
             }
+            LabScene::Solid => {
+                // Pure unobstructed studio solid canvas for accurate shadow & surface inspection
+                let [r, g, b] = self.state.bg_solid_rgb;
+                renderer.draw_rect(rect, Some(Color32::from_rgb(r, g, b)), None);
+                let mark_col = if self.is_light_bg() {
+                    Color32::from_rgba_unmultiplied(15, 23, 42, 56)
+                } else {
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 52)
+                };
+                renderer.draw_text(
+                    Vec2::new(rect.min.x + 18.0, rect.max.y - 70.0),
+                    &format!("STUDIO SOLID  ·  #{r:02X}{g:02X}{b:02X}"),
+                    mark_col,
+                    10.5,
+                    None,
+                );
+            }
+        }
+    }
+
+    fn is_light_bg(&self) -> bool {
+        match self.state.scene {
+            LabScene::Aurora => true,
+            LabScene::Solid => {
+                let [r, g, b] = self.state.bg_solid_rgb;
+                (0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32) > 158.0
+            }
+            LabScene::Prism | LabScene::Optics => false,
         }
     }
 
     fn draw_single_stage(&self, renderer: &mut Renderer, rect: Rect) {
         let s = &self.state;
         let card_size = match s.shape {
-            LabShape::Card => Vec2::new(310.0, 196.0),
-            LabShape::Circle => Vec2::splat(196.0),
-            LabShape::Pill => Vec2::new(300.0, 112.0),
+            LabShape::Card => Vec2::new(328.0, 208.0),
+            LabShape::Circle => Vec2::splat(208.0),
+            LabShape::Pill => Vec2::new(316.0, 116.0),
         };
         let radius = match s.shape {
-            LabShape::Card => 26.0,
-            LabShape::Circle => 98.0,
-            LabShape::Pill => 56.0,
+            LabShape::Card => 28.0,
+            LabShape::Circle => 104.0,
+            LabShape::Pill => 58.0,
         };
         let center = (rect.min + rect.max) * 0.5 + Vec2::new(s.dx, s.dy);
         let card = Rect::from_center_size(center, card_size);
@@ -1547,7 +1745,7 @@ impl StudioFrameEffectsStage {
                 + 0.587 * s.fill_rgb[1] as f32
                 + 0.114 * s.fill_rgb[2] as f32)
                 > 158.0;
-        let text_col = if light_card || (s.scene == LabScene::Aurora && s.fill_opacity < 0.55) {
+        let text_col = if light_card || (self.is_light_bg() && s.fill_opacity < 0.55) {
             Color32::from_rgb(0x0f, 0x17, 0x2a)
         } else {
             Color32::white()
@@ -1594,125 +1792,228 @@ impl StudioFrameEffectsStage {
             Some(inner_effects),
         );
 
-        // Card interior label content
-        let title = if s.glass.enabled {
-            "Optics Glass"
+        // Artistic & practical gallery card interior
+        let (title, badge_text, accent_dot) = if s.glass.enabled {
+            ("Liquid Glass", "OPTICS · IOR 1.52", Color32::from_rgb(0x38, 0xbd, 0xf8))
         } else if s.background_blur.enabled {
-            "Frosted Blur"
+            ("Frosted Veil", "KAWASE · BLUR", Color32::from_rgb(0xf4, 0x72, 0xb6))
+        } else if s.inner_shadow.enabled || s.drop_shadow.enabled {
+            ("Sculpted Form", "ELEVATION · SDF", Color32::from_rgb(0xfb, 0xbf, 0x24))
+        } else if s.noise.enabled || s.texture.enabled {
+            ("Tactile Grain", "SURFACE · MATTER", Color32::from_rgb(0xa7, 0x8b, 0xfa))
         } else {
-            "Surface Frame"
+            ("Pure Surface", "FRAME · STUDIO", Color32::from_rgb(0x34, 0xd3, 0x99))
         };
+        let is_dark_text = text_col != Color32::white();
+        let subtle_ring = if is_dark_text {
+            Color32::from_rgba_unmultiplied(15, 23, 42, 34)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 48)
+        };
+        let emblem_bg = if is_dark_text {
+            Color32::from_rgba_unmultiplied(15, 23, 42, 22)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 230)
+        };
+        let emblem_fg = if is_dark_text {
+            Color32::from_rgb(0x0f, 0x17, 0x2a)
+        } else {
+            Color32::from_rgb(0x0f, 0x17, 0x2a)
+        };
+
+        let draw_star = |renderer: &mut Renderer, ec: Vec2, r_out: f32, col: Color32| {
+            let r_in = r_out * 0.30;
+            let star = [
+                ec + Vec2::new(0.0, -r_out),
+                ec + Vec2::new(r_in, -r_in),
+                ec + Vec2::new(r_out, 0.0),
+                ec + Vec2::new(r_in, r_in),
+                ec + Vec2::new(0.0, r_out),
+                ec + Vec2::new(-r_in, r_in),
+                ec + Vec2::new(-r_out, 0.0),
+                ec + Vec2::new(-r_in, -r_in),
+            ];
+            renderer.draw_polygon(&star, Some(col), None);
+        };
+
         match s.shape {
             LabShape::Circle => {
+                // Sculptural watch-dial medallion: concentric inner ring + 4 cardinal ticks + star
+                renderer.draw_circle(
+                    center,
+                    88.0,
+                    None,
+                    Some(StrokeStyle::new(subtle_ring, 1.0)),
+                );
+                for (dx, dy, tw, th) in [
+                    (0.0, -94.0, 1.5, 6.0),
+                    (0.0, 88.0, 1.5, 6.0),
+                    (-94.0, 0.0, 6.0, 1.5),
+                    (88.0, 0.0, 6.0, 1.5),
+                ] {
+                    renderer.draw_rect(
+                        Rect::from_min_max(
+                            center + Vec2::new(dx, dy),
+                            center + Vec2::new(dx + tw, dy + th),
+                        ),
+                        Some(subtle_ring),
+                        None,
+                    );
+                }
+                let ec = center + Vec2::new(0.0, -34.0);
+                renderer.draw_circle(
+                    ec,
+                    16.0,
+                    Some(emblem_bg),
+                    Some(StrokeStyle::new(subtle_ring, 1.0)),
+                );
+                draw_star(renderer, ec, 8.5, emblem_fg);
+                renderer.draw_circle(ec, 2.2, Some(accent_dot), None);
+
+                let short_title = title.split_whitespace().next().unwrap_or("Optics");
                 renderer.draw_text(
-                    center + Vec2::new(-38.0, -18.0),
-                    title.split_whitespace().next().unwrap_or("Glass"),
+                    center + Vec2::new(-38.0, -4.0),
+                    short_title,
                     text_col,
                     22.0,
                     None,
                 );
                 renderer.draw_text(
-                    center + Vec2::new(-30.0, 12.0),
-                    "拖动体验",
-                    text_col,
-                    12.0,
+                    center + Vec2::new(-44.0, 26.0),
+                    "DRAG · 拖动体验",
+                    Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 175),
+                    10.5,
                     None,
                 );
             }
             LabShape::Pill => {
+                // Sleek spatial capsule: circular optical emblem on left + editorial title & active summary
+                let ec = Vec2::new(card.min.x + 56.0, center.y);
+                renderer.draw_circle(
+                    ec,
+                    24.0,
+                    Some(emblem_bg),
+                    Some(StrokeStyle::new(subtle_ring, 1.0)),
+                );
+                draw_star(renderer, ec, 10.5, emblem_fg);
+                renderer.draw_circle(ec, 2.6, Some(accent_dot), None);
+
                 renderer.draw_text(
-                    center + Vec2::new(-76.0, -14.0),
+                    Vec2::new(card.min.x + 96.0, center.y - 22.0),
+                    title,
+                    text_col,
+                    21.0,
+                    None,
+                );
+                renderer.draw_text(
+                    Vec2::new(card.min.x + 96.0, center.y + 8.0),
+                    &s.active_summary(),
+                    Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 185),
+                    11.0,
+                    Some(card.width() - 122.0),
+                );
+            }
+            LabShape::Card => {
+                // Top-left sculpted dual-ring aperture emblem (42x42)
+                let emblem = Rect::from_min_max(
+                    card.min + Vec2::new(24.0, 22.0),
+                    card.min + Vec2::new(66.0, 64.0),
+                );
+                renderer.draw_rounded_rect(
+                    emblem,
+                    CornerRadii::same(13.0),
+                    Some(emblem_bg),
+                    Some(StrokeStyle::new(subtle_ring, 1.0)),
+                );
+                let ec = (emblem.min + emblem.max) * 0.5;
+                draw_star(renderer, ec, 10.5, emblem_fg);
+                renderer.draw_circle(ec, 2.6, Some(accent_dot), None);
+
+                // Top-right minimalist edition pill with luminous status dot
+                let tag_rect = Rect::from_min_max(
+                    Vec2::new(card.max.x - 142.0, card.min.y + 28.0),
+                    Vec2::new(card.max.x - 24.0, card.min.y + 52.0),
+                );
+                renderer.draw_rounded_rect(
+                    tag_rect,
+                    CornerRadii::same(12.0),
+                    Some(if is_dark_text {
+                        Color32::from_rgba_unmultiplied(15, 23, 42, 16)
+                    } else {
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 34)
+                    }),
+                    Some(StrokeStyle::new(subtle_ring, 1.0)),
+                );
+                renderer.draw_circle(
+                    Vec2::new(tag_rect.min.x + 12.0, tag_rect.min.y + 12.0),
+                    3.2,
+                    Some(accent_dot),
+                    None,
+                );
+                renderer.draw_text(
+                    tag_rect.min + Vec2::new(21.0, 6.0),
+                    badge_text,
+                    text_col,
+                    9.5,
+                    None,
+                );
+
+                // Editorial typography hierarchy
+                renderer.draw_text(
+                    card.min + Vec2::new(24.0, 76.0),
+                    "CELL OPTICAL SURFACE",
+                    Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 145),
+                    9.5,
+                    None,
+                );
+                renderer.draw_text(
+                    card.min + Vec2::new(24.0, 92.0),
                     title,
                     text_col,
                     24.0,
                     None,
                 );
-            }
-            LabShape::Card => {
-                // Top-left 40x40 rounded emblem with geometric 4-point star
-                let emblem = Rect::from_min_max(
-                    card.min + Vec2::new(24.0, 20.0),
-                    card.min + Vec2::new(64.0, 60.0),
-                );
-                renderer.draw_rounded_rect(
-                    emblem,
-                    CornerRadii::same(12.0),
-                    Some(Color32::from_rgba_unmultiplied(255, 255, 255, 224)),
-                    None,
-                );
-                let ec = (emblem.min + emblem.max) * 0.5;
-                let star = [
-                    ec + Vec2::new(0.0, -10.0),
-                    ec + Vec2::new(3.2, -3.2),
-                    ec + Vec2::new(10.0, 0.0),
-                    ec + Vec2::new(3.2, 3.2),
-                    ec + Vec2::new(0.0, 10.0),
-                    ec + Vec2::new(-3.2, 3.2),
-                    ec + Vec2::new(-10.0, 0.0),
-                    ec + Vec2::new(-3.2, -3.2),
-                ];
-                renderer.draw_polygon(&star, Some(Color32::from_rgb(0x0f, 0x17, 0x2a)), None);
-
-                // Top-right pill tag ("OPTICAL UI")
-                let tag_rect = Rect::from_min_max(
-                    Vec2::new(card.max.x - 102.0, card.min.y + 28.0),
-                    Vec2::new(card.max.x - 24.0, card.min.y + 50.0),
-                );
-                renderer.draw_rounded_rect(
-                    tag_rect,
-                    CornerRadii::same(11.0),
-                    Some(Color32::from_rgba_unmultiplied(255, 255, 255, 46)),
-                    Some(StrokeStyle::new(
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 72),
-                        1.0,
-                    )),
-                );
                 renderer.draw_text(
-                    tag_rect.min + Vec2::new(11.0, 5.0),
-                    "OPTICAL UI",
-                    text_col,
-                    10.0,
-                    None,
-                );
-
-                // Title & subtitle
-                renderer.draw_text(
-                    card.min + Vec2::new(24.0, 74.0),
-                    title,
-                    text_col,
-                    22.0,
-                    None,
-                );
-                renderer.draw_text(
-                    card.min + Vec2::new(24.0, 108.0),
-                    "拖动卡片穿过文字与色块，观察实时折射、色散与阴影遮罩。",
-                    Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 220),
+                    card.min + Vec2::new(24.0, 126.0),
+                    "光影穿过曲面，拖拽实时检验折射、阴影与层次。",
+                    Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 205),
                     11.5,
                     Some(card.width() - 48.0),
                 );
 
-                // Bottom hairline divider + monospace metadata row
-                let div_y = card.max.y - 38.0;
+                // Bottom hairline divider + live active summary & position stamp
+                let div_y = card.max.y - 40.0;
                 renderer.draw_rect(
                     Rect::from_min_max(
                         Vec2::new(card.min.x + 24.0, div_y),
                         Vec2::new(card.max.x - 24.0, div_y + 1.0),
                     ),
-                    Some(Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 58)),
+                    Some(subtle_ring),
+                    None,
+                );
+                renderer.draw_circle(
+                    Vec2::new(card.min.x + 28.0, div_y + 17.0),
+                    3.0,
+                    Some(accent_dot),
                     None,
                 );
                 let summary = s.active_summary();
                 renderer.draw_text(
-                    Vec2::new(card.min.x + 24.0, div_y + 10.0),
+                    Vec2::new(card.min.x + 38.0, div_y + 11.0),
                     &summary,
                     Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 205),
                     10.5,
-                    Some(card.width() - 122.0),
+                    Some(card.width() - 138.0),
                 );
+                let stamp = if s.dx.abs() > 1.0 || s.dy.abs() > 1.0 {
+                    format!("{:+.0}, {:+.0}", s.dx, s.dy)
+                } else {
+                    format!("{:02} / 07", s.active_count())
+                };
                 renderer.draw_text(
-                    Vec2::new(card.max.x - 86.0, div_y + 10.0),
-                    "Cell Spec",
-                    Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 175),
+                    Vec2::new(card.max.x - 74.0, div_y + 11.0),
+                    &stamp,
+                    Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 165),
                     10.5,
                     None,
                 );
@@ -1748,7 +2049,7 @@ impl StudioFrameEffectsStage {
     }
 
     fn draw_overview_stage(&self, renderer: &mut Renderer, rect: Rect) {
-        let light_bg = self.state.scene == LabScene::Aurora;
+        let light_bg = self.is_light_bg();
         let text_col = if light_bg {
             Color32::from_rgb(0x0f, 0x17, 0x2a)
         } else {
@@ -2018,12 +2319,25 @@ impl Widget for StudioFrameEffectsStage {
                             LabScene::Prism => "scene:prism",
                             LabScene::Aurora => "scene:aurora",
                             LabScene::Optics => "scene:optics",
+                            LabScene::Solid => "scene:solid",
                         };
                         ctx.emit_action_value(
                             UiActionKind::Activated,
                             UiActionValue::Text(cmd.to_owned()),
                         );
                         return;
+                    }
+                }
+                // 1b. Check floating Solid Color Swatches when Solid scene is active
+                if self.state.scene == LabScene::Solid {
+                    for (idx, sw_rect) in self.top_hud_solid_swatch_rects() {
+                        if rect_contains(sw_rect, position) {
+                            ctx.emit_action_value(
+                                UiActionKind::Activated,
+                                UiActionValue::Text(format!("bg-solid:{idx}")),
+                            );
+                            return;
+                        }
                     }
                 }
                 // 2. Check floating Top HUD Center button

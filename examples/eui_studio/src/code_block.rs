@@ -354,6 +354,25 @@ impl StudioCodeBlock {
         }
     }
 
+    pub fn set_code(&mut self, code: &str) {
+        let next_lines: Vec<Vec<(TokenKind, String)>> = code
+            .replace("\r\n", "\n")
+            .split('\n')
+            .map(|line| match self.lang {
+                CodeLang::Xml => tokenize_xml_line(line),
+                CodeLang::Rust => tokenize_rust_line(line),
+            })
+            .collect();
+        if self.lines != next_lines {
+            let height_changed = self.lines.len() != next_lines.len();
+            self.lines = next_lines;
+            self.dirty = true;
+            if height_changed {
+                self.layout_dirty = true;
+            }
+        }
+    }
+
     fn content_height(&self) -> f32 {
         (self.lines.len().max(1) as f32) * Self::LINE_HEIGHT + Self::PAD_Y * 2.0
     }

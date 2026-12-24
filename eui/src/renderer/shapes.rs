@@ -293,7 +293,7 @@ impl<'a> Renderer<'a> {
         effects: Option<crate::SurfaceEffects>,
     ) {
         let rounding = rounding.into();
-        let active_effects = effects.filter(|e| !e.is_empty());
+        let active_effects = effects.filter(|e| !e.is_empty() || shadow.is_some());
         let Some(effects) = active_effects else {
             self.draw_rounded_rect_with_shadow(rect, rounding, fill, stroke, shadow);
             return;

@@ -188,6 +188,20 @@ fn value_noise(p: vec2<f32>, seed: u32) -> f32 {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
+fn gaussian_cdf(x: f32, sigma: f32) -> f32 {
+    let s = max(sigma, 0.001);
+    let z = x / (s * 1.41421356);
+    let a = abs(z);
+    let t = 1.0 / (1.0 + 0.3275911 * a);
+    let poly = t * (0.254829592
+        + t * (-0.284496736
+        + t * (1.421413741
+        + t * (-1.453152027
+        + t * 1.061405429))));
+    let erf_val = sign(z) * (1.0 - poly * exp(-a * a));
+    return 0.5 * (1.0 + erf_val);
+}
+
 fn shade_effect_primitive(
     mode: f32,
     uv: vec2<f32>,
@@ -221,36 +235,48 @@ fn shade_effect_primitive(
         );
         return encode_clipped(vec4<f32>(color.rgb, color.a * coverage), clip_coverage);
     }
-    // -12: 4-corner analytic drop shadow with optional interior cutout (show_behind = 0)
+    // -12: 4-corner analytic Gaussian drop shadow (Figma spec: sigma = blur * 0.5, show_behind = 0 cuts out interior)
     if (mode > -12.5) {
         let offset = p2.xy;
-        let blur = max(data.y, aa);
+        let blur = max(data.y, 0.0);
         let spread = data.z;
         let show_behind = data.w;
         let shadow_half = max(half_size + vec2<f32>(spread), vec2<f32>(0.0));
-        let shadow_radii = clamp_box_radii(radii + vec4<f32>(spread), shadow_half);
+        let expanded_radii = select(
+            vec4<f32>(0.0),
+            max(radii + vec4<f32>(spread), vec4<f32>(0.0)),
+            radii > vec4<f32>(0.001),
+        );
+        let shadow_radii = clamp_box_radii(expanded_radii, shadow_half);
         let shadow_d = sd_rounded_box(uv - offset, shadow_half, shadow_radii);
-        var coverage = 1.0 - smoothstep(-blur, blur, shadow_d);
+        let sigma = max(blur * 0.5, aa * 0.75);
+        var coverage = 1.0 - gaussian_cdf(shadow_d, sigma);
         if (show_behind < 0.5) {
             let host_d = sd_rounded_box(uv, half_size, radii);
             coverage = coverage * smoothstep(-aa, aa, host_d);
         }
         return encode_clipped(vec4<f32>(color.rgb, color.a * coverage), clip_coverage);
     }
-    // -13: 4-corner analytic inner shadow
+    // -13: 4-corner analytic Gaussian inner shadow (Figma spec: positive Y casts shadow from top edge)
     if (mode > -13.5) {
         let offset = p2.xy;
-        let blur = max(data.y, aa);
+        let blur = max(data.y, 0.0);
         let spread = data.z;
         let host_d = sd_rounded_box(uv, half_size, radii);
         let inside = 1.0 - smoothstep(-aa, aa, host_d);
         let hole_half = max(half_size - vec2<f32>(spread), vec2<f32>(0.0));
-        let hole_radii = clamp_box_radii(max(radii - vec4<f32>(spread), vec4<f32>(0.0)), hole_half);
+        let shrunk_radii = select(
+            vec4<f32>(0.0),
+            max(radii - vec4<f32>(spread), vec4<f32>(0.0)),
+            radii > vec4<f32>(0.001),
+        );
+        let hole_radii = clamp_box_radii(shrunk_radii, hole_half);
         let hole_d = sd_rounded_box(uv - offset, hole_half, hole_radii);
-        let shadow_cov = smoothstep(-blur, blur, hole_d);
+        let sigma = max(blur * 0.5, aa * 0.75);
+        let shadow_cov = gaussian_cdf(hole_d, sigma);
         return encode_clipped(vec4<f32>(color.rgb, color.a * inside * shadow_cov), clip_coverage);
     }
-    // -14: procedural noise (0 = Mono, 1 = Duo, 2 = MultiColor)
+    // -14: procedural noise aligned with Figma Noise (0 = Mono, 1 = Duo, 2 = MultiColor)
     if (mode > -14.5) {
         let host_d = sd_rounded_box(uv, half_size, radii);
         let inside = 1.0 - smoothstep(-aa, aa, host_d);
@@ -259,15 +285,19 @@ fn shade_effect_primitive(
         let opacity = clamp(data.w, 0.0, 1.0);
         let cell = vec2<i32>(floor((uv + half_size) / grain_size));
         let h_a = hash21(cell, 1337u);
-        var srgb = vec3<f32>(h_a);
+        var srgb = vec3<f32>(select(0.06, 0.96, h_a > 0.5));
+        var alpha_grain = abs(h_a - 0.5) * 2.0;
         if (noise_mode > 1.5) {
+            // MultiColor: vibrant RGB film grain
             srgb = vec3<f32>(h_a, hash21(cell, 7919u), hash21(cell, 104729u));
+            alpha_grain = 0.55 + 0.45 * hash21(cell, 4201u);
         } else if (noise_mode > 0.5) {
-            let light = vec3<f32>(1.0, 0.98, 0.94);
-            let dark = vec3<f32>(0.086, 0.11, 0.188);
+            // Duo: crisp two-tone highlight + deep shadow grain
+            let light = vec3<f32>(1.0, 0.985, 0.94);
+            let dark = vec3<f32>(0.075, 0.10, 0.18);
             srgb = select(dark, light, h_a > 0.5);
+            alpha_grain = 0.35 + 0.65 * abs(h_a - 0.5) * 2.0;
         }
-        let alpha_grain = 0.6 + 0.4 * hash21(cell, 4201u);
         return encode_clipped(
             vec4<f32>(srgb_to_linear(srgb), inside * opacity * alpha_grain),
             clip_coverage,

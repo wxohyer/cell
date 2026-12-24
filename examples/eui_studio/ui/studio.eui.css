@@ -657,41 +657,41 @@ Label { font-family: system-ui, sans-serif; }
 .beam-host-sq { padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 0; }
 .beam-content { padding: 16 18; spacing: 6; background: none; border-color: none; }
 
-/* ── Figma 7 Official Effects Workbench (figma_7.html 1:1 Dark UI) ───────── */
+/* ── Figma 7 Official Effects Workbench (Theme-aware via token(color.*)) ── */
 .fx-app {
   padding: 0;
   spacing: 0;
-  background: #181818;
+  background: token(color.canvas);
   border-color: none;
   border-width: 0;
 }
 .fx-dock {
   padding: 0;
-  background: #181818;
+  background: token(color.canvas);
   splitter-size: 1;
   splitter-highlight-size: 1;
   splitter-hit-extend: 3;
-  splitter-color: #383838;
-  splitter-hover-color: #0D99FF;
-  splitter-active-color: #0D99FF;
+  splitter-color: token(color.border);
+  splitter-hover-color: token(color.accent);
+  splitter-active-color: token(color.accent);
 }
 .fx-topbar {
   padding: 8 12;
   spacing: 10;
-  background: #242424;
-  border-color: #383838;
+  background: token(color.surface);
+  border-color: token(color.border);
   border-width: 1;
   corner-radius: 0;
 }
 .fx-topbar-row {
   padding: 0;
   spacing: 10;
-  background: #242424;
+  background: token(color.surface);
   border-color: none;
 }
 .fx-brand-logo {
   padding: 0;
-  background: #0D99FF;
+  background: token(color.accent);
   border-color: none;
   border-width: 0;
   corner-radius: 6;
@@ -703,15 +703,15 @@ Label { font-family: system-ui, sans-serif; }
   padding: 4 7;
 }
 .fx-brand-title {
-  color: #F2F2F2;
+  color: token(color.text);
   font-size: 13;
   font-weight: 600;
   padding: 4 0;
 }
 .fx-brand-badge {
-  color: #5CBAFF;
-  background: #0D99FF28;
-  border-color: #0D99FF52;
+  color: token(color.accent);
+  background: token(color.elevated);
+  border-color: token(color.border);
   border-width: 1;
   corner-radius: 99;
   font-size: 10;
@@ -725,8 +725,8 @@ Label { font-family: system-ui, sans-serif; }
 .fx-seg {
   height: 30;
   block: true;
-  background: #1B1B1B;
-  border-color: #383838;
+  background: token(color.elevated);
+  border-color: token(color.border);
   border-width: 1;
   corner-radius: 6;
   selection-radius: 4;
@@ -734,7 +734,7 @@ Label { font-family: system-ui, sans-serif; }
   segment-padding: 3 8;
   segment-spacing: 2;
   divider-width: 0;
-  color: #B0B0B0;
+  color: token(color.muted);
   font-size: 11;
 }
 .fx-btn {
@@ -742,12 +742,12 @@ Label { font-family: system-ui, sans-serif; }
   padding: 4 10;
   font-size: 11;
   font-weight: 500;
-  color: #F2F2F2;
-  background: #2C2C2C;
-  hover-background: #353535;
-  hover-color: #FFFFFF;
-  border-color: #383838;
-  hover-border-color: #4A4A4A;
+  color: token(color.text);
+  background: token(color.elevated);
+  hover-background: token(color.field);
+  hover-color: token(color.text);
+  border-color: token(color.border);
+  hover-border-color: token(color.accent);
   border-width: 1;
   corner-radius: 6;
 }
@@ -757,40 +757,40 @@ Label { font-family: system-ui, sans-serif; }
   font-size: 11;
   font-weight: 600;
   color: #FFFFFF;
-  background: #0D99FF;
-  hover-background: #1AA3FF;
+  background: token(color.accent);
+  hover-background: token(color.accent);
   hover-color: #FFFFFF;
-  border-color: #0D99FF;
+  border-color: token(color.accent);
   border-width: 1;
   corner-radius: 6;
 }
 .fx-workspace {
   padding: 0;
   spacing: 0;
-  background: #181818;
+  background: token(color.canvas);
   border-color: none;
 }
 .fx-sidebar-left {
   padding: 10 8;
   spacing: 8;
-  background: #242424;
-  border-color: #383838;
-  border-width: 1;
+  background: token(color.surface);
+  border-color: none;
+  border-width: 0;
   corner-radius: 0;
 }
 .fx-sidebar-right {
   padding: 0;
   spacing: 0;
-  background: #242424;
-  border-color: #383838;
-  border-width: 1;
+  background: token(color.surface);
+  border-color: none;
+  border-width: 0;
   corner-radius: 0;
 }
 .fx-sidebar-scroll {
   padding: 0;
   spacing: 0;
   horizontal-scroll: false;
-  background: #242424;
+  background: token(color.surface);
   border-color: none;
   border-width: 0;
 }
@@ -801,13 +801,13 @@ Label { font-family: system-ui, sans-serif; }
   border-color: none;
 }
 .fx-section-label {
-  color: #7E7E7E;
+  color: token(color.muted);
   font-size: 10;
   font-weight: 600;
   padding: 0;
 }
 .fx-section-count {
-  color: #9A9A9A;
+  color: token(color.muted);
   font-size: 10;
   font-weight: 600;
   padding: 0;
@@ -820,8 +820,8 @@ Label { font-family: system-ui, sans-serif; }
 }
 .fx-effect-row {
   padding: 3 6;
-  background: #242424;
-  border-color: #242424;
+  background: token(color.surface);
+  border-color: token(color.surface);
   border-width: 1;
   corner-radius: 6;
 }
@@ -837,9 +837,9 @@ Label { font-family: system-ui, sans-serif; }
   padding: 4 6;
   text-align: left;
   background: none;
-  hover-background: #FFFFFF0D;
-  color: #D8D8D8;
-  hover-color: #FFFFFF;
+  hover-background: token(color.elevated);
+  color: token(color.text);
+  hover-color: token(color.text);
   border-color: none;
   border-width: 0;
   corner-radius: 4;
@@ -859,20 +859,20 @@ Label { font-family: system-ui, sans-serif; }
   text-align: left;
   font-size: 11;
   font-weight: 500;
-  color: #C0C0C0;
-  background: #1B1B1B;
-  hover-background: #2C2C2C;
-  hover-color: #F2F2F2;
-  border-color: #383838;
-  hover-border-color: #4A4A4A;
+  color: token(color.text);
+  background: token(color.elevated);
+  hover-background: token(color.field);
+  hover-color: token(color.accent);
+  border-color: token(color.border);
+  hover-border-color: token(color.accent);
   border-width: 1;
   corner-radius: 6;
 }
 .fx-insp-header {
   padding: 10 14;
   spacing: 8;
-  background: #242424;
-  border-color: #383838;
+  background: token(color.surface);
+  border-color: token(color.border);
   border-width: 1;
   corner-radius: 0;
 }
@@ -890,13 +890,13 @@ Label { font-family: system-ui, sans-serif; }
   border-color: none;
 }
 .fx-insp-title {
-  color: #F2F2F2;
+  color: token(color.text);
   font-size: 13;
   font-weight: 600;
   padding: 0;
 }
 .fx-insp-sub {
-  color: #888888;
+  color: token(color.muted);
   font-size: 10;
   font-family: monospace;
   padding: 0;
@@ -909,21 +909,21 @@ Label { font-family: system-ui, sans-serif; }
   tab-min-width: 1;
   tab-bar-height: 1;
   bar-content-gap: 0;
-  bar-background: #242424;
-  active-tab-color: #242424;
-  inactive-tab-color: #242424;
-  hover-tab-color: #242424;
-  active-text-color: #242424;
-  inactive-text-color: #242424;
-  hover-text-color: #242424;
-  background: #242424;
+  bar-background: token(color.surface);
+  active-tab-color: token(color.surface);
+  inactive-tab-color: token(color.surface);
+  hover-tab-color: token(color.surface);
+  active-text-color: token(color.surface);
+  inactive-text-color: token(color.surface);
+  hover-text-color: token(color.surface);
+  background: token(color.surface);
   border-color: none;
   border-width: 0;
 }
 .fx-insp-section {
   padding: 12 14;
   spacing: 10;
-  background: #242424;
+  background: token(color.surface);
   border-color: none;
 }
 .fx-ctrl-col {
@@ -940,21 +940,21 @@ Label { font-family: system-ui, sans-serif; }
 }
 .fx-ctrl-label {
   min-width: 204;
-  color: #B0B0B0;
+  color: token(color.muted);
   font-size: 11;
   padding: 2 0;
 }
 .fx-ctrl-label-sm {
   min-width: 112;
-  color: #B0B0B0;
+  color: token(color.muted);
   font-size: 11;
   padding: 4 0;
 }
 .fx-val-pill {
   width: 54;
-  color: #F2F2F2;
-  background: #1B1B1B;
-  border-color: #383838;
+  color: token(color.text);
+  background: token(color.elevated);
+  border-color: token(color.border);
   border-width: 1;
   corner-radius: 4;
   font-family: monospace;
@@ -966,25 +966,25 @@ Label { font-family: system-ui, sans-serif; }
 }
 .fx-notice-warn {
   padding: 8 10;
-  background: #FB923C1F;
-  border-color: #FB923C52;
+  background: token(color.elevated);
+  border-color: token(color.warning);
   border-width: 1;
   corner-radius: 6;
 }
 .fx-notice-warn-text {
-  color: #FED7AA;
+  color: token(color.text);
   font-size: 11;
   padding: 0;
 }
 .fx-notice-info {
   padding: 8 10;
-  background: #0D99FF1F;
-  border-color: #0D99FF52;
+  background: token(color.elevated);
+  border-color: token(color.accent);
   border-width: 1;
   corner-radius: 6;
 }
 .fx-notice-info-text {
-  color: #BAE6FD;
+  color: token(color.text);
   font-size: 11;
   padding: 0;
 }
@@ -994,21 +994,16 @@ Label { font-family: system-ui, sans-serif; }
   background: none;
   border-color: none;
 }
-.fx-swatch-0 { width: 22; height: 22; padding: 0; background: #FFFFFF; hover-background: #FFFFFF; border-color: #666666; border-width: 1; corner-radius: 11; }
-.fx-swatch-1 { width: 22; height: 22; padding: 0; background: #BAE6FD; hover-background: #BAE6FD; border-color: #666666; border-width: 1; corner-radius: 11; }
-.fx-swatch-2 { width: 22; height: 22; padding: 0; background: #0F172A; hover-background: #0F172A; border-color: #666666; border-width: 1; corner-radius: 11; }
-.fx-swatch-3 { width: 22; height: 22; padding: 0; background: #6366F1; hover-background: #6366F1; border-color: #666666; border-width: 1; corner-radius: 11; }
-.fx-swatch-4 { width: 22; height: 22; padding: 0; background: #F43F5E; hover-background: #F43F5E; border-color: #666666; border-width: 1; corner-radius: 11; }
-.fx-code-box {
-  padding: 8 10;
-  background: #1B1B1B;
-  border-color: #383838;
-  border-width: 1;
-  corner-radius: 6;
-}
-.fx-code-text {
-  font-size: 10;
-  font-family: monospace;
-  color: #C4D4E8;
-  padding: 0;
-}
+.fx-swatch-0 { width: 22; height: 22; padding: 0; background: #FFFFFF; hover-background: #FFFFFF; border-color: token(color.border); border-width: 1; corner-radius: 11; }
+.fx-swatch-1 { width: 22; height: 22; padding: 0; background: #BAE6FD; hover-background: #BAE6FD; border-color: token(color.border); border-width: 1; corner-radius: 11; }
+.fx-swatch-2 { width: 22; height: 22; padding: 0; background: #0F172A; hover-background: #0F172A; border-color: token(color.border); border-width: 1; corner-radius: 11; }
+.fx-swatch-3 { width: 22; height: 22; padding: 0; background: #6366F1; hover-background: #6366F1; border-color: token(color.border); border-width: 1; corner-radius: 11; }
+.fx-swatch-4 { width: 22; height: 22; padding: 0; background: #F43F5E; hover-background: #F43F5E; border-color: token(color.border); border-width: 1; corner-radius: 11; }
+.fx-bg-sw-0 { width: 20; height: 20; padding: 0; background: #FFFFFF; hover-background: #FFFFFF; border-color: token(color.border); border-width: 1; corner-radius: 10; }
+.fx-bg-sw-1 { width: 20; height: 20; padding: 0; background: #F5F5F5; hover-background: #F5F5F5; border-color: token(color.border); border-width: 1; corner-radius: 10; }
+.fx-bg-sw-2 { width: 20; height: 20; padding: 0; background: #E2E8F0; hover-background: #E2E8F0; border-color: token(color.border); border-width: 1; corner-radius: 10; }
+.fx-bg-sw-3 { width: 20; height: 20; padding: 0; background: #F5F0E6; hover-background: #F5F0E6; border-color: token(color.border); border-width: 1; corner-radius: 10; }
+.fx-bg-sw-4 { width: 20; height: 20; padding: 0; background: #1E1E1E; hover-background: #1E1E1E; border-color: token(color.border); border-width: 1; corner-radius: 10; }
+.fx-bg-sw-5 { width: 20; height: 20; padding: 0; background: #0F172A; hover-background: #0F172A; border-color: token(color.border); border-width: 1; corner-radius: 10; }
+.fx-bg-sw-6 { width: 20; height: 20; padding: 0; background: #1E1B4B; hover-background: #1E1B4B; border-color: token(color.border); border-width: 1; corner-radius: 10; }
+.fx-bg-sw-7 { width: 20; height: 20; padding: 0; background: #0D99FF; hover-background: #0D99FF; border-color: token(color.border); border-width: 1; corner-radius: 10; }

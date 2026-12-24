@@ -263,6 +263,7 @@ impl EuiStudio {
         );
         self.sync_active_nav_highlight();
         self.sync_icon_gallery_colors();
+        self.sync_fx_stage();
         self.sync_top_controls();
         self.declarative.apply_bindings();
         true
@@ -1084,7 +1085,7 @@ impl EuiStudio {
         }
 
         // 同步顶部与右侧 SegmentedControl 选中状态
-        let seg_syncs: [(&str, usize); 6] = [
+        let seg_syncs: [(&str, usize); 8] = [
             ("fx-seg-view", usize::from(state.view == LabView::Overview)),
             (
                 "fx-seg-shape",
@@ -1092,6 +1093,22 @@ impl EuiStudio {
                     LabShape::Card => 0,
                     LabShape::Circle => 1,
                     LabShape::Pill => 2,
+                },
+            ),
+            (
+                "fx-seg-ds-color",
+                match state.drop_shadow.color {
+                    [255, 255, 255] => 1,
+                    [0, 0, 0] => 0,
+                    _ => 2,
+                },
+            ),
+            (
+                "fx-seg-is-color",
+                match state.inner_shadow.color {
+                    [255, 255, 255] => 1,
+                    [0, 0, 0] => 0,
+                    _ => 2,
                 },
             ),
             ("fx-seg-lb-mode", usize::from(state.layer_blur.progressive)),
@@ -1129,20 +1146,31 @@ impl EuiStudio {
             }
         }
 
-        // 同步左侧 7 行选中高亮（Figma 蓝色边框 + 柔光底）
+        // 同步左侧 7 行选中高亮（跟随当前主题 palette）
+        let pal = self.declarative.theme().palette;
         for effect_id in EFFECT_ORDER {
             let row_id_str = format!("fx-row-{}", effect_id.key());
             if let Some(id) = self.declarative.output().id(&row_id_str) {
                 let is_sel = state.selected == effect_id;
                 let fill = if is_sel {
-                    math::Color32::from_rgba_unmultiplied(0x0D, 0x99, 0xFF, 0x2A)
+                    math::Color32::from_rgba_unmultiplied(
+                        pal.accent.r(),
+                        pal.accent.g(),
+                        pal.accent.b(),
+                        40,
+                    )
                 } else {
-                    math::Color32::from_rgb(0x24, 0x24, 0x24)
+                    pal.surface
                 };
                 let border = if is_sel {
-                    math::Color32::from_rgba_unmultiplied(0x0D, 0x99, 0xFF, 0x73)
+                    math::Color32::from_rgba_unmultiplied(
+                        pal.accent.r(),
+                        pal.accent.g(),
+                        pal.accent.b(),
+                        128,
+                    )
                 } else {
-                    math::Color32::from_rgb(0x24, 0x24, 0x24)
+                    pal.surface
                 };
                 let _ = self
                     .declarative
@@ -1158,6 +1186,23 @@ impl EuiStudio {
                         }
                     });
             }
+        }
+
+        // 同步右侧语法着色 XML 代码块（复用 StudioCodeBlock）
+        let xml_code = state.to_xml_snippet();
+        if let Some(id) = self.declarative.output().id("fx-xml-code") {
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(id, |w| {
+                    if let Some(cb) = w
+                        .as_any_mut()
+                        .downcast_mut::<crate::code_block::StudioCodeBlock>()
+                    {
+                        cb.set_code(&xml_code);
+                    }
+                });
         }
 
         if let Some(id) = self.declarative.output().id("studio-frame-effects-stage") {
@@ -1177,7 +1222,9 @@ impl EuiStudio {
     }
 
     fn handle_fx_command(&mut self, cmd: &str) -> bool {
-        use crate::frame_effects_lab::{EffectId, FILL_SWATCHES, LabScene, LabShape, LabView};
+        use crate::frame_effects_lab::{
+            BG_SOLID_SWATCHES, EffectId, FILL_SWATCHES, LabScene, LabShape, LabView,
+        };
         if cmd == "copy-xml" {
             self.clipboard_pending = Some(self.fx_state.to_xml_snippet());
             self.push_message("已复制 <Frame> 特效 XML 代码", MessageKind::Success);
@@ -1199,8 +1246,16 @@ impl EuiStudio {
             self.fx_state.scene = match sc {
                 "aurora" => LabScene::Aurora,
                 "optics" => LabScene::Optics,
+                "solid" => LabScene::Solid,
                 _ => LabScene::Prism,
             };
+        } else if let Some(idx_str) = cmd.strip_prefix("bg-solid:") {
+            if let Ok(idx) = idx_str.parse::<usize>()
+                && let Some((_, rgb)) = BG_SOLID_SWATCHES.get(idx)
+            {
+                self.fx_state.scene = LabScene::Solid;
+                self.fx_state.bg_solid_rgb = *rgb;
+            }
         } else if cmd == "center" {
             self.fx_state.dx = 0.0;
             self.fx_state.dy = 0.0;
@@ -1215,8 +1270,10 @@ impl EuiStudio {
             }
         } else if cmd == "reset-all" {
             let scene = self.fx_state.scene;
+            let bg_solid_rgb = self.fx_state.bg_solid_rgb;
             self.fx_state = crate::frame_effects_lab::FrameEffectsState {
                 scene,
+                bg_solid_rgb,
                 ..Default::default()
             };
             self.push_message("已一键重置所有特效与卡片位置", MessageKind::Info);
@@ -1568,6 +1625,8 @@ impl EuiApplication for EuiStudio {
         let fx_stage_id = self.declarative.output().id("studio-frame-effects-stage");
         let fx_seg_view_id = self.declarative.output().id("fx-seg-view");
         let fx_seg_shape_id = self.declarative.output().id("fx-seg-shape");
+        let fx_seg_ds_color_id = self.declarative.output().id("fx-seg-ds-color");
+        let fx_seg_is_color_id = self.declarative.output().id("fx-seg-is-color");
         let fx_seg_lb_mode_id = self.declarative.output().id("fx-seg-lb-mode");
         let fx_seg_bb_mode_id = self.declarative.output().id("fx-seg-bb-mode");
         let fx_seg_noise_mode_id = self.declarative.output().id("fx-seg-noise-mode");
@@ -1579,6 +1638,9 @@ impl EuiApplication for EuiStudio {
                     (UiActionKind::Activated, UiActionValue::Text(key)) => {
                         if let Some(scene) = key.strip_prefix("scene:") {
                             let _ = self.handle_fx_command(&format!("scene:{scene}"));
+                            changed = true;
+                        } else if let Some(idx) = key.strip_prefix("bg-solid:") {
+                            let _ = self.handle_fx_command(&format!("bg-solid:{idx}"));
                             changed = true;
                         } else if key == "center" {
                             let _ = self.handle_fx_command("center");
@@ -1627,6 +1689,28 @@ impl EuiApplication for EuiStudio {
                         _ => crate::frame_effects_lab::LabShape::Card,
                     };
                     self.fx_state.view = crate::frame_effects_lab::LabView::Single;
+                    self.sync_fx_stage();
+                    self.declarative.apply_bindings();
+                    changed = true;
+                    continue;
+                }
+                if Some(action.source) == fx_seg_ds_color_id {
+                    self.fx_state.drop_shadow.color = match index {
+                        1 => [255, 255, 255],
+                        2 => [13, 153, 255],
+                        _ => [0, 0, 0],
+                    };
+                    self.sync_fx_stage();
+                    self.declarative.apply_bindings();
+                    changed = true;
+                    continue;
+                }
+                if Some(action.source) == fx_seg_is_color_id {
+                    self.fx_state.inner_shadow.color = match index {
+                        1 => [255, 255, 255],
+                        2 => [56, 189, 248],
+                        _ => [0, 0, 0],
+                    };
                     self.sync_fx_stage();
                     self.declarative.apply_bindings();
                     changed = true;

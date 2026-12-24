@@ -46,23 +46,26 @@
         </Frame>
       </Top>
 
-      <Left size="264" min-size="228" max-size="312" resizable="true">
-        <Frame class="sidebar-frame">
-          <ScrollView id="sidebar-scroll" class="sidebar-scroll">
-            <VBox class="sidebar">
-              <Include src="virtual/sidebar"/>
-              <Divider orientation="horizontal"/>
-              <VBox class="sidebar-footer">
-                <Label class="sidebar-footer-text" text="EUI Studio v0.1 · Mica"/>
-                <Label class="sidebar-footer-text" text="控件来自 eui / eui_components"/>
-              </VBox>
-            </VBox>
-          </ScrollView>
-        </Frame>
-      </Left>
-
       <Center>
-        <TabView id="page-tabs" class="page-tabs" tab-bar="hidden" selected="0">
+        <Splitter id="studio-main-splitter" orientation="horizontal" collapse-icons="auto">
+          <SplitterPanel default-size="264" min="200" max="360" collapsible="true">
+            <Frame class="sidebar-frame">
+              <ScrollView id="sidebar-scroll" class="sidebar-scroll">
+                <VBox class="sidebar">
+                  <Include src="virtual/sidebar"/>
+                  <Divider orientation="horizontal"/>
+                  <VBox class="sidebar-footer">
+                    <Label class="sidebar-footer-text" text="EUI Studio v0.1 · Mica"/>
+                    <Label class="sidebar-footer-text" text="控件来自 eui / eui_components"/>
+                  </VBox>
+                </VBox>
+              </ScrollView>
+            </Frame>
+          </SplitterPanel>
+
+          <SplitterPanel min="480">
+            <Frame class="studio-layer-root">
+              <TabView id="page-tabs" class="page-tabs" tab-bar="hidden" selected="0">
           <Include src="pages/overview.eui.xml"/>
           <Include src="pages/design_language.eui.xml"/>
           <Include src="pages/button.eui.xml"/>
@@ -98,7 +101,10 @@
           <Include src="pages/border_beam.eui.xml"/>
           <Include src="pages/svg_vector.eui.xml"/>
           <Include src="pages/frame_effects.eui.xml"/>
-        </TabView>
+              </TabView>
+            </Frame>
+          </SplitterPanel>
+        </Splitter>
       </Center>
     </DockPanel>
   </SizeBox>

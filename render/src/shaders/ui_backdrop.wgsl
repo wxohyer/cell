@@ -192,7 +192,7 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
     let dpr = max(u_bd.params.z, 1.0);
     let quality_tier = u_bd.params.x;
 
-    // -16: Background Blur (Uniform or Progressive + Saturation)
+    // -16: Background Blur (Uniform or Progressive + Rec.709 Saturation, Figma monotonic radius curve)
     if (input.mode > -16.5) {
         let is_prog = p2.x > 0.5;
         var radius = p2.y;
@@ -203,8 +203,7 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
             let t = clamp(dot(local_norm, dir) + 0.5, 0.0, 1.0);
             radius = mix(p2.y, p2.z, t);
         }
-        let max_blur = max(u_bd.params.y, 1.0);
-        let level = clamp(radius / max_blur * 3.0, 0.0, 3.0);
+        let level = clamp(log2(1.0 + max(radius, 0.0) * 0.36), 0.0, 3.0);
         let sampled = sample_pyramid(crop_uv, level);
         let sat = clamp(p3.x, 0.0, 2.5);
         let lum = dot(sampled.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
@@ -245,13 +244,14 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
         glass_rgb = vec3<f32>(r_ch, glass_rgb.g, b_ch);
     }
 
-    // Directional Fresnel specular highlight + opposite caustic bounce
+    // Directional Fresnel bevel specular + razor outer rim glint + opposite caustic bounce (Figma Glass spec)
+    let ndotl = dot(normal, light_dir);
     if (edge_dist < bevel_width * 0.92) {
-        let rim = pow(1.0 - edge_dist / (bevel_width * 0.92), 2.3);
-        let ndotl = dot(normal, light_dir);
-        let spec = max(ndotl, 0.0) * rim * 0.48;
-        let bounce = max(-ndotl, 0.0) * rim * 0.22;
-        glass_rgb = clamp(glass_rgb + vec3<f32>(spec + bounce), vec3<f32>(0.0), vec3<f32>(1.0));
+        let rim = pow(1.0 - edge_dist / (bevel_width * 0.92), 2.2);
+        let spec = max(ndotl, 0.0) * rim * 0.44;
+        let bounce = max(-ndotl, 0.0) * rim * 0.20;
+        let razor = (1.0 - smoothstep(0.0, 2.4, edge_dist)) * (0.28 * max(ndotl, 0.0) + 0.12 * max(-ndotl, 0.0));
+        glass_rgb = clamp(glass_rgb + vec3<f32>(spec + bounce + razor), vec3<f32>(0.0), vec3<f32>(1.0));
     }
 
     return vec4<f32>(glass_rgb, inside);

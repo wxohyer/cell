@@ -115,7 +115,7 @@ fn sample_pyramid(uv: vec2<f32>, level: f32) -> vec4<f32> {
 
 // Single-pass Uniform or Progressive blur layer composite.
 // Uses `in.local_uv` so progressive blur gradients span the actual layer bounds,
-// and `in.uv` (target_uv) so texture sampling stays 1:1 with screen coordinates.
+// and logarithmic Gaussian-scale mapping so radius 0..32px transitions monotonically from crisp to silky.
 @fragment
 fn fs_composite_layer(in: FsOut) -> @location(0) vec4<f32> {
     let mode = u_blur.texel_params.w;
@@ -126,7 +126,7 @@ fn fs_composite_layer(in: FsOut) -> @location(0) vec4<f32> {
         let t = clamp(dot(in.local_uv - vec2<f32>(0.5), dir) + 0.5, 0.0, 1.0);
         radius = mix(u_blur.prog_params.x, u_blur.prog_params.y, t);
     }
-    let level = clamp(radius / max(u_blur.prog_params.w, 1.0) * 3.0, 0.0, 3.0);
+    let level = clamp(log2(1.0 + max(radius, 0.0) * 0.42), 0.0, 3.0);
     return sample_pyramid(in.uv, level);
 }
 

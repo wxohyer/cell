@@ -146,7 +146,8 @@ impl UiMeshBuilder {
             return self;
         }
         let blur = blur.max(0.0);
-        let outer = expand_rect(shadow_rect, blur + 1.5);
+        // Gaussian tail (3 * sigma = 1.5 * blur) so soft drop shadows never clip at quad edge.
+        let outer = expand_rect(shadow_rect, blur * 1.5 + 2.0);
         if bounds_outside_clip(outer, clip) {
             return self;
         }

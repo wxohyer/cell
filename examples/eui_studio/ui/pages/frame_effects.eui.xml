@@ -32,9 +32,12 @@
       </Frame>
     </Top>
 
-    <!-- 左栏：Effects 栈（每行独立开关）+ 推荐预设 -->
-    <Left size="226" min-size="210" max-size="260" resizable="true">
-      <Frame class="fx-sidebar-left">
+    <!-- 三栏 Splitter 可拖分栏（左 Effects 栈 / 中 实时光学画布 / 右 动态检查器） -->
+    <Center>
+      <Splitter id="fx-workspace-splitter" orientation="horizontal" collapse-icons="auto">
+        <!-- 左栏：Effects 栈（每行独立开关）+ 推荐预设 -->
+        <SplitterPanel default-size="18%" min="212" collapsible="true">
+          <Frame class="fx-sidebar-left">
         <ScrollView class="fx-sidebar-scroll">
           <VBox class="fx-effect-list">
             <HBox class="fx-section-header">
@@ -107,11 +110,18 @@
           </VBox>
         </ScrollView>
       </Frame>
-    </Left>
+        </SplitterPanel>
 
-    <!-- 右栏：上下文动态检查器（仅显示当前选中特效的专属控件） -->
-    <Right size="304" min-size="272" max-size="348" resizable="true">
-      <Frame class="fx-sidebar-right">
+        <!-- 中栏：全高实时光学画布（含顶部浮层场景条与底部 GPU 代价 HUD） -->
+        <SplitterPanel default-size="58%" min="320">
+          <Frame class="fx-app">
+            <StudioFrameEffectsStage id="studio-frame-effects-stage"/>
+          </Frame>
+        </SplitterPanel>
+
+        <!-- 右栏：上下文动态检查器（仅显示当前选中特效的专属控件） -->
+        <SplitterPanel default-size="24%" min="286" collapsible="true">
+          <Frame class="fx-sidebar-right">
         <DockPanel class="fx-dock">
           <!-- 顶部选中特效标题 + 主开关 -->
           <Top size="56">
@@ -173,6 +183,13 @@
                         <Label class="fx-ctrl-label" text="透明区显示阴影 (Show behind)"/>
                         <Switch id="fx-show-behind" bind="demo.fx.show_behind" size="small"/>
                       </HBox>
+                      <SizeBox width="268" height="30">
+                        <SegmentedControl id="fx-seg-ds-color" class="fx-seg" size="small" selected="0">
+                          <Item key="black" text="暗影 #000"/>
+                          <Item key="white" text="柔光 #FFF"/>
+                          <Item key="accent" text="霓虹蓝"/>
+                        </SegmentedControl>
+                      </SizeBox>
                     </VBox>
                   </Tab>
 
@@ -214,6 +231,13 @@
                         </HBox>
                         <Slider class="fx-slider" min="0" max="100" step="1" bind="demo.fx.is_alpha"/>
                       </VBox>
+                      <SizeBox width="268" height="30">
+                        <SegmentedControl id="fx-seg-is-color" class="fx-seg" size="small" selected="0">
+                          <Item key="black" text="内凹暗影 #000"/>
+                          <Item key="white" text="高光边 #FFF"/>
+                          <Item key="accent" text="霓虹青"/>
+                        </SegmentedControl>
+                      </SizeBox>
                     </VBox>
                   </Tab>
 
@@ -439,30 +463,38 @@
                     <Label class="fx-ctrl-label" text="细描边 (Stroke)"/>
                     <Switch id="fx-stroke-toggle" bind="demo.fx.stroke" size="small"/>
                   </HBox>
+                  <VBox class="fx-ctrl-col">
+                    <Label class="fx-ctrl-label" text="纯色画布色卡 (点击切换纯色背景)"/>
+                    <HBox class="fx-swatch-row">
+                      <Button class="fx-bg-sw-0" type="default" size="small" text="" on-click="demo:fx:bg-solid:0"/>
+                      <Button class="fx-bg-sw-1" type="default" size="small" text="" on-click="demo:fx:bg-solid:1"/>
+                      <Button class="fx-bg-sw-2" type="default" size="small" text="" on-click="demo:fx:bg-solid:2"/>
+                      <Button class="fx-bg-sw-3" type="default" size="small" text="" on-click="demo:fx:bg-solid:3"/>
+                      <Button class="fx-bg-sw-4" type="default" size="small" text="" on-click="demo:fx:bg-solid:4"/>
+                      <Button class="fx-bg-sw-5" type="default" size="small" text="" on-click="demo:fx:bg-solid:5"/>
+                      <Button class="fx-bg-sw-6" type="default" size="small" text="" on-click="demo:fx:bg-solid:6"/>
+                      <Button class="fx-bg-sw-7" type="default" size="small" text="" on-click="demo:fx:bg-solid:7"/>
+                    </HBox>
+                  </VBox>
                 </VBox>
 
                 <Divider orientation="horizontal"/>
 
-                <!-- 声明式 XML 实时代码 -->
+                <!-- 声明式 XML 实时代码（复用 StudioCodeBlock 语法着色与行号） -->
                 <VBox class="fx-insp-section">
                   <HBox class="fx-ctrl-row">
                     <Label class="fx-ctrl-label" text="&lt;Frame&gt; 实时 XML"/>
                     <Button class="fx-btn" type="default" size="small" text="复制" on-click="demo:fx:copy-xml"/>
                   </HBox>
-                  <Frame class="fx-code-box">
-                    <Label class="fx-code-text" bind="demo.fx.xml_snippet"/>
-                  </Frame>
+                  <StudioCodeBlock id="fx-xml-code" lang="xml" text="&lt;Frame/&gt;"/>
                 </VBox>
               </VBox>
             </ScrollView>
           </Center>
         </DockPanel>
       </Frame>
-    </Right>
-
-    <!-- 中栏：全高实时光学画布（含顶部浮层场景条与底部 GPU 代价 HUD） -->
-    <Center>
-      <StudioFrameEffectsStage id="studio-frame-effects-stage"/>
+        </SplitterPanel>
+      </Splitter>
     </Center>
   </DockPanel>
 </Tab>

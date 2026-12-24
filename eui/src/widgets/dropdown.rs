@@ -627,6 +627,7 @@ impl Widget for Dropdown {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
+            layout_support: crate::layout::LayoutSupport::Slot,
             focus_policy: if !self.disabled {
                 crate::widgets::widget::FocusPolicy::Strong
             } else {
@@ -635,6 +636,12 @@ impl Widget for Dropdown {
             enabled: !self.disabled,
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
     }
     fn as_overlay(&self) -> Option<&dyn crate::widgets::widget::OverlayWidget> {
         Some(self)
@@ -649,6 +656,40 @@ impl Widget for Dropdown {
         &mut self,
     ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for Dropdown {
+    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
+        let pref = self.style.size;
+        Vec2::new(
+            if input.constraints.max.x.is_finite() {
+                pref.x.min(input.constraints.max.x.max(0.0))
+            } else {
+                pref.x
+            },
+            if input.constraints.max.y.is_finite() {
+                pref.y.min(input.constraints.max.y.max(0.0))
+            } else {
+                pref.y
+            },
+        )
+    }
+
+    fn arrange(&mut self, rect: Rect) {
+        let trigger_rect = Rect::from_min_max(
+            rect.min,
+            Vec2::new(
+                rect.max.x,
+                rect.min.y + self.style.size.y.min(rect.height().max(0.0)),
+            ),
+        );
+        if self.trigger_bounds != trigger_rect {
+            self.trigger_bounds = trigger_rect;
+            self.update_popup_layout();
+            self.dirty = true;
+        }
+        self.layout_dirty = false;
     }
 }
 

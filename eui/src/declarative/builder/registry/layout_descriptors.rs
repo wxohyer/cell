@@ -40,6 +40,11 @@ pub(super) fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> Widget
         | "Empty"
         | "Spinner"
         | "Form"
+        | "ListView"
+        | "TreeView"
+        | "Select"
+        | "Dropdown"
+        | "Breadcrumb"
         | "Switch" => WidgetLayoutCapability::Slot,
         _ => WidgetLayoutCapability::LegacyIntrinsic,
     };

@@ -1549,6 +1549,7 @@ impl Widget for TreeView {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
+            layout_support: crate::layout::LayoutSupport::Slot,
             focus_policy: crate::widgets::widget::FocusPolicy::Strong,
             needs_frame: self.motion.is_active(),
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
@@ -1699,6 +1700,33 @@ impl crate::widgets::widget::BoundedSemanticsWidget for TreeView {
 }
 
 impl crate::widgets::widget::WidgetSurface for TreeView {
+    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
+        let pref = self.preferred_size();
+        Vec2::new(
+            if input.constraints.max.x.is_finite() {
+                pref.x.min(input.constraints.max.x.max(0.0))
+            } else {
+                pref.x
+            },
+            if input.constraints.max.y.is_finite() {
+                pref.y.min(input.constraints.max.y.max(0.0))
+            } else {
+                pref.y
+            },
+        )
+    }
+
+    fn arrange(&mut self, rect: Rect) {
+        let changed = self.bounds != rect;
+        if changed {
+            self.bounds = rect;
+            self.dirty = true;
+        }
+        if changed || self.layout_dirty {
+            self.rebuild_rows();
+        }
+    }
+
     fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
         let clip = collector.clip();
         for row in &self.rows {

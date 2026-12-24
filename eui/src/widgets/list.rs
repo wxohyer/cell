@@ -829,6 +829,7 @@ impl Widget for ListView {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
+            layout_support: crate::layout::LayoutSupport::Slot,
             focus_policy: if self.enabled && self.items.iter().any(|item| item.enabled) {
                 crate::widgets::widget::FocusPolicy::Strong
             } else {
@@ -839,6 +840,12 @@ impl Widget for ListView {
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
     }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
@@ -846,6 +853,33 @@ impl Widget for ListView {
         &mut self,
     ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for ListView {
+    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
+        let pref = self.preferred_size();
+        Vec2::new(
+            if input.constraints.max.x.is_finite() {
+                pref.x.min(input.constraints.max.x.max(0.0))
+            } else {
+                pref.x
+            },
+            if input.constraints.max.y.is_finite() {
+                pref.y.min(input.constraints.max.y.max(0.0))
+            } else {
+                pref.y
+            },
+        )
+    }
+
+    fn arrange(&mut self, rect: Rect) {
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.dirty = true;
+        }
+        self.recompute_item_geometry();
+        self.layout_dirty = false;
     }
 }
 

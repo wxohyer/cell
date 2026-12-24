@@ -1664,6 +1664,7 @@ impl Widget for Select {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
+            layout_support: crate::layout::LayoutSupport::Slot,
             focus_policy: if self.enabled {
                 crate::widgets::widget::FocusPolicy::Strong
             } else {
@@ -1696,6 +1697,48 @@ impl Widget for Select {
 }
 
 impl crate::widgets::widget::WidgetSurface for Select {
+    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
+        let pref = self.style.size;
+        Vec2::new(
+            if input.constraints.max.x.is_finite() {
+                pref.x.min(input.constraints.max.x.max(0.0))
+            } else {
+                pref.x
+            },
+            if input.constraints.max.y.is_finite() {
+                pref.y.min(input.constraints.max.y.max(0.0))
+            } else {
+                pref.y
+            },
+        )
+    }
+
+    fn arrange(&mut self, rect: Rect) {
+        let field_rect = Rect::from_min_max(
+            rect.min,
+            Vec2::new(
+                rect.max.x,
+                rect.min.y + self.style.size.y.min(rect.height().max(0.0)),
+            ),
+        );
+        if self.field_bounds != field_rect {
+            self.field_bounds = field_rect;
+            self.dirty = true;
+        }
+        self.clear_bounds = Rect::from_min_max(
+            Vec2::new(
+                self.field_bounds.max.x - self.style.action_width * 2.0,
+                self.field_bounds.min.y,
+            ),
+            Vec2::new(
+                self.field_bounds.max.x - self.style.action_width,
+                self.field_bounds.max.y,
+            ),
+        );
+        self.update_popup_bounds();
+        self.layout_dirty = false;
+    }
+
     fn collect_icon_requests(&self, collector: &mut crate::IconRequestCollector) {
         if let (Some(icon), Some(rect)) = (self.selected_group_icon(), self.field_icon_rect()) {
             collector.request(icon, rect);

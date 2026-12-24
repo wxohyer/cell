@@ -11,9 +11,11 @@ struct Uniforms {
     e: vec4f, // grab_uv.xy, canvas_offset.xy
     f: vec4f, // trash.xy, param0, param1
     g: vec4f, // param2, param3, param_count, mouse_down
-    h: vec4f, // param_norms[4]
+    h: vec4f, // image_aspect, reserved
 }
 @group(0) @binding(0) var<uniform> U: Uniforms;
+@group(0) @binding(1) var card_image: texture_2d<f32>;
+@group(0) @binding(2) var card_sampler: sampler;
 
 fn res() -> vec2f { return U.a.xy; }
 fn effect() -> i32 { return i32(U.a.w + 0.5); }
@@ -116,12 +118,33 @@ fn art_ui_card(uv: vec2f) -> vec3f {
     return col;
 }
 
+fn art_image(uv: vec2f) -> vec3f {
+    // cover 裁切：按图片/卡片宽高比居中取景
+    let card_aspect = U.b.z / U.b.w;
+    var t = uv;
+    if (U.h.x > card_aspect) {
+        let w = card_aspect / U.h.x;
+        t.x = 0.5 + (uv.x - 0.5) * w;
+    } else {
+        let h = U.h.x / card_aspect;
+        t.y = 0.5 + (uv.y - 0.5) * h;
+    }
+    return textureSample(card_image, card_sampler, t).rgb;
+}
 fn art_color(uv: vec2f) -> vec3f {
+    if (U.d.z > 1.5) { return art_image(uv); }
     if (U.d.z > 0.5) { return art_ui_card(uv); }
     return art_sunset(uv);
 }
 // 顶点阶段不能用 fwidth：颗粒采样用无 AA 的近似色
 fn art_color_vertex(uv: vec2f) -> vec3f {
+    if (U.d.z > 1.5) {
+        let card_aspect = U.b.z / U.b.w;
+        var t = uv;
+        if (U.h.x > card_aspect) { t.x = 0.5 + (uv.x - 0.5) * (card_aspect / U.h.x); }
+        else { t.y = 0.5 + (uv.y - 0.5) * (U.h.x / card_aspect); }
+        return textureSampleLevel(card_image, card_sampler, t, 0.0).rgb;
+    }
     if (U.d.z > 0.5) {
         if (uv.y < 0.16) { return vec3f(0.145, 0.388, 0.922); }
         if (uv.y > 0.62 && uv.x < 0.72) {
@@ -289,53 +312,6 @@ fn fs_bg(in: BgOut) -> @location(0) vec4f {
         col = mix(col, tc.rgb, tc.a);
     }
 
-    // 左侧画廊栏：8 个特效胶囊，选中态 accent
-    let rail = aa(sd_round_box(p - vec2f(96.0, r.y * 0.5), vec2f(84.0, r.y * 0.5 - 14.0), 18.0));
-    col = mix(col, mix(vec3f(1.0, 1.0, 1.0), vec3f(0.17, 0.17, 0.18), dark), rail * 0.72);
-    let accent = mix(vec3f(0.145, 0.388, 0.922), vec3f(0.231, 0.510, 0.965), dark);
-    for (var i = 0; i < 8; i++) {
-        let cy = 86.0 + f32(i) * ((r.y - 150.0) / 7.0);
-        let d = sd_round_box(p - vec2f(96.0, cy), vec2f(66.0, 25.0), 13.0);
-        let selected = select(0.0, 1.0, i == e);
-        let fill = mix(mix(vec3f(0.93, 0.93, 0.92), vec3f(0.23, 0.23, 0.24), dark), accent, selected);
-        col = mix(col, fill, aa(d));
-        // 序号点阵：i+1 个小点（无字体也能数）
-        for (var k = 0; k < 8; k++) {
-            if (k <= i) {
-                let dot_c = vec2f(96.0 + (f32(k) - f32(i) * 0.5) * 11.0, cy);
-                col = mix(col, mix(vec3f(0.45, 0.47, 0.52), vec3f(1.0), selected),
-                          aa(length(p - dot_c) - 3.0));
-            }
-        }
-    }
-
-    // 右下参数条（键盘调参读数）：选中行 accent
-    let count = i32(U.g.z + 0.5);
-    for (var i = 0; i < 4; i++) {
-        if (i < count) {
-            let y = r.y - 128.0 + f32(i) * 30.0;
-            let x0 = r.x - 262.0;
-            let track = sd_round_box(p - vec2f(x0 + 105.0, y), vec2f(105.0, 7.0), 7.0);
-            col = mix(col, mix(vec3f(0.88, 0.88, 0.87), vec3f(0.28, 0.28, 0.29), dark), aa(track));
-            let norm = U.h[i];
-            let fill_w = max(norm * 210.0, 4.0);
-            let fill = sd_round_box(p - vec2f(x0 + fill_w * 0.5, y), vec2f(fill_w * 0.5, 7.0), 7.0);
-            let sel = select(0.45, 1.0, i == i32(U.d.w + 0.5));
-            col = mix(col, accent, aa(fill) * sel);
-        }
-    }
-
-    // 进度条（消散/吸入类）
-    if (e >= 3) {
-        let y = r.y - 34.0;
-        let x0 = 240.0;
-        let x1 = r.x - 300.0;
-        let track = sd_round_box(p - vec2f((x0 + x1) * 0.5, y), vec2f((x1 - x0) * 0.5, 5.0), 5.0);
-        col = mix(col, mix(vec3f(0.86, 0.86, 0.85), vec3f(0.30, 0.30, 0.31), dark), aa(track));
-        let fw = max(U.d.x * (x1 - x0), 2.0);
-        let fill = sd_round_box(p - vec2f(x0 + fw * 0.5, y), vec2f(fw * 0.5, 5.0), 5.0);
-        col = mix(col, accent, aa(fill));
-    }
     return vec4f(col, 1.0);
 }
 

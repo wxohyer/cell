@@ -139,8 +139,9 @@ pub struct State {
     pub progress: f32,
     pub playing: bool,
     pub dark: bool,
-    /// 0 = 程序化日落，1 = UI 卡片贴图
+    /// 0 = 程序化日落，1 = UI 卡片贴图，2 = 拖放图片
     pub art: f32,
+    pub image_aspect: f32,
     pub grab_uv: [f32; 2],
     pub canvas_offset: [f32; 2],
     pub canvas_vel: [f32; 2],
@@ -174,6 +175,7 @@ impl State {
             playing: false,
             dark: false,
             art: 0.0,
+            image_aspect: 1.0,
             grab_uv: [0.5, 0.5],
             canvas_offset: [0.0; 2],
             canvas_vel: [0.0; 2],
@@ -196,11 +198,11 @@ impl State {
     }
 
     pub fn layout(&mut self, width: f32, height: f32) {
-        // 左侧画廊栏 190px，舞台居中偏右；按窗口缩放卡片但保持比例。
-        let scale = (width / 1280.0).min(height / 800.0).clamp(0.55, 1.6);
+        // 舞台局部坐标（EUI ImageViewport 区域）；按舞台缩放卡片但保持比例。
+        let scale = (width / 900.0).min(height / 720.0).clamp(0.5, 1.6);
         self.size = [520.0 * scale, 356.0 * scale];
-        self.home = [190.0 + (width - 190.0) * 0.47, height * 0.48];
-        self.trash = [width - 118.0 * scale, height - 252.0 * scale];
+        self.home = [width * 0.5, height * 0.48];
+        self.trash = [width - 105.0 * scale, height - 150.0 * scale];
         if !self.dragging && self.progress == 0.0 {
             self.center = self.home;
         }
@@ -251,6 +253,30 @@ impl State {
             out[i] = ((self.params[i] - d.2) / (d.3 - d.2)).clamp(0.0, 1.0);
         }
         out
+    }
+
+    pub fn set_param(&mut self, index: usize, value: f32) {
+        if let Some(def) = self.effect.params().get(index) {
+            self.params[index] = value.clamp(def.2, def.3);
+            self.selected_param = index;
+        }
+    }
+
+    pub fn scrub_to(&mut self, progress: f32) {
+        if self.effect.is_progress() {
+            self.playing = false;
+            self.progress = progress.clamp(0.0, 1.0);
+            self.finished_at = None;
+        }
+    }
+
+    /// 参数 JSON（复制到剪贴板，定版后贴回代码）。
+    pub fn params_json(&self) -> String {
+        let mut out = format!("{{\"effect\":\"{}\"", self.effect.name());
+        for (i, def) in self.effect.params().iter().enumerate() {
+            out += &format!(",\"{}\":{:.4}", def.0, self.params[i]);
+        }
+        out + "}"
     }
 
     pub fn trigger(&mut self) {
@@ -483,8 +509,8 @@ impl State {
                         self.vel[i] *= (-1.15 * dt).exp();
                         self.center[i] += self.vel[i] * dt;
                     }
-                    let min_x = 210.0 + self.size[0] * 0.5;
-                    let max_x = self.trash[0] + 130.0 - self.size[0] * 0.5;
+                    let min_x = 24.0 + self.size[0] * 0.5;
+                    let max_x = self.home[0] * 2.0 - 24.0 - self.size[0] * 0.5;
                     let min_y = 30.0 + self.size[1] * 0.5;
                     let max_y = self.home[1] * 2.0 - 30.0 - self.size[1] * 0.5;
                     if self.center[0] < min_x {
@@ -626,6 +652,16 @@ mod tests {
         // 完成并自动复位
         assert_eq!(s.progress, 0.0);
         assert!(!s.playing);
+    }
+
+    #[test]
+    #[test]
+    fn params_json_and_set_param_clamp() {
+        let mut s = State::new(900.0, 720.0);
+        s.set_param(0, 99999.0);
+        assert_eq!(s.params[0], 420.0);
+        let json = s.params_json();
+        assert!(json.contains("\"elasticity\":420.0000"), "{json}");
     }
 
     #[test]

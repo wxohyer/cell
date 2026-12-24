@@ -18,7 +18,7 @@ fn main() {
         let (_, adapter, device, queue) = request_device(None).await;
         eprintln!("adapter: {:?}", adapter.get_info());
         let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-        let renderer = Renderer::new(&device, format);
+        let mut renderer = Renderer::new(&device, &queue, format);
         let names = [
             "1-jelly",
             "2-soft-drag",
@@ -44,6 +44,22 @@ fn main() {
                 eprintln!("wrote {}", path.display());
             }
         }
+        // 拖放图片卡面代表帧（合成渐变图验证纹理/cover 裁切）
+        let (iw, ih) = (640u32, 400u32);
+        let mut rgba = Vec::with_capacity((iw * ih * 4) as usize);
+        for y in 0..ih {
+            for x in 0..iw {
+                rgba.extend_from_slice(&[(x * 255 / iw) as u8, (y * 255 / ih) as u8, 200, 255]);
+            }
+        }
+        renderer.set_image(&device, &queue, &rgba, iw, ih);
+        let mut state = State::preset(Effect::Jelly, W as f32, H as f32);
+        state.art = 2.0;
+        state.image_aspect = iw as f32 / ih as f32;
+        let pixels = render_once(&device, &queue, &renderer, &state, format).await;
+        let path = out_dir.join("1-jelly-image.png");
+        write_png(&path, &pixels);
+        eprintln!("wrote {}", path.display());
     });
 }
 

@@ -9,14 +9,26 @@ default-run = "ui_effects_lab"
 resolver = "3"
 
 [dependencies]
+anyhow = "=1.0.104"
 bytemuck = { version = "=1.25.2", features = ["derive"] }
 png = "=0.18.1"
 pollster = "=0.4.0"
 wgpu = "=30.0.1"
-winit = "=0.30.13"
+# EUI 类库只读 path 引用（不修改 cell 代码）
+eui = { path = "../../eui" }
+eui_components = { path = "../../eui_components" }
+eui_winit = { path = "../../eui_winit" }
+input = { path = "../../input" }
+math = { path = "../../math" }
+cell_icons = { path = "../../icons", features = ["builtin"] }
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
 
 [patch.crates-io]
 wgpu = { path = "../../vendor/wgpu" }
+# eui_font 依赖 cell vendored 字体栈补丁，独立 workspace 须复制 cell 根 patch（见 EUI_REQUIREMENTS）
+harfrust = { path = "../../vendor/harfrust" }
+skrifa = { path = "../../vendor/skrifa" }
+read-fonts = { path = "../../vendor/read-fonts" }
 
 [profile.dev]
 debug = 0

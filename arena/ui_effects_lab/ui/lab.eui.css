@@ -1,0 +1,24 @@
+Label { padding: 0; color: token(color.text); font-size: 13; }
+HBox, VBox { padding: 0; spacing: 6; background: #00000000; border-color: none; }
+.root { background: token(color.canvas); }
+.bar, .side { padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 0; }
+.toolbar { padding: 8 16; }
+.brand-col { spacing: 2; }
+.brand { font-size: 19; font-weight: 600; color: token(color.text); }
+.effect-title { font-size: 15; font-weight: 600; color: token(color.accent); }
+.tools { spacing: 8; }
+.btn { width: 92; height: 34; min-height: 34; padding: 5 9; font-size: 13; corner-radius: 7; }
+.wide { width: 128; }
+.main { width: 128; }
+.fx { width: 156; height: 36; min-height: 36; padding: 5 10; font-size: 13; corner-radius: 8; }
+.side, .panel, .scroll { background: token(color.surface); }
+.scroll { border-width: 0; }
+.panel { padding: 16 18; spacing: 12; }
+.section { spacing: 4; }
+.heading { font-size: 15; font-weight: 600; color: token(color.text); padding: 2 0; }
+.key { min-width: 130; color: token(color.muted); }
+.value, .notice { color: token(color.accent); }
+.slider { width: 248; height: 22; }
+.small { font-size: 12; color: token(color.muted); }
+.status { padding: 7 16; }
+.notice { font-size: 12; }

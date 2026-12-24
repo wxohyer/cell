@@ -2,7 +2,7 @@
 
 9 个 HTML 草稿（实际 8 个特效）整理优化的 native Rust + wgpu 版。
 一个渲染核 + 一套 CPU 状态机，形变全是 GPU 解析场（无布料模拟）。
-自包含独立 workspace，不修改 cell 任何代码（wgpu 只读 patch 引用 vendored 版）。
+独立 workspace，不修改 cell 任何代码；EUI 类库只读 path 引用，wgpu/字体栈 vendored patch 复制 cell 根配置（见 EUI_REQUIREMENTS.md）。
 设计与草稿分析见 DESIGN.md / ANALYSIS.md。
 
 ## 运行
@@ -19,14 +19,17 @@ cargo run --bin shots -- shots/
 # 云机无 GPU：VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo run --bin shots -- shots/
 ```
 
-## 操作（键盘调参，审阅点①选 c）
+## 操作（二期：EUI 参数面板）
+
+左侧特效列表、右侧参数滑杆面板（真实范围、即时生效）、进度滑杆、
+触发/复位、明暗主题、卡面切换、复制参数 JSON 均为 cell EUI 控件
+（声明式 ui/lab.eui.xml/css，token 样式）。拖放 PNG/JPG 到窗口替换卡面。
+键盘快捷键保留：
 
 | 键 | 作用 |
 | --- | --- |
 | 1–8 / 点击左侧栏 | 切换特效 |
 | 空格 | 触发（戳击/甩出/吸入/揉纸/消散/播放暂停） |
-| Tab 或 Q/E | 选参数（右下参数条，选中高亮，窗口标题显示名与值） |
-| - / = | 调参数 |
 | , / . | 拖进度（消散/吸入类，ash 可倒放） |
 | R | 复位 |
 | T | 明暗主题 |
@@ -48,6 +51,6 @@ cargo run --bin shots -- shots/
 
 ## 已知限制
 
-- 参数面板一期键盘调参（无滑杆面板、无文本渲染，参数名/值在窗口标题）。
-- 卡面图片拖放替换未做（二期）；当前双美术程序化生成可切换。
+- EUI 缺口见 EUI_REQUIREMENTS.md（ImageViewport 绝对指针流等）。
+- GPU 设备重建后拖放图片需重新拖放。
 - 手感与帧率需本机验证；云机 llvmpipe 只验逻辑与截图。

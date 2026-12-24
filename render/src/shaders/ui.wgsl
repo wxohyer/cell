@@ -218,14 +218,14 @@ fn shade_effect_primitive(
     let half_size = max(p0.xy, vec2<f32>(0.0));
     let radii = p1;
 
-    // -10: 4-corner analytic rounded fill
-    if (mode > -10.5) {
+    // -10000: 4-corner analytic rounded fill
+    if (mode > -10000.5) {
         let d = sd_rounded_box(uv, half_size, radii);
         let coverage = 1.0 - smoothstep(-aa, aa, d);
         return encode_clipped(vec4<f32>(color.rgb, color.a * coverage), clip_coverage);
     }
-    // -11: 4-corner analytic rounded stroke
-    if (mode > -11.5) {
+    // -10001: 4-corner analytic rounded stroke
+    if (mode > -10001.5) {
         let d = sd_rounded_box(uv, half_size, radii);
         let half_stroke = max(data.y * 0.5, 0.0);
         let coverage = 1.0 - smoothstep(
@@ -235,8 +235,8 @@ fn shade_effect_primitive(
         );
         return encode_clipped(vec4<f32>(color.rgb, color.a * coverage), clip_coverage);
     }
-    // -12: 4-corner analytic Gaussian drop shadow (Figma spec: sigma = blur * 0.5, show_behind = 0 cuts out interior)
-    if (mode > -12.5) {
+    // -10002: 4-corner analytic Gaussian drop shadow (Figma spec: sigma = blur * 0.5, show_behind = 0 cuts out interior)
+    if (mode > -10002.5) {
         let offset = p2.xy;
         let blur = max(data.y, 0.0);
         let spread = data.z;
@@ -257,8 +257,8 @@ fn shade_effect_primitive(
         }
         return encode_clipped(vec4<f32>(color.rgb, color.a * coverage), clip_coverage);
     }
-    // -13: 4-corner analytic Gaussian inner shadow (Figma spec: positive Y casts shadow from top edge)
-    if (mode > -13.5) {
+    // -10003: 4-corner analytic Gaussian inner shadow (Figma spec: positive Y casts shadow from top edge)
+    if (mode > -10003.5) {
         let offset = p2.xy;
         let blur = max(data.y, 0.0);
         let spread = data.z;
@@ -276,8 +276,8 @@ fn shade_effect_primitive(
         let shadow_cov = gaussian_cdf(hole_d, sigma);
         return encode_clipped(vec4<f32>(color.rgb, color.a * inside * shadow_cov), clip_coverage);
     }
-    // -14: procedural noise aligned with Figma Noise (0 = Mono, 1 = Duo, 2 = MultiColor)
-    if (mode > -14.5) {
+    // -10004: procedural noise aligned with Figma Noise (0 = Mono, 1 = Duo, 2 = MultiColor)
+    if (mode > -10004.5) {
         let host_d = sd_rounded_box(uv, half_size, radii);
         let inside = 1.0 - smoothstep(-aa, aa, host_d);
         let grain_size = max(data.y, 1.0);
@@ -303,7 +303,7 @@ fn shade_effect_primitive(
             clip_coverage,
         );
     }
-    // -15: procedural texture (0 = Paper, 1 = Linen, 2 = Dots)
+    // -10005: procedural texture (0 = Paper, 1 = Linen, 2 = Dots)
     let host_d = sd_rounded_box(uv, half_size, radii);
     let inside = 1.0 - smoothstep(-aa, aa, host_d);
     let scale = max(data.y, 0.4);
@@ -441,7 +441,7 @@ fn shade_ui(input: VSOut, decode_external_srgb: bool) -> vec4<f32> {
         clip_coverage = 1.0 - smoothstep(-clip_aa, clip_aa, clip_dist);
     }
 
-    if (input.mode < -9.5) {
+    if (input.mode <= -9999.5 && input.mode >= -10007.5) {
         return shade_effect_primitive(
             input.mode,
             input.uv,

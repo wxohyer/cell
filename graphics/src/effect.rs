@@ -6,21 +6,22 @@
 use math::{CornerRadii, Rect, Vec2};
 
 /// 4 角独立圆角解析填充。
-pub const EFFECT_ROUNDED_FILL_MODE: f32 = -10.0;
+/// 与连续负向区间 `SDF_FUSION_MODE - softness`（`[-8196.0, -4.0001]`）严格 disjoint。
+pub const EFFECT_ROUNDED_FILL_MODE: f32 = -10000.0;
 /// 4 角独立圆角解析描边。
-pub const EFFECT_ROUNDED_STROKE_MODE: f32 = -11.0;
+pub const EFFECT_ROUNDED_STROKE_MODE: f32 = -10001.0;
 /// 4 角独立圆角解析外阴影（支持 `show_behind = false` 透明区内部挖空）。
-pub const EFFECT_DROP_SHADOW_MODE: f32 = -12.0;
+pub const EFFECT_DROP_SHADOW_MODE: f32 = -10002.0;
 /// 4 角独立圆角解析内阴影。
-pub const EFFECT_INNER_SHADOW_MODE: f32 = -13.0;
+pub const EFFECT_INNER_SHADOW_MODE: f32 = -10003.0;
 /// 4 角圆角裁剪程序化噪点（Mono / Duo / MultiColor）。
-pub const EFFECT_NOISE_MODE: f32 = -14.0;
+pub const EFFECT_NOISE_MODE: f32 = -10004.0;
 /// 4 角圆角裁剪程序化纹理（Paper / Linen / Dots）。
-pub const EFFECT_TEXTURE_MODE: f32 = -15.0;
+pub const EFFECT_TEXTURE_MODE: f32 = -10005.0;
 /// 背景模糊采样 quad（Uniform / Progressive + Saturation）。
-pub const EFFECT_BACKDROP_BLUR_MODE: f32 = -16.0;
+pub const EFFECT_BACKDROP_BLUR_MODE: f32 = -10006.0;
 /// 液态玻璃折射 + 色散 + 磨砂 + 菲涅尔高光采样 quad。
-pub const EFFECT_GLASS_MODE: f32 = -17.0;
+pub const EFFECT_GLASS_MODE: f32 = -10007.0;
 
 /// 单帧最大表面特效参数槽位硬预算（16384 × 64B = 1 MiB）。
 pub const MAX_EFFECT_PARAMS: usize = 16_384;
@@ -32,13 +33,13 @@ pub const MAX_BACKDROP_SNAPSHOTS: usize = 8;
 /// 判断顶点模式是否通过 `data[0]` 引用 `UiMesh::effect_params`。
 #[inline]
 pub fn is_effect_param_mode(mode: f32) -> bool {
-    mode <= -9.5 && mode >= -17.5
+    mode <= -9999.5 && mode >= -10007.5
 }
 
 /// 判断顶点模式是否需要采样背景缓冲金字塔（Phase 3）。
 #[inline]
 pub fn is_backdrop_mode(mode: f32) -> bool {
-    mode <= -15.5 && mode >= -17.5
+    mode <= -10005.5 && mode >= -10007.5
 }
 
 /// 图层/背景模糊模式描述（CPU 纯数据）。
@@ -243,4 +244,36 @@ pub fn sd_rounded_box(p: Vec2, half: Vec2, radii: [f32; 4]) -> f32 {
     let qy = p.y.abs() - half.y + r;
     let out_dist = Vec2::new(qx.max(0.0), qy.max(0.0)).length();
     out_dist + qx.max(qy).min(0.0) - r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effect_modes_do_not_overlap_sdf_fusion_range() {
+        for mode in [
+            EFFECT_ROUNDED_FILL_MODE,
+            EFFECT_ROUNDED_STROKE_MODE,
+            EFFECT_DROP_SHADOW_MODE,
+            EFFECT_INNER_SHADOW_MODE,
+            EFFECT_NOISE_MODE,
+            EFFECT_TEXTURE_MODE,
+            EFFECT_BACKDROP_BLUR_MODE,
+            EFFECT_GLASS_MODE,
+        ] {
+            assert!(is_effect_param_mode(mode), "{mode}");
+        }
+        for softness in [0.0001_f32, 5.5, 12.8, 40.0, 100.0, 8192.0] {
+            let fusion_mode = -4.0 - softness;
+            assert!(
+                !is_effect_param_mode(fusion_mode),
+                "fusion mode {fusion_mode} overlapped effect param range"
+            );
+            assert!(
+                !is_backdrop_mode(fusion_mode),
+                "fusion mode {fusion_mode} overlapped backdrop range"
+            );
+        }
+    }
 }

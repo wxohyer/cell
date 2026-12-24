@@ -917,7 +917,7 @@ fn raster_triangle(
             let source = if glyph.is_some() || mode > 0.5 && mode < 1.5 {
                 let coverage = sample_atlas(atlas, uv)[0].clamp(0.0, 1.0).powf(0.72);
                 [color[0], color[1], color[2], color[3] * coverage]
-            } else if mode < -9.5 {
+            } else if cell_graphics::is_effect_param_mode(mode) {
                 raster_effect_primitive(mode, uv, color, data, effect_params)
             } else if mode < -3.5 {
                 let fusion_softness = (-mode - 4.0).max(0.0001);
@@ -1081,18 +1081,18 @@ fn raster_effect_primitive(
     let half = Vec2::new(param.p0[0].max(0.0), param.p0[1].max(0.0));
     let radii = param.p1;
     let aa = 1.0_f32;
-    if mode > -10.5 {
+    if mode > -10000.5 {
         let d = cell_graphics::sd_rounded_box(uv, half, radii);
         let cov = 1.0 - smoothstep(-aa, aa, d);
         return [color[0], color[1], color[2], color[3] * cov];
     }
-    if mode > -11.5 {
+    if mode > -10001.5 {
         let d = cell_graphics::sd_rounded_box(uv, half, radii);
         let half_stroke = (data[1] * 0.5).max(0.0);
         let cov = 1.0 - smoothstep((half_stroke - aa).max(0.0), half_stroke + aa, d.abs());
         return [color[0], color[1], color[2], color[3] * cov];
     }
-    if mode > -12.5 {
+    if mode > -10002.5 {
         let offset = Vec2::new(param.p2[0], param.p2[1]);
         let blur = data[1].max(aa);
         let spread = data[2];
@@ -1115,7 +1115,7 @@ fn raster_effect_primitive(
         }
         return [color[0], color[1], color[2], color[3] * cov];
     }
-    if mode > -13.5 {
+    if mode > -10003.5 {
         let offset = Vec2::new(param.p2[0], param.p2[1]);
         let blur = data[1].max(aa);
         let spread = data[2];
@@ -1135,7 +1135,7 @@ fn raster_effect_primitive(
         let shadow_cov = smoothstep(-blur, blur, sd);
         return [color[0], color[1], color[2], color[3] * inside * shadow_cov];
     }
-    if mode > -14.5 {
+    if mode > -10004.5 {
         let hd = cell_graphics::sd_rounded_box(uv, half, radii);
         let inside = 1.0 - smoothstep(-aa, aa, hd);
         let grain = data[1].max(1.0);
@@ -1163,7 +1163,7 @@ fn raster_effect_primitive(
             inside * opacity * a_grain,
         ];
     }
-    if mode > -15.5 {
+    if mode > -10005.5 {
         let hd = cell_graphics::sd_rounded_box(uv, half, radii);
         let inside = 1.0 - smoothstep(-aa, aa, hd);
         let scale = data[1].max(0.4);
@@ -1233,7 +1233,7 @@ fn raster_effect_primitive(
     // -16 / -17: CPU 软件导出对 BackdropBlur / Glass 退化为柔和半透明磨砂底
     let hd = cell_graphics::sd_rounded_box(uv, half, radii);
     let inside = 1.0 - smoothstep(-aa, aa, hd);
-    let alpha = if mode > -16.5 { 0.18 } else { 0.14 };
+    let alpha = if mode > -10006.5 { 0.18 } else { 0.14 };
     [0.85, 0.9, 1.0, inside * alpha]
 }
 

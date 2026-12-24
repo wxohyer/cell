@@ -458,11 +458,7 @@ mod tests {
                 .vertices
                 .iter()
                 .copied()
-                .filter(|v| {
-                    v.mode < -3.5
-                        && !((-17.5..=-9.5).contains(&v.mode)
-                            && (v.mode - v.mode.round()).abs() < 1.0e-3)
-                })
+                .filter(|v| v.mode < -3.5 && !cell_graphics::is_effect_param_mode(v.mode))
                 .collect();
             assert_eq!(fusion.len(), 4);
             let pressure = match frame.mesh.post_process.effects.as_slice() {

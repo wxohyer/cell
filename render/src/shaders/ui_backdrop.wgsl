@@ -192,8 +192,8 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
     let dpr = max(u_bd.params.z, 1.0);
     let quality_tier = u_bd.params.x;
 
-    // -16: Background Blur (Uniform or Progressive + Rec.709 Saturation, Figma monotonic radius curve)
-    if (input.mode > -16.5) {
+    // -10006: Background Blur (Uniform or Progressive + Rec.709 Saturation, Figma monotonic radius curve)
+    if (input.mode > -10006.5) {
         let is_prog = p2.x > 0.5;
         var radius = p2.y;
         if (is_prog) {

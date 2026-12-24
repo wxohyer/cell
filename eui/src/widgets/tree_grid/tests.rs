@@ -898,3 +898,49 @@ fn color_only_theme_switch_is_paint_only_while_metric_change_triggers_layout() {
     });
     assert_eq!(grid(&ui).invalidation(), WidgetInvalidation::Layout);
 }
+
+#[test]
+fn sort_and_filter_preserve_hierarchy_and_use_natural_numeric_order() {
+    use super::TreeGridSortOrder;
+    let rows = vec![
+        TreeGridRow::new(id(1), ["group-a", "2"]).with_expanded(true),
+        TreeGridRow::new(id(2), ["beta", "10"]).with_parent(id(1)),
+        TreeGridRow::new(id(3), ["alpha", "3"]).with_parent(id(1)),
+        TreeGridRow::new(id(4), ["group-b", "1"]).with_expanded(false),
+        TreeGridRow::new(id(5), ["hidden-match", "99"]).with_parent(id(4)),
+    ];
+    let (mut ui, mut input) = mount(rows);
+    update(&mut ui, &mut input);
+
+    // Ascending numeric sort on column 1 puts id(3)="3" before id(2)="10", and id(4)="1" before id(1)="2".
+    change_grid(&mut ui, |g| {
+        assert_eq!(g.toggle_sort(1), TreeGridSortOrder::Ascending);
+    });
+    assert_eq!(
+        grid(&ui).sort_state(),
+        Some((1, TreeGridSortOrder::Ascending))
+    );
+    assert_eq!(grid(&ui).rows.visible, vec![3, 0, 2, 1]);
+
+    // Descending reverses sibling order while keeping parent-child grouping intact.
+    change_grid(&mut ui, |g| {
+        assert_eq!(g.toggle_sort(1), TreeGridSortOrder::Descending);
+    });
+    assert_eq!(grid(&ui).rows.visible, vec![0, 1, 2, 3]);
+
+    // Filter matching a collapsed child keeps its ancestor chain visible.
+    change_grid(&mut ui, |g| {
+        g.set_filter("HIDDEN-MATCH");
+    });
+    assert_eq!(grid(&ui).visible_row_count(), 2);
+    assert!(grid(&ui).row_bounds(id(4)).is_some());
+    assert!(grid(&ui).row_bounds(id(5)).is_some());
+
+    // Clear filter and sort restores default visible count.
+    change_grid(&mut ui, |g| {
+        g.clear_filter();
+        assert_eq!(g.toggle_sort(1), TreeGridSortOrder::None);
+    });
+    assert_eq!(grid(&ui).sort_state(), None);
+    assert_eq!(grid(&ui).visible_row_count(), 4);
+}

@@ -62,7 +62,7 @@ pub use crate::widgets::{
 pub use crate::widgets::{BoundedSemanticsWidget, ClipboardWidget, OverlayWidget};
 pub use crate::widgets::{
     TreeGrid, TreeGridColumn, TreeGridError, TreeGridPaintStats, TreeGridRow,
-    TreeGridRowDragHandler, TreeGridRowId, TreeGridStyle,
+    TreeGridRowDragHandler, TreeGridRowId, TreeGridSortOrder, TreeGridStyle,
 };
 
 #[cfg(feature = "math-formula")]

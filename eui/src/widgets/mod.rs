@@ -257,7 +257,7 @@ pub use tree::{
 };
 pub use tree_grid::{
     TreeGrid, TreeGridColumn, TreeGridError, TreeGridPaintStats, TreeGridRow,
-    TreeGridRowDragHandler, TreeGridRowId, TreeGridStyle,
+    TreeGridRowDragHandler, TreeGridRowId, TreeGridSortOrder, TreeGridStyle,
 };
 pub use typography::{
     Typography, TypographyCopyable, TypographyDecorations, TypographyEditable, TypographyEllipsis,

@@ -248,11 +248,20 @@ impl TreeGrid {
             _ => None,
         };
         for (index, rect) in self.column_rects(content) {
+            let title = match self.sort_state() {
+                Some((col, super::TreeGridSortOrder::Ascending)) if col == index => {
+                    format!("{} ▲", self.columns[index].title)
+                }
+                Some((col, super::TreeGridSortOrder::Descending)) if col == index => {
+                    format!("{} ▼", self.columns[index].title)
+                }
+                _ => self.columns[index].title.clone(),
+            };
             self.paint_text(
                 renderer,
                 rect,
                 self.style.cell_padding,
-                &self.columns[index].title,
+                &title,
                 self.style.header_text,
                 &request,
             );

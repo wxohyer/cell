@@ -293,19 +293,76 @@ impl Rows {
         Ok(rows)
     }
 
-    fn rebuild_visible(&mut self) {
+    fn rebuild_visible_filtered(
+        &mut self,
+        sort: Option<(usize, TreeGridSortOrder)>,
+        filter: &str,
+    ) {
         for index in self.visible.drain(..) {
             self.entries[index].visible_position = None;
         }
-        let mut pending: Vec<_> = self.roots.iter().rev().copied().collect();
+        let lower_query = filter.trim().to_lowercase();
+        let filtering = !lower_query.is_empty();
+        let mut keep = if filtering {
+            let mut flags = vec![false; self.entries.len()];
+            for (idx, row) in self.entries.iter().enumerate() {
+                if row_matches_filter(row, &lower_query) {
+                    let mut cursor = Some(idx);
+                    while let Some(node) = cursor {
+                        if flags[node] {
+                            break;
+                        }
+                        flags[node] = true;
+                        cursor = self.entries[node].parent;
+                    }
+                }
+            }
+            Some(flags)
+        } else {
+            None
+        };
+        let order_indices = |entries: &[RowState],
+                             keep: Option<&[bool]>,
+                             indices: &[usize]|
+         -> Vec<usize> {
+            let mut ordered: Vec<usize> = indices
+                .iter()
+                .copied()
+                .filter(|&idx| keep.is_none_or(|flags| flags[idx]))
+                .collect();
+            if let Some((col, order)) = sort
+                && order != TreeGridSortOrder::None
+            {
+                ordered.sort_by(|&a, &b| {
+                    let ca = entries[a].data.cells.get(col).map_or("", String::as_str);
+                    let cb = entries[b].data.cells.get(col).map_or("", String::as_str);
+                    let cmp = compare_cell_natural(ca, cb);
+                    if order == TreeGridSortOrder::Descending {
+                        cmp.reverse()
+                    } else {
+                        cmp
+                    }
+                });
+            }
+            ordered
+        };
+        let mut pending: Vec<_> = order_indices(&self.entries, keep.as_deref(), &self.roots)
+            .into_iter()
+            .rev()
+            .collect();
         while let Some(index) = pending.pop() {
+            let expanded = self.entries[index].data.expanded || filtering;
+            let children = if expanded {
+                order_indices(&self.entries, keep.as_deref(), &self.entries[index].children)
+            } else {
+                Vec::new()
+            };
             let row = &mut self.entries[index];
             row.visible_position = Some(self.visible.len());
             self.visible.push(index);
-            if row.data.expanded {
-                pending.extend(row.children.iter().rev().copied());
-            }
+            pending.extend(children.into_iter().rev());
         }
+        let _ = keep.take();
     }
 
     fn get(&self, id: TreeGridRowId) -> Option<&RowState> {
@@ -348,7 +405,35 @@ impl Rows {
     }
 }
 
-/// 具有单选、键盘树导航和单一纵向视口的表格。
+/// `TreeGrid` 列排序方向。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TreeGridSortOrder {
+    #[default]
+    None,
+    Ascending,
+    Descending,
+}
+
+fn compare_cell_natural(left: &str, right: &str) -> std::cmp::Ordering {
+    match (left.trim().parse::<f64>(), right.trim().parse::<f64>()) {
+        (Ok(a), Ok(b)) if a.is_finite() && b.is_finite() => {
+            a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal)
+        }
+        _ => left
+            .to_lowercase()
+            .cmp(&right.to_lowercase())
+            .then_with(|| left.cmp(right)),
+    }
+}
+
+fn row_matches_filter(row: &RowState, lower_query: &str) -> bool {
+    row.data
+        .cells
+        .iter()
+        .any(|cell| cell.to_lowercase().contains(lower_query))
+}
+
+/// 具有单选、排序、筛选、键盘树导航和单一纵向视口的表格。
 /// 行是展示数据，通过固定行高计算视口，无独立行 Widget。
 pub struct TreeGrid {
     id: WidgetId,
@@ -362,6 +447,8 @@ pub struct TreeGrid {
     offset: f32,
     selected: Option<TreeGridRowId>,
     active: Option<TreeGridRowId>,
+    sort: Option<(usize, TreeGridSortOrder)>,
+    filter: String,
     enabled: bool,
     focused: bool,
     focus_visible: bool,
@@ -404,6 +491,8 @@ impl TreeGrid {
             offset: 0.0,
             selected: None,
             active: None,
+            sort: None,
+            filter: String::new(),
             enabled: true,
             focused: false,
             focus_visible: false,
@@ -725,12 +814,68 @@ impl TreeGrid {
             + self.inline_shift(self.visible_row_count())
     }
 
+    /// 返回当前排序状态 `(column_index, order)`；未排序时返回 `None`。
+    pub fn sort_state(&self) -> Option<(usize, TreeGridSortOrder)> {
+        self.sort.filter(|(_, order)| *order != TreeGridSortOrder::None)
+    }
+
+    /// 按指定列与方向执行同级稳定排序（数值感知 + 大小写不敏感）。
+    pub fn set_sort(&mut self, column: usize, order: TreeGridSortOrder) {
+        let next = if order == TreeGridSortOrder::None || column >= self.columns.len() {
+            None
+        } else {
+            Some((column, order))
+        };
+        if self.sort != next {
+            self.sort = next;
+            let anchor = self.scroll_anchor();
+            let previous_active = self.active;
+            self.rebuild_visible(anchor, previous_active);
+        }
+    }
+
+    /// 在指定列上循环切换排序：`None -> Ascending -> Descending -> None`。
+    pub fn toggle_sort(&mut self, column: usize) -> TreeGridSortOrder {
+        let next = match self.sort {
+            Some((col, TreeGridSortOrder::Ascending)) if col == column => {
+                TreeGridSortOrder::Descending
+            }
+            Some((col, TreeGridSortOrder::Descending)) if col == column => {
+                TreeGridSortOrder::None
+            }
+            _ => TreeGridSortOrder::Ascending,
+        };
+        self.set_sort(column, next);
+        next
+    }
+
+    /// 返回当前筛选关键字。
+    pub fn filter(&self) -> &str {
+        &self.filter
+    }
+
+    /// 设置大小写不敏感跨列筛选关键字；命中子行时自动保留其祖先路径。
+    pub fn set_filter(&mut self, query: impl Into<String>) {
+        let query = query.into();
+        if self.filter != query {
+            self.filter = query;
+            let previous_active = self.active;
+            self.rebuild_visible(None, previous_active);
+            self.set_scroll_offset(0.0);
+        }
+    }
+
+    /// 清空筛选关键字并恢复正常展开态。
+    pub fn clear_filter(&mut self) {
+        self.set_filter("");
+    }
+
     fn rebuild_visible(
         &mut self,
         anchor: Option<(TreeGridRowId, f32)>,
         previous_active: Option<TreeGridRowId>,
     ) {
-        self.rows.rebuild_visible();
+        self.rows.rebuild_visible_filtered(self.sort, &self.filter);
         self.visible_index_revision = self.visible_index_revision.wrapping_add(1);
         self.selected = self.selected.and_then(|id| self.rows.visible_ancestor(id));
         self.active = self.active.and_then(|id| self.rows.visible_ancestor(id));

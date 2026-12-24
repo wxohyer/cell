@@ -72,6 +72,7 @@ pub(crate) mod edit_context_menu;
 pub mod empty;
 pub mod external_image;
 pub mod focus;
+pub mod form;
 pub mod frame_container;
 pub mod icon;
 pub mod image;
@@ -178,6 +179,7 @@ pub use dropdown::{
 pub use empty::{Empty, EmptyStyle};
 pub use external_image::ExternalImage;
 pub use focus::{FocusManager, FocusOrigin};
+pub use form::{Form, FormItem, FormLayout, FormStyle};
 pub use frame_container::{FrameClip, FrameContainer};
 pub use icon::{Icon, IconStyle};
 pub use image::{

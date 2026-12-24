@@ -15,10 +15,10 @@
 
 | 口径 | 数量 | 说明 |
 | --- | ---: | --- |
-| 公开控件／布局入口 | **67** | 下文五类逐项列出；每项均实现 Widget（新增 Alert、Tag、Empty、Spinner）。AnchorPanel、OverlayPanel 按两种具体现成布局分别计入 |
-| 对应公开 Widget 实现块 | **66** | AnchorPanel、OverlayPanel 共用泛型 PositionedPanel 实现，其余各有一个 |
-| 默认公开控件／布局入口 | **57** | 全集 67 项中有 10 项可选（9 个 feature）；不包含其关闭的实现 |
-| 内置声明式注册标签 | 默认 **55**；全开 **66** | 全集含 63 个控件入口，加 Frame、Retainer、DetailsPanel 三个别名 |
+| 公开控件／布局入口 | **68** | 下文五类逐项列出；每项均实现 Widget（新增 Alert、Tag、Empty、Spinner、Form）。AnchorPanel、OverlayPanel 按两种具体现成布局分别计入 |
+| 对应公开 Widget 实现块 | **67** | AnchorPanel、OverlayPanel 共用泛型 PositionedPanel 实现，其余各有一个 |
+| 默认公开控件／布局入口 | **58** | 全集 68 项中有 10 项可选（9 个 feature）；不包含其关闭的实现 |
+| 内置声明式注册标签 | 默认 **56**；全开 **67** | 全集含 64 个控件入口，加 Frame、Retainer、DetailsPanel 三个别名；FormItem 由 Form 专用解析 |
 | 未作为独立工厂注册的公开入口 | **4** | ExternalImage、TreeGrid 为 Rust-only；SplitterPanel、DescriptionItem 在 XML 中由各自容器专用解析 |
 | 生产内部 Widget 辅助类型 | **4** | ColorField、RevealButton、InspectorHeader、InspectorPropertyRow；不计入公开 63 项 |
 

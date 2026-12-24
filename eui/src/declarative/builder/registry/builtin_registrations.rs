@@ -613,6 +613,15 @@ impl WidgetFactoryRegistry {
             NoChildren
         );
         builtin!(
+            "Form",
+            None,
+            None,
+            build_form,
+            &["layout", "label-width"],
+            &[],
+            KeyedMultiple
+        );
+        builtin!(
             "ProgressBar",
             Some(Value),
             Some(progress_bar_binding()),

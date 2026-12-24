@@ -297,7 +297,7 @@ fn registry_exposes_complete_deterministic_builtin_schema() {
         .filter(|(enabled, _)| *enabled)
         .map(|(_, count)| count)
         .sum();
-    assert_eq!(descriptors.len(), 55 + enabled_optional);
+    assert_eq!(descriptors.len(), 56 + enabled_optional);
     #[cfg(feature = "border-beam")]
     {
         let beam = registry.descriptor("BorderBeam").unwrap();

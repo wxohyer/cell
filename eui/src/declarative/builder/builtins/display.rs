@@ -481,6 +481,65 @@ impl Builder<'_> {
         Ok(spinner)
     }
 
+    /// 构建 `Form` 表单容器及其 `FormItem` 字段包装项。
+    pub(in crate::declarative::builder) fn build_form(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<crate::Form, DeclarativeError> {
+        let layout_mode = match property(element, style, "layout").unwrap_or("vertical") {
+            "vertical" => crate::FormLayout::Vertical,
+            "horizontal" => crate::FormLayout::Horizontal,
+            other => {
+                return Err(build_error(
+                    element,
+                    format!("Form layout must be vertical or horizontal, got '{other}'"),
+                ));
+            }
+        };
+        let mut form = crate::Form::with_layout(layout_mode);
+        if let Some(width) = number(element, style, "label-width")? {
+            form.set_label_width(width);
+        }
+        let mut seen_keys = std::collections::BTreeSet::new();
+        for item_el in &element.children {
+            if item_el.tag != "FormItem" {
+                return Err(build_error(
+                    item_el,
+                    format!("Form only accepts <FormItem> children, got <{}>", item_el.tag),
+                ));
+            }
+            let key = item_el
+                .attribute("key")
+                .map(str::trim)
+                .filter(|k| !k.is_empty())
+                .ok_or_else(|| build_error(item_el, "FormItem requires a non-empty 'key'"))?;
+            if !seen_keys.insert(key.to_owned()) {
+                return Err(build_error(item_el, format!("duplicate FormItem key '{key}'")));
+            }
+            let label = item_el.attribute("label").unwrap_or("");
+            if item_el.children.len() != 1 {
+                return Err(build_error(
+                    item_el,
+                    "FormItem requires exactly one child widget",
+                ));
+            }
+            let child = self.build_element(&item_el.children[0])?;
+            let mut item = crate::FormItem::new(key, label, child);
+            if let Some(raw) = item_el.attribute("required") {
+                item.required = matches!(raw.trim(), "true" | "1");
+            }
+            if let Some(help) = item_el.attribute("help") {
+                item.help = Some(help.to_owned());
+            }
+            if let Some(error) = item_el.attribute("error") {
+                item.error = Some(error.to_owned());
+            }
+            form.push_item(item);
+        }
+        Ok(form)
+    }
+
     /// 解析初始数值、范围与样式；仅设置显示状态，不产生用户数值事件。
     pub(in crate::declarative::builder) fn build_progress_bar(
         &self,

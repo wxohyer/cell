@@ -145,6 +145,7 @@ mod cli {
                 | "Center"
                 | "SplitterPanel"
                 | "DescriptionItem"
+                | "FormItem"
         )
     }
 

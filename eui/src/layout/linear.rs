@@ -19,7 +19,7 @@ use crate::{
 
 use super::{
     linear_slot::{LinearDistribution, LinearSlot, distribute_grow},
-    slot::{Align, Insets, LayoutError, LayoutLength, LayoutSupport, MeasureInput},
+    slot::{Align, Insets, LayoutError, LayoutLength, MeasureInput},
 };
 
 /// 共享线性容器的主轴方向，统一水平与垂直布局算法。
@@ -336,20 +336,6 @@ impl LinearPanel {
             return Err(LayoutError::new(
                 "slot",
                 "linear slots require a flow child",
-            ));
-        }
-        if child.layout_support() == LayoutSupport::LegacyIntrinsic
-            && (lengths.iter().any(|length| *length != LayoutLength::Auto)
-                || slot.grow > 0.0
-                || slot.cross_align == Align::Stretch
-                || slot.item.limits != Default::default())
-        {
-            return Err(LayoutError::new(
-                "slot",
-                format!(
-                    "{} does not support exact slot arrangement",
-                    child.type_name()
-                ),
             ));
         }
         Ok(())
@@ -678,14 +664,6 @@ impl LinearPanel {
                 first_measure_axes: [None, None],
             };
             if let Some(slot) = slot {
-                // 只有 Auto 的旧 Slot 保留控件固有尺寸。
-                // 部分旧控件忽略过小的分配矩形；首次即受限测量会使真实边界错位。
-                if child.layout_support() == LayoutSupport::LegacyIntrinsic {
-                    item.size = child.preferred_size();
-                    validate_measured(item.size)?;
-                    items.push(item);
-                    continue;
-                }
                 let lengths = [slot.item.size.width, slot.item.size.height];
                 for axis in 0..2 {
                     item.known[axis] = match lengths[axis] {
@@ -713,13 +691,7 @@ impl LinearPanel {
                     item.measure_at_final_width(child.as_ref(), max)?;
                 }
             } else {
-                // 混合 Slot 布局须预留旧控件实际固有尺寸。
-                // 旧 arrange 路径仍拥有几何决定权，仅受限测量可能低估其占用。
-                item.size = if child.layout_support() == LayoutSupport::LegacyIntrinsic {
-                    child.preferred_size()
-                } else {
-                    child.measure(LayoutConstraints::loose(max))
-                };
+                item.size = child.measure(LayoutConstraints::loose(max));
                 validate_measured(item.size)?;
             }
             items.push(item);
@@ -753,9 +725,6 @@ impl LinearPanel {
             let Some(slot) = item.slot else {
                 continue;
             };
-            if self.children[item.index].layout_support() == LayoutSupport::LegacyIntrinsic {
-                continue;
-            }
             // HBox 在此决定增长后的宽度；VBox 非增长项已完成上述依赖宽度的二次测量。
             if main == 0 || (slot.grow > 0.0 && basis[main].is_some()) {
                 item.measure_at_final_width(self.children[item.index].as_ref(), max)?;
@@ -1018,10 +987,8 @@ mod slot_tests {
         id: WidgetId,
         preferred: Vec2,
         bounds: Rect,
-        support: LayoutSupport,
         wrap_area: Option<f32>,
         measurements: Rc<RefCell<Vec<MeasureInput>>>,
-        legacy_arrangements: Rc<Cell<usize>>,
         slot_arrangements: Rc<Cell<usize>>,
     }
 
@@ -1031,10 +998,8 @@ mod slot_tests {
                 id: Uuid::new_v4(),
                 preferred: Vec2::new(width, height),
                 bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-                support: LayoutSupport::Slot,
                 wrap_area: None,
                 measurements: Rc::default(),
-                legacy_arrangements: Rc::default(),
                 slot_arrangements: Rc::default(),
             }
         }
@@ -1048,8 +1013,6 @@ mod slot_tests {
             self.preferred
         }
         fn layout(&mut self, origin: Vec2, max: Vec2) {
-            self.legacy_arrangements
-                .set(self.legacy_arrangements.get() + 1);
             self.bounds = Rect::from_min_max(
                 origin,
                 origin + Vec2::new(self.preferred.x.min(max.x), self.preferred.y.min(max.y)),
@@ -1074,10 +1037,7 @@ mod slot_tests {
             }
         }
         fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
-            crate::widgets::widget::WidgetPolicy {
-                layout_support: self.support,
-                ..crate::widgets::widget::WidgetPolicy::DEFAULT
-            }
+            crate::widgets::widget::WidgetPolicy::DEFAULT
         }
         fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
             Some(self)
@@ -1099,12 +1059,8 @@ impl crate::widgets::widget::WidgetSurface for Probe {
             input.constraints.constrain(Vec2::new(width, height))
         }
         fn arrange_in_slot(&mut self, rect: Rect) {
-            if self.support == LayoutSupport::LegacyIntrinsic {
-                self.arrange(rect);
-            } else {
-                self.slot_arrangements.set(self.slot_arrangements.get() + 1);
-                self.bounds = rect;
-            }
+            self.slot_arrangements.set(self.slot_arrangements.get() + 1);
+            self.bounds = rect;
         }
 }
 
@@ -1505,31 +1461,6 @@ impl crate::widgets::widget::WidgetSurface for Probe {
     }
 
     #[test]
-    fn legacy_default_geometry_and_arrangement_path_remain_unchanged() {
-        let mut first = Probe::new(70.0, 20.0);
-        first.support = LayoutSupport::LegacyIntrinsic;
-        let legacy = first.legacy_arrangements.clone();
-        let exact = first.slot_arrangements.clone();
-        let mut panel = HBox::new();
-        panel.push(first);
-        panel.push(Probe::new(40.0, 30.0));
-        panel.layout(Vec2::ZERO, Vec2::new(200.0, 80.0));
-        assert_eq!(panel.bounds(), rect(142.0, 54.0));
-        assert_eq!(panel.children()[0].bounds().min, Vec2::splat(12.0));
-        assert_eq!(panel.children()[1].bounds().min, Vec2::new(90.0, 12.0));
-        assert_eq!((legacy.get(), exact.get()), (1, 0));
-        panel.arrange_in_slot(rect(200.0, 80.0));
-        assert_eq!(panel.bounds(), rect(200.0, 80.0));
-        assert_eq!(panel.children()[1].bounds().min, Vec2::new(90.0, 12.0));
-        panel
-            .add_child_with_slot(Box::new(Probe::new(10.0, 10.0)), LinearSlot::default())
-            .unwrap();
-        panel.arrange_checked(rect(200.0, 80.0)).unwrap();
-        assert_eq!((legacy.get(), exact.get()), (3, 0));
-        assert_eq!(panel.children()[1].bounds().min, Vec2::new(90.0, 12.0));
-    }
-
-    #[test]
     fn slot_metadata_tracks_ids_through_legacy_slice_reorder_and_replacement() {
         let mut panel = HBox::new();
         panel.set_padding(Vec2::ZERO);
@@ -1580,54 +1511,5 @@ impl crate::widgets::widget::WidgetSurface for Probe {
         assert!(panel.last_layout_error().is_some());
         assert_eq!(panel.children()[0].bounds(), previous);
         assert_eq!(panel.bounds(), rect(200.0, 100.0));
-        let mut unsupported = Probe::new(20.0, 20.0);
-        unsupported.support = LayoutSupport::LegacyIntrinsic;
-        assert!(
-            panel
-                .add_child_with_slot(Box::new(unsupported), slot)
-                .is_err()
-        );
-        assert_eq!(panel.children().len(), 1);
-    }
-
-    #[test]
-    fn explicit_auto_legacy_slot_aligns_its_actual_intrinsic_extent() {
-        let mut child = Probe::new(50.0, 30.0);
-        child.support = LayoutSupport::LegacyIntrinsic;
-        let mut panel = HBox::new();
-        panel.set_padding(Vec2::ZERO);
-        panel
-            .add_child_with_slot(
-                Box::new(child),
-                LinearSlot {
-                    cross_align: Align::End,
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        panel.arrange_checked(rect(100.0, 10.0)).unwrap();
-        assert_eq!(
-            panel.children()[0].bounds(),
-            Rect::from_min_max(Vec2::new(0.0, -20.0), Vec2::new(50.0, 10.0))
-        );
-    }
-
-    #[test]
-    fn mixed_legacy_child_reserves_intrinsic_main_extent_in_a_narrow_parent() {
-        let mut child = Probe::new(70.0, 20.0);
-        child.support = LayoutSupport::LegacyIntrinsic;
-        let legacy = child.legacy_arrangements.clone();
-        let exact = child.slot_arrangements.clone();
-        let mut panel = HBox::new();
-        panel.set_padding(Vec2::ZERO);
-        panel.push(child);
-        panel
-            .add_child_with_slot(Box::new(Probe::new(20.0, 10.0)), LinearSlot::default())
-            .unwrap();
-        panel.arrange_checked(rect(40.0, 30.0)).unwrap();
-        assert_eq!(panel.children()[0].bounds().width(), 70.0);
-        assert_eq!(panel.children()[1].bounds().min.x, 78.0);
-        assert_eq!((legacy.get(), exact.get()), (1, 0));
-        assert_eq!(panel.bounds(), rect(40.0, 30.0));
     }
 }

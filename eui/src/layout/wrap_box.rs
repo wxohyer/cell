@@ -135,17 +135,6 @@ impl WrapBox {
         if child.layout_participation() == LayoutParticipation::Overlay {
             return Err(LayoutError::new("slot", "wrap slots require a flow child"));
         }
-        if child.layout_support() == LayoutSupport::LegacyIntrinsic
-            && (slot.size != Default::default() || slot.limits != Default::default())
-        {
-            return Err(LayoutError::new(
-                "slot",
-                format!(
-                    "{} does not support exact slot arrangement",
-                    child.type_name()
-                ),
-            ));
-        }
         Ok(())
     }
 
@@ -227,10 +216,8 @@ impl WrapBox {
             let margin = slot.map_or(Insets::default(), |slot| slot.margin);
             let mut size = if let Some(slot) = slot {
                 Self::validate_slot(child.as_ref(), slot)?;
-                exact = child.layout_support() != LayoutSupport::LegacyIntrinsic;
-                if !exact {
-                    child.preferred_size()
-                } else {
+                exact = true;
+                {
                     let lengths = [slot.size.width, slot.size.height];
                     let mut known = [None, None];
                     let mut constraints = LayoutConstraints::loose(Vec2::new(
@@ -915,22 +902,6 @@ mod tests {
         let gap = wrap.spacing();
         assert!(wrap.set_gap(Vec2::new(-1.0, 0.0)).is_err());
         assert_eq!(wrap.spacing(), gap);
-    }
-
-    #[test]
-    fn legacy_auto_uses_intrinsic_extent_and_rejects_explicit_limits() {
-        let mut wrap = WrapBox::new();
-        wrap.set_padding(Vec2::ZERO);
-        let id = wrap
-            .push_with_slot(OverflowPainter::new(), ItemLayout::default())
-            .unwrap();
-        assert!(wrap.set_slot(id, pixels(20.0, 20.0)).is_err());
-        let mut limited = ItemLayout::default();
-        limited.limits.min.x = 5.0;
-        assert!(wrap.set_slot(id, limited).is_err());
-        wrap.arrange_checked(Rect::from_min_max(Vec2::ZERO, Vec2::splat(50.0)))
-            .unwrap();
-        assert_eq!(wrap.children()[0].bounds().size(), Vec2::splat(300.0));
     }
 
     #[test]

@@ -2197,39 +2197,12 @@ fn slot_panels_build_css_percentage_and_anchor_geometry() {
 
 #[test]
 fn slot_configuration_rejects_unsupported_parents_and_legacy_geometry_conflicts() {
-    struct LegacyStub {
-        id: WidgetId,
-        bounds: math::Rect,
-    }
-    impl Widget for LegacyStub {
-        fn id(&self) -> WidgetId { self.id }
-        fn preferred_size(&self) -> Vec2 { Vec2::new(80.0, 24.0) }
-        fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-            self.bounds = math::Rect::from_min_max(origin, origin + max_size);
-        }
-        fn bounds(&self) -> math::Rect { self.bounds }
-        fn render(&self, _: &mut crate::Renderer) {}
-        fn invalidation(&self) -> crate::WidgetInvalidation { crate::WidgetInvalidation::Clean }
-        fn mark_clean(&mut self) {}
-        fn apply_theme(&mut self, _: &crate::Theme) {}
-        fn as_any(&self) -> &dyn std::any::Any { self }
-        fn as_any_mut(&mut self) -> &mut dyn std::any::Any { self }
-    }
-    let mut registry = WidgetFactoryRegistry::new();
-    registry
-        .register("LegacyStub", |_el, _style| {
-            Ok(Box::new(LegacyStub {
-                id: uuid::Uuid::new_v4(),
-                bounds: math::Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            }) as WidgetRef)
-        })
-        .unwrap();
+    let registry = WidgetFactoryRegistry::new();
     for source in [
         r#"<Button slot-width="100px"/>"#,
         r#"<Panel><Button slot-width="100px"/></Panel>"#,
         r#"<AnchorPanel><Button slot-align-x="center"/></AnchorPanel>"#,
         r#"<OverlayPanel><Button slot-width="100px" width="80"/></OverlayPanel>"#,
-        r#"<OverlayPanel><LegacyStub slot-width="100px"/></OverlayPanel>"#,
     ] {
         assert!(
             UiDocument::parse(source)

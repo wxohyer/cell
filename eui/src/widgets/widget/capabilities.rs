@@ -56,7 +56,7 @@ impl WidgetPolicy {
         accepts_middle_pointer: false,
         blocks_disabled_descendants: false,
         paint_affects_descendant_surfaces: true,
-        layout_support: crate::layout::LayoutSupport::LegacyIntrinsic,
+        layout_support: crate::layout::LayoutSupport::Slot,
         needs_frame: false,
         state_bounds_override: None,
     };

@@ -43,7 +43,6 @@ fn widget_layout(widget: &dyn Widget) -> WidgetLayoutDescriptor {
     WidgetLayoutDescriptor {
         capability: match widget.layout_support() {
             crate::LayoutSupport::Slot => WidgetLayoutCapability::Slot,
-            crate::LayoutSupport::LegacyIntrinsic => WidgetLayoutCapability::LegacyIntrinsic,
         },
         participation: Some(widget.layout_participation()),
         ..Default::default()

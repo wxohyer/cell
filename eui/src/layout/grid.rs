@@ -755,27 +755,12 @@ mod tests {
 /// 共享单元几何；行列状态仍由各网格容器拥有。
 pub(crate) mod slot_geometry {
     use super::*;
-    use crate::layout::{Align, LayoutLength, SizeLimits};
+    use crate::layout::{Align, LayoutLength};
 
     pub(crate) fn validate_support(
-        widget: &dyn Widget,
-        slot: &OverlaySlot,
+        _widget: &dyn Widget,
+        _slot: &OverlaySlot,
     ) -> Result<(), LayoutError> {
-        if widget.layout_support() == LayoutSupport::LegacyIntrinsic
-            && (slot.item.size.width != LayoutLength::Auto
-                || slot.item.size.height != LayoutLength::Auto
-                || slot.horizontal == Align::Stretch
-                || slot.vertical == Align::Stretch
-                || slot.item.limits != SizeLimits::default())
-        {
-            return Err(LayoutError::new(
-                "slot",
-                format!(
-                    "{} does not support exact slot arrangement",
-                    widget.type_name()
-                ),
-            ));
-        }
         Ok(())
     }
 
@@ -825,9 +810,6 @@ pub(crate) mod slot_geometry {
         cell: Rect,
     ) -> Result<Rect, LayoutError> {
         validate_support(widget, slot)?;
-        if widget.layout_support() == LayoutSupport::LegacyIntrinsic {
-            return slot.resolve(cell, widget.preferred_size());
-        }
         let first = slot.resolve(cell, widget.measure_with(MeasureInput::loose(cell.size())))?;
         let fixed_height =
             slot.item.size.height != LayoutLength::Auto || slot.vertical == Align::Stretch;
@@ -1014,39 +996,6 @@ impl crate::widgets::widget::WidgetSurface for Probe {
                 unknown.arrange_in_slot(rect);
                 assert!(unknown.last_layout_error().is_some());
                 assert_eq!(unknown.bounds(), before);
-                struct LegacyStub {
-                    id: WidgetId,
-                    bounds: Rect,
-                }
-                impl Widget for LegacyStub {
-                    fn id(&self) -> WidgetId { self.id }
-                    fn preferred_size(&self) -> Vec2 { Vec2::new(120.0, 40.0) }
-                    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-                        self.bounds = Rect::from_min_max(origin, origin + max_size);
-                    }
-                    fn bounds(&self) -> Rect { self.bounds }
-                    fn render(&self, _: &mut Renderer) {}
-                    fn invalidation(&self) -> crate::WidgetInvalidation { crate::WidgetInvalidation::Clean }
-                    fn mark_clean(&mut self) {}
-                    fn apply_theme(&mut self, _: &crate::Theme) {}
-                    fn as_any(&self) -> &dyn std::any::Any { self }
-                    fn as_any_mut(&mut self) -> &mut dyn std::any::Any { self }
-                }
-                let mut legacy = OverlaySlot::default();
-                legacy.horizontal = Align::Stretch;
-                assert!(
-                    unknown
-                        .add_child_with_slot(
-                            LegacyStub {
-                                id: Uuid::new_v4(),
-                                bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-                            },
-                            0,
-                            1,
-                            legacy,
-                        )
-                        .is_err()
-                );
                 let mut stretch_grid = <$grid>::new();
                 stretch_grid.set_padding(Vec2::ZERO);
                 stretch_grid

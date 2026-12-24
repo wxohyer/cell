@@ -11,8 +11,7 @@
 纯计算可显式调用 `validate` / `resolve`，错误包含 field 和 reason。
 
 `MeasureInput::known_outer_size` 单独描述确定轴；有限 constraints.max 不自动变成确定轴。
-新控件声明 `LayoutSupport::Slot` 并实现 `arrange_in_slot`，实际 bounds 必须保持父级给定矩形。
-旧 Widget 默认 LegacyIntrinsic；原 layout/arrange 方法继续保留原有布局行为。
+所有控件默认 `LayoutSupport::Slot`（`LegacyIntrinsic` 退路已彻底移除），并应实现 `arrange_in_slot`；实际 bounds 必须保持父级给定矩形。
 Scene 默认保留旧根排列；需要让支持 Slot 的根占满视口时，调用
 `UiScene::set_root_slot_layout(true)`。
 

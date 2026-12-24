@@ -72,7 +72,7 @@ pub(super) fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> Widget
         | "ContextMenu"
         | "Collapse"
         | "Tooltip" => WidgetLayoutCapability::Slot,
-        _ => WidgetLayoutCapability::LegacyIntrinsic,
+        _ => WidgetLayoutCapability::Unknown,
     };
     let child_slot = match tag {
         "AnchorPanel" => SlotParentKind::Anchor,

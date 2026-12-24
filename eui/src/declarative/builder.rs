@@ -441,9 +441,6 @@ impl Builder<'_> {
                 let widget = build(element, &style)?;
                 let capability = match widget.layout_support() {
                     crate::LayoutSupport::Slot => WidgetLayoutCapability::Slot,
-                    crate::LayoutSupport::LegacyIntrinsic => {
-                        WidgetLayoutCapability::LegacyIntrinsic
-                    }
                 };
                 if registration.layout.capability != capability
                     || registration.layout.participation != Some(widget.layout_participation())

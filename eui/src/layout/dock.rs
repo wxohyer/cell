@@ -9,7 +9,7 @@ use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
 use super::{
-    Align, Insets, LayoutError, LayoutLength, LayoutSupport, MeasureInput, OverlaySlot, SizeLimits,
+    Align, Insets, LayoutError, LayoutLength, LayoutSupport, MeasureInput, OverlaySlot,
 };
 
 use crate::{

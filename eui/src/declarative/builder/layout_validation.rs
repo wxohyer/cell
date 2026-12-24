@@ -848,31 +848,31 @@ mod tests {
     }
 
     #[test]
-    fn legacy_minimum_and_linear_main_axis_conflicts_are_rejected() {
+    fn unknown_minimum_and_linear_main_axis_conflicts_are_rejected() {
         let mut registry = WidgetFactoryRegistry::new();
         registry
-            .register("LegacyStub", |_el, _style| {
+            .register("UnknownStub", |_el, _style| {
                 unreachable!("layout validation must never invoke custom factories")
             })
             .unwrap();
         registry
             .register_layout_descriptor(
-                "LegacyStub",
+                "UnknownStub",
                 WidgetLayoutDescriptor {
-                    capability: WidgetLayoutCapability::LegacyIntrinsic,
+                    capability: WidgetLayoutCapability::Unknown,
                     ..WidgetLayoutDescriptor::default()
                 },
             )
             .unwrap();
-        let legacy = validate_layout_document(
-            &UiDocument::parse(r#"<AnchorPanel><LegacyStub slot-min-width="200"/></AnchorPanel>"#)
+        let unknown = validate_layout_document(
+            &UiDocument::parse(r#"<AnchorPanel><UnknownStub slot-min-width="200"/></AnchorPanel>"#)
                 .unwrap(),
             &StyleSheet::default(),
             &registry,
             &Theme::default(),
         );
-        assert!(!legacy.is_valid());
-        assert!(legacy.diagnostics[0].message.contains("LegacyIntrinsic"));
+        assert!(!unknown.is_valid());
+        assert!(unknown.diagnostics[0].message.contains("Unknown"));
         let horizontal = check(
             r#"<HBox><Button slot-grow="1" slot-width="50"/></HBox>"#,
             "",

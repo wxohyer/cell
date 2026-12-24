@@ -450,7 +450,6 @@ impl MeasureInput {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LayoutSupport {
     #[default]
-    LegacyIntrinsic,
     Slot,
 }
 
@@ -1007,6 +1006,6 @@ mod tests {
         let error = LayoutError::new("slot.width", "must be finite");
         let generic: &dyn Error = &error;
         assert!(generic.to_string().contains("slot.width"));
-        assert_eq!(LayoutSupport::default(), LayoutSupport::LegacyIntrinsic);
+        assert_eq!(LayoutSupport::default(), LayoutSupport::Slot);
     }
 }

@@ -215,19 +215,7 @@ impl<S: PositionedSlot> PositionedPanel<S> {
         self.dirty = true;
     }
 
-    fn validate_support(widget: &dyn Widget, slot: &S) -> Result<(), LayoutError> {
-        if widget.layout_support() == LayoutSupport::LegacyIntrinsic
-            && (slot.fixed_axes().into_iter().any(|fixed| fixed)
-                || slot.item().limits != super::SizeLimits::default())
-        {
-            return Err(LayoutError::new(
-                "slot",
-                format!(
-                    "{} does not support exact slot arrangement",
-                    widget.type_name()
-                ),
-            ));
-        }
+    fn validate_support(_widget: &dyn Widget, _slot: &S) -> Result<(), LayoutError> {
         Ok(())
     }
 
@@ -241,12 +229,6 @@ impl<S: PositionedSlot> PositionedPanel<S> {
                 continue;
             }
             Self::validate_support(child.widget.as_ref(), &child.slot)?;
-            if child.widget.layout_support() == LayoutSupport::LegacyIntrinsic {
-                positions.push(Some(
-                    child.slot.resolve(content, child.widget.preferred_size())?,
-                ));
-                continue;
-            }
             let initial = child
                 .widget
                 .measure_with(MeasureInput::loose(content.size()));
@@ -554,80 +536,6 @@ mod tests {
     }
     fn down_targets(frame: &crate::UiFrame) -> Vec<WidgetId> {
         frame.ui_events.iter().filter(|record| record.phase == UiEventPhase::Target && matches!(&record.event.kind, UiEventKind::Pointer(pointer) if pointer.kind==PointerEventKind::Down)).map(|record| record.widget).collect()
-    }
-
-    struct LegacyStub {
-        id: WidgetId,
-        bounds: Rect,
-        preferred: Vec2,
-    }
-    impl LegacyStub {
-        fn new(preferred: Vec2) -> Self {
-            Self {
-                id: Uuid::new_v4(),
-                bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-                preferred,
-            }
-        }
-    }
-    impl Widget for LegacyStub {
-        fn id(&self) -> WidgetId { self.id }
-        fn preferred_size(&self) -> Vec2 { self.preferred }
-        fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-            let size = Vec2::new(
-                self.preferred.x.min(max_size.x),
-                self.preferred.y.min(max_size.y),
-            );
-            self.bounds = Rect::from_min_max(origin, origin + size);
-        }
-        fn bounds(&self) -> Rect { self.bounds }
-        fn render(&self, _: &mut Renderer) {}
-        fn invalidation(&self) -> crate::WidgetInvalidation { crate::WidgetInvalidation::Clean }
-        fn mark_clean(&mut self) {}
-        fn apply_theme(&mut self, _: &crate::Theme) {}
-        fn as_any(&self) -> &dyn std::any::Any { self }
-        fn as_any_mut(&mut self) -> &mut dyn std::any::Any { self }
-    }
-
-    #[test]
-    fn legacy_auto_anchor_uses_intrinsic_size_when_parent_is_narrower() {
-        let stub = LegacyStub::new(Vec2::new(180.0, 28.0));
-        let preferred = stub.preferred_size();
-        let mut panel = AnchorPanel::new();
-        panel
-            .push(
-                stub,
-                AnchorSlot {
-                    x: AnchorAxis::Point {
-                        at: 1.0,
-                        offset: 0.0,
-                    },
-                    pivot: Vec2::new(1.0, 0.0),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        panel
-            .arrange_checked(Rect::from_min_max(Vec2::ZERO, Vec2::new(30.0, 20.0)))
-            .unwrap();
-        let bounds = panel.children().next().unwrap().bounds();
-        assert_eq!(bounds.size(), preferred);
-        assert!((bounds.max.x - 30.0).abs() < 0.001);
-    }
-
-    #[test]
-    fn legacy_limits_are_rejected_and_previous_slot_is_preserved() {
-        let mut panel = AnchorPanel::new();
-        let id = panel
-            .push(LegacyStub::new(Vec2::new(120.0, 28.0)), AnchorSlot::default())
-            .unwrap();
-        let mut slot = AnchorSlot::default();
-        slot.item.limits.min.x = 200.0;
-        assert!(panel.set_slot(id, slot).is_err());
-        assert_eq!(panel.slot(id), Some(&AnchorSlot::default()));
-        slot.item.limits.min.x = 0.0;
-        slot.item.limits.max[0] = Some(10.0);
-        assert!(panel.push(LegacyStub::new(Vec2::new(120.0, 28.0)), slot).is_err());
     }
 
     #[test]

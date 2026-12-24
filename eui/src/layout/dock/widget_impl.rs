@@ -516,23 +516,10 @@ impl crate::widgets::widget::WidgetSurface for DockPanel {
 }
 
 pub(super) fn validate_dock_slot(
-    widget: &dyn Widget,
+    _widget: &dyn Widget,
     slot: &OverlaySlot,
 ) -> Result<(), LayoutError> {
-    slot.validate()?;
-    if widget.layout_support() == LayoutSupport::LegacyIntrinsic
-        && (slot.item.size.width != LayoutLength::Auto
-            || slot.item.size.height != LayoutLength::Auto
-            || slot.horizontal == Align::Stretch
-            || slot.vertical == Align::Stretch
-            || slot.item.limits != SizeLimits::default())
-    {
-        return Err(LayoutError::new(
-            "slot",
-            "child does not support exact slot arrangement",
-        ));
-    }
-    Ok(())
+    slot.validate()
 }
 
 pub(super) fn measure_dock_child(
@@ -599,16 +586,12 @@ pub(super) fn arrange_dock_child(
         return Ok(());
     };
     validate_dock_slot(widget, &slot)?;
-    let intrinsic = if widget.layout_support() == LayoutSupport::LegacyIntrinsic {
-        widget.preferred_size()
-    } else {
-        measure_dock_child(
-            widget,
-            Some(slot),
-            [Some(rect.width()), Some(rect.height())],
-            rect.size(),
-        )
-    };
+    let intrinsic = measure_dock_child(
+        widget,
+        Some(slot),
+        [Some(rect.width()), Some(rect.height())],
+        rect.size(),
+    );
     let target = slot.resolve(rect, intrinsic)?;
     widget.arrange_in_slot(target);
     Ok(())

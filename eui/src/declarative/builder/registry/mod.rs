@@ -123,7 +123,6 @@ pub enum WidgetLayoutCapability {
     /// 自定义工厂须显式登记布局合同，否则视为未知。
     #[default]
     Unknown,
-    LegacyIntrinsic,
     Slot,
 }
 

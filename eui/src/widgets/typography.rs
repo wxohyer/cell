@@ -1551,7 +1551,7 @@ impl Widget for Typography {
                             });
                         }
                     }
-                    UiCommand::SelectAll => {}
+                    UiCommand::SelectAll | UiCommand::Undo | UiCommand::Redo => {}
                 }
                 ctx.stop_propagation();
             }

@@ -7,7 +7,9 @@
 
 ## 盘点口径
 
-维护基线为 `02c6d583` 加 Descriptions 与 TreeGrid，交叉核对
+维护基线为 `3872ebaec` 加 `TextInput` 局部撤销／重做、`split_mesh_output` 默认拆分契约对齐；
+源码盘点排除各文件内 `#[cfg(test)]` 探针后，共 **67** 个生产 `impl Widget` 块（62 个公开实现块 +
+4 个内部辅助类型 + `DescriptionItem`），其中 **50** 处已引用 `LayoutSupport::Slot`。交叉核对
 [`widgets`](../src/widgets/mod.rs)、[`layout`](../src/layout/mod.rs) 和
 [`WidgetFactoryRegistry::register_builtins`](../src/declarative/builder/registry/mod.rs)。
 
@@ -58,7 +60,7 @@ DetailsPanel 是 Inspector 的 Rust 类型别名；Retainer 是 RetainerPanel �
 | 稳定键互斥组、方向键导航、圆形／按钮外观 | [RadioGroup](../src/widgets/radio_group.rs) | `RadioGroup`；Text（业务键） | [Radio](radio.md) |
 | 即时布尔切换；加载、只读、两态文字／图标 | [Switch](../src/widgets/switch.rs) | `Switch`；Checked | [Switch](switch.md) |
 | 稳定条目身份单选；横纵排列、尺寸、block | [SegmentedControl](../src/widgets/segmented.rs)、SegmentItem | `SegmentedControl`；Selected（数字索引）；Item 为数据 | [分段选择](segmented-control.md) |
-| 单／多行编辑、选择、IME、密码、装饰、清除和计数 | [TextInput](../src/widgets/text_input/mod.rs) | `TextInput`；Text | [TextInput](text-input.md)、[文本编辑](text-editing.md) |
+| 单／多行编辑、选择、IME、密码、装饰、清除、计数与局部缓冲撤销／重做 | [TextInput](../src/widgets/text_input/mod.rs) | `TextInput`；Text | [TextInput](text-input.md)、[文本编辑](text-editing.md) |
 | 数字文本、按钮步进与拖动；编辑生命周期 | [InputNumber](../src/widgets/input_number/mod.rs) | `InputNumber`；Value | [InputNumber](input-number.md) |
 | 标量或 typed 双端区间；刻度、反向、纵向、完成／取消 | [Slider](../src/widgets/slider.rs) | `Slider`；Value；双端区间使用 typed Host API | [Slider](slider.md) |
 | 稳定 value 单值选择；折叠分组、搜索、清除和禁用项 | [Select](../src/widgets/select.rs)、SelectOption、SelectGroup | `Select`；Text（option value）；Option 为数据 | [Select](components.md#select) |

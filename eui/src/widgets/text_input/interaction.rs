@@ -68,6 +68,15 @@ impl TextInput {
         if next == self.model.text {
             return false;
         }
+        let kind = if range.start != range.end
+            || insert.contains('\n')
+            || insert.graphemes(true).count() > 1
+        {
+            state::TextUndoCoalesce::Boundary
+        } else {
+            state::TextUndoCoalesce::Insert
+        };
+        self.record_undo_before(kind);
         self.model.text = next;
         self.edit.cursor = clamp_grapheme_index(&self.model.text, desired);
         if self.edit.cursor < desired {
@@ -113,6 +122,9 @@ impl TextInput {
         }
         match action {
             DecorationAction::Clear if self.clear_available() => {
+                if !self.model.text.is_empty() {
+                    self.record_undo_before(state::TextUndoCoalesce::Boundary);
+                }
                 self.model.text.clear();
                 self.edit.cursor = 0;
                 self.retire_edit_session(false);
@@ -267,6 +279,7 @@ impl TextInput {
                 && self.gesture == GestureState::Idle
             {
                 let cursor = self.cursor_from_pointer(pointer.position);
+                self.break_undo_coalesce();
                 self.geometry.preferred_column = None;
                 self.edit.selection_anchor = Some(cursor);
                 self.gesture = GestureState::SelectingText;
@@ -298,6 +311,7 @@ impl TextInput {
             self.edit.focused = interaction.focus;
             if !self.edit.focused {
                 self.cancel_composition();
+                self.break_undo_coalesce();
                 self.gesture = GestureState::Idle;
             }
             self.model.dirty = true;
@@ -347,6 +361,16 @@ impl TextInput {
                 });
             }
             if self.model.read_only {
+                self.apply_navigation(&edit);
+                return event;
+            }
+            if edit.undo {
+                event.changed |= self.undo();
+                self.apply_navigation(&edit);
+                return event;
+            }
+            if edit.redo {
+                event.changed |= self.redo();
                 self.apply_navigation(&edit);
                 return event;
             }
@@ -411,6 +435,7 @@ impl TextInput {
         if !navigating {
             return;
         }
+        self.break_undo_coalesce();
         let before = (self.edit.cursor, self.edit.selection_anchor);
         if edit.extend_selection {
             self.edit.selection_anchor.get_or_insert(self.edit.cursor);
@@ -672,6 +697,7 @@ impl TextInput {
             return false;
         }
         let index = previous_grapheme(&self.model.text, self.edit.cursor);
+        self.record_undo_before(state::TextUndoCoalesce::Delete);
         self.model.text.drain(index..self.edit.cursor);
         self.edit.cursor = clamp_grapheme_index(&self.model.text, index);
         self.geometry.preferred_column = None;
@@ -685,6 +711,7 @@ impl TextInput {
             return false;
         };
         let start = range.start;
+        self.record_undo_before(state::TextUndoCoalesce::Boundary);
         self.model.text.drain(range);
         self.edit.cursor = clamp_grapheme_index(&self.model.text, start);
         self.edit.selection_anchor = None;
@@ -706,6 +733,7 @@ impl TextInput {
             return false;
         }
         let next = next_grapheme(&self.model.text, self.edit.cursor);
+        self.record_undo_before(state::TextUndoCoalesce::Delete);
         self.model.text.drain(self.edit.cursor..next);
         self.edit.cursor = clamp_grapheme_index(&self.model.text, self.edit.cursor);
         self.geometry.preferred_column = None;
@@ -980,6 +1008,8 @@ impl TextInput {
                                 | crate::UiCommand::Copy
                                 | crate::UiCommand::Cut
                                 | crate::UiCommand::Paste
+                                | crate::UiCommand::Undo
+                                | crate::UiCommand::Redo
                         )
                 )
             {

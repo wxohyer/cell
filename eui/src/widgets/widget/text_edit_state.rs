@@ -36,4 +36,8 @@ pub struct TextEditState {
     pub paste: Option<String>,
     /// 原生粘贴负载尚未到达时，请求宿主读取剪贴板。
     pub paste_requested: bool,
+    /// 请求局部输入缓冲撤销（不代表应用级作品 Undo）。
+    pub undo: bool,
+    /// 请求局部输入缓冲重做（不代表应用级作品 Redo）。
+    pub redo: bool,
 }

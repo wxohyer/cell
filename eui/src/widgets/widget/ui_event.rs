@@ -72,6 +72,10 @@ pub enum UiCommand {
     Copy,
     Cut,
     Paste,
+    /// 局部输入缓冲撤销（不代表应用级作品 Undo）。
+    Undo,
+    /// 局部输入缓冲重做（不代表应用级作品 Redo）。
+    Redo,
 }
 
 /// 文本编辑命令负载；Paste 可携带宿主读取的文本，否则由后续剪贴板协议补齐。

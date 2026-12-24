@@ -1,4 +1,4 @@
-use crate::widgets::widget::{WidgetExt, WidgetSurface};
+use crate::widgets::widget::WidgetExt;
 use super::*;
 use crate::{
     BadgeRibbonPlacement, BadgeSize, DropdownPlacement, FrameRole, MenuEntry, UiFrame,

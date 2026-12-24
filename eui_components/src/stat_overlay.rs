@@ -419,6 +419,10 @@ mod tests {
             let mut scene = eui::UiScene::new(row);
             let size = Vec2::new(parent_width, 300.);
             let initial = scene.update(size, eui::UiInput::default());
+            let initial_overlay = initial
+                .overlay_mesh
+                .as_ref()
+                .expect("portalled StatOverlay emits overlay_mesh");
             assert_eq!(scene.with_widget(id, Widget::bounds).unwrap().width(), 252.);
             scene.with_widget_mut_preserving_structure(id, |widget| {
                 let overlay = widget.as_any_mut().downcast_mut::<StatOverlay>().unwrap();
@@ -431,7 +435,11 @@ mod tests {
             });
             let width = scene.update(size, eui::UiInput::default());
             assert_eq!(width.timings.layout_passes, 1);
-            assert_ne!(width.mesh.vertices, initial.mesh.vertices);
+            let width_overlay = width
+                .overlay_mesh
+                .as_ref()
+                .expect("portalled StatOverlay emits overlay_mesh");
+            assert_ne!(width_overlay.vertices, initial_overlay.vertices);
             assert_eq!(
                 scene.with_widget(id, Widget::bounds).unwrap().width(),
                 400_f32.min(parent_width)
@@ -443,7 +451,11 @@ mod tests {
             });
             let color = scene.update(size, eui::UiInput::default());
             assert_eq!(color.timings.layout_passes, 0);
-            assert_ne!(color.mesh.vertices, width.mesh.vertices);
+            let color_overlay = color
+                .overlay_mesh
+                .as_ref()
+                .expect("portalled StatOverlay emits overlay_mesh");
+            assert_ne!(color_overlay.vertices, width_overlay.vertices);
             let snapshot = StatSnapshot {
                 fps: 96.,
                 cpu_frame_ms: 2.5,

@@ -22,6 +22,7 @@ const UI_FAMILY: &str = "Cell Inter";
 #[cfg(test)]
 const MONOSPACE_FAMILY: &str = "Cell JetBrains Mono";
 /// 显式数学专用字族，不加入普通 UI 后备链。
+#[cfg(any(test, feature = "math-formula", not(target_arch = "wasm32")))]
 #[doc(hidden)]
 pub const MATH_FAMILY: &str = "Cell Math";
 #[cfg(not(target_arch = "wasm32"))]
@@ -1074,6 +1075,7 @@ impl FontManager {
         report
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn push_system_ui(&mut self, id: FontId) {
         self.request_chains.clear();
         self.system_ui.push(id);
@@ -1085,6 +1087,7 @@ impl FontManager {
         self.system_fallbacks.push(id);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn push_monospace(&mut self, id: FontId) {
         self.request_chains.clear();
         self.monospace.push(id);

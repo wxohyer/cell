@@ -219,7 +219,7 @@ pub(crate) enum UiFocusRequest {
 #[derive(Clone, Debug, Default)]
 pub struct UiFrame {
     pub mesh: SharedUiMesh,
-    /// 拆分输出模式下独立携带的浮层网格；默认合并模式下为 `None`。
+    /// 默认拆分输出模式下独立携带的浮层网格；合并模式（`set_split_mesh_output(false)`）或无可见浮层时为 `None`。
     pub overlay_mesh: Option<SharedUiMesh>,
     /// `mesh` 是否已重建，而非直接共享场景缓存。
     pub mesh_changed: bool,

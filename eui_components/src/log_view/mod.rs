@@ -481,7 +481,7 @@ impl Widget for LogView {
                     }
                     ctx.stop_propagation();
                 }
-                UiCommand::Cut | UiCommand::Paste => {}
+                UiCommand::Cut | UiCommand::Paste | UiCommand::Undo | UiCommand::Redo => {}
             },
             UiEventKind::Key(key) => {
                 if self.navigate_key(key.key, key.repeat_count) {

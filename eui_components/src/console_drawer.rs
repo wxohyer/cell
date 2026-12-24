@@ -860,6 +860,11 @@ mod tests {
         scene.set_motion_theme(eui::MotionTheme::disabled());
         let frame = scene.update(Vec2::new(1200.0, 800.0), UiInput::default());
         assert!(!frame.mesh.vertices.is_empty());
-        assert!(!frame.mesh.glyphs.is_empty());
+        let overlay = frame
+            .overlay_mesh
+            .as_ref()
+            .expect("split mesh mode emits portalled console in overlay_mesh");
+        assert!(!overlay.vertices.is_empty());
+        assert!(!overlay.glyphs.is_empty());
     }
 }

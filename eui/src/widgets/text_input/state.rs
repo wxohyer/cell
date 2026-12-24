@@ -264,7 +264,26 @@ impl Default for TextInputGeometry {
     }
 }
 
-/// 文本编辑光标、IME 组合态、焦点与修订状态。
+/// 局部输入缓冲撤销/重做历史的最大条数。
+pub(super) const MAX_UNDO_HISTORY: usize = 64;
+
+/// 局部输入缓冲快照（仅属控件自身输入草稿，不代表作品 Undo 栈）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct TextUndoSnapshot {
+    pub(super) text: String,
+    pub(super) cursor: usize,
+    pub(super) selection_anchor: Option<usize>,
+}
+
+/// 连续输入归并策略。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TextUndoCoalesce {
+    Insert,
+    Delete,
+    Boundary,
+}
+
+/// 文本编辑光标、IME 组合态、焦点、局部撤销栈与修订状态。
 #[derive(Clone, Debug, Default)]
 pub(super) struct TextInputEditState {
     pub(super) edit_revision: u64,
@@ -277,6 +296,9 @@ pub(super) struct TextInputEditState {
     pub(super) focus_visible: bool,
     pub(super) hovered: bool,
     pub(super) suppress_blur_once: bool,
+    pub(super) undo_stack: Vec<TextUndoSnapshot>,
+    pub(super) redo_stack: Vec<TextUndoSnapshot>,
+    pub(super) last_undo_kind: Option<TextUndoCoalesce>,
 }
 
 /// 互斥的指针选区与装饰按压手势状态机。
@@ -388,7 +410,7 @@ impl TextInput {
         &self.model.text
     }
 
-    /// 静默投影宿主文本；同值保留实时选区及组合输入，实际变化将光标移到末尾并退役旧编辑会话。
+    /// 静默投影宿主文本；同值保留实时选区及组合输入，实际变化将光标移到末尾、清空局部撤销栈并退役旧编辑会话。
     pub fn set_text(&mut self, text: impl Into<String>) {
         let text = text.into();
         // 受控绑定的回显必须保留当前选择与组合输入。
@@ -397,17 +419,114 @@ impl TextInput {
         }
         self.model.text = text;
         self.edit.cursor = self.model.text.len();
+        self.clear_undo_history();
         self.retire_edit_session(false);
         self.model.layout_dirty |= self.model.multiline;
     }
 
     /// 替换宿主拥有的投影，不产生用户编辑 Action。
-    /// 即使新文本等于旧缓冲，也退役选择、组合输入和延后剪贴板编辑修订；
+    /// 即使新文本等于旧缓冲，也退役选择、组合输入、局部撤销栈和延后剪贴板编辑修订；
     /// 保留焦点和已声明的失焦策略。
     pub fn set_text_silent(&mut self, text: impl Into<String>) {
         self.model.text = text.into();
         self.edit.cursor = self.model.text.len();
+        self.clear_undo_history();
         self.retire_edit_session(false);
+    }
+
+    /// 查询局部输入缓冲是否可执行撤销。
+    pub fn can_undo(&self) -> bool {
+        self.model.enabled && !self.model.read_only && !self.edit.undo_stack.is_empty()
+    }
+
+    /// 查询局部输入缓冲是否可执行重做。
+    pub fn can_redo(&self) -> bool {
+        self.model.enabled && !self.model.read_only && !self.edit.redo_stack.is_empty()
+    }
+
+    /// 清空局部输入缓冲的撤销/重做历史。
+    pub fn clear_undo_history(&mut self) {
+        self.edit.undo_stack.clear();
+        self.edit.redo_stack.clear();
+        self.edit.last_undo_kind = None;
+    }
+
+    /// 执行局部输入缓冲撤销（不代表应用级作品 Undo）。
+    pub fn undo(&mut self) -> bool {
+        if !self.can_undo() {
+            return false;
+        }
+        self.cancel_composition();
+        let Some(snapshot) = self.edit.undo_stack.pop() else {
+            return false;
+        };
+        let current = self.undo_snapshot();
+        if self.edit.redo_stack.len() >= MAX_UNDO_HISTORY {
+            self.edit.redo_stack.remove(0);
+        }
+        self.edit.redo_stack.push(current);
+        self.apply_undo_snapshot(snapshot);
+        true
+    }
+
+    /// 执行局部输入缓冲重做（不代表应用级作品 Redo）。
+    pub fn redo(&mut self) -> bool {
+        if !self.can_redo() {
+            return false;
+        }
+        self.cancel_composition();
+        let Some(snapshot) = self.edit.redo_stack.pop() else {
+            return false;
+        };
+        let current = self.undo_snapshot();
+        if self.edit.undo_stack.len() >= MAX_UNDO_HISTORY {
+            self.edit.undo_stack.remove(0);
+        }
+        self.edit.undo_stack.push(current);
+        self.apply_undo_snapshot(snapshot);
+        true
+    }
+
+    pub(super) fn undo_snapshot(&self) -> TextUndoSnapshot {
+        TextUndoSnapshot {
+            text: self.model.text.clone(),
+            cursor: self.edit.cursor,
+            selection_anchor: self.edit.selection_anchor,
+        }
+    }
+
+    pub(super) fn record_undo_before(&mut self, kind: TextUndoCoalesce) {
+        self.edit.redo_stack.clear();
+        if kind == TextUndoCoalesce::Boundary
+            || self.edit.last_undo_kind != Some(kind)
+            || self.edit.undo_stack.is_empty()
+        {
+            if self.edit.undo_stack.len() >= MAX_UNDO_HISTORY {
+                self.edit.undo_stack.remove(0);
+            }
+            let snapshot = self.undo_snapshot();
+            self.edit.undo_stack.push(snapshot);
+        }
+        self.edit.last_undo_kind = Some(kind);
+    }
+
+    pub(super) fn break_undo_coalesce(&mut self) {
+        self.edit.last_undo_kind = None;
+    }
+
+    fn apply_undo_snapshot(&mut self, snapshot: TextUndoSnapshot) {
+        self.model.text = snapshot.text;
+        self.edit.cursor = clamp_grapheme_index(&self.model.text, snapshot.cursor);
+        self.edit.selection_anchor = snapshot
+            .selection_anchor
+            .map(|anchor| clamp_grapheme_index(&self.model.text, anchor))
+            .filter(|&anchor| anchor != self.edit.cursor);
+        self.edit.edit_revision = self.edit.edit_revision.wrapping_add(1);
+        self.edit.last_undo_kind = None;
+        self.geometry.preferred_column = None;
+        self.geometry.caret_rect.set(None);
+        self.model.layout_dirty |= self.model.multiline;
+        self.model.dirty = true;
     }
 
     /// 在宿主切换前取消临时编辑。抑制只作用于会话仍聚焦期间的下一次实际失焦；
@@ -520,6 +639,7 @@ impl TextInput {
                 self.model.password_visible.set(false);
             }
             self.edit.edit_revision = self.edit.edit_revision.wrapping_add(1);
+            self.clear_undo_history();
             self.geometry.editing_geometry.borrow_mut().take();
             self.geometry.painted_geometry.borrow_mut().take();
             self.geometry.text_scroll.set(Vec2::ZERO);

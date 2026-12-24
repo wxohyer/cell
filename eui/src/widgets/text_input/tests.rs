@@ -1275,4 +1275,225 @@ mod clipboard_and_context_menu_tests {
             );
         });
     }
+
+    #[test]
+    fn local_undo_redo_coalesces_typing_respects_boundaries_and_resets_on_host_projection() {
+        let mut input = TextInput::new();
+        assert!(!input.can_undo());
+        assert!(!input.can_redo());
+
+        // Focus & type "ab" as two single-char inserts -> coalesced into one undo step
+        input.apply_event_state(
+            EventState {
+                focus: true,
+                text_edit: Some(TextEditState {
+                    insert: Some("a".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            0.0,
+            MotionTheme::default(),
+        );
+        input.apply_event_state(
+            EventState {
+                focus: true,
+                text_edit: Some(TextEditState {
+                    insert: Some("b".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            0.0,
+            MotionTheme::default(),
+        );
+        assert_eq!(input.text(), "ab");
+        assert!(input.can_undo());
+
+        // Navigate left breaks coalescing; inserting "X" creates a second step
+        input.apply_event_state(
+            EventState {
+                focus: true,
+                text_edit: Some(TextEditState {
+                    move_left: 1,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            0.0,
+            MotionTheme::default(),
+        );
+        input.apply_event_state(
+            EventState {
+                focus: true,
+                text_edit: Some(TextEditState {
+                    insert: Some("X".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            0.0,
+            MotionTheme::default(),
+        );
+        assert_eq!(input.text(), "aXb");
+
+        // Undo via UiCommand::Undo -> restores "ab" and emits ValueChanged
+        let out = input.apply_event_state(
+            EventState {
+                focus: true,
+                text_edit: Some(TextEditState {
+                    undo: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            0.0,
+            MotionTheme::default(),
+        );
+        assert_eq!(input.text(), "ab");
+        assert!(out.actions.iter().any(|a| {
+            a.kind == UiActionKind::ValueChanged && a.value == UiActionValue::Text("ab".into())
+        }));
+        assert!(input.can_redo());
+
+        // Same-value controlled echo must preserve undo/redo stacks
+        input.set_text("ab");
+        assert!(input.can_undo());
+        assert!(input.can_redo());
+
+        // Second undo restores ""
+        assert!(input.undo());
+        assert_eq!(input.text(), "");
+        assert!(!input.can_undo());
+
+        // Redo restores "ab", then "aXb"
+        assert!(input.redo());
+        assert_eq!(input.text(), "ab");
+        assert!(input.redo());
+        assert_eq!(input.text(), "aXb");
+        assert!(!input.can_redo());
+
+        // New edit after undo clears redo branch
+        assert!(input.undo());
+        assert_eq!(input.text(), "ab");
+        input.apply_event_state(
+            EventState {
+                focus: true,
+                text_edit: Some(TextEditState {
+                    insert: Some("!".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            0.0,
+            MotionTheme::default(),
+        );
+        assert!(!input.can_redo());
+
+        // Read-only and disabled block undo/redo
+        input.set_read_only(true);
+        assert!(!input.can_undo());
+        assert!(!input.undo());
+        input.set_read_only(false);
+        input.set_enabled(false);
+        assert!(!input.can_undo());
+        assert!(!input.undo());
+        input.set_enabled(true);
+        assert!(input.can_undo());
+
+        // Password switch and host projection clear history
+        input.set_password(true);
+        assert!(!input.can_undo());
+        input.set_password(false);
+        input.apply_event_state(
+            EventState {
+                focus: true,
+                text_edit: Some(TextEditState {
+                    insert: Some("hi".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            0.0,
+            MotionTheme::default(),
+        );
+        assert!(input.can_undo());
+        input.set_text("external");
+        assert!(!input.can_undo());
+
+        // Bounded stack respects MAX_UNDO_HISTORY
+        for idx in 0..(state::MAX_UNDO_HISTORY + 10) {
+            input.apply_event_state(
+                EventState {
+                    focus: true,
+                    text_edit: Some(TextEditState {
+                        insert: Some(format!("_{idx}")),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                0.0,
+                MotionTheme::default(),
+            );
+        }
+        assert!(input.edit.undo_stack.len() <= state::MAX_UNDO_HISTORY);
+    }
+
+    #[test]
+    fn local_undo_restores_cleared_text_and_handles_backspace_and_ui_command() {
+        let mut input = TextInput::new();
+        input.set_text("hello");
+        input.set_allow_clear(true);
+        let mut event = TextInputEvent::default();
+        input.activate_decoration(DecorationAction::Clear, &mut event);
+        assert!(event.cleared);
+        assert_eq!(input.text(), "");
+        assert!(input.undo());
+        assert_eq!(input.text(), "hello");
+
+        // Multi-backspace coalesces into one undo step
+        input.edit.cursor = input.text().len();
+        input.apply_event_state(
+            EventState {
+                focus: true,
+                text_edit: Some(TextEditState {
+                    backspace: 2,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            0.0,
+            MotionTheme::default(),
+        );
+        assert_eq!(input.text(), "hel");
+        assert!(input.undo());
+        assert_eq!(input.text(), "hello");
+
+        // Redo via UiCommand::Redo dispatched directly through EventContext
+        let id = input.id();
+        let path = [id];
+        let redo_ev = UiEvent {
+            kind: UiEventKind::Command(crate::widgets::widget::UiCommandEvent {
+                command: crate::UiCommand::Redo,
+                text: None,
+            }),
+            target: id,
+        };
+        let mut ctx = EventContext::new_for_scene(
+            UiEventPhase::Target,
+            id,
+            id,
+            &path,
+            Some(id),
+            false,
+            MotionTheme::default(),
+        );
+        input.handle_event_impl(&mut ctx, &redo_ev);
+        assert_eq!(input.text(), "hel");
+        let (propagation_stopped, output) = ctx.finish();
+        assert!(propagation_stopped);
+        assert!(output.actions.iter().any(|a| {
+            a.kind == UiActionKind::ValueChanged && a.value == UiActionValue::Text("hel".into())
+        }));
+    }
 }

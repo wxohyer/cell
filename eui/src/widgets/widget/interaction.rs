@@ -157,6 +157,14 @@ impl EventState {
                         paste: command.text.clone(),
                         ..TextEditState::default()
                     },
+                    UiCommand::Undo => TextEditState {
+                        undo: true,
+                        ..TextEditState::default()
+                    },
+                    UiCommand::Redo => TextEditState {
+                        redo: true,
+                        ..TextEditState::default()
+                    },
                 });
             }
             UiEventKind::Focus(focus) => {

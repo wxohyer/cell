@@ -90,6 +90,7 @@ impl TextInput {
         self.context_menu.as_context_menu()
     }
 
+    #[cfg(feature = "date-picker")]
     pub(crate) fn update_frame(
         &mut self,
         delta_seconds: f32,
@@ -99,6 +100,7 @@ impl TextInput {
         WidgetUpdate::default()
     }
 
+    #[cfg(any(test, feature = "date-picker"))]
     pub(crate) fn apply_event_state(
         &mut self,
         interaction: EventState,

@@ -46,10 +46,10 @@
                 <CollapseItem key="code-modal-basic" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
-                      <Label class="code-block" text="&lt;Modal id=&quot;my-modal&quot; open=&quot;false&quot; dismiss-on-background=&quot;true&quot; dismiss-on-escape=&quot;true&quot;&gt;&#10;  &lt;Frame class=&quot;modal-card&quot;&gt;...&lt;/Frame&gt;&#10;&lt;/Modal&gt;"/>
+                      <StudioCodeBlock lang="xml" text="&lt;Modal id=&quot;my-modal&quot; open=&quot;false&quot; dismiss-on-background=&quot;true&quot; dismiss-on-escape=&quot;true&quot;&gt;&#10;  &lt;Frame class=&quot;modal-card&quot;&gt;...&lt;/Frame&gt;&#10;&lt;/Modal&gt;"/>
                     </Tab>
                     <Tab key="rust" title="Rust">
-                      <Label class="code-block" text="if let Some(modal) = w.as_any_mut().downcast_mut::&lt;eui::Modal&gt;() {&#10;    modal.set_visible(true);&#10;}"/>
+                      <StudioCodeBlock lang="rust" text="if let Some(modal) = w.as_any_mut().downcast_mut::&lt;eui::Modal&gt;() {&#10;    modal.set_visible(true);&#10;}"/>
                     </Tab>
                   </TabView>
                 </CollapseItem>
@@ -78,10 +78,10 @@
                 <CollapseItem key="code-modal-locked" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
-                      <Label class="code-block" text="&lt;Modal id=&quot;locked-modal&quot; open=&quot;false&quot;&#10;       dismiss-on-background=&quot;false&quot;&#10;       dismiss-on-escape=&quot;false&quot;&gt;&#10;  &lt;Frame&gt;...&lt;/Frame&gt;&#10;&lt;/Modal&gt;"/>
+                      <StudioCodeBlock lang="xml" text="&lt;Modal id=&quot;locked-modal&quot; open=&quot;false&quot;&#10;       dismiss-on-background=&quot;false&quot;&#10;       dismiss-on-escape=&quot;false&quot;&gt;&#10;  &lt;Frame&gt;...&lt;/Frame&gt;&#10;&lt;/Modal&gt;"/>
                     </Tab>
                     <Tab key="rust" title="Rust">
-                      <Label class="code-block" text="// Esc 或背景点击关闭时会发出 UiActionKind::Dismissed"/>
+                      <StudioCodeBlock lang="rust" text="// Esc 或背景点击关闭时会发出 UiActionKind::Dismissed"/>
                     </Tab>
                   </TabView>
                 </CollapseItem>

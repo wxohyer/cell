@@ -651,4 +651,6 @@ fn export_visual_snapshots_for_review() {
     dump(&mut studio, "08_collapse_dark_after_light");
     assert!(studio.navigate_to_route("data-display/collapse-badge"));
     dump(&mut studio, "09_collapse_badge_page");
+    assert!(studio.navigate_to_route("labs/frame-effects"));
+    dump(&mut studio, "10_frame_effects_lab");
 }

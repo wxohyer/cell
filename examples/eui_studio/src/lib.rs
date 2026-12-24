@@ -1,3 +1,4 @@
+pub mod code_block;
 pub mod declarative_assemble;
 pub mod frame_effects_lab;
 pub mod pages;

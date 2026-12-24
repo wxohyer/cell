@@ -39,7 +39,7 @@
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
                 <CollapseItem key="code-bc" label="查看代码" extra="XML">
-                  <Label class="code-block" text="&lt;Breadcrumb id=&quot;bc&quot;&gt;&#10;  &lt;BreadcrumbItem key=&quot;home&quot; label=&quot;首页&quot;/&gt;&#10;  &lt;BreadcrumbItem key=&quot;docs&quot; label=&quot;组件文档&quot;/&gt;&#10;  &lt;BreadcrumbItem key=&quot;cur&quot; label=&quot;当前页&quot; enabled=&quot;false&quot;/&gt;&#10;&lt;/Breadcrumb&gt;"/>
+                  <StudioCodeBlock lang="xml" text="&lt;Breadcrumb id=&quot;bc&quot;&gt;&#10;  &lt;BreadcrumbItem key=&quot;home&quot; label=&quot;首页&quot;/&gt;&#10;  &lt;BreadcrumbItem key=&quot;docs&quot; label=&quot;组件文档&quot;/&gt;&#10;  &lt;BreadcrumbItem key=&quot;cur&quot; label=&quot;当前页&quot; enabled=&quot;false&quot;/&gt;&#10;&lt;/Breadcrumb&gt;"/>
                 </CollapseItem>
               </Collapse>
             </VBox>

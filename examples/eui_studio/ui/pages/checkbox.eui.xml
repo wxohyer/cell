@@ -54,10 +54,10 @@
                 <CollapseItem key="code-cb-basic" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
-                      <Label class="code-block" text="&lt;Checkbox text=&quot;启用实时热重载&quot; bind=&quot;opt.hotreload&quot;/&gt;&#10;&lt;Checkbox text=&quot;禁用已勾选&quot; checked=&quot;true&quot; disabled=&quot;true&quot;/&gt;"/>
+                      <StudioCodeBlock lang="xml" text="&lt;Checkbox text=&quot;启用实时热重载&quot; bind=&quot;opt.hotreload&quot;/&gt;&#10;&lt;Checkbox text=&quot;禁用已勾选&quot; checked=&quot;true&quot; disabled=&quot;true&quot;/&gt;"/>
                     </Tab>
                     <Tab key="rust" title="Rust">
-                      <Label class="code-block" text="// 勾选状态自动同步为 ViewModel 中的 UiValue::Bool"/>
+                      <StudioCodeBlock lang="rust" text="// 勾选状态自动同步为 ViewModel 中的 UiValue::Bool"/>
                     </Tab>
                   </TabView>
                 </CollapseItem>
@@ -90,10 +90,10 @@
                 <CollapseItem key="code-cb-all" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
-                      <Label class="code-block" text="&lt;Checkbox id=&quot;cb-all&quot; text=&quot;全选&quot; indeterminate=&quot;true&quot;/&gt;&#10;&lt;Checkbox text=&quot;macOS&quot; bind=&quot;target.macos&quot;/&gt;&#10;&lt;Checkbox text=&quot;WebGPU&quot; bind=&quot;target.web&quot;/&gt;"/>
+                      <StudioCodeBlock lang="xml" text="&lt;Checkbox id=&quot;cb-all&quot; text=&quot;全选&quot; indeterminate=&quot;true&quot;/&gt;&#10;&lt;Checkbox text=&quot;macOS&quot; bind=&quot;target.macos&quot;/&gt;&#10;&lt;Checkbox text=&quot;WebGPU&quot; bind=&quot;target.web&quot;/&gt;"/>
                     </Tab>
                     <Tab key="rust" title="Rust">
-                      <Label class="code-block" text="cb_all.set_checked(selected == total);&#10;cb_all.set_indeterminate(selected &gt; 0 &amp;&amp; selected &lt; total);"/>
+                      <StudioCodeBlock lang="rust" text="cb_all.set_checked(selected == total);&#10;cb_all.set_indeterminate(selected &gt; 0 &amp;&amp; selected &lt; total);"/>
                     </Tab>
                   </TabView>
                 </CollapseItem>

@@ -51,10 +51,10 @@
                   <CollapseItem key="code-btn-types" label="查看代码" extra="代码">
                     <TabView class="code-tabs" selected="0">
                       <Tab key="xml" title="XML">
-                        <Label class="code-block" text="&lt;Button type=&quot;primary&quot; text=&quot;保存项目&quot; on-click=&quot;save&quot;/&gt;&#10;&lt;Button type=&quot;default&quot; text=&quot;取消&quot;/&gt;&#10;&lt;Button type=&quot;dashed&quot; text=&quot;+ 添加节点&quot;/&gt;&#10;&lt;Button type=&quot;text&quot; text=&quot;查看文档&quot;/&gt;&#10;&lt;Button type=&quot;link&quot; text=&quot;跳转详情 →&quot;/&gt;"/>
+                        <StudioCodeBlock lang="xml" text="&lt;Button type=&quot;primary&quot; text=&quot;保存项目&quot; on-click=&quot;save&quot;/&gt;&#10;&lt;Button type=&quot;default&quot; text=&quot;取消&quot;/&gt;&#10;&lt;Button type=&quot;dashed&quot; text=&quot;+ 添加节点&quot;/&gt;&#10;&lt;Button type=&quot;text&quot; text=&quot;查看文档&quot;/&gt;&#10;&lt;Button type=&quot;link&quot; text=&quot;跳转详情 →&quot;/&gt;"/>
                       </Tab>
                       <Tab key="rust" title="Rust">
-                        <Label class="code-block" text="if action.kind == UiActionKind::Activated {&#10;    if let Some(cmd) = ui.command_for(action.source) {&#10;        handle_command(cmd);&#10;    }&#10;}"/>
+                        <StudioCodeBlock lang="rust" text="if action.kind == UiActionKind::Activated {&#10;    if let Some(cmd) = ui.command_for(action.source) {&#10;        handle_command(cmd);&#10;    }&#10;}"/>
                       </Tab>
                     </TabView>
                   </CollapseItem>
@@ -91,10 +91,10 @@
                   <CollapseItem key="code-btn-sizes" label="查看代码" extra="代码">
                     <TabView class="code-tabs" selected="0">
                       <Tab key="xml" title="XML">
-                        <Label class="code-block" text="&lt;Button type=&quot;primary&quot; size=&quot;small&quot; text=&quot;小按钮&quot;/&gt;&#10;&lt;Button type=&quot;primary&quot; size=&quot;large&quot; text=&quot;大按钮&quot;/&gt;&#10;&lt;Button type=&quot;default&quot; shape=&quot;round&quot; text=&quot;胶囊圆角&quot;/&gt;&#10;&lt;Button type=&quot;primary&quot; shape=&quot;circle&quot; icon-ref=&quot;cell/navigation/search&quot;/&gt;"/>
+                        <StudioCodeBlock lang="xml" text="&lt;Button type=&quot;primary&quot; size=&quot;small&quot; text=&quot;小按钮&quot;/&gt;&#10;&lt;Button type=&quot;primary&quot; size=&quot;large&quot; text=&quot;大按钮&quot;/&gt;&#10;&lt;Button type=&quot;default&quot; shape=&quot;round&quot; text=&quot;胶囊圆角&quot;/&gt;&#10;&lt;Button type=&quot;primary&quot; shape=&quot;circle&quot; icon-ref=&quot;cell/navigation/search&quot;/&gt;"/>
                       </Tab>
                       <Tab key="rust" title="Rust">
-                        <Label class="code-block" text="button.set_size(ButtonSize::Large);&#10;button.set_shape(ButtonShape::Round);"/>
+                        <StudioCodeBlock lang="rust" text="button.set_size(ButtonSize::Large);&#10;button.set_shape(ButtonShape::Round);"/>
                       </Tab>
                     </TabView>
                   </CollapseItem>
@@ -136,10 +136,10 @@
                   <CollapseItem key="code-btn-states" label="查看代码" extra="代码">
                     <TabView class="code-tabs" selected="0">
                       <Tab key="xml" title="XML">
-                        <Label class="code-block" text="&lt;Button type=&quot;primary&quot; danger=&quot;true&quot; text=&quot;删除节点&quot;/&gt;&#10;&lt;Button id=&quot;export-btn&quot; type=&quot;primary&quot; loading=&quot;true&quot; text=&quot;导出中…&quot;/&gt;&#10;&lt;Button type=&quot;default&quot; disabled=&quot;true&quot; text=&quot;已禁用&quot;/&gt;"/>
+                        <StudioCodeBlock lang="xml" text="&lt;Button type=&quot;primary&quot; danger=&quot;true&quot; text=&quot;删除节点&quot;/&gt;&#10;&lt;Button id=&quot;export-btn&quot; type=&quot;primary&quot; loading=&quot;true&quot; text=&quot;导出中…&quot;/&gt;&#10;&lt;Button type=&quot;default&quot; disabled=&quot;true&quot; text=&quot;已禁用&quot;/&gt;"/>
                       </Tab>
                       <Tab key="rust" title="Rust">
-                        <Label class="code-block" text="if let Some(btn) = w.as_any_mut().downcast_mut::&lt;eui::Button&gt;() {&#10;    btn.set_loading(true);&#10;}"/>
+                        <StudioCodeBlock lang="rust" text="if let Some(btn) = w.as_any_mut().downcast_mut::&lt;eui::Button&gt;() {&#10;    btn.set_loading(true);&#10;}"/>
                       </Tab>
                     </TabView>
                   </CollapseItem>
@@ -176,10 +176,10 @@
                   <CollapseItem key="code-btn-block" label="查看代码" extra="代码">
                     <TabView class="code-tabs" selected="0">
                       <Tab key="xml" title="XML">
-                        <Label class="code-block" text="&lt;Button type=&quot;primary&quot; icon-ref=&quot;cell/actions/add&quot; icon-placement=&quot;start&quot; text=&quot;新建场景&quot;/&gt;&#10;&lt;Button type=&quot;primary&quot; ghost=&quot;true&quot; text=&quot;幽灵描边&quot;/&gt;&#10;&lt;Button type=&quot;primary&quot; block=&quot;true&quot; text=&quot;发布课件产物&quot;/&gt;"/>
+                        <StudioCodeBlock lang="xml" text="&lt;Button type=&quot;primary&quot; icon-ref=&quot;cell/actions/add&quot; icon-placement=&quot;start&quot; text=&quot;新建场景&quot;/&gt;&#10;&lt;Button type=&quot;primary&quot; ghost=&quot;true&quot; text=&quot;幽灵描边&quot;/&gt;&#10;&lt;Button type=&quot;primary&quot; block=&quot;true&quot; text=&quot;发布课件产物&quot;/&gt;"/>
                       </Tab>
                       <Tab key="rust" title="Rust">
-                        <Label class="code-block" text="registry.register_pack(cell_icons::builtin::pack()?)?;"/>
+                        <StudioCodeBlock lang="rust" text="registry.register_pack(cell_icons::builtin::pack()?)?;"/>
                       </Tab>
                     </TabView>
                   </CollapseItem>

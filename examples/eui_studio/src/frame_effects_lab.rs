@@ -90,6 +90,18 @@ impl EffectId {
         }
     }
 
+    pub fn index(self) -> usize {
+        match self {
+            Self::DropShadow => 0,
+            Self::InnerShadow => 1,
+            Self::LayerBlur => 2,
+            Self::BackgroundBlur => 3,
+            Self::Glass => 4,
+            Self::Noise => 5,
+            Self::Texture => 6,
+        }
+    }
+
     pub fn cost_label(self) -> &'static str {
         match self {
             Self::DropShadow | Self::InnerShadow | Self::Noise => "GPU 低",
@@ -827,59 +839,314 @@ impl FrameEffectsState {
         }
     }
 
-    /// 同步 ViewModel 给右侧动态检查器、状态文字与实时 XML 代码框。
+    /// 同步 ViewModel 给左侧开关、右侧 7 套独立参数面板、状态文字与实时 XML 代码框。
     pub fn sync_view_model(&self, vm: &mut std::collections::BTreeMap<String, UiValue>) {
         let sel = self.selected;
-        let sliders = self.inspector_sliders();
         vm.insert(
             "demo.fx.active_count".into(),
-            UiValue::Text(format!("{} / 7 开启", self.active_count())),
+            UiValue::Text(format!("{} 开启", self.active_count())),
         );
-        vm.insert(
-            "demo.fx.insp_title".into(),
-            UiValue::Text(format!("{} · {}", sel.name_zh(), sel.name_en())),
-        );
+        vm.insert("demo.fx.insp_title".into(), UiValue::Text(sel.name_zh().into()));
         vm.insert(
             "demo.fx.insp_sub".into(),
             UiValue::Text(match sel.mutex_with() {
-                Some(other) => format!("{} · 与{}互斥", sel.cost_label(), other.name_zh()),
-                None => format!("{} · 可与其他特效自由叠加", sel.cost_label()),
+                Some(other) => format!("{} · 与{}互斥", sel.name_en(), other.name_zh()),
+                None => format!("{} · {}", sel.name_en(), sel.cost_label()),
             }),
         );
+        vm.insert("demo.fx.insp_tip".into(), UiValue::Text(sel.tip().to_owned()));
+        vm.insert("demo.fx.insp_enabled".into(), UiValue::Bool(self.is_enabled(sel)));
+
+        // 7 个左侧栈行开关
+        vm.insert("demo.fx.en_drop_shadow".into(), UiValue::Bool(self.drop_shadow.enabled));
+        vm.insert("demo.fx.en_inner_shadow".into(), UiValue::Bool(self.inner_shadow.enabled));
+        vm.insert("demo.fx.en_layer_blur".into(), UiValue::Bool(self.layer_blur.enabled));
         vm.insert(
-            "demo.fx.insp_tip".into(),
-            UiValue::Text(sel.tip().to_owned()),
+            "demo.fx.en_background_blur".into(),
+            UiValue::Bool(self.background_blur.enabled),
         );
+        vm.insert("demo.fx.en_glass".into(), UiValue::Bool(self.glass.enabled));
+        vm.insert("demo.fx.en_noise".into(), UiValue::Bool(self.noise.enabled));
+        vm.insert("demo.fx.en_texture".into(), UiValue::Bool(self.texture.enabled));
+
+        // 0: DropShadow
+        let d = self.drop_shadow;
+        vm.insert("demo.fx.ds_x".into(), UiValue::Number(d.x as f64));
+        vm.insert("demo.fx.ds_x_val".into(), UiValue::Text(format!("{:.0}px", d.x)));
+        vm.insert("demo.fx.ds_y".into(), UiValue::Number(d.y as f64));
+        vm.insert("demo.fx.ds_y_val".into(), UiValue::Text(format!("{:.0}px", d.y)));
+        vm.insert("demo.fx.ds_blur".into(), UiValue::Number(d.blur as f64));
+        vm.insert("demo.fx.ds_blur_val".into(), UiValue::Text(format!("{:.0}px", d.blur)));
+        vm.insert("demo.fx.ds_spread".into(), UiValue::Number(d.spread as f64));
+        vm.insert("demo.fx.ds_spread_val".into(), UiValue::Text(format!("{:.0}px", d.spread)));
+        vm.insert("demo.fx.ds_alpha".into(), UiValue::Number((d.opacity * 100.0).round() as f64));
         vm.insert(
-            "demo.fx.insp_enabled".into(),
-            UiValue::Bool(self.is_enabled(sel)),
+            "demo.fx.ds_alpha_val".into(),
+            UiValue::Text(format!("{:.0}%", d.opacity * 100.0)),
         );
-        vm.insert("demo.fx.p1_label".into(), UiValue::Text(sliders[0].0.into()));
-        vm.insert("demo.fx.p1_val".into(), UiValue::Text(sliders[0].2.clone()));
-        vm.insert("demo.fx.p1".into(), UiValue::Number(sliders[0].1));
-        vm.insert("demo.fx.p2_label".into(), UiValue::Text(sliders[1].0.into()));
-        vm.insert("demo.fx.p2_val".into(), UiValue::Text(sliders[1].2.clone()));
-        vm.insert("demo.fx.p2".into(), UiValue::Number(sliders[1].1));
-        vm.insert("demo.fx.p3_label".into(), UiValue::Text(sliders[2].0.into()));
-        vm.insert("demo.fx.p3_val".into(), UiValue::Text(sliders[2].2.clone()));
-        vm.insert("demo.fx.p3".into(), UiValue::Number(sliders[2].1));
+        vm.insert("demo.fx.show_behind".into(), UiValue::Bool(d.show_behind));
+
+        // 1: InnerShadow
+        let s = self.inner_shadow;
+        vm.insert("demo.fx.is_x".into(), UiValue::Number(s.x as f64));
+        vm.insert("demo.fx.is_x_val".into(), UiValue::Text(format!("{:.0}px", s.x)));
+        vm.insert("demo.fx.is_y".into(), UiValue::Number(s.y as f64));
+        vm.insert("demo.fx.is_y_val".into(), UiValue::Text(format!("{:.0}px", s.y)));
+        vm.insert("demo.fx.is_blur".into(), UiValue::Number(s.blur as f64));
+        vm.insert("demo.fx.is_blur_val".into(), UiValue::Text(format!("{:.0}px", s.blur)));
+        vm.insert("demo.fx.is_spread".into(), UiValue::Number(s.spread as f64));
+        vm.insert("demo.fx.is_spread_val".into(), UiValue::Text(format!("{:.0}px", s.spread)));
+        vm.insert("demo.fx.is_alpha".into(), UiValue::Number((s.opacity * 100.0).round() as f64));
+        vm.insert(
+            "demo.fx.is_alpha_val".into(),
+            UiValue::Text(format!("{:.0}%", s.opacity * 100.0)),
+        );
+
+        // 2: LayerBlur
+        let lb = self.layer_blur;
+        vm.insert("demo.fx.lb_r".into(), UiValue::Number(lb.radius as f64));
+        vm.insert("demo.fx.lb_r_val".into(), UiValue::Text(format!("{:.0}px", lb.radius)));
+        vm.insert("demo.fx.lb_start".into(), UiValue::Number(lb.start as f64));
+        vm.insert("demo.fx.lb_start_val".into(), UiValue::Text(format!("{:.0}px", lb.start)));
+        vm.insert("demo.fx.lb_end".into(), UiValue::Number(lb.end as f64));
+        vm.insert("demo.fx.lb_end_val".into(), UiValue::Text(format!("{:.0}px", lb.end)));
+        vm.insert("demo.fx.lb_angle".into(), UiValue::Number(lb.angle as f64));
+        vm.insert("demo.fx.lb_angle_val".into(), UiValue::Text(format!("{:.0}°", lb.angle)));
+
+        // 3: BackgroundBlur
+        let bb = self.background_blur;
+        vm.insert("demo.fx.bb_r".into(), UiValue::Number(bb.radius as f64));
+        vm.insert("demo.fx.bb_r_val".into(), UiValue::Text(format!("{:.0}px", bb.radius)));
+        vm.insert("demo.fx.bb_start".into(), UiValue::Number(bb.start as f64));
+        vm.insert("demo.fx.bb_start_val".into(), UiValue::Text(format!("{:.0}px", bb.start)));
+        vm.insert("demo.fx.bb_end".into(), UiValue::Number(bb.end as f64));
+        vm.insert("demo.fx.bb_end_val".into(), UiValue::Text(format!("{:.0}px", bb.end)));
+        vm.insert("demo.fx.bb_angle".into(), UiValue::Number(bb.angle as f64));
+        vm.insert("demo.fx.bb_angle_val".into(), UiValue::Text(format!("{:.0}°", bb.angle)));
+        vm.insert("demo.fx.bb_sat".into(), UiValue::Number((bb.saturation * 100.0).round() as f64));
+        vm.insert(
+            "demo.fx.bb_sat_val".into(),
+            UiValue::Text(format!("{:.0}%", bb.saturation * 100.0)),
+        );
+
+        // 4: Glass
+        let gl = self.glass;
+        vm.insert("demo.fx.gl_ref".into(), UiValue::Number((gl.refraction * 100.0).round() as f64));
+        vm.insert("demo.fx.gl_ref_val".into(), UiValue::Text(format!("{:.0}%", gl.refraction * 100.0)));
+        vm.insert("demo.fx.gl_dep".into(), UiValue::Number((gl.depth * 100.0).round() as f64));
+        vm.insert("demo.fx.gl_dep_val".into(), UiValue::Text(format!("{:.0}%", gl.depth * 100.0)));
+        vm.insert("demo.fx.gl_disp".into(), UiValue::Number((gl.dispersion * 100.0).round() as f64));
+        vm.insert("demo.fx.gl_disp_val".into(), UiValue::Text(format!("{:.0}%", gl.dispersion * 100.0)));
+        vm.insert("demo.fx.gl_frost".into(), UiValue::Number((gl.frost * 100.0).round() as f64));
+        vm.insert("demo.fx.gl_frost_val".into(), UiValue::Text(format!("{:.0}%", gl.frost * 100.0)));
+        vm.insert("demo.fx.gl_angle".into(), UiValue::Number(gl.angle as f64));
+        vm.insert("demo.fx.gl_angle_val".into(), UiValue::Text(format!("{:.0}°", gl.angle)));
+
+        // 5: Noise
+        let ns = self.noise;
+        vm.insert("demo.fx.ns_size".into(), UiValue::Number(ns.size as f64));
+        vm.insert("demo.fx.ns_size_val".into(), UiValue::Text(format!("{:.0}px", ns.size)));
+        vm.insert("demo.fx.ns_op".into(), UiValue::Number((ns.opacity * 100.0).round() as f64));
+        vm.insert("demo.fx.ns_op_val".into(), UiValue::Text(format!("{:.0}%", ns.opacity * 100.0)));
+
+        // 6: Texture
+        let tx = self.texture;
+        vm.insert("demo.fx.tx_scale".into(), UiValue::Number((tx.scale * 100.0).round() as f64));
+        vm.insert("demo.fx.tx_scale_val".into(), UiValue::Text(format!("{:.0}%", tx.scale * 100.0)));
+        vm.insert("demo.fx.tx_rough".into(), UiValue::Number((tx.roughness * 100.0).round() as f64));
+        vm.insert(
+            "demo.fx.tx_rough_val".into(),
+            UiValue::Text(format!("{:.0}%", tx.roughness * 100.0)),
+        );
+        vm.insert("demo.fx.tx_op".into(), UiValue::Number((tx.opacity * 100.0).round() as f64));
+        vm.insert("demo.fx.tx_op_val".into(), UiValue::Text(format!("{:.0}%", tx.opacity * 100.0)));
+
+        // 外观与实时 XML
         vm.insert(
             "demo.fx.fill_opacity".into(),
-            UiValue::Number((self.fill_opacity * 100.0) as f64),
+            UiValue::Number((self.fill_opacity * 100.0).round() as f64),
         );
         vm.insert(
             "demo.fx.fill_opacity_val".into(),
             UiValue::Text(format!("{:.0}%", self.fill_opacity * 100.0)),
         );
         vm.insert("demo.fx.stroke".into(), UiValue::Bool(self.stroke));
-        vm.insert(
-            "demo.fx.show_behind".into(),
-            UiValue::Bool(self.drop_shadow.show_behind),
+        vm.insert("demo.fx.xml_snippet".into(), UiValue::Text(self.to_xml_snippet()));
+    }
+
+    /// 从 ViewModel 回读所有开关与滑块变动，返回 `(dirty, optional_mutex_warning)`。
+    pub fn pull_from_view_model(
+        &mut self,
+        vm: &std::collections::BTreeMap<String, UiValue>,
+    ) -> (bool, Option<String>) {
+        let mut dirty = false;
+        let mut warning = None;
+        let get_bool = |k: &str| match vm.get(k) {
+            Some(UiValue::Bool(v)) => Some(*v),
+            _ => None,
+        };
+        let get_num = |k: &str| match vm.get(k) {
+            Some(UiValue::Number(v)) => Some(*v as f32),
+            _ => None,
+        };
+
+        // 检查左侧 7 个行内开关（先于右侧主开关，避免互相覆盖）
+        let row_keys = [
+            (EffectId::DropShadow, "demo.fx.en_drop_shadow"),
+            (EffectId::InnerShadow, "demo.fx.en_inner_shadow"),
+            (EffectId::LayerBlur, "demo.fx.en_layer_blur"),
+            (EffectId::BackgroundBlur, "demo.fx.en_background_blur"),
+            (EffectId::Glass, "demo.fx.en_glass"),
+            (EffectId::Noise, "demo.fx.en_noise"),
+            (EffectId::Texture, "demo.fx.en_texture"),
+        ];
+        let mut row_toggled_selected = false;
+        for (id, key) in row_keys {
+            if let Some(v) = get_bool(key)
+                && v != self.is_enabled(id)
+            {
+                if id == self.selected {
+                    row_toggled_selected = true;
+                }
+                if let Some(msg) = self.set_enabled(id, v) {
+                    warning = Some(msg);
+                }
+                dirty = true;
+            }
+        }
+        // 右侧主开关
+        if !row_toggled_selected
+            && let Some(v) = get_bool("demo.fx.insp_enabled")
+            && v != self.is_enabled(self.selected)
+        {
+            if let Some(msg) = self.set_enabled(self.selected, v) {
+                warning = Some(msg);
+            }
+            dirty = true;
+        }
+
+        // 各特效参数回读
+        let sync_f = |target: &mut f32, val: Option<f32>, eps: f32| -> bool {
+            if let Some(v) = val
+                && (*target - v).abs() > eps
+            {
+                *target = v;
+                return true;
+            }
+            false
+        };
+        dirty |= sync_f(&mut self.drop_shadow.x, get_num("demo.fx.ds_x"), 0.05);
+        dirty |= sync_f(&mut self.drop_shadow.y, get_num("demo.fx.ds_y"), 0.05);
+        dirty |= sync_f(&mut self.drop_shadow.blur, get_num("demo.fx.ds_blur"), 0.05);
+        dirty |= sync_f(&mut self.drop_shadow.spread, get_num("demo.fx.ds_spread"), 0.05);
+        dirty |= sync_f(
+            &mut self.drop_shadow.opacity,
+            get_num("demo.fx.ds_alpha").map(|v| (v / 100.0).clamp(0.0, 1.0)),
+            0.004,
         );
-        vm.insert(
-            "demo.fx.xml_snippet".into(),
-            UiValue::Text(self.to_xml_snippet()),
+        if let Some(sb) = get_bool("demo.fx.show_behind")
+            && sb != self.drop_shadow.show_behind
+        {
+            self.drop_shadow.show_behind = sb;
+            dirty = true;
+        }
+
+        dirty |= sync_f(&mut self.inner_shadow.x, get_num("demo.fx.is_x"), 0.05);
+        dirty |= sync_f(&mut self.inner_shadow.y, get_num("demo.fx.is_y"), 0.05);
+        dirty |= sync_f(&mut self.inner_shadow.blur, get_num("demo.fx.is_blur"), 0.05);
+        dirty |= sync_f(&mut self.inner_shadow.spread, get_num("demo.fx.is_spread"), 0.05);
+        dirty |= sync_f(
+            &mut self.inner_shadow.opacity,
+            get_num("demo.fx.is_alpha").map(|v| (v / 100.0).clamp(0.0, 1.0)),
+            0.004,
         );
+
+        dirty |= sync_f(&mut self.layer_blur.radius, get_num("demo.fx.lb_r"), 0.05);
+        dirty |= sync_f(&mut self.layer_blur.start, get_num("demo.fx.lb_start"), 0.05);
+        dirty |= sync_f(&mut self.layer_blur.end, get_num("demo.fx.lb_end"), 0.05);
+        dirty |= sync_f(&mut self.layer_blur.angle, get_num("demo.fx.lb_angle"), 0.05);
+
+        dirty |= sync_f(&mut self.background_blur.radius, get_num("demo.fx.bb_r"), 0.05);
+        dirty |= sync_f(&mut self.background_blur.start, get_num("demo.fx.bb_start"), 0.05);
+        dirty |= sync_f(&mut self.background_blur.end, get_num("demo.fx.bb_end"), 0.05);
+        dirty |= sync_f(&mut self.background_blur.angle, get_num("demo.fx.bb_angle"), 0.05);
+        dirty |= sync_f(
+            &mut self.background_blur.saturation,
+            get_num("demo.fx.bb_sat").map(|v| (v / 100.0).clamp(0.0, 2.5)),
+            0.008,
+        );
+
+        dirty |= sync_f(
+            &mut self.glass.refraction,
+            get_num("demo.fx.gl_ref").map(|v| (v / 100.0).clamp(0.0, 1.0)),
+            0.004,
+        );
+        dirty |= sync_f(
+            &mut self.glass.depth,
+            get_num("demo.fx.gl_dep").map(|v| (v / 100.0).clamp(0.0, 1.0)),
+            0.004,
+        );
+        dirty |= sync_f(
+            &mut self.glass.dispersion,
+            get_num("demo.fx.gl_disp").map(|v| (v / 100.0).clamp(0.0, 1.0)),
+            0.004,
+        );
+        dirty |= sync_f(
+            &mut self.glass.frost,
+            get_num("demo.fx.gl_frost").map(|v| (v / 100.0).clamp(0.0, 1.0)),
+            0.004,
+        );
+        dirty |= sync_f(&mut self.glass.angle, get_num("demo.fx.gl_angle"), 0.05);
+
+        dirty |= sync_f(&mut self.noise.size, get_num("demo.fx.ns_size"), 0.05);
+        dirty |= sync_f(
+            &mut self.noise.opacity,
+            get_num("demo.fx.ns_op").map(|v| (v / 100.0).clamp(0.0, 1.0)),
+            0.004,
+        );
+
+        dirty |= sync_f(
+            &mut self.texture.scale,
+            get_num("demo.fx.tx_scale").map(|v| (v / 100.0).clamp(0.4, 3.0)),
+            0.008,
+        );
+        dirty |= sync_f(
+            &mut self.texture.roughness,
+            get_num("demo.fx.tx_rough").map(|v| (v / 100.0).clamp(0.0, 1.0)),
+            0.004,
+        );
+        dirty |= sync_f(
+            &mut self.texture.opacity,
+            get_num("demo.fx.tx_op").map(|v| (v / 100.0).clamp(0.0, 1.0)),
+            0.004,
+        );
+
+        dirty |= sync_f(
+            &mut self.fill_opacity,
+            get_num("demo.fx.fill_opacity").map(|v| (v / 100.0).clamp(0.0, 1.0)),
+            0.004,
+        );
+        if let Some(st) = get_bool("demo.fx.stroke")
+            && st != self.stroke
+        {
+            self.stroke = st;
+            dirty = true;
+        }
+        (dirty, warning)
+    }
+
+    pub fn active_summary(&self) -> String {
+        let mut names = Vec::new();
+        for id in EFFECT_ORDER {
+            if self.is_enabled(id) {
+                names.push(id.name_en());
+            }
+        }
+        if names.is_empty() {
+            "No Active Effects".to_owned()
+        } else {
+            names.join(" + ")
+        }
     }
 }
 
@@ -921,19 +1188,130 @@ impl StudioFrameEffectsStage {
     }
 
     fn overview_card_rect(&self, index: usize) -> Rect {
-        let pad = 18.0;
-        let gap = 14.0;
-        let cols = 4usize;
+        let pad = 22.0;
+        let gap = 16.0;
+        let cols = if self.bounds.width() >= 900.0 { 4usize } else { 3usize };
         let inner_w = (self.bounds.width() - pad * 2.0).max(200.0);
-        let cw = (inner_w - gap * (cols as f32 - 1.0)) / cols as f32;
-        let ch = 152.0;
+        let cw = ((inner_w - gap * (cols as f32 - 1.0)) / cols as f32).min(256.0);
+        let grid_w = cw * cols as f32 + gap * (cols as f32 - 1.0);
+        let start_x = self.bounds.min.x + (self.bounds.width() - grid_w) * 0.5;
+        let ch = 146.0;
         let col = index % cols;
         let row = index / cols;
         let min = Vec2::new(
-            self.bounds.min.x + pad + col as f32 * (cw + gap),
-            self.bounds.min.y + 38.0 + row as f32 * (ch + 44.0),
+            start_x + col as f32 * (cw + gap),
+            self.bounds.min.y + 62.0 + row as f32 * (ch + 52.0),
         );
         Rect::from_min_max(min, min + Vec2::new(cw, ch))
+    }
+
+    fn top_hud_scene_chip_rects(&self) -> [(LabScene, Rect); 3] {
+        let y0 = self.bounds.min.y + 14.0;
+        let h = 24.0;
+        let x0 = self.bounds.min.x + 54.0;
+        [
+            (LabScene::Prism, Rect::from_min_max(Vec2::new(x0, y0), Vec2::new(x0 + 78.0, y0 + h))),
+            (
+                LabScene::Aurora,
+                Rect::from_min_max(Vec2::new(x0 + 82.0, y0), Vec2::new(x0 + 168.0, y0 + h)),
+            ),
+            (
+                LabScene::Optics,
+                Rect::from_min_max(Vec2::new(x0 + 172.0, y0), Vec2::new(x0 + 258.0, y0 + h)),
+            ),
+        ]
+    }
+
+    fn top_hud_center_rect(&self) -> Rect {
+        let y0 = self.bounds.min.y + 14.0;
+        let h = 24.0;
+        let x1 = self.bounds.max.x - 18.0;
+        Rect::from_min_max(Vec2::new(x1 - 48.0, y0), Vec2::new(x1, y0 + h))
+    }
+
+    fn draw_top_hud(&self, renderer: &mut Renderer, rect: Rect) {
+        let pill_h = 32.0;
+        let left_pill = Rect::from_min_max(
+            Vec2::new(rect.min.x + 14.0, rect.min.y + 10.0),
+            Vec2::new(rect.min.x + 320.0, rect.min.y + 10.0 + pill_h),
+        );
+        renderer.draw_rounded_rect(
+            left_pill,
+            CornerRadii::same(16.0),
+            Some(Color32::from_rgba_unmultiplied(24, 24, 28, 214)),
+            Some(StrokeStyle::new(Color32::from_rgba_unmultiplied(255, 255, 255, 34), 1.0)),
+        );
+        renderer.draw_text(
+            Vec2::new(left_pill.min.x + 12.0, left_pill.min.y + 9.0),
+            "背景",
+            Color32::from_rgb(0xa1, 0xa1, 0xaa),
+            11.0,
+            None,
+        );
+        let swatches = [
+            (LabScene::Prism, "棱镜霓虹", Color32::from_rgb(0xec, 0x48, 0x99)),
+            (LabScene::Aurora, "极光亮网格", Color32::from_rgb(0x10, 0xb9, 0x81)),
+            (LabScene::Optics, "赛博光学靶", Color32::from_rgb(0x3b, 0x82, 0xf6)),
+        ];
+        for ((scene, chip_rect), (_, label, dot_col)) in
+            self.top_hud_scene_chip_rects().into_iter().zip(swatches)
+        {
+            let active = self.state.scene == scene;
+            if active {
+                renderer.draw_rounded_rect(
+                    chip_rect,
+                    CornerRadii::same(12.0),
+                    Some(Color32::from_rgba_unmultiplied(255, 255, 255, 44)),
+                    None,
+                );
+            }
+            renderer.draw_circle(
+                Vec2::new(chip_rect.min.x + 11.0, chip_rect.min.y + 12.0),
+                4.2,
+                Some(dot_col),
+                Some(StrokeStyle::new(Color32::from_rgba_unmultiplied(255, 255, 255, 110), 1.0)),
+            );
+            renderer.draw_text(
+                Vec2::new(chip_rect.min.x + 20.0, chip_rect.min.y + 5.0),
+                label,
+                if active { Color32::white() } else { Color32::from_rgb(0xc4, 0xc4, 0xcc) },
+                11.0,
+                None,
+            );
+        }
+
+        // Right floating quick pill (Opacity readout + Center button)
+        let center_rect = self.top_hud_center_rect();
+        let right_pill = Rect::from_min_max(
+            Vec2::new(center_rect.min.x - 86.0, rect.min.y + 10.0),
+            Vec2::new(rect.max.x - 14.0, rect.min.y + 10.0 + pill_h),
+        );
+        renderer.draw_rounded_rect(
+            right_pill,
+            CornerRadii::same(16.0),
+            Some(Color32::from_rgba_unmultiplied(24, 24, 28, 214)),
+            Some(StrokeStyle::new(Color32::from_rgba_unmultiplied(255, 255, 255, 34), 1.0)),
+        );
+        renderer.draw_text(
+            Vec2::new(right_pill.min.x + 12.0, right_pill.min.y + 9.0),
+            &format!("填充 {:.0}%", self.state.fill_opacity * 100.0),
+            Color32::from_rgb(0xd4, 0xd4, 0xdc),
+            11.0,
+            None,
+        );
+        renderer.draw_rounded_rect(
+            center_rect,
+            CornerRadii::same(12.0),
+            Some(Color32::from_rgba_unmultiplied(255, 255, 255, 26)),
+            None,
+        );
+        renderer.draw_text(
+            Vec2::new(center_rect.min.x + 12.0, center_rect.min.y + 5.0),
+            "居中",
+            Color32::white(),
+            11.0,
+            None,
+        );
     }
 
     fn draw_background_scene(&self, renderer: &mut Renderer, rect: Rect) {
@@ -1251,32 +1629,91 @@ impl StudioFrameEffectsStage {
                 );
             }
             LabShape::Card => {
+                // Top-left 40x40 rounded emblem with geometric 4-point star
+                let emblem = Rect::from_min_max(
+                    card.min + Vec2::new(24.0, 20.0),
+                    card.min + Vec2::new(64.0, 60.0),
+                );
+                renderer.draw_rounded_rect(
+                    emblem,
+                    CornerRadii::same(12.0),
+                    Some(Color32::from_rgba_unmultiplied(255, 255, 255, 224)),
+                    None,
+                );
+                let ec = (emblem.min + emblem.max) * 0.5;
+                let star = [
+                    ec + Vec2::new(0.0, -10.0),
+                    ec + Vec2::new(3.2, -3.2),
+                    ec + Vec2::new(10.0, 0.0),
+                    ec + Vec2::new(3.2, 3.2),
+                    ec + Vec2::new(0.0, 10.0),
+                    ec + Vec2::new(-3.2, 3.2),
+                    ec + Vec2::new(-10.0, 0.0),
+                    ec + Vec2::new(-3.2, -3.2),
+                ];
+                renderer.draw_polygon(&star, Some(Color32::from_rgb(0x0f, 0x17, 0x2a)), None);
+
+                // Top-right pill tag ("OPTICAL UI")
+                let tag_rect = Rect::from_min_max(
+                    Vec2::new(card.max.x - 102.0, card.min.y + 28.0),
+                    Vec2::new(card.max.x - 24.0, card.min.y + 50.0),
+                );
+                renderer.draw_rounded_rect(
+                    tag_rect,
+                    CornerRadii::same(11.0),
+                    Some(Color32::from_rgba_unmultiplied(255, 255, 255, 46)),
+                    Some(StrokeStyle::new(
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 72),
+                        1.0,
+                    )),
+                );
                 renderer.draw_text(
-                    card.min + Vec2::new(24.0, 22.0),
-                    "FRAME EFFECTS LAB",
-                    Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 170),
+                    tag_rect.min + Vec2::new(11.0, 5.0),
+                    "OPTICAL UI",
+                    text_col,
                     10.0,
                     None,
                 );
+
+                // Title & subtitle
                 renderer.draw_text(
-                    card.min + Vec2::new(24.0, 68.0),
+                    card.min + Vec2::new(24.0, 74.0),
                     title,
                     text_col,
-                    26.0,
+                    22.0,
                     None,
                 );
                 renderer.draw_text(
                     card.min + Vec2::new(24.0, 108.0),
-                    "拖动卡片穿过文字与色块，观察实时折射与阴影挖空。",
-                    Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 215),
-                    12.0,
+                    "拖动卡片穿过文字与色块，观察实时折射、色散与阴影遮罩。",
+                    Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 220),
+                    11.5,
                     Some(card.width() - 48.0),
                 );
+
+                // Bottom hairline divider + monospace metadata row
+                let div_y = card.max.y - 38.0;
+                renderer.draw_rect(
+                    Rect::from_min_max(
+                        Vec2::new(card.min.x + 24.0, div_y),
+                        Vec2::new(card.max.x - 24.0, div_y + 1.0),
+                    ),
+                    Some(Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 58)),
+                    None,
+                );
+                let summary = s.active_summary();
                 renderer.draw_text(
-                    card.min + Vec2::new(24.0, 162.0),
-                    &format!("{} / 7 Effects Active", s.active_count()),
-                    Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 180),
-                    11.0,
+                    Vec2::new(card.min.x + 24.0, div_y + 10.0),
+                    &summary,
+                    Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 205),
+                    10.5,
+                    Some(card.width() - 122.0),
+                );
+                renderer.draw_text(
+                    Vec2::new(card.max.x - 86.0, div_y + 10.0),
+                    "Cell Spec",
+                    Color32::from_rgba_unmultiplied(text_col.r(), text_col.g(), text_col.b(), 175),
+                    10.5,
                     None,
                 );
             }
@@ -1461,7 +1898,11 @@ impl Widget for StudioFrameEffectsStage {
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         let width = max_size.x.max(320.0);
-        let height = 460.0;
+        let height = if max_size.y.is_finite() && max_size.y > 160.0 {
+            max_size.y
+        } else {
+            640.0
+        };
         let rect = Rect::from_min_max(origin, origin + Vec2::new(width, height));
         if self.bounds != rect {
             self.bounds = rect;
@@ -1482,44 +1923,82 @@ impl Widget for StudioFrameEffectsStage {
             LabView::Single => self.draw_single_stage(renderer, rect),
             LabView::Overview => self.draw_overview_stage(renderer, rect),
         }
-        // Bottom HUD: GPU Cost Pill + Tip
-        let hud = Rect::from_min_max(
-            Vec2::new(rect.min.x + 12.0, rect.max.y - 38.0),
-            Vec2::new(rect.max.x - 12.0, rect.max.y - 10.0),
+        // Top floating Scene & Quick Action HUD
+        self.draw_top_hud(renderer, rect);
+
+        // Bottom HUD: GPU Cost Badge Card (left) + Drag Hint Pill (right)
+        let hud_y1 = rect.max.y - 12.0;
+        let hud_y0 = hud_y1 - 36.0;
+        let hint_w = if self.state.view == LabView::Overview { 176.0 } else { 190.0 };
+        let hint_rect = Rect::from_min_max(
+            Vec2::new(rect.max.x - 14.0 - hint_w, hud_y0 + 3.0),
+            Vec2::new(rect.max.x - 14.0, hud_y1 - 3.0),
+        );
+        let gpu_max_x = (hint_rect.min.x - 10.0).max(rect.min.x + 200.0);
+        let gpu_rect = Rect::from_min_max(
+            Vec2::new(rect.min.x + 14.0, hud_y0),
+            Vec2::new(gpu_max_x.min(rect.min.x + 580.0), hud_y1),
         );
         renderer.draw_rounded_rect(
-            hud,
-            CornerRadii::same(8.0),
-            Some(Color32::from_rgba_unmultiplied(16, 18, 24, 215)),
+            gpu_rect,
+            CornerRadii::same(10.0),
+            Some(Color32::from_rgba_unmultiplied(20, 20, 24, 220)),
             Some(StrokeStyle::new(Color32::from_rgba_unmultiplied(255, 255, 255, 34), 1.0)),
         );
         let sel = self.state.selected;
+        let cost_col = sel.cost_color();
+        let pill_rect = Rect::from_min_max(
+            gpu_rect.min + Vec2::new(8.0, 7.0),
+            gpu_rect.min + Vec2::new(66.0, 29.0),
+        );
+        renderer.draw_rounded_rect(
+            pill_rect,
+            CornerRadii::same(11.0),
+            Some(Color32::from_rgba_unmultiplied(cost_col.r(), cost_col.g(), cost_col.b(), 38)),
+            Some(StrokeStyle::new(
+                Color32::from_rgba_unmultiplied(cost_col.r(), cost_col.g(), cost_col.b(), 98),
+                1.0,
+            )),
+        );
         renderer.draw_text(
-            hud.min + Vec2::new(10.0, 7.0),
+            pill_rect.min + Vec2::new(9.0, 4.0),
             sel.cost_label(),
-            sel.cost_color(),
-            11.0,
+            cost_col,
+            10.5,
             None,
         );
         renderer.draw_text(
-            hud.min + Vec2::new(72.0, 7.0),
+            gpu_rect.min + Vec2::new(76.0, 11.0),
             if self.state.view == LabView::Overview {
-                "7 种特效实时同屏对照 · 点击任意卡片进入单卡调参"
+                "7 种官方特效实时同屏对照 · 点击任意卡片进入单卡调参"
             } else {
                 sel.tip()
             },
-            Color32::from_rgb(0xd4, 0xd8, 0xe2),
+            Color32::from_rgb(0xd4, 0xd4, 0xdc),
             11.0,
-            Some(hud.width() - 86.0),
+            Some((gpu_rect.width() - 86.0).max(40.0)),
         );
+
+        if hint_rect.min.x > gpu_rect.max.x + 4.0 {
+            renderer.draw_rounded_rect(
+                hint_rect,
+                CornerRadii::same(15.0),
+                Some(Color32::from_rgba_unmultiplied(20, 20, 24, 198)),
+                Some(StrokeStyle::new(Color32::from_rgba_unmultiplied(255, 255, 255, 30), 1.0)),
+            );
+            renderer.draw_text(
+                hint_rect.min + Vec2::new(14.0, 8.0),
+                if self.state.view == LabView::Overview {
+                    "点击卡片进入单卡调参"
+                } else {
+                    "拖动卡片实时对比背景穿透"
+                },
+                Color32::from_rgba_unmultiplied(255, 255, 255, 210),
+                11.0,
+                None,
+            );
+        }
         renderer.pop_clip();
-        // Outer border
-        renderer.draw_rounded_rect(
-            rect,
-            CornerRadii::same(10.0),
-            None,
-            Some(StrokeStyle::new(self.theme.palette.border, 1.0)),
-        );
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
@@ -1532,6 +2011,29 @@ impl Widget for StudioFrameEffectsStage {
         let position = pointer.position;
         match pointer.kind {
             PointerEventKind::Down if rect_contains(self.bounds, position) => {
+                // 1. Check floating Top HUD Scene chips
+                for (scene, chip_rect) in self.top_hud_scene_chip_rects() {
+                    if rect_contains(chip_rect, position) {
+                        let cmd = match scene {
+                            LabScene::Prism => "scene:prism",
+                            LabScene::Aurora => "scene:aurora",
+                            LabScene::Optics => "scene:optics",
+                        };
+                        ctx.emit_action_value(
+                            UiActionKind::Activated,
+                            UiActionValue::Text(cmd.to_owned()),
+                        );
+                        return;
+                    }
+                }
+                // 2. Check floating Top HUD Center button
+                if rect_contains(self.top_hud_center_rect(), position) {
+                    ctx.emit_action_value(
+                        UiActionKind::Activated,
+                        UiActionValue::Text("center".to_owned()),
+                    );
+                    return;
+                }
                 if self.state.view == LabView::Overview {
                     for (idx, id) in EFFECT_ORDER.iter().copied().enumerate() {
                         let card = self.overview_card_rect(idx);

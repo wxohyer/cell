@@ -54,7 +54,7 @@
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
                 <CollapseItem key="code-math-formula" label="查看代码" extra="XML">
-                  <Label class="code-block" text="&lt;MathFormula math-style=&quot;display&quot; bind=&quot;demo.lab.formula&quot;&#10;             text=&quot;\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}&quot;/&gt;"/>
+                  <StudioCodeBlock lang="xml" text="&lt;MathFormula math-style=&quot;display&quot; bind=&quot;demo.lab.formula&quot;&#10;             text=&quot;\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}&quot;/&gt;"/>
                 </CollapseItem>
               </Collapse>
             </VBox>
@@ -93,7 +93,7 @@
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
                 <CollapseItem key="code-border-beam" label="查看代码" extra="XML">
-                  <Label class="code-block" text="&lt;BorderBeam color-gradient=&quot;0:#4C91FF,50:#A855F7,100:#46C994&quot;&#10;            count=&quot;2&quot; duration=&quot;4.0&quot; line-width=&quot;2&quot; border-radius=&quot;10&quot;&gt;&#10;  &lt;Frame&gt;...&lt;/Frame&gt;&#10;&lt;/BorderBeam&gt;"/>
+                  <StudioCodeBlock lang="xml" text="&lt;BorderBeam color-gradient=&quot;0:#4C91FF,50:#A855F7,100:#46C994&quot;&#10;            count=&quot;2&quot; duration=&quot;4.0&quot; line-width=&quot;2&quot; border-radius=&quot;10&quot;&gt;&#10;  &lt;Frame&gt;...&lt;/Frame&gt;&#10;&lt;/BorderBeam&gt;"/>
                 </CollapseItem>
               </Collapse>
             </VBox>

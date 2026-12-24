@@ -38,7 +38,7 @@
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
                 <CollapseItem key="code-div-h" label="查看代码" extra="XML">
-                  <Label class="code-block" text="&lt;VBox&gt;&#10;  &lt;Label text=&quot;段落 A&quot;/&gt;&#10;  &lt;Divider orientation=&quot;horizontal&quot;/&gt;&#10;  &lt;Label text=&quot;段落 B&quot;/&gt;&#10;&lt;/VBox&gt;"/>
+                  <StudioCodeBlock lang="xml" text="&lt;VBox&gt;&#10;  &lt;Label text=&quot;段落 A&quot;/&gt;&#10;  &lt;Divider orientation=&quot;horizontal&quot;/&gt;&#10;  &lt;Label text=&quot;段落 B&quot;/&gt;&#10;&lt;/VBox&gt;"/>
                 </CollapseItem>
               </Collapse>
             </VBox>
@@ -67,7 +67,7 @@
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
                 <CollapseItem key="code-div-v" label="查看代码" extra="XML">
-                  <Label class="code-block" text="&lt;HBox&gt;&#10;  &lt;Button type=&quot;link&quot; text=&quot;编辑&quot;/&gt;&#10;  &lt;Divider orientation=&quot;vertical&quot;/&gt;&#10;  &lt;Button type=&quot;link&quot; text=&quot;复制&quot;/&gt;&#10;&lt;/HBox&gt;"/>
+                  <StudioCodeBlock lang="xml" text="&lt;HBox&gt;&#10;  &lt;Button type=&quot;link&quot; text=&quot;编辑&quot;/&gt;&#10;  &lt;Divider orientation=&quot;vertical&quot;/&gt;&#10;  &lt;Button type=&quot;link&quot; text=&quot;复制&quot;/&gt;&#10;&lt;/HBox&gt;"/>
                 </CollapseItem>
               </Collapse>
             </VBox>

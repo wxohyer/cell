@@ -42,7 +42,7 @@
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
                 <CollapseItem key="code-desc-bind" label="查看代码" extra="XML">
-                  <Label class="code-block" text="&lt;Descriptions title=&quot;运行时环境快照&quot; column=&quot;3&quot; bordered=&quot;true&quot;&gt;&#10;  &lt;DescriptionItem key=&quot;spacing&quot; label=&quot;基础间距&quot; bind=&quot;tokens.metric.spacing&quot;/&gt;&#10;  &lt;DescriptionItem key=&quot;summary&quot; label=&quot;实时摘要&quot; span=&quot;3&quot; bind=&quot;tokens.summary&quot;/&gt;&#10;&lt;/Descriptions&gt;"/>
+                  <StudioCodeBlock lang="xml" text="&lt;Descriptions title=&quot;运行时环境快照&quot; column=&quot;3&quot; bordered=&quot;true&quot;&gt;&#10;  &lt;DescriptionItem key=&quot;spacing&quot; label=&quot;基础间距&quot; bind=&quot;tokens.metric.spacing&quot;/&gt;&#10;  &lt;DescriptionItem key=&quot;summary&quot; label=&quot;实时摘要&quot; span=&quot;3&quot; bind=&quot;tokens.summary&quot;/&gt;&#10;&lt;/Descriptions&gt;"/>
                 </CollapseItem>
               </Collapse>
             </VBox>

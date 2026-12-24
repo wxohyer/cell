@@ -37,7 +37,7 @@
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
                 <CollapseItem key="code-drawer" label="查看代码" extra="XML">
-                  <Label class="code-block" text="&lt;Drawer id=&quot;detail-drawer&quot; title=&quot;节点属性抽屉&quot; placement=&quot;right&quot; size=&quot;380&quot; open=&quot;false&quot;&gt;&#10;  &lt;VBox&gt;...&lt;/VBox&gt;&#10;&lt;/Drawer&gt;"/>
+                  <StudioCodeBlock lang="xml" text="&lt;Drawer id=&quot;detail-drawer&quot; title=&quot;节点属性抽屉&quot; placement=&quot;right&quot; size=&quot;380&quot; open=&quot;false&quot;&gt;&#10;  &lt;VBox&gt;...&lt;/VBox&gt;&#10;&lt;/Drawer&gt;"/>
                 </CollapseItem>
               </Collapse>
             </VBox>
@@ -63,7 +63,7 @@
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
                 <CollapseItem key="code-popconfirm" label="查看代码" extra="XML">
-                  <Label class="code-block" text="&lt;Popover id=&quot;tip&quot; text=&quot;快捷键 ⌘K 可快速搜索所有组件&quot; open=&quot;false&quot;/&gt;&#10;&lt;Popconfirm id=&quot;confirm&quot; text=&quot;确定重置当前演练状态？&quot; confirm-text=&quot;确定重置&quot; cancel-text=&quot;取消&quot;/&gt;"/>
+                  <StudioCodeBlock lang="xml" text="&lt;Popover id=&quot;tip&quot; text=&quot;快捷键 ⌘K 可快速搜索所有组件&quot; open=&quot;false&quot;/&gt;&#10;&lt;Popconfirm id=&quot;confirm&quot; text=&quot;确定重置当前演练状态？&quot; confirm-text=&quot;确定重置&quot; cancel-text=&quot;取消&quot;/&gt;"/>
                 </CollapseItem>
               </Collapse>
             </VBox>

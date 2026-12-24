@@ -49,10 +49,10 @@
                 <CollapseItem key="code-sw-basic" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
-                      <Label class="code-block" text="&lt;Switch size=&quot;medium&quot; bind=&quot;opt.enabled&quot;/&gt;&#10;&lt;Switch size=&quot;small&quot; checked=&quot;true&quot;/&gt;"/>
+                      <StudioCodeBlock lang="xml" text="&lt;Switch size=&quot;medium&quot; bind=&quot;opt.enabled&quot;/&gt;&#10;&lt;Switch size=&quot;small&quot; checked=&quot;true&quot;/&gt;"/>
                     </Tab>
                     <Tab key="rust" title="Rust">
-                      <Label class="code-block" text="// Switch 通过 bind 双向同步 UiValue::Bool"/>
+                      <StudioCodeBlock lang="rust" text="// Switch 通过 bind 双向同步 UiValue::Bool"/>
                     </Tab>
                   </TabView>
                 </CollapseItem>
@@ -89,10 +89,10 @@
                 <CollapseItem key="code-sw-states" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
-                      <Label class="code-block" text="&lt;Switch checked-text=&quot;开&quot; unchecked-text=&quot;关&quot; bind=&quot;opt.mode&quot;/&gt;&#10;&lt;Switch checked=&quot;true&quot; loading=&quot;true&quot;/&gt;&#10;&lt;Switch disabled=&quot;true&quot;/&gt;"/>
+                      <StudioCodeBlock lang="xml" text="&lt;Switch checked-text=&quot;开&quot; unchecked-text=&quot;关&quot; bind=&quot;opt.mode&quot;/&gt;&#10;&lt;Switch checked=&quot;true&quot; loading=&quot;true&quot;/&gt;&#10;&lt;Switch disabled=&quot;true&quot;/&gt;"/>
                     </Tab>
                     <Tab key="rust" title="Rust">
-                      <Label class="code-block" text="switch_widget.set_loading(true);"/>
+                      <StudioCodeBlock lang="rust" text="switch_widget.set_loading(true);"/>
                     </Tab>
                   </TabView>
                 </CollapseItem>

@@ -47,7 +47,7 @@
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
                 <CollapseItem key="code-dp" label="查看代码" extra="XML">
-                  <Label class="code-block" text="&lt;DatePicker bind=&quot;form.date&quot; format=&quot;YYYY-MM-DD&quot; show-today=&quot;true&quot; allow-clear=&quot;true&quot;/&gt;"/>
+                  <StudioCodeBlock lang="xml" text="&lt;DatePicker bind=&quot;form.date&quot; format=&quot;YYYY-MM-DD&quot; show-today=&quot;true&quot; allow-clear=&quot;true&quot;/&gt;"/>
                 </CollapseItem>
               </Collapse>
             </VBox>
@@ -84,7 +84,7 @@
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
                 <CollapseItem key="code-tp" label="查看代码" extra="XML">
-                  <Label class="code-block" text="&lt;TimePicker bind=&quot;form.time&quot; format=&quot;HH:mm:ss&quot; minute-step=&quot;5&quot; show-now=&quot;true&quot;/&gt;"/>
+                  <StudioCodeBlock lang="xml" text="&lt;TimePicker bind=&quot;form.time&quot; format=&quot;HH:mm:ss&quot; minute-step=&quot;5&quot; show-now=&quot;true&quot;/&gt;"/>
                 </CollapseItem>
               </Collapse>
             </VBox>
@@ -130,7 +130,7 @@
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
                 <CollapseItem key="code-cp" label="查看代码" extra="XML">
-                  <Label class="code-block" text="&lt;ColorPicker bind=&quot;theme.accent&quot; show-text=&quot;true&quot; presets=&quot;#4C91FF,#46C994,#F2B04A&quot;/&gt;"/>
+                  <StudioCodeBlock lang="xml" text="&lt;ColorPicker bind=&quot;theme.accent&quot; show-text=&quot;true&quot; presets=&quot;#4C91FF,#46C994,#F2B04A&quot;/&gt;"/>
                 </CollapseItem>
               </Collapse>
             </VBox>

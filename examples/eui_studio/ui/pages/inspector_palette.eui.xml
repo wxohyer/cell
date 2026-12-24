@@ -52,7 +52,7 @@
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
                 <CollapseItem key="code-inspector-basic" label="查看代码" extra="XML">
-                  <Label class="code-block" text="&lt;Inspector title=&quot;节点属性&quot; subtitle=&quot;MainCamera&quot;&gt;&#10;  &lt;InspectorCategory key=&quot;transform&quot; label=&quot;变换&quot;&gt;&#10;    &lt;InspectorProperty key=&quot;pos&quot; label=&quot;位置&quot; type=&quot;vector2&quot; value=&quot;120 80&quot;/&gt;&#10;  &lt;/InspectorCategory&gt;&#10;&lt;/Inspector&gt;"/>
+                  <StudioCodeBlock lang="xml" text="&lt;Inspector title=&quot;节点属性&quot; subtitle=&quot;MainCamera&quot;&gt;&#10;  &lt;InspectorCategory key=&quot;transform&quot; label=&quot;变换&quot;&gt;&#10;    &lt;InspectorProperty key=&quot;pos&quot; label=&quot;位置&quot; type=&quot;vector2&quot; value=&quot;120 80&quot;/&gt;&#10;  &lt;/InspectorCategory&gt;&#10;&lt;/Inspector&gt;"/>
                 </CollapseItem>
               </Collapse>
             </VBox>
@@ -90,7 +90,7 @@
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
                 <CollapseItem key="code-inspector-helpers" label="查看代码" extra="XML">
-                  <Label class="code-block" text="&lt;AxisTripleField labels=&quot;inside&quot;&gt;&#10;  &lt;X&gt;&lt;InputNumber value=&quot;12.5&quot;/&gt;&lt;/X&gt;&#10;  &lt;Y&gt;&lt;InputNumber value=&quot;24.0&quot;/&gt;&lt;/Y&gt;&#10;  &lt;Z&gt;&lt;InputNumber value=&quot;-8.0&quot;/&gt;&lt;/Z&gt;&#10;&lt;/AxisTripleField&gt;&#10;&lt;AlignmentStrip axis=&quot;horizontal&quot; selected=&quot;center&quot;/&gt;&#10;&lt;AnchorPresetPicker value=&quot;左上&quot;/&gt;"/>
+                  <StudioCodeBlock lang="xml" text="&lt;AxisTripleField labels=&quot;inside&quot;&gt;&#10;  &lt;X&gt;&lt;InputNumber value=&quot;12.5&quot;/&gt;&lt;/X&gt;&#10;  &lt;Y&gt;&lt;InputNumber value=&quot;24.0&quot;/&gt;&lt;/Y&gt;&#10;  &lt;Z&gt;&lt;InputNumber value=&quot;-8.0&quot;/&gt;&lt;/Z&gt;&#10;&lt;/AxisTripleField&gt;&#10;&lt;AlignmentStrip axis=&quot;horizontal&quot; selected=&quot;center&quot;/&gt;&#10;&lt;AnchorPresetPicker value=&quot;左上&quot;/&gt;"/>
                 </CollapseItem>
               </Collapse>
             </VBox>

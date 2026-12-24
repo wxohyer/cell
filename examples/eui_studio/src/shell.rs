@@ -238,6 +238,10 @@ impl EuiStudio {
         self.active_route = entry.route;
         self.expand_sidebar_for_route(entry.route);
         self.sync_active_nav_highlight();
+        if entry.route == "labs/frame-effects" {
+            self.sync_fx_stage();
+            self.declarative.apply_bindings();
+        }
         true
     }
 
@@ -1059,8 +1063,103 @@ impl EuiStudio {
     }
 
     fn sync_fx_stage(&mut self) {
+        use crate::frame_effects_lab::{EFFECT_ORDER, LabShape, LabView};
         let state = self.fx_state.clone();
         state.sync_view_model(self.declarative.view_model_mut());
+
+        // 同步右侧 7 套独立参数面板 TabView
+        if let Some(id) = self.declarative.output().id("fx-insp-tabs") {
+            let target_idx = state.selected.index();
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(id, |w| {
+                    if let Some(tabs) = w.as_any_mut().downcast_mut::<TabView>()
+                        && let Some(page_id) = tabs.pages().get(target_idx).map(|p| p.id())
+                    {
+                        tabs.set_active(page_id);
+                    }
+                });
+        }
+
+        // 同步顶部与右侧 SegmentedControl 选中状态
+        let seg_syncs: [(&str, usize); 6] = [
+            ("fx-seg-view", usize::from(state.view == LabView::Overview)),
+            (
+                "fx-seg-shape",
+                match state.shape {
+                    LabShape::Card => 0,
+                    LabShape::Circle => 1,
+                    LabShape::Pill => 2,
+                },
+            ),
+            ("fx-seg-lb-mode", usize::from(state.layer_blur.progressive)),
+            ("fx-seg-bb-mode", usize::from(state.background_blur.progressive)),
+            (
+                "fx-seg-noise-mode",
+                match state.noise.mode {
+                    eui::NoiseMode::Mono => 0,
+                    eui::NoiseMode::Duo => 1,
+                    eui::NoiseMode::MultiColor => 2,
+                },
+            ),
+            (
+                "fx-seg-tex-kind",
+                match state.texture.kind {
+                    eui::TextureKind::Paper => 0,
+                    eui::TextureKind::Linen => 1,
+                    eui::TextureKind::Dots => 2,
+                },
+            ),
+        ];
+        for (dom_id, idx) in seg_syncs {
+            if let Some(id) = self.declarative.output().id(dom_id) {
+                let _ = self
+                    .declarative
+                    .runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut(id, |w| {
+                        if let Some(seg) = w.as_any_mut().downcast_mut::<SegmentedControl>()
+                            && let Some(item) = seg.segments().get(idx)
+                        {
+                            seg.set_selected(item.id);
+                        }
+                    });
+            }
+        }
+
+        // 同步左侧 7 行选中高亮（Figma 蓝色边框 + 柔光底）
+        for effect_id in EFFECT_ORDER {
+            let row_id_str = format!("fx-row-{}", effect_id.key());
+            if let Some(id) = self.declarative.output().id(&row_id_str) {
+                let is_sel = state.selected == effect_id;
+                let fill = if is_sel {
+                    math::Color32::from_rgba_unmultiplied(0x0D, 0x99, 0xFF, 0x2A)
+                } else {
+                    math::Color32::from_rgb(0x24, 0x24, 0x24)
+                };
+                let border = if is_sel {
+                    math::Color32::from_rgba_unmultiplied(0x0D, 0x99, 0xFF, 0x73)
+                } else {
+                    math::Color32::from_rgb(0x24, 0x24, 0x24)
+                };
+                let _ = self
+                    .declarative
+                    .runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(id, |w| {
+                        if let Some(frame) = w.as_any_mut().downcast_mut::<eui::FrameContainer>() {
+                            let updated = frame
+                                .frame()
+                                .with_fill(fill)
+                                .with_stroke(math::Stroke::new(1.0, border));
+                            frame.set_frame(updated);
+                        }
+                    });
+            }
+        }
+
         if let Some(id) = self.declarative.output().id("studio-frame-effects-stage") {
             let _ = self
                 .declarative
@@ -1467,12 +1566,24 @@ impl EuiApplication for EuiStudio {
         let align_v_id = self.declarative.output().id("demo-align-v");
         let anchor_id = self.declarative.output().id("demo-anchor-picker");
         let fx_stage_id = self.declarative.output().id("studio-frame-effects-stage");
+        let fx_seg_view_id = self.declarative.output().id("fx-seg-view");
+        let fx_seg_shape_id = self.declarative.output().id("fx-seg-shape");
+        let fx_seg_lb_mode_id = self.declarative.output().id("fx-seg-lb-mode");
+        let fx_seg_bb_mode_id = self.declarative.output().id("fx-seg-bb-mode");
+        let fx_seg_noise_mode_id = self.declarative.output().id("fx-seg-noise-mode");
+        let fx_seg_tex_kind_id = self.declarative.output().id("fx-seg-tex-kind");
 
         for action in &frame.actions {
             if Some(action.source) == fx_stage_id {
                 match (&action.kind, &action.value) {
                     (UiActionKind::Activated, UiActionValue::Text(key)) => {
-                        if let Some(id) = crate::frame_effects_lab::EffectId::from_key(key) {
+                        if let Some(scene) = key.strip_prefix("scene:") {
+                            let _ = self.handle_fx_command(&format!("scene:{scene}"));
+                            changed = true;
+                        } else if key == "center" {
+                            let _ = self.handle_fx_command("center");
+                            changed = true;
+                        } else if let Some(id) = crate::frame_effects_lab::EffectId::from_key(key) {
                             self.fx_state.selected = id;
                             if let Some(msg) = self.fx_state.set_enabled(id, true) {
                                 self.push_message(msg, MessageKind::Warning);
@@ -1494,6 +1605,69 @@ impl EuiApplication for EuiStudio {
                     _ => {}
                 }
                 continue;
+            }
+            if action.kind == UiActionKind::SelectionChanged
+                && let UiActionValue::Selection { index, .. } = action.value
+            {
+                if Some(action.source) == fx_seg_view_id {
+                    self.fx_state.view = if index == 1 {
+                        crate::frame_effects_lab::LabView::Overview
+                    } else {
+                        crate::frame_effects_lab::LabView::Single
+                    };
+                    self.sync_fx_stage();
+                    self.declarative.apply_bindings();
+                    changed = true;
+                    continue;
+                }
+                if Some(action.source) == fx_seg_shape_id {
+                    self.fx_state.shape = match index {
+                        1 => crate::frame_effects_lab::LabShape::Circle,
+                        2 => crate::frame_effects_lab::LabShape::Pill,
+                        _ => crate::frame_effects_lab::LabShape::Card,
+                    };
+                    self.fx_state.view = crate::frame_effects_lab::LabView::Single;
+                    self.sync_fx_stage();
+                    self.declarative.apply_bindings();
+                    changed = true;
+                    continue;
+                }
+                if Some(action.source) == fx_seg_lb_mode_id {
+                    self.fx_state.layer_blur.progressive = index == 1;
+                    self.sync_fx_stage();
+                    self.declarative.apply_bindings();
+                    changed = true;
+                    continue;
+                }
+                if Some(action.source) == fx_seg_bb_mode_id {
+                    self.fx_state.background_blur.progressive = index == 1;
+                    self.sync_fx_stage();
+                    self.declarative.apply_bindings();
+                    changed = true;
+                    continue;
+                }
+                if Some(action.source) == fx_seg_noise_mode_id {
+                    self.fx_state.noise.mode = match index {
+                        1 => eui::NoiseMode::Duo,
+                        2 => eui::NoiseMode::MultiColor,
+                        _ => eui::NoiseMode::Mono,
+                    };
+                    self.sync_fx_stage();
+                    self.declarative.apply_bindings();
+                    changed = true;
+                    continue;
+                }
+                if Some(action.source) == fx_seg_tex_kind_id {
+                    self.fx_state.texture.kind = match index {
+                        1 => eui::TextureKind::Linen,
+                        2 => eui::TextureKind::Dots,
+                        _ => eui::TextureKind::Paper,
+                    };
+                    self.sync_fx_stage();
+                    self.declarative.apply_bindings();
+                    changed = true;
+                    continue;
+                }
             }
             // 顶部主题分段切换
             if Some(action.source) == theme_seg_id
@@ -1683,75 +1857,12 @@ impl EuiApplication for EuiStudio {
                 );
             }
             if self.active_route == "labs/frame-effects" {
-                let sliders = self.fx_state.inspector_sliders();
-                let (vm_enabled, p1, p2, p3, vm_op, vm_stroke, vm_sb) = {
+                let (fx_dirty, warning) = {
                     let vm = self.declarative.view_model();
-                    (
-                        match vm.get("demo.fx.insp_enabled") {
-                            Some(UiValue::Bool(v)) => Some(*v),
-                            _ => None,
-                        },
-                        match vm.get("demo.fx.p1") {
-                            Some(UiValue::Number(v)) => *v,
-                            _ => sliders[0].1,
-                        },
-                        match vm.get("demo.fx.p2") {
-                            Some(UiValue::Number(v)) => *v,
-                            _ => sliders[1].1,
-                        },
-                        match vm.get("demo.fx.p3") {
-                            Some(UiValue::Number(v)) => *v,
-                            _ => sliders[2].1,
-                        },
-                        match vm.get("demo.fx.fill_opacity") {
-                            Some(UiValue::Number(v)) => Some(*v),
-                            _ => None,
-                        },
-                        match vm.get("demo.fx.stroke") {
-                            Some(UiValue::Bool(v)) => Some(*v),
-                            _ => None,
-                        },
-                        match vm.get("demo.fx.show_behind") {
-                            Some(UiValue::Bool(v)) => Some(*v),
-                            _ => None,
-                        },
-                    )
+                    self.fx_state.pull_from_view_model(vm)
                 };
-                let mut fx_dirty = false;
-                if let Some(enabled) = vm_enabled
-                    && enabled != self.fx_state.is_enabled(self.fx_state.selected)
-                {
-                    let sel = self.fx_state.selected;
-                    if let Some(msg) = self.fx_state.set_enabled(sel, enabled) {
-                        self.push_message(msg, MessageKind::Warning);
-                    }
-                    fx_dirty = true;
-                }
-                if (p1 - sliders[0].1).abs() > 0.25
-                    || (p2 - sliders[1].1).abs() > 0.25
-                    || (p3 - sliders[2].1).abs() > 0.25
-                {
-                    self.fx_state.apply_inspector_sliders(p1, p2, p3);
-                    fx_dirty = true;
-                }
-                if let Some(op) = vm_op {
-                    let next_op = (op / 100.0).clamp(0.0, 1.0) as f32;
-                    if (next_op - self.fx_state.fill_opacity).abs() > 0.005 {
-                        self.fx_state.fill_opacity = next_op;
-                        fx_dirty = true;
-                    }
-                }
-                if let Some(st) = vm_stroke
-                    && st != self.fx_state.stroke
-                {
-                    self.fx_state.stroke = st;
-                    fx_dirty = true;
-                }
-                if let Some(sb) = vm_sb
-                    && sb != self.fx_state.drop_shadow.show_behind
-                {
-                    self.fx_state.drop_shadow.show_behind = sb;
-                    fx_dirty = true;
+                if let Some(msg) = warning {
+                    self.push_message(msg, MessageKind::Warning);
                 }
                 if fx_dirty {
                     self.sync_fx_stage();

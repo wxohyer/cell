@@ -120,10 +120,10 @@
                 <CollapseItem key="code-plot-basic" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
-                      <Label class="code-block" text="&lt;Plot id=&quot;demo-main-plot&quot; tick-placement=&quot;axes&quot; curve-width=&quot;3.0&quot; show-range-pill=&quot;true&quot;/&gt;"/>
+                      <StudioCodeBlock lang="xml" text="&lt;Plot id=&quot;demo-main-plot&quot; tick-placement=&quot;axes&quot; curve-width=&quot;3.0&quot; show-range-pill=&quot;true&quot;/&gt;"/>
                     </Tab>
                     <Tab key="rust" title="Rust">
-                      <Label class="code-block" text="plot.set_series_style(&quot;ref&quot;, Some(1.6), PlotLineStyle::Dashed)?;&#10;plot.set_annotations(vec![PlotAnnotation::Point { position, label, color }])?;"/>
+                      <StudioCodeBlock lang="rust" text="plot.set_series_style(&quot;ref&quot;, Some(1.6), PlotLineStyle::Dashed)?;&#10;plot.set_annotations(vec![PlotAnnotation::Point { position, label, color }])?;"/>
                     </Tab>
                   </TabView>
                 </CollapseItem>

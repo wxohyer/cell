@@ -74,7 +74,7 @@
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
                 <CollapseItem key="code-dock" label="查看代码" extra="XML">
-                  <Label class="code-block" text="&lt;DockPanel&gt;&#10;  &lt;Top size=&quot;40&quot;&gt;...&lt;/Top&gt;&#10;  &lt;Left size=&quot;180&quot; min-size=&quot;120&quot; max-size=&quot;280&quot; resizable=&quot;true&quot;&gt;...&lt;/Left&gt;&#10;  &lt;Right size=&quot;200&quot; resizable=&quot;true&quot;&gt;...&lt;/Right&gt;&#10;  &lt;Bottom size=&quot;64&quot; resizable=&quot;true&quot;&gt;...&lt;/Bottom&gt;&#10;  &lt;Center&gt;...&lt;/Center&gt;&#10;&lt;/DockPanel&gt;"/>
+                  <StudioCodeBlock lang="xml" text="&lt;DockPanel&gt;&#10;  &lt;Top size=&quot;40&quot;&gt;...&lt;/Top&gt;&#10;  &lt;Left size=&quot;180&quot; min-size=&quot;120&quot; max-size=&quot;280&quot; resizable=&quot;true&quot;&gt;...&lt;/Left&gt;&#10;  &lt;Right size=&quot;200&quot; resizable=&quot;true&quot;&gt;...&lt;/Right&gt;&#10;  &lt;Bottom size=&quot;64&quot; resizable=&quot;true&quot;&gt;...&lt;/Bottom&gt;&#10;  &lt;Center&gt;...&lt;/Center&gt;&#10;&lt;/DockPanel&gt;"/>
                 </CollapseItem>
               </Collapse>
             </VBox>

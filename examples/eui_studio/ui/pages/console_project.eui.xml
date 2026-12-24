@@ -55,7 +55,7 @@
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
                 <CollapseItem key="code-console-log" label="查看代码" extra="XML">
-                  <Label class="code-block" text="&lt;CommandInput bind=&quot;console.cmd&quot;&gt;&#10;  &lt;Suggestion value=&quot;render.stats&quot; label=&quot;render.stats&quot;/&gt;&#10;&lt;/CommandInput&gt;&#10;&lt;LogView id=&quot;output&quot; follow-tail=&quot;true&quot;/&gt;&#10;&lt;StatOverlay fps=&quot;true&quot; drawcalls=&quot;true&quot;/&gt;"/>
+                  <StudioCodeBlock lang="xml" text="&lt;CommandInput bind=&quot;console.cmd&quot;&gt;&#10;  &lt;Suggestion value=&quot;render.stats&quot; label=&quot;render.stats&quot;/&gt;&#10;&lt;/CommandInput&gt;&#10;&lt;LogView id=&quot;output&quot; follow-tail=&quot;true&quot;/&gt;&#10;&lt;StatOverlay fps=&quot;true&quot; drawcalls=&quot;true&quot;/&gt;"/>
                 </CollapseItem>
               </Collapse>
             </VBox>
@@ -88,7 +88,7 @@
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
                 <CollapseItem key="code-project-browser" label="查看代码" extra="XML">
-                  <Label class="code-block" text="&lt;ProjectBrowser state=&quot;read-only&quot; title=&quot;PROJECT&quot; view-mode=&quot;tiles&quot;/&gt;&#10;&lt;ProjectExplorer state=&quot;read-only&quot; title=&quot;EXPLORER&quot;/&gt;"/>
+                  <StudioCodeBlock lang="xml" text="&lt;ProjectBrowser state=&quot;read-only&quot; title=&quot;PROJECT&quot; view-mode=&quot;tiles&quot;/&gt;&#10;&lt;ProjectExplorer state=&quot;read-only&quot; title=&quot;EXPLORER&quot;/&gt;"/>
                 </CollapseItem>
               </Collapse>
             </VBox>

@@ -1,193 +1,468 @@
 <Tab key="labs/frame-effects" title="Frame 特效实验室">
-  <ScrollView class="page-scroll">
-    <VBox class="page">
-      <Breadcrumb id="bc-labs-frame-effects">
-        <BreadcrumbItem key="nav:overview/components" label="概览"/>
-        <BreadcrumbItem key="labs" label="实验室" enabled="false"/>
-        <BreadcrumbItem key="current" label="Frame 特效实验室" enabled="false"/>
-      </Breadcrumb>
-
-      <VBox class="page-header">
-        <HBox class="title-row">
-          <Label class="page-title-zh" text="Frame 特效实验室"/>
-          <Label class="page-title-en" text="7 Official Effects"/>
-          <Label class="status-pill-ready" text="已就绪"/>
-        </HBox>
-        <Label class="page-subtitle" text="直接基于 Cell 正式 Render 管线（4 角解析 SDF、Dual Kawase 模糊金字塔、液态玻璃折射与色散），实时拖拽对比背景穿透并一键导出声明式 XML。"/>
-      </VBox>
-
-      <!-- 顶部工具栏：视图 / 形状 / 背景 / 重置 -->
-      <Frame class="demo-card">
-        <VBox class="demo-card-inner">
-          <WrapBox class="demo-wrap">
-            <HBox class="demo-row">
-              <Label class="muted-text" text="视图："/>
-              <Button type="default" size="small" text="单卡调参" on-click="demo:fx:view:single"/>
-              <Button type="default" size="small" text="7 种总览" on-click="demo:fx:view:overview"/>
-            </HBox>
-            <Divider orientation="vertical"/>
-            <HBox class="demo-row">
-              <Label class="muted-text" text="形状："/>
-              <Button type="default" size="small" text="圆角卡片" on-click="demo:fx:shape:card"/>
-              <Button type="default" size="small" text="圆形徽标" on-click="demo:fx:shape:circle"/>
-              <Button type="default" size="small" text="胶囊徽章" on-click="demo:fx:shape:pill"/>
-            </HBox>
-            <Divider orientation="vertical"/>
-            <HBox class="demo-row">
-              <Label class="muted-text" text="背景："/>
-              <Button type="default" size="small" text="棱镜霓虹" on-click="demo:fx:scene:prism"/>
-              <Button type="default" size="small" text="极光亮网格" on-click="demo:fx:scene:aurora"/>
-              <Button type="default" size="small" text="赛博光学靶" on-click="demo:fx:scene:optics"/>
-            </HBox>
-            <Divider orientation="vertical"/>
-            <HBox class="demo-row">
-              <Button type="default" size="small" text="居中" on-click="demo:fx:center"/>
-              <Button type="default" size="small" text="重置单项" on-click="demo:fx:reset-one"/>
-              <Button type="primary" size="small" text="一键重置" on-click="demo:fx:reset-all"/>
-            </HBox>
-          </WrapBox>
-        </VBox>
-      </Frame>
-
-      <!-- 三栏工作台：左 Effects 栈 / 中 实时光学舞台 / 右 动态检查器 -->
-      <HBox class="demo-row" slot-width="100%">
-        <!-- 左栏：特效栈与推荐预设 -->
-        <SizeBox width="212">
-          <Frame class="demo-card">
-            <VBox class="demo-card-inner">
-              <HBox class="demo-footer">
-                <Label class="demo-card-title" text="Effects 特效栈"/>
-                <Label class="muted-text" bind="demo.fx.active_count"/>
-              </HBox>
-              <VBox class="nav-group">
-                <Button type="text" size="small" text="外阴影 · Drop shadow" on-click="demo:fx:select:drop_shadow" slot-width="100%"/>
-                <Button type="text" size="small" text="内阴影 · Inner shadow" on-click="demo:fx:select:inner_shadow" slot-width="100%"/>
-                <Button type="text" size="small" text="图层模糊 · Layer blur" on-click="demo:fx:select:layer_blur" slot-width="100%"/>
-                <Button type="text" size="small" text="背景模糊 [互斥]" on-click="demo:fx:select:background_blur" slot-width="100%"/>
-                <Button type="text" size="small" text="玻璃 Glass [互斥]" on-click="demo:fx:select:glass" slot-width="100%"/>
-                <Button type="text" size="small" text="噪点 · Noise" on-click="demo:fx:select:noise" slot-width="100%"/>
-                <Button type="text" size="small" text="纹理 · Texture" on-click="demo:fx:select:texture" slot-width="100%"/>
-              </VBox>
-              <Divider orientation="horizontal"/>
-              <Label class="demo-card-title" text="推荐预设"/>
-              <VBox class="nav-group">
-                <Button type="default" size="small" text="液态玻璃" on-click="demo:fx:preset:liquid" slot-width="100%"/>
-                <Button type="default" size="small" text="高级毛玻璃" on-click="demo:fx:preset:frosted" slot-width="100%"/>
-                <Button type="default" size="small" text="渐进景深" on-click="demo:fx:preset:progressive" slot-width="100%"/>
-                <Button type="default" size="small" text="触感磨砂纸" on-click="demo:fx:preset:paper" slot-width="100%"/>
-                <Button type="default" size="small" text="霓虹悬浮" on-click="demo:fx:preset:neon" slot-width="100%"/>
-              </VBox>
-            </VBox>
+  <DockPanel class="fx-dock">
+    <!-- 顶部 Figma 工具栏（48px） -->
+    <Top size="48">
+      <Frame class="fx-topbar">
+        <HBox class="fx-topbar-row">
+          <Frame class="fx-brand-logo">
+            <Label class="fx-brand-logo-text" text="Fx"/>
           </Frame>
-        </SizeBox>
+          <Label class="fx-brand-title" text="Frame 特效实验室"/>
+          <Label class="fx-brand-badge" text="7 Effects"/>
 
-        <!-- 中栏：可拖拽实时光学舞台 -->
-        <SizeBox height="464" slot-width="100%">
-          <StudioFrameEffectsStage id="studio-frame-effects-stage"/>
-        </SizeBox>
+          <SizeBox width="186" height="30">
+            <SegmentedControl id="fx-seg-view" class="fx-seg" size="small" selected="0">
+              <Item key="single" text="单卡调参"/>
+              <Item key="overview" text="7 种总览对照"/>
+            </SegmentedControl>
+          </SizeBox>
 
-        <!-- 右栏：当前选中特效动态参数面板 -->
-        <SizeBox width="268">
-          <Frame class="demo-card">
-            <VBox class="demo-card-inner">
-              <HBox class="demo-footer">
-                <VBox>
-                  <Label class="demo-card-title" bind="demo.fx.insp_title"/>
-                  <Label class="muted-text" bind="demo.fx.insp_sub"/>
+          <SizeBox width="212" height="30">
+            <SegmentedControl id="fx-seg-shape" class="fx-seg" size="small" selected="0">
+              <Item key="card" text="圆角卡片"/>
+              <Item key="circle" text="圆形徽标"/>
+              <Item key="pill" text="胶囊徽章"/>
+            </SegmentedControl>
+          </SizeBox>
+
+          <Button class="fx-btn" type="default" size="small" text="重置单项" on-click="demo:fx:reset-one"/>
+          <Button class="fx-btn" type="default" size="small" text="一键重置" on-click="demo:fx:reset-all"/>
+          <Button class="fx-btn-primary" type="primary" size="small" text="复制 XML" on-click="demo:fx:copy-xml"/>
+        </HBox>
+      </Frame>
+    </Top>
+
+    <!-- 左栏：Effects 栈（每行独立开关）+ 推荐预设 -->
+    <Left size="226" min-size="210" max-size="260" resizable="true">
+      <Frame class="fx-sidebar-left">
+        <ScrollView class="fx-sidebar-scroll">
+          <VBox class="fx-effect-list">
+            <HBox class="fx-section-header">
+              <Label class="fx-section-label" text="EFFECTS 特效栈"/>
+              <Label class="fx-section-count" bind="demo.fx.active_count"/>
+            </HBox>
+
+            <Frame id="fx-row-drop_shadow" class="fx-effect-row">
+              <HBox class="fx-effect-row-inner">
+                <Button class="fx-effect-btn" type="text" size="small" text="外阴影 · Drop shadow" on-click="demo:fx:select:drop_shadow"/>
+                <Switch id="fx-sw-drop_shadow" bind="demo.fx.en_drop_shadow" size="small"/>
+              </HBox>
+            </Frame>
+
+            <Frame id="fx-row-inner_shadow" class="fx-effect-row">
+              <HBox class="fx-effect-row-inner">
+                <Button class="fx-effect-btn" type="text" size="small" text="内阴影 · Inner shadow" on-click="demo:fx:select:inner_shadow"/>
+                <Switch id="fx-sw-inner_shadow" bind="demo.fx.en_inner_shadow" size="small"/>
+              </HBox>
+            </Frame>
+
+            <Frame id="fx-row-layer_blur" class="fx-effect-row">
+              <HBox class="fx-effect-row-inner">
+                <Button class="fx-effect-btn" type="text" size="small" text="图层模糊 · Layer blur" on-click="demo:fx:select:layer_blur"/>
+                <Switch id="fx-sw-layer_blur" bind="demo.fx.en_layer_blur" size="small"/>
+              </HBox>
+            </Frame>
+
+            <Frame id="fx-row-background_blur" class="fx-effect-row">
+              <HBox class="fx-effect-row-inner">
+                <Button class="fx-effect-btn" type="text" size="small" text="背景模糊 [互斥]" on-click="demo:fx:select:background_blur"/>
+                <Switch id="fx-sw-background_blur" bind="demo.fx.en_background_blur" size="small"/>
+              </HBox>
+            </Frame>
+
+            <Frame id="fx-row-glass" class="fx-effect-row">
+              <HBox class="fx-effect-row-inner">
+                <Button class="fx-effect-btn" type="text" size="small" text="玻璃 Glass [互斥]" on-click="demo:fx:select:glass"/>
+                <Switch id="fx-sw-glass" bind="demo.fx.en_glass" size="small"/>
+              </HBox>
+            </Frame>
+
+            <Frame id="fx-row-noise" class="fx-effect-row">
+              <HBox class="fx-effect-row-inner">
+                <Button class="fx-effect-btn" type="text" size="small" text="噪点 · Noise" on-click="demo:fx:select:noise"/>
+                <Switch id="fx-sw-noise" bind="demo.fx.en_noise" size="small"/>
+              </HBox>
+            </Frame>
+
+            <Frame id="fx-row-texture" class="fx-effect-row">
+              <HBox class="fx-effect-row-inner">
+                <Button class="fx-effect-btn" type="text" size="small" text="纹理 · Texture" on-click="demo:fx:select:texture"/>
+                <Switch id="fx-sw-texture" bind="demo.fx.en_texture" size="small"/>
+              </HBox>
+            </Frame>
+
+            <Divider orientation="horizontal"/>
+
+            <HBox class="fx-section-header">
+              <Label class="fx-section-label" text="推荐预设"/>
+            </HBox>
+
+            <VBox class="fx-preset-list">
+              <Button class="fx-preset-btn" type="default" size="small" text="● 液态玻璃 (Liquid Glass)" on-click="demo:fx:preset:liquid"/>
+              <Button class="fx-preset-btn" type="default" size="small" text="● 高级毛玻璃 (Frosted)" on-click="demo:fx:preset:frosted"/>
+              <Button class="fx-preset-btn" type="default" size="small" text="● 渐进景深 (Progressive)" on-click="demo:fx:preset:progressive"/>
+              <Button class="fx-preset-btn" type="default" size="small" text="● 触感磨砂纸 (Paper)" on-click="demo:fx:preset:paper"/>
+              <Button class="fx-preset-btn" type="default" size="small" text="● 霓虹悬浮 (Neon Float)" on-click="demo:fx:preset:neon"/>
+            </VBox>
+          </VBox>
+        </ScrollView>
+      </Frame>
+    </Left>
+
+    <!-- 右栏：上下文动态检查器（仅显示当前选中特效的专属控件） -->
+    <Right size="304" min-size="272" max-size="348" resizable="true">
+      <Frame class="fx-sidebar-right">
+        <DockPanel class="fx-dock">
+          <!-- 顶部选中特效标题 + 主开关 -->
+          <Top size="56">
+            <Frame class="fx-insp-header">
+              <HBox class="fx-insp-header-row">
+                <VBox class="fx-insp-title-col">
+                  <Label class="fx-insp-title" bind="demo.fx.insp_title"/>
+                  <Label class="fx-insp-sub" bind="demo.fx.insp_sub"/>
                 </VBox>
                 <Switch id="fx-insp-enabled" bind="demo.fx.insp_enabled" size="small"/>
               </HBox>
-              <Label class="muted-text" bind="demo.fx.insp_tip"/>
-              <Divider orientation="horizontal"/>
+            </Frame>
+          </Top>
 
-              <VBox>
-                <HBox class="demo-footer">
-                  <Label class="muted-text" bind="demo.fx.p1_label"/>
-                  <Label class="demo-state-readout" bind="demo.fx.p1_val"/>
-                </HBox>
-                <Slider id="fx-slider-p1" min="0" max="100" step="1" bind="demo.fx.p1"/>
+          <Center>
+            <ScrollView class="fx-sidebar-scroll">
+              <VBox class="fx-app">
+                <!-- 7 种特效专属参数面板（隐藏 Tab 栏，随左侧选中切换） -->
+                <TabView id="fx-insp-tabs" class="fx-insp-tabs" tab-bar="hidden" selected="4">
+                  <!-- 0: 外阴影 Drop shadow -->
+                  <Tab key="ds" title="ds">
+                    <VBox class="fx-insp-section">
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="X 偏移"/>
+                          <Label class="fx-val-pill" bind="demo.fx.ds_x_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="-40" max="40" step="1" bind="demo.fx.ds_x"/>
+                      </VBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="Y 偏移"/>
+                          <Label class="fx-val-pill" bind="demo.fx.ds_y_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="-40" max="40" step="1" bind="demo.fx.ds_y"/>
+                      </VBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="模糊 (Blur)"/>
+                          <Label class="fx-val-pill" bind="demo.fx.ds_blur_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="0" max="80" step="1" bind="demo.fx.ds_blur"/>
+                      </VBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="扩散 (Spread)"/>
+                          <Label class="fx-val-pill" bind="demo.fx.ds_spread_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="-20" max="36" step="1" bind="demo.fx.ds_spread"/>
+                      </VBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="阴影不透明度"/>
+                          <Label class="fx-val-pill" bind="demo.fx.ds_alpha_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="0" max="100" step="1" bind="demo.fx.ds_alpha"/>
+                      </VBox>
+                      <HBox class="fx-ctrl-row">
+                        <Label class="fx-ctrl-label" text="透明区显示阴影 (Show behind)"/>
+                        <Switch id="fx-show-behind" bind="demo.fx.show_behind" size="small"/>
+                      </HBox>
+                    </VBox>
+                  </Tab>
+
+                  <!-- 1: 内阴影 Inner shadow -->
+                  <Tab key="is" title="is">
+                    <VBox class="fx-insp-section">
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="X 偏移"/>
+                          <Label class="fx-val-pill" bind="demo.fx.is_x_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="-30" max="30" step="1" bind="demo.fx.is_x"/>
+                      </VBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="Y 偏移"/>
+                          <Label class="fx-val-pill" bind="demo.fx.is_y_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="-30" max="30" step="1" bind="demo.fx.is_y"/>
+                      </VBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="模糊 (Blur)"/>
+                          <Label class="fx-val-pill" bind="demo.fx.is_blur_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="0" max="60" step="1" bind="demo.fx.is_blur"/>
+                      </VBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="扩散 (Spread)"/>
+                          <Label class="fx-val-pill" bind="demo.fx.is_spread_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="-15" max="30" step="1" bind="demo.fx.is_spread"/>
+                      </VBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="内阴影不透明度"/>
+                          <Label class="fx-val-pill" bind="demo.fx.is_alpha_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="0" max="100" step="1" bind="demo.fx.is_alpha"/>
+                      </VBox>
+                    </VBox>
+                  </Tab>
+
+                  <!-- 2: 图层模糊 Layer blur -->
+                  <Tab key="lb" title="lb">
+                    <VBox class="fx-insp-section">
+                      <SizeBox width="268" height="30">
+                        <SegmentedControl id="fx-seg-lb-mode" class="fx-seg" size="small" selected="0">
+                          <Item key="uniform" text="均匀 Uniform"/>
+                          <Item key="progressive" text="渐进 Progressive"/>
+                        </SegmentedControl>
+                      </SizeBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="均匀模糊半径"/>
+                          <Label class="fx-val-pill" bind="demo.fx.lb_r_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="0" max="32" step="1" bind="demo.fx.lb_r"/>
+                      </VBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="渐进起始 (Start)"/>
+                          <Label class="fx-val-pill" bind="demo.fx.lb_start_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="0" max="32" step="1" bind="demo.fx.lb_start"/>
+                      </VBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="渐进结束 (End)"/>
+                          <Label class="fx-val-pill" bind="demo.fx.lb_end_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="0" max="32" step="1" bind="demo.fx.lb_end"/>
+                      </VBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="渐进方向角 (Angle)"/>
+                          <Label class="fx-val-pill" bind="demo.fx.lb_angle_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="0" max="360" step="1" bind="demo.fx.lb_angle"/>
+                      </VBox>
+                    </VBox>
+                  </Tab>
+
+                  <!-- 3: 背景模糊 Background blur -->
+                  <Tab key="bb" title="bb">
+                    <VBox class="fx-insp-section">
+                      <Frame class="fx-notice-warn">
+                        <Label class="fx-notice-warn-text" text="官方规则：与「玻璃 Glass」互斥，&#10;开启后将自动关闭玻璃特效。"/>
+                      </Frame>
+                      <SizeBox width="268" height="30">
+                        <SegmentedControl id="fx-seg-bb-mode" class="fx-seg" size="small" selected="0">
+                          <Item key="uniform" text="均匀 Uniform"/>
+                          <Item key="progressive" text="渐进 Progressive"/>
+                        </SegmentedControl>
+                      </SizeBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="均匀模糊半径"/>
+                          <Label class="fx-val-pill" bind="demo.fx.bb_r_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="0" max="48" step="1" bind="demo.fx.bb_r"/>
+                      </VBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="渐进起始 (Start)"/>
+                          <Label class="fx-val-pill" bind="demo.fx.bb_start_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="0" max="48" step="1" bind="demo.fx.bb_start"/>
+                      </VBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="渐进结束 (End)"/>
+                          <Label class="fx-val-pill" bind="demo.fx.bb_end_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="0" max="48" step="1" bind="demo.fx.bb_end"/>
+                      </VBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="渐进方向角 (Angle)"/>
+                          <Label class="fx-val-pill" bind="demo.fx.bb_angle_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="0" max="360" step="1" bind="demo.fx.bb_angle"/>
+                      </VBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="饱和度 (Saturation)"/>
+                          <Label class="fx-val-pill" bind="demo.fx.bb_sat_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="0" max="220" step="5" bind="demo.fx.bb_sat"/>
+                      </VBox>
+                    </VBox>
+                  </Tab>
+
+                  <!-- 4: 玻璃 Glass -->
+                  <Tab key="gl" title="gl">
+                    <VBox class="fx-insp-section">
+                      <Frame class="fx-notice-info">
+                        <Label class="fx-notice-info-text" text="官方规则：与「背景模糊」互斥，&#10;拖动卡片穿过文字观察折射与色散。"/>
+                      </Frame>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="折射强度 (Refraction)"/>
+                          <Label class="fx-val-pill" bind="demo.fx.gl_ref_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="0" max="100" step="1" bind="demo.fx.gl_ref"/>
+                      </VBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="边缘深度 (Depth)"/>
+                          <Label class="fx-val-pill" bind="demo.fx.gl_dep_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="0" max="100" step="1" bind="demo.fx.gl_dep"/>
+                      </VBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="色散 (Dispersion)"/>
+                          <Label class="fx-val-pill" bind="demo.fx.gl_disp_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="0" max="100" step="1" bind="demo.fx.gl_disp"/>
+                      </VBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="磨砂 (Frost)"/>
+                          <Label class="fx-val-pill" bind="demo.fx.gl_frost_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="0" max="100" step="1" bind="demo.fx.gl_frost"/>
+                      </VBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="光照角度 (Light Angle)"/>
+                          <Label class="fx-val-pill" bind="demo.fx.gl_angle_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="0" max="360" step="1" bind="demo.fx.gl_angle"/>
+                      </VBox>
+                    </VBox>
+                  </Tab>
+
+                  <!-- 5: 噪点 Noise -->
+                  <Tab key="ns" title="ns">
+                    <VBox class="fx-insp-section">
+                      <SizeBox width="268" height="30">
+                        <SegmentedControl id="fx-seg-noise-mode" class="fx-seg" size="small" selected="0">
+                          <Item key="mono" text="单色 Mono"/>
+                          <Item key="duo" text="双色 Duo"/>
+                          <Item key="multi" text="彩色 Multi"/>
+                        </SegmentedControl>
+                      </SizeBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="颗粒尺寸 (Size)"/>
+                          <Label class="fx-val-pill" bind="demo.fx.ns_size_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="1" max="8" step="1" bind="demo.fx.ns_size"/>
+                      </VBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="噪点不透明度"/>
+                          <Label class="fx-val-pill" bind="demo.fx.ns_op_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="0" max="100" step="1" bind="demo.fx.ns_op"/>
+                      </VBox>
+                    </VBox>
+                  </Tab>
+
+                  <!-- 6: 纹理 Texture -->
+                  <Tab key="tx" title="tx">
+                    <VBox class="fx-insp-section">
+                      <SizeBox width="268" height="30">
+                        <SegmentedControl id="fx-seg-tex-kind" class="fx-seg" size="small" selected="0">
+                          <Item key="paper" text="磨砂纸"/>
+                          <Item key="linen" text="细布纹"/>
+                          <Item key="dots" text="微点阵"/>
+                        </SegmentedControl>
+                      </SizeBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="纹理缩放 (Scale)"/>
+                          <Label class="fx-val-pill" bind="demo.fx.tx_scale_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="40" max="250" step="5" bind="demo.fx.tx_scale"/>
+                      </VBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="粗糙度 (Roughness)"/>
+                          <Label class="fx-val-pill" bind="demo.fx.tx_rough_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="0" max="100" step="1" bind="demo.fx.tx_rough"/>
+                      </VBox>
+                      <VBox class="fx-ctrl-col">
+                        <HBox class="fx-ctrl-row">
+                          <Label class="fx-ctrl-label" text="纹理不透明度"/>
+                          <Label class="fx-val-pill" bind="demo.fx.tx_op_val"/>
+                        </HBox>
+                        <Slider class="fx-slider" min="0" max="100" step="1" bind="demo.fx.tx_op"/>
+                      </VBox>
+                    </VBox>
+                  </Tab>
+                </TabView>
+
+                <Divider orientation="horizontal"/>
+
+                <!-- 目标对象外观 -->
+                <VBox class="fx-insp-section">
+                  <Label class="fx-section-label" text="目标对象外观"/>
+                  <HBox class="fx-ctrl-row">
+                    <Label class="fx-ctrl-label-sm" text="填充底色"/>
+                    <HBox class="fx-swatch-row">
+                      <Button class="fx-swatch-0" type="default" size="small" text="" on-click="demo:fx:fill:0"/>
+                      <Button class="fx-swatch-1" type="default" size="small" text="" on-click="demo:fx:fill:1"/>
+                      <Button class="fx-swatch-2" type="default" size="small" text="" on-click="demo:fx:fill:2"/>
+                      <Button class="fx-swatch-3" type="default" size="small" text="" on-click="demo:fx:fill:3"/>
+                      <Button class="fx-swatch-4" type="default" size="small" text="" on-click="demo:fx:fill:4"/>
+                    </HBox>
+                  </HBox>
+                  <VBox class="fx-ctrl-col">
+                    <HBox class="fx-ctrl-row">
+                      <Label class="fx-ctrl-label" text="填充不透明度"/>
+                      <Label class="fx-val-pill" bind="demo.fx.fill_opacity_val"/>
+                    </HBox>
+                    <Slider class="fx-slider" min="0" max="100" step="1" bind="demo.fx.fill_opacity"/>
+                  </VBox>
+                  <HBox class="fx-ctrl-row">
+                    <Label class="fx-ctrl-label" text="细描边 (Stroke)"/>
+                    <Switch id="fx-stroke-toggle" bind="demo.fx.stroke" size="small"/>
+                  </HBox>
+                </VBox>
+
+                <Divider orientation="horizontal"/>
+
+                <!-- 声明式 XML 实时代码 -->
+                <VBox class="fx-insp-section">
+                  <HBox class="fx-ctrl-row">
+                    <Label class="fx-ctrl-label" text="&lt;Frame&gt; 实时 XML"/>
+                    <Button class="fx-btn" type="default" size="small" text="复制" on-click="demo:fx:copy-xml"/>
+                  </HBox>
+                  <Frame class="fx-code-box">
+                    <Label class="fx-code-text" bind="demo.fx.xml_snippet"/>
+                  </Frame>
+                </VBox>
               </VBox>
-
-              <VBox>
-                <HBox class="demo-footer">
-                  <Label class="muted-text" bind="demo.fx.p2_label"/>
-                  <Label class="demo-state-readout" bind="demo.fx.p2_val"/>
-                </HBox>
-                <Slider id="fx-slider-p2" min="0" max="100" step="1" bind="demo.fx.p2"/>
-              </VBox>
-
-              <VBox>
-                <HBox class="demo-footer">
-                  <Label class="muted-text" bind="demo.fx.p3_label"/>
-                  <Label class="demo-state-readout" bind="demo.fx.p3_val"/>
-                </HBox>
-                <Slider id="fx-slider-p3" min="0" max="100" step="1" bind="demo.fx.p3"/>
-              </VBox>
-
-              <Divider orientation="horizontal"/>
-              <Label class="muted-text" text="模式 / 质感切换"/>
-              <WrapBox class="demo-wrap">
-                <Button type="default" size="small" text="均匀" on-click="demo:fx:mode:uniform"/>
-                <Button type="default" size="small" text="渐进" on-click="demo:fx:mode:progressive"/>
-                <Button type="default" size="small" text="单色" on-click="demo:fx:noise:mono"/>
-                <Button type="default" size="small" text="双色" on-click="demo:fx:noise:duo"/>
-                <Button type="default" size="small" text="彩色" on-click="demo:fx:noise:multi"/>
-                <Button type="default" size="small" text="纸纹" on-click="demo:fx:tex:paper"/>
-                <Button type="default" size="small" text="布纹" on-click="demo:fx:tex:linen"/>
-                <Button type="default" size="small" text="点阵" on-click="demo:fx:tex:dots"/>
-              </WrapBox>
-
-              <HBox class="demo-footer">
-                <Label class="muted-text" text="阴影透明区显示"/>
-                <Switch id="fx-show-behind" bind="demo.fx.show_behind" size="small"/>
-              </HBox>
-
-              <Divider orientation="horizontal"/>
-              <Label class="demo-card-title" text="卡片底色与描边"/>
-              <WrapBox class="demo-wrap">
-                <Button type="default" size="small" text="净白" on-click="demo:fx:fill:0"/>
-                <Button type="default" size="small" text="冰蓝" on-click="demo:fx:fill:1"/>
-                <Button type="default" size="small" text="曜黑" on-click="demo:fx:fill:2"/>
-                <Button type="default" size="small" text="电紫" on-click="demo:fx:fill:3"/>
-                <Button type="default" size="small" text="珊瑚" on-click="demo:fx:fill:4"/>
-              </WrapBox>
-              <VBox>
-                <HBox class="demo-footer">
-                  <Label class="muted-text" text="填充不透明度"/>
-                  <Label class="demo-state-readout" bind="demo.fx.fill_opacity_val"/>
-                </HBox>
-                <Slider id="fx-slider-opacity" min="0" max="100" step="1" bind="demo.fx.fill_opacity"/>
-              </VBox>
-              <HBox class="demo-footer">
-                <Label class="muted-text" text="细描边 (Stroke)"/>
-                <Switch id="fx-stroke-toggle" bind="demo.fx.stroke" size="small"/>
-              </HBox>
-            </VBox>
-          </Frame>
-        </SizeBox>
-      </HBox>
-
-      <!-- 实时 XML 编辑代码示例 -->
-      <Frame class="demo-card">
-        <VBox class="demo-card-inner">
-          <HBox class="demo-footer">
-            <VBox>
-              <Label class="demo-card-title" text="实时声明式 XML 用法（&lt;Frame&gt; 特效属性）"/>
-              <Label class="demo-card-desc" text="调节上方任意特效后自动生成对应 .eui.xml 属性；Glass 与 backdrop-blur-mode 互斥，构建期会自动校验拦截冲突。"/>
-            </VBox>
-            <Button type="primary" size="small" text="复制 XML" on-click="demo:fx:copy-xml"/>
-          </HBox>
-          <Divider orientation="horizontal"/>
-          <Frame class="code-box">
-            <Label class="code-text" bind="demo.fx.xml_snippet"/>
-          </Frame>
-        </VBox>
+            </ScrollView>
+          </Center>
+        </DockPanel>
       </Frame>
+    </Right>
 
-      <HBox class="prev-next-bar">
-        <Button type="default" text="← 上一页：SVG 矢量图 (SVG Vector)" on-click="nav:labs/svg-vector"/>
-        <Button type="default" text="返回总览 (Overview) →" on-click="nav:overview/components"/>
-      </HBox>
-    </VBox>
-  </ScrollView>
+    <!-- 中栏：全高实时光学画布（含顶部浮层场景条与底部 GPU 代价 HUD） -->
+    <Center>
+      <StudioFrameEffectsStage id="studio-frame-effects-stage"/>
+    </Center>
+  </DockPanel>
 </Tab>

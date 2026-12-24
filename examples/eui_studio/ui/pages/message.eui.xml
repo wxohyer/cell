@@ -49,10 +49,10 @@
                 <CollapseItem key="code-msg-basic" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
-                      <Label class="code-block" text="&lt;OverlayPanel&gt;&#10;  &lt;!-- 主内容 --&gt;&#10;  &lt;Message id=&quot;studio-message&quot; duration=&quot;3.2&quot; max-count=&quot;5&quot; top=&quot;76&quot;/&gt;&#10;&lt;/OverlayPanel&gt;"/>
+                      <StudioCodeBlock lang="xml" text="&lt;OverlayPanel&gt;&#10;  &lt;!-- 主内容 --&gt;&#10;  &lt;Message id=&quot;studio-message&quot; duration=&quot;3.2&quot; max-count=&quot;5&quot; top=&quot;76&quot;/&gt;&#10;&lt;/OverlayPanel&gt;"/>
                     </Tab>
                     <Tab key="rust" title="Rust">
-                      <Label class="code-block" text="messages.open(MessageConfig::new(&quot;已保存到剪贴板&quot;, MessageKind::Success).closable(true));"/>
+                      <StudioCodeBlock lang="rust" text="messages.open(MessageConfig::new(&quot;已保存到剪贴板&quot;, MessageKind::Success).closable(true));"/>
                     </Tab>
                   </TabView>
                 </CollapseItem>
@@ -81,10 +81,10 @@
                 <CollapseItem key="code-msg-burst" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
-                      <Label class="code-block" text="&lt;Message id=&quot;studio-message&quot; duration=&quot;3.2&quot; max-count=&quot;5&quot; top=&quot;76&quot;/&gt;"/>
+                      <StudioCodeBlock lang="xml" text="&lt;Message id=&quot;studio-message&quot; duration=&quot;3.2&quot; max-count=&quot;5&quot; top=&quot;76&quot;/&gt;"/>
                     </Tab>
                     <Tab key="rust" title="Rust">
-                      <Label class="code-block" text="for (text, kind) in batch {&#10;    messages.open(MessageConfig::new(text, kind).closable(true));&#10;}"/>
+                      <StudioCodeBlock lang="rust" text="for (text, kind) in batch {&#10;    messages.open(MessageConfig::new(text, kind).closable(true));&#10;}"/>
                     </Tab>
                   </TabView>
                 </CollapseItem>

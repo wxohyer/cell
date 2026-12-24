@@ -46,7 +46,7 @@
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
                 <CollapseItem key="code-typo-titles" label="查看代码" extra="XML">
-                  <Label class="code-block" text="&lt;Typography variant=&quot;title&quot; level=&quot;1&quot; text=&quot;H1 · EUI Declarative&quot;/&gt;&#10;&lt;Typography variant=&quot;title&quot; level=&quot;3&quot; text=&quot;H3 · 主题 Token 驱动&quot;/&gt;"/>
+                  <StudioCodeBlock lang="xml" text="&lt;Typography variant=&quot;title&quot; level=&quot;1&quot; text=&quot;H1 · EUI Declarative&quot;/&gt;&#10;&lt;Typography variant=&quot;title&quot; level=&quot;3&quot; text=&quot;H3 · 主题 Token 驱动&quot;/&gt;"/>
                 </CollapseItem>
               </Collapse>
             </VBox>
@@ -85,7 +85,7 @@
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
                 <CollapseItem key="code-typo-decor" label="查看代码" extra="XML">
-                  <Label class="code-block" text="&lt;Typography type=&quot;success&quot; text=&quot;成功状态&quot;/&gt;&#10;&lt;Typography code=&quot;true&quot; text=&quot;eui::Theme&quot;/&gt;&#10;&lt;Typography keyboard=&quot;true&quot; text=&quot;⌘K&quot;/&gt;"/>
+                  <StudioCodeBlock lang="xml" text="&lt;Typography type=&quot;success&quot; text=&quot;成功状态&quot;/&gt;&#10;&lt;Typography code=&quot;true&quot; text=&quot;eui::Theme&quot;/&gt;&#10;&lt;Typography keyboard=&quot;true&quot; text=&quot;⌘K&quot;/&gt;"/>
                 </CollapseItem>
               </Collapse>
             </VBox>
@@ -109,7 +109,7 @@
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
                 <CollapseItem key="code-typo-inter" label="查看代码" extra="XML">
-                  <Label class="code-block" text="&lt;Typography copyable=&quot;true&quot; text=&quot;cargo run -p eui_studio&quot;/&gt;&#10;&lt;Typography editable=&quot;true&quot; bind=&quot;demo.typography.editable&quot;/&gt;"/>
+                  <StudioCodeBlock lang="xml" text="&lt;Typography copyable=&quot;true&quot; text=&quot;cargo run -p eui_studio&quot;/&gt;&#10;&lt;Typography editable=&quot;true&quot; bind=&quot;demo.typography.editable&quot;/&gt;"/>
                 </CollapseItem>
               </Collapse>
             </VBox>

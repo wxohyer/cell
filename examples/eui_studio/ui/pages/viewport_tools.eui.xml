@@ -59,7 +59,7 @@
           </HBox>
           <Collapse class="code-collapse" accordion="false" bordered="false">
             <CollapseItem key="code-viewport-tools" label="查看代码" extra="XML">
-              <Label class="code-block" text="&lt;ViewportTools&gt;&#10;  &lt;Content&gt;&lt;ImageViewport alt=&quot;Preview&quot;/&gt;&lt;/Content&gt;&#10;  &lt;ToolLayer&gt;&lt;AnchorPanel&gt;&#10;    &lt;FloatingToolPanel&gt;&#10;      &lt;EditToolbar width=&quot;360&quot;&gt;...&lt;/EditToolbar&gt;&#10;    &lt;/FloatingToolPanel&gt;&#10;  &lt;/AnchorPanel&gt;&lt;/ToolLayer&gt;&#10;&lt;/ViewportTools&gt;"/>
+              <StudioCodeBlock lang="xml" text="&lt;ViewportTools&gt;&#10;  &lt;Content&gt;&lt;ImageViewport alt=&quot;Preview&quot;/&gt;&lt;/Content&gt;&#10;  &lt;ToolLayer&gt;&lt;AnchorPanel&gt;&#10;    &lt;FloatingToolPanel&gt;&#10;      &lt;EditToolbar width=&quot;360&quot;&gt;...&lt;/EditToolbar&gt;&#10;    &lt;/FloatingToolPanel&gt;&#10;  &lt;/AnchorPanel&gt;&lt;/ToolLayer&gt;&#10;&lt;/ViewportTools&gt;"/>
             </CollapseItem>
           </Collapse>
         </VBox>

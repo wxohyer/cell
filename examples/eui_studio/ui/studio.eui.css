@@ -656,3 +656,359 @@ Label { font-family: system-ui, sans-serif; }
 .beam-host-r24 { padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 24; }
 .beam-host-sq { padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 0; }
 .beam-content { padding: 16 18; spacing: 6; background: none; border-color: none; }
+
+/* ── Figma 7 Official Effects Workbench (figma_7.html 1:1 Dark UI) ───────── */
+.fx-app {
+  padding: 0;
+  spacing: 0;
+  background: #181818;
+  border-color: none;
+  border-width: 0;
+}
+.fx-dock {
+  padding: 0;
+  background: #181818;
+  splitter-size: 1;
+  splitter-highlight-size: 1;
+  splitter-hit-extend: 3;
+  splitter-color: #383838;
+  splitter-hover-color: #0D99FF;
+  splitter-active-color: #0D99FF;
+}
+.fx-topbar {
+  padding: 8 12;
+  spacing: 10;
+  background: #242424;
+  border-color: #383838;
+  border-width: 1;
+  corner-radius: 0;
+}
+.fx-topbar-row {
+  padding: 0;
+  spacing: 10;
+  background: #242424;
+  border-color: none;
+}
+.fx-brand-logo {
+  padding: 0;
+  background: #0D99FF;
+  border-color: none;
+  border-width: 0;
+  corner-radius: 6;
+}
+.fx-brand-logo-text {
+  color: #FFFFFF;
+  font-size: 13;
+  font-weight: 700;
+  padding: 4 7;
+}
+.fx-brand-title {
+  color: #F2F2F2;
+  font-size: 13;
+  font-weight: 600;
+  padding: 4 0;
+}
+.fx-brand-badge {
+  color: #5CBAFF;
+  background: #0D99FF28;
+  border-color: #0D99FF52;
+  border-width: 1;
+  corner-radius: 99;
+  font-size: 10;
+  font-weight: 600;
+  padding: 2 8;
+}
+.fx-spacer {
+  background: none;
+  border-color: none;
+}
+.fx-seg {
+  height: 30;
+  block: true;
+  background: #1B1B1B;
+  border-color: #383838;
+  border-width: 1;
+  corner-radius: 6;
+  selection-radius: 4;
+  control-padding: 2 2;
+  segment-padding: 3 8;
+  segment-spacing: 2;
+  divider-width: 0;
+  color: #B0B0B0;
+  font-size: 11;
+}
+.fx-btn {
+  height: 28;
+  padding: 4 10;
+  font-size: 11;
+  font-weight: 500;
+  color: #F2F2F2;
+  background: #2C2C2C;
+  hover-background: #353535;
+  hover-color: #FFFFFF;
+  border-color: #383838;
+  hover-border-color: #4A4A4A;
+  border-width: 1;
+  corner-radius: 6;
+}
+.fx-btn-primary {
+  height: 28;
+  padding: 4 10;
+  font-size: 11;
+  font-weight: 600;
+  color: #FFFFFF;
+  background: #0D99FF;
+  hover-background: #1AA3FF;
+  hover-color: #FFFFFF;
+  border-color: #0D99FF;
+  border-width: 1;
+  corner-radius: 6;
+}
+.fx-workspace {
+  padding: 0;
+  spacing: 0;
+  background: #181818;
+  border-color: none;
+}
+.fx-sidebar-left {
+  padding: 10 8;
+  spacing: 8;
+  background: #242424;
+  border-color: #383838;
+  border-width: 1;
+  corner-radius: 0;
+}
+.fx-sidebar-right {
+  padding: 0;
+  spacing: 0;
+  background: #242424;
+  border-color: #383838;
+  border-width: 1;
+  corner-radius: 0;
+}
+.fx-sidebar-scroll {
+  padding: 0;
+  spacing: 0;
+  horizontal-scroll: false;
+  background: #242424;
+  border-color: none;
+  border-width: 0;
+}
+.fx-section-header {
+  padding: 2 4;
+  spacing: 6;
+  background: none;
+  border-color: none;
+}
+.fx-section-label {
+  color: #7E7E7E;
+  font-size: 10;
+  font-weight: 600;
+  padding: 0;
+}
+.fx-section-count {
+  color: #9A9A9A;
+  font-size: 10;
+  font-weight: 600;
+  padding: 0;
+}
+.fx-effect-list {
+  padding: 0;
+  spacing: 3;
+  background: none;
+  border-color: none;
+}
+.fx-effect-row {
+  padding: 3 6;
+  background: #242424;
+  border-color: #242424;
+  border-width: 1;
+  corner-radius: 6;
+}
+.fx-effect-row-inner {
+  padding: 0;
+  spacing: 6;
+  background: none;
+  border-color: none;
+}
+.fx-effect-btn {
+  width: 152;
+  height: 28;
+  padding: 4 6;
+  text-align: left;
+  background: none;
+  hover-background: #FFFFFF0D;
+  color: #D8D8D8;
+  hover-color: #FFFFFF;
+  border-color: none;
+  border-width: 0;
+  corner-radius: 4;
+  font-size: 12;
+  font-weight: 500;
+}
+.fx-preset-list {
+  padding: 0;
+  spacing: 4;
+  background: none;
+  border-color: none;
+}
+.fx-preset-btn {
+  width: 204;
+  height: 28;
+  padding: 4 9;
+  text-align: left;
+  font-size: 11;
+  font-weight: 500;
+  color: #C0C0C0;
+  background: #1B1B1B;
+  hover-background: #2C2C2C;
+  hover-color: #F2F2F2;
+  border-color: #383838;
+  hover-border-color: #4A4A4A;
+  border-width: 1;
+  corner-radius: 6;
+}
+.fx-insp-header {
+  padding: 10 14;
+  spacing: 8;
+  background: #242424;
+  border-color: #383838;
+  border-width: 1;
+  corner-radius: 0;
+}
+.fx-insp-header-row {
+  padding: 0;
+  spacing: 8;
+  background: none;
+  border-color: none;
+}
+.fx-insp-title-col {
+  width: 218;
+  padding: 0;
+  spacing: 2;
+  background: none;
+  border-color: none;
+}
+.fx-insp-title {
+  color: #F2F2F2;
+  font-size: 13;
+  font-weight: 600;
+  padding: 0;
+}
+.fx-insp-sub {
+  color: #888888;
+  font-size: 10;
+  font-family: monospace;
+  padding: 0;
+}
+.fx-insp-tabs {
+  outer-padding: 0;
+  content-padding: 0;
+  tab-padding: 0;
+  tab-spacing: 0;
+  tab-min-width: 1;
+  tab-bar-height: 1;
+  bar-content-gap: 0;
+  bar-background: #242424;
+  active-tab-color: #242424;
+  inactive-tab-color: #242424;
+  hover-tab-color: #242424;
+  active-text-color: #242424;
+  inactive-text-color: #242424;
+  hover-text-color: #242424;
+  background: #242424;
+  border-color: none;
+  border-width: 0;
+}
+.fx-insp-section {
+  padding: 12 14;
+  spacing: 10;
+  background: #242424;
+  border-color: none;
+}
+.fx-ctrl-col {
+  padding: 0;
+  spacing: 4;
+  background: none;
+  border-color: none;
+}
+.fx-ctrl-row {
+  padding: 0;
+  spacing: 8;
+  background: none;
+  border-color: none;
+}
+.fx-ctrl-label {
+  min-width: 204;
+  color: #B0B0B0;
+  font-size: 11;
+  padding: 2 0;
+}
+.fx-ctrl-label-sm {
+  min-width: 112;
+  color: #B0B0B0;
+  font-size: 11;
+  padding: 4 0;
+}
+.fx-val-pill {
+  width: 54;
+  color: #F2F2F2;
+  background: #1B1B1B;
+  border-color: #383838;
+  border-width: 1;
+  corner-radius: 4;
+  font-family: monospace;
+  font-size: 11;
+  padding: 1 6;
+}
+.fx-slider {
+  width: 268;
+}
+.fx-notice-warn {
+  padding: 8 10;
+  background: #FB923C1F;
+  border-color: #FB923C52;
+  border-width: 1;
+  corner-radius: 6;
+}
+.fx-notice-warn-text {
+  color: #FED7AA;
+  font-size: 11;
+  padding: 0;
+}
+.fx-notice-info {
+  padding: 8 10;
+  background: #0D99FF1F;
+  border-color: #0D99FF52;
+  border-width: 1;
+  corner-radius: 6;
+}
+.fx-notice-info-text {
+  color: #BAE6FD;
+  font-size: 11;
+  padding: 0;
+}
+.fx-swatch-row {
+  padding: 0;
+  spacing: 6;
+  background: none;
+  border-color: none;
+}
+.fx-swatch-0 { width: 22; height: 22; padding: 0; background: #FFFFFF; hover-background: #FFFFFF; border-color: #666666; border-width: 1; corner-radius: 11; }
+.fx-swatch-1 { width: 22; height: 22; padding: 0; background: #BAE6FD; hover-background: #BAE6FD; border-color: #666666; border-width: 1; corner-radius: 11; }
+.fx-swatch-2 { width: 22; height: 22; padding: 0; background: #0F172A; hover-background: #0F172A; border-color: #666666; border-width: 1; corner-radius: 11; }
+.fx-swatch-3 { width: 22; height: 22; padding: 0; background: #6366F1; hover-background: #6366F1; border-color: #666666; border-width: 1; corner-radius: 11; }
+.fx-swatch-4 { width: 22; height: 22; padding: 0; background: #F43F5E; hover-background: #F43F5E; border-color: #666666; border-width: 1; corner-radius: 11; }
+.fx-code-box {
+  padding: 8 10;
+  background: #1B1B1B;
+  border-color: #383838;
+  border-width: 1;
+  corner-radius: 6;
+}
+.fx-code-text {
+  font-size: 10;
+  font-family: monospace;
+  color: #C4D4E8;
+  padding: 0;
+}

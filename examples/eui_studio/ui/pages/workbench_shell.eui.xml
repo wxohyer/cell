@@ -111,7 +111,7 @@
           </HBox>
           <Collapse class="code-collapse" accordion="false" bordered="false">
             <CollapseItem key="code-workbench-basic" label="查看代码" extra="XML">
-              <Label class="code-block" text="&lt;Workbench secondary-visible=&quot;true&quot; panel-size=&quot;110&quot;&gt;&#10;  &lt;ActivityBarSlot&gt;&lt;ActivityBar selected-key=&quot;explorer&quot;&gt;...&lt;/ActivityBar&gt;&lt;/ActivityBarSlot&gt;&#10;  &lt;PrimarySideBar&gt;&lt;SideBarHost&gt;...&lt;/SideBarHost&gt;&lt;/PrimarySideBar&gt;&#10;  &lt;EditorArea&gt;&lt;WorkbenchViewGrid&gt;...&lt;/WorkbenchViewGrid&gt;&lt;/EditorArea&gt;&#10;&lt;/Workbench&gt;"/>
+              <StudioCodeBlock lang="xml" text="&lt;Workbench secondary-visible=&quot;true&quot; panel-size=&quot;110&quot;&gt;&#10;  &lt;ActivityBarSlot&gt;&lt;ActivityBar selected-key=&quot;explorer&quot;&gt;...&lt;/ActivityBar&gt;&lt;/ActivityBarSlot&gt;&#10;  &lt;PrimarySideBar&gt;&lt;SideBarHost&gt;...&lt;/SideBarHost&gt;&lt;/PrimarySideBar&gt;&#10;  &lt;EditorArea&gt;&lt;WorkbenchViewGrid&gt;...&lt;/WorkbenchViewGrid&gt;&lt;/EditorArea&gt;&#10;&lt;/Workbench&gt;"/>
             </CollapseItem>
           </Collapse>
         </VBox>

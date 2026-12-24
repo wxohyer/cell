@@ -46,7 +46,7 @@
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
                 <CollapseItem key="code-dd" label="查看代码" extra="XML">
-                  <Label class="code-block" text="&lt;Dropdown label=&quot;点击展开菜单&quot; trigger=&quot;click&quot; arrow=&quot;true&quot;&gt;&#10;  &lt;MenuItem key=&quot;new&quot; label=&quot;新建场景&quot; icon-ref=&quot;cell/actions/add&quot;/&gt;&#10;  &lt;MenuDivider/&gt;&#10;  &lt;MenuItem key=&quot;del&quot; label=&quot;删除草稿&quot; danger=&quot;true&quot;/&gt;&#10;&lt;/Dropdown&gt;"/>
+                  <StudioCodeBlock lang="xml" text="&lt;Dropdown label=&quot;点击展开菜单&quot; trigger=&quot;click&quot; arrow=&quot;true&quot;&gt;&#10;  &lt;MenuItem key=&quot;new&quot; label=&quot;新建场景&quot; icon-ref=&quot;cell/actions/add&quot;/&gt;&#10;  &lt;MenuDivider/&gt;&#10;  &lt;MenuItem key=&quot;del&quot; label=&quot;删除草稿&quot; danger=&quot;true&quot;/&gt;&#10;&lt;/Dropdown&gt;"/>
                 </CollapseItem>
               </Collapse>
             </VBox>

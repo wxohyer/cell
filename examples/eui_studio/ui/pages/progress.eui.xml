@@ -52,10 +52,10 @@
                 <CollapseItem key="code-prog-line" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
-                      <Label class="code-block" text="&lt;ProgressBar type=&quot;line&quot; bind=&quot;task.percent&quot;/&gt;&#10;&lt;ProgressBar type=&quot;line&quot; value=&quot;100&quot; status=&quot;success&quot;/&gt;&#10;&lt;ProgressBar type=&quot;line&quot; value=&quot;48&quot; status=&quot;exception&quot;/&gt;"/>
+                      <StudioCodeBlock lang="xml" text="&lt;ProgressBar type=&quot;line&quot; bind=&quot;task.percent&quot;/&gt;&#10;&lt;ProgressBar type=&quot;line&quot; value=&quot;100&quot; status=&quot;success&quot;/&gt;&#10;&lt;ProgressBar type=&quot;line&quot; value=&quot;48&quot; status=&quot;exception&quot;/&gt;"/>
                     </Tab>
                     <Tab key="rust" title="Rust">
-                      <Label class="code-block" text="vm.insert(&quot;task.percent&quot;.into(), UiValue::Number(72.0));"/>
+                      <StudioCodeBlock lang="rust" text="vm.insert(&quot;task.percent&quot;.into(), UiValue::Number(72.0));"/>
                     </Tab>
                   </TabView>
                 </CollapseItem>
@@ -92,10 +92,10 @@
                 <CollapseItem key="code-prog-circle" label="查看代码" extra="代码">
                   <TabView class="code-tabs" selected="0">
                     <Tab key="xml" title="XML">
-                      <Label class="code-block" text="&lt;ProgressBar type=&quot;circle&quot; bind=&quot;task.percent&quot;/&gt;&#10;&lt;ProgressBar type=&quot;dashboard&quot; gap-degree=&quot;90&quot; bind=&quot;task.percent&quot;/&gt;&#10;&lt;ProgressBar type=&quot;line&quot; steps=&quot;6&quot; bind=&quot;task.percent&quot;/&gt;"/>
+                      <StudioCodeBlock lang="xml" text="&lt;ProgressBar type=&quot;circle&quot; bind=&quot;task.percent&quot;/&gt;&#10;&lt;ProgressBar type=&quot;dashboard&quot; gap-degree=&quot;90&quot; bind=&quot;task.percent&quot;/&gt;&#10;&lt;ProgressBar type=&quot;line&quot; steps=&quot;6&quot; bind=&quot;task.percent&quot;/&gt;"/>
                     </Tab>
                     <Tab key="rust" title="Rust">
-                      <Label class="code-block" text="// 进度值范围 0..=100，超出范围自动钳位"/>
+                      <StudioCodeBlock lang="rust" text="// 进度值范围 0..=100，超出范围自动钳位"/>
                     </Tab>
                   </TabView>
                 </CollapseItem>

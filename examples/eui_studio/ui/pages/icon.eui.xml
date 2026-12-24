@@ -66,10 +66,10 @@
             <CollapseItem key="code-icon-usage" label="查看代码" extra="代码">
               <TabView class="code-tabs" selected="0">
                 <Tab key="xml" title="XML">
-                  <Label class="code-block" text="&lt;Icon icon-ref=&quot;cell/menu/sparkles&quot; size=&quot;20&quot;/&gt;&#10;&lt;Button type=&quot;primary&quot; icon-ref=&quot;cell/actions/save&quot; text=&quot;保存&quot;/&gt;&#10;&lt;TextInput prefix-icon=&quot;cell/navigation/search&quot; placeholder=&quot;搜索...&quot;/&gt;"/>
+                  <StudioCodeBlock lang="xml" text="&lt;Icon icon-ref=&quot;cell/menu/sparkles&quot; size=&quot;20&quot;/&gt;&#10;&lt;Button type=&quot;primary&quot; icon-ref=&quot;cell/actions/save&quot; text=&quot;保存&quot;/&gt;&#10;&lt;TextInput prefix-icon=&quot;cell/navigation/search&quot; placeholder=&quot;搜索...&quot;/&gt;"/>
                 </Tab>
                 <Tab key="rust" title="Rust">
-                  <Label class="code-block" text="let mut registry = cell_icons::IconRegistry::default();&#10;registry.register_pack(cell_icons::builtin::pack()?)?;&#10;let resources = DeclarativeUiResources::new(fonts, images)&#10;    .with_icons(eui::IconResourceContext::shared(registry));"/>
+                  <StudioCodeBlock lang="rust" text="let mut registry = cell_icons::IconRegistry::default();&#10;registry.register_pack(cell_icons::builtin::pack()?)?;&#10;let resources = DeclarativeUiResources::new(fonts, images)&#10;    .with_icons(eui::IconResourceContext::shared(registry));"/>
                 </Tab>
               </TabView>
             </CollapseItem>

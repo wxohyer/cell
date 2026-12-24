@@ -556,18 +556,9 @@ fn stretch_vbox(panel: &mut eui::VBox) {
         .map(|id| panel.remove_child(id).expect("existing curve row"))
         .collect();
     for child in children {
-        let row: WidgetRef = if child.layout_support() == eui::LayoutSupport::LegacyIntrinsic {
-            let mut intrinsic_row = eui::VBox::new();
-            intrinsic_row.set_padding(Vec2::ZERO);
-            intrinsic_row.set_spacing(0.);
-            intrinsic_row.add_child(child);
-            Box::new(intrinsic_row)
-        } else {
-            child
-        };
         panel
             .add_child_with_slot(
-                row,
+                child,
                 eui::LinearSlot {
                     cross_align: eui::Align::Stretch,
                     ..Default::default()

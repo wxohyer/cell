@@ -598,6 +598,7 @@ impl Widget for PaletteRow {
     }
     fn widget_policy(&self) -> eui::WidgetPolicy {
         eui::WidgetPolicy {
+            layout_support: LayoutSupport::Slot,
             focus_policy: if self.lease().is_some() { eui::FocusPolicy::Strong } else { eui::FocusPolicy::None },
             enabled: self.lease().is_some(),
             ..eui::WidgetPolicy::DEFAULT
@@ -665,6 +666,15 @@ impl eui::BoundedSemanticsWidget for PaletteRow {
 }
 
 impl eui::WidgetSurface for PaletteRow {
+    fn measure_with(&self, input: eui::MeasureInput) -> Vec2 {
+        let mut size = self.preferred_size();
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout(rect.min, rect.size());
+    }
     fn collect_icon_requests(&self, c: &mut eui::IconRequestCollector) {
         c.request(&author_widget_icon(&self.tag), self.icon_rect());
     }

@@ -129,7 +129,11 @@ fn retained_read_only_preview_repaints_and_resets_without_author_actions() {
         let fusion = mesh
             .vertices
             .iter()
-            .filter(|vertex| vertex.mode < -3.5)
+            .filter(|vertex| {
+                vertex.mode < -3.5
+                    && !((-17.5..=-9.5).contains(&vertex.mode)
+                        && (vertex.mode - vertex.mode.round()).abs() < 1.0e-3)
+            })
             .copied()
             .collect::<Vec<_>>();
         (fusion, mesh.post_process.clone())

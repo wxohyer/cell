@@ -1317,6 +1317,7 @@ impl Widget for Row {
     }
     fn widget_policy(&self) -> eui::WidgetPolicy {
         eui::WidgetPolicy {
+            layout_support: eui::LayoutSupport::Slot,
             focus_policy: if true {
                 eui::FocusPolicy::Strong
             } else {
@@ -1359,6 +1360,15 @@ impl eui::BoundedSemanticsWidget for Row {
 }
 
 impl eui::WidgetSurface for Row {
+    fn measure_with(&self, input: eui::MeasureInput) -> Vec2 {
+        let mut size = self.preferred_size();
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout(rect.min, rect.size());
+    }
     fn collect_icon_requests(&self, c: &mut eui::IconRequestCollector) {
         c.request(&icon(self.visual_template()).0, self.icon_rect());
         c.request(&cell_icons::builtin::actions::ADD, self.add_rect());

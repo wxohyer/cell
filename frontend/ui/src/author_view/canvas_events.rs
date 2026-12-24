@@ -347,7 +347,7 @@ impl AuthorView {
                                     edit.select_all = false;
                                 }
                             }
-                            eui::UiCommand::Copy => {}
+                            eui::UiCommand::Copy | eui::UiCommand::Undo | eui::UiCommand::Redo => {}
                         }
                     }
                     ctx.stop_propagation();

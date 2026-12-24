@@ -28,7 +28,7 @@ use cell_3d::{
     },
 };
 use eui::{
-    Align, DeclarativeUi, LayoutSupport, LinearSlot, UiAction, UiActionKind, UiActionValue,
+    Align, DeclarativeUi, LinearSlot, UiAction, UiActionKind, UiActionValue,
     UiSelectionKey, Widget, WidgetId, WidgetRef,
 };
 use fire_fields::{FireField, RampField};
@@ -3375,7 +3375,7 @@ fn inspector_button_widget(label: &str) -> eui::Button {
     btn
 }
 
-fn push_inspector_row(parent: &mut eui::VBox, caption_text: &str, mut editor: WidgetRef) {
+fn push_inspector_row(parent: &mut eui::VBox, caption_text: &str, editor: WidgetRef) {
     let mut caption = eui::SizeBox::new();
     caption.set_width(Some(INSPECTOR_LABEL_WIDTH));
     caption.set_padding(Vec2::ZERO);
@@ -3393,12 +3393,6 @@ fn push_inspector_row(parent: &mut eui::VBox, caption_text: &str, mut editor: Wi
     )
     .expect("caption slot");
 
-    if editor.layout_support() == LayoutSupport::LegacyIntrinsic {
-        let mut holder = eui::SizeBox::new();
-        holder.set_padding(Vec2::ZERO);
-        holder.set_child(editor);
-        editor = Box::new(holder);
-    }
     line.add_child_with_slot(
         editor,
         LinearSlot {

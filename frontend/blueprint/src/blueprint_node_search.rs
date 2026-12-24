@@ -1208,6 +1208,18 @@ impl Widget for NodeSearch {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
+    fn widget_policy(&self) -> eui::WidgetPolicy {
+        eui::WidgetPolicy {
+            layout_support: eui::LayoutSupport::Slot,
+            ..eui::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_surface(&self) -> Option<&dyn eui::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn eui::WidgetSurface> {
+        Some(self)
+    }
     fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
         Some(self)
     }
@@ -1225,6 +1237,18 @@ impl Widget for NodeSearch {
     }
     fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn eui::BoundedSemanticsWidget> {
         Some(self)
+    }
+}
+
+impl eui::WidgetSurface for NodeSearch {
+    fn measure_with(&self, input: eui::MeasureInput) -> Vec2 {
+        let mut size = self.preferred_size();
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout(rect.min, rect.size());
     }
 }
 
@@ -2297,11 +2321,15 @@ mod tests {
         let bounds = popup.bounds();
         let frame = scene.update(SIZE, Default::default());
         // 真正通过 UiScene 的全局 portal composition 验证面板几何，不只检查输入/可见标志。
+        let overlay_vertices = frame
+            .overlay_mesh
+            .as_ref()
+            .map(|mesh| mesh.vertices.as_slice())
+            .unwrap_or(&[]);
         assert!(
-            frame
-                .mesh
-                .vertices
+            overlay_vertices
                 .iter()
+                .chain(frame.mesh.vertices.iter())
                 .any(|vertex| vertex.color == marker
                     && contains(
                         Rect::from_min_max(
@@ -2310,8 +2338,9 @@ mod tests {
                         ),
                         vertex.pos
                     )),
-            "vertices={} theme={:?} font={:?} overlays={:?}",
+            "vertices={} overlay_vertices={} theme={:?} font={:?} overlays={:?}",
             frame.mesh.vertices.len(),
+            overlay_vertices.len(),
             scene
                 .root()
                 .as_any()

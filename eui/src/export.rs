@@ -117,6 +117,13 @@ impl UiMeshSnapshot {
         (width, height, baked.into_raw())
     }
 
+    /// 使用内置 CPU 软件光栅化器将当前快照直接保存为 PNG 文件，并返回图像尺寸 `(width, height)`。
+    pub fn write_png(&self, path: impl AsRef<Path>, background: [u8; 4]) -> io::Result<(u32, u32)> {
+        let (width, height, rgba) = self.rasterize_rgba(background);
+        save_rgba_png(path, width, height, &rgba)?;
+        Ok((width, height))
+    }
+
     /// 写出适合 Blender 的 glTF 场景。每个控件对应一个节点；
     /// 有绘制输出的控件拥有一个 mesh，仅布局控件保留为空节点。
     pub fn write_gltf(&self, path: impl AsRef<Path>) -> io::Result<UiGltfExport> {
@@ -1210,6 +1217,174 @@ fn to_u8(value: f32) -> u8 {
     (value.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
+/// 两幅 RGBA8 图像的逐像素差异报告与可视化差异图，供无头视觉回归与 Agent 审阅使用。
+#[derive(Clone, Debug, PartialEq)]
+pub struct UiVisualDiff {
+    pub width: u32,
+    pub height: u32,
+    pub different_pixels: u64,
+    pub total_pixels: u64,
+    pub diff_ratio: f64,
+    pub max_channel_delta: u8,
+    /// 差异像素的外接矩形 `[x, y, width, height]`；完全一致时为 `None`。
+    pub dirty_rect: Option<[u32; 4]>,
+    /// RGBA8 差异图：未变化像素压暗灰度显示，差异像素以洋红色高亮。
+    pub diff_rgba: Vec<u8>,
+}
+
+impl UiVisualDiff {
+    pub fn is_exact_match(&self) -> bool {
+        self.different_pixels == 0
+    }
+
+    pub fn matches(&self, max_channel_delta: u8, max_diff_ratio: f64) -> bool {
+        self.max_channel_delta <= max_channel_delta && self.diff_ratio <= max_diff_ratio
+    }
+
+    pub fn write_diff_png(&self, path: impl AsRef<Path>) -> io::Result<()> {
+        save_rgba_png(path, self.width, self.height, &self.diff_rgba)
+    }
+}
+
+/// 将 RGBA8 像素缓冲区编码并保存为 PNG 文件（自动创建父目录）。
+pub fn save_rgba_png(
+    path: impl AsRef<Path>,
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+) -> io::Result<()> {
+    let path = path.as_ref();
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    save_rgba(path, width, height, pixels)
+}
+
+/// 从 PNG 文件读取 RGBA8 像素缓冲区，返回 `(width, height, rgba_bytes)`。
+pub fn load_rgba_png(path: impl AsRef<Path>) -> io::Result<(u32, u32, Vec<u8>)> {
+    let image = image::open(path.as_ref())
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?
+        .into_rgba8();
+    Ok((image.width(), image.height(), image.into_raw()))
+}
+
+/// 逐像素对比两幅 RGBA8 图像，`channel_tolerance` 为单通道允许误差（0 表示严格一致）。
+pub fn compare_rgba_images(
+    actual_width: u32,
+    actual_height: u32,
+    actual: &[u8],
+    expected_width: u32,
+    expected_height: u32,
+    expected: &[u8],
+    channel_tolerance: u8,
+) -> io::Result<UiVisualDiff> {
+    if (actual_width, actual_height) != (expected_width, expected_height) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "image dimensions mismatch: actual {actual_width}x{actual_height}, expected {expected_width}x{expected_height}"
+            ),
+        ));
+    }
+    let expected_len = (actual_width as usize)
+        .checked_mul(actual_height as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "image dimensions overflow"))?;
+    if actual.len() != expected_len || expected.len() != expected_len {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "RGBA buffer length mismatch: expected {expected_len}, got actual {} and expected {}",
+                actual.len(),
+                expected.len()
+            ),
+        ));
+    }
+
+    let mut diff_rgba = vec![0u8; expected_len];
+    let mut different_pixels = 0u64;
+    let mut max_channel_delta = 0u8;
+    let mut min_x = u32::MAX;
+    let mut min_y = u32::MAX;
+    let mut max_x = 0u32;
+    let mut max_y = 0u32;
+
+    for y in 0..actual_height {
+        for x in 0..actual_width {
+            let offset = ((y * actual_width + x) * 4) as usize;
+            let a = &actual[offset..offset + 4];
+            let e = &expected[offset..offset + 4];
+            let delta = a
+                .iter()
+                .zip(e.iter())
+                .map(|(av, ev)| av.abs_diff(*ev))
+                .max()
+                .unwrap_or(0);
+            if delta > max_channel_delta {
+                max_channel_delta = delta;
+            }
+            if delta > channel_tolerance {
+                different_pixels += 1;
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+                diff_rgba[offset] = 255;
+                diff_rgba[offset + 1] = 32;
+                diff_rgba[offset + 2] = 160;
+                diff_rgba[offset + 3] = 255;
+            } else {
+                let luma = ((u16::from(e[0]) * 77 + u16::from(e[1]) * 150 + u16::from(e[2]) * 29)
+                    >> 8) as u8;
+                let dimmed = luma / 3;
+                diff_rgba[offset] = dimmed;
+                diff_rgba[offset + 1] = dimmed;
+                diff_rgba[offset + 2] = dimmed;
+                diff_rgba[offset + 3] = 255;
+            }
+        }
+    }
+
+    let total_pixels = u64::from(actual_width) * u64::from(actual_height);
+    let diff_ratio = if total_pixels == 0 {
+        0.0
+    } else {
+        different_pixels as f64 / total_pixels as f64
+    };
+    let dirty_rect = (different_pixels > 0).then(|| {
+        [
+            min_x,
+            min_y,
+            max_x - min_x + 1,
+            max_y - min_y + 1,
+        ]
+    });
+
+    Ok(UiVisualDiff {
+        width: actual_width,
+        height: actual_height,
+        different_pixels,
+        total_pixels,
+        diff_ratio,
+        max_channel_delta,
+        dirty_rect,
+        diff_rgba,
+    })
+}
+
+/// 读取两幅 PNG 文件并返回逐像素差异报告。
+pub fn compare_png_files(
+    actual_path: impl AsRef<Path>,
+    expected_path: impl AsRef<Path>,
+    channel_tolerance: u8,
+) -> io::Result<UiVisualDiff> {
+    let (aw, ah, a) = load_rgba_png(actual_path)?;
+    let (ew, eh, e) = load_rgba_png(expected_path)?;
+    compare_rgba_images(aw, ah, &a, ew, eh, &e, channel_tolerance)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1442,5 +1617,41 @@ mod tests {
             top_edge[0] > 150 && top_edge[0] > top_edge[2] * 2,
             "expected visible red border along top edge, got {top_edge:?}"
         );
+    }
+
+    #[test]
+    fn write_png_and_compare_rgba_images_detect_exact_match_and_dirty_rect() {
+        let dir = std::env::temp_dir().join(format!("eui_visual_diff_{}", Uuid::new_v4()));
+        let png_a = dir.join("a.png");
+        let png_b = dir.join("b.png");
+        let diff_png = dir.join("diff.png");
+
+        let root = Text::new("Hi", TextStyle::default());
+        let snapshot = UiScene::new(root).mesh_snapshot(Vec2::new(64.0, 32.0));
+        let (w, h) = snapshot.write_png(&png_a, [16, 20, 28, 255]).unwrap();
+        assert_eq!((w, h), (64, 32));
+
+        let (lw, lh, loaded) = load_rgba_png(&png_a).unwrap();
+        assert_eq!((lw, lh), (64, 32));
+        let exact = compare_rgba_images(lw, lh, &loaded, lw, lh, &loaded, 0).unwrap();
+        assert!(exact.is_exact_match());
+        assert_eq!(exact.dirty_rect, None);
+
+        let mut modified = loaded.clone();
+        let idx = ((10 * 64 + 12) * 4) as usize;
+        modified[idx] = modified[idx].saturating_add(40);
+        let idx2 = ((14 * 64 + 20) * 4) as usize;
+        modified[idx2] = modified[idx2].saturating_add(40);
+        save_rgba_png(&png_b, lw, lh, &modified).unwrap();
+
+        let diff = compare_png_files(&png_b, &png_a, 0).unwrap();
+        assert_eq!(diff.different_pixels, 2);
+        assert_eq!(diff.dirty_rect, Some([12, 10, 9, 5]));
+        assert!(diff.matches(40, 0.01));
+        assert!(!diff.matches(39, 0.01));
+        diff.write_diff_png(&diff_png).unwrap();
+        assert!(diff_png.exists());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

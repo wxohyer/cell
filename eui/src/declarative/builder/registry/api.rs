@@ -646,6 +646,82 @@ impl WidgetFactoryRegistry {
         descriptors
     }
 
+    /// 导出供 AI Agent 与校验工具使用的机器可读 JSON Schema 描述（覆盖标签、属性、绑定、样式、动作、子策略与 Slot 字段）。
+    pub fn export_agent_schema_json(&self) -> serde_json::Value {
+        let mut widgets = Vec::new();
+        for descriptor in self.descriptors() {
+            let layout = self.layout_descriptor(&descriptor.tag);
+            let slot_fields = self
+                .slot_fields(&descriptor.tag)
+                .into_iter()
+                .map(|field| {
+                    serde_json::json!({
+                        "name": field.name,
+                        "value_type": format!("{:?}", field.value_type),
+                        "units": field.units.iter().map(|u| format!("{u:?}")).collect::<Vec<_>>(),
+                        "default_value": field.default_value,
+                        "bindable": field.bindable,
+                    })
+                })
+                .collect::<Vec<_>>();
+            widgets.push(serde_json::json!({
+                "tag": descriptor.tag,
+                "builtin": descriptor.builtin,
+                "child_policy": format!("{:?}", descriptor.child_policy),
+                "default_binding": descriptor.default_binding.map(|p| format!("{p:?}")),
+                "binding_properties": descriptor.binding_properties.iter().map(|p| format!("{p:?}")).collect::<Vec<_>>(),
+                "properties": descriptor.properties,
+                "style_properties": descriptor.style_properties,
+                "actions": descriptor.actions.iter().map(|a| format!("{a:?}")).collect::<Vec<_>>(),
+                "child_slot": layout.map(|l| format!("{:?}", l.child_slot)),
+                "slot_fields": slot_fields,
+            }));
+        }
+        serde_json::json!({
+            "schema_version": 1,
+            "widget_count": widgets.len(),
+            "widgets": widgets,
+        })
+    }
+
+    /// 导出紧凑的逐控件 Markdown 速查表，方便 Agent 低 Token 检索。
+    pub fn export_agent_markdown(&self) -> String {
+        let mut out = String::from(
+            "# EUI 声明式控件速查表（自动生成）\n\n\
+             | Tag | Child Policy | Default Binding | Props | Style Fields | Actions |\n\
+             | --- | --- | --- | --- | --- | --- |\n",
+        );
+        for d in self.descriptors() {
+            let binding = d
+                .default_binding
+                .map_or_else(|| "—".to_owned(), |p| format!("{p:?}"));
+            let props = if d.properties.is_empty() {
+                "—".to_owned()
+            } else {
+                d.properties.join(", ")
+            };
+            let styles = if d.style_properties.is_empty() {
+                "—".to_owned()
+            } else {
+                d.style_properties.join(", ")
+            };
+            let actions = if d.actions.is_empty() {
+                "—".to_owned()
+            } else {
+                d.actions
+                    .iter()
+                    .map(|a| format!("{a:?}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            out.push_str(&format!(
+                "| `{}` | `{:?}` | `{binding}` | {props} | {styles} | {actions} |\n",
+                d.tag, d.child_policy
+            ));
+        }
+        out
+    }
+
     /// 不实例化控件，直接查询已注册布局合同。
     pub fn layout_descriptor(&self, tag: &str) -> Option<&WidgetLayoutDescriptor> {
         self.registrations

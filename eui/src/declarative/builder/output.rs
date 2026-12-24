@@ -348,6 +348,13 @@ impl BuildOutput {
         self.ids.get(name).copied()
     }
 
+    /// 将声明式 XML `id` 同步登记到 `UiScene` 的稳定选择器表，便于无头测试与 Agent 定位。
+    pub fn sync_test_ids(&self, scene: &mut UiScene) {
+        for (name, widget) in &self.ids {
+            scene.register_test_id(*widget, name.clone());
+        }
+    }
+
     /// 按源元素身份查询已构建控件，不依赖作者名称或 XML id。
     /// 仅被工厂消费而未实例化的结构元素没有条目；`take_root` 后仍可查询索引。
     pub fn source_widget(&self, key: SourceElementKey) -> Option<WidgetId> {

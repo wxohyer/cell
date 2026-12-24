@@ -117,6 +117,27 @@ impl UiDocument {
     }
 }
 
+fn xml_position(source: &str, byte_offset: usize) -> (usize, usize) {
+    let clamped = byte_offset.min(source.len());
+    let mut line = 1usize;
+    let mut col = 1usize;
+    for ch in source[..clamped].chars() {
+        if ch == '\n' {
+            line += 1;
+            col = 1;
+        } else {
+            col += 1;
+        }
+    }
+    (line, col)
+}
+
+fn xml_error_at(source: &str, reader: &Reader<&[u8]>, message: impl std::fmt::Display) -> DeclarativeError {
+    let pos = reader.buffer_position() as usize;
+    let (line, col) = xml_position(source, pos);
+    DeclarativeError::Xml(format!("line {line}, col {col}: {message}"))
+}
+
 fn parse_root_element(
     source: &str,
     element_count: &mut usize,
@@ -132,52 +153,65 @@ fn parse_root_element(
             Ok(Event::Start(event)) => {
                 check_parse_budget(*element_count, base_depth + stack.len())?;
                 *element_count += 1;
-                stack.push(parse_element(&reader, &event)?);
+                stack.push(
+                    parse_element(&reader, &event)
+                        .map_err(|err| xml_error_at(source, &reader, err))?,
+                );
             }
             Ok(Event::Empty(event)) => {
                 check_parse_budget(*element_count, base_depth + stack.len())?;
                 *element_count += 1;
-                let element = parse_element(&reader, &event)?;
-                append_element(&mut stack, &mut root, element)?;
+                let element = parse_element(&reader, &event)
+                    .map_err(|err| xml_error_at(source, &reader, err))?;
+                append_element(&mut stack, &mut root, element)
+                    .map_err(|err| xml_error_at(source, &reader, err))?;
             }
             Ok(Event::Text(event)) => {
                 let decoded = event
                     .decode()
-                    .map_err(|error| DeclarativeError::Xml(error.to_string()))?;
+                    .map_err(|error| xml_error_at(source, &reader, error))?;
                 let unescaped = quick_xml::escape::unescape(&decoded)
-                    .map_err(|error| DeclarativeError::Xml(error.to_string()))?;
-                append_text(&mut stack, &unescaped)?;
+                    .map_err(|error| xml_error_at(source, &reader, error))?;
+                append_text(&mut stack, &unescaped)
+                    .map_err(|err| xml_error_at(source, &reader, err))?;
             }
             Ok(Event::GeneralRef(event)) => {
                 let reference = event
                     .decode()
-                    .map_err(|error| DeclarativeError::Xml(error.to_string()))?;
-                let resolved = resolve_reference(&reference)?;
-                append_text(&mut stack, &resolved)?;
+                    .map_err(|error| xml_error_at(source, &reader, error))?;
+                let resolved = resolve_reference(&reference)
+                    .map_err(|err| xml_error_at(source, &reader, err))?;
+                append_text(&mut stack, &resolved)
+                    .map_err(|err| xml_error_at(source, &reader, err))?;
             }
             Ok(Event::End(event)) => {
                 let Some(mut element) = stack.pop() else {
-                    return Err(DeclarativeError::Xml("unexpected closing tag".into()));
+                    return Err(xml_error_at(source, &reader, "unexpected closing tag"));
                 };
                 element.text = element.text.trim().to_string();
                 let closing = String::from_utf8_lossy(event.name().as_ref()).into_owned();
                 if element.tag != closing {
-                    return Err(DeclarativeError::Xml(format!(
-                        "closing tag </{closing}> does not match <{}>",
-                        element.tag
-                    )));
+                    return Err(xml_error_at(
+                        source,
+                        &reader,
+                        format!(
+                            "closing tag </{closing}> does not match <{}>",
+                            element.tag
+                        ),
+                    ));
                 }
-                append_element(&mut stack, &mut root, element)?;
+                append_element(&mut stack, &mut root, element)
+                    .map_err(|err| xml_error_at(source, &reader, err))?;
             }
             Ok(Event::Eof) => break,
             Ok(Event::Decl(_) | Event::Comment(_) | Event::CData(_) | Event::DocType(_)) => {}
             Ok(_) => {}
-            Err(error) => return Err(DeclarativeError::Xml(error.to_string())),
+            Err(error) => return Err(xml_error_at(source, &reader, error)),
         }
     }
 
     if !stack.is_empty() {
-        return Err(DeclarativeError::Xml("unclosed element".into()));
+        return Err(xml_error_at(source, &reader, "unclosed element"));
     }
     root.ok_or_else(|| DeclarativeError::Xml("document has no root element".into()))
 }
@@ -385,6 +419,21 @@ mod tests {
         assert!(
             err.to_string().contains("cyclic <Include>"),
             "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn xml_errors_report_line_and_column_span() {
+        let xml = "<Panel>\n  <Button>\n  </Label>\n</Panel>";
+        let err = UiDocument::parse(xml).unwrap_err();
+        let message = err.to_string();
+        assert!(
+            message.contains("line 3"),
+            "expected line 3 in XML error, got: {message}"
+        );
+        assert!(
+            message.contains("col "),
+            "expected column info in XML error, got: {message}"
         );
     }
 }

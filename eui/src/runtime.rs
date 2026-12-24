@@ -469,6 +469,26 @@ impl UiRuntime {
     ) -> (crate::SharedUiMesh, Option<crate::SharedUiMesh>) {
         self.scene.render_split(size)
     }
+
+    /// 按稳定选择器查找运行 `WidgetId`。
+    pub fn widget_by_test_id(&self, test_id: &str) -> Option<crate::WidgetId> {
+        self.scene.widget_by_test_id(test_id)
+    }
+
+    /// 按稳定选择器读取当前活动语义树中的节点快照。
+    pub fn find_semantics_by_test_id(&self, test_id: &str) -> Option<crate::SemanticsNode> {
+        self.scene.find_semantics_by_test_id(test_id)
+    }
+
+    /// 按组合条件在当前活动语义树中检索匹配节点。
+    pub fn query_semantics(&self, query: &crate::SemanticsQuery<'_>) -> Vec<crate::SemanticsNode> {
+        self.scene.query_semantics(query)
+    }
+
+    /// 导出带 `test_id`、几何边界、状态与可执行动作的 JSON 语义树。
+    pub fn dump_semantics_json(&self) -> Option<serde_json::Value> {
+        self.scene.dump_semantics_json()
+    }
 }
 
 /// 使用与 `UiRuntime::update_with_input` 完全相同的语义映射转换一个标准 Input 事件。

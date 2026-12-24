@@ -169,6 +169,9 @@ pub struct UiScene {
     clipboard: crate::clipboard::ClipboardTransactions,
     clipboard_completions: Vec<crate::ClipboardCompletion>,
     overlay_keyboard_owner: Option<WidgetId>,
+    /// 跨运行稳定的测试/语义选择器双向映射（如 XML `id` 或显式 `test_id`）。
+    test_ids: HashMap<WidgetId, String>,
+    widgets_by_test_id: HashMap<String, WidgetId>,
 }
 
 /// 输入状态：由外部系统在每一帧构造，包含指针与键盘信息
@@ -421,6 +424,8 @@ impl UiScene {
             clipboard: Default::default(),
             clipboard_completions: Vec::new(),
             overlay_keyboard_owner: None,
+            test_ids: HashMap::new(),
+            widgets_by_test_id: HashMap::new(),
         };
         theme.apply_to_subtree(scene.root.as_mut());
         scene.rebuild_widget_index();
@@ -757,6 +762,68 @@ impl UiScene {
 
     /// 构造当前平台无关的辅助功能树。
     ///
+    /// 登记控件的稳定测试/语义选择器（如 XML `id` 或显式 `test_id`），自动维护双向映射。
+    pub fn register_test_id(&mut self, widget: WidgetId, test_id: impl Into<String>) {
+        let test_id = test_id.into();
+        if test_id.is_empty() {
+            self.remove_test_id(widget);
+            return;
+        }
+        if let Some(old_id) = self.test_ids.insert(widget, test_id.clone())
+            && old_id != test_id
+            && self.widgets_by_test_id.get(&old_id) == Some(&widget)
+        {
+            self.widgets_by_test_id.remove(&old_id);
+        }
+        if let Some(old_widget) = self.widgets_by_test_id.insert(test_id, widget)
+            && old_widget != widget
+        {
+            self.test_ids.remove(&old_widget);
+        }
+    }
+
+    /// 移除控件已登记的稳定选择器。
+    pub fn remove_test_id(&mut self, widget: WidgetId) {
+        if let Some(old_id) = self.test_ids.remove(&widget)
+            && self.widgets_by_test_id.get(&old_id) == Some(&widget)
+        {
+            self.widgets_by_test_id.remove(&old_id);
+        }
+    }
+
+    /// 查询控件对应的稳定选择器。
+    pub fn test_id_for(&self, widget: WidgetId) -> Option<&str> {
+        self.test_ids.get(&widget).map(String::as_str)
+    }
+
+    /// 按稳定选择器查找运行 `WidgetId`。
+    pub fn widget_by_test_id(&self, test_id: &str) -> Option<WidgetId> {
+        self.widgets_by_test_id.get(test_id).copied()
+    }
+
+    /// 按稳定选择器读取当前活动语义树中的节点快照。
+    pub fn find_semantics_by_test_id(&self, test_id: &str) -> Option<SemanticsNode> {
+        let target = self.widget_by_test_id(test_id)?;
+        let tree = self.build_semantics_tree()?;
+        tree.find(target).cloned()
+    }
+
+    /// 按组合条件在当前活动语义树中检索匹配节点。
+    pub fn query_semantics(&self, query: &crate::SemanticsQuery<'_>) -> Vec<SemanticsNode> {
+        let Some(tree) = self.build_semantics_tree() else {
+            return Vec::new();
+        };
+        let mut results = Vec::new();
+        self.collect_matching_semantics(&tree, query, &mut results);
+        results
+    }
+
+    /// 导出带 `test_id`、几何边界、状态与可执行动作的 JSON 语义树，供 Agent 或诊断工具读取。
+    pub fn dump_semantics_json(&self) -> Option<serde_json::Value> {
+        let tree = self.build_semantics_tree()?;
+        Some(self.semantics_node_to_json(&tree))
+    }
+
     /// 隐藏和折叠控件不进入快照；可见性、启用与焦点状态与命中测试和键盘路由一致。
     pub fn semantics_tree(&self) -> Option<SemanticsNode> {
         self.build_semantics_tree()

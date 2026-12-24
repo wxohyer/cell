@@ -18,6 +18,73 @@ impl UiScene {
         )
     }
 
+    pub(super) fn collect_matching_semantics(
+        &self,
+        node: &SemanticsNode,
+        query: &crate::SemanticsQuery<'_>,
+        out: &mut Vec<SemanticsNode>,
+    ) {
+        let test_id_ok = query
+            .test_id
+            .is_none_or(|expected| self.test_id_for(node.id) == Some(expected));
+        let role_ok = query
+            .role
+            .is_none_or(|expected| node.semantics.role == expected);
+        let label_ok = query.label_contains.is_none_or(|needle| {
+            node.semantics
+                .label
+                .as_deref()
+                .is_some_and(|label| label.contains(needle))
+        });
+        let value_ok = query
+            .value_equals
+            .is_none_or(|expected| node.semantics.value.as_deref() == Some(expected));
+        let enabled_ok = !query.enabled_only || node.enabled;
+        if test_id_ok && role_ok && label_ok && value_ok && enabled_ok {
+            out.push(node.clone());
+        }
+        for child in &node.children {
+            self.collect_matching_semantics(child, query, out);
+        }
+    }
+
+    pub(super) fn semantics_node_to_json(&self, node: &SemanticsNode) -> serde_json::Value {
+        let actions = node
+            .semantics
+            .actions
+            .iter()
+            .map(|action| format!("{action:?}"))
+            .collect::<Vec<_>>();
+        let children = node
+            .children
+            .iter()
+            .map(|child| self.semantics_node_to_json(child))
+            .collect::<Vec<_>>();
+        serde_json::json!({
+            "id": node.id.to_string(),
+            "test_id": self.test_id_for(node.id),
+            "role": format!("{:?}", node.semantics.role),
+            "label": node.semantics.label,
+            "description": node.semantics.description,
+            "value": node.semantics.value,
+            "checked": node.semantics.checked.map(|checked| format!("{checked:?}")),
+            "selected": node.semantics.selected,
+            "expanded": node.semantics.expanded,
+            "read_only": node.semantics.read_only,
+            "enabled": node.enabled,
+            "focused": node.focused,
+            "clips_children": node.clips_children,
+            "bounds": {
+                "x": node.bounds.min.x,
+                "y": node.bounds.min.y,
+                "width": node.bounds.width(),
+                "height": node.bounds.height(),
+            },
+            "actions": actions,
+            "children": children,
+        })
+    }
+
     fn scroll_semantics_into_view(
         &mut self,
         target: WidgetId,
@@ -836,5 +903,56 @@ mod descendant_clear_tests {
             &*aware_clears.borrow(),
             if clear { &expected_source[..] } else { &[][..] }
         );
+    }
+
+    #[test]
+    fn test_id_selectors_and_json_dump_reflect_declarative_ids() {
+        use crate::declarative::{DeclarativeUi, WidgetFactoryRegistry};
+        use crate::font::FontAtlas;
+        let xml = r#"<VBox id="root_box"><Button id="ok_btn" text="确认"/><Label id="hint">提示</Label></VBox>"#;
+        let registry = WidgetFactoryRegistry::new();
+        let mut ui = DeclarativeUi::new(
+            xml,
+            "",
+            &registry,
+            std::collections::BTreeMap::new(),
+            math::Color32::from_rgb(16, 18, 24),
+            FontAtlas::default(),
+        )
+        .unwrap();
+        ui.runtime_mut().update(Vec2::new(320.0, 200.0));
+
+        let ok_id = ui.output().id("ok_btn").unwrap();
+        assert_eq!(ui.runtime().widget_by_test_id("ok_btn"), Some(ok_id));
+        let ok_node = ui
+            .runtime()
+            .find_semantics_by_test_id("ok_btn")
+            .expect("ok_btn should appear in semantics tree");
+        assert_eq!(ok_node.id, ok_id);
+        assert_eq!(ok_node.semantics.role, SemanticsRole::Button);
+
+        let buttons = ui.runtime().query_semantics(&crate::SemanticsQuery {
+            role: Some(SemanticsRole::Button),
+            label_contains: Some("确"),
+            enabled_only: true,
+            ..Default::default()
+        });
+        assert_eq!(buttons.len(), 1);
+        assert_eq!(buttons[0].id, ok_id);
+
+        let json = ui
+            .runtime()
+            .dump_semantics_json()
+            .expect("semantics json should be present");
+        let serialized = json.to_string();
+        assert!(serialized.contains("\"test_id\":\"ok_btn\""));
+        assert!(serialized.contains("\"test_id\":\"root_box\""));
+
+        // Registry agent schema & markdown export include core widgets.
+        let schema = registry.export_agent_schema_json();
+        assert!(schema["widget_count"].as_u64().unwrap_or(0) >= 50);
+        let md = registry.export_agent_markdown();
+        assert!(md.contains("| `Button` |"));
+        assert!(md.contains("| `TextInput` |"));
     }
 }

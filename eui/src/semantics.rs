@@ -37,6 +37,16 @@ impl FieldLabel {
     }
 }
 
+/// 语义树查询过滤条件，供 Agent 与无头测试按稳定标识、角色、文案或值定位节点。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SemanticsQuery<'a> {
+    pub test_id: Option<&'a str>,
+    pub role: Option<crate::widgets::widget::SemanticsRole>,
+    pub label_contains: Option<&'a str>,
+    pub value_equals: Option<&'a str>,
+    pub enabled_only: bool,
+}
+
 /// 辅助技术动作的无载荷分类，用于声明能力和生成分发回执。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SemanticsActionKind {

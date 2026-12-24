@@ -276,6 +276,7 @@ impl DeclarativeUi {
         observe: &mut impl FnMut(DeclarativeBuildStage, Duration),
     ) -> Self {
         let started = Instant::now();
+        output.sync_test_ids(&mut scene);
         output.apply_surface_policies(&mut scene);
         output.apply_bindings(&mut scene, &view_model);
         observe(DeclarativeBuildStage::SceneBindings, started.elapsed());

@@ -26,8 +26,8 @@ pub use clipboard::{
 pub use semantics::{
     BoundedSemanticsNode, BoundedSemanticsSnapshot, GuardedSemanticsAction, SemanticsAction,
     SemanticsActionKind, SemanticsActionRequest, SemanticsBudget, SemanticsDispatchStatus,
-    SemanticsDispatchTicket, SemanticsLimits, SemanticsQueueError, SemanticsRejection,
-    SemanticsSelectOption, SemanticsSnapshotError, virtual_semantics_id,
+    SemanticsDispatchTicket, SemanticsLimits, SemanticsQuery, SemanticsQueueError,
+    SemanticsRejection, SemanticsSelectOption, SemanticsSnapshotError, virtual_semantics_id,
 };
 
 /// XML/CSS 声明式 UI 文档、控件构建、绑定与命令元数据。
@@ -94,7 +94,10 @@ pub use declarative::{
     WidgetDescriptor, WidgetFactoryRegistry, WidgetLayoutCapability, WidgetLayoutDescriptor,
     validate_layout_document,
 };
-pub use export::{UiAtlasPixels, UiGltfExport, UiMeshNode, UiMeshSnapshot};
+pub use export::{
+    UiAtlasPixels, UiGltfExport, UiMeshNode, UiMeshSnapshot, UiVisualDiff, compare_png_files,
+    compare_rgba_images, load_rgba_png, save_rgba_png,
+};
 /// 字体资源相关的核心类型。
 pub use font::{
     BackendCacheStats, FontAtlas, FontAtlasLimits, FontDatabase, FontFamily,

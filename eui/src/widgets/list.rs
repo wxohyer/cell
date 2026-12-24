@@ -649,7 +649,23 @@ impl Widget for ListView {
         let default_options = crate::font::TextLayoutOptions::default();
         let cull = !renderer.is_recording_widgets();
         let cull_margin = Vec2::splat(32.0);
-        for (index, item) in self.items.iter().enumerate() {
+        // `item_bounds` 严格按 Y 单调递增，用二分定位可见切片把每帧遍历从 O(N) 降为 O(log N + 可见行)。
+        let (start_index, end_index) = if cull
+            && let Some(clip) = renderer.clip_rect()
+            && self.item_bounds.len() == self.items.len()
+        {
+            let start = self
+                .item_bounds
+                .partition_point(|rect| rect.max.y + cull_margin.y < clip.min.y);
+            let end = self
+                .item_bounds
+                .partition_point(|rect| rect.min.y - cull_margin.y <= clip.max.y);
+            (start, end)
+        } else {
+            (0, self.items.len())
+        };
+        for (offset, item) in self.items[start_index..end_index].iter().enumerate() {
+            let index = start_index + offset;
             if let Some(rect) = self.item_bounds.get(index).copied() {
                 if cull
                     && !renderer.is_rect_visible(Rect::from_min_max(

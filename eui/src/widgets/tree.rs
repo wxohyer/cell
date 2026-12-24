@@ -1337,7 +1337,20 @@ impl Widget for TreeView {
         let default_request = crate::FontRequest::default();
         let default_options = crate::font::TextLayoutOptions::default();
 
-        for (row_index, row) in self.rows.iter().enumerate() {
+        // `self.rows` 严格按 Y 单调递增，用二分定位可见切片把每帧遍历从 O(N) 降为 O(log N + 可见行)。
+        let (start_row, end_row) = if let Some(clip) = renderer.clip_rect() {
+            let start = self
+                .rows
+                .partition_point(|row| row.bounds.max.y < clip.min.y);
+            let end = self
+                .rows
+                .partition_point(|row| row.bounds.min.y <= clip.max.y);
+            (start, end)
+        } else {
+            (0, self.rows.len())
+        };
+        for (offset, row) in self.rows[start_row..end_row].iter().enumerate() {
+            let row_index = start_row + offset;
             // 父 Panel/ScrollView 已经设置裁剪区域。保留完整 rows 供布局和命中测试使用，
             // 但完全位于视口外的行无需生成背景、图标和字形。
             if !renderer.is_rect_visible(row.bounds) {

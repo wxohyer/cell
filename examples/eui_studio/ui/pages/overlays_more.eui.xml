@@ -28,15 +28,15 @@
               <VBox class="demo-stage">
                 <WrapBox class="demo-row">
                   <VBox spacing="4">
-                    <Image id="demo-image-cover" source="studio/sample-artwork" width="128" height="88" background="#1A2230"/>
+                    <Image id="demo-image-cover" source="studio/sample-artwork" fit="cover" width="128" height="88" background="#1A2230"/>
                     <Label class="muted-text" text="Cover 裁切填满"/>
                   </VBox>
                   <VBox spacing="4">
-                    <Image id="demo-image-contain" source="studio/sample-artwork" width="128" height="88" background="#243044"/>
+                    <Image id="demo-image-contain" source="studio/sample-artwork" fit="contain" width="128" height="88" background="#243044"/>
                     <Label class="muted-text" text="Contain 等比留边"/>
                   </VBox>
                   <VBox spacing="4">
-                    <Image id="demo-image-stretch" source="studio/sample-artwork" width="128" height="88" background="#1A2230"/>
+                    <Image id="demo-image-stretch" source="studio/sample-artwork" fit="stretch" width="128" height="88" background="#1A2230"/>
                     <Label class="muted-text" text="Stretch 拉伸填满"/>
                   </VBox>
                   <VBox spacing="4">
@@ -46,7 +46,7 @@
                 </WrapBox>
               </VBox>
               <HBox class="demo-footer">
-                <Label class="muted-text" text="XML 支持 source / width / height / background / color（着色）"/>
+                <Label class="muted-text" text="XML 支持 source / fit / width / height / background / color"/>
                 <Button type="text" size="small" text="复制 XML" on-click="copy:demo-image"/>
               </HBox>
             </VBox>

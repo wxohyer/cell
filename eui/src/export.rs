@@ -31,6 +31,15 @@ pub struct UiMeshNode {
     pub paint_order: usize,
 }
 
+/// 显式导出快照中的单段连续绘制区间（保持三角与字形的控件级绘制顺序）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PaintRun {
+    pub index_start: usize,
+    pub index_end: usize,
+    pub glyph_start: usize,
+    pub glyph_end: usize,
+}
+
 /// 显式导出快照，拥有组合网格、控件层级及图集像素副本；不参与普通帧缓存。
 #[derive(Clone, Debug)]
 pub struct UiMeshSnapshot {
@@ -39,6 +48,7 @@ pub struct UiMeshSnapshot {
     pub nodes: Vec<UiMeshNode>,
     pub font_atlas: UiAtlasPixels,
     pub image_atlas: UiAtlasPixels,
+    pub(crate) paint_runs: Vec<PaintRun>,
 }
 
 /// 一次 glTF 导出的产物路径与数量回执，不承担场景或资源生命周期。
@@ -91,6 +101,12 @@ impl UiMeshSnapshot {
             }
         }
 
+        let paint_runs = build_paint_runs(
+            &spans,
+            combined_mesh.indices.len(),
+            combined_mesh.glyphs.len(),
+        );
+
         Self {
             viewport_size,
             combined_mesh,
@@ -105,6 +121,7 @@ impl UiMeshSnapshot {
                 height: image_dimensions.1,
                 pixels: image_pixels,
             },
+            paint_runs,
         }
     }
 
@@ -591,6 +608,87 @@ fn save_font_atlas(path: &Path, atlas: &UiAtlasPixels) -> io::Result<()> {
     save_rgba(path, atlas.width, atlas.height, &rgba)
 }
 
+fn build_paint_runs(
+    spans: &[CapturedWidgetSpan],
+    total_indices: usize,
+    total_glyphs: usize,
+) -> Vec<PaintRun> {
+    if spans.is_empty() {
+        return Vec::new();
+    }
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); spans.len()];
+    let mut roots = Vec::new();
+    for (idx, span) in spans.iter().enumerate() {
+        if let Some(parent) = span.parent {
+            if let Some(list) = children.get_mut(parent) {
+                list.push(idx);
+            } else {
+                roots.push(idx);
+            }
+        } else {
+            roots.push(idx);
+        }
+    }
+
+    fn push_run(
+        runs: &mut Vec<PaintRun>,
+        index_start: usize,
+        index_end: usize,
+        glyph_start: usize,
+        glyph_end: usize,
+    ) {
+        if index_end > index_start || glyph_end > glyph_start {
+            runs.push(PaintRun {
+                index_start,
+                index_end,
+                glyph_start,
+                glyph_end,
+            });
+        }
+    }
+
+    fn walk(
+        span_idx: usize,
+        spans: &[CapturedWidgetSpan],
+        children: &[Vec<usize>],
+        total_indices: usize,
+        total_glyphs: usize,
+        runs: &mut Vec<PaintRun>,
+    ) {
+        let span = &spans[span_idx];
+        let mut idx_cursor = span.index_start.min(total_indices);
+        let idx_limit = span.index_end.min(total_indices).max(idx_cursor);
+        let mut glyph_cursor = span.glyph_start.min(total_glyphs);
+        let glyph_limit = span.glyph_end.min(total_glyphs).max(glyph_cursor);
+
+        for &child_idx in &children[span_idx] {
+            let child = &spans[child_idx];
+            let child_idx_start = child.index_start.min(idx_limit).max(idx_cursor);
+            let child_glyph_start = child.glyph_start.min(glyph_limit).max(glyph_cursor);
+            push_run(runs, idx_cursor, child_idx_start, glyph_cursor, child_glyph_start);
+            walk(child_idx, spans, children, total_indices, total_glyphs, runs);
+            idx_cursor = child.index_end.min(idx_limit).max(idx_cursor);
+            glyph_cursor = child.glyph_end.min(glyph_limit).max(glyph_cursor);
+        }
+        push_run(runs, idx_cursor, idx_limit, glyph_cursor, glyph_limit);
+    }
+
+    let mut runs = Vec::new();
+    let mut idx_cursor = 0;
+    let mut glyph_cursor = 0;
+    for root_idx in roots {
+        let root = &spans[root_idx];
+        let root_idx_start = root.index_start.min(total_indices).max(idx_cursor);
+        let root_glyph_start = root.glyph_start.min(total_glyphs).max(glyph_cursor);
+        push_run(&mut runs, idx_cursor, root_idx_start, glyph_cursor, root_glyph_start);
+        walk(root_idx, spans, &children, total_indices, total_glyphs, &mut runs);
+        idx_cursor = root.index_end.min(total_indices).max(idx_cursor);
+        glyph_cursor = root.glyph_end.min(total_glyphs).max(glyph_cursor);
+    }
+    push_run(&mut runs, idx_cursor, total_indices, glyph_cursor, total_glyphs);
+    runs
+}
+
 fn bake_ui(snapshot: &UiMeshSnapshot) -> ImageBuffer<Rgba<u8>, Vec<u8>> {
     bake_ui_with_background(snapshot, [0, 0, 0, 0])
 }
@@ -613,24 +711,55 @@ fn bake_ui_with_background(
         [0.0_f32; 4]
     };
     let mut pixels = vec![init_pixel; (width * height) as usize];
-    for face in snapshot.combined_mesh.indices.as_chunks::<3>().0 {
-        let vertices = [
-            snapshot.combined_mesh.vertices[face[0] as usize],
-            snapshot.combined_mesh.vertices[face[1] as usize],
-            snapshot.combined_mesh.vertices[face[2] as usize],
-        ];
-        raster_triangle(
-            &mut pixels,
-            width,
-            height,
-            vertices,
-            &snapshot.image_atlas,
-            &snapshot.combined_mesh.effect_params,
-            None,
-        );
-    }
-    for glyph in &snapshot.combined_mesh.glyphs {
-        raster_glyph(&mut pixels, width, height, *glyph, &snapshot.font_atlas);
+    if snapshot.paint_runs.is_empty() {
+        for face in snapshot.combined_mesh.indices.as_chunks::<3>().0 {
+            let vertices = [
+                snapshot.combined_mesh.vertices[face[0] as usize],
+                snapshot.combined_mesh.vertices[face[1] as usize],
+                snapshot.combined_mesh.vertices[face[2] as usize],
+            ];
+            raster_triangle(
+                &mut pixels,
+                width,
+                height,
+                vertices,
+                &snapshot.image_atlas,
+                &snapshot.combined_mesh.effect_params,
+                None,
+            );
+        }
+        for glyph in &snapshot.combined_mesh.glyphs {
+            raster_glyph(&mut pixels, width, height, *glyph, &snapshot.font_atlas);
+        }
+    } else {
+        for run in &snapshot.paint_runs {
+            let idx_end = run.index_end.min(snapshot.combined_mesh.indices.len());
+            let idx_start = run.index_start.min(idx_end);
+            for face in snapshot.combined_mesh.indices[idx_start..idx_end]
+                .as_chunks::<3>()
+                .0
+            {
+                let vertices = [
+                    snapshot.combined_mesh.vertices[face[0] as usize],
+                    snapshot.combined_mesh.vertices[face[1] as usize],
+                    snapshot.combined_mesh.vertices[face[2] as usize],
+                ];
+                raster_triangle(
+                    &mut pixels,
+                    width,
+                    height,
+                    vertices,
+                    &snapshot.image_atlas,
+                    &snapshot.combined_mesh.effect_params,
+                    None,
+                );
+            }
+            let glyph_end = run.glyph_end.min(snapshot.combined_mesh.glyphs.len());
+            let glyph_start = run.glyph_start.min(glyph_end);
+            for glyph in &snapshot.combined_mesh.glyphs[glyph_start..glyph_end] {
+                raster_glyph(&mut pixels, width, height, *glyph, &snapshot.font_atlas);
+            }
+        }
     }
     let bytes = pixels
         .into_iter()
@@ -1581,6 +1710,58 @@ mod tests {
         assert_eq!(&rgba[last..], &bg);
         let non_bg = rgba.chunks_exact(4).filter(|px| *px != bg).count();
         assert!(non_bg > 0, "expected rendered text pixels over background");
+    }
+
+    #[test]
+    fn rasterize_rgba_occludes_earlier_glyphs_with_later_opaque_shape() {
+        use crate::{
+            Frame, FrameContainer, ItemLayout, LayoutLength, LayoutSize, OverlayPanel, OverlaySlot,
+        };
+
+        let mut root = OverlayPanel::new();
+        let text = Text::new(
+            "UNDERLAY",
+            TextStyle {
+                color: Color32::from_rgb(255, 64, 64),
+                font_size: 28.0,
+                ..TextStyle::default()
+            },
+        );
+        let cover = FrameContainer::new(
+            Frame::none().with_fill(Color32::from_rgb(16, 180, 96)),
+            Box::new(SizeBox::new()),
+        );
+        root.add_child(Box::new(text), OverlaySlot::default())
+            .unwrap();
+        root.add_child(
+            Box::new(cover),
+            OverlaySlot {
+                item: ItemLayout {
+                    size: LayoutSize {
+                        width: LayoutLength::Percent(1.0),
+                        height: LayoutLength::Percent(1.0),
+                    },
+                    ..ItemLayout::default()
+                },
+                ..OverlaySlot::default()
+            },
+        )
+        .unwrap();
+        let snapshot = UiScene::new(root).mesh_snapshot(Vec2::new(180.0, 60.0));
+        let (_, _, rgba) = snapshot.rasterize_rgba([10, 12, 16, 255]);
+        let green = rgba
+            .chunks_exact(4)
+            .filter(|px| px[1] > 140 && px[0] < 80)
+            .count();
+        assert!(green > 1000, "cover frame must actually render green fill");
+        let leaked_red = rgba
+            .chunks_exact(4)
+            .filter(|px| px[0] > 120 && px[1] < 120)
+            .count();
+        assert_eq!(
+            leaked_red, 0,
+            "later opaque frame must fully occlude earlier underlay glyphs"
+        );
     }
 
     #[test]

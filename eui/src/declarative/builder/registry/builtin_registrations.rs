@@ -563,7 +563,7 @@ impl WidgetFactoryRegistry {
             None,
             None,
             build_image,
-            &["source"],
+            &["source", "fit"],
             &[],
             NoChildren
         );

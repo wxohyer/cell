@@ -2376,36 +2376,19 @@ fn build_sample_image_rgba(width: u32, height: u32) -> Vec<u8> {
     pixels
 }
 
-/// 为 `Image` 展示页中的四张样本设置不同的绘制模式（Cover / Contain / Stretch / Tiled）。
+/// 为 `Image` 展示页中的平铺样本设置 `Tiled` 绘制模式（`cover`/`contain`/`stretch` 已直接由 XML `fit` 属性声明）。
 fn configure_demo_images(declarative: &mut DeclarativeUi) {
-    use eui::widgets::image::{Image, ImageDrawType, ImageFit, ImageTiling};
-    let configs = [
-        ("demo-image-cover", ImageDrawType::Simple(ImageFit::Cover)),
-        (
-            "demo-image-contain",
-            ImageDrawType::Simple(ImageFit::Contain),
-        ),
-        (
-            "demo-image-stretch",
-            ImageDrawType::Simple(ImageFit::Stretch),
-        ),
-        (
-            "demo-image-tiled",
-            ImageDrawType::Tiled(ImageTiling {
-                tile_size: Some(Vec2::new(48.0, 28.0)),
-                spacing: Vec2::new(3.0, 3.0),
-                offset: Vec2::ZERO,
-            }),
-        ),
-    ];
-    for (id_name, draw) in configs {
-        if let Some(id) = declarative.output().id(id_name) {
-            let _ = declarative.runtime_mut().scene_mut().with_widget_mut(id, |w| {
-                if let Some(img) = w.as_any_mut().downcast_mut::<Image>() {
-                    img.style_mut().draw = draw;
-                }
-            });
-        }
+    use eui::widgets::image::{Image, ImageDrawType, ImageTiling};
+    if let Some(id) = declarative.output().id("demo-image-tiled") {
+        let _ = declarative.runtime_mut().scene_mut().with_widget_mut(id, |w| {
+            if let Some(img) = w.as_any_mut().downcast_mut::<Image>() {
+                img.style_mut().draw = ImageDrawType::Tiled(ImageTiling {
+                    tile_size: Some(Vec2::new(48.0, 28.0)),
+                    spacing: Vec2::new(3.0, 3.0),
+                    offset: Vec2::ZERO,
+                });
+            }
+        });
     }
 }
 

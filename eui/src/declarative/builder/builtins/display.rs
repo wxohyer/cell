@@ -314,6 +314,23 @@ impl Builder<'_> {
             })
             .transpose()?;
         let mut image = Image::new(source);
+        if let Some(fit_raw) = property(element, style, "fit") {
+            let fit = match fit_raw {
+                "stretch" => crate::widgets::image::ImageFit::Stretch,
+                "contain" => crate::widgets::image::ImageFit::Contain,
+                "cover" => crate::widgets::image::ImageFit::Cover,
+                "none" => crate::widgets::image::ImageFit::None,
+                value => {
+                    return Err(build_error(
+                        element,
+                        format!(
+                            "Image fit must be stretch, contain, cover, or none, got '{value}'"
+                        ),
+                    ));
+                }
+            };
+            image.style_mut().draw = crate::widgets::image::ImageDrawType::Simple(fit);
+        }
         if has_any_property(
             element,
             style,

@@ -560,30 +560,40 @@ impl UiMeshBuilder {
         let mut retained_draw_ranges = Vec::new();
         let mut split_draw_ranges = Vec::new();
         for range in self.mesh.draw_ranges.drain(..) {
-            let threshold = match range.kind {
-                UiDrawKind::Geometry => index_start as u32,
-                UiDrawKind::Glyph => glyph_start as u32,
-            };
-            let offset = threshold;
-            let end = range.start + range.count;
-            if end <= threshold {
-                retained_draw_ranges.push(range);
-            } else if range.start >= threshold {
-                split_draw_ranges.push(UiDrawRange {
-                    start: range.start - offset,
-                    ..range
-                });
-            } else {
-                retained_draw_ranges.push(UiDrawRange {
-                    count: threshold - range.start,
-                    ..range
-                });
-                split_draw_ranges.push(UiDrawRange {
-                    start: 0,
-                    count: end - threshold,
-                    kind: range.kind,
-                    live: range.live,
-                });
+            match range.kind {
+                UiDrawKind::BeginFilterLayer
+                | UiDrawKind::EndFilterLayer
+                | UiDrawKind::BackdropSnapshot => {
+                    retained_draw_ranges.push(range);
+                }
+                UiDrawKind::Geometry | UiDrawKind::Glyph => {
+                    let threshold = match range.kind {
+                        UiDrawKind::Geometry => index_start as u32,
+                        UiDrawKind::Glyph => glyph_start as u32,
+                        _ => unreachable!(),
+                    };
+                    let offset = threshold;
+                    let end = range.start + range.count;
+                    if end <= threshold {
+                        retained_draw_ranges.push(range);
+                    } else if range.start >= threshold {
+                        split_draw_ranges.push(UiDrawRange {
+                            start: range.start - offset,
+                            ..range
+                        });
+                    } else {
+                        retained_draw_ranges.push(UiDrawRange {
+                            count: threshold - range.start,
+                            ..range
+                        });
+                        split_draw_ranges.push(UiDrawRange {
+                            start: 0,
+                            count: end - threshold,
+                            kind: range.kind,
+                            live: range.live,
+                        });
+                    }
+                }
             }
         }
         self.mesh.draw_ranges = retained_draw_ranges;
@@ -598,9 +608,14 @@ impl UiMeshBuilder {
             font_mapping: self.mesh.font_mapping,
             image_mapping: self.mesh.image_mapping,
             post_process: Default::default(),
+            effect_params: self.mesh.effect_params.clone(),
+            filter_layers: Vec::new(),
+            backdrop_requests: Vec::new(),
         };
         self.mesh.compact_paint_images();
+        self.mesh.compact_effect_params();
         result.compact_paint_images();
+        result.compact_effect_params();
         result
     }
 

@@ -641,9 +641,12 @@ fn mesh_payload_bytes(mesh: &UiMesh) -> Result<u64, ResourceBudgetError> {
     let vertices = (mesh.vertices.len() as u64).checked_mul(bytes_per_vertex);
     let indices = (mesh.indices.len() as u64).checked_mul(bytes_per_index);
     let glyphs = (mesh.glyphs.len() as u64).checked_mul(4 * bytes_per_vertex + 6 * bytes_per_index);
+    let effects = (mesh.effect_params.len() as u64)
+        .checked_mul(std::mem::size_of::<cell_graphics::UiEffectParam>() as u64);
     vertices
         .and_then(|vertices| indices.and_then(|indices| vertices.checked_add(indices)))
         .and_then(|bytes| glyphs.and_then(|glyphs| bytes.checked_add(glyphs)))
+        .and_then(|bytes| effects.and_then(|effects| bytes.checked_add(effects)))
         .and_then(|bytes| bytes.checked_add(std::mem::size_of::<ScreenUniform>() as u64))
         .ok_or(ResourceBudgetError::Overflow)
 }

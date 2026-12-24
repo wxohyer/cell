@@ -2,9 +2,27 @@
 
 use super::*;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum CompiledEffectStep {
+    /// Ordinary painter-order geometry/glyph draws (`indices[start..end]`).
+    Draw { start: u32, end: u32 },
+    /// Begin local offscreen layer capture (`filter_layers[layer_index]`).
+    BeginFilter { layer_index: usize },
+    /// End local offscreen layer capture, blur pyramid, and composite back.
+    EndFilter { layer_index: usize },
+    /// Capture backdrop sub-rect (`backdrop_requests[request_index]`) into Dual Kawase pyramid.
+    CaptureBackdrop { request_index: usize },
+    /// Draw backdrop-sampling quad(s) (`indices[start..end]`) using the active backdrop pyramid.
+    BackdropDraw { start: u32, end: u32 },
+}
+
 pub(crate) struct CompiledUiMesh {
     pub(crate) vertices: Vec<GpuVertex>,
     pub(crate) indices: Vec<u32>,
+    pub(crate) effect_params: Vec<[f32; 4]>,
+    pub(super) filter_layers: Vec<cell_graphics::UiFilterLayer>,
+    pub(super) backdrop_requests: Vec<cell_graphics::UiBackdropRequest>,
+    pub(super) effect_steps: Vec<CompiledEffectStep>,
     pub(super) primitive_ranges: Vec<UiPrimitiveRange>,
     pub(super) live_index_ranges: Vec<Range<u32>>,
     pub(super) paint_range_count: usize,
@@ -20,11 +38,16 @@ pub(crate) fn compile_ui_mesh(mesh: &UiMesh) -> CompiledUiMesh {
     let mut out = CompiledUiMesh {
         vertices: Vec::with_capacity(mesh.vertices.len() + mesh.glyphs.len() * 4),
         indices: Vec::with_capacity(mesh.indices.len() + mesh.glyphs.len() * 6),
+        effect_params: Vec::with_capacity(mesh.effect_params.len() * 4),
+        filter_layers: Vec::with_capacity(mesh.filter_layers.len()),
+        backdrop_requests: Vec::with_capacity(mesh.backdrop_requests.len()),
+        effect_steps: Vec::new(),
         primitive_ranges: Vec::with_capacity(mesh.primitive_ranges().len()),
         live_index_ranges: Vec::new(),
         paint_range_count: 0,
     };
-    append_compiled_ui_mesh(&mut out, mesh, 0);
+    let track_steps = !mesh.filter_layers.is_empty() || !mesh.backdrop_requests.is_empty();
+    append_compiled_ui_mesh(&mut out, mesh, 0, 0, track_steps);
     out
 }
 
@@ -44,27 +67,86 @@ pub(crate) fn compile_ui_mesh_pair(base: &UiMesh, overlay: &UiMesh) -> CompiledU
                 + overlay.indices.len()
                 + overlay.glyphs.len() * 6,
         ),
+        effect_params: Vec::with_capacity((base.effect_params.len() + overlay.effect_params.len()) * 4),
+        filter_layers: Vec::with_capacity(base.filter_layers.len() + overlay.filter_layers.len()),
+        backdrop_requests: Vec::with_capacity(
+            base.backdrop_requests.len() + overlay.backdrop_requests.len(),
+        ),
+        effect_steps: Vec::new(),
         primitive_ranges: Vec::with_capacity(
             base.primitive_ranges().len() + overlay.primitive_ranges().len(),
         ),
         live_index_ranges: Vec::new(),
         paint_range_count: 0,
     };
-    append_compiled_ui_mesh(&mut out, base, 0);
-    append_compiled_ui_mesh(&mut out, overlay, base.paint_images.len());
+    let track_steps = !base.filter_layers.is_empty()
+        || !base.backdrop_requests.is_empty()
+        || !overlay.filter_layers.is_empty()
+        || !overlay.backdrop_requests.is_empty();
+    append_compiled_ui_mesh(&mut out, base, 0, 0, track_steps);
+    append_compiled_ui_mesh(
+        &mut out,
+        overlay,
+        base.paint_images.len(),
+        base.effect_params.len(),
+        track_steps,
+    );
     out
 }
 
-fn append_compiled_ui_mesh(out: &mut CompiledUiMesh, mesh: &UiMesh, image_base: usize) {
+fn push_effect_draw_step(steps: &mut Vec<CompiledEffectStep>, start: u32, end: u32, backdrop: bool) {
+    if end <= start {
+        return;
+    }
+    if backdrop {
+        if let Some(CompiledEffectStep::BackdropDraw { end: prev_end, .. }) = steps.last_mut()
+            && *prev_end == start
+        {
+            *prev_end = end;
+            return;
+        }
+        steps.push(CompiledEffectStep::BackdropDraw { start, end });
+    } else {
+        if let Some(CompiledEffectStep::Draw { end: prev_end, .. }) = steps.last_mut()
+            && *prev_end == start
+        {
+            *prev_end = end;
+            return;
+        }
+        steps.push(CompiledEffectStep::Draw { start, end });
+    }
+}
+
+fn append_compiled_ui_mesh(
+    out: &mut CompiledUiMesh,
+    mesh: &UiMesh,
+    image_base: usize,
+    effect_base: usize,
+    track_steps: bool,
+) {
     if mesh.is_empty() {
         return;
+    }
+    let filter_base = out.filter_layers.len();
+    let backdrop_base = out.backdrop_requests.len();
+    out.filter_layers.extend_from_slice(&mesh.filter_layers);
+    out.backdrop_requests
+        .extend_from_slice(&mesh.backdrop_requests);
+    for param in &mesh.effect_params {
+        out.effect_params.push(param.p0);
+        out.effect_params.push(param.p1);
+        out.effect_params.push(param.p2);
+        out.effect_params.push(param.p3);
     }
     let vertex_offset = out.vertices.len() as u32;
     let index_offset = out.indices.len() as u32;
     let shift_images = image_base > 0 && !mesh.paint_images.is_empty();
+    let shift_effects = effect_base > 0 && !mesh.effect_params.is_empty();
     for mut vertex in mesh.vertices.iter().copied() {
         if shift_images && cell_graphics::paint_image::prepared_image_mode(vertex.mode) {
             vertex.data[0] += image_base as f32;
+        } else if shift_effects && cell_graphics::is_effect_param_mode(vertex.mode) {
+            vertex.data[0] += effect_base as f32;
         }
         out.vertices.push(GpuVertex::from_geometry(vertex));
     }
@@ -139,6 +221,10 @@ fn append_compiled_ui_mesh(out: &mut CompiledUiMesh, mesh: &UiMesh, image_base: 
             }
         }
         out.paint_range_count += 1;
+        if track_steps {
+            let end = out.indices.len() as u32;
+            push_effect_draw_step(&mut out.effect_steps, index_offset, end, false);
+        }
         return;
     }
 
@@ -190,8 +276,61 @@ fn append_compiled_ui_mesh(out: &mut CompiledUiMesh, mesh: &UiMesh, image_base: 
                     index_count: source_count,
                 });
             }
+            UiDrawKind::BeginFilterLayer => {
+                if track_steps {
+                    out.effect_steps.push(CompiledEffectStep::BeginFilter {
+                        layer_index: filter_base + draw.start as usize,
+                    });
+                }
+                continue;
+            }
+            UiDrawKind::EndFilterLayer => {
+                if track_steps {
+                    out.effect_steps.push(CompiledEffectStep::EndFilter {
+                        layer_index: filter_base + draw.start as usize,
+                    });
+                }
+                continue;
+            }
+            UiDrawKind::BackdropSnapshot => {
+                if track_steps {
+                    out.effect_steps.push(CompiledEffectStep::CaptureBackdrop {
+                        request_index: backdrop_base + draw.start as usize,
+                    });
+                }
+                continue;
+            }
         }
         let output_end = out.indices.len() as u32;
+        if track_steps && output_end > output_start {
+            // Split geometry ranges into BackdropDraw vs ordinary Draw per triangle if any backdrop vertex is present.
+            if matches!(draw.kind, UiDrawKind::Geometry) {
+                let mut tri_start = output_start;
+                while tri_start + 3 <= output_end {
+                    let v_idx = out.indices[tri_start as usize] as usize;
+                    let is_bd = out
+                        .vertices
+                        .get(v_idx)
+                        .is_some_and(|v| cell_graphics::is_backdrop_mode(v.mode));
+                    let mut tri_end = tri_start + 3;
+                    while tri_end + 3 <= output_end {
+                        let next_v = out.indices[tri_end as usize] as usize;
+                        let next_bd = out
+                            .vertices
+                            .get(next_v)
+                            .is_some_and(|v| cell_graphics::is_backdrop_mode(v.mode));
+                        if next_bd != is_bd {
+                            break;
+                        }
+                        tri_end += 3;
+                    }
+                    push_effect_draw_step(&mut out.effect_steps, tri_start, tri_end, is_bd);
+                    tri_start = tri_end;
+                }
+            } else {
+                push_effect_draw_step(&mut out.effect_steps, output_start, output_end, false);
+            }
+        }
         if draw.live && output_end > output_start {
             if let Some(last) = out.live_index_ranges.last_mut()
                 && last.end == output_start
@@ -405,5 +544,45 @@ mod live_region_tests {
         let compiled = compile_ui_mesh(&builder.finish());
         assert_eq!(compiled.indices.len(), 24);
         assert_eq!(compiled.live_index_ranges, vec![6..18]);
+        assert!(
+            compiled.effect_steps.is_empty(),
+            "normal frames without barriers must keep effect_steps empty"
+        );
+    }
+
+    #[test]
+    fn compile_ui_mesh_splits_filter_and_backdrop_effect_steps() {
+        let mut builder = UiMeshBuilder::new();
+        let rect = Rect::from_min_max(Vec2::ZERO, Vec2::new(100.0, 60.0));
+        builder.add_rect(rect, Some(Color32::white()), None);
+        builder.push_backdrop_snapshot(cell_graphics::UiBackdropRequest::new(1, rect, 16.0, true));
+        builder.add_effect_glass_with_clip(
+            rect,
+            math::CornerRadii::same(12.0),
+            0.7,
+            0.5,
+            0.6,
+            0.15,
+            315.0,
+            None,
+        );
+        let id = builder
+            .begin_filter_layer(rect, cell_graphics::UiFilterBlur::Uniform { radius: 8.0 })
+            .unwrap();
+        builder.add_rect(rect, Some(Color32::from_rgb(20, 40, 80)), None);
+        builder.end_filter_layer(id);
+
+        let compiled = compile_ui_mesh(&builder.finish());
+        assert_eq!(
+            compiled.effect_steps,
+            vec![
+                CompiledEffectStep::Draw { start: 0, end: 6 },
+                CompiledEffectStep::CaptureBackdrop { request_index: 0 },
+                CompiledEffectStep::BackdropDraw { start: 6, end: 12 },
+                CompiledEffectStep::BeginFilter { layer_index: 0 },
+                CompiledEffectStep::Draw { start: 12, end: 18 },
+                CompiledEffectStep::EndFilter { layer_index: 0 },
+            ]
+        );
     }
 }

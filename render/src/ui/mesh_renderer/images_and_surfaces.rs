@@ -483,6 +483,55 @@ impl UiMeshRenderer {
                 &index_lease,
             ])?;
             let device = ctx.device();
+            let owned_effect_view = if mesh.effect_params.is_empty() {
+                None
+            } else {
+                let (ew, eh, padded) = super::setup_and_uploads::pack_effect_params_texture(&mesh.effect_params);
+                let lease = self
+                    .scope
+                    .allocate(ResourceClass::Texture, u64::from(ew) * u64::from(eh) * 16)?;
+                pins.retain_resource(&lease)?;
+                let tex = device.create_texture(&TextureDescriptor {
+                    label: Some("render.ui.surface.effect_params"),
+                    size: wgpu::Extent3d {
+                        width: ew,
+                        height: eh,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: TextureDimension::D2,
+                    format: TextureFormat::Rgba32Float,
+                    usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                    view_formats: &[],
+                });
+                ctx.queue().write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &tex,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    bytemuck::cast_slice(&padded),
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(ew * 16),
+                        rows_per_image: Some(eh),
+                    },
+                    wgpu::Extent3d {
+                        width: ew,
+                        height: eh,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                Some((tex.create_view(&TextureViewDescriptor::default()), lease))
+            };
+            let effect_view = owned_effect_view
+                .as_ref()
+                .map_or(&self.effect_params_view, |(view, _)| view);
+            if owned_effect_view.is_none() {
+                pins.retain_resource(&self.effect_params_allocation)?;
+            }
             let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("render.ui.surface.viewport"),
                 contents: bytemuck::bytes_of(&viewport),
@@ -491,10 +540,16 @@ impl UiMeshRenderer {
             let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("render.ui.surface.viewport.binding"),
                 layout: &self.uniform_layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                }],
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(effect_view),
+                    },
+                ],
             });
             let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("render.ui.surface.vertices"),

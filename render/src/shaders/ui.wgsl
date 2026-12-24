@@ -8,6 +8,9 @@ struct ScreenUniform {
 @group(0) @binding(0)
 var<uniform> screen: ScreenUniform;
 
+@group(0) @binding(1)
+var effect_params_texture: texture_2d<f32>;
+
 @group(1) @binding(0)
 var glyph_texture: texture_2d<f32>;
 
@@ -121,6 +124,206 @@ fn srgb_to_linear(encoded: vec3<f32>) -> vec3<f32> {
     return select(high, low, encoded <= vec3<f32>(0.04045));
 }
 
+fn load_effect_param(index: u32, slot: u32) -> vec4<f32> {
+    let dims = textureDimensions(effect_params_texture);
+    let width = max(u32(dims.x), 1u);
+    let height = max(u32(dims.y), 1u);
+    let max_texels = width * height;
+    let texel = min(index * 4u + slot, max_texels - 1u);
+    let coord = vec2<i32>(i32(texel % width), i32(texel / width));
+    return textureLoad(effect_params_texture, coord, 0);
+}
+
+// IQ 4-corner rounded rectangle SDF. radii = (top_left, top_right, bottom_right, bottom_left).
+fn sd_rounded_box(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32 {
+    let r = select(
+        select(radii.x, radii.w, p.y > 0.0),
+        select(radii.y, radii.z, p.y > 0.0),
+        p.x > 0.0,
+    );
+    let q = abs(p) - half_size + vec2<f32>(r);
+    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+fn clamp_box_radii(radii: vec4<f32>, half_size: vec2<f32>) -> vec4<f32> {
+    let w = max(half_size.x * 2.0, 0.0);
+    let h = max(half_size.y * 2.0, 0.0);
+    let r = max(radii, vec4<f32>(0.0));
+    var scale = 1.0;
+    let top = r.x + r.y;
+    let bottom = r.w + r.z;
+    let left = r.x + r.w;
+    let right = r.y + r.z;
+    if (top > w && top > 0.0001) { scale = min(scale, w / top); }
+    if (bottom > w && bottom > 0.0001) { scale = min(scale, w / bottom); }
+    if (left > h && left > 0.0001) { scale = min(scale, h / left); }
+    if (right > h && right > 0.0001) { scale = min(scale, h / right); }
+    return r * scale;
+}
+
+fn pcg2d(v_in: vec2<u32>) -> vec2<u32> {
+    var v = v_in * 1664525u + vec2<u32>(1013904223u, 1013904223u);
+    v.x = v.x + v.y * 1664525u;
+    v.y = v.y + v.x * 1664525u;
+    v = v ^ (v >> vec2<u32>(16u, 16u));
+    v.x = v.x + v.y * 1664525u;
+    v.y = v.y + v.x * 1664525u;
+    v = v ^ (v >> vec2<u32>(16u, 16u));
+    return v;
+}
+
+fn hash21(cell: vec2<i32>, seed: u32) -> f32 {
+    let u = vec2<u32>(bitcast<u32>(cell.x) ^ seed, bitcast<u32>(cell.y) ^ (seed * 2654435761u));
+    return f32(pcg2d(u).x & 0x00ffffffu) / 16777215.0;
+}
+
+fn value_noise(p: vec2<f32>, seed: u32) -> f32 {
+    let i = vec2<i32>(floor(p));
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = hash21(i, seed);
+    let b = hash21(i + vec2<i32>(1, 0), seed);
+    let c = hash21(i + vec2<i32>(0, 1), seed);
+    let d = hash21(i + vec2<i32>(1, 1), seed);
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+fn shade_effect_primitive(
+    mode: f32,
+    uv: vec2<f32>,
+    color: vec4<f32>,
+    data: vec4<f32>,
+    aa: f32,
+    clip_coverage: f32,
+) -> vec4<f32> {
+    let param_index = u32(max(data.x, 0.0) + 0.5);
+    let p0 = load_effect_param(param_index, 0u);
+    let p1 = load_effect_param(param_index, 1u);
+    let p2 = load_effect_param(param_index, 2u);
+    let p3 = load_effect_param(param_index, 3u);
+    let half_size = max(p0.xy, vec2<f32>(0.0));
+    let radii = p1;
+
+    // -10: 4-corner analytic rounded fill
+    if (mode > -10.5) {
+        let d = sd_rounded_box(uv, half_size, radii);
+        let coverage = 1.0 - smoothstep(-aa, aa, d);
+        return encode_clipped(vec4<f32>(color.rgb, color.a * coverage), clip_coverage);
+    }
+    // -11: 4-corner analytic rounded stroke
+    if (mode > -11.5) {
+        let d = sd_rounded_box(uv, half_size, radii);
+        let half_stroke = max(data.y * 0.5, 0.0);
+        let coverage = 1.0 - smoothstep(
+            max(half_stroke - aa, 0.0),
+            half_stroke + aa,
+            abs(d),
+        );
+        return encode_clipped(vec4<f32>(color.rgb, color.a * coverage), clip_coverage);
+    }
+    // -12: 4-corner analytic drop shadow with optional interior cutout (show_behind = 0)
+    if (mode > -12.5) {
+        let offset = p2.xy;
+        let blur = max(data.y, aa);
+        let spread = data.z;
+        let show_behind = data.w;
+        let shadow_half = max(half_size + vec2<f32>(spread), vec2<f32>(0.0));
+        let shadow_radii = clamp_box_radii(radii + vec4<f32>(spread), shadow_half);
+        let shadow_d = sd_rounded_box(uv - offset, shadow_half, shadow_radii);
+        var coverage = 1.0 - smoothstep(-blur, blur, shadow_d);
+        if (show_behind < 0.5) {
+            let host_d = sd_rounded_box(uv, half_size, radii);
+            coverage = coverage * smoothstep(-aa, aa, host_d);
+        }
+        return encode_clipped(vec4<f32>(color.rgb, color.a * coverage), clip_coverage);
+    }
+    // -13: 4-corner analytic inner shadow
+    if (mode > -13.5) {
+        let offset = p2.xy;
+        let blur = max(data.y, aa);
+        let spread = data.z;
+        let host_d = sd_rounded_box(uv, half_size, radii);
+        let inside = 1.0 - smoothstep(-aa, aa, host_d);
+        let hole_half = max(half_size - vec2<f32>(spread), vec2<f32>(0.0));
+        let hole_radii = clamp_box_radii(max(radii - vec4<f32>(spread), vec4<f32>(0.0)), hole_half);
+        let hole_d = sd_rounded_box(uv - offset, hole_half, hole_radii);
+        let shadow_cov = smoothstep(-blur, blur, hole_d);
+        return encode_clipped(vec4<f32>(color.rgb, color.a * inside * shadow_cov), clip_coverage);
+    }
+    // -14: procedural noise (0 = Mono, 1 = Duo, 2 = MultiColor)
+    if (mode > -14.5) {
+        let host_d = sd_rounded_box(uv, half_size, radii);
+        let inside = 1.0 - smoothstep(-aa, aa, host_d);
+        let grain_size = max(data.y, 1.0);
+        let noise_mode = data.z;
+        let opacity = clamp(data.w, 0.0, 1.0);
+        let cell = vec2<i32>(floor((uv + half_size) / grain_size));
+        let h_a = hash21(cell, 1337u);
+        var srgb = vec3<f32>(h_a);
+        if (noise_mode > 1.5) {
+            srgb = vec3<f32>(h_a, hash21(cell, 7919u), hash21(cell, 104729u));
+        } else if (noise_mode > 0.5) {
+            let light = vec3<f32>(1.0, 0.98, 0.94);
+            let dark = vec3<f32>(0.086, 0.11, 0.188);
+            srgb = select(dark, light, h_a > 0.5);
+        }
+        let alpha_grain = 0.6 + 0.4 * hash21(cell, 4201u);
+        return encode_clipped(
+            vec4<f32>(srgb_to_linear(srgb), inside * opacity * alpha_grain),
+            clip_coverage,
+        );
+    }
+    // -15: procedural texture (0 = Paper, 1 = Linen, 2 = Dots)
+    let host_d = sd_rounded_box(uv, half_size, radii);
+    let inside = 1.0 - smoothstep(-aa, aa, host_d);
+    let scale = max(data.y, 0.4);
+    let kind = data.z;
+    let opacity = clamp(data.w, 0.0, 1.0);
+    let roughness = clamp(p3.x, 0.0, 1.0);
+    let local_p = (uv + half_size) / scale;
+    if (kind > 1.5) {
+        // Halftone micro-dot matrix
+        let step_px = 12.0;
+        let cell_p = fract(local_p / step_px) * step_px - vec2<f32>(step_px * 0.5);
+        let dot_r = 1.6 + roughness * 2.6;
+        let main_d = length(cell_p) - dot_r;
+        let shadow_d = length(cell_p - vec2<f32>(0.8, 0.8)) - dot_r * 0.65;
+        let main_cov = (1.0 - smoothstep(-0.7, 0.7, main_d)) * 0.72;
+        let shadow_cov = (1.0 - smoothstep(-0.7, 0.7, shadow_d)) * 0.45;
+        let srgb = mix(vec3<f32>(0.0), vec3<f32>(1.0), main_cov / max(main_cov + shadow_cov, 0.001));
+        return encode_clipped(
+            vec4<f32>(srgb_to_linear(srgb), inside * opacity * clamp(main_cov + shadow_cov * 0.6, 0.0, 1.0)),
+            clip_coverage,
+        );
+    }
+    if (kind > 0.5) {
+        // Woven linen warp/weft
+        let step_px = 6.0;
+        let cell = floor(local_p / step_px);
+        let sub = fract(local_p / step_px);
+        let parity = cell.x + cell.y - 2.0 * floor((cell.x + cell.y) * 0.5);
+        let is_odd = parity > 0.5;
+        let thread = select(
+            select(0.0, 1.0, sub.x > 0.16 && sub.x < 0.84 && sub.y < 0.84),
+            select(0.0, 1.0, sub.y > 0.16 && sub.y < 0.84 && sub.x < 0.84),
+            is_odd,
+        );
+        let base_alpha = 0.2 + roughness * 0.55;
+        let a = thread * select(base_alpha * 0.85, base_alpha, is_odd);
+        let srgb = select(vec3<f32>(0.0), vec3<f32>(1.0), is_odd);
+        return encode_clipped(vec4<f32>(srgb_to_linear(srgb), inside * opacity * a), clip_coverage);
+    }
+    // Paper grain + organic fiber noise
+    let fine = hash21(vec2<i32>(floor(local_p)), 4201u);
+    let coarse = value_noise(local_p * 0.14, 9137u);
+    let fiber_a = value_noise(vec2<f32>(local_p.x * 0.45 + local_p.y * 0.12, local_p.y * 0.06), 3119u);
+    let fiber_b = value_noise(vec2<f32>(local_p.x * 0.06, local_p.y * 0.45 - local_p.x * 0.12), 6197u);
+    let fiber = smoothstep(0.72, 0.92, max(fiber_a, fiber_b)) * (0.15 + roughness * 0.35);
+    let tone = clamp(0.5 + (fine - 0.5) * (0.35 + roughness * 0.55) + (coarse - 0.5) * 0.25 + fiber, 0.0, 1.0);
+    let alpha = clamp((0.35 + roughness * 0.5) + fiber * 0.4, 0.0, 1.0);
+    return encode_clipped(vec4<f32>(srgb_to_linear(vec3<f32>(tone, tone, min(tone + 0.02, 1.0))), inside * opacity * alpha), clip_coverage);
+}
+
 // Photoshop「向前推」液化位移场：支持笔刷位置、笔刷半径、笔刷方向、笔刷压力四个可控参数，
 // 在笔刷半径内按平滑径向衰减 (1 - u^2)^2 沿 push_dir 方向推移像素。
 fn liquify_push(
@@ -206,6 +409,17 @@ fn shade_ui(input: VSOut, decode_external_srgb: bool) -> vec4<f32> {
     var clip_coverage = 1.0;
     if (clip_r > 0.0) {
         clip_coverage = 1.0 - smoothstep(-clip_aa, clip_aa, clip_dist);
+    }
+
+    if (input.mode < -9.5) {
+        return shade_effect_primitive(
+            input.mode,
+            input.uv,
+            input.color,
+            input.data,
+            analytic_aa,
+            clip_coverage,
+        );
     }
 
     if (input.mode < -3.5) {

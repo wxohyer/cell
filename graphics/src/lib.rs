@@ -1,7 +1,15 @@
 //! CPU two-dimensional paint data. No Widget or GPU ownership.
+pub mod effect;
 pub mod export;
 pub mod legacy;
 pub mod paint;
+pub use effect::{
+    EFFECT_BACKDROP_BLUR_MODE, EFFECT_DROP_SHADOW_MODE, EFFECT_GLASS_MODE,
+    EFFECT_INNER_SHADOW_MODE, EFFECT_NOISE_MODE, EFFECT_ROUNDED_FILL_MODE,
+    EFFECT_ROUNDED_STROKE_MODE, EFFECT_TEXTURE_MODE, MAX_BACKDROP_SNAPSHOTS, MAX_EFFECT_PARAMS,
+    MAX_FILTER_LAYERS, UiBackdropRequest, UiEffectParam, UiFilterBlur, UiFilterLayer,
+    is_backdrop_mode, is_effect_param_mode, normalize_radii, sd_rounded_box,
+};
 pub use legacy::svg_icon::{SvgIcon, SvgIconError};
 pub use paint::{
     GlyphQuad, SvgIconOptions, TextureMapping, UiDrawKind, UiDrawRange, UiMesh, UiMeshBuilder,

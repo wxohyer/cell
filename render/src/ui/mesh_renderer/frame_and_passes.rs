@@ -131,6 +131,87 @@ impl UiMeshRenderer {
         self.post_process.stats()
     }
 
+    /// 设置表面特效画质偏好（`Auto` / `High` / `Balanced` / `Performance`）。
+    pub fn set_effect_quality(&mut self, quality: EffectQuality) {
+        self.quality_governor.set_preference(quality);
+    }
+
+    pub fn effect_quality(&self) -> EffectQuality {
+        self.quality_governor.preference()
+    }
+
+    pub fn effective_effect_tier(&self) -> EffectiveQualityTier {
+        self.quality_governor.effective_tier()
+    }
+
+    /// 连续高速缩放 / 调整窗口大小时临时压至 Fast 档位。
+    pub fn set_effect_gesture_active(&mut self, active: bool) {
+        self.quality_governor.set_gesture_active(active);
+    }
+
+    /// 记录连续重绘帧的 UI 耗时（毫秒）以驱动自适应稳帧阀。
+    pub fn record_effect_frame_ms(&mut self, frame_ms: f32) {
+        self.quality_governor.record_frame_ms(frame_ms);
+    }
+
+    /// 当前上传网格是否包含需要分段 Pass 的 `LayerBlur` 或 `BackdropSnapshot`。
+    pub fn has_segmented_effects(&self) -> bool {
+        !self.effect_steps.is_empty()
+    }
+
+    /// 为本帧按需懒初始化 Dual Kawase 模糊与 Backdrop 管线及离屏 RT。
+    /// 无分段特效时立即返回 `Ok(false)`，零分配、零额外开销。
+    pub fn prepare_effects_frame(
+        &mut self,
+        ctx: &RenderContext,
+        pins: &mut FramePins,
+        physical_size: (u32, u32),
+    ) -> Result<bool, ResourceBudgetError> {
+        if !Arc::ptr_eq(ctx.device_resources(), &self.scope.domain) {
+            return Err(ResourceBudgetError::WrongDomain);
+        }
+        if !self.has_segmented_effects()
+            || self.debug_mode != UiDebugMode::Normal
+            || self.quality_governor.effective_tier() == EffectiveQualityTier::Minimal
+        {
+            return Ok(false);
+        }
+        let tier = self.quality_governor.effective_tier();
+        let (max_w, max_h) = self.max_effect_crop_physical_size(physical_size);
+        let device = ctx.device();
+        let format = self.target_format;
+        let blur = self
+            .blur_pipeline
+            .get_or_insert_with(|| DualKawaseBlur::new(device, format));
+        blur.ensure_main_rt(device, &self.scope, physical_size)?;
+        blur.ensure_pyramid(device, &self.scope, (max_w, max_h), tier)?;
+        blur.pin_all(pins)?;
+        if !self.backdrop_requests.is_empty() && self.backdrop_renderer.is_none() {
+            self.backdrop_renderer =
+                Some(BackdropRenderer::new(device, &self.uniform_layout, format));
+        }
+        Ok(true)
+    }
+
+    fn max_effect_crop_physical_size(&self, physical_size: (u32, u32)) -> (u32, u32) {
+        // 若存在 LayerBlur，复用与 main_rt 等尺寸的局部源以保证 ScreenUniform 1:1 对齐；
+        // 纯 BackdropSnapshot 帧仅分配受影响联合包围盒尺寸，大幅节省填充率。
+        if !self.filter_layers.is_empty() {
+            return (physical_size.0.max(1), physical_size.1.max(1));
+        }
+        let sx = physical_size.0.max(1) as f32 / self.logical_size.x.max(1.0);
+        let sy = physical_size.1.max(1) as f32 / self.logical_size.y.max(1.0);
+        let mut mw = 1u32;
+        let mut mh = 1u32;
+        for req in &self.backdrop_requests {
+            let w = (req.bounds.width() * sx).ceil().max(1.0) as u32;
+            let h = (req.bounds.height() * sy).ceil().max(1.0) as u32;
+            mw = mw.max(w.min(physical_size.0.max(1)));
+            mh = mh.max(h.min(physical_size.1.max(1)));
+        }
+        (mw, mh)
+    }
+
     /// 注册自定义全屏后处理 Pass（类 Unity URP `ScriptableRenderPass` 顺序串联）。
     pub fn register_post_process_pass(&mut self, pass: Box<dyn UiPostProcessPass>) {
         self.post_process.register_pass(pass);
@@ -178,6 +259,7 @@ impl UiMeshRenderer {
             return Err(ResourceBudgetError::WrongDomain);
         }
         if !self.retained_layer.enabled()
+            || self.has_segmented_effects()
             || self.debug_mode != UiDebugMode::Normal
             || self.num_indices == 0
             || self.vertex_buffer.is_none()
@@ -372,6 +454,25 @@ impl UiMeshRenderer {
             None
         };
         let ui_target_view = post_process_target.unwrap_or(view);
+        if self.debug_mode == UiDebugMode::Normal
+            && grid.is_none()
+            && self.has_segmented_effects()
+            && self.quality_governor.effective_tier() != EffectiveQualityTier::Minimal
+            && let Some(blur) = &self.blur_pipeline
+            && let Some(main_rt) = &blur.main_rt
+        {
+            work = Some(self.encode_segmented_effects_to_target(
+                encoder,
+                blur,
+                main_rt,
+                ui_target_view,
+                clear_color,
+            ));
+            if post_process_target.is_some() {
+                self.post_process.encode_chain(encoder, view);
+            }
+            return work;
+        }
         {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 label: Some("render.ui.pass"),
@@ -422,6 +523,316 @@ impl UiMeshRenderer {
         if post_process_target.is_some() {
             self.post_process.encode_chain(encoder, view);
         }
+        work
+    }
+
+    fn encode_segmented_effects_to_target(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        blur: &DualKawaseBlur,
+        main_rt: &EffectTexture,
+        final_view: &TextureView,
+        clear_color: Color,
+    ) -> UiWindowWork {
+        let mut work = UiWindowWork::default();
+        let (Some(vertex), Some(index)) = (&self.vertex_buffer, &self.index_buffer) else {
+            return work;
+        };
+        let device = self.scope.domain.device();
+        let phys_w = main_rt.size.0.max(1);
+        let phys_h = main_rt.size.1.max(1);
+        let sx = phys_w as f32 / self.logical_size.x.max(1.0);
+        let sy = phys_h as f32 / self.logical_size.y.max(1.0);
+        let dpr = sx.max(sy).max(1.0);
+        let encoded_clear = self.surface_encoded_clear_color(clear_color);
+        let mut cleared = false;
+        let mut active_backdrop: Option<(BackdropUniform, BindGroup)> = None;
+        let mut active_filter: Option<(usize, u32)> = None;
+
+        let draw_ordinary_slice = |pass: &mut wgpu::RenderPass<'_>, start: u32, end: u32| {
+            pass.set_pipeline(&self.pipeline_main);
+            pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+            pass.set_bind_group(1, &self.glyph_bind_group, &[]);
+            pass.set_bind_group(2, &self.image_bind_group, &[]);
+            pass.set_vertex_buffer(0, vertex.slice(..));
+            pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
+            for (range, image) in self.draw_ranges.iter().zip(&self.draw_images) {
+                let lo = range.start.max(start);
+                let hi = range.end.min(end);
+                if hi <= lo {
+                    continue;
+                }
+                let binding = match image {
+                    DrawImage::Atlas => &self.image_bind_group,
+                    DrawImage::Prepared(img) => &img.bind_group,
+                    DrawImage::External(id) => match self.resolve_image_bind_group(*id) {
+                        Some(bg) => bg,
+                        None => continue,
+                    },
+                };
+                let encoded = matches!(image, DrawImage::External(id)
+                    if self.resolve_image_target(*id).is_some_and(|t|
+                        t.encoding() != ExternalImageEncoding::LinearPremultiplied));
+                pass.set_pipeline(if encoded {
+                    &self.pipeline_external_srgb
+                } else {
+                    &self.pipeline_main
+                });
+                pass.set_bind_group(2, binding, &[]);
+                pass.draw_indexed(lo..hi, 0, 0..1);
+            }
+        };
+
+        let clamp_crop = |rect: math::Rect| -> (u32, u32, u32, u32) {
+            let min_x = ((rect.min.x + self.translation.x) * sx).floor().max(0.0) as u32;
+            let min_y = ((rect.min.y + self.translation.y) * sy).floor().max(0.0) as u32;
+            let max_x = ((rect.max.x + self.translation.x) * sx)
+                .ceil()
+                .clamp(0.0, phys_w as f32) as u32;
+            let max_y = ((rect.max.y + self.translation.y) * sy)
+                .ceil()
+                .clamp(0.0, phys_h as f32) as u32;
+            let w = max_x.saturating_sub(min_x).max(1);
+            let h = max_y.saturating_sub(min_y).max(1);
+            let cx = min_x.min(phys_w.saturating_sub(1));
+            let cy = min_y.min(phys_h.saturating_sub(1));
+            (cx, cy, w.min(phys_w - cx), h.min(phys_h - cy))
+        };
+
+        for step in &self.effect_steps {
+            match *step {
+                mesh_compile::CompiledEffectStep::Draw { start, end } => {
+                    if active_filter.is_some()
+                        && let Some(src) = &blur.src
+                    {
+                        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                            label: Some("render.ui.filter_layer.draw"),
+                            color_attachments: &[Some(RenderPassColorAttachment {
+                                view: &src.view,
+                                resolve_target: None,
+                                depth_slice: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Load,
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        draw_ordinary_slice(&mut pass, start, end);
+                    } else {
+                        let load = if cleared {
+                            wgpu::LoadOp::Load
+                        } else {
+                            cleared = true;
+                            wgpu::LoadOp::Clear(encoded_clear)
+                        };
+                        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                            label: Some("render.ui.effects.main_slice"),
+                            color_attachments: &[Some(RenderPassColorAttachment {
+                                view: &main_rt.view,
+                                resolve_target: None,
+                                depth_slice: None,
+                                ops: wgpu::Operations {
+                                    load,
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        draw_ordinary_slice(&mut pass, start, end);
+                    }
+                    work.repaints += 1;
+                }
+                mesh_compile::CompiledEffectStep::BeginFilter { layer_index } => {
+                    if active_filter.is_none()
+                        && layer_index < self.filter_layers.len()
+                        && let Some(src) = &blur.src
+                    {
+                        let _pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                            label: Some("render.ui.filter_layer.clear"),
+                            color_attachments: &[Some(RenderPassColorAttachment {
+                                view: &src.view,
+                                resolve_target: None,
+                                depth_slice: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Clear(Color::TRANSPARENT),
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        active_filter = Some((layer_index, 1));
+                    } else if let Some((_, depth)) = active_filter.as_mut() {
+                        *depth += 1;
+                    }
+                }
+                mesh_compile::CompiledEffectStep::EndFilter { layer_index } => {
+                    let close = if let Some((_, depth)) = active_filter.as_mut() {
+                        *depth = depth.saturating_sub(1);
+                        *depth == 0
+                    } else {
+                        false
+                    };
+                    if close {
+                        active_filter = None;
+                        if let Some(layer) = self.filter_layers.get(layer_index) {
+                            let max_r = layer.blur.max_radius();
+                            blur.encode_pyramid(device, encoder, (max_r * 0.12).clamp(0.75, 3.0));
+                            let (mode, start_r, end_r, angle_rad) = match layer.blur {
+                                cell_graphics::UiFilterBlur::Uniform { radius } => {
+                                    (0.0, radius, radius, 0.0)
+                                }
+                                cell_graphics::UiFilterBlur::Progressive {
+                                    start,
+                                    end,
+                                    angle_deg,
+                                } => (1.0, start, end, angle_deg.to_radians()),
+                            };
+                            if !cleared {
+                                let _pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                                    label: Some("render.ui.effects.init_clear"),
+                                    color_attachments: &[Some(RenderPassColorAttachment {
+                                        view: &main_rt.view,
+                                        resolve_target: None,
+                                        depth_slice: None,
+                                        ops: wgpu::Operations {
+                                            load: wgpu::LoadOp::Clear(encoded_clear),
+                                            store: wgpu::StoreOp::Store,
+                                        },
+                                    })],
+                                    depth_stencil_attachment: None,
+                                    timestamp_writes: None,
+                                    occlusion_query_set: None,
+                                    multiview_mask: None,
+                                });
+                                cleared = true;
+                            }
+                            blur.encode_composite_layer(
+                                device,
+                                encoder,
+                                &main_rt.view,
+                                [0.0, 0.0, 1.0, 1.0],
+                                mode,
+                                start_r,
+                                end_r,
+                                angle_rad,
+                            );
+                        }
+                    }
+                }
+                mesh_compile::CompiledEffectStep::CaptureBackdrop { request_index } => {
+                    if let (Some(req), Some(bd_renderer), Some(src), Some(m1), Some(m2), Some(m3)) = (
+                        self.backdrop_requests.get(request_index),
+                        &self.backdrop_renderer,
+                        &blur.src,
+                        &blur.mip1,
+                        &blur.mip2,
+                        &blur.mip3,
+                    ) {
+                        if !cleared {
+                            let _pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                                label: Some("render.ui.effects.init_clear"),
+                                color_attachments: &[Some(RenderPassColorAttachment {
+                                    view: &main_rt.view,
+                                    resolve_target: None,
+                                    depth_slice: None,
+                                    ops: wgpu::Operations {
+                                        load: wgpu::LoadOp::Clear(encoded_clear),
+                                        store: wgpu::StoreOp::Store,
+                                    },
+                                })],
+                                depth_stencil_attachment: None,
+                                timestamp_writes: None,
+                                occlusion_query_set: None,
+                                multiview_mask: None,
+                            });
+                            cleared = true;
+                        }
+                        let (cx, cy, cw, ch) = clamp_crop(req.bounds);
+                        let copy_w = cw.min(src.size.0);
+                        let copy_h = ch.min(src.size.1);
+                        encoder.copy_texture_to_texture(
+                            wgpu::TexelCopyTextureInfo {
+                                texture: &main_rt.texture,
+                                mip_level: 0,
+                                origin: wgpu::Origin3d { x: cx, y: cy, z: 0 },
+                                aspect: wgpu::TextureAspect::All,
+                            },
+                            wgpu::TexelCopyTextureInfo {
+                                texture: &src.texture,
+                                mip_level: 0,
+                                origin: wgpu::Origin3d::ZERO,
+                                aspect: wgpu::TextureAspect::All,
+                            },
+                            wgpu::Extent3d {
+                                width: copy_w,
+                                height: copy_h,
+                                depth_or_array_layers: 1,
+                            },
+                        );
+                        let blur_scale = (req.max_blur_px * 0.1).clamp(0.75, 3.0);
+                        blur.encode_pyramid(device, encoder, blur_scale);
+                        let tier_f = match self.quality_governor.effective_tier() {
+                            EffectiveQualityTier::Full => 0.0,
+                            EffectiveQualityTier::Fast => 1.0,
+                            EffectiveQualityTier::Minimal => 2.0,
+                        };
+                        let uniform = BackdropUniform {
+                            crop_rect_px: [
+                                cx as f32,
+                                cy as f32,
+                                src.size.0.max(1) as f32,
+                                src.size.1.max(1) as f32,
+                            ],
+                            params: [tier_f, req.max_blur_px.max(1.0), dpr, 0.0],
+                        };
+                        let (_buf, bg) = bd_renderer.create_bind_group(
+                            device, &uniform, &src.view, &m1.view, &m2.view, &m3.view,
+                        );
+                        active_backdrop = Some((uniform, bg));
+                    }
+                }
+                mesh_compile::CompiledEffectStep::BackdropDraw { start, end } => {
+                    if let (Some(bd_renderer), Some((_, bg))) =
+                        (&self.backdrop_renderer, &active_backdrop)
+                    {
+                        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                            label: Some("render.ui.effects.backdrop_draw"),
+                            color_attachments: &[Some(RenderPassColorAttachment {
+                                view: &main_rt.view,
+                                resolve_target: None,
+                                depth_slice: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Load,
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        pass.set_pipeline(bd_renderer.pipeline());
+                        pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+                        pass.set_bind_group(1, bg, &[]);
+                        pass.set_vertex_buffer(0, vertex.slice(..));
+                        pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
+                        pass.draw_indexed(start..end, 0, 0..1);
+                        work.repaints += 1;
+                    }
+                }
+            }
+        }
+        blur.encode_blit(device, encoder, &main_rt.view, final_view);
         work
     }
 
@@ -545,6 +956,10 @@ impl UiMeshRenderer {
             }
         };
         mix(&mut hash, &(segment_plans.len() as u64).to_le_bytes());
+        mix(&mut hash, &(self.uploaded_effect_params.len() as u64).to_le_bytes());
+        for param in &self.uploaded_effect_params {
+            mix(&mut hash, bytemuck::bytes_of(param));
+        }
         // Reused composite steps also retain the live draw ranges.
         mix(&mut hash, &self.draw_ranges.len().to_le_bytes());
         for plan in segment_plans {

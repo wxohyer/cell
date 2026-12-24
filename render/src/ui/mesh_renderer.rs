@@ -1,5 +1,9 @@
 //! UI 网格渲染器门面：定义 GPU 顶点/统一缓冲结构、管线创建与渲染器状态，并聚合初始化上传、图像表面与帧通道子模块。
 
+use super::backdrop::{BackdropRenderer, BackdropUniform};
+use super::blur::{
+    AdaptiveQualityGovernor, DualKawaseBlur, EffectQuality, EffectTexture, EffectiveQualityTier,
+};
 use super::external_image::{ExternalImageEncoding, ExternalImageRegistry, ExternalImageTarget};
 use super::post_process::{
     UiPostProcessFrameInfo, UiPostProcessPass, UiPostProcessStack, UiPostProcessStats,
@@ -46,7 +50,7 @@ pub(crate) struct GpuVertex {
     position: [f32; 2],
     color: [f32; 4],
     uv: [f32; 2],
-    mode: f32,
+    pub(super) mode: f32,
     clip_min: [f32; 2],
     clip_max: [f32; 2],
     data: [f32; 4],
@@ -582,6 +586,17 @@ pub struct UiMeshRenderer {
     uniform_buffer: Buffer,
     uniform_bind_group: BindGroup,
     uniform_layout: BindGroupLayout,
+    effect_params_texture: Texture,
+    effect_params_view: TextureView,
+    effect_params_size: (u32, u32),
+    effect_params_allocation: ResourceLease,
+    uploaded_effect_params: Vec<[f32; 4]>,
+    filter_layers: Vec<cell_graphics::UiFilterLayer>,
+    backdrop_requests: Vec<cell_graphics::UiBackdropRequest>,
+    effect_steps: Vec<mesh_compile::CompiledEffectStep>,
+    blur_pipeline: Option<DualKawaseBlur>,
+    backdrop_renderer: Option<BackdropRenderer>,
+    quality_governor: AdaptiveQualityGovernor,
     glyph_layout: BindGroupLayout,
     glyph_bind_group: BindGroup,
     glyph_sampler: wgpu::Sampler,

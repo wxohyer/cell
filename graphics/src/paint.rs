@@ -224,6 +224,12 @@ pub enum UiDrawKind {
     Geometry,
     /// Glyph quads in [`UiMesh::glyphs`].
     Glyph,
+    /// Zero-count barrier beginning a local offscreen filter layer (`start` = index into `filter_layers`).
+    BeginFilterLayer,
+    /// Zero-count barrier ending a local offscreen filter layer (`start` = index into `filter_layers`).
+    EndFilterLayer,
+    /// Zero-count barrier capturing backdrop pixels (`start` = index into `backdrop_requests`).
+    BackdropSnapshot,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -270,6 +276,12 @@ pub struct UiMesh {
     pub image_mapping: Option<TextureMapping>,
     /// 本帧激活的全屏后处理效果栈（为空时渲染后端零开销直出）。
     pub post_process: crate::post_process::UiPostProcessStack,
+    /// 本帧表面特效参数表（为空时零上传、零额外显存）。
+    pub effect_params: Vec<crate::effect::UiEffectParam>,
+    /// 本帧局部离屏模糊层描述表（Phase 2 `LayerBlur`）。
+    pub filter_layers: Vec<crate::effect::UiFilterLayer>,
+    /// 本帧背景快照抓取请求表（Phase 3 `BackgroundBlur` / `Glass`）。
+    pub backdrop_requests: Vec<crate::effect::UiBackdropRequest>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -282,6 +294,9 @@ pub struct UiMeshCheckpoint {
     draw_ranges: usize,
     last_draw_range: Option<UiDrawRange>,
     post_process_effects: usize,
+    effect_params: usize,
+    filter_layers: usize,
+    backdrop_requests: usize,
 }
 
 impl UiMesh {
@@ -309,6 +324,9 @@ impl UiMesh {
             draw_ranges: self.draw_ranges.len(),
             last_draw_range: self.draw_ranges.last().copied(),
             post_process_effects: self.post_process.effects.len(),
+            effect_params: self.effect_params.len(),
+            filter_layers: self.filter_layers.len(),
+            backdrop_requests: self.backdrop_requests.len(),
         }
     }
 
@@ -326,6 +344,9 @@ impl UiMesh {
         self.post_process
             .effects
             .truncate(checkpoint.post_process_effects);
+        self.effect_params.truncate(checkpoint.effect_params);
+        self.filter_layers.truncate(checkpoint.filter_layers);
+        self.backdrop_requests.truncate(checkpoint.backdrop_requests);
     }
 
     pub fn append(&mut self, mesh: &UiMesh) {
@@ -353,20 +374,37 @@ impl UiMesh {
         self.image_mapping = self.image_mapping.or(mesh.image_mapping);
         let base = self.vertices.len() as u32;
         let image_base = self.paint_images.len();
+        let effect_base = self.effect_params.len();
         self.paint_images.extend_from_slice(&mesh.paint_images);
-        if image_base == 0 || mesh.paint_images.is_empty() {
+        self.effect_params.extend_from_slice(&mesh.effect_params);
+        if (image_base == 0 || mesh.paint_images.is_empty())
+            && (effect_base == 0 || mesh.effect_params.is_empty())
+        {
             self.vertices.extend_from_slice(&mesh.vertices);
         } else {
             self.vertices.extend(mesh.vertices.iter().map(|v| {
                 let mut v = *v;
-                if crate::paint_image::prepared_image_mode(v.mode) {
+                if image_base > 0
+                    && !mesh.paint_images.is_empty()
+                    && crate::paint_image::prepared_image_mode(v.mode)
+                {
                     v.data[0] += image_base as f32;
+                } else if effect_base > 0
+                    && !mesh.effect_params.is_empty()
+                    && crate::effect::is_effect_param_mode(v.mode)
+                {
+                    v.data[0] += effect_base as f32;
                 }
                 v
             }));
         }
         let index_offset = self.indices.len() as u32;
         let glyph_offset = self.glyphs.len() as u32;
+        let filter_offset = self.filter_layers.len() as u32;
+        let backdrop_offset = self.backdrop_requests.len() as u32;
+        self.filter_layers.extend_from_slice(&mesh.filter_layers);
+        self.backdrop_requests
+            .extend_from_slice(&mesh.backdrop_requests);
         self.indices
             .extend(mesh.indices.iter().map(|index| index + base));
         self.glyphs.extend_from_slice(&mesh.glyphs);
@@ -391,16 +429,36 @@ impl UiMesh {
             );
         } else {
             for range in &mesh.draw_ranges {
-                let offset = match range.kind {
-                    UiDrawKind::Geometry => index_offset,
-                    UiDrawKind::Glyph => glyph_offset,
-                };
-                self.record_draw_range_with_live(
-                    range.kind,
-                    (range.start + offset) as usize,
-                    range.count as usize,
-                    force_live || range.live,
-                );
+                match range.kind {
+                    UiDrawKind::Geometry => self.record_draw_range_with_live(
+                        UiDrawKind::Geometry,
+                        (range.start + index_offset) as usize,
+                        range.count as usize,
+                        force_live || range.live,
+                    ),
+                    UiDrawKind::Glyph => self.record_draw_range_with_live(
+                        UiDrawKind::Glyph,
+                        (range.start + glyph_offset) as usize,
+                        range.count as usize,
+                        force_live || range.live,
+                    ),
+                    UiDrawKind::BeginFilterLayer | UiDrawKind::EndFilterLayer => {
+                        self.draw_ranges.push(UiDrawRange {
+                            kind: range.kind,
+                            start: range.start + filter_offset,
+                            count: 0,
+                            live: true,
+                        });
+                    }
+                    UiDrawKind::BackdropSnapshot => {
+                        self.draw_ranges.push(UiDrawRange {
+                            kind: UiDrawKind::BackdropSnapshot,
+                            start: range.start + backdrop_offset,
+                            count: 0,
+                            live: true,
+                        });
+                    }
+                }
             }
         }
     }
@@ -426,6 +484,29 @@ impl UiMesh {
             }
         }
         self.paint_images = kept;
+    }
+
+    /// 仅保留被顶点引用的特效参数条目并重写索引（在捕获/分割后调用）。
+    pub fn compact_effect_params(&mut self) {
+        if self.effect_params.is_empty() {
+            return;
+        }
+        let mut remap = vec![None; self.effect_params.len()];
+        let mut kept = Vec::new();
+        for vertex in &mut self.vertices {
+            if crate::effect::is_effect_param_mode(vertex.mode) {
+                let old = vertex.data[0].max(0.0).round() as usize;
+                if let Some(slot) = remap.get_mut(old) {
+                    let new = *slot.get_or_insert_with(|| {
+                        let index = kept.len();
+                        kept.push(self.effect_params[old]);
+                        index
+                    });
+                    vertex.data[0] = new as f32;
+                }
+            }
+        }
+        self.effect_params = kept;
     }
 
     fn push_vertex(&mut self, vertex: Vertex) -> u32 {
@@ -496,6 +577,7 @@ impl Default for UiMeshBuilder {
     }
 }
 
+mod effects;
 mod primitives;
 mod shapes_and_paths;
 mod tessellation;

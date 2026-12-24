@@ -50,16 +50,28 @@ impl UiMeshRenderer {
 
         let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("render.ui.uniform.layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    },
+                    count: None,
+                },
+            ],
         });
 
         let glyph_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -143,13 +155,37 @@ impl UiMeshRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
 
+        let effect_params_allocation = scope.allocate(ResourceClass::Texture, 4 * 16)?;
+        let effect_params_texture = device.create_texture(&TextureDescriptor {
+            label: Some("render.ui.effect_params.texture"),
+            size: wgpu::Extent3d {
+                width: 4,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba32Float,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let effect_params_view =
+            effect_params_texture.create_view(&TextureViewDescriptor::default());
+
         let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render.ui.uniform.bindgroup"),
             layout: &uniform_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform_buffer.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&effect_params_view),
+                },
+            ],
         });
 
         let glyph_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -280,6 +316,17 @@ impl UiMeshRenderer {
             uniform_buffer,
             uniform_bind_group,
             uniform_layout,
+            effect_params_texture,
+            effect_params_view,
+            effect_params_size: (4, 1),
+            effect_params_allocation,
+            uploaded_effect_params: Vec::new(),
+            filter_layers: Vec::new(),
+            backdrop_requests: Vec::new(),
+            effect_steps: Vec::new(),
+            blur_pipeline: None,
+            backdrop_renderer: None,
+            quality_governor: AdaptiveQualityGovernor::default(),
             glyph_layout,
             glyph_bind_group,
             glyph_sampler,
@@ -442,6 +489,7 @@ impl UiMeshRenderer {
     pub fn pin_mesh(&self, pins: &mut FramePins) -> Result<(), ResourceBudgetError> {
         for allocation in [
             &self.base_allocation,
+            &self.effect_params_allocation,
             &self.glyph_allocation,
             &self.image_allocation,
         ] {
@@ -486,6 +534,9 @@ impl UiMeshRenderer {
         }
         self.retained_layer.pin_active_segments(pins)?;
         self.post_process.pin_frame(pins)?;
+        if let Some(blur) = &self.blur_pipeline {
+            blur.pin_all(pins)?;
+        }
         Ok(())
     }
 
@@ -885,6 +936,9 @@ impl UiMeshRenderer {
             self.primitive_ranges.clear();
             self.draw_ranges.clear();
             self.live_draw_mask.clear();
+            self.filter_layers.clear();
+            self.backdrop_requests.clear();
+            self.effect_steps.clear();
             self.paint_range_count = 0;
             self.mesh_upload_bytes = 0;
             self.resource_error = None;
@@ -908,6 +962,10 @@ impl UiMeshRenderer {
             };
         let vertices = compiled.vertices;
         let indices = compiled.indices;
+        let effect_params = compiled.effect_params;
+        let filter_layers = compiled.filter_layers;
+        let backdrop_requests = compiled.backdrop_requests;
+        let effect_steps = compiled.effect_steps;
         // Admit both growth allocations before either old buffer or painter plan is mutated.
         let vertex_bytes = std::mem::size_of_val(vertices.as_slice()) as u64;
         let index_bytes = std::mem::size_of_val(indices.as_slice()) as u64;
@@ -945,7 +1003,15 @@ impl UiMeshRenderer {
             self.live_draw_mask = old_live_mask;
             return Err(error);
         }
-        if vertices == self.uploaded_vertices && indices == self.uploaded_indices {
+        let effects_changed = effect_params != self.uploaded_effect_params;
+        let steps_changed = effect_steps != self.effect_steps
+            || filter_layers != self.filter_layers
+            || backdrop_requests != self.backdrop_requests;
+        if vertices == self.uploaded_vertices
+            && indices == self.uploaded_indices
+            && !effects_changed
+            && !steps_changed
+        {
             // An empty frame disables drawing without discarding resident buffers. Restoring
             // those same bytes must restore their active counts even though no upload is needed.
             self.num_vertices = vertices.len() as u32;
@@ -986,6 +1052,7 @@ impl UiMeshRenderer {
         // and any earlier submission have both released them.
         for allocation in [
             &self.base_allocation,
+            &self.effect_params_allocation,
             &self.glyph_allocation,
             &self.image_allocation,
         ] {
@@ -1001,6 +1068,76 @@ impl UiMeshRenderer {
         .flatten()
         {
             pins.retain_resource(allocation)?;
+        }
+        let mut effect_upload_bytes = 0u64;
+        if effects_changed {
+            let (width, height, padded) = pack_effect_params_texture(&effect_params);
+            let tex_bytes = u64::from(width) * u64::from(height) * 16;
+            if width > self.effect_params_size.0 || height > self.effect_params_size.1 {
+                let new_w = width.max(self.effect_params_size.0);
+                let new_h = height.max(self.effect_params_size.1);
+                let new_alloc = self
+                    .scope
+                    .allocate(ResourceClass::Texture, u64::from(new_w) * u64::from(new_h) * 16)?;
+                let new_tex = ctx.device().create_texture(&TextureDescriptor {
+                    label: Some("render.ui.effect_params.texture"),
+                    size: wgpu::Extent3d {
+                        width: new_w,
+                        height: new_h,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: TextureDimension::D2,
+                    format: TextureFormat::Rgba32Float,
+                    usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                    view_formats: &[],
+                });
+                let new_view = new_tex.create_view(&TextureViewDescriptor::default());
+                let new_bg = ctx.device().create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("render.ui.uniform.bindgroup"),
+                    layout: &self.uniform_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: self.uniform_buffer.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(&new_view),
+                        },
+                    ],
+                });
+                pins.retain_resource(&new_alloc)?;
+                self.effect_params_texture = new_tex;
+                self.effect_params_view = new_view;
+                self.uniform_bind_group = new_bg;
+                self.effect_params_size = (new_w, new_h);
+                self.effect_params_allocation = new_alloc;
+            }
+            if !padded.is_empty() {
+                ctx.queue().write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.effect_params_texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    bytemuck::cast_slice(&padded),
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(width * 16),
+                        rows_per_image: Some(height),
+                    },
+                    wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                effect_upload_bytes = tex_bytes;
+            }
+            self.uploaded_effect_params = effect_params;
         }
         let vertex_upload_bytes = write_buffer_delta(
             ctx,
@@ -1034,8 +1171,13 @@ impl UiMeshRenderer {
             });
         transaction.submit_tracked(encoder.finish(), pins)?;
         self.primitive_ranges = compiled.primitive_ranges;
+        self.filter_layers = filter_layers;
+        self.backdrop_requests = backdrop_requests;
+        self.effect_steps = effect_steps;
         self.paint_range_count = compiled.paint_range_count;
-        self.mesh_upload_bytes = vertex_upload_bytes.saturating_add(index_upload_bytes);
+        self.mesh_upload_bytes = vertex_upload_bytes
+            .saturating_add(index_upload_bytes)
+            .saturating_add(effect_upload_bytes);
         self.num_vertices = vertices.len() as u32;
         self.num_indices = indices.len() as u32;
         self.resource_error = None;
@@ -1050,4 +1192,24 @@ impl UiMeshRenderer {
     pub fn vector_errors(&self) -> &[String] {
         &self.vector_errors
     }
+}
+
+/// 将扁平 `effect_params`（每条目 4 个 `vec4<f32>`）打包为按 `256` 对齐行宽的 `Rgba32Float` 纹理数据。
+/// 行宽 `256 * 16B = 4096B`（或空时 `4 * 16B = 64B`）满足对齐与跨平台 `textureLoad` 读取。
+pub(super) fn pack_effect_params_texture(params: &[[f32; 4]]) -> (u32, u32, Vec<[f32; 4]>) {
+    if params.is_empty() {
+        return (4, 1, Vec::new());
+    }
+    const ROW_TEXELS: u32 = 256;
+    let width = if params.len() <= 4 {
+        4
+    } else if params.len() <= 16 {
+        16
+    } else {
+        ROW_TEXELS
+    };
+    let rows = (params.len() as u32).div_ceil(width).max(1);
+    let mut padded = vec![[0.0_f32; 4]; (width * rows) as usize];
+    padded[..params.len()].copy_from_slice(params);
+    (width, rows, padded)
 }

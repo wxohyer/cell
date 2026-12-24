@@ -165,11 +165,39 @@ impl Widget for Divider {
             self.apply_resolved_style(DividerStyle::from_theme(theme));
         }
     }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_support: crate::layout::LayoutSupport::Slot,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
     fn as_bounded_semantics_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for Divider {
+    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
+        let mut size = self.preferred_size();
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.dirty = true;
+            self.layout_dirty = false;
+        }
     }
 }
 

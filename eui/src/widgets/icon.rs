@@ -388,6 +388,12 @@ impl Widget for Icon {
             self.apply_resolved_style(style);
         }
     }
+    fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
+        crate::widgets::widget::WidgetPolicy {
+            layout_support: crate::layout::LayoutSupport::Slot,
+            ..crate::widgets::widget::WidgetPolicy::DEFAULT
+        }
+    }
     fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
         Some(self)
     }
@@ -397,6 +403,19 @@ impl Widget for Icon {
 }
 
 impl crate::widgets::widget::WidgetSurface for Icon {
+    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
+        let mut size = self.preferred_size();
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.dirty = true;
+            self.layout_dirty = false;
+        }
+    }
 
     fn collect_icon_requests(&self, collector: &mut crate::IconRequestCollector) {
         if let Some(icon) = self.icon_ref() {

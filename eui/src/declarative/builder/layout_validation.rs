@@ -749,14 +749,14 @@ mod tests {
             registry.layout_descriptor("Button").unwrap().capability,
             WidgetLayoutCapability::Slot
         );
-        // Text、Image 与 Typography、ExternalImage 是不同控件，不能混用合同。
+        // Text、Image 已独立迁入 LayoutSupport::Slot 合同。
         assert_eq!(
             registry.layout_descriptor("Text").unwrap().capability,
-            WidgetLayoutCapability::LegacyIntrinsic
+            WidgetLayoutCapability::Slot
         );
         assert_eq!(
             registry.layout_descriptor("Image").unwrap().capability,
-            WidgetLayoutCapability::LegacyIntrinsic
+            WidgetLayoutCapability::Slot
         );
         let fields = registry.slot_fields("AnchorPanel");
         let width = fields
@@ -833,7 +833,7 @@ mod tests {
     #[test]
     fn legacy_minimum_and_linear_main_axis_conflicts_are_rejected() {
         let legacy = check(
-            r#"<AnchorPanel><RadioButton slot-min-width="200"/></AnchorPanel>"#,
+            r#"<AnchorPanel><Badge slot-min-width="200"/></AnchorPanel>"#,
             "",
         );
         assert!(!legacy.is_valid());

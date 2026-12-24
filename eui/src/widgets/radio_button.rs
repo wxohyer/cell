@@ -412,6 +412,7 @@ impl Widget for RadioButton {
     }
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
+            layout_support: crate::layout::LayoutSupport::Slot,
             focus_policy: if self.enabled {
                 crate::widgets::widget::FocusPolicy::Strong
             } else {
@@ -422,6 +423,12 @@ impl Widget for RadioButton {
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
     }
+    fn as_surface(&self) -> Option<&dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
+    fn as_surface_mut(&mut self) -> Option<&mut dyn crate::widgets::widget::WidgetSurface> {
+        Some(self)
+    }
     fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
     }
@@ -429,6 +436,44 @@ impl Widget for RadioButton {
         &mut self,
     ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
         Some(self)
+    }
+}
+
+impl crate::widgets::widget::WidgetSurface for RadioButton {
+    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
+        let mut size = self.preferred_size();
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.dirty = true;
+        }
+        let center = Vec2::new(
+            self.bounds.min.x + self.style.padding.x + self.style.circle_radius,
+            self.bounds.min.y + self.bounds.height() * 0.5,
+        );
+        if self.circle_center != center {
+            self.circle_center = center;
+            self.dirty = true;
+        }
+        let label_size = self.measure_label();
+        let text_x = center.x
+            + self.style.circle_radius
+            + if label_size.x > 0.0 {
+                self.style.spacing
+            } else {
+                0.0
+            };
+        let text_y = self.bounds.min.y + (self.bounds.height() - label_size.y) * 0.5;
+        let new_origin = Vec2::new(text_x, text_y);
+        if self.text_origin != new_origin {
+            self.text_origin = new_origin;
+            self.dirty = true;
+        }
+        self.layout_dirty = false;
     }
 }
 

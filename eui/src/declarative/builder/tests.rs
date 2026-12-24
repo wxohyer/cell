@@ -2202,7 +2202,7 @@ fn slot_configuration_rejects_unsupported_parents_and_legacy_geometry_conflicts(
         r#"<Panel><Button slot-width="100px"/></Panel>"#,
         r#"<AnchorPanel><Button slot-align-x="center"/></AnchorPanel>"#,
         r#"<OverlayPanel><Button slot-width="100px" width="80"/></OverlayPanel>"#,
-        r#"<OverlayPanel><RadioButton slot-width="100px"/></OverlayPanel>"#,
+        r#"<OverlayPanel><Badge slot-width="100px"/></OverlayPanel>"#,
     ] {
         assert!(
             UiDocument::parse(source)

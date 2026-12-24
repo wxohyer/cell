@@ -46,7 +46,12 @@ pub(super) fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> Widget
         | "Select"
         | "Dropdown"
         | "Breadcrumb"
-        | "Switch" => WidgetLayoutCapability::Slot,
+        | "Switch"
+        | "Divider"
+        | "Text"
+        | "Icon"
+        | "Image"
+        | "RadioButton" => WidgetLayoutCapability::Slot,
         _ => WidgetLayoutCapability::LegacyIntrinsic,
     };
     let child_slot = match tag {

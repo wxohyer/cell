@@ -122,12 +122,18 @@ impl Empty {
     }
 
     fn content_size(&self) -> Vec2 {
+        let est = |text: &str, fs: f32| -> f32 {
+            text.chars()
+                .map(|ch| if ch.is_ascii() { 0.62 } else { 1.05 })
+                .sum::<f32>()
+                * fs
+        };
         let icon_h = 44.0;
-        let title_w = self.title.chars().count() as f32 * self.style.title_font_size * 0.72;
+        let title_w = est(&self.title, self.style.title_font_size);
         let desc_w = self
             .description
             .as_deref()
-            .map_or(0.0, |d| d.chars().count() as f32 * self.style.description_font_size * 0.65);
+            .map_or(0.0, |d| est(d, self.style.description_font_size));
         let child_size = self
             .child
             .as_deref()
@@ -222,7 +228,13 @@ impl Widget for Empty {
         );
         y += 44.0 + self.style.gap;
 
-        let title_w = self.title.chars().count() as f32 * self.style.title_font_size * 0.62;
+        let est = |text: &str, fs: f32| -> f32 {
+            text.chars()
+                .map(|ch| if ch.is_ascii() { 0.62 } else { 1.05 })
+                .sum::<f32>()
+                * fs
+        };
+        let title_w = est(&self.title, self.style.title_font_size);
         renderer.draw_text(
             Vec2::new((cx - title_w * 0.5).max(self.bounds.min.x + 8.0), y),
             &self.title,
@@ -234,7 +246,7 @@ impl Widget for Empty {
 
         if let Some(desc) = self.description.as_deref().filter(|d| !d.is_empty()) {
             y += self.style.gap * 0.6;
-            let desc_w = desc.chars().count() as f32 * self.style.description_font_size * 0.58;
+            let desc_w = est(desc, self.style.description_font_size);
             renderer.draw_text(
                 Vec2::new((cx - desc_w * 0.5).max(self.bounds.min.x + 8.0), y),
                 desc,

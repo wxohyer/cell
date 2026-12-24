@@ -411,6 +411,17 @@ pub const ENTRIES: &[ComponentEntry] = &[
         aliases: &["drawer", "popover", "popconfirm", "抽屉", "气泡"],
         eui_component_exports: &[],
     },
+    ComponentEntry {
+        route: "feedback/ux-primitives",
+        category: CategoryId::Feedback,
+        title_zh: "提示与状态",
+        title_en: "Alert & UX",
+        status: PageStatus::Ready,
+        tab_index: Some(35),
+        summary: "Alert 内联横幅、Tag 胶囊标签、Empty 空状态占位与 Spinner 加载指示器",
+        aliases: &["alert", "tag", "empty", "spinner", "chip", "loading", "提示", "标签", "空状态", "加载"],
+        eui_component_exports: &[],
+    },
     // ── 8. 编辑器组件（覆盖 eui_components/src/lib.rs 全部公开导出）───────────
     ComponentEntry {
         route: "editor-components/workbench-shell",

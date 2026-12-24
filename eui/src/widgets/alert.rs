@@ -225,12 +225,17 @@ impl Alert {
         }
         let icon_reserve = if self.show_icon { 26.0 } else { 0.0 };
         let close_reserve = if self.closable { 26.0 } else { 0.0 };
-        let text_width = (self.title.chars().count() as f32 * self.style.title_font_size * 0.65)
-            .max(
-                self.description
-                    .as_deref()
-                    .map_or(0.0, |d| d.chars().count() as f32 * self.style.description_font_size * 0.62),
-            );
+        let est = |text: &str, fs: f32| -> f32 {
+            text.chars()
+                .map(|ch| if ch.is_ascii() { 0.62 } else { 1.05 })
+                .sum::<f32>()
+                * fs
+        };
+        let text_width = est(&self.title, self.style.title_font_size).max(
+            self.description
+                .as_deref()
+                .map_or(0.0, |d| est(d, self.style.description_font_size)),
+        );
         let width = (text_width + icon_reserve + close_reserve + self.style.padding.x * 2.0)
             .max(160.0);
         let final_width = max_width.map_or(width, |max| max.max(0.0).min(width).max(if max >= 80.0 { max } else { 0.0 }));
@@ -302,8 +307,14 @@ impl Widget for Alert {
                 AlertKind::Warning => "!",
                 AlertKind::Error => "×",
             };
+            let (dx, dy) = match self.kind {
+                AlertKind::Info => (-1.8, -5.8),
+                AlertKind::Success => (-4.0, -6.0),
+                AlertKind::Warning => (-2.0, -5.8),
+                AlertKind::Error => (-3.8, -6.2),
+            };
             renderer.draw_text(
-                Vec2::new(icon_center.x - 3.5, icon_center.y - 6.0),
+                Vec2::new(icon_center.x + dx, icon_center.y + dy),
                 glyph,
                 Color32::from_rgb(255, 255, 255),
                 11.0,

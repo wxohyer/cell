@@ -73,8 +73,8 @@ impl TagStyle {
             border_color: border,
             text_color: text,
             border_width: 1.0,
-            corner_radius: 10.0,
-            padding: Vec2::new(8.0, 3.0),
+            corner_radius: 11.0,
+            padding: Vec2::new(10.0, 4.0),
             font_size: 11.5,
         }
     }
@@ -231,7 +231,7 @@ impl Tag {
             return None;
         }
         let size = 14.0;
-        let x = self.bounds.max.x - self.style.padding.x * 0.65 - size;
+        let x = self.bounds.max.x - self.style.padding.x * 0.6 - size;
         let y = (self.bounds.min.y + self.bounds.max.y) * 0.5 - size * 0.5;
         Some(Rect::from_min_max(
             Vec2::new(x, y),
@@ -243,10 +243,15 @@ impl Tag {
         if !self.open {
             return Vec2::ZERO;
         }
-        let text_w = self.text.chars().count() as f32 * self.style.font_size * 0.66;
-        let close_w = if self.closable { 18.0 } else { 0.0 };
-        let w = (text_w + close_w + self.style.padding.x * 2.0).max(28.0);
-        let h = (self.style.font_size * 1.3 + self.style.padding.y * 2.0).ceil();
+        let text_w: f32 = self
+            .text
+            .chars()
+            .map(|ch| if ch.is_ascii() { 0.62 } else { 1.05 })
+            .sum::<f32>()
+            * self.style.font_size;
+        let close_w = if self.closable { 20.0 } else { 0.0 };
+        let w = (text_w + close_w + self.style.padding.x * 2.0).max(32.0);
+        let h = (self.style.font_size * 1.35 + self.style.padding.y * 2.0).ceil();
         Vec2::new(w.ceil(), h)
     }
 }

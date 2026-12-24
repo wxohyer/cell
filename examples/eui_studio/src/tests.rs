@@ -50,9 +50,9 @@ fn registry_has_9_categories_unique_routes_and_30_contiguous_ready_tabs() {
         }
     }
     tabs.sort_unstable();
-    assert_eq!(tabs, (0..35).collect::<Vec<_>>(), "应精确包含 35 个连续 Tab 页");
-    assert_eq!(ready_entries().count(), 35);
-    assert_eq!(ENTRIES.len(), 35);
+    assert_eq!(tabs, (0..36).collect::<Vec<_>>(), "应精确包含 36 个连续 Tab 页");
+    assert_eq!(ready_entries().count(), 36);
+    assert_eq!(ENTRIES.len(), 36);
 
     // 验证首尾 Prev/Next 链接
     let (prev0, next0) = prev_next_ready("overview/components");
@@ -653,4 +653,20 @@ fn export_visual_snapshots_for_review() {
     dump(&mut studio, "09_collapse_badge_page");
     assert!(studio.navigate_to_route("labs/frame-effects"));
     dump(&mut studio, "10_frame_effects_lab");
+    assert!(studio.navigate_to_route("feedback/ux-primitives"));
+    for _ in 0..4 {
+        let _ = studio.runtime_mut().update(size);
+    }
+    let bg = studio.declarative().theme().palette.canvas;
+    let snap = studio.runtime_mut().scene_mut().mesh_snapshot(size);
+    snap.write_png(out_dir.join("11_ux_primitives_dark.png"), bg.into())
+        .unwrap();
+    assert!(studio.set_appearance(ThemeChoice::Light, ThemeDensity::Comfortable));
+    for _ in 0..4 {
+        let _ = studio.runtime_mut().update(size);
+    }
+    let bg = studio.declarative().theme().palette.canvas;
+    let snap = studio.runtime_mut().scene_mut().mesh_snapshot(size);
+    snap.write_png(out_dir.join("12_ux_primitives_light.png"), bg.into())
+        .unwrap();
 }

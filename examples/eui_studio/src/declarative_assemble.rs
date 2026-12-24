@@ -45,6 +45,7 @@ const PAGE_INCLUDES: &[(&str, &str)] = &[
     ("pages/border_beam.eui.xml", include_str!("../ui/pages/border_beam.eui.xml")),
     ("pages/svg_vector.eui.xml", include_str!("../ui/pages/svg_vector.eui.xml")),
     ("pages/frame_effects.eui.xml", include_str!("../ui/pages/frame_effects.eui.xml")),
+    ("pages/ux_primitives.eui.xml", include_str!("../ui/pages/ux_primitives.eui.xml")),
 ];
 
 /// 返回内置图标包中的图标总数（供运行时批量切换预览尺寸等使用）。
@@ -271,6 +272,10 @@ pub fn snippet_for_key(key: &str) -> Option<&'static str> {
         "project-browser" => "<ProjectBrowser id=\"demo-project-browser\"/>\n<ProjectExplorer id=\"demo-project-explorer\"/>",
         "math-formula" => "<MathFormula math-style=\"display\" bind=\"demo.lab.formula\"/>\n<MathFormula math-style=\"text\" text=\"E = mc^2\"/>",
         "border-beam" => "<BorderBeam color-gradient=\"#4C91FF,#46C994,#F2B04A\" duration=\"4.0\" line-width=\"2.0\">\n  <Frame>...</Frame>\n</BorderBeam>",
+        "ux-alert" => "<Alert kind=\"warning\" title=\"存在未保存修改\" description=\"切换前请确认\" closable=\"true\"/>",
+        "ux-tag" => "<Tag tone=\"accent\" text=\"GPU\" clickable=\"true\" closable=\"true\"/>",
+        "ux-empty" => "<Empty title=\"暂无数据\" description=\"点击创建\">\n  <Button type=\"primary\" text=\"新建\"/>\n</Empty>",
+        "ux-spinner" => "<Spinner size=\"medium\" label=\"加载中…\"/>",
         _ => return None,
     })
 }

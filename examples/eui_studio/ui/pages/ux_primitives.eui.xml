@@ -1,0 +1,153 @@
+<Tab key="feedback/ux-primitives" title="提示与状态">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-ux-primitives">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="feedback" label="反馈" enabled="false"/>
+        <BreadcrumbItem key="current" label="提示与状态 Alert / Tag / Empty / Spinner" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="提示与状态"/>
+          <Label class="page-title-en" text="Alert · Tag · Empty · Spinner"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="高频基础反馈与状态原语，全部实现 LayoutSupport::Slot、主题自适应与语义树支持。"/>
+      </VBox>
+
+      <Label class="section-heading" text="代码演示"/>
+      <WrapBox class="demo-grid">
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="Alert 内联提示横幅"/>
+                <Label class="demo-card-desc" text="支持 info / success / warning / error 四种语义严重度、描述文本与可关闭按钮。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <Alert kind="info" title="渲染管线提示" description="当前场景已启用分析型 SDF 圆角与阴影合成。" slot-width="100%"/>
+                <Alert kind="success" title="构建完成" description="eui / eui_components / wasm32 全部通过验证。" slot-width="100%"/>
+                <Alert kind="warning" title="存在未保存修改" description="切换工作区前请先确认保存当前草稿。" closable="true" slot-width="100%"/>
+                <Alert kind="error" title="着色器编译失败" description="第 42 行存在未定义符号，请检查 WGSL 输出。" closable="true" slot-width="100%"/>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="关闭发出 UiActionKind::Dismissed 并折叠"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:ux-alert"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-ux-alert" label="查看代码" extra="XML">
+                  <StudioCodeBlock lang="xml" text="&lt;Alert kind=&quot;warning&quot; title=&quot;存在未保存修改&quot; description=&quot;切换前请确认&quot; closable=&quot;true&quot;/&gt;"/>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="Tag 胶囊标签"/>
+                <Label class="demo-card-desc" text="支持 neutral / accent / success / warning / danger 五种色调、选中态与点击/关闭。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <HBox class="demo-row">
+                  <Tag tone="neutral" text="Default"/>
+                  <Tag tone="accent" text="GPU"/>
+                  <Tag tone="success" text="Ready"/>
+                  <Tag tone="warning" text="Draft"/>
+                  <Tag tone="danger" text="Blocked"/>
+                </HBox>
+                <HBox class="demo-row">
+                  <Tag tone="accent" text="已选中" clickable="true" selected="true"/>
+                  <Tag tone="success" text="可点击" clickable="true"/>
+                  <Tag tone="warning" text="可关闭" closable="true"/>
+                  <Tag tone="danger" text="无边框" bordered="false"/>
+                </HBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="自动随 Light / Dark 主题调整对比色"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:ux-tag"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-ux-tag" label="查看代码" extra="XML">
+                  <StudioCodeBlock lang="xml" text="&lt;Tag tone=&quot;accent&quot; text=&quot;GPU&quot; clickable=&quot;true&quot; closable=&quot;true&quot;/&gt;"/>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="Empty 空状态占位"/>
+                <Label class="demo-card-desc" text="内置简约几何插画（零外部图标依赖），支持说明文本与单个操作子控件。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <Empty title="暂无资产记录" description="点击下方按钮创建或导入你的第一个资源。" slot-width="100%">
+                  <Button type="primary" size="small" text="新建资源" on-click="demo:button:EmptyCreate"/>
+                </Empty>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="适用于列表、搜索结果与空白工作面板"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:ux-empty"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-ux-empty" label="查看代码" extra="XML">
+                  <StudioCodeBlock lang="xml" text="&lt;Empty title=&quot;暂无数据&quot; description=&quot;点击创建&quot;&gt;&#10;  &lt;Button type=&quot;primary&quot; text=&quot;新建&quot;/&gt;&#10;&lt;/Empty&gt;"/>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="Spinner 加载指示器"/>
+                <Label class="demo-card-desc" text="三档尺寸与可选说明文案，遵循 needs_frame 与 reduced_motion 动效偏好。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <HBox class="demo-row">
+                  <Spinner size="small" label="Small"/>
+                  <Spinner size="medium" label="加载资源中…"/>
+                  <Spinner size="large"/>
+                </HBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="语义角色为 ProgressIndicator"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:ux-spinner"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-ux-spinner" label="查看代码" extra="XML">
+                  <StudioCodeBlock lang="xml" text="&lt;Spinner size=&quot;medium&quot; label=&quot;加载中…&quot;/&gt;"/>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <Label class="section-heading" text="API 属性说明"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="新增基础 UX 原语" column="1" bordered="true" size="small">
+            <DescriptionItem key="alert" label="&lt;Alert&gt;" text="kind (info|success|warning|error) · title · description · show-icon · closable · open"/>
+            <DescriptionItem key="tag" label="&lt;Tag&gt;" text="tone (neutral|accent|success|warning|danger) · text · bordered · closable · clickable · selected"/>
+            <DescriptionItem key="empty" label="&lt;Empty&gt;" text="title · description · 可选单个子 Widget"/>
+            <DescriptionItem key="spinner" label="&lt;Spinner&gt;" text="size (small|medium|large) · label · spinning"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：抽屉与气泡 (Drawer &amp; Popover)" on-click="nav:feedback/drawer-popover"/>
+        <Button type="default" text="下一页：工作台外壳 (Workbench) →" on-click="nav:editor-components/workbench-shell"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

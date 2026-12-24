@@ -173,7 +173,12 @@ impl Spinner {
                 .map_or(0.0, |_| self.style.label_font_size * 1.3),
         );
         if let Some(label) = self.label.as_deref().filter(|l| !l.is_empty()) {
-            width += self.style.gap + label.chars().count() as f32 * self.style.label_font_size * 0.65;
+            let text_w: f32 = label
+                .chars()
+                .map(|ch| if ch.is_ascii() { 0.62 } else { 1.05 })
+                .sum::<f32>()
+                * self.style.label_font_size;
+            width += self.style.gap + text_w;
         }
         Vec2::new(width.ceil(), height.ceil())
     }

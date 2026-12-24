@@ -935,6 +935,44 @@ impl EuiStudio {
                 }
                 return true;
             }
+            if btn_label == "toggle-window" {
+                if let Some(win_id) = self.declarative.output().id("demo-floating-window") {
+                    let _ = self
+                        .declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut(win_id, |w| {
+                            if let Some(win) = w.as_any_mut().downcast_mut::<eui::Window>() {
+                                win.set_open(!win.is_open());
+                            }
+                        });
+                }
+                return true;
+            }
+            if btn_label == "toggle-ctx-menu" {
+                if let Some(menu_id) = self.declarative.output().id("demo-standalone-ctx-menu") {
+                    let vp_size = self.last_size.unwrap_or(Vec2::new(1600.0, 1000.0));
+                    let viewport = math::Rect::from_min_max(Vec2::ZERO, vp_size);
+                    let pos = Vec2::new(
+                        (vp_size.x * 0.55).clamp(24.0, (vp_size.x - 24.0).max(24.0)),
+                        (vp_size.y * 0.45).clamp(24.0, (vp_size.y - 24.0).max(24.0)),
+                    );
+                    let _ = self
+                        .declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut(menu_id, |w| {
+                            if let Some(menu) = w.as_any_mut().downcast_mut::<eui::ContextMenu>() {
+                                if menu.is_visible() {
+                                    menu.set_visible(false);
+                                } else {
+                                    menu.open_at(pos, viewport);
+                                }
+                            }
+                        });
+                }
+                return true;
+            }
             self.declarative.view_model_mut().insert(
                 "demo.button.state".into(),
                 UiValue::Text(format!("最近点击：{btn_label}")),

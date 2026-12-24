@@ -47,6 +47,8 @@ const PAGE_INCLUDES: &[(&str, &str)] = &[
     ("pages/frame_effects.eui.xml", include_str!("../ui/pages/frame_effects.eui.xml")),
     ("pages/ux_primitives.eui.xml", include_str!("../ui/pages/ux_primitives.eui.xml")),
     ("pages/form_richtext.eui.xml", include_str!("../ui/pages/form_richtext.eui.xml")),
+    ("pages/list_tree.eui.xml", include_str!("../ui/pages/list_tree.eui.xml")),
+    ("pages/overlays_more.eui.xml", include_str!("../ui/pages/overlays_more.eui.xml")),
 ];
 
 /// 返回内置图标包中的图标总数（供运行时批量切换预览尺寸等使用）。
@@ -279,6 +281,9 @@ pub fn snippet_for_key(key: &str) -> Option<&'static str> {
         "ux-spinner" => "<Spinner size=\"medium\" label=\"加载中…\"/>",
         "ux-form" => "<Form layout=\"horizontal\" label-width=\"88\">\n  <FormItem key=\"username\" label=\"用户名\" required=\"true\" help=\"3-20 个字符\">\n    <TextInput placeholder=\"请输入\"/>\n  </FormItem>\n</Form>",
         "ux-richtext" => "<RichText text=\"# 标题\\n\\n支持 **粗体**、`code`、$a = F/m$ 与 $$E = mc^2$$\"/>",
+        "demo-listview" => "<ListView selected=\"pass-ui\">\n  <ListItem key=\"pass-geo\" label=\"GeometryPass\" secondary=\"1.4 ms\"/>\n  <ListItem key=\"pass-ui\" label=\"EuiOverlayPass\" secondary=\"0.4 ms\"/>\n</ListView>",
+        "demo-treeview" => "<TreeView compact=\"true\">\n  <TreeNode key=\"scene\" label=\"MainScene\" expanded=\"true\">\n    <TreeNode key=\"cam\" label=\"MainCamera\" badge=\"Active\"/>\n  </TreeNode>\n</TreeView>",
+        "demo-radio" => "<RadioGroup value=\"medium\">\n  <Item key=\"low\" text=\"低质量\"/>\n  <Item key=\"medium\" text=\"中质量\"/>\n</RadioGroup>",
         _ => return None,
     })
 }

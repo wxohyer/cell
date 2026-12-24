@@ -433,6 +433,28 @@ pub const ENTRIES: &[ComponentEntry] = &[
         aliases: &["form", "richtext", "markdown", "formula", "表单", "校验", "富文本"],
         eui_component_exports: &[],
     },
+    ComponentEntry {
+        route: "data-display/list-tree",
+        category: CategoryId::DataDisplay,
+        title_zh: "列表与树视图",
+        title_en: "List & Tree",
+        status: PageStatus::Ready,
+        tab_index: Some(37),
+        summary: "ListView 二分裁剪列表、TreeView 多级树与 RadioGroup/RadioButton 单选组",
+        aliases: &["list", "listview", "tree", "treeview", "radio", "radiogroup", "radiobutton", "列表", "树", "单选"],
+        eui_component_exports: &[],
+    },
+    ComponentEntry {
+        route: "feedback/overlays-more",
+        category: CategoryId::Feedback,
+        title_zh: "气泡与基础原语",
+        title_en: "Tooltip & More",
+        status: PageStatus::Ready,
+        tab_index: Some(38),
+        summary: "Tooltip 悬停提示、ContextMenu、Window 浮窗、Visibility、Canvas、Panel 与 Text",
+        aliases: &["tooltip", "contextmenu", "window", "visibility", "canvas", "panel", "text", "气泡", "浮窗", "画布"],
+        eui_component_exports: &[],
+    },
     // ── 8. 编辑器组件（覆盖 eui_components/src/lib.rs 全部公开导出）───────────
     ComponentEntry {
         route: "editor-components/workbench-shell",

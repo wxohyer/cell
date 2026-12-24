@@ -1,0 +1,130 @@
+<Tab key="feedback/overlays-more" title="气泡与基础原语">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-overlays-more">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="feedback" label="反馈" enabled="false"/>
+        <BreadcrumbItem key="current" label="气泡与基础原语 Tooltip / Window / Canvas / Visibility" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="气泡与基础原语"/>
+          <Label class="page-title-en" text="Tooltip · Window · Canvas · Visibility"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="补齐 Tooltip、ContextMenu、Window 浮窗、Visibility、Canvas、Panel 与 Text 等此前缺失展示的控件。"/>
+      </VBox>
+
+      <Label class="section-heading" text="交互演示"/>
+      <WrapBox class="demo-grid">
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="Tooltip 悬停与聚焦提示"/>
+                <Label class="demo-card-desc" text="悬停或聚焦按钮即可查看不同方位的文字气泡提示。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <HBox class="demo-row">
+                  <Tooltip title="上方提示 · Top" placement="top" arrow="true">
+                    <Button type="default" size="small" text="Top"/>
+                  </Tooltip>
+                  <Tooltip title="右侧提示 · Right" placement="right" arrow="true">
+                    <Button type="default" size="small" text="Right"/>
+                  </Tooltip>
+                  <Tooltip title="下方提示 · Bottom" placement="bottom" arrow="true">
+                    <Button type="default" size="small" text="Bottom"/>
+                  </Tooltip>
+                  <Tooltip title="左侧提示 · Left" placement="left" arrow="true">
+                    <Button type="default" size="small" text="Left"/>
+                  </Tooltip>
+                </HBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="支持 enter-delay / leave-delay / 自动避让溢出"/>
+              </HBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="Visibility 可见性三态"/>
+                <Label class="demo-card-desc" text="对比 visible（正常）、hidden（保留占位不绘制）、collapsed（移出布局流）。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <HBox class="demo-row">
+                  <Visibility state="visible">
+                    <Tag tone="success" text="Visible"/>
+                  </Visibility>
+                  <Visibility state="hidden">
+                    <Tag tone="warning" text="Hidden"/>
+                  </Visibility>
+                  <Visibility state="collapsed">
+                    <Tag tone="danger" text="Collapsed"/>
+                  </Visibility>
+                  <Tag tone="neutral" text="相邻元素（Hidden 仍占空位）"/>
+                </HBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="与命中测试、焦点环、语义树严格同步"/>
+              </HBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="Canvas · Panel · Text 原语"/>
+                <Label class="demo-card-desc" text="自由坐标 Canvas 画布、纵向 Panel 流容器与最轻量的 Text 绘制原语。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <SizeBox height="110" slot-width="100%">
+                  <Canvas padding="8" content-size="360 120" zoom="1.0">
+                    <Panel>
+                      <Text text="Text 原语：零额外装饰的轻量文字节点"/>
+                      <Label class="muted-text" text="位于 Panel → Canvas 局部坐标空间内"/>
+                    </Panel>
+                  </Canvas>
+                </SizeBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="FrameContainer 为 Frame 别名；ApplicationLayerHost 为根浮层宿主"/>
+              </HBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="Window 浮窗与 ContextMenu"/>
+                <Label class="demo-card-desc" text="点击按钮打开可拖动、可折叠、可调整大小的浮动工具窗口或上下文菜单。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <HBox class="demo-row">
+                  <Button type="primary" size="small" text="打开浮动 Window" on-click="demo:button:toggle-window"/>
+                  <Button type="default" size="small" text="打开 ContextMenu" on-click="demo:button:toggle-ctx-menu"/>
+                </HBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="Window 需启用 floating-window feature（eui_studio 已开启）"/>
+              </HBox>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：列表与树视图 (ListView &amp; TreeView)" on-click="nav:data-display/list-tree"/>
+        <Button type="default" text="下一页：工作台外壳 (Workbench) →" on-click="nav:editor-components/workbench-shell"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

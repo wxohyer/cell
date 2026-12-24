@@ -10,7 +10,7 @@
           <Label class="hero-subtitle" text="全部为真实原生控件渲染，支持实时交互、密度切换与 XML / Rust 代码一键复制。"/>
           <HBox class="hero-stats-row">
             <VBox class="hero-stat-item">
-              <Label class="hero-stat-value" text="34"/>
+              <Label class="hero-stat-value" text="39"/>
               <Label class="hero-stat-label" text="声明式页面"/>
             </VBox>
             <VBox class="hero-stat-item">
@@ -119,7 +119,7 @@
       </Frame>
 
       <!-- Component Wall -->
-      <Label class="section-heading" text="全部组件（34 个页面 · 9 大分类）"/>
+      <Label class="section-heading" text="全部组件（39 个页面 · 9 大分类）"/>
       <WrapBox class="overview-grid">
         <SizeBox class="overview-card-box">
           <Frame class="overview-card">

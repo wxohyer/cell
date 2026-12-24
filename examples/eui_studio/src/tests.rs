@@ -50,9 +50,9 @@ fn registry_has_9_categories_unique_routes_and_30_contiguous_ready_tabs() {
         }
     }
     tabs.sort_unstable();
-    assert_eq!(tabs, (0..37).collect::<Vec<_>>(), "应精确包含 37 个连续 Tab 页");
-    assert_eq!(ready_entries().count(), 37);
-    assert_eq!(ENTRIES.len(), 37);
+    assert_eq!(tabs, (0..39).collect::<Vec<_>>(), "应精确包含 39 个连续 Tab 页");
+    assert_eq!(ready_entries().count(), 39);
+    assert_eq!(ENTRIES.len(), 39);
 
     // 验证首尾 Prev/Next 链接
     let (prev0, next0) = prev_next_ready("overview/components");
@@ -701,5 +701,26 @@ fn export_visual_snapshots_for_review() {
     let bg = studio.declarative().theme().palette.canvas;
     let snap = studio.runtime_mut().scene_mut().mesh_snapshot(size);
     snap.write_png(out_dir.join("15_treegrid_sort_filter_dark.png"), bg.into())
+        .unwrap();
+
+    // ListView + TreeView + RadioGroup (Dark)
+    assert!(studio.navigate_to_route("data-display/list-tree"));
+    for _ in 0..4 {
+        let _ = studio.runtime_mut().update(size);
+    }
+    let bg = studio.declarative().theme().palette.canvas;
+    let snap = studio.runtime_mut().scene_mut().mesh_snapshot(size);
+    snap.write_png(out_dir.join("16_list_tree_dark.png"), bg.into())
+        .unwrap();
+
+    // Tooltip + Visibility + Canvas + Window + ContextMenu (Dark)
+    assert!(studio.navigate_to_route("feedback/overlays-more"));
+    studio.handle_command("demo:button:toggle-window");
+    for _ in 0..4 {
+        let _ = studio.runtime_mut().update(size);
+    }
+    let bg = studio.declarative().theme().palette.canvas;
+    let snap = studio.runtime_mut().scene_mut().mesh_snapshot(size);
+    snap.write_png(out_dir.join("17_overlays_more_dark.png"), bg.into())
         .unwrap();
 }

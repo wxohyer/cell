@@ -422,6 +422,17 @@ pub const ENTRIES: &[ComponentEntry] = &[
         aliases: &["alert", "tag", "empty", "spinner", "chip", "loading", "提示", "标签", "空状态", "加载"],
         eui_component_exports: &[],
     },
+    ComponentEntry {
+        route: "data-display/form-richtext",
+        category: CategoryId::DataDisplay,
+        title_zh: "表单与富文本",
+        title_en: "Form & RichText",
+        status: PageStatus::Ready,
+        tab_index: Some(36),
+        summary: "Form 水平/垂直校验表单与 RichText Markdown + 行内公式混排",
+        aliases: &["form", "richtext", "markdown", "formula", "表单", "校验", "富文本"],
+        eui_component_exports: &[],
+    },
     // ── 8. 编辑器组件（覆盖 eui_components/src/lib.rs 全部公开导出）───────────
     ComponentEntry {
         route: "editor-components/workbench-shell",

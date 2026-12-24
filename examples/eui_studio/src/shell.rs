@@ -788,7 +788,7 @@ impl EuiStudio {
         }
     }
 
-    fn handle_command(&mut self, command: &str) -> bool {
+    pub(crate) fn handle_command(&mut self, command: &str) -> bool {
         if let Some(route) = command.strip_prefix("nav:") {
             return self.navigate_to_route(route);
         }
@@ -832,6 +832,107 @@ impl EuiStudio {
                         "加载状态：空闲".into()
                     }),
                 );
+                return true;
+            }
+            if btn_label == "form-validate" {
+                if let Some(form_id) = self.declarative.output().id("demo-validation-form") {
+                    let valid = self
+                        .declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut(form_id, |w| {
+                            w.as_any_mut()
+                                .downcast_mut::<eui::Form>()
+                                .map(|form| {
+                                    form.validate_with(|key, child| {
+                                        let text = child
+                                            .as_any()
+                                            .downcast_ref::<eui::TextInput>()
+                                            .map(|input| input.text().trim())
+                                            .unwrap_or("");
+                                        match key {
+                                            "username" if text.chars().count() < 3 => {
+                                                Some("用户名至少需要 3 个字符".into())
+                                            }
+                                            "email" if !text.contains('@') || !text.contains('.') => {
+                                                Some("请输入有效邮箱地址".into())
+                                            }
+                                            _ => None,
+                                        }
+                                    })
+                                })
+                                .unwrap_or(true)
+                        })
+                        .unwrap_or(true);
+                    self.push_message(
+                        if valid {
+                            "表单校验通过"
+                        } else {
+                            "请修正标红的表单字段"
+                        },
+                        if valid {
+                            MessageKind::Success
+                        } else {
+                            MessageKind::Warning
+                        },
+                    );
+                }
+                return true;
+            }
+            if btn_label == "form-clear" {
+                if let Some(form_id) = self.declarative.output().id("demo-validation-form") {
+                    let _ = self
+                        .declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut(form_id, |w| {
+                            if let Some(form) = w.as_any_mut().downcast_mut::<eui::Form>() {
+                                form.clear_errors();
+                            }
+                        });
+                }
+                return true;
+            }
+            if btn_label == "tg-sort-name" || btn_label == "tg-sort-type" || btn_label == "tg-sort-reset" {
+                if let Some(grid_id) = self.declarative.output().id("demo-tree-grid") {
+                    let _ = self
+                        .declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut(grid_id, |w| {
+                            if let Some(grid) = w.as_any_mut().downcast_mut::<eui::TreeGrid>() {
+                                match btn_label {
+                                    "tg-sort-name" => {
+                                        grid.toggle_sort(0);
+                                    }
+                                    "tg-sort-type" => {
+                                        grid.toggle_sort(1);
+                                    }
+                                    _ => {
+                                        grid.set_sort(0, eui::TreeGridSortOrder::None);
+                                    }
+                                }
+                            }
+                        });
+                }
+                return true;
+            }
+            if btn_label == "tg-filter-glass" || btn_label == "tg-filter-clear" {
+                if let Some(grid_id) = self.declarative.output().id("demo-tree-grid") {
+                    let _ = self
+                        .declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut(grid_id, |w| {
+                            if let Some(grid) = w.as_any_mut().downcast_mut::<eui::TreeGrid>() {
+                                if btn_label == "tg-filter-glass" {
+                                    grid.set_filter("Glass");
+                                } else {
+                                    grid.clear_filter();
+                                }
+                            }
+                        });
+                }
                 return true;
             }
             self.declarative.view_model_mut().insert(

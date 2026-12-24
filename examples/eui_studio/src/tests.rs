@@ -50,9 +50,9 @@ fn registry_has_9_categories_unique_routes_and_30_contiguous_ready_tabs() {
         }
     }
     tabs.sort_unstable();
-    assert_eq!(tabs, (0..36).collect::<Vec<_>>(), "应精确包含 36 个连续 Tab 页");
-    assert_eq!(ready_entries().count(), 36);
-    assert_eq!(ENTRIES.len(), 36);
+    assert_eq!(tabs, (0..37).collect::<Vec<_>>(), "应精确包含 37 个连续 Tab 页");
+    assert_eq!(ready_entries().count(), 37);
+    assert_eq!(ENTRIES.len(), 37);
 
     // 验证首尾 Prev/Next 链接
     let (prev0, next0) = prev_next_ready("overview/components");
@@ -668,5 +668,38 @@ fn export_visual_snapshots_for_review() {
     let bg = studio.declarative().theme().palette.canvas;
     let snap = studio.runtime_mut().scene_mut().mesh_snapshot(size);
     snap.write_png(out_dir.join("12_ux_primitives_light.png"), bg.into())
+        .unwrap();
+
+    // Form + RichText (Dark + Light, with validation errors triggered)
+    assert!(studio.set_appearance(ThemeChoice::Dark, ThemeDensity::Comfortable));
+    assert!(studio.navigate_to_route("data-display/form-richtext"));
+    studio.handle_command("demo:button:form-validate");
+    for _ in 0..4 {
+        let _ = studio.runtime_mut().update(size);
+    }
+    let bg = studio.declarative().theme().palette.canvas;
+    let snap = studio.runtime_mut().scene_mut().mesh_snapshot(size);
+    snap.write_png(out_dir.join("13_form_richtext_dark.png"), bg.into())
+        .unwrap();
+    assert!(studio.set_appearance(ThemeChoice::Light, ThemeDensity::Comfortable));
+    for _ in 0..4 {
+        let _ = studio.runtime_mut().update(size);
+    }
+    let bg = studio.declarative().theme().palette.canvas;
+    let snap = studio.runtime_mut().scene_mut().mesh_snapshot(size);
+    snap.write_png(out_dir.join("14_form_richtext_light.png"), bg.into())
+        .unwrap();
+
+    // TreeGrid sort + ancestor-preserving filter (Dark)
+    assert!(studio.set_appearance(ThemeChoice::Dark, ThemeDensity::Comfortable));
+    assert!(studio.navigate_to_route("data-display/grid-tree"));
+    studio.handle_command("demo:button:tg-sort-name");
+    studio.handle_command("demo:button:tg-filter-glass");
+    for _ in 0..4 {
+        let _ = studio.runtime_mut().update(size);
+    }
+    let bg = studio.declarative().theme().palette.canvas;
+    let snap = studio.runtime_mut().scene_mut().mesh_snapshot(size);
+    snap.write_png(out_dir.join("15_treegrid_sort_filter_dark.png"), bg.into())
         .unwrap();
 }

@@ -46,6 +46,7 @@ const PAGE_INCLUDES: &[(&str, &str)] = &[
     ("pages/svg_vector.eui.xml", include_str!("../ui/pages/svg_vector.eui.xml")),
     ("pages/frame_effects.eui.xml", include_str!("../ui/pages/frame_effects.eui.xml")),
     ("pages/ux_primitives.eui.xml", include_str!("../ui/pages/ux_primitives.eui.xml")),
+    ("pages/form_richtext.eui.xml", include_str!("../ui/pages/form_richtext.eui.xml")),
 ];
 
 /// 返回内置图标包中的图标总数（供运行时批量切换预览尺寸等使用）。
@@ -276,6 +277,8 @@ pub fn snippet_for_key(key: &str) -> Option<&'static str> {
         "ux-tag" => "<Tag tone=\"accent\" text=\"GPU\" clickable=\"true\" closable=\"true\"/>",
         "ux-empty" => "<Empty title=\"暂无数据\" description=\"点击创建\">\n  <Button type=\"primary\" text=\"新建\"/>\n</Empty>",
         "ux-spinner" => "<Spinner size=\"medium\" label=\"加载中…\"/>",
+        "ux-form" => "<Form layout=\"horizontal\" label-width=\"88\">\n  <FormItem key=\"username\" label=\"用户名\" required=\"true\" help=\"3-20 个字符\">\n    <TextInput placeholder=\"请输入\"/>\n  </FormItem>\n</Form>",
+        "ux-richtext" => "<RichText text=\"# 标题\\n\\n支持 **粗体**、`code`、$a = F/m$ 与 $$E = mc^2$$\"/>",
         _ => return None,
     })
 }

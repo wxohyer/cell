@@ -521,6 +521,10 @@ impl RichText {
                     {
                         let mut formula = crate::MathFormula::new(tex);
                         formula.set_math_style(crate::MathStyle::Text);
+                        let mut fstyle = formula.style().clone();
+                        fstyle.color = self.style.heading_color;
+                        fstyle.font_size = font_size;
+                        let _ = formula.set_style(fstyle);
                         let pref = formula.preferred_size();
                         formula.layout(Vec2::new(x, y - 2.0), pref);
                         formula.render(renderer);
@@ -717,6 +721,10 @@ impl Widget for RichText {
                         {
                             let mut formula = crate::MathFormula::new(tex);
                             formula.set_math_style(crate::MathStyle::Display);
+                            let mut fstyle = formula.style().clone();
+                            fstyle.color = self.style.heading_color;
+                            fstyle.font_size = self.style.body_font_size * 1.15;
+                            let _ = formula.set_style(fstyle);
                             let pref = formula.preferred_size();
                             let fx = left + ((content_w - pref.x) * 0.5).max(8.0);
                             let fy = y + ((h - pref.y) * 0.5).max(4.0);

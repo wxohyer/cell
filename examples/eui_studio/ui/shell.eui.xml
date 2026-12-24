@@ -102,6 +102,7 @@
           <Include src="pages/svg_vector.eui.xml"/>
           <Include src="pages/frame_effects.eui.xml"/>
           <Include src="pages/ux_primitives.eui.xml"/>
+          <Include src="pages/form_richtext.eui.xml"/>
               </TabView>
             </Frame>
           </SplitterPanel>

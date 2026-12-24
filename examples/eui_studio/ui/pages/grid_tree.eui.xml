@@ -28,8 +28,18 @@
         <VBox class="demo-card-inner">
           <VBox class="demo-card-header">
             <Label class="demo-card-title" text="交互式场景大纲 TreeGrid"/>
-            <Label class="demo-card-desc" text="点击左侧箭头展开/折叠子树，拖动表头分隔线调整列宽，悬停 MainCamera 查看操作按钮。"/>
+            <Label class="demo-card-desc" text="支持列排序（▲/▼）、祖先保留筛选、点击展开/折叠、拖动表头调宽与行悬停按钮。"/>
           </VBox>
+          <HBox class="demo-row">
+            <Button type="default" size="small" text="名称排序" on-click="demo:button:tg-sort-name"/>
+            <Button type="default" size="small" text="类型排序" on-click="demo:button:tg-sort-type"/>
+            <Button type="default" size="small" text="重置排序" on-click="demo:button:tg-sort-reset"/>
+            <SizeBox width="1" height="20">
+              <Divider orientation="vertical"/>
+            </SizeBox>
+            <Button type="primary" size="small" text="筛选: Glass" on-click="demo:button:tg-filter-glass"/>
+            <Button type="default" size="small" text="清除筛选" on-click="demo:button:tg-filter-clear"/>
+          </HBox>
           <SizeBox height="340">
             <StudioTreeGrid id="demo-tree-grid"/>
           </SizeBox>

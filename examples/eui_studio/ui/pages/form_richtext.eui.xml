@@ -1,0 +1,88 @@
+<Tab key="data-display/form-richtext" title="表单与富文本">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-form-richtext">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="data-display" label="数据展示" enabled="false"/>
+        <BreadcrumbItem key="current" label="表单与富文本 Form / RichText" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="表单与富文本"/>
+          <Label class="page-title-en" text="Form · RichText"/>
+          <Label class="status-pill-ready" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="统一表单对齐校验容器与有界 Markdown + 行内数学公式混排控件，全部实现 LayoutSupport::Slot 与主题自适应。"/>
+      </VBox>
+
+      <Label class="section-heading" text="交互演示"/>
+      <WrapBox class="demo-grid">
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="Form 水平表单与校验"/>
+                <Label class="demo-card-desc" text="支持 Horizontal / Vertical 布局、label-width 对齐、必填星号与 help/error 反馈。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <Form id="demo-validation-form" layout="horizontal" label-width="88" slot-width="100%">
+                  <FormItem key="username" label="用户名" required="true" help="请输入 3-20 个字符">
+                    <TextInput id="demo-form-username" placeholder="例如：cell_author"/>
+                  </FormItem>
+                  <FormItem key="email" label="邮箱" required="true" help="用于接收构建与审阅通知">
+                    <TextInput id="demo-form-email" text="invalid-email" placeholder="name@example.com"/>
+                  </FormItem>
+                  <FormItem key="note" label="备注" help="可选说明信息">
+                    <TextInput id="demo-form-note" placeholder="输入备注内容"/>
+                  </FormItem>
+                </Form>
+                <HBox class="demo-row">
+                  <Button type="primary" size="small" text="校验表单" on-click="demo:button:form-validate"/>
+                  <Button type="default" size="small" text="清空错误" on-click="demo:button:form-clear"/>
+                </HBox>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="通过 validate_with 纯校验函数逐项更新错误"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:ux-form"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-ux-form" label="查看代码" extra="XML">
+                  <StudioCodeBlock lang="xml" text="&lt;Form layout=&quot;horizontal&quot; label-width=&quot;88&quot;&gt;&#10;  &lt;FormItem key=&quot;username&quot; label=&quot;用户名&quot; required=&quot;true&quot; help=&quot;3-20 个字符&quot;&gt;&#10;    &lt;TextInput placeholder=&quot;请输入&quot;/&gt;&#10;  &lt;/FormItem&gt;&#10;&lt;/Form&gt;"/>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+
+        <SizeBox class="demo-card-wrap">
+          <Frame class="demo-card">
+            <VBox class="demo-card-inner">
+              <VBox class="demo-card-header">
+                <Label class="demo-card-title" text="RichText Markdown + 公式"/>
+                <Label class="demo-card-desc" text="启用 math-formula 时直接以真实 MathFormula 排版渲染行内 $...$ 与块级 $$...$$。"/>
+              </VBox>
+              <VBox class="demo-stage">
+                <RichText id="demo-rich-text" slot-width="100%" text="# 牛顿第二定律&#10;&#10;质点加速度满足 **F = ma**，行内公式 $a = F / m$，详见 [文档](https://example.com) 与 `physics.rs`。&#10;&#10;- 适用于惯性参考系&#10;1. 合外力与加速度同向&#10;&#10;> 方程两侧为矢量关系，标量形式需指定坐标轴。&#10;&#10;$$E = mc^2$$&#10;&#10;```rust&#10;let force = mass * accel;&#10;```&#10;&#10;---"/>
+              </VBox>
+              <HBox class="demo-footer">
+                <Label class="muted-text" text="硬预算保护：128 KiB / 512 块，绝不无界分配"/>
+                <Button type="text" size="small" text="复制 XML" on-click="copy:ux-richtext"/>
+              </HBox>
+              <Collapse class="code-collapse" accordion="false" bordered="false">
+                <CollapseItem key="code-ux-richtext" label="查看代码" extra="XML">
+                  <StudioCodeBlock lang="xml" text="&lt;RichText text=&quot;# 标题\n\n支持 **粗体**、`code`、$a = F/m$ 与 $$E = mc^2$$&quot;/&gt;"/>
+                </CollapseItem>
+              </Collapse>
+            </VBox>
+          </Frame>
+        </SizeBox>
+      </WrapBox>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：树形表格 (TreeGrid)" on-click="nav:data-display/grid-tree"/>
+        <Button type="default" text="下一页：进度条 (Progress) →" on-click="nav:feedback/progress"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

@@ -31,6 +31,7 @@
       <Button id="fx5" class="fx" text="6 滑动消散" on-click="effect:5"/>
       <Button id="fx6" class="fx" text="7 消解" on-click="effect:6"/>
       <Button id="fx7" class="fx" text="8 灰飞烟灭" on-click="effect:7"/>
+      <Button id="fx8" class="fx" text="9 揉纸 demo 版" on-click="effect:8"/>
     </VBox></Frame>
   </Left>
   <Right size="300">

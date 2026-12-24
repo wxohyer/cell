@@ -99,7 +99,9 @@ impl Lab {
         // 滑杆真实范围/值、行可见性、特效按钮选中态、卡面按钮文案（命令式同步）
         let row_ids: Vec<_> = (0..4).map(|i| self.id(&format!("row{i}"))).collect();
         let slider_ids: Vec<_> = (0..4).map(|i| self.id(&format!("p{i}"))).collect();
-        let fx_ids: Vec<_> = (0..8).map(|i| self.id(&format!("fx{i}"))).collect();
+        let fx_ids: Vec<_> = (0..Effect::ALL.len())
+            .map(|i| self.id(&format!("fx{i}")))
+            .collect();
         let progress_row_id = self.id("progress-row");
         let progress_slider_id = self.id("progress");
         let art_btn_id = self.id("art");
@@ -319,7 +321,7 @@ impl EuiApplication for Lab {
             {
                 match key {
                     UiInputKey::Character(c) => match c.as_str() {
-                        "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" => {
+                        "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => {
                             let i = c.parse::<usize>().unwrap() - 1;
                             self.switch(Effect::from_index(i));
                         }
@@ -476,14 +478,17 @@ impl EuiApplication for Lab {
             );
             let _ = img.name;
         }
-        let (_, renderer) = self.renderer.as_ref().unwrap();
+        let (_, renderer) = self.renderer.as_mut().unwrap();
         renderer.render_into(
+            &device,
             frame.encoder,
             frame.context.queue(),
             target.view(),
             &self.state,
             size.x.round() as u32,
             size.y.round() as u32,
+            px.0,
+            px.1,
         );
     }
 

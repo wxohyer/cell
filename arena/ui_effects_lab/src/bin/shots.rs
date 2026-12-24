@@ -28,6 +28,7 @@ fn main() {
             "6-swipe-dissolve",
             "7-dust",
             "8-ash",
+            "9-paper-crumple-demo",
         ];
         for (i, effect) in Effect::ALL.iter().enumerate() {
             // 日落卡面 + 一张 UI 卡面版 jelly 对照
@@ -37,12 +38,24 @@ fn main() {
                 }
                 let mut state = State::preset(*effect, W as f32, H as f32);
                 state.art = art;
-                let pixels = render_once(&device, &queue, &renderer, &state, format).await;
+                let pixels = render_once(&device, &queue, &mut renderer, &state, format).await;
                 let suffix = if art > 0.5 { "-ui-card" } else { "" };
                 let path = out_dir.join(format!("{}{}.png", names[i], suffix));
                 write_png(&path, &pixels);
                 eprintln!("wrote {}", path.display());
             }
+        }
+        // 揉纸 demo 代表帧：成团停顿（t=0.95s）与飞行中段（t=1.45s）
+        for (name, t) in [
+            ("9-paper-crumple-demo-ball", 0.95f32),
+            ("9-paper-crumple-demo-fly", 1.45),
+        ] {
+            let mut state = State::preset(Effect::PaperCrumpleDemo, W as f32, H as f32);
+            state.progress = t / ui_effects_lab::sim::CRUMPLE_TOTAL;
+            let pixels = render_once(&device, &queue, &mut renderer, &state, format).await;
+            let path = out_dir.join(format!("{name}.png"));
+            write_png(&path, &pixels);
+            eprintln!("wrote {}", path.display());
         }
         // 拖放图片卡面代表帧（合成渐变图验证纹理/cover 裁切）
         let (iw, ih) = (640u32, 400u32);
@@ -56,7 +69,7 @@ fn main() {
         let mut state = State::preset(Effect::Jelly, W as f32, H as f32);
         state.art = 2.0;
         state.image_aspect = iw as f32 / ih as f32;
-        let pixels = render_once(&device, &queue, &renderer, &state, format).await;
+        let pixels = render_once(&device, &queue, &mut renderer, &state, format).await;
         let path = out_dir.join("1-jelly-image.png");
         write_png(&path, &pixels);
         eprintln!("wrote {}", path.display());
@@ -66,7 +79,7 @@ fn main() {
 async fn render_once(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    renderer: &Renderer,
+    renderer: &mut Renderer,
     state: &State,
     format: wgpu::TextureFormat,
 ) -> Vec<u8> {

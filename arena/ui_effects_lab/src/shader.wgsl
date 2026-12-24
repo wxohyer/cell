@@ -178,24 +178,42 @@ fn vs_bg(@builtin(vertex_index) vi: u32) -> BgOut {
     return out;
 }
 
-fn trash_can(p: vec2f, glow: f32, dark: f32) -> vec4f {
+// part: 0=全部 1=桶盖(揉纸时在纸团之下) 2=桶身(揉纸时在纸团之上，demo z 序)
+fn trash_can(p: vec2f, glow: f32, dark: f32, part: i32) -> vec4f {
+    let e = effect();
     let c = U.f.xy;
-    let q = p - c;
+    // 揉纸桶尺寸同 demo（72x84），其余特效用大桶
+    let scale = select(1.0, 0.85, e == 8);
+    let q = (p - c) / scale;
     // 梯形桶身：x 随 y 收窄
     let taper = 1.0 - clamp((q.y + 46.0) / 104.0, 0.0, 1.0) * 0.22;
     let body = sd_round_box(vec2f(q.x / taper, q.y - 8.0), vec2f(42.0, 52.0), 9.0);
-    let lid = sd_round_box(q - vec2f(0.0, -56.0), vec2f(50.0, 9.0), 8.0);
+    // demo 桶盖飞行时上移 38px 打开（u=(t-1.1)/0.55，0.15<u<1.545）
+    var open = 0.0;
+    if (e == 8) {
+        let u = (U.d.x * 2.35 - 1.1) / 0.55;
+        open = smoothstep(0.15, 0.6, u) * (1.0 - smoothstep(1.3, 1.545, u));
+    }
+    let lid_y = select(-56.0, -50.0, e == 8) - 45.0 * open;
+    let lid = sd_round_box(q - vec2f(0.0, lid_y), vec2f(50.0, 9.0), 8.0);
     let handle = abs(sd_round_box(q - vec2f(0.0, -72.0), vec2f(18.0, 9.0), 8.0)) - 3.5;
     let metal = mix(vec3f(0.62, 0.65, 0.70), vec3f(0.42, 0.44, 0.48), dark);
     var col = metal * (0.82 + 0.18 * clamp(1.0 - abs(q.x) / 46.0, 0.0, 1.0));
     // 竖纹
     let ribs = smoothstep(0.35, 0.0, abs(fract(q.x / 17.0) - 0.5)) * step(abs(q.y - 8.0), 46.0);
     col *= 1.0 - ribs * 0.16;
-    var a = max(aa(body), max(aa(lid), aa(handle)));
+    var a = 0.0;
+    if (part != 1) { a = max(a, aa(body)); }
+    if (part != 2) {
+        a = max(a, aa(lid));
+        if (e != 8) { a = max(a, aa(handle)); }
+    }
     // 桶口辉光（吸入/入桶时）
-    let mouth = exp(-abs(q.y + 48.0) * 0.05) * exp(-abs(q.x) * 0.018);
-    col += vec3f(1.0, 0.55, 0.22) * mouth * glow;
-    a = max(a, mouth * glow * 0.55);
+    if (part != 1) {
+        let mouth = exp(-abs(q.y + 48.0) * 0.05) * exp(-abs(q.x) * 0.018);
+        col += vec3f(1.0, 0.55, 0.22) * mouth * glow;
+        a = max(a, mouth * glow * 0.55);
+    }
     return vec4f(col, a);
 }
 
@@ -295,7 +313,7 @@ fn fs_bg(in: BgOut) -> @location(0) vec4f {
     col *= 1.0 - smootherstep(0.55, 1.05, vig) * 0.16;
 
     // 卡片软阴影（SDF，随进度收缩；rubberband 无卡片）
-    if (e != 2) {
+    if (e != 2 && e != 8) {
         let shrink = 1.0 - U.d.x * select(0.0, 0.92, e == 3 || e == 4);
         let sd = sd_round_box(p - U.b.xy - vec2f(0.0, 26.0), U.b.zw * 0.5 * shrink, 42.0);
         col *= 1.0 - exp(-max(sd, 0.0) * 0.028) * 0.30 * (1.0 - U.d.x * select(0.0, 0.92, e >= 3));
@@ -306,13 +324,22 @@ fn fs_bg(in: BgOut) -> @location(0) vec4f {
         let nc = node_canvas(p, dark);
         col = mix(col, nc.rgb, nc.a);
     }
-    if (e == 3 || e == 4) {
+    if (e == 3 || e == 4 || e == 8) {
         let glow = smootherstep(0.55, 0.95, U.d.x);
-        let tc = trash_can(p, glow, dark);
+        // demo 版揉纸只画桶盖，桶身在纸团合成后由 fs_trash 叠加（demo z 序）
+        let tc = trash_can(p, glow, dark, select(0, 1, e == 8));
         col = mix(col, tc.rgb, tc.a);
     }
 
     return vec4f(col, 1.0);
+}
+
+@fragment
+fn fs_trash(in: BgOut) -> @location(0) vec4f {
+    let glow = smootherstep(0.55, 0.95, U.d.x);
+    let tc = trash_can(in.px, glow, U.d.y, 2);
+    if (tc.a <= 0.001) { discard; }
+    return tc;
 }
 
 // ================= 卡片网格 =================
@@ -343,8 +370,8 @@ fn vs_card(@location(0) uv: vec2f) -> CardOut {
         normal = sign(rel) * normalize(max(q, vec2f(0.0)) + vec2f(1e-4));
     }
 
-    if (e == 2) {
-        pos = vec2f(-10000.0); // 节点画布模式隐藏卡片
+    if (e == 2 || e == 8) {
+        pos = vec2f(-10000.0); // 节点画布隐藏卡片；demo 版揉纸走 crumple 布料管线
     } else if (e == 0) {
         // 果冻：SDF 距离权重 + smootherstep + 沿法线行波
         let edge_w = U.g.x; // params[2] edge_width
@@ -389,7 +416,7 @@ fn vs_card(@location(0) uv: vec2f) -> CardOut {
         pos.y -= lift * (1.0 - le);
         shade = 1.0 - le * 0.25 + wrinkle * 0.004;
     } else if (e == 4) {
-        // 揉纸：折痕噪声同时驱动位移与明暗；两段时序
+        // 揉纸（解析版）：折痕噪声同时驱动位移与明暗；两段时序
         let crumple = smootherstep(0.0, 0.55, progress);
         let throw_t = smootherstep(0.55, 1.0, progress);
         let n = fbm(uv * 6.5);

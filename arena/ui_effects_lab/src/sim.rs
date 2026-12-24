@@ -13,10 +13,11 @@ pub enum Effect {
     SwipeDissolve = 5,
     Dust = 6,
     Ash = 7,
+    PaperCrumpleDemo = 8,
 }
 
 impl Effect {
-    pub const ALL: [Effect; 8] = [
+    pub const ALL: [Effect; 9] = [
         Effect::Jelly,
         Effect::SoftDrag,
         Effect::Rubberband,
@@ -25,9 +26,10 @@ impl Effect {
         Effect::SwipeDissolve,
         Effect::Dust,
         Effect::Ash,
+        Effect::PaperCrumpleDemo,
     ];
     pub fn from_index(i: usize) -> Effect {
-        Effect::ALL[i.min(7)]
+        Effect::ALL[i.min(8)]
     }
     pub fn name(self) -> &'static str {
         match self {
@@ -39,6 +41,7 @@ impl Effect {
             Effect::SwipeDissolve => "滑动消散 swipe-dissolve",
             Effect::Dust => "消解 dust",
             Effect::Ash => "灰飞烟灭 ash",
+            Effect::PaperCrumpleDemo => "揉纸 demo 版 paper-crumple-demo",
         }
     }
     pub fn hint(self) -> &'static str {
@@ -51,6 +54,7 @@ impl Effect {
             Effect::SwipeDissolve => "快速甩出卡片，或空格触发消散",
             Effect::Dust => "点击卡片或空格，化沙随风散去",
             Effect::Ash => "空格播放/暂停，, . 拖进度慢放倒放",
+            Effect::PaperCrumpleDemo => "空格揉成纸团抛入垃圾桶（demo 布料原算法）",
         }
     }
     /// (参数名, 默认值, 最小, 最大)
@@ -99,6 +103,13 @@ impl Effect {
                 ("density", 1.0, 0.25, 1.0),
                 ("duration", 2.4, 0.8, 5.0),
             ],
+            // demo DEF 原参数/默认值/范围（其余 demo 参数取默认值常量，见 crumple.rs）
+            Effect::PaperCrumpleDemo => &[
+                ("radius", 0.36, 0.15, 0.7),
+                ("amp", 11.0, 0.0, 30.0),
+                ("pull", 0.16, 0.02, 0.6),
+                ("twist", 2.0, -8.0, 8.0),
+            ],
         }
     }
     pub fn is_progress(self) -> bool {
@@ -109,9 +120,14 @@ impl Effect {
                 | Effect::SwipeDissolve
                 | Effect::Dust
                 | Effect::Ash
+                | Effect::PaperCrumpleDemo
         )
     }
 }
+
+/// 揉纸总时长（demo 时序）：揉皱 0.85 + 停顿 0.25 + 飞行/沉降至
+/// u = 1 + 0.7/0.55，即 t = 0.85 + 0.25 + 0.55 + 0.7 = 2.35s。
+pub const CRUMPLE_TOTAL: f32 = 2.35;
 
 /// iOS 式 rubberband：单调、有界（渐近 limit），小位移近似线性。
 pub fn rubberband(x: f32, limit: f32) -> f32 {
@@ -148,6 +164,9 @@ pub struct State {
     pub trash: [f32; 2],
     pub params: [f32; 4],
     pub selected_param: usize,
+    /// 揉纸布料噪声 seed（demo 每次 Delete 随机；一次触发内不变以便拖进度重放）
+    pub crumple_seed: f32,
+    pub crumple_generation: u32,
     dragging: bool,
     drag_start: [f32; 2],
     center_start: [f32; 2],
@@ -182,6 +201,8 @@ impl State {
             trash: [0.0; 2],
             params: [0.0; 4],
             selected_param: 0,
+            crumple_seed: 37.0,
+            crumple_generation: 0,
             dragging: false,
             drag_start: [0.0; 2],
             center_start: [0.0; 2],
@@ -294,6 +315,16 @@ impl State {
                 }
                 self.playing = !self.playing;
             }
+            Effect::PaperCrumpleDemo => {
+                if !self.playing {
+                    // demo Delete：reset 平整网格 + 新随机 seed
+                    self.progress = 0.0;
+                    self.playing = true;
+                    self.finished_at = None;
+                    self.crumple_seed = 1.0 + (self.time * 12.9898).fract().abs() * 99.0;
+                    self.crumple_generation = self.crumple_generation.wrapping_add(1);
+                }
+            }
             e if e.is_progress() => {
                 if self.progress >= 1.0 || !self.playing {
                     if self.progress >= 1.0 {
@@ -335,6 +366,7 @@ impl State {
                 self.drag_start = p;
                 self.center_start = self.canvas_offset;
             }
+            Effect::PaperCrumpleDemo => {}
             Effect::Dust if self.inside_card(p) && self.progress == 0.0 => {
                 self.trigger();
             }
@@ -555,6 +587,7 @@ impl State {
         if self.playing && self.effect.is_progress() {
             let duration = match self.effect {
                 Effect::CornerSuck | Effect::PaperCrumple => self.params[0],
+                Effect::PaperCrumpleDemo => CRUMPLE_TOTAL,
                 Effect::SwipeDissolve => 0.85 / self.params[1],
                 Effect::Dust => self.params[2],
                 Effect::Ash => self.params[2],
@@ -572,6 +605,10 @@ impl State {
                 self.progress = 1.0;
                 self.playing = false;
                 self.finished_at = Some(self.time);
+                // demo 完成一轮后卡面日落/文档交替（拖放图片不交替）
+                if self.effect == Effect::PaperCrumpleDemo && self.art < 1.5 {
+                    self.art = if self.art > 0.5 { 0.0 } else { 1.0 };
+                }
             }
         }
         // 完成 1.4s 后自动复位，方便反复看（ash 保留终态供拖进度）
@@ -603,6 +640,8 @@ impl State {
             }
             Effect::CornerSuck => s.progress = 0.46,
             Effect::PaperCrumple => s.progress = 0.38,
+            // demo t=0.62s：揉皱中段，折痕已成形未收成团
+            Effect::PaperCrumpleDemo => s.progress = 0.62 / CRUMPLE_TOTAL,
             Effect::SwipeDissolve => {
                 s.progress = 0.38;
                 s.center = [s.home[0] + 130.0, s.home[1] - 44.0];
@@ -655,13 +694,30 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn params_json_and_set_param_clamp() {
         let mut s = State::new(900.0, 720.0);
         s.set_param(0, 99999.0);
         assert_eq!(s.params[0], 420.0);
         let json = s.params_json();
         assert!(json.contains("\"elasticity\":420.0000"), "{json}");
+    }
+
+    #[test]
+    fn crumple_demo_params_and_trigger() {
+        let mut s = State::new(1280.0, 800.0);
+        s.switch(Effect::PaperCrumpleDemo);
+        // demo DEF 默认值
+        assert_eq!(&s.params, &[0.36, 11.0, 0.16, 2.0]);
+        let generation = s.crumple_generation;
+        s.trigger();
+        assert!(s.playing && s.progress == 0.0);
+        assert_eq!(s.crumple_generation, generation.wrapping_add(1));
+        // 总时长 2.35s 后完成并交替卡面
+        for _ in 0..150 {
+            s.update(1.0 / 60.0);
+        }
+        assert_eq!(s.progress, 1.0);
+        assert_eq!(s.art, 1.0);
     }
 
     #[test]

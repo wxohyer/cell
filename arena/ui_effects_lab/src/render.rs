@@ -3,7 +3,10 @@
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
-use crate::sim::State;
+use crate::{
+    crumple::Crumple,
+    sim::{Effect, State},
+};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -36,7 +39,17 @@ impl Uniforms {
                 s.canvas_offset[0],
                 s.canvas_offset[1],
             ],
-            f: [s.trash[0], s.trash[1], s.params[0], s.params[1]],
+            // 揉纸桶位同 demo B=(0.82W, 0.52H)（桶中心在此下移 36px）
+            f: if s.effect == Effect::PaperCrumpleDemo {
+                [
+                    width as f32 * 0.82,
+                    height as f32 * 0.52 + 36.0,
+                    s.params[0],
+                    s.params[1],
+                ]
+            } else {
+                [s.trash[0], s.trash[1], s.params[0], s.params[1]]
+            },
             g: [
                 s.params[2],
                 s.params[3],
@@ -49,7 +62,10 @@ impl Uniforms {
 }
 
 pub struct Renderer {
+    crumple: Crumple,
+    image_texture: wgpu::Texture,
     bg_pipeline: wgpu::RenderPipeline,
+    trash_pipeline: wgpu::RenderPipeline,
     card_pipeline: wgpu::RenderPipeline,
     particle_pipeline: wgpu::RenderPipeline,
     uniform_buffer: wgpu::Buffer,
@@ -181,6 +197,8 @@ impl Renderer {
             }],
         };
         let bg_pipeline = make("vs_bg", "fs_bg", &[]);
+        let trash_pipeline = make("vs_bg", "fs_trash", &[]);
+        let crumple = Crumple::new(device, format, &placeholder);
         let card_pipeline = make("vs_card", "fs_card", &[Some(card_layout)]);
         let particle_pipeline = make("vs_particle", "fs_particle", &[]);
 
@@ -216,9 +234,12 @@ impl Renderer {
             usage: wgpu::BufferUsages::INDEX,
         });
         Self {
+            crumple,
+            image_texture: placeholder,
             layout,
             sampler,
             bg_pipeline,
+            trash_pipeline,
             card_pipeline,
             particle_pipeline,
             uniform_buffer,
@@ -293,10 +314,12 @@ impl Renderer {
             &texture,
             &self.sampler,
         );
+        self.crumple.set_image(device, &texture);
+        self.image_texture = texture;
     }
 
     pub fn render(
-        &self,
+        &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         view: &wgpu::TextureView,
@@ -307,19 +330,33 @@ impl Renderer {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("frame"),
         });
-        self.render_into(&mut encoder, queue, view, state, width, height);
+        self.render_into(
+            device,
+            &mut encoder,
+            queue,
+            view,
+            state,
+            width,
+            height,
+            width,
+            height,
+        );
         queue.submit(std::iter::once(encoder.finish()));
     }
 
     /// 编码进宿主 encoder（EUI encode_gpu_frame 共存，不自行 submit）。
+    #[allow(clippy::too_many_arguments)]
     pub fn render_into(
-        &self,
+        &mut self,
+        device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         queue: &wgpu::Queue,
         view: &wgpu::TextureView,
         state: &State,
         width: u32,
         height: u32,
+        target_width: u32,
+        target_height: u32,
     ) {
         let uniforms = Uniforms::from_state(state, width, height);
         queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
@@ -343,12 +380,47 @@ impl Renderer {
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.set_pipeline(&self.bg_pipeline);
             pass.draw(0..3, 0..1);
-            pass.set_pipeline(&self.card_pipeline);
-            pass.set_vertex_buffer(0, self.card_vertices.slice(..));
-            pass.set_index_buffer(self.card_indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..self.index_count, 0, 0..1);
-            pass.set_pipeline(&self.particle_pipeline);
-            pass.draw(0..6, 0..PARTICLES);
+            if state.effect != Effect::PaperCrumpleDemo {
+                pass.set_pipeline(&self.card_pipeline);
+                pass.set_vertex_buffer(0, self.card_vertices.slice(..));
+                pass.set_index_buffer(self.card_indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..self.index_count, 0, 0..1);
+                pass.set_pipeline(&self.particle_pipeline);
+                pass.draw(0..6, 0..PARTICLES);
+            }
+        }
+        if state.effect == Effect::PaperCrumpleDemo {
+            // demo z 序：lid(背景) < 纸团 < 桶身
+            self.crumple.encode(
+                device,
+                queue,
+                encoder,
+                view,
+                state,
+                width as f32,
+                height as f32,
+                target_width,
+                target_height,
+            );
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("trash body"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.set_pipeline(&self.trash_pipeline);
+            pass.draw(0..3, 0..1);
         }
     }
 }

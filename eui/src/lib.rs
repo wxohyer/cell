@@ -17,6 +17,8 @@
 
 /// 平台剪贴板事务与编辑完成租约。
 pub mod clipboard;
+/// 通用、平台无关的 Agent / 调试 DevTools JSON-RPC 2.0 协议处理器。
+pub mod devtools;
 pub mod semantics;
 pub use clipboard::{
     ClipboardClient, ClipboardClientResult, ClipboardCompletion, ClipboardEdit, ClipboardFailure,

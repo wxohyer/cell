@@ -15,8 +15,11 @@ struct U {
 @group(0) @binding(1) var<storage, read> src: array<vec4f>;
 @group(0) @binding(2) var<storage, read_write> dst: array<vec4f>;
 @group(0) @binding(3) var<storage, read_write> prev: array<vec4f>;
-@group(0) @binding(4) var<storage, read_write> head: array<atomic<i32>>;
-@group(0) @binding(5) var<storage, read_write> chain: array<i32>;
+// head 与 chain 合并为单个 hash buffer：[0, 65536) 桶头、[65536, ..) 链。
+// 宿主 device 默认 max_storage_buffers_per_shader_stage = 4，demo 原布局
+// src/dst/prev/head/chain 共 5 个在 macOS 本机超限崩溃；合并后 4 个，
+// 算法与遍历顺序不变（chain 槽位无竞争，原子读写等价于普通读写）。
+@group(0) @binding(4) var<storage, read_write> hash: array<atomic<i32>>;
 
 fn bucket(c: vec3i) -> u32 {
     let q = bitcast<vec3u>(c) * vec3u(73856093u, 19349663u, 83492791u);
@@ -26,7 +29,8 @@ fn bucket(c: vec3i) -> u32 {
 @compute @workgroup_size(64)
 fn insert(@builtin(global_invocation_id) g: vec3u) {
     if (g.x >= u32(u.nx) * u32(u.ny)) { return; }
-    chain[g.x] = atomicExchange(&head[bucket(vec3i(floor(src[g.x].xyz / u.th)))], i32(g.x) + 1);
+    atomicStore(&hash[65536u + g.x],
+                atomicExchange(&hash[bucket(vec3i(floor(src[g.x].xyz / u.th)))], i32(g.x) + 1));
 }
 
 fn h(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7)) + u.seed) * 43758.5453); }
@@ -93,7 +97,7 @@ fn solve(@builtin(global_invocation_id) g: vec3u) {
         for (var x = -1; x <= 1; x++) {
             for (var y = -1; y <= 1; y++) {
                 for (var z = -1; z <= 1; z++) {
-                    var j = atomicLoad(&head[bucket(c0 + vec3i(x, y, z))]) - 1;
+                    var j = atomicLoad(&hash[bucket(c0 + vec3i(x, y, z))]) - 1;
                     for (var m = 0; j >= 0 && m < 32; m++) {
                         let o = c - vec2i(j % nx, j / nx);
                         if (max(abs(o.x), abs(o.y)) > 2) {
@@ -106,7 +110,7 @@ fn solve(@builtin(global_invocation_id) g: vec3u) {
                                 cnt += 1.0;
                             }
                         }
-                        j = chain[j] - 1;
+                        j = atomicLoad(&hash[65536u + u32(j)]) - 1;
                     }
                 }
             }

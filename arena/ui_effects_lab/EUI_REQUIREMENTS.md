@@ -76,3 +76,13 @@ native 缺等价物）。
 无法读出传给自有 WGSL，舞台纸面色与面板 token 只能手工对齐，易漂移。
 
 期望：`Theme` 提供 palette 颜色查询 API（sRGB/linear），供外部渲染器对齐。
+
+## 需求 7：宿主 device limits 文档/可协商提升
+
+现状：宿主 device 用默认 limits，`max_storage_buffers_per_shader_stage = 4`。
+外部 compute 生产者（如揉纸布料 src/dst/prev/head/chain 共 5 个 storage
+buffer）在云机 llvmpipe（limits 宽松）正常、macOS 本机建 bind group layout
+直接 validation panic。应用侧已合并 head+chain 到 4 个绕过，不要求改宿主。
+
+期望：集成文档明示宿主 limits 基线；或允许应用在启动时声明所需 limits，
+宿主按 adapter 能力协商提升（至少 storage buffers / bind groups 常见项）。

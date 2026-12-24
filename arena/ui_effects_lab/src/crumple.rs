@@ -157,7 +157,9 @@ pub struct Crumple {
     uniform_slots: wgpu::Buffer,
     draw_uniform: wgpu::Buffer,
     pos_bufs: [wgpu::Buffer; 3],
-    head: wgpu::Buffer,
+    /// 空间哈希：前 65536 个 i32 桶头 + 其后每粒子一个链槽（合并以满足
+    /// 宿主 max_storage_buffers_per_shader_stage = 4，见 crumple.wgsl）。
+    hash: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
     index_count: u32,
     flat: Vec<f32>,
@@ -207,7 +209,6 @@ impl Crumple {
                 storage(2, false),
                 storage(3, false),
                 storage(4, false),
-                storage(5, false),
             ],
         });
         let compute_pipeline_layout =
@@ -394,8 +395,10 @@ impl Crumple {
             mk(flat.len() as u64 * 4, wgpu::BufferUsages::STORAGE),
             mk(flat.len() as u64 * 4, wgpu::BufferUsages::STORAGE),
         ];
-        let head = mk(65536 * 4, wgpu::BufferUsages::STORAGE);
-        let chain = mk((COLS * rows() * 4) as u64, wgpu::BufferUsages::STORAGE);
+        let hash = mk(
+            (65536 + COLS * rows()) as u64 * 4,
+            wgpu::BufferUsages::STORAGE,
+        );
         let uniform_slots = mk(SLOT * SLOTS, wgpu::BufferUsages::UNIFORM);
         let draw_uniform = mk(48, wgpu::BufferUsages::UNIFORM);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -431,11 +434,7 @@ impl Crumple {
                     },
                     wgpu::BindGroupEntry {
                         binding: 4,
-                        resource: head.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 5,
-                        resource: chain.as_entire_binding(),
+                        resource: hash.as_entire_binding(),
                     },
                 ],
             })
@@ -468,7 +467,7 @@ impl Crumple {
             uniform_slots,
             draw_uniform,
             pos_bufs,
-            head,
+            hash,
             index_buffer,
             index_count: idx.len() as u32,
             flat,
@@ -638,7 +637,8 @@ impl Crumple {
                 bytemuck::cast_slice(&step_uniform(step, state)),
             );
             for _ in 0..SUB {
-                encoder.clear_buffer(&self.head, 0, None);
+                // 只清桶头区（前 65536 个 i32）；链槽每子步 insert 全量覆写
+                encoder.clear_buffer(&self.hash, 0, Some(65536 * 4));
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("crumple cloth"),
                     timestamp_writes: None,

@@ -1,0 +1,27 @@
+[package]
+name = "ui_effects_lab"
+version = "0.1.0"
+edition = "2024"
+publish = false
+default-run = "ui_effects_lab"
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+bytemuck = { version = "=1.25.2", features = ["derive"] }
+png = "=0.18.1"
+pollster = "=0.4.0"
+wgpu = "=30.0.1"
+winit = "=0.30.13"
+
+[patch.crates-io]
+wgpu = { path = "../../vendor/wgpu" }
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.test]
+debug = 0
+incremental = false

@@ -1,0 +1,253 @@
+//! wgpu 三 pass：背景/画廊 -> 卡片网格(160x120) -> 确定性颗粒(9000 实例)。
+
+use bytemuck::{Pod, Zeroable};
+use wgpu::util::DeviceExt;
+
+use crate::sim::State;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Uniforms {
+    a: [f32; 4],
+    b: [f32; 4],
+    c: [f32; 4],
+    d: [f32; 4],
+    e: [f32; 4],
+    f: [f32; 4],
+    g: [f32; 4],
+    h: [f32; 4],
+}
+
+impl Uniforms {
+    fn from_state(s: &State, width: u32, height: u32) -> Self {
+        Self {
+            a: [width as f32, height as f32, s.time, s.effect as u8 as f32],
+            b: [s.center[0], s.center[1], s.size[0], s.size[1]],
+            c: [s.vel[0], s.vel[1], s.amp, s.phase],
+            d: [
+                s.progress,
+                if s.dark { 1.0 } else { 0.0 },
+                s.art,
+                s.selected_param as f32,
+            ],
+            e: [
+                s.grab_uv[0],
+                s.grab_uv[1],
+                s.canvas_offset[0],
+                s.canvas_offset[1],
+            ],
+            f: [s.trash[0], s.trash[1], s.params[0], s.params[1]],
+            g: [
+                s.params[2],
+                s.params[3],
+                s.effect.params().len() as f32,
+                0.0,
+            ],
+            h: s.param_norms(),
+        }
+    }
+}
+
+pub struct Renderer {
+    bg_pipeline: wgpu::RenderPipeline,
+    card_pipeline: wgpu::RenderPipeline,
+    particle_pipeline: wgpu::RenderPipeline,
+    uniform_buffer: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    card_vertices: wgpu::Buffer,
+    card_indices: wgpu::Buffer,
+    index_count: u32,
+}
+
+const GRID_X: u32 = 160;
+const GRID_Y: u32 = 120;
+pub const PARTICLES: u32 = 9000;
+
+impl Renderer {
+    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        let uniforms = Uniforms::zeroed();
+        let uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("uniforms"),
+            contents: bytemuck::bytes_of(&uniforms),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("uniform layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("uniform bind group"),
+            layout: &layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform_buffer.as_entire_binding(),
+            }],
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("ui_effects_lab shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("pipeline layout"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let make = |vs: &str, fs: &str, buffers: &[Option<wgpu::VertexBufferLayout>]| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(vs),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(vs),
+                    buffers,
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(fs),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let card_layout = wgpu::VertexBufferLayout {
+            array_stride: 8,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x2,
+                offset: 0,
+                shader_location: 0,
+            }],
+        };
+        let bg_pipeline = make("vs_bg", "fs_bg", &[]);
+        let card_pipeline = make("vs_card", "fs_card", &[Some(card_layout)]);
+        let particle_pipeline = make("vs_particle", "fs_particle", &[]);
+
+        // 卡片网格顶点（uv）与索引
+        let mut verts = Vec::with_capacity(((GRID_X + 1) * (GRID_Y + 1)) as usize);
+        for y in 0..=GRID_Y {
+            for x in 0..=GRID_X {
+                verts.push([x as f32 / GRID_X as f32, y as f32 / GRID_Y as f32]);
+            }
+        }
+        let mut indices = Vec::with_capacity((GRID_X * GRID_Y * 6) as usize);
+        for y in 0..GRID_Y {
+            for x in 0..GRID_X {
+                let i = y * (GRID_X + 1) + x;
+                indices.extend_from_slice(&[
+                    i,
+                    i + 1,
+                    i + GRID_X + 1,
+                    i + 1,
+                    i + GRID_X + 2,
+                    i + GRID_X + 1,
+                ]);
+            }
+        }
+        let card_vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("card vertices"),
+            contents: bytemuck::cast_slice(&verts),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let card_indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("card indices"),
+            contents: bytemuck::cast_slice(&indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        Self {
+            bg_pipeline,
+            card_pipeline,
+            particle_pipeline,
+            uniform_buffer,
+            bind_group,
+            card_vertices,
+            card_indices,
+            index_count: indices.len() as u32,
+        }
+    }
+
+    pub fn render(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view: &wgpu::TextureView,
+        state: &State,
+        width: u32,
+        height: u32,
+    ) {
+        let uniforms = Uniforms::from_state(state, width, height);
+        queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("frame"),
+        });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("ui effects"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.set_pipeline(&self.bg_pipeline);
+            pass.draw(0..3, 0..1);
+            pass.set_pipeline(&self.card_pipeline);
+            pass.set_vertex_buffer(0, self.card_vertices.slice(..));
+            pass.set_index_buffer(self.card_indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..self.index_count, 0, 0..1);
+            pass.set_pipeline(&self.particle_pipeline);
+            pass.draw(0..6, 0..PARTICLES);
+        }
+        queue.submit(std::iter::once(encoder.finish()));
+    }
+}
+
+pub async fn request_device(
+    surface: Option<&wgpu::Surface<'_>>,
+) -> (wgpu::Instance, wgpu::Adapter, wgpu::Device, wgpu::Queue) {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions {
+            apply_limit_buckets: false,
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: surface,
+            force_fallback_adapter: false,
+        })
+        .await
+        .expect("no wgpu adapter (cloud: set VK_ICD_FILENAMES to llvmpipe)");
+    let (device, queue) = adapter
+        .request_device(&wgpu::DeviceDescriptor::default())
+        .await
+        .expect("request_device failed");
+    (instance, adapter, device, queue)
+}

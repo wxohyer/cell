@@ -56,6 +56,7 @@ pub(crate) struct UiTreeNode {
     pub visible: Option<bool>,
     pub properties: BTreeMap<String, Value>,
     pub slot: Option<Value>,
+    pub bindings: Vec<Value>,
     pub children: Vec<UiTreeNode>,
 }
 
@@ -248,6 +249,11 @@ impl UiTreeNode {
             Some(_) => return Err(invalid("UI tree node `properties` must be an object")),
         };
         let slot = obj.remove("slot").filter(|v| !v.is_null());
+        let bindings = match obj.remove("bindings") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(items)) => items,
+            Some(_) => return Err(invalid("UI tree node `bindings` must be an array")),
+        };
         let children = match obj.remove("children") {
             None | Some(Value::Null) => Vec::new(),
             Some(Value::Array(items)) => {
@@ -268,6 +274,7 @@ impl UiTreeNode {
             visible,
             properties,
             slot,
+            bindings,
             children,
         })
     }
@@ -439,11 +446,16 @@ pub(crate) fn ui_apply_tree_input_schema() -> Value {
                     },
                     "properties": {
                         "type": "object",
-                        "description": "Plain key-value map of widget properties (e.g. {\"attribute.min\": -3, \"attribute.max\": 3, \"attribute.latex\": \"y=x^2\"}). Numbers/booleans/strings are auto-converted to SemanticValue wire format; null resets attribute.*."
+                        "description": "Plain key-value map of widget properties (e.g. {\"attribute.min\": -3, \"attribute.max\": 3, \"attribute.format\": \"%.2f\"}). Numbers/booleans/strings are auto-converted to SemanticValue wire format; null resets attribute.*."
                     },
                     "slot": {
                         "type": "object",
                         "description": "Optional typed StoredSlot object passed as ui.slot."
+                    },
+                    "bindings": {
+                        "type": "array",
+                        "items": { "type": "object" },
+                        "description": "Optional declarative UiPropertyBinding entries for this widget (each expanded to a formal ui.property_binding_set command; `version`, `id`, and `target` are auto-filled if omitted)."
                     },
                     "children": {
                         "type": "array",
@@ -983,6 +995,7 @@ async fn execute_ui_apply_tree(
 
     let mut aliases = Map::new();
     let mut pending_edits: Vec<(SemanticRef, String, SemanticValue)> = Vec::new();
+    let mut pending_bindings: Vec<(SemanticRef, Value)> = Vec::new();
     let mut created_records: Vec<NormalizedChange> = Vec::new();
     let mut ignored: Vec<IgnoredWriteNotice> = Vec::new();
     let mut root_created_ref: Option<SemanticRef> = None;
@@ -1193,6 +1206,10 @@ async fn execute_ui_apply_tree(
             pending_edits.push((created_ref.clone(), prop_key.clone(), sv));
         }
 
+        for binding_val in item.node.bindings {
+            pending_bindings.push((created_ref.clone(), binding_val));
+        }
+
         if !item.node.children.is_empty() {
             if has_default_child && item.node.children.len() > 1 {
                 let label = item.node.id.as_deref().unwrap_or(&item.node.widget);
@@ -1279,6 +1296,59 @@ async fn execute_ui_apply_tree(
         applied_steps += 1;
     }
 
+    let mut applied_property_bindings = 0usize;
+    for (node_ref, mut binding_val) in pending_bindings {
+        let Some(obj) = binding_val.as_object_mut() else {
+            let note = rollback_ui_tree(&session, baseline, applied_steps, &mut project_rev).await;
+            return Err(invalid(format!(
+                "ui.apply_tree binding entry must be a JSON object{note}"
+            )));
+        };
+        obj.entry("version".to_owned()).or_insert_with(|| json!(1));
+        obj.entry("id".to_owned())
+            .or_insert_with(|| json!(format!("uibind:{}", uuid::Uuid::new_v4())));
+        if let SemanticIdentity::DocumentPath { path, .. } = &node_ref.identity
+            && let Some(node_id) = path.as_str().rsplit('/').next()
+        {
+            obj.insert("target".to_owned(), json!(node_id));
+        }
+        let binding_sv = slot_value_to_semantic(&binding_val)?;
+        let mut args = BTreeMap::new();
+        args.insert(semantic_name("ui.binding")?, binding_sv);
+        let (cmd_id, req_id) = next_ids();
+        let (result, next_baseline) = match run_semantic_step_with_ids(
+            &session,
+            request.asset,
+            baseline,
+            node_ref.clone(),
+            "ui.property_binding_set",
+            args,
+            cmd_id,
+            req_id,
+        )
+        .await
+        {
+            Ok(pair) => pair,
+            Err(err) => {
+                let note =
+                    rollback_ui_tree(&session, baseline, applied_steps, &mut project_rev).await;
+                return Err(BridgeError::new(
+                    &err.code,
+                    format!(
+                        "ui.apply_tree failed applying property binding at project_revision {}: {}{note}",
+                        project_rev.value(),
+                        err.message
+                    ),
+                ));
+            }
+        };
+        applied_steps += 1;
+        applied_property_bindings += 1;
+        project_rev = result.revision;
+        baseline = next_baseline;
+        ack_step(&session, result).await?;
+    }
+
     let mut stylesheet_applied = false;
     if let Some(css) = request.stylesheet {
         let mut args = BTreeMap::new();
@@ -1346,6 +1416,7 @@ async fn execute_ui_apply_tree(
         "aliases": aliases,
         "created_widgets": created_widgets,
         "applied_property_edits": applied_property_edits,
+        "applied_property_bindings": applied_property_bindings,
         "stylesheet_applied": stylesheet_applied,
         "created": created_json,
         "affected": affected_json,

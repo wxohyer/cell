@@ -521,6 +521,131 @@ impl RunSession {
         self.validate_value_for_instance(instance, &value)?;
         Ok(value)
     }
+
+    /// Synchronously evaluate a zero-argument pure Blueprint export against an
+    /// instance's current variables without mutating runtime state.
+    pub fn eval_pure_function(
+        &self,
+        instance: InstanceHandle,
+        export: blueprint_definition::ExportId,
+        output: blueprint_definition::PortId,
+    ) -> RuntimeResult<Value> {
+        let record = self.instance(instance)?;
+        struct PureReadOnlyHost<'a> {
+            variables: &'a BTreeMap<VariableId, Value>,
+        }
+        impl blueprint::Host for PureReadOnlyHost<'_> {
+            fn variable_get(
+                &mut self,
+                _: &blueprint::InvocationScope,
+                variable: VariableId,
+            ) -> Result<Value, String> {
+                self.variables
+                    .get(&variable)
+                    .cloned()
+                    .ok_or_else(|| format!("unknown variable {variable}"))
+            }
+            fn variable_set(
+                &mut self,
+                _: &blueprint::InvocationScope,
+                _: VariableId,
+                _: Value,
+            ) -> Result<(), String> {
+                Err("pure property binding cannot mutate variables".into())
+            }
+            fn self_value(
+                &mut self,
+                scope: &blueprint::InvocationScope,
+            ) -> Result<Value, String> {
+                Ok(Value::Handle(RuntimeHandle::Instance(scope.instance)))
+            }
+            fn binding_get(
+                &mut self,
+                _: &blueprint::InvocationScope,
+                _: blueprint_definition::BindingId,
+            ) -> Result<Value, String> {
+                Err("pure property binding cannot access host bindings".into())
+            }
+            fn operation_spec(
+                &self,
+                _: blueprint::HostOperation,
+            ) -> Option<blueprint::HostOperationSpec> {
+                None
+            }
+            fn state_epoch(&self, _: &blueprint::InvocationScope) -> u64 {
+                0
+            }
+            fn query(
+                &mut self,
+                _: &blueprint::InvocationScope,
+                _: &blueprint::EffectCallId,
+                _: blueprint::HostOperation,
+                _: blueprint::HostValues,
+            ) -> Result<blueprint::HostValues, String> {
+                Err("pure property binding cannot execute host queries".into())
+            }
+            fn command(
+                &mut self,
+                _: &blueprint::InvocationScope,
+                _: &blueprint::EffectCallId,
+                _: blueprint::HostOperation,
+                _: blueprint::HostValues,
+            ) -> Result<blueprint::HostValues, String> {
+                Err("pure property binding cannot execute host commands".into())
+            }
+            fn begin_task(
+                &mut self,
+                _: &blueprint::InvocationScope,
+                _: &blueprint::EffectCallId,
+                _: blueprint::HostOperation,
+                _: blueprint::HostValues,
+            ) -> Result<blueprint::HostTaskHandle, String> {
+                Err("pure property binding cannot execute host tasks".into())
+            }
+        }
+        let mut ids = cell_id::SystemIdGenerator;
+        let scope = blueprint::InvocationScope {
+            run: record.handle.owner.run,
+            owner: record.handle.owner,
+            instance,
+            invocation: ids.generate(),
+            task: ids.generate(),
+        };
+        let mut host = PureReadOnlyHost {
+            variables: &record.variables,
+        };
+        let mut vm = blueprint::ProgramInvocation::new_synchronous_prepared(
+            record.prepared.clone(),
+            blueprint::EntryKey::Function(export),
+            scope,
+            blueprint::NamedValues::new(),
+            blueprint::ExecutionLimits {
+                steps: 10_000,
+                ..Default::default()
+            },
+        )
+        .map_err(|e| RuntimeError::new(RuntimeErrorKind::Host, format!("{e:?}")))?;
+        match vm.step(&mut host, 10_000).state {
+            blueprint::InvocationState::Completed(outputs) => {
+                let value = outputs.get(&output).cloned().ok_or_else(|| {
+                    RuntimeError::new(
+                        RuntimeErrorKind::Host,
+                        "pure property binding output port missing",
+                    )
+                })?;
+                self.validate_value_for_instance(instance, &value)?;
+                Ok(value)
+            }
+            blueprint::InvocationState::Faulted(f) => Err(RuntimeError::new(
+                RuntimeErrorKind::Host,
+                format!("pure property binding faulted: {f:?}"),
+            )),
+            other => Err(RuntimeError::new(
+                RuntimeErrorKind::Host,
+                format!("pure property binding did not complete synchronously: {other:?}"),
+            )),
+        }
+    }
     pub fn set_variable(
         &mut self,
         instance: InstanceHandle,

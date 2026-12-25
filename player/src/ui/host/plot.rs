@@ -702,9 +702,85 @@ fn decode_annotations(value: &Value) -> Result<Vec<display::Annotation>> {
     Ok(result)
 }
 impl RuntimeUiHost {
+    /// Synchronize declarative `UiPropertyBinding` entries for every mounted UI
+    /// instance whose Blueprint event queue is idle.
+    pub fn pump_property_bindings(&mut self, session: &RunSession) -> Result<()> {
+        use cell_ui::binding::{UiBindableProperty, UiBindingSource, format_bound_number};
+        if session.observe().state == RunState::Paused {
+            return Ok(());
+        }
+        for record in self.ui.values_mut() {
+            let Some(instance) = record.instance else {
+                continue;
+            };
+            if record.close_pending || record.driver.property_bindings().is_empty() {
+                continue;
+            }
+            let observation = session
+                .observe_instance(instance)
+                .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
+            if observation.faulted || observation.tasks > 0 || observation.queued_events > 0 {
+                continue;
+            }
+            let bindings = record.driver.property_bindings().to_vec();
+            for binding in bindings {
+                let val = match &binding.source {
+                    UiBindingSource::Variable { variable } => {
+                        session.variable(instance, *variable).ok()
+                    }
+                    UiBindingSource::PureFunction { function, output } => {
+                        session.eval_pure_function(instance, *function, *output).ok()
+                    }
+                };
+                let Some(val) = val else {
+                    continue;
+                };
+                match binding.property {
+                    UiBindableProperty::Text => {
+                        let text = match &val {
+                            Value::Float(f) => {
+                                format_bound_number(*f, binding.format.as_deref())
+                            }
+                            Value::Int(i) => {
+                                format_bound_number(*i as f64, binding.format.as_deref())
+                            }
+                            Value::Text(s) | Value::Str(s) => s.clone(),
+                            other => other.to_string_lossy(),
+                        };
+                        let _ = record.driver.set_text(binding.target, &text);
+                    }
+                    UiBindableProperty::Value => {
+                        if let Ok(ui_val) = super::to_ui_value(&val) {
+                            let _ = record.driver.set_value(binding.target, ui_val);
+                        }
+                    }
+                    UiBindableProperty::Visible => {
+                        if let Some(Value::Bool(vis)) = val.cast_to(&ValueType::Bool) {
+                            let _ = record.driver.set_visible(binding.target, vis);
+                        }
+                    }
+                    UiBindableProperty::Enabled => {
+                        if let Some(Value::Bool(en)) = val.cast_to(&ValueType::Bool) {
+                            let _ = record.driver.set_enabled(binding.target, en);
+                        }
+                    }
+                    UiBindableProperty::Class => {
+                        let cls = match &val {
+                            Value::Text(s) | Value::Str(s) => s.clone(),
+                            other => other.to_string_lossy(),
+                        };
+                        let _ = record.driver.set_class(binding.target, &cls);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Called after the ordinary RunSession tick. It only schedules bounded VM
     /// work; it never nests a tick or compiles author code during a frame.
     pub fn pump_plots(&mut self, session: &mut RunSession) -> Result<()> {
+        self.pump_property_bindings(session)?;
         if session.observe().state == RunState::Paused {
             return Ok(());
         }

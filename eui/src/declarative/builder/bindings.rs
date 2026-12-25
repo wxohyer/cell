@@ -957,6 +957,37 @@ pub(super) fn modal_binding() -> WidgetBindingAdapter {
 }
 
 #[cfg(test)]
+mod label_tests {
+    use super::*;
+
+    #[test]
+    fn numeric_binding_keeps_author_decimal_places() {
+        // 课件场景：作者写 `1.00`，蓝图以数字刷新，不得改写成 `1`。
+        let mut label = Label::new("1.00");
+        assert!(!apply_label_binding(
+            &mut label,
+            BindingProperty::Text,
+            &UiValue::Number(1.0)
+        ));
+        assert_eq!(label.text(), "1.00");
+        assert!(apply_label_binding(
+            &mut label,
+            BindingProperty::Text,
+            &UiValue::Number(2.5)
+        ));
+        assert_eq!(label.text(), "2.50");
+        // 无格式线索的标签不截断精度。
+        let mut plain = Label::new("value");
+        assert!(apply_label_binding(
+            &mut plain,
+            BindingProperty::Text,
+            &UiValue::Number(12.345)
+        ));
+        assert_eq!(plain.text(), "12.345");
+    }
+}
+
+#[cfg(test)]
 mod text_input_tests {
     use crate::widgets::widget::{BoundedSemanticsWidget, ClipboardWidget};
     use super::*;

@@ -26,6 +26,9 @@ pub struct Label {
     text: String,
     caption_link: CaptionLink,
     format: Option<String>,
+    /// 作者数字文本自带的小数位（如 `1.00`）；无显式格式时数字刷新保留它，
+    /// 避免绑定把 `1.00` 静默改写成 `1`。
+    inferred_decimals: Option<usize>,
     style: LabelStyle,
     bounds: Rect,
     text_origin: Vec2,
@@ -47,11 +50,14 @@ impl Label {
 
     /// 按显式字体与框架样式创建标签，不自动跟随主题。
     pub fn with_style(text: impl Into<String>, style: LabelStyle) -> Self {
+        let text = text.into();
+        let inferred_decimals = inferred_decimals(&text);
         let mut label = Self {
             id: Uuid::new_v4(),
-            text: text.into(),
+            text,
             caption_link: Default::default(),
             format: None,
+            inferred_decimals,
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             text_origin: Vec2::ZERO,
@@ -90,8 +96,17 @@ impl Label {
     }
 
     /// 按当前数字格式处理新文字，变化时更新文本起点并请求布局。
+    /// 作者写入的带小数位数字（如 `1.00`）会成为后续数字刷新的小数位线索；
+    /// 写入非数字或无小数位文本则清除线索。
     pub fn set_text(&mut self, text: impl Into<String>) {
-        let new_text = self.format_text(text.into());
+        let text = text.into();
+        self.inferred_decimals = inferred_decimals(&text);
+        self.assign_text(self.format_text(text));
+    }
+
+    /// 内部赋值：不改小数位线索，避免数字刷新结果反过来成为新线索
+    /// （如无线索时刷出 `12.345` 后，下一次刷新被粘成三位小数）。
+    fn assign_text(&mut self, new_text: String) {
         if self.text != new_text {
             self.text = new_text;
             self.publish_caption();
@@ -131,8 +146,10 @@ impl Label {
     }
 
     /// 按当前数字格式将数值转换为显示文字，必要时请求布局。
+    /// 优先级：显式格式 > 作者文本小数位线索 > 最短往返表示（不截断精度）。
     pub fn set_numeric_value(&mut self, value: f64) {
-        self.set_text(self.format_number(value));
+        let text = self.format_number(value);
+        self.assign_text(text);
     }
 
     fn format_text(&self, text: String) -> String {
@@ -146,18 +163,17 @@ impl Label {
     }
 
     fn format_number(&self, value: f64) -> String {
+        // 显式格式带精度时以它为准；格式无精度线索时退到作者文本线索，
+        // 两者都没有则用最短往返表示，绝不静默截断到一位小数。
         let decimals = self
             .format
             .as_deref()
             .and_then(decimal_places)
-            .unwrap_or_else(|| {
-                if value.fract().abs() < f64::EPSILON {
-                    0
-                } else {
-                    1
-                }
-            });
-        format!("{value:.decimals$}")
+            .or(self.inferred_decimals);
+        match decimals {
+            Some(decimals) => format!("{value:.decimals$}"),
+            None => format!("{value}"),
+        }
     }
 
     /// 返回当前已解析的视觉样式。
@@ -232,6 +248,25 @@ impl Label {
 
 pub(crate) fn decimal_places(format: &str) -> Option<usize> {
     eui_declarative::label_format_precision(format)
+}
+
+/// 从作者写入的纯十进制数字文本推断小数位：`1.00` → 2，`.5` → 1。
+/// 整数文本（`16`）、科学计数法与非数字文本不构成线索，返回 `None`，
+/// 这样后续数字刷新走最短往返表示而不是被粘成零位小数。
+fn inferred_decimals(text: &str) -> Option<usize> {
+    let text = text.trim();
+    let digits = text.strip_prefix(['-', '+']).unwrap_or(text);
+    let (integer, fraction) = digits.split_once('.')?;
+    if fraction.is_empty()
+        || fraction.len() > u16::MAX as usize
+        || !fraction.bytes().all(|byte| byte.is_ascii_digit())
+        || !integer.bytes().all(|byte| byte.is_ascii_digit())
+        || (integer.is_empty() && fraction.is_empty())
+    {
+        return None;
+    }
+    text.parse::<f64>().ok().filter(|value| value.is_finite())?;
+    Some(fraction.len())
 }
 
 impl Widget for Label {
@@ -484,13 +519,60 @@ mod tests {
         assert_eq!(label.text(), "1.00");
         label.set_text("16.00");
         assert_eq!(label.text(), "16.00");
+        // 作者文本带两位小数，数字刷新保留两位，不再静默截断成一位。
         label.set_numeric_value(12.345);
-        assert_eq!(label.text(), "12.3");
+        assert_eq!(label.text(), "12.35");
         label.set_format("0.00");
         label.set_text("12.345");
         assert_eq!(label.text(), "12.35");
         label.set_text("rpm");
         assert_eq!(label.text(), "rpm");
+    }
+
+    #[test]
+    fn numeric_refresh_keeps_author_decimal_places() {
+        let mut label = Label::new("1.00");
+        label.set_numeric_value(1.0);
+        assert_eq!(label.text(), "1.00");
+        label.set_numeric_value(2.5);
+        assert_eq!(label.text(), "2.50");
+        // 作者改写小数位后，线索随之更新。
+        label.set_text("0.000");
+        label.set_numeric_value(2.5);
+        assert_eq!(label.text(), "2.500");
+        // 克隆保留线索（声明式重建走构造路径，同样由作者文本推断）。
+        let mut cloned = label.clone();
+        cloned.set_numeric_value(3.0);
+        assert_eq!(cloned.text(), "3.000");
+    }
+
+    #[test]
+    fn numeric_refresh_without_format_clue_does_not_truncate() {
+        let mut label = Label::new("rpm");
+        label.set_numeric_value(12.345);
+        assert_eq!(label.text(), "12.345");
+        // 刷新结果不反过来成为线索：下一次整数值不被粘成三位小数。
+        label.set_numeric_value(1.0);
+        assert_eq!(label.text(), "1");
+        // 整数作者文本同样不构成零位小数线索。
+        label.set_text("16");
+        label.set_numeric_value(12.345);
+        assert_eq!(label.text(), "12.345");
+        // 改成非数字文本清除旧线索。
+        label.set_text("1.00");
+        label.set_text("rpm");
+        label.set_numeric_value(2.5);
+        assert_eq!(label.text(), "2.5");
+    }
+
+    #[test]
+    fn explicit_format_overrides_author_decimal_places() {
+        let mut label = Label::new("1.000");
+        label.set_format("%.2f");
+        label.set_numeric_value(2.5);
+        assert_eq!(label.text(), "2.50");
+        label.set_text("12.345");
+        assert_eq!(label.text(), "12.35");
     }
 
     #[test]

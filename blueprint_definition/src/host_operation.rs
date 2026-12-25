@@ -29,6 +29,10 @@ pub enum HostOperation {
     UiPlotFit,
     UiPlotSetCurveVisible,
     UiPlotSetAnnotations,
+    UiPlotUpsertPoint,
+    UiPlotUpsertLine,
+    UiPlotRemoveAnnotation,
+    UiPlotClearAnnotations,
     UiPlotAppendTracePoint,
     UiPlotClearTrace,
     SceneLoad,
@@ -280,7 +284,7 @@ impl HostOperation {
 }
 
 impl HostOperation {
-    pub const ALL: [Self; 185] = [
+    pub const ALL: [Self; 189] = [
         Self::BlueprintCreate,
         Self::BlueprintStart,
         Self::BlueprintClose,
@@ -307,6 +311,10 @@ impl HostOperation {
         Self::UiPlotFit,
         Self::UiPlotSetCurveVisible,
         Self::UiPlotSetAnnotations,
+        Self::UiPlotUpsertPoint,
+        Self::UiPlotUpsertLine,
+        Self::UiPlotRemoveAnnotation,
+        Self::UiPlotClearAnnotations,
         Self::UiPlotAppendTracePoint,
         Self::UiPlotClearTrace,
         Self::SceneLoad,
@@ -504,6 +512,10 @@ impl HostOperation {
                 | Self::UiPlotFit
                 | Self::UiPlotSetCurveVisible
                 | Self::UiPlotSetAnnotations
+                | Self::UiPlotUpsertPoint
+                | Self::UiPlotUpsertLine
+                | Self::UiPlotRemoveAnnotation
+                | Self::UiPlotClearAnnotations
                 | Self::UiPlotAppendTracePoint
                 | Self::UiPlotClearTrace
         )
@@ -536,6 +548,10 @@ impl HostOperation {
             Self::UiPlotFit => "plot.fit",
             Self::UiPlotSetCurveVisible => "plot.set_curve_visible",
             Self::UiPlotSetAnnotations => "plot.set_annotations",
+            Self::UiPlotUpsertPoint => "plot.upsert_point",
+            Self::UiPlotUpsertLine => "plot.upsert_line",
+            Self::UiPlotRemoveAnnotation => "plot.remove_annotation",
+            Self::UiPlotClearAnnotations => "plot.clear_annotations",
             Self::UiPlotAppendTracePoint => "plot.append_trace_point",
             Self::UiPlotClearTrace => "plot.clear_trace",
             Self::SceneLoad => "scene.load",

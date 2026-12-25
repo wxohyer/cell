@@ -46,6 +46,7 @@ pub(super) struct PlotState {
     curves: BTreeMap<PlotSeriesId, Curve>,
     static_annotations: Vec<display::Annotation>,
     annotations: Vec<display::Annotation>,
+    named_annotations: BTreeMap<String, display::Annotation>,
     annotations_pending: bool,
     traces: BTreeMap<PlotSeriesId, Trace>,
     dirty: bool,
@@ -119,6 +120,10 @@ pub(super) fn supports(operation: HostOperation) -> bool {
             | HostOperation::UiPlotFit
             | HostOperation::UiPlotSetCurveVisible
             | HostOperation::UiPlotSetAnnotations
+            | HostOperation::UiPlotUpsertPoint
+            | HostOperation::UiPlotUpsertLine
+            | HostOperation::UiPlotRemoveAnnotation
+            | HostOperation::UiPlotClearAnnotations
             | HostOperation::UiPlotAppendTracePoint
             | HostOperation::UiPlotClearTrace
     )
@@ -167,6 +172,7 @@ impl PlotState {
                 .collect(),
             static_annotations,
             annotations: Vec::new(),
+            named_annotations: BTreeMap::new(),
             annotations_pending: false,
             traces: BTreeMap::new(),
             dirty: true,
@@ -362,7 +368,7 @@ impl RuntimeUiHost {
                         f64::INFINITY,
                         f64::NEG_INFINITY,
                     ];
-                    for item in &p.annotations {
+                    for item in p.annotations.iter().chain(p.named_annotations.values()) {
                         let point = match item {
                             display::Annotation::Point { position, .. } => *position,
                             display::Annotation::Vertical { x, .. } => PlotPoint::new(
@@ -426,6 +432,104 @@ impl RuntimeUiHost {
                 p.annotations_pending = expected == 0;
                 p.dirty = true;
                 return Ok(boolean(true));
+            }
+            HostOperation::UiPlotUpsertPoint => {
+                let (Value::Text(id) | Value::Str(id)) = args.get("id").ok_or(RuntimeUiHostError::InvalidValue)? else {
+                    return invalid();
+                };
+                let (Value::Text(label) | Value::Str(label)) = args.get("label").ok_or(RuntimeUiHostError::InvalidValue)? else {
+                    return invalid();
+                };
+                let x = number(args, "x")?;
+                let y = number(args, "y")?;
+                let Value::Color(c) = args.get("color").ok_or(RuntimeUiHostError::InvalidValue)? else {
+                    return invalid();
+                };
+                if id.is_empty()
+                    || id.len() > 128
+                    || label.len() > 256
+                    || x.abs() > 1e150
+                    || y.abs() > 1e150
+                    || c.iter().any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
+                {
+                    return invalid();
+                }
+                if !p.named_annotations.contains_key(id.as_str()) && p.named_annotations.len() >= 64
+                {
+                    return Err(RuntimeUiHostError::Budget);
+                }
+                p.named_annotations.insert(
+                    id.clone(),
+                    display::Annotation::Point {
+                        position: PlotPoint::new(x, y),
+                        label: label.clone(),
+                        color: color(*c),
+                    },
+                );
+                p.dirty = true;
+                return Ok(boolean(true));
+            }
+            HostOperation::UiPlotUpsertLine => {
+                let (Value::Text(id) | Value::Str(id)) = args.get("id").ok_or(RuntimeUiHostError::InvalidValue)? else {
+                    return invalid();
+                };
+                let (Value::Text(label) | Value::Str(label)) = args.get("label").ok_or(RuntimeUiHostError::InvalidValue)? else {
+                    return invalid();
+                };
+                let Value::Bool(vertical) = args.get("vertical").ok_or(RuntimeUiHostError::InvalidValue)? else {
+                    return invalid();
+                };
+                let v = number(args, "value")?;
+                let Value::Color(c) = args.get("color").ok_or(RuntimeUiHostError::InvalidValue)? else {
+                    return invalid();
+                };
+                if id.is_empty()
+                    || id.len() > 128
+                    || label.len() > 256
+                    || v.abs() > 1e150
+                    || c.iter().any(|f| !f.is_finite() || !(0.0..=1.0).contains(f))
+                {
+                    return invalid();
+                }
+                if !p.named_annotations.contains_key(id.as_str()) && p.named_annotations.len() >= 64
+                {
+                    return Err(RuntimeUiHostError::Budget);
+                }
+                let ann = if *vertical {
+                    display::Annotation::Vertical {
+                        x: v,
+                        label: label.clone(),
+                        color: color(*c),
+                    }
+                } else {
+                    display::Annotation::Horizontal {
+                        y: v,
+                        label: label.clone(),
+                        color: color(*c),
+                    }
+                };
+                p.named_annotations.insert(id.clone(), ann);
+                p.dirty = true;
+                return Ok(boolean(true));
+            }
+            HostOperation::UiPlotRemoveAnnotation => {
+                let (Value::Text(id) | Value::Str(id)) = args.get("id").ok_or(RuntimeUiHostError::InvalidValue)? else {
+                    return invalid();
+                };
+                let removed = p.named_annotations.remove(id.as_str()).is_some();
+                if removed {
+                    p.dirty = true;
+                }
+                return Ok(HostValues::from([("removed".into(), Value::Bool(removed))]));
+            }
+            HostOperation::UiPlotClearAnnotations => {
+                let cleared = !p.named_annotations.is_empty() || !p.annotations.is_empty();
+                p.named_annotations.clear();
+                p.annotations.clear();
+                if cleared {
+                    p.dirty = true;
+                }
+                return Ok(HostValues::from([("cleared".into(), Value::Bool(cleared))]));
             }
             HostOperation::UiPlotAppendTracePoint => {
                 let series: PlotSeriesId = name(args, "trace")?
@@ -866,6 +970,7 @@ impl RuntimeUiHost {
                         .any(|c| c.visible && matches!(c.status, display::Status::Sampling));
                     let mut items = p.static_annotations.clone();
                     items.extend(p.annotations.iter().cloned());
+                    items.extend(p.named_annotations.values().cloned());
                     record
                         .driver
                         .project_plot(*node, |w| {

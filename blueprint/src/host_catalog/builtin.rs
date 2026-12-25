@@ -221,6 +221,36 @@ fn operation_view(
             ],
             &[param("accepted", Existing(&ValueType::Bool), None)],
         ),
+        UiPlotUpsertPoint => (
+            &[
+                widget(),
+                param("id", Existing(&ValueType::Text), None),
+                param("x", Existing(&ValueType::Float), None),
+                param("y", Existing(&ValueType::Float), None),
+                param("label", Existing(&ValueType::Text), None),
+                param("color", Existing(&ValueType::Color), None),
+            ],
+            &[param("accepted", Existing(&ValueType::Bool), None)],
+        ),
+        UiPlotUpsertLine => (
+            &[
+                widget(),
+                param("id", Existing(&ValueType::Text), None),
+                param("vertical", Existing(&ValueType::Bool), None),
+                param("value", Existing(&ValueType::Float), None),
+                param("label", Existing(&ValueType::Text), None),
+                param("color", Existing(&ValueType::Color), None),
+            ],
+            &[param("accepted", Existing(&ValueType::Bool), None)],
+        ),
+        UiPlotRemoveAnnotation => (
+            &[widget(), param("id", Existing(&ValueType::Text), None)],
+            &[param("removed", Existing(&ValueType::Bool), None)],
+        ),
+        UiPlotClearAnnotations => (
+            &[widget()],
+            &[param("cleared", Existing(&ValueType::Bool), None)],
+        ),
         UiPlotAppendTracePoint => (
             &[
                 widget(),

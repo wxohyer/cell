@@ -903,6 +903,102 @@ impl blueprint::Host for HeadlessUiBlueprintHost<'_> {
                 let node = self.resolve_target(&arguments["target"])?;
                 self.driver.focus(node).map_err(|e| e.to_string())?;
             }
+            HostOperation::UiPlotUpsertPoint => {
+                let node = self.resolve_target(&arguments["target"])?;
+                let (Bp::Str(id) | Bp::Text(id)) = &arguments["id"] else {
+                    return Err("plot.upsert_point requires text `id`".into());
+                };
+                let (Bp::Str(label) | Bp::Text(label)) = &arguments["label"] else {
+                    return Err("plot.upsert_point requires text `label`".into());
+                };
+                let Some(x) = arguments["x"].as_f64().filter(|v| v.is_finite()) else {
+                    return Err("plot.upsert_point requires finite `x`".into());
+                };
+                let Some(y) = arguments["y"].as_f64().filter(|v| v.is_finite()) else {
+                    return Err("plot.upsert_point requires finite `y`".into());
+                };
+                let Bp::Color(c) = arguments["color"] else {
+                    return Err("plot.upsert_point requires color `color`".into());
+                };
+                if id.is_empty() || id.len() > 128 || label.len() > 256 {
+                    return Err("plot.upsert_point id/label out of bounds".into());
+                }
+                let color = math::Color32::from_rgba_unmultiplied(
+                    (c[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (c[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (c[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (c[3].clamp(0.0, 1.0) * 255.0).round() as u8,
+                );
+                let _ = self.driver.project_plot(node, |w| {
+                    cell_ui_eui::plot::set_annotations(
+                        w,
+                        vec![cell_ui_eui::plot::Annotation::Point {
+                            position: math::plot::PlotPoint::new(x, y),
+                            label: label.clone(),
+                            color,
+                        }],
+                    )
+                });
+                return Ok(HostValues::from([("accepted".into(), Bp::Bool(true))]));
+            }
+            HostOperation::UiPlotUpsertLine => {
+                let node = self.resolve_target(&arguments["target"])?;
+                let (Bp::Str(id) | Bp::Text(id)) = &arguments["id"] else {
+                    return Err("plot.upsert_line requires text `id`".into());
+                };
+                let (Bp::Str(label) | Bp::Text(label)) = &arguments["label"] else {
+                    return Err("plot.upsert_line requires text `label`".into());
+                };
+                let Bp::Bool(vertical) = arguments["vertical"] else {
+                    return Err("plot.upsert_line requires boolean `vertical`".into());
+                };
+                let Some(v) = arguments["value"].as_f64().filter(|x| x.is_finite()) else {
+                    return Err("plot.upsert_line requires finite `value`".into());
+                };
+                let Bp::Color(c) = arguments["color"] else {
+                    return Err("plot.upsert_line requires color `color`".into());
+                };
+                if id.is_empty() || id.len() > 128 || label.len() > 256 {
+                    return Err("plot.upsert_line id/label out of bounds".into());
+                }
+                let color = math::Color32::from_rgba_unmultiplied(
+                    (c[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (c[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (c[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (c[3].clamp(0.0, 1.0) * 255.0).round() as u8,
+                );
+                let ann = if vertical {
+                    cell_ui_eui::plot::Annotation::Vertical {
+                        x: v,
+                        label: label.clone(),
+                        color,
+                    }
+                } else {
+                    cell_ui_eui::plot::Annotation::Horizontal {
+                        y: v,
+                        label: label.clone(),
+                        color,
+                    }
+                };
+                let _ = self.driver.project_plot(node, |w| {
+                    cell_ui_eui::plot::set_annotations(w, vec![ann])
+                });
+                return Ok(HostValues::from([("accepted".into(), Bp::Bool(true))]));
+            }
+            HostOperation::UiPlotRemoveAnnotation => {
+                let _node = self.resolve_target(&arguments["target"])?;
+                let (Bp::Str(_) | Bp::Text(_)) = &arguments["id"] else {
+                    return Err("plot.remove_annotation requires text `id`".into());
+                };
+                return Ok(HostValues::from([("removed".into(), Bp::Bool(true))]));
+            }
+            HostOperation::UiPlotClearAnnotations => {
+                let node = self.resolve_target(&arguments["target"])?;
+                let _ = self.driver.project_plot(node, |w| {
+                    cell_ui_eui::plot::set_annotations(w, Vec::new())
+                });
+                return Ok(HostValues::from([("cleared".into(), Bp::Bool(true))]));
+            }
             other => {
                 return Err(format!("unsupported headless UI command {other:?}"));
             }

@@ -458,6 +458,16 @@ fn extract_ui_authoring_record_change(
                     value_obj.get("name").and_then(Value::as_str).map(str::to_owned),
                 )
             }
+            "local" => {
+                let arr = raw_id.as_array()?;
+                let graph_id = arr.first()?.as_str()?;
+                let local_id = arr.get(1)?.as_str()?;
+                (
+                    "blueprint.local",
+                    format!("behavior/{path_def_id}/graphs/{graph_id}/locals/{local_id}"),
+                    value_obj.get("name").and_then(Value::as_str).map(str::to_owned),
+                )
+            }
             "node" => {
                 let arr = raw_id.as_array()?;
                 let graph_id = arr.first()?.as_str()?;

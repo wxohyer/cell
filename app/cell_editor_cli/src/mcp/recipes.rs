@@ -190,7 +190,7 @@ pub(super) fn quickstart_recipes_value() -> Value {
     });
 
     let document_diff = json!({
-        "notes": "Read only incremental changes since a known document revision watermark instead of re-scanning the entire document with agent.query. Optionally pass `intent` (wiring|layout|rendering|inspect) and `projection` (minimal|standard|bounds).",
+        "notes": "Read only incremental changes since a known document revision watermark within the active MCP session (256 revisions / 32 MiB in-memory window; cold reopen resets floor to the current revision). Optionally pass `intent` (wiring|layout|rendering|inspect) and `projection` (minimal|standard|bounds).",
         "tool": "document.diff",
         "arguments": {
             "asset": "asset:<uuid>",
@@ -383,7 +383,7 @@ pub(super) fn quickstart_recipes_value() -> Value {
     });
 
     let headless_ui_preview = json!({
-        "notes": "Render any {\"custom\": \"ui\"} asset completely offscreen via CPU rasterizer (no GUI/GPU required). Returns an MCP image/png content block, optional PNG file at output_path, and per-widget layout bounds.",
+        "notes": "Render any {\"custom\": \"ui\"} asset completely offscreen via CPU rasterizer (no GUI/GPU required). Returns an MCP image/png content block, optional PNG file at output_path, and per-widget layout bounds. Note: full headless runtime stress tests (`session serve` / `run start`) require building `cell_editor_cli` with `--features runtime`.",
         "tool": "preview.screenshot",
         "arguments": {
             "asset": "asset:<uuid>",

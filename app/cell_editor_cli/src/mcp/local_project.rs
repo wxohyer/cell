@@ -541,7 +541,7 @@ impl McpBackend for LocalProjectMcpBackend {
             {
                 let mut tree_tool = tool_spec(
                     "document.tree_summary",
-                    "Read L1 compact document tree summary (id/author_name/kind/parent_id/children_count + 64-char text preview + revision watermark for document.diff).",
+                    "Read L1 compact document tree summary (id/author_name/kind/parent_id/children_count + 64-char text preview + revision watermark for document.diff). Returns up to `max_nodes` (default 256, max 1024); check `truncated` and use `agent.query` with `query.scope` / `query.kinds` for larger graphs or pin inspection.",
                     json!({}),
                     &[],
                     true,
@@ -572,7 +572,7 @@ impl McpBackend for LocalProjectMcpBackend {
             {
                 let mut diff_tool = tool_spec(
                     "document.diff",
-                    "Read incremental document changes since a saved `since_revision` watermark with optional task `intent` and `fields` filtering (Projection x Diff). Returns explicit `revision_too_old` if evicted.",
+                    "Read incremental document changes since a saved `since_revision` watermark with optional task `intent` and `fields` filtering (Projection x Diff). Tracks an in-memory rolling window (256 revisions / 32 MiB) within the active MCP session; cold reopen resets the window floor to the current revision and returns `revision_too_old` for earlier watermarks.",
                     json!({}),
                     &[],
                     true,

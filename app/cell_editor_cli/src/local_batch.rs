@@ -3158,6 +3158,22 @@ fn collect_raw_ui_embedded_blueprint_members(
                         .unwrap_or(id)
                         .to_owned(),
                 }),
+                "local" => raw_id.as_array().and_then(|arr| {
+                    let graph_id = arr.first()?.as_str()?;
+                    let local_id = arr.get(1)?.as_str()?;
+                    let label = value_obj
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or(local_id)
+                        .to_owned();
+                    Some(RawUiEmbeddedBlueprintMember {
+                        sem_kind: "blueprint.local",
+                        member_kind: "locals",
+                        graph_id: Some(graph_id.to_owned()),
+                        member_id: local_id.to_owned(),
+                        label,
+                    })
+                }),
                 "node" => raw_id.as_array().and_then(|arr| {
                     let graph_id = arr.first()?.as_str()?;
                     let node_id = arr.get(1)?.as_str()?;
@@ -3198,8 +3214,8 @@ fn extract_blueprint_authoring_created_members(
         };
         let sem_path = if let Some(graph_id) = member.graph_id.as_deref() {
             format!(
-                "behavior/{def_id}/graphs/{graph_id}/nodes/{}",
-                member.member_id
+                "behavior/{def_id}/graphs/{graph_id}/{}/{}",
+                member.member_kind, member.member_id
             )
         } else {
             format!("behavior/{def_id}/{}/{}", member.member_kind, member.member_id)
@@ -3298,8 +3314,8 @@ async fn enrich_created_blueprint_members(
                     .unwrap_or(def_id);
                 let sem_path = if let Some(graph_id) = member.graph_id.as_deref() {
                     format!(
-                        "behavior/{effective_def_id}/graphs/{graph_id}/nodes/{}",
-                        member.member_id
+                        "behavior/{effective_def_id}/graphs/{graph_id}/{}/{}",
+                        member.member_kind, member.member_id
                     )
                 } else {
                     format!(
@@ -3386,7 +3402,7 @@ fn parent_node_ref_from_pin_ref(pin_ref: &SemanticRef) -> Option<SemanticRef> {
     let SemanticIdentity::DocumentPath { document, path } = &pin_ref.identity else {
         return None;
     };
-    let (node_path, _) = path.as_str().rsplit_once("/pins/")?;
+    let (node_path, _) = path.as_str().rsplit_once("/pin/")?;
     let kind = SemanticName::new("blueprint.node").ok()?;
     let parsed_path = SemanticPath::new(node_path).ok()?;
     Some(SemanticRef::document_path(kind, *document, parsed_path))
@@ -3435,6 +3451,50 @@ async fn enrich_affected_blueprint_node_pins(
     pins_by_node
 }
 
+fn parent_graph_ref_from_node_ref(node_ref: &SemanticRef) -> Option<SemanticRef> {
+    let SemanticIdentity::DocumentPath { document, path } = &node_ref.identity else {
+        return None;
+    };
+    let (graph_path, _) = path.as_str().rsplit_once("/nodes/")?;
+    let kind = SemanticName::new("blueprint.graph").ok()?;
+    let parsed_path = SemanticPath::new(graph_path).ok()?;
+    Some(SemanticRef::document_path(kind, *document, parsed_path))
+}
+
+fn pin_node_to_json(pin: &SemanticNode) -> Value {
+    let mut obj = Map::new();
+    obj.insert("id".into(), json!(semantic_ref_id_string(&pin.reference)));
+    obj.insert("ref".into(), json!(pin.reference));
+    obj.insert("label".into(), json!(pin.label));
+    if let Some(dir) = semantic_prop_text(pin, "blueprint.port_direction") {
+        obj.insert("direction".into(), json!(dir));
+    }
+    if let Some(key) = semantic_prop_text(pin, "blueprint.port_key") {
+        obj.insert("port_key".into(), json!(key));
+        obj.insert("name".into(), json!(key));
+    }
+    if let Some(ty) = semantic_prop_text(pin, "blueprint.port_type") {
+        let wire_ty = cell_editor_host::automation::agent_discovery::canonical_wire_type_name(ty);
+        obj.insert("type".into(), json!(wire_ty));
+        obj.insert("wire_type".into(), json!(wire_ty));
+    }
+    Value::Object(obj)
+}
+
+fn sort_pins_deterministically(pins: &mut [Value]) {
+    pins.sort_by(|a, b| {
+        let ka = (
+            a.get("direction").and_then(Value::as_str).unwrap_or(""),
+            a.get("port_key").and_then(Value::as_str).unwrap_or(""),
+        );
+        let kb = (
+            b.get("direction").and_then(Value::as_str).unwrap_or(""),
+            b.get("port_key").and_then(Value::as_str).unwrap_or(""),
+        );
+        ka.cmp(&kb)
+    });
+}
+
 async fn fetch_pins_for_blueprint_nodes(
     session: &ProjectDocumentProjectHandle,
     asset: AssetId,
@@ -3442,7 +3502,80 @@ async fn fetch_pins_for_blueprint_nodes(
     node_refs: &[SemanticRef],
 ) -> BTreeMap<String, Vec<Value>> {
     let mut pins_by_node: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    if node_refs.is_empty() {
+        return pins_by_node;
+    }
+
+    // Note: pin SemanticNode.kind is type-specific (e.g. blueprint.pin.flow/data),
+    // while pin.reference.kind is always "blueprint.pin", so keep `kinds` empty and
+    // filter by `reference.kind == "blueprint.pin"`.
+    // Group lookups by parent graph so a batch creating/updating N nodes in the same graph
+    // issues 1 graph-scoped query per graph instead of N full-document snapshot rebuilds.
+    let mut by_graph: BTreeMap<String, (SemanticRef, BTreeSet<String>)> = BTreeMap::new();
+    let mut ungrouped: Vec<&SemanticRef> = Vec::new();
     for node_ref in node_refs {
+        if let Some(graph_ref) = parent_graph_ref_from_node_ref(node_ref) {
+            let gid = semantic_ref_id_string(&graph_ref);
+            by_graph
+                .entry(gid)
+                .or_insert_with(|| (graph_ref, BTreeSet::new()))
+                .1
+                .insert(semantic_ref_id_string(node_ref));
+        } else {
+            ungrouped.push(node_ref);
+        }
+    }
+
+    for (_, (graph_ref, wanted_ids)) in by_graph {
+        // Single-node requests keep the narrowest node scope.
+        let scope = if wanted_ids.len() == 1 {
+            let target_id = wanted_ids.iter().next().expect("single wanted id");
+            node_refs
+                .iter()
+                .find(|r| &semantic_ref_id_string(r) == target_id)
+                .cloned()
+                .unwrap_or(graph_ref)
+        } else {
+            graph_ref
+        };
+        let mut cursor: Option<String> = None;
+        for _ in 0..8 {
+            let query = ProjectDomainQuery {
+                schema_version: SEMANTIC_SCHEMA_VERSION,
+                asset,
+                query: SemanticQuery {
+                    scope: Some(scope.clone()),
+                    kinds: BTreeSet::new(),
+                    include_descendants: true,
+                    cursor: cursor.clone(),
+                    limit: Some(if wanted_ids.len() == 1 { 128 } else { 4096 }),
+                },
+            };
+            let Ok(view) = session.query_document(baseline, query).await else {
+                break;
+            };
+            for pin in &view.snapshot.nodes {
+                if pin.reference.kind.as_str() != "blueprint.pin" {
+                    continue;
+                }
+                if let Some(parent_ref) = parent_node_ref_from_pin_ref(&pin.reference) {
+                    let parent_id = semantic_ref_id_string(&parent_ref);
+                    if wanted_ids.contains(&parent_id) {
+                        pins_by_node
+                            .entry(parent_id)
+                            .or_default()
+                            .push(pin_node_to_json(pin));
+                    }
+                }
+            }
+            match view.snapshot.next_cursor {
+                Some(next) if wanted_ids.len() > 1 => cursor = Some(next),
+                _ => break,
+            }
+        }
+    }
+
+    for node_ref in ungrouped {
         let query = ProjectDomainQuery {
             schema_version: SEMANTIC_SCHEMA_VERSION,
             asset,
@@ -3457,47 +3590,20 @@ async fn fetch_pins_for_blueprint_nodes(
         let Ok(view) = session.query_document(baseline, query).await else {
             continue;
         };
-        let mut pins: Vec<Value> = view
+        let pins: Vec<Value> = view
             .snapshot
             .nodes
             .iter()
             .filter(|n| n.reference.kind.as_str() == "blueprint.pin")
-            .map(|pin| {
-                let mut obj = Map::new();
-                obj.insert("id".into(), json!(semantic_ref_id_string(&pin.reference)));
-                obj.insert("ref".into(), json!(pin.reference));
-                obj.insert("label".into(), json!(pin.label));
-                if let Some(dir) = semantic_prop_text(pin, "blueprint.port_direction") {
-                    obj.insert("direction".into(), json!(dir));
-                }
-                if let Some(key) = semantic_prop_text(pin, "blueprint.port_key") {
-                    obj.insert("port_key".into(), json!(key));
-                    obj.insert("name".into(), json!(key));
-                }
-                if let Some(ty) = semantic_prop_text(pin, "blueprint.port_type") {
-                    let wire_ty =
-                        cell_editor_host::automation::agent_discovery::canonical_wire_type_name(ty);
-                    obj.insert("type".into(), json!(wire_ty));
-                    obj.insert("wire_type".into(), json!(wire_ty));
-                }
-                Value::Object(obj)
-            })
+            .map(pin_node_to_json)
             .collect();
-        // Sort pins deterministically by (direction, port_key) so inputs/outputs are readable.
-        pins.sort_by(|a, b| {
-            let ka = (
-                a.get("direction").and_then(Value::as_str).unwrap_or(""),
-                a.get("port_key").and_then(Value::as_str).unwrap_or(""),
-            );
-            let kb = (
-                b.get("direction").and_then(Value::as_str).unwrap_or(""),
-                b.get("port_key").and_then(Value::as_str).unwrap_or(""),
-            );
-            ka.cmp(&kb)
-        });
         if !pins.is_empty() {
             pins_by_node.insert(semantic_ref_id_string(node_ref), pins);
         }
+    }
+
+    for pins in pins_by_node.values_mut() {
+        sort_pins_deterministically(pins);
     }
     pins_by_node
 }

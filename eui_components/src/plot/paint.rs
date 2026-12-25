@@ -401,13 +401,7 @@ impl Plot {
                 secondary_width
             });
             let curve = s.display_curve(y_span);
-            if is_primary
-                && !curve.segments.is_empty()
-                && curve
-                    .segments
-                    .iter()
-                    .all(|seg| seg.len() < 2 || morph::is_monotonic_x(seg))
-            {
+            if should_emit_area_fill(is_primary, s.line_style, &curve.segments) {
                 // 将所有有效有限点（含 FunctionSampler 视口外裁剪留下的单点）合并为连续的
                 // x 单调填充序列，仅在异侧渐近线跳变或大定义域缺口处断开，彻底消除竖向黑条断缝。
                 for run in unified_area_fill_runs(&curve.segments, rect, self.view) {
@@ -895,6 +889,19 @@ fn dashed_line(r: &mut Renderer, a: Vec2, b: Vec2, color: Color32) {
     }
 }
 
+fn should_emit_area_fill(
+    is_primary: bool,
+    line_style: PlotLineStyle,
+    segments: &[Vec<PlotPoint>],
+) -> bool {
+    is_primary
+        && matches!(line_style, PlotLineStyle::Solid)
+        && !segments.is_empty()
+        && segments
+            .iter()
+            .all(|seg| seg.len() < 2 || morph::is_monotonic_x(seg))
+}
+
 /// 将 x 单调主曲线的所有有效有限点（包括 FunctionSampler 视口外裁剪产生的单点极值）
 /// 合并为连续填充段，仅在异侧渐近线跳变或内部定义域大缺口处断开，避免任何竖向黑条断缝。
 fn unified_area_fill_runs(
@@ -1352,6 +1359,10 @@ fn area_fill_only_for_monotonic_function_curves() {
         PlotPoint::new(-1., 0.),
     ];
     assert!(!morph::is_monotonic_x(&circle));
+    assert!(should_emit_area_fill(true, PlotLineStyle::Solid, &[f.to_vec()]));
+    assert!(!should_emit_area_fill(true, PlotLineStyle::Dashed, &[f.to_vec()]));
+    assert!(!should_emit_area_fill(true, PlotLineStyle::Dotted, &[f.to_vec()]));
+    assert!(!should_emit_area_fill(false, PlotLineStyle::Solid, &[f.to_vec()]));
 }
 
 #[test]

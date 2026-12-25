@@ -616,6 +616,55 @@ fn recipes_quickstart_full_e2e_replay() {
                 .is_some_and(|p| p.iter().any(|pin| pin["port_key"] == "out")),
             "blueprint.symbol rebind must echo updated pins in affected[]: {affected_node}"
         );
+
+        // Verify `behavior.local_create` echoes created blueprint.local directly in created[].
+        let local_res = call_tool_ok(
+            &mut rw,
+            "command.execute",
+            json!({
+                "expected_revision": project_rev,
+                "command_id": format!("projectcmd:{}", uuid::Uuid::new_v4()),
+                "command": {
+                    "command": "apply_semantic_action",
+                    "asset": ui_asset,
+                    "request": {
+                        "request_id": format!("semreq:{}", uuid::Uuid::new_v4()),
+                        "target": {
+                            "kind": "blueprint.graph",
+                            "identity": {
+                                "identity": "document_path",
+                                "document": ui_doc_uuid,
+                                "path": format!("behavior/{def_id}/graphs/{handler_graph_id}")
+                            }
+                        },
+                        "operation": "behavior.local_create",
+                        "arguments": {
+                            "behavior.name": {"kind": "text", "value": "tmp_snapshot"},
+                            "behavior.type": {"kind": "text", "value": "number"},
+                            "behavior.value": {
+                                "kind": "object",
+                                "value": {
+                                    "behavior.kind": {"kind": "text", "value": "number"},
+                                    "behavior.value": {"kind": "number", "value": 0.0}
+                                }
+                            }
+                        },
+                        "expected_revision": doc_rev,
+                        "dry_run": false
+                    }
+                }
+            }),
+        );
+        project_rev = local_res["project_revision"].as_u64().unwrap();
+        doc_rev = local_res["document_revision"].as_u64().unwrap();
+        let created_local = local_res["created"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["kind"] == "blueprint.local")
+            .expect("behavior.local_create must echo blueprint.local in created[]");
+        assert_eq!(created_local["author_name"], "tmp_snapshot");
+
         replayed_keys.insert("node_create_and_bind_variable".into());
     }
 

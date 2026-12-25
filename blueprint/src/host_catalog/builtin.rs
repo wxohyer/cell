@@ -287,6 +287,18 @@ fn operation_view(
             &[widget(), param("value", Existing(&ValueType::Bool), None)],
             &[],
         ),
+        UiSetClass => (
+            &[widget(), param("class", Existing(&ValueType::Text), None)],
+            &[],
+        ),
+        UiToggleClass => (
+            &[
+                widget(),
+                param("class", Existing(&ValueType::Text), None),
+                param("active", Existing(&ValueType::Bool), None),
+            ],
+            &[],
+        ),
         UiFocus => (&[widget()], &[]),
         SceneLoad | SceneReplace => (
             &[resource()],

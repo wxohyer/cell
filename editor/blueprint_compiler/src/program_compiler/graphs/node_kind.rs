@@ -185,6 +185,12 @@ pub(super) fn lower(
         (NodeTemplate::Subtract, _) => NodeKind::Subtract,
         (NodeTemplate::Divide, _) => NodeKind::Divide,
         (NodeTemplate::Not, _) => NodeKind::Not,
+        (NodeTemplate::And, _) => NodeKind::And,
+        (NodeTemplate::Or, _) => NodeKind::Or,
+        (NodeTemplate::NearlyEqual, _) => NodeKind::NearlyEqual,
+        (NodeTemplate::Clamp, _) => NodeKind::Clamp,
+        (NodeTemplate::Select, _) => NodeKind::Select,
+        (NodeTemplate::SelectInt, _) => NodeKind::SelectInt,
         (NodeTemplate::Compare, NodeProperty::Comparison(mode)) => {
             NodeKind::Compare { mode: *mode }
         }

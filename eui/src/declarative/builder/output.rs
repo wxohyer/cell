@@ -105,6 +105,7 @@ pub(super) struct ThemeStyleBinding {
     pub(super) sources: BTreeMap<String, StyleSource>,
     pub(super) adapter: Option<WidgetStyleAdapter>,
     pub(super) tag: String,
+    pub(super) base_attributes: BTreeMap<String, String>,
     pub(super) state: Option<Box<dyn std::any::Any>>,
 }
 
@@ -325,6 +326,65 @@ impl BuildOutput {
             }
         }
         self.apply_slot_styles(scene, prepared.slots);
+    }
+
+    /// 返回控件当前的声明式 `class` 属性值（若存在）。
+    pub fn widget_classes(&self, widget_id: WidgetId) -> Option<&str> {
+        self.style_bindings
+            .get(&widget_id)
+            .and_then(|binding| binding.base_attributes.get("class"))
+            .map(String::as_str)
+    }
+
+    /// 在不重建控件树、不丢失焦点与指针捕获的前提下，按新 `class` 列表重新解析
+    /// `StyleSheet` 并原地刷新目标控件视觉样式。
+    pub fn restyle_widget_classes(
+        &mut self,
+        scene: &mut UiScene,
+        widget_id: WidgetId,
+        stylesheet: &crate::declarative::StyleSheet,
+        theme: &Theme,
+        classes: &str,
+    ) -> Result<bool, DeclarativeError> {
+        let Some(binding) = self.style_bindings.get(&widget_id) else {
+            return Ok(false);
+        };
+        let mut attrs = binding.base_attributes.clone();
+        let trimmed = classes.trim();
+        if trimmed.is_empty() {
+            attrs.remove("class");
+        } else {
+            attrs.insert("class".into(), trimmed.to_owned());
+        }
+        let Some(adapter) = binding.adapter.clone() else {
+            if let Some(binding) = self.style_bindings.get_mut(&widget_id) {
+                binding.base_attributes = attrs;
+            }
+            return Ok(false);
+        };
+        let element = crate::declarative::UiElement {
+            source_key: None,
+            tag: binding.tag.clone(),
+            attributes: attrs.clone(),
+            children: Vec::new(),
+            text: String::new(),
+        };
+        let style = stylesheet.resolve_with_theme(&element, theme)?;
+        let Some(patch_res) = scene.with_widget(widget_id, |widget| {
+            adapter.prepare(widget, &style, theme, binding.state.as_deref())
+        }) else {
+            return Ok(false);
+        };
+        let patch = patch_res?;
+        if let Some(next_state) =
+            scene.with_widget_mut_preserving_structure(widget_id, |widget| patch.apply(widget))
+            && let Some(binding) = self.style_bindings.get_mut(&widget_id)
+        {
+            binding.base_attributes = attrs;
+            binding.sources = style.sources().clone();
+            binding.state = next_state;
+        }
+        Ok(true)
     }
 
     /// 移交根 Widget 的唯一所有权，保留身份与绑定索引供挂载后使用。

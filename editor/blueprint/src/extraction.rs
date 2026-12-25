@@ -202,6 +202,12 @@ fn total_data_template(t: NodeTemplate) -> bool {
             | NodeTemplate::Multiply
             | NodeTemplate::Subtract
             | NodeTemplate::Not
+            | NodeTemplate::And
+            | NodeTemplate::Or
+            | NodeTemplate::NearlyEqual
+            | NodeTemplate::Clamp
+            | NodeTemplate::Select
+            | NodeTemplate::SelectInt
             | NodeTemplate::Append
             | NodeTemplate::FormatText
     )

@@ -307,6 +307,8 @@ impl HostDispatcher for RuntimeUiHost {
                     | HostOperation::UiSetValue
                     | HostOperation::UiSetVisible
                     | HostOperation::UiSetEnabled
+                    | HostOperation::UiSetClass
+                    | HostOperation::UiToggleClass
                     | HostOperation::UiFocus
                     | HostOperation::RuntimeLog
             )
@@ -626,6 +628,8 @@ impl HostDispatcher for RuntimeUiHost {
                 | HostOperation::UiSetValue
                 | HostOperation::UiSetVisible
                 | HostOperation::UiSetEnabled
+                | HostOperation::UiSetClass
+                | HostOperation::UiToggleClass
                 | HostOperation::UiFocus => {
                     let (owner, node) = self.widget_target(scope, &args["target"])?;
                     if operation == HostOperation::UiFocus
@@ -693,6 +697,26 @@ impl HostDispatcher for RuntimeUiHost {
                             record
                                 .driver
                                 .set_enabled(node, value)
+                                .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
+                        }
+                        HostOperation::UiSetClass => {
+                            let (Value::Text(class) | Value::Str(class)) = &args["class"] else {
+                                return Err(RuntimeUiHostError::InvalidValue);
+                            };
+                            record
+                                .driver
+                                .set_class(node, class)
+                                .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
+                        }
+                        HostOperation::UiToggleClass => {
+                            let (Value::Text(class) | Value::Str(class), Value::Bool(active)) =
+                                (&args["class"], &args["active"])
+                            else {
+                                return Err(RuntimeUiHostError::InvalidValue);
+                            };
+                            record
+                                .driver
+                                .toggle_class(node, class, *active)
                                 .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
                         }
                         HostOperation::UiFocus => record

@@ -879,6 +879,26 @@ impl blueprint::Host for HeadlessUiBlueprintHost<'_> {
                     .set_enabled(node, en)
                     .map_err(|e| e.to_string())?;
             }
+            HostOperation::UiSetClass => {
+                let node = self.resolve_target(&arguments["target"])?;
+                let (Bp::Str(class) | Bp::Text(class)) = &arguments["class"] else {
+                    return Err("ui.set_class requires text `class`".into());
+                };
+                self.driver
+                    .set_class(node, class)
+                    .map_err(|e| e.to_string())?;
+            }
+            HostOperation::UiToggleClass => {
+                let node = self.resolve_target(&arguments["target"])?;
+                let (Bp::Str(class) | Bp::Text(class), Bp::Bool(active)) =
+                    (&arguments["class"], &arguments["active"])
+                else {
+                    return Err("ui.toggle_class requires text `class` and boolean `active`".into());
+                };
+                self.driver
+                    .toggle_class(node, class, *active)
+                    .map_err(|e| e.to_string())?;
+            }
             HostOperation::UiFocus => {
                 let node = self.resolve_target(&arguments["target"])?;
                 self.driver.focus(node).map_err(|e| e.to_string())?;
@@ -2221,6 +2241,7 @@ pub fn render_ui_document_preview(
 struct WidgetSnapshot {
     text: Option<String>,
     value: Option<Value>,
+    class: Option<String>,
     x_range: Option<[f64; 2]>,
     y_range: Option<[f64; 2]>,
     visible: bool,
@@ -2247,12 +2268,17 @@ fn capture_runtime_snapshots(
     for node in obs.nodes {
         let text = driver.get_text(node.source).ok().or(node.label.clone());
         let value = node.value.as_ref().map(ui_value_to_json);
+        let class = driver
+            .get_class(node.source)
+            .ok()
+            .filter(|c| !c.is_empty());
         let plot_view = driver.plot_view(node.source);
         map.insert(
             node.source,
             WidgetSnapshot {
                 text,
                 value,
+                class,
                 x_range: plot_view.map(|v| v.x),
                 y_range: plot_view.map(|v| v.y),
                 visible: node.visible,
@@ -2276,6 +2302,9 @@ fn snapshot_to_json(snap: &WidgetSnapshot) -> Value {
     }
     if let Some(v) = &snap.value {
         obj.insert("value".into(), v.clone());
+    }
+    if let Some(c) = &snap.class {
+        obj.insert("class".into(), json!(c));
     }
     if let Some(xr) = &snap.x_range {
         obj.insert("x_range".into(), json!(xr));
@@ -2667,6 +2696,13 @@ pub fn interact_ui_document_preview(
                     let _ = cell_ui_eui::plot::set_view(w, cell_ui_eui::plot::View { x: xr, y: yr });
                 }
             });
+            let _ = eval_scene.output.restyle_widget_classes(
+                &mut eval_scene.scene,
+                wid,
+                &eval_scene.stylesheet,
+                &theme,
+                snap.class.as_deref().unwrap_or(""),
+            );
         }
     }
     eval_scene.scene.update(viewport, UiInput::default());

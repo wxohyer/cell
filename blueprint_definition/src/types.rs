@@ -210,6 +210,38 @@ static NOT_PINS: [PinDefinition; 2] = [
     PinDefinition::new("value", "值", PinType::Boolean, PinDirection::Input),
     PinDefinition::new("out", "结果", PinType::Boolean, PinDirection::Output),
 ];
+static LOGIC_BINARY_PINS: [PinDefinition; 3] = [
+    PinDefinition::new("a", "A", PinType::Boolean, PinDirection::Input),
+    PinDefinition::new("b", "B", PinType::Boolean, PinDirection::Input),
+    PinDefinition::new("result", "结果", PinType::Boolean, PinDirection::Output),
+];
+static NEARLY_EQUAL_PINS: [PinDefinition; 4] = [
+    PinDefinition::new("a", "A", PinType::Number, PinDirection::Input),
+    PinDefinition::new("b", "B", PinType::Number, PinDirection::Input),
+    PinDefinition::new("tolerance", "容差", PinType::Number, PinDirection::Input),
+    PinDefinition::new("result", "结果", PinType::Boolean, PinDirection::Output),
+];
+static CLAMP_PINS: [PinDefinition; 4] = [
+    PinDefinition::new("value", "值", PinType::Number, PinDirection::Input),
+    PinDefinition::new("min", "下限", PinType::Number, PinDirection::Input),
+    PinDefinition::new("max", "上限", PinType::Number, PinDirection::Input),
+    PinDefinition::new("result", "结果", PinType::Number, PinDirection::Output),
+];
+static SELECT_PINS: [PinDefinition; 4] = [
+    PinDefinition::new("condition", "条件", PinType::Boolean, PinDirection::Input),
+    PinDefinition::new("true_value", "为真", PinType::Any, PinDirection::Input),
+    PinDefinition::new("false_value", "为假", PinType::Any, PinDirection::Input),
+    PinDefinition::new("result", "结果", PinType::Any, PinDirection::Output),
+];
+static SELECT_INT_PINS: [PinDefinition; 7] = [
+    PinDefinition::new("index", "索引", PinType::Integer, PinDirection::Input),
+    PinDefinition::new("option_0", "选项 0", PinType::Any, PinDirection::Input),
+    PinDefinition::new("option_1", "选项 1", PinType::Any, PinDirection::Input),
+    PinDefinition::new("option_2", "选项 2", PinType::Any, PinDirection::Input),
+    PinDefinition::new("option_3", "选项 3", PinType::Any, PinDirection::Input),
+    PinDefinition::new("default", "默认", PinType::Any, PinDirection::Input),
+    PinDefinition::new("result", "结果", PinType::Any, PinDirection::Output),
+];
 static HANDLE_PINS: [PinDefinition; 1] = [PinDefinition::new(
     "out",
     "实例",
@@ -320,10 +352,16 @@ pub enum NodeTemplate {
     WhileLoop,
     Timeline,
     MathExpression,
+    And,
+    Or,
+    NearlyEqual,
+    Clamp,
+    Select,
+    SelectInt,
 }
 
 impl NodeTemplate {
-    pub const BASIC_ALL: [Self; 30] = [
+    pub const BASIC_ALL: [Self; 36] = [
         Self::BeginPlay,
         Self::Branch,
         Self::Boolean,
@@ -354,9 +392,15 @@ impl NodeTemplate {
         Self::WhileLoop,
         Self::Timeline,
         Self::MathExpression,
+        Self::And,
+        Self::Or,
+        Self::NearlyEqual,
+        Self::Clamp,
+        Self::Select,
+        Self::SelectInt,
     ];
 
-    pub const ALL: [Self; 68] = [
+    pub const ALL: [Self; 74] = [
         Self::BeginPlay,
         Self::InputEvent,
         Self::FunctionEntry,
@@ -425,6 +469,12 @@ impl NodeTemplate {
         Self::WhileLoop,
         Self::Timeline,
         Self::MathExpression,
+        Self::And,
+        Self::Or,
+        Self::NearlyEqual,
+        Self::Clamp,
+        Self::Select,
+        Self::SelectInt,
     ];
     pub fn requires_definition_context(self) -> bool {
         !Self::BASIC_ALL.contains(&self)
@@ -529,6 +579,12 @@ impl NodeTemplate {
             Self::Subtract => "减法",
             Self::Divide => "除法",
             Self::Not => "逻辑非",
+            Self::And => "逻辑与",
+            Self::Or => "逻辑或",
+            Self::NearlyEqual => "近似相等",
+            Self::Clamp => "范围钳制",
+            Self::Select => "条件选择",
+            Self::SelectInt => "按索引选择",
             Self::EmitEvent => "发出事件",
             Self::WaitEvent => "等待事件",
             Self::Yield => "让出执行",
@@ -602,6 +658,12 @@ impl NodeTemplate {
             Self::Subtract => "减法；引用声明与注册的类型签名",
             Self::Divide => "除法；引用声明与注册的类型签名",
             Self::Not => "逻辑非；引用声明与注册的类型签名",
+            Self::And => "对两个布尔值求逻辑与（短路求值）",
+            Self::Or => "对两个布尔值求逻辑或（短路求值）",
+            Self::NearlyEqual => "判断两个数值之差的绝对值是否在容差范围内（默认容差 1e-4）",
+            Self::Clamp => "将数值限制在 [min, max] 区间内",
+            Self::Select => "纯数据条件选择：根据布尔条件短路返回 true_value 或 false_value，无需执行流分支",
+            Self::SelectInt => "纯数据整数索引选择：按 index (0..=3) 短路返回对应选项，越界或未连线时返回 default",
             Self::EmitEvent => "发出事件；引用声明与注册的类型签名",
             Self::WaitEvent => "等待事件；引用声明与注册的类型签名",
             Self::Yield => "让出执行；引用声明与注册的类型签名",
@@ -679,9 +741,14 @@ impl NodeTemplate {
             | Self::Subtract
             | Self::Divide
             | Self::Not
+            | Self::And
+            | Self::Or
+            | Self::NearlyEqual
+            | Self::Clamp
             | Self::Compare
             | Self::Convert
             | Self::MathExpression => NodeCategory::Math,
+            Self::Select | Self::SelectInt => NodeCategory::Flow,
             Self::PrintString
             | Self::Delay
             | Self::FormatText
@@ -756,6 +823,11 @@ impl NodeTemplate {
             Self::Subtract | Self::Divide => &MATH_PINS,
             Self::Compare => &COMPARE_PINS,
             Self::Not => &NOT_PINS,
+            Self::And | Self::Or => &LOGIC_BINARY_PINS,
+            Self::NearlyEqual => &NEARLY_EQUAL_PINS,
+            Self::Clamp => &CLAMP_PINS,
+            Self::Select => &SELECT_PINS,
+            Self::SelectInt => &SELECT_INT_PINS,
             Self::SelfValue | Self::OwnerValue => &HANDLE_PINS,
             Self::Yield => &YIELD_PINS,
             _ => &[],

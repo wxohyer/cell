@@ -97,7 +97,10 @@ fn runtime_port(
             | NodeTemplate::Multiply
             | NodeTemplate::Subtract
             | NodeTemplate::Divide
-            | NodeTemplate::Compare,
+            | NodeTemplate::Compare
+            | NodeTemplate::And
+            | NodeTemplate::Or
+            | NodeTemplate::NearlyEqual,
             "a",
             _,
         ) => "lhs".into(),
@@ -106,15 +109,28 @@ fn runtime_port(
             | NodeTemplate::Multiply
             | NodeTemplate::Subtract
             | NodeTemplate::Divide
-            | NodeTemplate::Compare,
+            | NodeTemplate::Compare
+            | NodeTemplate::And
+            | NodeTemplate::Or
+            | NodeTemplate::NearlyEqual,
             "b",
             _,
         ) => "rhs".into(),
         (NodeTemplate::Add, "result", _) => "sum".into(),
         (NodeTemplate::Multiply, "result", _) => "prod".into(),
-        (NodeTemplate::Subtract | NodeTemplate::Divide | NodeTemplate::Compare, "result", _) => {
-            "out".into()
-        }
+        (
+            NodeTemplate::Subtract
+            | NodeTemplate::Divide
+            | NodeTemplate::Compare
+            | NodeTemplate::And
+            | NodeTemplate::Or
+            | NodeTemplate::NearlyEqual
+            | NodeTemplate::Clamp
+            | NodeTemplate::Select
+            | NodeTemplate::SelectInt,
+            "result",
+            _,
+        ) => "out".into(),
         (
             NodeTemplate::Not | NodeTemplate::Convert | NodeTemplate::PrintString,
             "value",

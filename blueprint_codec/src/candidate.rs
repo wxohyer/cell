@@ -141,6 +141,12 @@ pub(crate) fn measure(
                 | NodeKindData::Compare { .. }
                 | NodeKindData::Less
                 | NodeKindData::Not
+                | NodeKindData::And
+                | NodeKindData::Or
+                | NodeKindData::NearlyEqual
+                | NodeKindData::Clamp
+                | NodeKindData::Select
+                | NodeKindData::SelectInt
                 | NodeKindData::Cast { .. }
                 | NodeKindData::GetVariable { .. }
                 | NodeKindData::SetVariable { .. }

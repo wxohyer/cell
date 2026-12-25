@@ -467,6 +467,7 @@ impl Builder<'_> {
                 sources: binding_sources,
                 adapter: registration.style.clone(),
                 tag: element.tag.clone(),
+                base_attributes: element.attributes.clone(),
                 state,
             },
         );

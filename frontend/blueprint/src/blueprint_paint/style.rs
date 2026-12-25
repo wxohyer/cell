@@ -111,7 +111,12 @@ pub(crate) fn template_tint(template: NodeTemplate, mode: eui::ThemeMode) -> Col
         | NodeTemplate::Compare
         | NodeTemplate::Subtract
         | NodeTemplate::Divide
-        | NodeTemplate::Not => (0x314F50, 0xD9F0F2),
+        | NodeTemplate::Not
+        | NodeTemplate::And
+        | NodeTemplate::Or
+        | NodeTemplate::NearlyEqual
+        | NodeTemplate::Clamp => (0x314F50, 0xD9F0F2),
+        NodeTemplate::Select | NodeTemplate::SelectInt => (0x37455F, 0xDFEAFB),
         NodeTemplate::HostQuery | NodeTemplate::HostCommand | NodeTemplate::HostTask => {
             (0x354F65, 0xDCEFFE)
         }

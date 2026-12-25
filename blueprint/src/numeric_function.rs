@@ -207,6 +207,12 @@ fn validate_closure(
             | NodeKind::Less
             | NodeKind::Compare { .. }
             | NodeKind::Not
+            | NodeKind::And
+            | NodeKind::Or
+            | NodeKind::NearlyEqual
+            | NodeKind::Clamp
+            | NodeKind::Select
+            | NodeKind::SelectInt
             | NodeKind::Branch => true,
             NodeKind::Return { outputs } => outputs
                 .values()

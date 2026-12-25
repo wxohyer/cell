@@ -258,6 +258,106 @@ fn compute_other(node: &Node, machine: &mut dyn ValueMachine) -> Result<Value, S
             };
             Ok(Value::Bool(!value))
         }
+        NodeKind::And => {
+            let lhs = machine.read_input(node, "lhs")?;
+            let Some(Value::Bool(a)) = lhs.cast_to(&ValueType::Bool) else {
+                return Err("And expects boolean lhs".into());
+            };
+            if !a {
+                return Ok(Value::Bool(false));
+            }
+            let rhs = machine.read_input(node, "rhs")?;
+            let Some(Value::Bool(b)) = rhs.cast_to(&ValueType::Bool) else {
+                return Err("And expects boolean rhs".into());
+            };
+            Ok(Value::Bool(b))
+        }
+        NodeKind::Or => {
+            let lhs = machine.read_input(node, "lhs")?;
+            let Some(Value::Bool(a)) = lhs.cast_to(&ValueType::Bool) else {
+                return Err("Or expects boolean lhs".into());
+            };
+            if a {
+                return Ok(Value::Bool(true));
+            }
+            let rhs = machine.read_input(node, "rhs")?;
+            let Some(Value::Bool(b)) = rhs.cast_to(&ValueType::Bool) else {
+                return Err("Or expects boolean rhs".into());
+            };
+            Ok(Value::Bool(b))
+        }
+        NodeKind::NearlyEqual => {
+            let a = machine
+                .read_input(node, "lhs")?
+                .as_f64()
+                .ok_or("NearlyEqual expects numeric a")?;
+            let b = machine
+                .read_input(node, "rhs")?
+                .as_f64()
+                .ok_or("NearlyEqual expects numeric b")?;
+            let tol = machine
+                .read_input(node, "tolerance")
+                .ok()
+                .and_then(|v| v.as_f64())
+                .filter(|v| v.is_finite())
+                .unwrap_or(1e-4)
+                .max(0.0);
+            Ok(Value::Bool(a.is_finite() && b.is_finite() && (a - b).abs() <= tol))
+        }
+        NodeKind::Clamp => {
+            let v = machine
+                .read_input(node, "value")?
+                .as_f64()
+                .ok_or("Clamp expects numeric value")?;
+            if !v.is_finite() {
+                return Err("Clamp expects finite value".into());
+            }
+            let lo = machine
+                .read_input(node, "min")
+                .ok()
+                .and_then(|x| x.as_f64())
+                .filter(|x| x.is_finite())
+                .unwrap_or(0.0);
+            let hi = machine
+                .read_input(node, "max")
+                .ok()
+                .and_then(|x| x.as_f64())
+                .filter(|x| x.is_finite())
+                .unwrap_or(1.0);
+            let (min_v, max_v) = if lo <= hi { (lo, hi) } else { (hi, lo) };
+            Ok(Value::Float(v.clamp(min_v, max_v)))
+        }
+        NodeKind::Select => {
+            let cond = machine.read_input(node, "condition")?;
+            let Some(Value::Bool(flag)) = cond.cast_to(&ValueType::Bool) else {
+                return Err("Select expects boolean condition".into());
+            };
+            if flag {
+                machine.read_input(node, "true_value")
+            } else {
+                machine.read_input(node, "false_value")
+            }
+        }
+        NodeKind::SelectInt => {
+            let idx_val = machine.read_input(node, "index")?;
+            let idx = idx_val
+                .as_i64()
+                .or_else(|| idx_val.as_f64().filter(|v| v.is_finite()).map(|v| v.trunc() as i64))
+                .ok_or("SelectInt expects integer index")?;
+            let slot = match idx {
+                0 => Some("option_0"),
+                1 => Some("option_1"),
+                2 => Some("option_2"),
+                3 => Some("option_3"),
+                _ => None,
+            };
+            if let Some(port) = slot
+                && let Ok(val) = machine.read_input(node, port)
+            {
+                return Ok(val);
+            }
+            machine.read_input(node, "default")
+        }
         NodeKind::Cast { ty } => {
             let value = machine.read_input(node, "in")?;
             value
@@ -528,5 +628,104 @@ mod format_text_tests {
         let args = ["3.1415926".to_owned(), "-0.0001".to_owned(), "abc".to_owned()];
         assert_eq!(format_text("val={0:.2}, z={1:.2f}, s={2:.2}", &args).unwrap(), "val=3.14, z=0.00, s=abc");
         assert_eq!(format_text("raw={0}, int={0:.0}", &args).unwrap(), "raw=3.1415926, int=3");
+    }
+
+    #[test]
+    fn p0_pure_nodes_evaluate_with_short_circuit_and_clamping() {
+        use super::{RunBudget, ValueMachine};
+        use crate::{Node, NodeKind, ScreenMessage, Value};
+        use std::collections::HashMap;
+
+        struct MockMachine {
+            inputs: HashMap<String, Value>,
+            reads: Vec<String>,
+            budget: RunBudget,
+        }
+        impl MockMachine {
+            fn new(inputs: HashMap<String, Value>) -> Self {
+                Self {
+                    inputs,
+                    reads: vec![],
+                    budget: RunBudget::default(),
+                }
+            }
+        }
+        impl ValueMachine for MockMachine {
+            fn budget(&self) -> &RunBudget {
+                &self.budget
+            }
+            fn read_input(&mut self, _node: &Node, port: &str) -> Result<Value, String> {
+                self.reads.push(port.to_owned());
+                self.inputs
+                    .get(port)
+                    .cloned()
+                    .ok_or_else(|| format!("missing {port}"))
+            }
+            fn input(&self, name: &str) -> Option<&Value> {
+                self.inputs.get(name)
+            }
+            fn take_event(&mut self, _name: &str) -> Option<Value> {
+                None
+            }
+            fn take_async(&mut self, _name: &str) -> Option<Value> {
+                None
+            }
+            fn set_output(&mut self, _name: String, _value: Value) {}
+            fn console(&mut self, _text: String) {}
+            fn screen(&mut self, _message: ScreenMessage) {}
+        }
+
+        // And short-circuits on false
+        let and_node = Node::new("and", NodeKind::And);
+        let mut m = MockMachine::new(HashMap::from([("lhs".into(), Value::Bool(false))]));
+        assert_eq!(super::compute(&and_node, &mut m).unwrap(), Value::Bool(false));
+        assert_eq!(m.reads, vec!["lhs"]);
+
+        // Or short-circuits on true
+        let or_node = Node::new("or", NodeKind::Or);
+        let mut m = MockMachine::new(HashMap::from([("lhs".into(), Value::Bool(true))]));
+        assert_eq!(super::compute(&or_node, &mut m).unwrap(), Value::Bool(true));
+        assert_eq!(m.reads, vec!["lhs"]);
+
+        // NearlyEqual with explicit and default tolerance
+        let ne_node = Node::new("ne", NodeKind::NearlyEqual);
+        let mut m = MockMachine::new(HashMap::from([
+            ("lhs".into(), Value::Float(2.03)),
+            ("rhs".into(), Value::Float(2.0)),
+            ("tolerance".into(), Value::Float(0.05)),
+        ]));
+        assert_eq!(super::compute(&ne_node, &mut m).unwrap(), Value::Bool(true));
+
+        // Clamp handles inverted bounds and clamping
+        let clamp_node = Node::new("clamp", NodeKind::Clamp);
+        let mut m = MockMachine::new(HashMap::from([
+            ("value".into(), Value::Float(12.0)),
+            ("min".into(), Value::Float(-5.0)),
+            ("max".into(), Value::Float(5.0)),
+        ]));
+        assert_eq!(super::compute(&clamp_node, &mut m).unwrap(), Value::Float(5.0));
+
+        // Select short-circuits unselected branch
+        let sel_node = Node::new("sel", NodeKind::Select);
+        let mut m = MockMachine::new(HashMap::from([
+            ("condition".into(), Value::Bool(true)),
+            ("true_value".into(), Value::Text(" + ".into())),
+        ]));
+        assert_eq!(super::compute(&sel_node, &mut m).unwrap(), Value::Text(" + ".into()));
+        assert_eq!(m.reads, vec!["condition", "true_value"]);
+
+        // SelectInt selects matching option and falls back to default when out of range
+        let sel_int = Node::new("sel_int", NodeKind::SelectInt);
+        let mut m = MockMachine::new(HashMap::from([
+            ("index".into(), Value::Int(1)),
+            ("option_1".into(), Value::Text("顶点式".into())),
+            ("default".into(), Value::Text("一般式".into())),
+        ]));
+        assert_eq!(super::compute(&sel_int, &mut m).unwrap(), Value::Text("顶点式".into()));
+        let mut m2 = MockMachine::new(HashMap::from([
+            ("index".into(), Value::Int(9)),
+            ("default".into(), Value::Text("一般式".into())),
+        ]));
+        assert_eq!(super::compute(&sel_int, &mut m2).unwrap(), Value::Text("一般式".into()));
     }
 }

@@ -1124,6 +1124,82 @@ impl<R: Clone> RuntimeUiInstance<R> {
             .ok_or_else(|| error("runtime.source", "UI node has no view"))?;
         self.with_view(root, |driver| driver.set_visible_active(node, visible))
     }
+    pub fn get_class(&self, node: UiNodeId) -> Result<String, LayoutError> {
+        let wid = *self
+            .built
+            .widgets
+            .get(&node)
+            .or_else(|| {
+                self.other_views
+                    .values()
+                    .find_map(|v| v.widgets.get(&node))
+            })
+            .ok_or_else(|| error("runtime.source", "UI node has no widget"))?;
+        let cls = self
+            .built
+            .output
+            .widget_classes(wid)
+            .or_else(|| {
+                self.other_views
+                    .values()
+                    .find_map(|v| v.output.widget_classes(wid))
+            })
+            .unwrap_or("");
+        Ok(cls.to_owned())
+    }
+    pub fn set_class(&mut self, node: UiNodeId, class: &str) -> Result<(), LayoutError> {
+        let root = self
+            .view_for_node(node)
+            .ok_or_else(|| error("runtime.source", "UI node has no view"))?;
+        self.with_view(root, |driver| driver.set_class_active(node, class))
+    }
+    pub fn toggle_class(
+        &mut self,
+        node: UiNodeId,
+        class: &str,
+        active: bool,
+    ) -> Result<(), LayoutError> {
+        let current = self.get_class(node)?;
+        let mut tokens: Vec<&str> = current.split_whitespace().collect();
+        for tok in class.split_whitespace() {
+            if active {
+                if !tokens.contains(&tok) {
+                    tokens.push(tok);
+                }
+            } else {
+                tokens.retain(|t| *t != tok);
+            }
+        }
+        let next = tokens.join(" ");
+        self.set_class(node, &next)
+    }
+    fn set_class_active(&mut self, node: UiNodeId, class: &str) -> Result<(), LayoutError> {
+        self.live()?;
+        if class.len() > 2048 {
+            return Err(error("runtime.capacity", "UI class string exceeds 2 KiB budget"));
+        }
+        let wid = *self
+            .built
+            .widgets
+            .get(&node)
+            .ok_or_else(|| error("runtime.target", "UI node has no widget"))?;
+        let theme = self.theme;
+        let changed = self
+            .built
+            .output
+            .restyle_widget_classes(
+                &mut self.built.scene,
+                wid,
+                &self.built.stylesheet,
+                &theme,
+                class,
+            )
+            .map_err(|e| error("runtime.style", e.to_string()))?;
+        if changed {
+            self.paint_revision = self.paint_revision.saturating_add(1);
+        }
+        Ok(())
+    }
     fn set_visible_active(&mut self, node: UiNodeId, visible: bool) -> Result<(), LayoutError> {
         self.live()?;
         let mut state = self.state.node(node)?.clone();

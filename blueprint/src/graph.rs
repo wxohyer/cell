@@ -172,6 +172,12 @@ pub enum NodeKind {
         prefix: Option<String>,
     },
     PrintString,
+    And,
+    Or,
+    NearlyEqual,
+    Clamp,
+    Select,
+    SelectInt,
     FormatText {
         arguments: usize,
     },
@@ -327,6 +333,43 @@ impl Node {
             NodeKind::Not => {
                 input_types.insert("in".into(), ValueType::Bool);
                 output_types.insert("out".into(), ValueType::Bool);
+                vec!["out".into()]
+            }
+            NodeKind::And | NodeKind::Or => {
+                input_types.insert("lhs".into(), ValueType::Bool);
+                input_types.insert("rhs".into(), ValueType::Bool);
+                output_types.insert("out".into(), ValueType::Bool);
+                vec!["out".into()]
+            }
+            NodeKind::NearlyEqual => {
+                input_types.insert("lhs".into(), ValueType::Any);
+                input_types.insert("rhs".into(), ValueType::Any);
+                input_types.insert("tolerance".into(), ValueType::Any);
+                output_types.insert("out".into(), ValueType::Bool);
+                vec!["out".into()]
+            }
+            NodeKind::Clamp => {
+                input_types.insert("value".into(), ValueType::Any);
+                input_types.insert("min".into(), ValueType::Any);
+                input_types.insert("max".into(), ValueType::Any);
+                output_types.insert("out".into(), ValueType::Float);
+                vec!["out".into()]
+            }
+            NodeKind::Select => {
+                input_types.insert("condition".into(), ValueType::Bool);
+                input_types.insert("true_value".into(), ValueType::Any);
+                input_types.insert("false_value".into(), ValueType::Any);
+                output_types.insert("out".into(), ValueType::Any);
+                vec!["out".into()]
+            }
+            NodeKind::SelectInt => {
+                input_types.insert("index".into(), ValueType::Int);
+                input_types.insert("option_0".into(), ValueType::Any);
+                input_types.insert("option_1".into(), ValueType::Any);
+                input_types.insert("option_2".into(), ValueType::Any);
+                input_types.insert("option_3".into(), ValueType::Any);
+                input_types.insert("default".into(), ValueType::Any);
+                output_types.insert("out".into(), ValueType::Any);
                 vec!["out".into()]
             }
             NodeKind::Cast { ty } => {

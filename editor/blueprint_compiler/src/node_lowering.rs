@@ -115,6 +115,12 @@ pub fn runtime_kind_for_node(node: &NodeData) -> Result<RuntimeNodeKind, Compile
         },
         NodeTemplate::Add => RuntimeNodeKind::Add,
         NodeTemplate::Multiply => RuntimeNodeKind::Mul,
+        NodeTemplate::And => RuntimeNodeKind::And,
+        NodeTemplate::Or => RuntimeNodeKind::Or,
+        NodeTemplate::NearlyEqual => RuntimeNodeKind::NearlyEqual,
+        NodeTemplate::Clamp => RuntimeNodeKind::Clamp,
+        NodeTemplate::Select => RuntimeNodeKind::Select,
+        NodeTemplate::SelectInt => RuntimeNodeKind::SelectInt,
         NodeTemplate::PrintString => match &node.property {
             NodeProperty::PrintString(settings)
                 if blueprint::checked_duration(settings.duration).is_ok() =>

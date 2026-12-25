@@ -17,6 +17,8 @@ pub enum HostOperation {
     UiSetValue,
     UiSetVisible,
     UiSetEnabled,
+    UiSetClass,
+    UiToggleClass,
     UiFocus,
     UiPlotSetViewport,
     UiPlotSetXRange,
@@ -278,7 +280,7 @@ impl HostOperation {
 }
 
 impl HostOperation {
-    pub const ALL: [Self; 183] = [
+    pub const ALL: [Self; 185] = [
         Self::BlueprintCreate,
         Self::BlueprintStart,
         Self::BlueprintClose,
@@ -293,6 +295,8 @@ impl HostOperation {
         Self::UiSetValue,
         Self::UiSetVisible,
         Self::UiSetEnabled,
+        Self::UiSetClass,
+        Self::UiToggleClass,
         Self::UiFocus,
         Self::UiPlotSetViewport,
         Self::UiPlotSetXRange,
@@ -520,6 +524,8 @@ impl HostOperation {
             Self::UiSetValue => "ui.set_value",
             Self::UiSetVisible => "ui.set_visible",
             Self::UiSetEnabled => "ui.set_enabled",
+            Self::UiSetClass => "ui.set_class",
+            Self::UiToggleClass => "ui.toggle_class",
             Self::UiFocus => "ui.focus",
             Self::UiPlotSetViewport => "plot.set_viewport",
             Self::UiPlotSetXRange => "plot.set_x_range",

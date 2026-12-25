@@ -402,38 +402,7 @@ impl BlueprintPaint {
             colors.outline()
         };
         let border_width = (if selected { 2.0 } else { 1.2 }) * scale;
-        let card_effects = if scale >= 0.45 {
-            // Zoom LOD: 正常阅读倍率启用透明挖空外阴影 + 顶部微高光内阴影 + 细微单色噪点；
-            // 缩小到鸟瞰倍率 (< 0.45) 时自动退回轻量解析路径，确保大图缩放丝滑。
-            let highlight_alpha = if colors.mode == eui::ThemeMode::Light {
-                70
-            } else {
-                26
-            };
-            let mut effects = eui::SurfaceEffects::default()
-                .with_drop_shadow_show_behind(false)
-                .with_inner_shadow(Some(eui::InnerShadow {
-                    offset: Vec2::new(0.0, 1.0) * scale,
-                    spread: 0.0,
-                    blur: 3.0 * scale,
-                    color: Color32::from_rgba_unmultiplied(255, 255, 255, highlight_alpha),
-                }));
-            if scale >= 0.75 {
-                effects = effects.with_noise(Some(eui::NoiseEffect {
-                    mode: eui::NoiseMode::Mono,
-                    size: 1.5,
-                    opacity: if colors.mode == eui::ThemeMode::Light {
-                        0.03
-                    } else {
-                        0.035
-                    },
-                }));
-            }
-            Some(effects)
-        } else {
-            None
-        };
-        renderer.draw_rounded_surface(
+        renderer.draw_rounded_rect_with_shadow(
             rect,
             7.0 * scale,
             Some(if node.enabled {
@@ -448,7 +417,6 @@ impl BlueprintPaint {
                 blur: 6.0 * scale,
                 color: colors.shadow(90),
             }),
-            card_effects,
         );
 
         if !Self::headerless_formula(node) {

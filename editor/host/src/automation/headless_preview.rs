@@ -1870,33 +1870,38 @@ pub fn render_ui_document_preview(
     let mut runtime_overrides_text: BTreeMap<UiNodeId, String> = BTreeMap::new();
     let mut runtime_overrides_value: BTreeMap<UiNodeId, UiValue> = BTreeMap::new();
     if request.effective_eval_initial() && document.attachment.is_some() {
-        if let Ok(Some(mut behavior)) =
-            CompiledInlineBehavior::try_compile(asset, document_revision, &document)
-            && let Ok(mut driver) = RuntimeUiInstance::build(
-                &prepared,
-                &registry,
-                eui::FontAtlas::default_shared(),
-                eui::UiTextureAtlas::default_shared(),
-                theme.clone(),
-            )
-        {
-            let _ = driver.set_input_gate(RuntimeInputGate::Running);
-            let _ = driver.set_host_focus(true);
-            let _ = driver.arrange(viewport);
-            let (ran, errs) =
-                behavior.run_initial_handlers(&mut driver, &mut dynamically_numeric_labels);
-            initial_eval_handlers = ran;
-            initial_eval_errors = errs;
-            live_variables_snapshot = Some(behavior.variables.clone());
-            if ran > 0 {
-                for &nid in document.nodes.keys() {
-                    if let Ok(t) = driver.get_text(nid) {
-                        runtime_overrides_text.insert(nid, t);
-                    }
-                    if let Ok(v) = driver.get_value(nid) {
-                        runtime_overrides_value.insert(nid, v);
+        match CompiledInlineBehavior::try_compile(asset, document_revision, &document) {
+            Ok(Some(mut behavior)) => {
+                if let Ok(mut driver) = RuntimeUiInstance::build(
+                    &prepared,
+                    &registry,
+                    eui::FontAtlas::default_shared(),
+                    eui::UiTextureAtlas::default_shared(),
+                    theme,
+                ) {
+                    let _ = driver.set_input_gate(RuntimeInputGate::Running);
+                    let _ = driver.set_host_focus(true);
+                    let _ = driver.arrange(viewport);
+                    let (ran, errs) =
+                        behavior.run_initial_handlers(&mut driver, &mut dynamically_numeric_labels);
+                    initial_eval_handlers = ran;
+                    initial_eval_errors = errs;
+                    live_variables_snapshot = Some(behavior.variables.clone());
+                    if ran > 0 {
+                        for &nid in document.nodes.keys() {
+                            if let Ok(t) = driver.get_text(nid) {
+                                runtime_overrides_text.insert(nid, t);
+                            }
+                            if let Ok(v) = driver.get_value(nid) {
+                                runtime_overrides_value.insert(nid, v);
+                            }
+                        }
                     }
                 }
+            }
+            Ok(None) => {}
+            Err(err) => {
+                initial_eval_errors.push(err);
             }
         }
     }
@@ -2238,7 +2243,7 @@ pub fn interact_ui_document_preview(
         &registry,
         eui::FontAtlas::default_shared(),
         eui::UiTextureAtlas::default_shared(),
-        theme.clone(),
+        theme,
     )
     .map_err(|e| BridgeError::new("internal", format!("failed to build runtime UI: {e}")))?;
     driver

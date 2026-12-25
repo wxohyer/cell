@@ -291,7 +291,17 @@ fn truncate_text_preview(text: &str, max_chars: usize) -> (String, bool) {
     (out, truncated)
 }
 
-fn extract_node_common_fields(node: &Value) -> (String, Option<String>, String, Option<String>, Option<String>, Option<String>, Option<String>) {
+struct CommonNodeFields {
+    id: String,
+    node_id: Option<String>,
+    kind: String,
+    widget_kind: Option<String>,
+    author_name: Option<String>,
+    parent_id: Option<String>,
+    text: Option<String>,
+}
+
+fn extract_node_common_fields(node: &Value) -> CommonNodeFields {
     let reference = node.get("reference").unwrap_or(&Value::Null);
     let id = ref_id_from_json(reference)
         .or_else(|| node.get("id").and_then(Value::as_str).map(str::to_owned))
@@ -325,7 +335,15 @@ fn extract_node_common_fields(node: &Value) -> (String, Option<String>, String, 
     let text = props
         .and_then(|p| prop_str(p, "ui.text").or_else(|| prop_str(p, "blueprint.text")))
         .map(str::to_owned);
-    (id, node_id, kind, widget_kind, author_name, parent_id, text)
+    CommonNodeFields {
+        id,
+        node_id,
+        kind,
+        widget_kind,
+        author_name,
+        parent_id,
+        text,
+    }
 }
 
 /// Normalize a `ProjectDomainView` (`document.query`) or `ProjectDomainProjectedView` (`agent.query`)
@@ -343,11 +361,12 @@ pub fn normalize_document_query_value(
 
     let is_snapshot_envelope = value.pointer("/snapshot/nodes").is_some();
 
-    if !opts.include_schema && value.get("schema").is_some() {
-        if let Some(obj) = value.as_object_mut() {
-            obj.remove("schema");
-            obj.insert("schema_omitted".into(), json!(true));
-        }
+    if !opts.include_schema
+        && value.get("schema").is_some()
+        && let Some(obj) = value.as_object_mut()
+    {
+        obj.remove("schema");
+        obj.insert("schema_omitted".into(), json!(true));
     }
 
     let document_revision = value
@@ -402,8 +421,15 @@ pub fn normalize_document_query_value(
         }
 
         for node in nodes.iter_mut() {
-            let (id, node_id, kind, widget_kind, author_name, parent_id, text) =
-                extract_node_common_fields(node);
+            let CommonNodeFields {
+                id,
+                node_id,
+                kind,
+                widget_kind,
+                author_name,
+                parent_id,
+                text,
+            } = extract_node_common_fields(node);
             let children_count = children_counts.get(&id).copied().unwrap_or(0);
             let affordance_kinds = extract_affordance_kinds(node);
 
@@ -542,7 +568,7 @@ pub fn build_tree_summary_from_domain_view(
     let mut parent_by_id: BTreeMap<String, Option<String>> = BTreeMap::new();
     let mut children_counts: BTreeMap<String, usize> = BTreeMap::new();
     for node in nodes {
-        let (id, _, _, _, _, parent_id, _) = extract_node_common_fields(node);
+        let CommonNodeFields { id, parent_id, .. } = extract_node_common_fields(node);
         if let Some(pid) = &parent_id {
             *children_counts.entry(pid.clone()).or_insert(0) += 1;
         }
@@ -568,8 +594,15 @@ pub fn build_tree_summary_from_domain_view(
     let total_nodes = nodes.len();
 
     for node in nodes {
-        let (id, node_id, kind, widget_kind, author_name, parent_id, text) =
-            extract_node_common_fields(node);
+        let CommonNodeFields {
+            id,
+            node_id,
+            kind,
+            widget_kind,
+            author_name,
+            parent_id,
+            text,
+        } = extract_node_common_fields(node);
         if let Some(intent) = intent {
             let props = node.get("properties").and_then(Value::as_object);
             if !node_matches_intent(&kind, props, intent) {

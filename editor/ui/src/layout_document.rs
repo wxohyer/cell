@@ -44,6 +44,7 @@ pub struct UiContentContainer {
 #[derive(Debug, PartialEq)]
 pub struct LayoutDocument {
     pub plot_curves: Vec<cell_ui::plot::PlotCurveBinding>,
+    pub property_bindings: Vec<cell_ui::binding::UiPropertyBinding>,
     pub attachment: Option<
         blueprint_definition::BehaviorAttachment<
             crate::behavior::UiBehaviorResource,
@@ -118,6 +119,7 @@ impl Clone for LayoutDocument {
         crate::owning_working::record_work(|s| s.full_layout_clones += 1);
         Self {
             plot_curves: self.plot_curves.clone(),
+            property_bindings: self.property_bindings.clone(),
             attachment: self.attachment.clone(),
             public_slots: self.public_slots.clone(),
             schema_version: self.schema_version,
@@ -133,6 +135,7 @@ impl LayoutDocument {
     pub fn new(title: impl Into<String>, root: UiLayoutNode) -> Self {
         Self {
             plot_curves: Vec::new(),
+            property_bindings: Vec::new(),
             schema_version: LAYOUT_DOCUMENT_SCHEMA_VERSION,
             schema_id: UI_SCHEMA_ID.into(),
             attachment: None,

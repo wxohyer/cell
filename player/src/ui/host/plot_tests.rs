@@ -122,6 +122,7 @@ fn fixture_with_domain(
     });
     let data = cell_ui::runtime::UiRuntimeData {
         plot_curves: curves,
+        property_bindings: vec![],
         root: root.id,
         nodes: BTreeMap::from([(root.id, root), (node_id, node)]),
         stylesheet: String::new(),

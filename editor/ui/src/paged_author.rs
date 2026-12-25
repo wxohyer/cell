@@ -82,6 +82,12 @@ struct ShellRef<'a> {
     stylesheet: &'a str,
     public_slots: &'a BTreeMap<UiPublicSlotId, UiPublicSlot>,
     plot_curves: &'a [cell_ui::plot::PlotCurveBinding],
+    #[serde(skip_serializing_if = "slice_empty")]
+    property_bindings: &'a [cell_ui::binding::UiPropertyBinding],
+}
+
+fn slice_empty<T>(value: &&[T]) -> bool {
+    value.is_empty()
 }
 
 /// UI root, styles and interface metadata available before loading widgets or
@@ -95,6 +101,8 @@ pub struct UiPagedAuthorShell {
     #[serde(deserialize_with = "crate::resource_instance::unique_map")]
     pub public_slots: BTreeMap<UiPublicSlotId, UiPublicSlot>,
     pub plot_curves: Vec<cell_ui::plot::PlotCurveBinding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub property_bindings: Vec<cell_ui::binding::UiPropertyBinding>,
 }
 
 impl UiPagedAuthorShell {
@@ -152,6 +160,7 @@ impl UiProjectAdapter {
             stylesheet: &source.stylesheet,
             public_slots: &source.public_slots,
             plot_curves: &source.plot_curves,
+            property_bindings: &source.property_bindings,
         };
         let groups = pack_widget_rows(
             asset,
@@ -329,6 +338,7 @@ fn read_layout<'a>(
         .transpose()?;
     Ok(LayoutDocument {
         plot_curves: shell.plot_curves,
+        property_bindings: shell.property_bindings,
         attachment,
         public_slots: shell.public_slots,
         schema_version: LAYOUT_DOCUMENT_SCHEMA_VERSION,

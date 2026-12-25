@@ -32,6 +32,8 @@ type Attachment = BehaviorAttachment<UiBehaviorResource, UiBehaviorTarget>;
 struct DocumentView<'a, I> {
     #[serde(skip_serializing_if = "slice_empty")]
     plot_curves: &'a [cell_ui::plot::PlotCurveBinding],
+    #[serde(skip_serializing_if = "slice_empty")]
+    property_bindings: &'a [cell_ui::binding::UiPropertyBinding],
     schema_id: &'a str,
     schema_version: u32,
     title: &'a str,
@@ -169,6 +171,7 @@ fn document_view<'a, I>(
     };
     Ok(DocumentView {
         plot_curves: &document.plot_curves,
+        property_bindings: &document.property_bindings,
         schema_id: &document.schema_id,
         schema_version: document.schema_version,
         title: &document.title,

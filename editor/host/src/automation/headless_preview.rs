@@ -1302,6 +1302,104 @@ impl CompiledInlineBehavior {
         }
         (ran, errors)
     }
+
+    fn apply_property_bindings(
+        &self,
+        bindings: &[cell_ui::binding::UiPropertyBinding],
+        driver: &mut RuntimeUiInstance<cell_project::ProjectDomainAssetReference>,
+        dynamically_numeric_labels: &mut BTreeSet<UiNodeId>,
+    ) {
+        use cell_ui::binding::{UiBindableProperty, UiBindingSource, format_bound_number};
+        for binding in bindings {
+            let value = match &binding.source {
+                UiBindingSource::Variable { variable } => self.variables.get(variable).cloned(),
+                UiBindingSource::PureFunction { function, output } => {
+                    let mut ids = cell_id::SystemIdGenerator;
+                    let scope = blueprint::InvocationScope {
+                        run: self.owner.run,
+                        owner: self.owner,
+                        instance: self.instance,
+                        invocation: ids.generate(),
+                        task: ids.generate(),
+                    };
+                    let mut vars = self.variables.clone();
+                    let mut host = HeadlessUiBlueprintHost {
+                        driver,
+                        variables: &mut vars,
+                        binding_to_node: &self.binding_to_node,
+                        object_to_node: &self.object_to_node,
+                        node_to_object: &self.node_to_object,
+                        specs: blueprint::builtin_operation_specs(),
+                        dynamically_numeric_labels,
+                        logs: Vec::new(),
+                    };
+                    blueprint::ProgramInvocation::new_synchronous_prepared(
+                        self.program.clone(),
+                        blueprint::EntryKey::Function(*function),
+                        scope,
+                        blueprint::NamedValues::new(),
+                        blueprint::ExecutionLimits {
+                            steps: 10_000,
+                            ..Default::default()
+                        },
+                    )
+                    .ok()
+                    .and_then(|mut vm| match vm.step(&mut host, 10_000).state {
+                        blueprint::InvocationState::Completed(outputs) => {
+                            outputs.get(output).cloned()
+                        }
+                        _ => None,
+                    })
+                }
+            };
+            let Some(val) = value else {
+                continue;
+            };
+            match binding.property {
+                UiBindableProperty::Text => {
+                    let text = match &val {
+                        blueprint::Value::Float(f) => {
+                            dynamically_numeric_labels.insert(binding.target);
+                            format_bound_number(*f, binding.format.as_deref())
+                        }
+                        blueprint::Value::Int(i) => {
+                            dynamically_numeric_labels.insert(binding.target);
+                            format_bound_number(*i as f64, binding.format.as_deref())
+                        }
+                        blueprint::Value::Text(s) | blueprint::Value::Str(s) => s.clone(),
+                        other => other.to_string_lossy(),
+                    };
+                    let _ = driver.set_text(binding.target, &text);
+                }
+                UiBindableProperty::Value => {
+                    if let Ok(ui_val) = bp_value_to_ui(&val) {
+                        let _ = driver.set_value(binding.target, ui_val);
+                    }
+                }
+                UiBindableProperty::Visible => {
+                    if let Some(blueprint::Value::Bool(vis)) =
+                        val.cast_to(&blueprint::ValueType::Bool)
+                    {
+                        let _ = driver.set_visible(binding.target, vis);
+                    }
+                }
+                UiBindableProperty::Enabled => {
+                    if let Some(blueprint::Value::Bool(en)) =
+                        val.cast_to(&blueprint::ValueType::Bool)
+                    {
+                        let _ = driver.set_enabled(binding.target, en);
+                    }
+                }
+                UiBindableProperty::Class => {
+                    let cls = match &val {
+                        blueprint::Value::Text(s) | blueprint::Value::Str(s) => s.clone(),
+                        other => other.to_string_lossy(),
+                    };
+                    let _ = driver.set_class(binding.target, &cls);
+                }
+            }
+        }
+    }
 }
 
 /// Evaluate representative checkpoints and compute residual against sampled curve segments.
@@ -2055,12 +2153,13 @@ pub fn render_ui_document_preview(
     .parts(&registry, LayoutBudget::default())
     .map_err(|error| BridgeError::new("internal", format!("failed to lower UI document: {error}")))?;
 
-    let prepared = PreparedUiDocument::from_lowered_parts(
+    let prepared = PreparedUiDocument::from_lowered_parts_with_bindings(
         document.root,
         &document.nodes,
         &document.stylesheet,
         &document.public_slots,
         &document.plot_curves,
+        &document.property_bindings,
         document_revision,
         document.attachment.as_ref().map(|a| a.slot_id.into_raw()),
         lowered_parts,
@@ -2498,12 +2597,13 @@ pub fn interact_ui_document_preview(
     .parts(&registry, LayoutBudget::default())
     .map_err(|error| BridgeError::new("internal", format!("failed to lower UI document: {error}")))?;
 
-    let prepared = PreparedUiDocument::from_lowered_parts(
+    let prepared = PreparedUiDocument::from_lowered_parts_with_bindings(
         document.root,
         &document.nodes,
         &document.stylesheet,
         &document.public_slots,
         &document.plot_curves,
+        &document.property_bindings,
         document_revision,
         document.attachment.as_ref().map(|a| a.slot_id.into_raw()),
         lowered_parts,
@@ -2585,6 +2685,11 @@ pub fn interact_ui_document_preview(
             let (ran, _errs) =
                 beh.run_initial_handlers(&mut driver, &mut dynamically_numeric_labels);
             initial_eval_handlers = ran;
+            beh.apply_property_bindings(
+                &document.property_bindings,
+                &mut driver,
+                &mut dynamically_numeric_labels,
+            );
             let _ = driver.arrange(viewport);
         }
         (
@@ -2704,6 +2809,11 @@ pub fn interact_ui_document_preview(
                 dispatched_handlers += ran;
                 handler_errors.extend(errs);
             }
+            beh.apply_property_bindings(
+                &document.property_bindings,
+                &mut driver,
+                &mut dynamically_numeric_labels,
+            );
         }
         // Settle frame(s) so pointer capture releases and autonomous view springs (e.g. Plot wheel zoom) converge.
         let settle_frames = if matches!(step.action, HeadlessUiActionKind::PointerWheel { .. })

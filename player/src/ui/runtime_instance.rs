@@ -1137,6 +1137,9 @@ impl<R: Clone> RuntimeUiInstance<R> {
             .ok_or_else(|| error("runtime.source", "UI node has no view"))?;
         self.with_view(root, |driver| driver.set_visible_active(node, visible))
     }
+    pub fn property_bindings(&self) -> &[cell_ui::binding::UiPropertyBinding] {
+        &self.prepared.property_bindings
+    }
     pub fn get_class(&self, node: UiNodeId) -> Result<String, LayoutError> {
         let wid = *self
             .built

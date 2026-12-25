@@ -114,6 +114,62 @@ pub(in super::super::super) fn apply_with_allocation(
                 .ok_or_else(|| invalid("Plot series does not belong to the target"))?;
             document.plot_curves.remove(index);
         }
+        "ui.property_binding_set" => {
+            let binding: cell_ui::binding::UiPropertyBinding =
+                serde_json::from_value(semantic_json(argument(request, "ui.binding")?)?)
+                    .map_err(adapter_error)?;
+            if binding.target != target {
+                return Err(invalid(
+                    "UI property binding target differs from the complete request target",
+                ));
+            }
+            if document
+                .property_bindings
+                .iter()
+                .any(|old| old.id == binding.id && old.target != target)
+            {
+                return Err(invalid(
+                    "UI property binding identity already belongs to another widget",
+                ));
+            }
+            if let Some(old) = document.property_bindings.iter_mut().find(|old| {
+                old.id == binding.id
+                    || (old.target == binding.target && old.property == binding.property)
+            }) {
+                *old = binding;
+            } else {
+                document.property_bindings.push(binding);
+            }
+            cell_ui::binding::validate_property_bindings(
+                &document.property_bindings,
+                &document.nodes,
+            )
+            .map_err(invalid)?;
+        }
+        "ui.property_binding_remove" => {
+            let SemanticValue::Text(id_or_prop) = argument(request, "ui.binding")? else {
+                return Err(invalid(
+                    "ui.binding requires a typed binding ID or bindable property name",
+                ));
+            };
+            let pos = if let Ok(id) = id_or_prop.parse::<cell_ui::binding::UiPropertyBindingId>() {
+                document
+                    .property_bindings
+                    .iter()
+                    .position(|b| b.id == id && b.target == target)
+            } else if let Some(prop) = cell_ui::binding::UiBindableProperty::parse(id_or_prop) {
+                document
+                    .property_bindings
+                    .iter()
+                    .position(|b| b.property == prop && b.target == target)
+            } else {
+                None
+            };
+            let index = pos.ok_or_else(|| {
+                invalid("UI property binding does not belong to the target")
+            })?;
+            document.property_bindings.remove(index);
+        }
         "ui.resource_instance_create"
         | "ui.resource_instance_rebind"
         | "ui.constructor_property_set"

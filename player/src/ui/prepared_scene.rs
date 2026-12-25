@@ -18,6 +18,7 @@ pub struct PreparedUiNode {
 #[derive(Clone)]
 pub struct PreparedUiDocument<R> {
     pub plot_curves: Vec<cell_ui::plot::PlotCurveBinding>,
+    pub property_bindings: Vec<cell_ui::binding::UiPropertyBinding>,
     pub revision: u64,
     pub binding_slot: Option<cell_id::CellId>,
     pub schema_version: u32,
@@ -64,6 +65,7 @@ impl<R: Clone> PreparedUiDocument<R> {
     ) -> Result<PreparedUiDocument<S>, E> {
         Ok(PreparedUiDocument {
             plot_curves: self.plot_curves.clone(),
+            property_bindings: self.property_bindings.clone(),
             revision: self.revision,
             binding_slot: self.binding_slot,
             schema_version: self.schema_version,
@@ -112,12 +114,13 @@ impl<R: Clone> PreparedUiDocument<R> {
             stylesheet: &data.stylesheet,
         }
         .parts(registry, budget)?;
-        Self::from_lowered_parts(
+        Self::from_lowered_parts_with_bindings(
             data.root,
             &data.nodes,
             &data.stylesheet,
             &data.public_slots,
             &data.plot_curves,
+            &data.property_bindings,
             revision,
             binding_slot,
             parts,
@@ -131,6 +134,30 @@ impl<R: Clone> PreparedUiDocument<R> {
         stylesheet: &str,
         public_slots: &BTreeMap<UiPublicSlotId, UiPublicSlot>,
         plot_curves: &[cell_ui::plot::PlotCurveBinding],
+        revision: u64,
+        binding_slot: Option<cell_id::CellId>,
+        lowered_parts: Vec<LoweredUiDocument<R>>,
+    ) -> Result<Self, LayoutError> {
+        Self::from_lowered_parts_with_bindings(
+            root,
+            nodes,
+            stylesheet,
+            public_slots,
+            plot_curves,
+            &[],
+            revision,
+            binding_slot,
+            lowered_parts,
+        )
+    }
+
+    pub fn from_lowered_parts_with_bindings(
+        root: UiNodeId,
+        nodes: &BTreeMap<UiNodeId, UiLayoutNode<R>>,
+        stylesheet: &str,
+        public_slots: &BTreeMap<UiPublicSlotId, UiPublicSlot>,
+        plot_curves: &[cell_ui::plot::PlotCurveBinding],
+        property_bindings: &[cell_ui::binding::UiPropertyBinding],
         revision: u64,
         binding_slot: Option<cell_id::CellId>,
         lowered_parts: Vec<LoweredUiDocument<R>>,
@@ -153,6 +180,8 @@ impl<R: Clone> PreparedUiDocument<R> {
         }
         cell_ui::plot::validate_plot_bindings(plot_curves, nodes)
             .map_err(|e| LayoutError::new("plot_curves", e))?;
+        cell_ui::binding::validate_property_bindings(property_bindings, nodes)
+            .map_err(|e| LayoutError::new("property_bindings", e))?;
         let mut parts = Vec::new();
         for lowered in lowered_parts {
             let sources: BTreeMap<_, _> = lowered.sources.into_iter().collect();
@@ -184,6 +213,11 @@ impl<R: Clone> PreparedUiDocument<R> {
                 plot_curves: plot_curves
                     .iter()
                     .filter(|curve| ids.contains(&curve.target))
+                    .cloned()
+                    .collect(),
+                property_bindings: property_bindings
+                    .iter()
+                    .filter(|b| ids.contains(&b.target))
                     .cloned()
                     .collect(),
                 revision,
@@ -509,6 +543,7 @@ mod tests {
             stylesheet: String::new(),
             public_slots: BTreeMap::new(),
             plot_curves: Vec::new(),
+            property_bindings: Vec::new(),
         };
         let registry = cell_ui_eui::author_registry();
         let bytes = cell_ui::runtime_codec::encode_runtime(&data, Default::default()).unwrap();
@@ -618,6 +653,7 @@ mod tests {
             });
             let data = cell_ui::runtime::UiRuntimeData {
                 plot_curves: vec![],
+                property_bindings: vec![],
                 root: root_id,
                 nodes: BTreeMap::from([(root_id, root), (child_id, child)]),
                 stylesheet: String::new(),
@@ -679,6 +715,7 @@ mod tests {
         node.text = "运行描述".into();
         let data = cell_ui::runtime::UiRuntimeData {
             plot_curves: vec![],
+            property_bindings: vec![],
             root: node.id,
             nodes: BTreeMap::from([(node.id, node)]),
             stylesheet: String::new(),
@@ -765,6 +802,7 @@ mod tests {
             stylesheet: String::new(),
             public_slots: BTreeMap::new(),
             plot_curves: Vec::new(),
+            property_bindings: Vec::new(),
         };
         let registry = cell_ui_eui::author_registry();
         let prepared = PreparedUiDocument::from_runtime_data(

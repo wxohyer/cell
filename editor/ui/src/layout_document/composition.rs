@@ -44,6 +44,8 @@ impl<'r> RetainedDecoded<'r> {
 struct ResourceDocument {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     plot_curves: Vec<cell_ui::plot::PlotCurveBinding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    property_bindings: Vec<cell_ui::binding::UiPropertyBinding>,
     schema_id: String,
     schema_version: u32,
     title: String,
@@ -260,6 +262,7 @@ impl LayoutDocument {
         }
         let document = Self {
             plot_curves: stored.plot_curves,
+            property_bindings: stored.property_bindings,
             schema_id: stored.schema_id,
             schema_version: stored.schema_version,
             title: stored.title,
@@ -278,6 +281,8 @@ impl LayoutDocument {
     ) -> Result<(), LayoutError> {
         cell_ui::plot::validate_plot_bindings(&self.plot_curves, &self.nodes)
             .map_err(|e| error("plot_curves", e))?;
+        cell_ui::binding::validate_property_bindings(&self.property_bindings, &self.nodes)
+            .map_err(|e| error("property_bindings", e))?;
         for curve in &self.plot_curves {
             let attachment = self.attachment.as_ref().ok_or_else(|| {
                 error("plot_curves", "Plot binding requires a behavior attachment")

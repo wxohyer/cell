@@ -225,6 +225,7 @@ impl LayoutFragment {
         nodes.insert(root_id, root);
         let document = LayoutDocument {
             plot_curves: Vec::new(),
+            property_bindings: Vec::new(),
             schema_id: UI_SCHEMA_ID.into(),
             schema_version: LAYOUT_DOCUMENT_SCHEMA_VERSION,
             attachment: None,

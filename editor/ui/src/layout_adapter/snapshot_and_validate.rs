@@ -350,6 +350,9 @@ pub(crate) fn widget_row(
             "ui.plot_curve_remove" => {
                 node.tag == "Plot" && curves.iter().any(|curve| curve.target == node.id)
             }
+            "ui.property_binding_set" | "ui.property_binding_remove" => {
+                node.resource_instance.is_none()
+            }
             "ui.binding_set" => node.resource_instance.is_none(),
             _ => true,
         })

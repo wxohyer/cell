@@ -1,4 +1,5 @@
 //! UI-owned identities and data without Project, editor, EUI or device state.
+pub mod binding;
 pub mod model;
 /// Stable curve links and authorized signature projections; see ui/docs/plot-bindings.md.
 pub mod plot;

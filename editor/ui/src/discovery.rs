@@ -97,6 +97,28 @@ const OPERATIONS: &[Operation] = &[
         )],
     ),
     op(
+        "ui.property_binding_set",
+        WIDGET,
+        "Declaratively bind one UI widget property (text, value, visible, enabled, class) to an inline Blueprint variable or zero-argument pure function.",
+        &[p(
+            "ui.binding",
+            Some(Object),
+            true,
+            "UiPropertyBinding DTO: {version: 1, id: \"uibind:...\", target: \"uinode:...\", property: \"text\"|\"value\"|\"visible\"|\"enabled\"|\"class\", behavior_slot: \"bpslot:...\", definition: \"bpdef:...\", source: {kind: \"variable\", variable: \"bpvar:...\"} | {kind: \"pure_function\", function: \"bpexport:...\", output: \"bpport:...\"}, format?: \"%.2f\"}",
+        )],
+    ),
+    op(
+        "ui.property_binding_remove",
+        WIDGET,
+        "Remove a declared UI property binding from the target widget by UiPropertyBindingId or property name.",
+        &[p(
+            "ui.binding",
+            Some(Text),
+            true,
+            "UiPropertyBindingId (uibind:...) or property name (text|value|visible|enabled|class)",
+        )],
+    ),
+    op(
         "ui.widget_create",
         WIDGET,
         "Add a child to a container. ui.widget_kind uses the supported widget type name.",

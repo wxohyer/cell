@@ -47,6 +47,8 @@ fn codec(e: impl fmt::Display) -> UiRuntimeCodecError {
 #[serde(deny_unknown_fields, bound(deserialize = "R: Deserialize<'de>"))]
 struct RuntimeWire<R> {
     plot_curves: Vec<crate::plot::PlotCurveBinding>,
+    #[serde(default)]
+    property_bindings: Vec<crate::binding::UiPropertyBinding>,
     schema_id: String,
     schema_version: u32,
     root: UiNodeId,
@@ -59,12 +61,18 @@ struct RuntimeWire<R> {
 #[derive(Serialize)]
 struct RuntimeWireRef<'a, R> {
     plot_curves: &'a [crate::plot::PlotCurveBinding],
+    #[serde(skip_serializing_if = "slice_empty")]
+    property_bindings: &'a [crate::binding::UiPropertyBinding],
     schema_id: &'static str,
     schema_version: u32,
     root: UiNodeId,
     nodes: &'a BTreeMap<UiNodeId, UiLayoutNode<R>>,
     stylesheet: &'a str,
     public_slots: &'a BTreeMap<UiPublicSlotId, UiPublicSlot>,
+}
+
+fn slice_empty<T>(value: &&[T]) -> bool {
+    value.is_empty()
 }
 
 /// The host must resolve every resource in the complete tree against its exact
@@ -97,6 +105,8 @@ fn validate<R>(data: &UiRuntimeData<R>, budget: LayoutBudget) -> Result<(), UiRu
     data.validate_structure(budget)?;
     crate::plot::validate_plot_bindings(&data.plot_curves, &data.nodes)
         .map_err(|e| UiRuntimeCodecError::new("plot_curves", e))?;
+    crate::binding::validate_property_bindings(&data.property_bindings, &data.nodes)
+        .map_err(|e| UiRuntimeCodecError::new("property_bindings", e))?;
     for node in data.nodes.values() {
         if node
             .resource_instance
@@ -152,6 +162,7 @@ pub fn encode_runtime<R: Serialize>(
     validate(data, budget)?;
     let wire = RuntimeWireRef {
         plot_curves: &data.plot_curves,
+        property_bindings: &data.property_bindings,
         schema_id: UI_RUNTIME_SCHEMA_ID,
         schema_version: UI_RUNTIME_SCHEMA_VERSION,
         root: data.root,
@@ -184,6 +195,7 @@ pub fn decode_runtime<R: DeserializeOwned>(
     }
     let data = UiRuntimeData {
         plot_curves: wire.plot_curves,
+        property_bindings: wire.property_bindings,
         root: wire.root,
         nodes: wire.nodes,
         stylesheet: wire.stylesheet,
@@ -357,6 +369,7 @@ mod tests {
             stylesheet: "Label { color: #fff; }".into(),
             public_slots: BTreeMap::new(),
             plot_curves: vec![],
+            property_bindings: vec![],
         }
     }
     #[test]
@@ -539,6 +552,7 @@ mod tests {
             stylesheet: &data.stylesheet,
             public_slots: &data.public_slots,
             plot_curves: &data.plot_curves,
+            property_bindings: &data.property_bindings,
         })
         .unwrap();
         let decoded_error = decode_runtime::<String>(&bytes, Default::default()).unwrap_err();

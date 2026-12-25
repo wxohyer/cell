@@ -25,6 +25,7 @@ fn instance_with_attributes(
     let id = node.id;
     let document = cell_ui::runtime::UiRuntimeData {
         plot_curves: vec![],
+        property_bindings: vec![],
         root: id,
         nodes: BTreeMap::from([(id, node)]),
         stylesheet: String::new(),

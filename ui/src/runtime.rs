@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiRuntimeData<R> {
     pub plot_curves: Vec<crate::plot::PlotCurveBinding>,
+    pub property_bindings: Vec<crate::binding::UiPropertyBinding>,
     pub root: UiNodeId,
     pub nodes: BTreeMap<UiNodeId, UiLayoutNode<R>>,
     pub stylesheet: String,
@@ -162,6 +163,7 @@ impl<R> UiRuntimeData<R> {
             .collect::<Result<_, E>>()?;
         Ok(UiRuntimeData {
             plot_curves: self.plot_curves.clone(),
+            property_bindings: self.property_bindings.clone(),
             root: self.root,
             nodes,
             stylesheet: self.stylesheet.clone(),
@@ -192,6 +194,7 @@ mod tests {
             stylesheet: String::new(),
             public_slots: BTreeMap::new(),
             plot_curves: vec![],
+            property_bindings: vec![],
         }
     }
 

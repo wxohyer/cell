@@ -48,6 +48,7 @@ fn active_key(raw: &[u8]) -> bool {
             | b"stylesheet"
             | b"public_slots"
             | b"plot_curves"
+            | b"property_bindings"
             | b"content"
             | b"children"
             | b"attributes"

@@ -192,8 +192,15 @@ pub fn tools() -> Value {
         ),
         tool(
             "document.query",
-            "Read author content via the authorized domain query. Password author properties are author data; runtime observations are redacted.",
-            json!({"query":domain_query}),
+            "Read author content via the authorized domain query. Strips verbose per-node affordances and ~250KB operation schema by default (pass include_affordances=true or include_schema=true when needed). Password author properties are author data; runtime observations are redacted.",
+            json!({
+                "query": domain_query,
+                "include_affordances": {"type": "boolean", "default": false, "description": "Default false strips duplicate per-node affordances descriptors while keeping compact affordance_kinds."},
+                "include_schema": {"type": "boolean", "default": false, "description": "Default false omits the ~250KB operation schema (use capabilities.discover or set true if needed)."},
+                "intent": {"type": ["string", "null"], "enum": ["wiring", "layout", "rendering", "inspect", null]},
+                "fields": {"type": ["array", "null"], "items": {"type": "string"}},
+                "since_revision": {"type": ["integer", "null"], "minimum": 0}
+            }),
             &["query"],
             true
         ),
@@ -529,6 +536,17 @@ pub fn tool_request(name: &str, args: Value) -> Result<Request, BridgeError> {
         .as_object()
         .ok_or_else(|| BridgeError::new("invalid_request", "tool arguments must be an object"))
         .cloned()?;
+    if name == "document.query" {
+        for key in [
+            "include_affordances",
+            "include_schema",
+            "intent",
+            "fields",
+            "since_revision",
+        ] {
+            object.remove(key);
+        }
+    }
     object.insert("method".into(), json!(method));
     if name.starts_with("history.") {
         object.insert("redo".into(), json!(name == "history.redo"));

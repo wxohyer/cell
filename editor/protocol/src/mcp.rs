@@ -12,6 +12,9 @@ use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 
 pub const MCP_PROTOCOL_VERSION: &str = "2026-07-28";
+pub const MCP_SUPPORTED_PROTOCOL_VERSIONS: &[&str] =
+    &["2024-11-05", "2025-03-26", "2025-11-25", "2026-07-28"];
+pub const MCP_SUPPORTED_MAJOR_PREFIXES: &[&str] = &["2024-", "2025-", "2026-"];
 pub const MCP_META_PROTOCOL_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 pub const MCP_META_CLIENT_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
 pub const MCP_META_CLIENT_INFO: &str = "io.modelcontextprotocol/clientInfo";
@@ -22,6 +25,38 @@ pub const MCP_ERR_UNSUPPORTED_PROTOCOL_VERSION: i64 = -32022;
 pub const MCP_ERR_CODE_UNKNOWN_TOOL: &str = "unknown_tool";
 
 const DISCOVER_TTL_MS: u64 = 60_000;
+
+/// Three-tier MCP handshake compatibility level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpCompatibilityLevel {
+    /// Exact `2026-07-28` stateless protocol and recognized capabilities.
+    Full,
+    /// Same compatible major protocol family (2024–2026) or stateful `initialize`
+    /// fallback / missing `_meta` / unknown optional capabilities; stays connected
+    /// with structured `warnings`.
+    Degraded,
+    /// Incompatible major protocol version; rejected with `-32022` and version range.
+    Rejected,
+}
+
+/// Per-connection negotiation state maintained by `serve_stdio` so stateful
+/// `initialize` clients (e.g. `2024-11-05` / `2025-11-25`) can invoke subsequent
+/// `tools/list` / `tools/call` without repeating `_meta` on every frame.
+#[derive(Clone, Debug, Default)]
+pub struct McpSessionState {
+    pub negotiated_version: Option<String>,
+    pub compatibility: Option<McpCompatibilityLevel>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+struct NegotiatedRequest {
+    version: String,
+    compatibility: McpCompatibilityLevel,
+    warnings: Vec<String>,
+    enabled_capabilities: Vec<&'static str>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpServerInfo {
@@ -273,45 +308,219 @@ fn jsonrpc_err_with_data(id: Value, code: i64, message: impl Into<String>, data:
     })
 }
 
-fn validate_request_meta(id: &Value, params: &Value) -> Result<(), Value> {
+fn is_compatible_protocol_version(version: &str) -> bool {
+    MCP_SUPPORTED_PROTOCOL_VERSIONS.contains(&version)
+        || (version.len() == 10
+            && version.as_bytes()[4] == b'-'
+            && version.as_bytes()[7] == b'-'
+            && version[5..7].bytes().all(|b| b.is_ascii_digit())
+            && version[8..10].bytes().all(|b| b.is_ascii_digit())
+            && MCP_SUPPORTED_MAJOR_PREFIXES
+                .iter()
+                .any(|prefix| version.starts_with(prefix)))
+}
+
+fn inspect_client_capabilities(caps: &Value, warnings: &mut Vec<String>) {
+    const KNOWN_CLIENT_CAPABILITIES: &[&str] = &[
+        "roots",
+        "sampling",
+        "elicitation",
+        "experimental",
+        "tasks",
+        "extensions",
+    ];
+    if let Some(map) = caps.as_object() {
+        for key in map.keys() {
+            if !KNOWN_CLIENT_CAPABILITIES.contains(&key.as_str()) {
+                warnings.push(format!(
+                    "Unknown optional client capability `{key}` ignored in degraded compatibility mode"
+                ));
+            }
+        }
+    }
+}
+
+fn negotiate_request_meta(
+    id: &Value,
+    method: &str,
+    params: &Value,
+    session: &mut McpSessionState,
+) -> Result<NegotiatedRequest, Value> {
+    let mut warnings = Vec::new();
+
+    // Legacy stateful MCP `initialize` handshake (2024-11-05 ..= 2026-07-28).
+    if method == "initialize" {
+        let requested = params
+            .get("protocolVersion")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                params
+                    .get("_meta")
+                    .and_then(|m| m.get(MCP_META_PROTOCOL_VERSION))
+                    .and_then(Value::as_str)
+            })
+            .unwrap_or("2025-11-25");
+        if !is_compatible_protocol_version(requested) {
+            return Err(jsonrpc_err_with_data(
+                id.clone(),
+                MCP_ERR_UNSUPPORTED_PROTOCOL_VERSION,
+                "Unsupported protocol version",
+                json!({
+                    "compatibility": McpCompatibilityLevel::Rejected,
+                    "supported": MCP_SUPPORTED_PROTOCOL_VERSIONS,
+                    "supported_range": {
+                        "min": MCP_SUPPORTED_PROTOCOL_VERSIONS[0],
+                        "max": MCP_PROTOCOL_VERSION
+                    },
+                    "requested": requested
+                }),
+            ));
+        }
+        let negotiated = if MCP_SUPPORTED_PROTOCOL_VERSIONS.contains(&requested) {
+            requested.to_owned()
+        } else {
+            warnings.push(format!(
+                "Requested minor protocol version `{requested}` downgraded to `{MCP_PROTOCOL_VERSION}`"
+            ));
+            MCP_PROTOCOL_VERSION.to_owned()
+        };
+        if requested != MCP_PROTOCOL_VERSION {
+            warnings.push(format!(
+                "Stateful `initialize` handshake negotiated `{negotiated}` (server prefers stateless `{MCP_PROTOCOL_VERSION}`)"
+            ));
+        }
+        if let Some(caps) = params.get("capabilities") {
+            inspect_client_capabilities(caps, &mut warnings);
+        }
+        let compatibility = McpCompatibilityLevel::Degraded;
+        session.negotiated_version = Some(negotiated.clone());
+        session.compatibility = Some(compatibility);
+        session.warnings = warnings.clone();
+        return Ok(NegotiatedRequest {
+            version: negotiated,
+            compatibility,
+            warnings,
+            enabled_capabilities: vec!["tools", "resources"],
+        });
+    }
+
+    // Stateless 2026-07-28 path or degraded session-inherited fallback when `_meta` is omitted.
     let Some(meta) = params.get("_meta").and_then(Value::as_object) else {
-        return Err(jsonrpc_err(
-            id.clone(),
-            -32602,
-            format!(
-                "MCP {MCP_PROTOCOL_VERSION} requests require params._meta with `{MCP_META_PROTOCOL_VERSION}` and `{MCP_META_CLIENT_CAPABILITIES}`"
-            ),
+        let inherited = session
+            .negotiated_version
+            .clone()
+            .unwrap_or_else(|| "2025-11-25".to_owned());
+        warnings.push(format!(
+            "Request omitted `params._meta`; operating in degraded compatibility mode ({inherited})"
         ));
+        if session.negotiated_version.is_none() {
+            session.negotiated_version = Some(inherited.clone());
+            session.compatibility = Some(McpCompatibilityLevel::Degraded);
+        }
+        return Ok(NegotiatedRequest {
+            version: inherited,
+            compatibility: McpCompatibilityLevel::Degraded,
+            warnings,
+            enabled_capabilities: vec!["tools", "resources"],
+        });
     };
-    let Some(version) = meta.get(MCP_META_PROTOCOL_VERSION).and_then(Value::as_str) else {
-        return Err(jsonrpc_err(
-            id.clone(),
-            -32602,
-            format!("params._meta[`{MCP_META_PROTOCOL_VERSION}`] must be a string"),
-        ));
+
+    let version = match meta.get(MCP_META_PROTOCOL_VERSION) {
+        Some(Value::String(v)) => v.as_str(),
+        Some(_) => {
+            return Err(jsonrpc_err(
+                id.clone(),
+                -32602,
+                format!("params._meta[`{MCP_META_PROTOCOL_VERSION}`] must be a string"),
+            ));
+        }
+        None => {
+            let inherited = session
+                .negotiated_version
+                .clone()
+                .unwrap_or_else(|| MCP_PROTOCOL_VERSION.to_owned());
+            warnings.push(format!(
+                "params._meta omitted `{MCP_META_PROTOCOL_VERSION}`; defaulting to `{inherited}` in degraded mode"
+            ));
+            return Ok(NegotiatedRequest {
+                version: inherited,
+                compatibility: McpCompatibilityLevel::Degraded,
+                warnings,
+                enabled_capabilities: vec!["tools", "resources"],
+            });
+        }
     };
-    if version != MCP_PROTOCOL_VERSION {
+
+    if !is_compatible_protocol_version(version) {
         return Err(jsonrpc_err_with_data(
             id.clone(),
             MCP_ERR_UNSUPPORTED_PROTOCOL_VERSION,
             "Unsupported protocol version",
             json!({
-                "supported": [MCP_PROTOCOL_VERSION],
+                "compatibility": McpCompatibilityLevel::Rejected,
+                "supported": MCP_SUPPORTED_PROTOCOL_VERSIONS,
+                "supported_range": {
+                    "min": MCP_SUPPORTED_PROTOCOL_VERSIONS[0],
+                    "max": MCP_PROTOCOL_VERSION
+                },
                 "requested": version
             }),
         ));
     }
-    if !meta
-        .get(MCP_META_CLIENT_CAPABILITIES)
-        .is_some_and(Value::is_object)
-    {
-        return Err(jsonrpc_err(
-            id.clone(),
-            -32602,
-            format!("params._meta[`{MCP_META_CLIENT_CAPABILITIES}`] must be a JSON object"),
+
+    let mut degraded = version != MCP_PROTOCOL_VERSION;
+    if degraded {
+        warnings.push(format!(
+            "Client protocol version `{version}` negotiated in degraded compatibility mode against server `{MCP_PROTOCOL_VERSION}`"
         ));
     }
-    Ok(())
+
+    match meta.get(MCP_META_CLIENT_CAPABILITIES) {
+        Some(caps) if caps.is_object() => {
+            let before = warnings.len();
+            inspect_client_capabilities(caps, &mut warnings);
+            if warnings.len() > before {
+                degraded = true;
+            }
+        }
+        Some(_) => {
+            return Err(jsonrpc_err(
+                id.clone(),
+                -32602,
+                format!("params._meta[`{MCP_META_CLIENT_CAPABILITIES}`] must be a JSON object"),
+            ));
+        }
+        None => {
+            degraded = true;
+            warnings.push(format!(
+                "params._meta omitted `{MCP_META_CLIENT_CAPABILITIES}`; assuming empty client capabilities"
+            ));
+        }
+    }
+
+    let compatibility = if degraded {
+        McpCompatibilityLevel::Degraded
+    } else {
+        McpCompatibilityLevel::Full
+    };
+    let negotiated = if MCP_SUPPORTED_PROTOCOL_VERSIONS.contains(&version) {
+        version.to_owned()
+    } else {
+        MCP_PROTOCOL_VERSION.to_owned()
+    };
+    let enabled_capabilities = if compatibility == McpCompatibilityLevel::Full {
+        vec!["tools", "resources", "structured_content", "cache_hints"]
+    } else {
+        vec!["tools", "resources"]
+    };
+    session.negotiated_version = Some(negotiated.clone());
+    session.compatibility = Some(compatibility);
+    Ok(NegotiatedRequest {
+        version: negotiated,
+        compatibility,
+        warnings,
+        enabled_capabilities,
+    })
 }
 
 fn tool_result_value(result: Result<Value, McpToolCallError>) -> Value {
@@ -361,8 +570,19 @@ fn tool_result_value(result: Result<Value, McpToolCallError>) -> Value {
     }
 }
 
-/// Handle one decoded JSON-RPC 2.0 message under MCP 2026-07-28; returns `None` for notifications.
+/// Handle one decoded JSON-RPC 2.0 message under MCP 2026-07-28 (with three-tier
+/// compatibility negotiation); returns `None` for notifications.
 pub fn handle_message(backend: &mut dyn McpBackend, message: Value) -> Option<Value> {
+    let mut session = McpSessionState::default();
+    handle_message_with_session(backend, &mut session, message)
+}
+
+/// Handle one decoded JSON-RPC 2.0 message with per-connection negotiation state.
+pub fn handle_message_with_session(
+    backend: &mut dyn McpBackend,
+    session: &mut McpSessionState,
+    message: Value,
+) -> Option<Value> {
     let Some(obj) = message.as_object() else {
         return Some(jsonrpc_err(
             Value::Null,
@@ -394,7 +614,7 @@ pub fn handle_message(backend: &mut dyn McpBackend, message: Value) -> Option<Va
     };
 
     if is_notification {
-        // MCP 2026-07-28 notifications (e.g. `notifications/cancelled`) produce no response.
+        // MCP notifications (`notifications/initialized`, `notifications/cancelled`, etc.) produce no response.
         return None;
     }
 
@@ -421,12 +641,47 @@ pub fn handle_message(backend: &mut dyn McpBackend, message: Value) -> Option<Va
         }
     };
 
-    if let Err(err_reply) = validate_request_meta(&id, &params) {
-        return Some(err_reply);
-    }
+    let negotiated = match negotiate_request_meta(&id, method, &params, session) {
+        Ok(n) => n,
+        Err(err_reply) => return Some(err_reply),
+    };
 
     let info = backend.server_info();
     let response = match method {
+        "initialize" => {
+            let has_resources = backend
+                .list_resources()
+                .map(|r| !r.is_empty())
+                .unwrap_or(false);
+            let mut capabilities = json!({
+                "tools": { "listChanged": backend.tools_list_changed() }
+            });
+            if has_resources {
+                capabilities["resources"] = json!({ "subscribe": false, "listChanged": false });
+            }
+            let mut result = json!({
+                "protocolVersion": negotiated.version,
+                "negotiated_version": negotiated.version,
+                "compatibility": negotiated.compatibility,
+                "enabled_capabilities": negotiated.enabled_capabilities,
+                "warnings": negotiated.warnings,
+                "capabilities": capabilities,
+                "serverInfo": info,
+            });
+            if let Some(instructions) = backend.instructions() {
+                result["instructions"] = json!(instructions);
+            }
+            jsonrpc_ok(id, result, &info)
+        }
+        "ping" => jsonrpc_ok(
+            id,
+            json!({
+                "negotiated_version": negotiated.version,
+                "compatibility": negotiated.compatibility,
+                "warnings": negotiated.warnings,
+            }),
+            &info,
+        ),
         "server/discover" => {
             let has_resources = backend
                 .list_resources()
@@ -439,7 +694,11 @@ pub fn handle_message(backend: &mut dyn McpBackend, message: Value) -> Option<Va
                 capabilities["resources"] = json!({ "subscribe": false, "listChanged": false });
             }
             let mut result = json!({
-                "supportedVersions": [MCP_PROTOCOL_VERSION],
+                "supportedVersions": MCP_SUPPORTED_PROTOCOL_VERSIONS,
+                "negotiated_version": negotiated.version,
+                "compatibility": negotiated.compatibility,
+                "enabled_capabilities": negotiated.enabled_capabilities,
+                "warnings": negotiated.warnings,
                 "capabilities": capabilities,
                 "ttlMs": DISCOVER_TTL_MS,
                 "cacheScope": "private"
@@ -536,12 +795,13 @@ pub fn handle_message(backend: &mut dyn McpBackend, message: Value) -> Option<Va
     Some(response)
 }
 
-/// Run the newline-delimited JSON-RPC 2.0 MCP 2026-07-28 loop until EOF on `input`.
+/// Run the newline-delimited JSON-RPC 2.0 MCP stdio loop until EOF on `input`.
 pub fn serve_stdio(
     backend: &mut dyn McpBackend,
     input: &mut impl BufRead,
     output: &mut impl Write,
 ) -> Result<(), std::io::Error> {
+    let mut session = McpSessionState::default();
     loop {
         match read_bounded_line(input, MAX_MESSAGE_BYTES)? {
             BoundedLine::Eof => break,
@@ -561,7 +821,7 @@ pub fn serve_stdio(
                     continue;
                 }
                 let reply = match serde_json::from_str::<Value>(trimmed) {
-                    Ok(message) => handle_message(backend, message),
+                    Ok(message) => handle_message_with_session(backend, &mut session, message),
                     Err(err) => Some(jsonrpc_err(
                         Value::Null,
                         -32700,
@@ -708,8 +968,10 @@ mod tests {
         assert_eq!(lines[0]["result"]["resultType"], "complete");
         assert_eq!(
             lines[0]["result"]["supportedVersions"],
-            json!([MCP_PROTOCOL_VERSION])
+            json!(MCP_SUPPORTED_PROTOCOL_VERSIONS)
         );
+        assert_eq!(lines[0]["result"]["compatibility"], "full");
+        assert_eq!(lines[0]["result"]["warnings"], json!([]));
         assert!(lines[0]["result"]["capabilities"]["resources"].is_object());
         assert_eq!(lines[0]["result"]["cacheScope"], "private");
         assert_eq!(lines[0]["result"]["ttlMs"], DISCOVER_TTL_MS);
@@ -760,9 +1022,10 @@ mod tests {
         assert_eq!(lines[6]["result"]["isError"], true);
         assert!(lines[6]["result"].get("structuredContent").is_none());
 
-        // removed 2025-11-25 methods -> -32601 Method not found
-        assert_eq!(lines[7]["error"]["code"], -32601);
-        assert_eq!(lines[8]["error"]["code"], -32601);
+        // stateful initialize & ping succeed in degraded compatibility mode
+        assert_eq!(lines[7]["result"]["compatibility"], "degraded");
+        assert_eq!(lines[7]["result"]["protocolVersion"], MCP_PROTOCOL_VERSION);
+        assert_eq!(lines[8]["result"]["compatibility"], "full");
     }
 
     #[test]
@@ -779,15 +1042,16 @@ mod tests {
         let batch = handle_message(&mut backend, json!([])).unwrap();
         assert_eq!(batch["error"]["code"], -32600);
 
-        // missing _meta rejected with -32602
+        // missing _meta degrades gracefully instead of disconnecting
         let no_meta = handle_message(
             &mut backend,
             json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}),
         )
         .unwrap();
-        assert_eq!(no_meta["error"]["code"], -32602);
+        assert!(no_meta.get("error").is_none(), "{no_meta}");
+        assert_eq!(no_meta["result"]["tools"][0]["name"], "capabilities.get");
 
-        // legacy protocolVersion rejected with -32022 + supported/requested data
+        // older compatible minor version (2025-11-25) degrades with warnings instead of disconnecting
         let old_ver = handle_message(
             &mut backend,
             json!({
@@ -797,18 +1061,71 @@ mod tests {
                 "params": {
                     "_meta": {
                         MCP_META_PROTOCOL_VERSION: "2025-11-25",
+                        MCP_META_CLIENT_CAPABILITIES: {"experimentalFutureFlag": {}}
+                    }
+                }
+            }),
+        )
+        .unwrap();
+        assert!(old_ver.get("error").is_none(), "{old_ver}");
+        assert_eq!(old_ver["result"]["compatibility"], "degraded");
+        assert_eq!(old_ver["result"]["negotiated_version"], "2025-11-25");
+        assert!(
+            old_ver["result"]["warnings"]
+                .as_array()
+                .unwrap()
+                .len()
+                >= 2
+        );
+
+        // incompatible major protocol version rejected with -32022 + supported_range
+        let bad_major = handle_message(
+            &mut backend,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "server/discover",
+                "params": {
+                    "_meta": {
+                        MCP_META_PROTOCOL_VERSION: "2019-01-01",
                         MCP_META_CLIENT_CAPABILITIES: {}
                     }
                 }
             }),
         )
         .unwrap();
-        assert_eq!(old_ver["error"]["code"], MCP_ERR_UNSUPPORTED_PROTOCOL_VERSION);
+        assert_eq!(bad_major["error"]["code"], MCP_ERR_UNSUPPORTED_PROTOCOL_VERSION);
+        assert_eq!(bad_major["error"]["data"]["compatibility"], "rejected");
+        assert_eq!(bad_major["error"]["data"]["requested"], "2019-01-01");
         assert_eq!(
-            old_ver["error"]["data"]["supported"],
-            json!([MCP_PROTOCOL_VERSION])
+            bad_major["error"]["data"]["supported_range"]["max"],
+            MCP_PROTOCOL_VERSION
         );
-        assert_eq!(old_ver["error"]["data"]["requested"], "2025-11-25");
+
+        // stateful initialize + subsequent bare tools/list over serve_stdio works seamlessly
+        let stateful_stream = format!(
+            "{}\n{}\n{}\n",
+            json!({"jsonrpc": "2.0", "id": "init-1", "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {"customCap": true}}}),
+            json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            json!({"jsonrpc": "2.0", "id": "list-1", "method": "tools/list", "params": {}})
+        );
+        let mut stateful_out = Vec::new();
+        serve_stdio(
+            &mut backend,
+            &mut Cursor::new(stateful_stream.as_bytes()),
+            &mut stateful_out,
+        )
+        .unwrap();
+        let stateful_replies: Vec<Value> = String::from_utf8(stateful_out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(stateful_replies.len(), 2);
+        assert_eq!(stateful_replies[0]["result"]["compatibility"], "degraded");
+        assert_eq!(stateful_replies[0]["result"]["protocolVersion"], "2025-11-25");
+        assert!(!stateful_replies[0]["result"]["warnings"].as_array().unwrap().is_empty());
+        assert_eq!(stateful_replies[1]["result"]["tools"][0]["name"], "capabilities.get");
 
         // oversized line returns -32600 and server keeps handling next valid request
         let mut stream = vec![b'x'; MAX_MESSAGE_BYTES + 16];

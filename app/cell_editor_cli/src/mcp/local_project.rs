@@ -22,7 +22,7 @@ use cell_editor_protocol::mcp::{
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
-const LOCAL_INSTRUCTIONS: &str = "Read cell://recipes/quickstart for verified JSON shapes. Prefer agent.query for node inspection, ui.apply_tree for building nested UI layouts in one call, command.batch for chaining blueprint/project edits with symbolic $ref/${...} outputs, and preview.screenshot to visually inspect UI layouts offscreen.";
+const LOCAL_INSTRUCTIONS: &str = "Read cell://recipes/quickstart, cell://catalog/blueprint-nodes, and cell://catalog/ui-widgets for verified JSON shapes. Use progressive reads (project.basic_info -> document.tree_summary -> agent.query/document.diff), ui.apply_tree for nested UI trees, command.batch with $ref/${...} and idempotency_key for chained edits, preview.screenshot (supports node_ref cropping, plot_curves residual checks, and 4+1 diagnostics), and preview.interact for headless pointer_drag/pointer_wheel closed-loop verification.";
 
 const LOCAL_WRITABLE_COMMANDS: &[&str] = &[
     "create_asset",
@@ -139,10 +139,14 @@ impl LocalProjectMcpBackend {
             "agent.capabilities",
             "agent.query",
             "preview.screenshot",
+            "preview.interact",
+            "project.basic_info",
             "project.info",
             "asset.list",
             "project.catalog",
+            "document.tree_summary",
             "document.query",
+            "document.diff",
             "capabilities.discover",
             "project.settings",
             "project.entrypoint",
@@ -210,9 +214,10 @@ impl LocalProjectMcpBackend {
                     .to_owned();
                 self.run_document_command(Command::ProjectCreate, Some(project_name), None)
             }
-            "command.execute" => {
-                self.run_document_command(Command::DocumentExecute, None, Some(arguments))
-            }
+            "command.execute" => self
+                .write_session
+                .run_command_execute(&self.path, arguments.clone())
+                .map_err(bridge_to_mcp_error),
             "command.batch" => {
                 let request = crate::local_batch::CommandBatchRequest::from_value(arguments.clone())
                     .map_err(bridge_to_mcp_error)?;
@@ -444,11 +449,54 @@ impl McpBackend for LocalProjectMcpBackend {
                             "width": {"type": "integer"},
                             "height": {"type": "integer"},
                             "mime_type": {"type": "string"},
-                            "widgets": {"type": "array"}
+                            "widgets": {"type": "array"},
+                            "plot_curves": {"type": "array"},
+                            "diagnostics": {"type": "array"}
                         },
                         "required": ["width", "height", "mime_type"]
                     }),
                 )
+            },
+            {
+                let mut interact_tool = tool_spec(
+                    "preview.interact",
+                    "Execute headless UI interaction(s) (pointer_drag, pointer_wheel, activate, set_value, set_text, toggle, submit) on a local {\"custom\": \"ui\"} asset, stepping inline Blueprint handlers and returning affected widget states, updated Plot curves, and 4+1 diagnostics in one call.",
+                    json!({}),
+                    &[],
+                    true,
+                    false,
+                    true,
+                );
+                interact_tool["inputSchema"] =
+                    cell_editor_host::automation::headless_preview::interact_tool_input_schema();
+                with_output_schema(
+                    interact_tool,
+                    json!({
+                        "type": "object",
+                        "properties": {
+                            "accepted": {"type": "boolean"},
+                            "pointer_capture_released": {"type": "boolean"},
+                            "affected": {"type": "array"},
+                            "plot_curves": {"type": "array"},
+                            "diagnostics": {"type": "array"}
+                        },
+                        "required": ["accepted", "affected"]
+                    }),
+                )
+            },
+            {
+                let mut basic_tool = tool_spec(
+                    "project.basic_info",
+                    "Read L0 project overview (entrypoints, revision, asset counts, bounded asset list <= 2 KB) for progressive discovery.",
+                    json!({}),
+                    &[],
+                    true,
+                    false,
+                    true,
+                );
+                basic_tool["inputSchema"] =
+                    cell_editor_host::automation::read_contract::project_basic_info_input_schema();
+                basic_tool
             },
             with_output_schema(
                 tool_spec(
@@ -490,15 +538,62 @@ impl McpBackend for LocalProjectMcpBackend {
                 false,
                 true,
             ),
+            {
+                let mut tree_tool = tool_spec(
+                    "document.tree_summary",
+                    "Read L1 compact document tree summary (id/author_name/kind/parent_id/children_count + 64-char text preview + revision watermark for document.diff).",
+                    json!({}),
+                    &[],
+                    true,
+                    false,
+                    true,
+                );
+                tree_tool["inputSchema"] =
+                    cell_editor_host::automation::read_contract::document_tree_summary_input_schema(
+                    );
+                tree_tool
+            },
             tool_spec(
                 "document.query",
-                "Run a bounded ProjectDomainQuery against the selected source (author or saved).",
-                json!({"query": domain_query}),
+                "Run a bounded ProjectDomainQuery against the selected source (author or saved). Strips verbose per-node affordances and ~250KB operation schema by default; pass include_affordances=true or include_schema=true when needed.",
+                json!({
+                    "query": domain_query,
+                    "include_affordances": {"type": "boolean", "default": false},
+                    "include_schema": {"type": "boolean", "default": false},
+                    "intent": {"type": ["string", "null"], "enum": ["wiring", "layout", "rendering", "inspect", null]},
+                    "fields": {"type": ["array", "null"], "items": {"type": "string"}},
+                    "since_revision": {"type": ["integer", "null"], "minimum": 0}
+                }),
                 &["query"],
                 true,
                 false,
                 true,
             ),
+            {
+                let mut diff_tool = tool_spec(
+                    "document.diff",
+                    "Read incremental document changes since a saved `since_revision` watermark with optional task `intent` and `fields` filtering (Projection x Diff). Returns explicit `revision_too_old` if evicted.",
+                    json!({}),
+                    &[],
+                    true,
+                    false,
+                    true,
+                );
+                diff_tool["inputSchema"] = crate::local_batch::document_diff_input_schema();
+                with_output_schema(
+                    diff_tool,
+                    json!({
+                        "type": "object",
+                        "properties": {
+                            "revision": {"type": "integer"},
+                            "base_revision": {"type": "integer"},
+                            "changes": {"type": "array"},
+                            "truncated": {"type": "boolean"}
+                        },
+                        "required": ["revision", "base_revision", "changes", "truncated"]
+                    }),
+                )
+            },
             tool_spec(
                 "capabilities.discover",
                 "Discover authorized domain schema and affordances for a target asset.",
@@ -544,15 +639,36 @@ impl McpBackend for LocalProjectMcpBackend {
                 {
                     let mut execute = tool_spec(
                         "command.execute",
-                        "Execute one revision-bound ProjectCommand with an explicit command_id through ProjectDocumentSession.",
+                        "Execute one revision-bound ProjectCommand with optional idempotency_key and return_projection through ProjectDocumentSession.",
                         json!({}),
                         &[],
                         false,
                         true,
                         false,
                     );
-                    execute["inputSchema"] =
+                    let mut schema =
                         cell_editor_host::automation::schema::local_command_execute_input();
+                    if let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut)
+                    {
+                        props.insert(
+                            "idempotency_key".into(),
+                            json!({
+                                "type": ["string", "null"],
+                                "minLength": 1,
+                                "maxLength": 128,
+                                "description": "Optional client idempotency key for safe replay."
+                            }),
+                        );
+                        props.insert(
+                            "return_projection".into(),
+                            json!({
+                                "type": ["string", "null"],
+                                "enum": ["minimal", "standard", "bounds", null],
+                                "default": cell_editor_host::automation::write_context::DEFAULT_RETURN_PROJECTION
+                            }),
+                        );
+                    }
+                    execute["inputSchema"] = schema;
                     execute
                 },
                 {
@@ -685,6 +801,22 @@ impl McpBackend for LocalProjectMcpBackend {
                 let input: cell_editor_host::automation::agent_discovery::AgentQueryInput =
                     serde_json::from_value(arguments)
                         .map_err(|err| McpToolCallError::new("invalid_request", err.to_string()))?;
+                if let Some(since_revision) = input.since_revision {
+                    let diff_req = crate::local_batch::DocumentDiffRequest {
+                        asset: input.asset,
+                        since_revision,
+                        projection: cell_editor_host::automation::write_context::ReturnProjection::Standard,
+                        intent: input.intent,
+                        fields: input.fields,
+                        limit: 256,
+                        max_bytes: 256 * 1024,
+                        cursor: None,
+                    };
+                    return self
+                        .write_session
+                        .run_document_diff(&self.path, self.can_write(), diff_req)
+                        .map_err(bridge_to_mcp_error);
+                }
                 if let Some(session) = self.write_session.cached_session() {
                     crate::local_document::run_projected_query_with_session(
                         &session,
@@ -720,6 +852,35 @@ impl McpBackend for LocalProjectMcpBackend {
                         .map_err(bridge_to_mcp_error)
                 }
             }
+            "preview.interact" => {
+                let request:
+                    cell_editor_host::automation::headless_preview::HeadlessUiInteractRequest =
+                    serde_json::from_value(arguments)
+                        .map_err(|err| McpToolCallError::new("invalid_request", err.to_string()))?;
+                if let Some(session) = self.write_session.cached_session() {
+                    crate::local_document::run_headless_ui_interact_with_session(
+                        &session,
+                        self.source,
+                        request,
+                    )
+                    .map_err(bridge_to_mcp_error)
+                } else {
+                    crate::local_document::run_headless_ui_interact(&self.path, self.source, request)
+                        .map_err(bridge_to_mcp_error)
+                }
+            }
+            "project.basic_info" => {
+                if let Some(session) = self.write_session.cached_session() {
+                    crate::local_document::run_project_basic_info_with_session(
+                        &session,
+                        self.source,
+                    )
+                    .map_err(bridge_to_mcp_error)
+                } else {
+                    crate::local_document::run_project_basic_info(&self.path, self.source)
+                        .map_err(bridge_to_mcp_error)
+                }
+            }
             "project.info" => {
                 if let Some(session) = self.write_session.cached_session() {
                     crate::local_document::project_info_with_session(
@@ -742,11 +903,127 @@ impl McpBackend for LocalProjectMcpBackend {
                         .map_err(|err| McpToolCallError::new("invalid_request", err.to_string()))?;
                 self.run_local_read(Request::Catalog { query: parsed })
             }
+            "document.tree_summary" => {
+                let asset_val = obj.get("asset").cloned().ok_or_else(|| {
+                    McpToolCallError::new("invalid_request", "`asset` (`asset:<uuid>`) is required")
+                })?;
+                let asset: db::AssetId = serde_json::from_value(asset_val).map_err(|err| {
+                    McpToolCallError::new("invalid_request", format!("invalid `asset`: {err}"))
+                })?;
+                let max_depth = obj
+                    .get("max_depth")
+                    .and_then(Value::as_u64)
+                    .map(|v| v as usize);
+                let max_nodes = obj
+                    .get("max_nodes")
+                    .and_then(Value::as_u64)
+                    .map(|v| v as usize)
+                    .unwrap_or(
+                        cell_editor_host::automation::read_contract::DEFAULT_TREE_SUMMARY_MAX_NODES,
+                    );
+                let text_preview_chars = obj
+                    .get("text_preview_chars")
+                    .and_then(Value::as_u64)
+                    .map(|v| v as usize)
+                    .unwrap_or(
+                        cell_editor_host::automation::read_contract::DEFAULT_TREE_SUMMARY_TEXT_MAX_CHARS,
+                    );
+                let intent = obj.get("intent").and_then(Value::as_str);
+                if let Some(session) = self.write_session.cached_session() {
+                    crate::local_document::run_document_tree_summary_with_session(
+                        &session,
+                        self.source,
+                        asset,
+                        max_depth,
+                        max_nodes,
+                        text_preview_chars,
+                        intent,
+                    )
+                    .map_err(bridge_to_mcp_error)
+                } else {
+                    crate::local_document::run_document_tree_summary(
+                        &self.path,
+                        self.source,
+                        asset,
+                        max_depth,
+                        max_nodes,
+                        text_preview_chars,
+                        intent,
+                    )
+                    .map_err(bridge_to_mcp_error)
+                }
+            }
             "document.query" => {
-                let query = obj.get("query").ok_or_else(|| {
+                let query_val = obj.get("query").ok_or_else(|| {
                     McpToolCallError::new("invalid_request", "`query` object is required")
                 })?;
-                self.run_document_command(Command::DocumentQuery, None, Some(query))
+                let parsed: cell_project::ProjectDomainQuery =
+                    serde_json::from_value(query_val.clone())
+                        .map_err(|err| McpToolCallError::new("invalid_request", err.to_string()))?;
+                let include_affordances = obj
+                    .get("include_affordances")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let include_schema = obj
+                    .get("include_schema")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let intent = obj
+                    .get("intent")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                let fields: Option<Vec<String>> = obj
+                    .get("fields")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    });
+                if let Some(since_revision) = obj.get("since_revision").and_then(Value::as_u64) {
+                    let diff_req = crate::local_batch::DocumentDiffRequest {
+                        asset: parsed.asset,
+                        since_revision,
+                        projection: cell_editor_host::automation::write_context::ReturnProjection::Standard,
+                        intent,
+                        fields,
+                        limit: 256,
+                        max_bytes: 256 * 1024,
+                        cursor: None,
+                    };
+                    return self
+                        .write_session
+                        .run_document_diff(&self.path, self.can_write(), diff_req)
+                        .map_err(bridge_to_mcp_error);
+                }
+                let opts =
+                    cell_editor_host::automation::read_contract::DocumentQueryProjectionOptions {
+                        include_affordances,
+                        include_schema,
+                        intent,
+                        fields,
+                        projection_level: "L2".into(),
+                    };
+                if let Some(session) = self.write_session.cached_session() {
+                    crate::local_document::run_document_query_with_session(
+                        &session,
+                        self.source,
+                        parsed,
+                        &opts,
+                    )
+                    .map_err(bridge_to_mcp_error)
+                } else {
+                    crate::local_document::run_document_query(&self.path, self.source, parsed, &opts)
+                        .map_err(bridge_to_mcp_error)
+                }
+            }
+            "document.diff" => {
+                let request = crate::local_batch::DocumentDiffRequest::from_value(arguments)
+                    .map_err(bridge_to_mcp_error)?;
+                self.write_session
+                    .run_document_diff(&self.path, self.can_write(), request)
+                    .map_err(bridge_to_mcp_error)
             }
             "capabilities.discover" => {
                 let query = obj.get("query").ok_or_else(|| {

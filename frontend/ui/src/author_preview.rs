@@ -160,6 +160,7 @@ pub struct LayoutPreview {
     stylesheet: StyleSheet,
     widgets: BTreeMap<UiNodeId, WidgetId>,
     parents: BTreeMap<UiNodeId, UiNodeId>,
+    node_meta: BTreeMap<UiNodeId, (String, String)>,
     slots: BTreeMap<UiNodeId, StoredSlot>,
     /// 每条父子边上实际挂载的子控件，包括自动生成的 Visibility 包装。
     slot_widgets: BTreeMap<UiNodeId, WidgetId>,
@@ -226,12 +227,18 @@ impl LayoutPreview {
             &prepared, registry, font, images, theme, false,
         )?;
         built.scene.set_surface_paint_delegated(true);
+        let node_meta = document
+            .nodes
+            .iter()
+            .map(|(id, node)| (*id, (node.name.clone(), node.tag.clone())))
+            .collect();
         Ok(Self {
             scene: built.scene,
             output: built.output,
             stylesheet: built.stylesheet,
             widgets: built.widgets,
             parents: built.parents,
+            node_meta,
             slots: built.slots,
             slot_widgets: built.slot_widgets,
             visibility: built.visibility,
@@ -505,6 +512,12 @@ impl LayoutPreview {
             if let Some(policy) = surface {
                 self.scene
                     .set_surface_policy(self.output.attachment_widget(widget), policy);
+            }
+            if patch.before.name != patch.after.name || patch.before.tag != patch.after.tag {
+                self.node_meta.insert(
+                    patch.after.id,
+                    (patch.after.name.clone(), patch.after.tag.clone()),
+                );
             }
             if patch.before.visible != patch.after.visible {
                 let wrapper = self.visibility[&patch.after.id];

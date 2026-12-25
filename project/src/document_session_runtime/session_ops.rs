@@ -113,6 +113,7 @@ impl<S: AsyncStorage> Session<S> {
         opened: Arc<Opened>,
         additional: bool,
     ) -> PortResult<ProjectDocumentSnapshot> {
+        let initial_revision = opened.source.author_revision;
         let views = state
             .opened
             .entry(opened.asset.id)
@@ -121,6 +122,7 @@ impl<S: AsyncStorage> Session<S> {
                 views: BTreeSet::new(),
                 default_view: None,
                 history: DocumentHistory::default(),
+                diff_journal: DocumentDiffJournal::new(initial_revision),
             });
         let view = if let Some(view) = views.default_view.filter(|_| !additional) {
             view

@@ -160,6 +160,145 @@ struct DocumentViews {
     views: BTreeSet<u64>,
     default_view: Option<u64>,
     history: DocumentHistory,
+    diff_journal: DocumentDiffJournal,
+}
+
+#[derive(Clone)]
+struct DocumentDiffJournalEntry {
+    project_revision_before: ProjectRevision,
+    project_revision_after: ProjectRevision,
+    document_revision_before: u64,
+    document_revision_after: u64,
+    diff_bytes: Box<[u8]>,
+}
+
+/// Business-agnostic monotonic revision diff ring buffer retained in memory per open document.
+/// Unlike `DocumentHistory` (which truncates redo branches on new edits), this journal records
+/// every accepted revision transition (including Undo/Redo) in monotonic document revision order.
+#[derive(Clone)]
+struct DocumentDiffJournal {
+    earliest_revision: u64,
+    current_revision: u64,
+    retained_bytes: usize,
+    entries: VecDeque<DocumentDiffJournalEntry>,
+}
+
+impl DocumentDiffJournal {
+    fn new(initial_revision: u64) -> Self {
+        Self {
+            earliest_revision: initial_revision,
+            current_revision: initial_revision,
+            retained_bytes: 0,
+            entries: VecDeque::new(),
+        }
+    }
+
+    fn record(
+        &mut self,
+        project_revision_before: ProjectRevision,
+        project_revision_after: ProjectRevision,
+        document_revision_before: u64,
+        document_revision_after: u64,
+        diff: &cell_semantics::SemanticDiff,
+    ) {
+        let Ok(bytes) = serde_json::to_vec(diff) else {
+            // If serialization ever fails unexpectedly, advance window floor so we never
+            // fabricate an incomplete diff across the gap.
+            self.entries.clear();
+            self.retained_bytes = 0;
+            self.earliest_revision = document_revision_after;
+            self.current_revision = document_revision_after;
+            return;
+        };
+        let entry_bytes = bytes.len();
+        if entry_bytes > DOCUMENT_DIFF_JOURNAL_MAX_BYTES {
+            self.entries.clear();
+            self.retained_bytes = 0;
+            self.earliest_revision = document_revision_after;
+            self.current_revision = document_revision_after;
+            return;
+        }
+        let entry = DocumentDiffJournalEntry {
+            project_revision_before,
+            project_revision_after,
+            document_revision_before,
+            document_revision_after,
+            diff_bytes: bytes.into_boxed_slice(),
+        };
+        self.retained_bytes = self.retained_bytes.saturating_add(entry_bytes);
+        self.entries.push_back(entry);
+        self.current_revision = document_revision_after;
+        while self.entries.len() > DOCUMENT_DIFF_JOURNAL_MAX_REVISIONS
+            || self.retained_bytes > DOCUMENT_DIFF_JOURNAL_MAX_BYTES
+        {
+            if let Some(evicted) = self.entries.pop_front() {
+                self.retained_bytes = self.retained_bytes.saturating_sub(evicted.diff_bytes.len());
+                self.earliest_revision = evicted.document_revision_after;
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn query(
+        &self,
+        since_revision: u64,
+        current_project_revision: ProjectRevision,
+    ) -> Result<DocumentRevisionDiffRange> {
+        if since_revision == self.current_revision {
+            return Ok(DocumentRevisionDiffRange::UpToDate {
+                current_document_revision: self.current_revision,
+                current_project_revision,
+            });
+        }
+        if since_revision < self.earliest_revision || since_revision > self.current_revision {
+            return Ok(DocumentRevisionDiffRange::RevisionTooOld {
+                requested_revision: since_revision,
+                earliest_available_revision: self.earliest_revision,
+                current_document_revision: self.current_revision,
+                current_project_revision,
+            });
+        }
+        let mut collected = Vec::new();
+        let mut cursor = since_revision;
+        for entry in &self.entries {
+            if entry.document_revision_after <= since_revision {
+                continue;
+            }
+            if entry.document_revision_before != cursor {
+                return Ok(DocumentRevisionDiffRange::RevisionTooOld {
+                    requested_revision: since_revision,
+                    earliest_available_revision: self.earliest_revision,
+                    current_document_revision: self.current_revision,
+                    current_project_revision,
+                });
+            }
+            let diff: cell_semantics::SemanticDiff = serde_json::from_slice(&entry.diff_bytes)
+                .map_err(|e| invalid(e.to_string()))?;
+            collected.push(DocumentRevisionDiffEntry {
+                project_revision_before: entry.project_revision_before,
+                project_revision_after: entry.project_revision_after,
+                document_revision_before: entry.document_revision_before,
+                document_revision_after: entry.document_revision_after,
+                diff,
+            });
+            cursor = entry.document_revision_after;
+        }
+        if cursor != self.current_revision {
+            return Ok(DocumentRevisionDiffRange::RevisionTooOld {
+                requested_revision: since_revision,
+                earliest_available_revision: self.earliest_revision,
+                current_document_revision: self.current_revision,
+                current_project_revision,
+            });
+        }
+        Ok(DocumentRevisionDiffRange::Entries {
+            base_revision: since_revision,
+            current_document_revision: self.current_revision,
+            current_project_revision,
+            entries: collected,
+        })
+    }
 }
 
 const HISTORY_STEPS: usize = 100;

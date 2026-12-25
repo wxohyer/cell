@@ -279,28 +279,71 @@ impl CellEditor {
                 && bounds.min.y < clipped.max.y && bounds.max.y > clipped.min.y
                 && clipped.width() > 0. && clipped.height() > 0.;
             let semantics = &node.semantics;
+            let actions = if outer_blocked {
+                Vec::new()
+            } else {
+                semantics
+                    .actions
+                    .iter()
+                    .map(|action| {
+                        cell_editor_host::automation::read_contract::canonical_action_name(
+                            &format!("{action:?}"),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let safe_value = if semantics.sensitive {
+                None
+            } else {
+                semantics.value.as_ref()
+            };
             serde_json::json!({
+                "id": node.source.to_string(),
+                "node_id": node.source,
+                "author_name": node.author_name,
+                "name": node.author_name,
+                "kind": "ui.widget",
+                "tag": node.tag,
+                "widget_kind": node.tag,
+                "parent_id": node.parent.map(|p| p.to_string()),
+                "children_count": node.children_count,
                 "source":node.source,"parent":node.parent,"target":node.target,
                 "bounds":rect_observation(bounds),"clip":rect_observation(clipped),
                 "preview_bounds":rect_observation(node.bounds),"preview_clip":rect_observation(node.clip),
                 "visible":visible,"enabled":node.enabled,"focused":node.focused,
                 "role":format!("{:?}",semantics.role),"label":semantics.label,
                 "description":semantics.description,"sensitive":semantics.sensitive,
-                "value":if semantics.sensitive {None} else {semantics.value.as_ref()},
+                "value":safe_value,
                 "text_selection":if semantics.sensitive {None} else {semantics.text_selection},
                 "read_only":semantics.read_only,
-                "actions":if outer_blocked {Vec::new()} else {semantics.actions.iter().map(|action|format!("{action:?}")).collect::<Vec<_>>()},
+                "state": {
+                    "visible": visible,
+                    "enabled": node.enabled,
+                    "focused": node.focused,
+                    "read_only": semantics.read_only,
+                    "label": semantics.label,
+                    "value": safe_value,
+                },
+                "actions": actions,
+                "affordance_kinds": actions,
             })
         }).collect::<Vec<_>>();
+        let node_count = nodes.len();
         Ok(serde_json::json!({
+            "schema_version": cell_editor_host::automation::read_contract::READ_ENVELOPE_SCHEMA_VERSION,
             "observation_kind":"runtime_preview","project":self.project_controller.current_project_id(),
             "asset":asset,"session_generation":self.project_controller.automation_generation(),
-            "generation":lease,"document_revision":observation.document_revision,
+            "generation":lease,"revision":observation.document_revision,"document_revision":observation.document_revision,
             "mode":format!("{:?}",views.mode()),
             "viewport":{"width":observation.viewport.x,"height":observation.viewport.y},
             "transform":{"origin":[canvas.min.x+pan.x,canvas.min.y+pan.y],"scale":zoom,
                 "canvas_clip":rect_observation(canvas),"coordinate_space":"window_logical_pixels"},
             "interaction_blocked":observation.interaction_blocked || outer_blocked,"host_window_focused":self.declarative.runtime().scene().is_window_focused(),"nodes":nodes,
+            "meta": {
+                "projection_level": "runtime_preview",
+                "total_nodes": node_count,
+                "returned_nodes": node_count,
+            },
         }))
     }
 

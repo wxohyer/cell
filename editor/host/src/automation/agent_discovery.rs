@@ -124,6 +124,12 @@ pub struct AgentQueryInput {
     pub projection: cell_project::ProjectDomainProjection,
     #[serde(default)]
     pub pagination: AgentPagination,
+    #[serde(default)]
+    pub intent: Option<String>,
+    #[serde(default)]
+    pub fields: Option<Vec<String>>,
+    #[serde(default)]
+    pub since_revision: Option<u64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -197,7 +203,10 @@ pub fn read_inputs() -> Value {
                 "include_affordances":{"type":"boolean"},"include_relations":{"type":"boolean","description":"Set true to include pin connection relations such as blueprint.connected_to"},"include_description":{"type":"boolean"},"include_origin":{"type":"boolean"},
                 "max_bytes":{"type":"integer","minimum":1,"maximum":cell_project::DOMAIN_QUERY_MAX_BYTES,"default":32768,"description":"Complete Project projected payload budget; Agent/receipt/context overhead is additional"}
             }},
-            "pagination":{"type":"object","additionalProperties":false,"properties":{"max_pages":{"type":"integer","minimum":1,"maximum":64,"default":1},"max_total_bytes":{"type":"integer","minimum":4096,"maximum":8388608,"default":4194304,"description":"Multi-page aggregate budget; reserve one projected page plus 8192 bytes"}}}
+            "pagination":{"type":"object","additionalProperties":false,"properties":{"max_pages":{"type":"integer","minimum":1,"maximum":64,"default":1},"max_total_bytes":{"type":"integer","minimum":4096,"maximum":8388608,"default":4194304,"description":"Multi-page aggregate budget; reserve one projected page plus 8192 bytes"}}},
+            "intent":{"type":["string","null"],"enum":["wiring","layout","rendering","inspect",null],"description":"Optional task-oriented projection filter (wiring|layout|rendering|inspect)."},
+            "fields":{"type":["array","null"],"items":{"type":"string"},"description":"Optional explicit property whitelist."},
+            "since_revision":{"type":["integer","null"],"minimum":0,"description":"Optional document revision watermark to return incremental diff changes instead of a full snapshot."}
         }},
         "agent.schema":{"type":"object","additionalProperties":false,"required":["asset"],"properties":{"asset":asset,"operation":{"type":["string","null"]},"max_bytes":{"type":"integer","minimum":1,"maximum":cell_project::DOMAIN_QUERY_MAX_BYTES}}},
         "schema_kind":"Domain schema parameters use the existing SemanticValueSchema descriptors; these are not an invented complete nested JSON Schema. Query getter values are not assumed valid setter arguments."
@@ -244,6 +253,8 @@ pub fn projected_value(
         .transpose()
         .map_err(|e| BridgeError::new("internal", e.to_string()))?;
     let cache_key=db::BlobId::for_bytes(&serde_json::to_vec(&json!({"source":view.schema_ref,"read_only":force_read_only,"operation":view.coverage.projection.schema_operation,"facade":"cli-domain-v1"})).map_err(|e|BridgeError::new("internal",e.to_string()))?);
+    let include_affordances = view.coverage.projection.include_affordances;
+    let include_schema = view.coverage.projection.include_schema;
     let mut value =
         serde_json::to_value(view).map_err(|e| BridgeError::new("internal", e.to_string()))?;
     if let Some(hash) = hash {
@@ -252,6 +263,16 @@ pub fn projected_value(
     value["schema_cache_key"] = json!(cache_key);
     value["schema_visibility"] = json!({"read_only":force_read_only,"facade":"cli-domain-v1","source_ref_is_not_visible_hash":true,"grants_must_be_rechecked":true});
     enrich_projected_blueprint_nodes(&mut value);
+    let _ = super::read_contract::normalize_document_query_value(
+        &mut value,
+        &super::read_contract::DocumentQueryProjectionOptions {
+            include_affordances,
+            include_schema,
+            intent: None,
+            fields: None,
+            projection_level: "projected".into(),
+        },
+    );
     Ok(value)
 }
 
@@ -382,7 +403,26 @@ pub fn math_functions_catalog_value() -> Value {
     })
 }
 
-/// Auto-generated catalog of `NodeTemplate` entries with static pin signatures and directions.
+/// Normalize any pin/property type name (`"Bool"`, `"布尔"`, `"Float"`, etc.) to the
+/// canonical lowercase wire type vocabulary (`"boolean"`, `"number"`, `"integer"`, `"text"`, etc.).
+pub fn canonical_wire_type_name(raw: &str) -> &str {
+    if let Some(mapped) = blueprint_definition::PinType::wire_name_from_str(raw) {
+        return mapped;
+    }
+    match raw {
+        "Bool" | "bool" | "Boolean" => "boolean",
+        "Text" | "String" => "text",
+        "Int" | "Integer" => "integer",
+        "Float" | "Number" => "number",
+        "Object" => "object",
+        "List" | "Array" => "list",
+        "Reference" => "reference",
+        "Null" => "null",
+        other => other,
+    }
+}
+
+/// Auto-generated catalog of `NodeTemplate` entries with static pin signatures and canonical wire types.
 pub fn blueprint_nodes_catalog_value() -> Value {
     let nodes: Vec<Value> = blueprint_definition::NodeTemplate::ALL
         .iter()
@@ -391,15 +431,24 @@ pub fn blueprint_nodes_catalog_value() -> Value {
             let pins: Vec<Value> = template
                 .pins()
                 .iter()
+                .filter(|pin| {
+                    // FormatText defaults to 1 argument (`arg0`) until `blueprint.arguments` is increased (1..=8).
+                    !(template == blueprint_definition::NodeTemplate::FormatText
+                        && pin.id == "arg1")
+                })
                 .map(|pin| {
                     let direction = match pin.direction {
                         blueprint_definition::PinDirection::Input => "input",
                         blueprint_definition::PinDirection::Output => "output",
                     };
+                    let wire_type = pin.data_type.wire_name();
                     let mut pin_obj = json!({
                         "id": pin.id,
+                        "port_key": pin.id,
+                        "name": pin.id,
                         "label": pin.label,
-                        "type": format!("{:?}", pin.data_type),
+                        "type": wire_type,
+                        "wire_type": wire_type,
                         "direction": direction,
                     });
                     if template == blueprint_definition::NodeTemplate::MathExpression
@@ -413,25 +462,41 @@ pub fn blueprint_nodes_catalog_value() -> Value {
                     pin_obj
                 })
                 .collect();
+            let is_dynamic = template.has_dynamic_signature()
+                || template == blueprint_definition::NodeTemplate::FormatText;
             let mut entry = json!({
                 "node_kind": node_kind,
                 "template": format!("{template:?}"),
                 "title": template.title(),
                 "category": format!("{:?}", template.category()),
                 "description": template.description(),
-                "dynamic_signature": template.has_dynamic_signature(),
+                "dynamic_signature": is_dynamic,
                 "requires_definition_context": template.requires_definition_context(),
                 "is_event_entry": template.is_event_entry(),
                 "pins": pins,
             });
             match template {
+                blueprint_definition::NodeTemplate::FormatText => {
+                    entry["config_properties"] = json!(["blueprint.arguments"]);
+                    entry["evaluation_note"] = json!(
+                        "Starts with 1 argument pin (`arg0`); set `blueprint.arguments` (1..=8) to add `arg1`..`arg7`."
+                    );
+                }
                 blueprint_definition::NodeTemplate::GetVariable => {
+                    entry["config_properties"] = json!(["blueprint.variable"]);
                     entry["evaluation_note"] = json!(
                         "Pure node: re-evaluates lazily after each execution-flow step or SetVariable write. Use SetLocal/GetLocal frame locals to snapshot values before mutating variables."
                     );
                 }
+                blueprint_definition::NodeTemplate::SetVariable => {
+                    entry["config_properties"] = json!(["blueprint.variable"]);
+                }
+                blueprint_definition::NodeTemplate::MathExpression => {
+                    entry["config_properties"] = json!(["blueprint.expression"]);
+                }
                 blueprint_definition::NodeTemplate::SetLocal
                 | blueprint_definition::NodeTemplate::GetLocal => {
+                    entry["config_properties"] = json!(["blueprint.local"]);
                     entry["evaluation_note"] = json!(
                         "Frame-local register scoped to the current invocation; ideal for snapshotting pure inputs across sequential SetVariable steps."
                     );
@@ -445,6 +510,95 @@ pub fn blueprint_nodes_catalog_value() -> Value {
         "schema_version": 1,
         "count": nodes.len(),
         "nodes": nodes,
+    })
+}
+
+fn normalize_wire_type_fields(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            if let Some(Value::String(s)) = map.get_mut("wire_type") {
+                let normalized = canonical_wire_type_name(s).to_owned();
+                *s = normalized;
+            }
+            if let Some(Value::String(s)) = map.get_mut("reset_type") {
+                let normalized = canonical_wire_type_name(s).to_owned();
+                *s = normalized;
+            }
+            for v in map.values_mut() {
+                normalize_wire_type_fields(v);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                normalize_wire_type_fields(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Check whether `prop_key` (`name`, `text`, `visible`, or `attribute.<key>`) is a formally
+/// registered author property for `widget_tag` according to `cell_ui_eui::author_registry()`.
+pub fn is_allowed_ui_widget_property(widget_tag: &str, prop_key: &str) -> bool {
+    if matches!(prop_key, "name" | "text" | "visible") {
+        return true;
+    }
+    if widget_tag == "Label" && prop_key == "attribute.format" {
+        return true;
+    }
+    if !prop_key.starts_with("attribute.") {
+        return false;
+    }
+    cell_ui_eui::with_author_registry(|registry| {
+        let allowed = ui_editor::property_discovery::allowed_properties(registry, widget_tag);
+        allowed["attributes"]
+            .as_array()
+            .is_some_and(|attrs| attrs.iter().any(|a| a["field"].as_str() == Some(prop_key)))
+    })
+}
+
+/// Auto-generated catalog of all registered UI author widgets, child policies, and
+/// `attribute.*` property contracts directly from `cell_ui_eui::author_registry()`
+/// and `ui_editor::property_discovery::allowed_properties` (Single Source of Truth).
+pub fn ui_widgets_catalog_value() -> Value {
+    let registry = cell_ui_eui::author_registry();
+    let widgets: Vec<Value> = registry
+        .descriptors()
+        .into_iter()
+        .map(|descriptor| {
+            let mut allowed =
+                ui_editor::property_discovery::allowed_properties(&registry, &descriptor.tag);
+            normalize_wire_type_fields(&mut allowed);
+            let child_policy = format!("{:?}", descriptor.child_policy);
+            let single_child = matches!(
+                descriptor.child_policy,
+                eui::WidgetChildPolicy::Single | eui::WidgetChildPolicy::OptionalSingle
+            );
+            let mut entry = json!({
+                "widget": descriptor.tag,
+                "kind": "ui.widget",
+                "builtin": descriptor.builtin,
+                "child_policy": child_policy,
+                "single_child": single_child,
+                "author_fields": allowed["author_fields"],
+                "attributes": allowed["attributes"],
+            });
+            if descriptor.tag == "Label" {
+                entry["authoring_note"] = json!(
+                    "For numeric-bound Label widgets, explicitly set `attribute.format` (e.g. \"%.2f\") or provide decimal places in author text (e.g. \"1.00\") so runtime numeric updates preserve expected formatting."
+                );
+            } else if single_child {
+                entry["authoring_note"] = json!(
+                    "Single-child container: use `ui.widget_replace_content` (or `ui.apply_tree` with 1 child) instead of appending multiple children."
+                );
+            }
+            entry
+        })
+        .collect();
+    json!({
+        "schema_version": 1,
+        "count": widgets.len(),
+        "widgets": widgets,
     })
 }
 

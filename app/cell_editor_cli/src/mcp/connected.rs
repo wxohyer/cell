@@ -15,7 +15,7 @@ use cell_editor_host::automation::{
 use cell_editor_protocol::mcp::{McpBackend, McpResourceSpec, McpServerInfo, McpToolCallError};
 use serde_json::{Value, json};
 
-const CONNECTED_INSTRUCTIONS: &str = "Read cell://recipes/quickstart for verified JSON shapes. Prefer agent.query over document.query/capabilities.discover for node inspection. Wait operations and review Diff before command.apply; never replay writes after Unknown.";
+const CONNECTED_INSTRUCTIONS: &str = "Read cell://recipes/quickstart and cell://catalog/ui-widgets for verified JSON shapes. Prefer agent.query over document.query/capabilities.discover for node inspection. Wait operations and review Diff before command.apply; never replay writes after Unknown.";
 
 pub struct ConnectedMcpBackend {
     selected: Option<String>,
@@ -115,6 +115,45 @@ impl ConnectedMcpBackend {
                 let request = tool_request(name, arguments)?;
                 let instance = self.resolve_instance()?;
                 await_screenshot_operation(&instance, request, 15_000)
+            }
+            "document.query" => {
+                let include_affordances = arguments
+                    .get("include_affordances")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let include_schema = arguments
+                    .get("include_schema")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let intent = arguments
+                    .get("intent")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                let fields: Option<Vec<String>> = arguments
+                    .get("fields")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    });
+                let opts =
+                    cell_editor_host::automation::read_contract::DocumentQueryProjectionOptions {
+                        include_affordances,
+                        include_schema,
+                        intent,
+                        fields,
+                        projection_level: "L2".into(),
+                    };
+                opts.validate()?;
+                let request = tool_request(name, arguments)?;
+                let instance = self.resolve_instance()?;
+                let mut value = automation::request(&instance, request)?;
+                cell_editor_host::automation::read_contract::normalize_document_query_value(
+                    &mut value, &opts,
+                )?;
+                Ok(value)
             }
             _ => {
                 let request = tool_request(name, arguments)?;

@@ -17,9 +17,11 @@ fn local_mcp_readonly_hides_and_blocks_write_tools_while_writable_creates_and_re
     )
     .unwrap();
     assert_eq!(discover["result"]["resultType"], "complete");
-    assert_eq!(
-        discover["result"]["supportedVersions"],
-        json!([MCP_PROTOCOL_VERSION])
+    assert!(
+        discover["result"]["supportedVersions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(MCP_PROTOCOL_VERSION))
     );
     assert_eq!(discover["result"]["cacheScope"], "private");
     assert!(discover["result"]["_meta"][MCP_META_SERVER_INFO]["name"].is_string());

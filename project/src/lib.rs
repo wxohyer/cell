@@ -22,17 +22,17 @@ mod document_page_payload;
 mod document_session;
 mod domain;
 pub use document_session::{
-    PROJECT_DOCUMENT_IMPORT_MAX_ASSETS, PROJECT_DOCUMENT_IMPORT_MAX_BYTES,
-    PROJECT_DOCUMENT_MAX_GROUPS, PROJECT_DOCUMENT_PAGE_MAX_BYTES,
-    PROJECT_DOCUMENT_RESOURCE_MAX_BYTES, ProjectDocumentBaseline, ProjectDocumentBlobImport,
-    ProjectDocumentCommandReceipt, ProjectDocumentInitialState, ProjectDocumentList,
-    ProjectDocumentSnapshotAsset, ProjectDocumentSnapshotState,
-    ProjectDocumentMaintenanceReceipt, ProjectDocumentMaintenanceStatus,
+    DOCUMENT_DIFF_JOURNAL_MAX_BYTES, DOCUMENT_DIFF_JOURNAL_MAX_REVISIONS,
+    DocumentRevisionDiffEntry, DocumentRevisionDiffRange, PROJECT_DOCUMENT_IMPORT_MAX_ASSETS,
+    PROJECT_DOCUMENT_IMPORT_MAX_BYTES, PROJECT_DOCUMENT_MAX_GROUPS,
+    PROJECT_DOCUMENT_PAGE_MAX_BYTES, PROJECT_DOCUMENT_RESOURCE_MAX_BYTES, ProjectDocumentBaseline,
+    ProjectDocumentBlobImport, ProjectDocumentCommandReceipt, ProjectDocumentInitialState,
+    ProjectDocumentList, ProjectDocumentMaintenanceReceipt, ProjectDocumentMaintenanceStatus,
     ProjectDocumentPageChanges, ProjectDocumentPageEdit, ProjectDocumentPageGroup,
     ProjectDocumentPageSplice, ProjectDocumentPages, ProjectDocumentPreparedCommand,
     ProjectDocumentProjectHandle, ProjectDocumentResourceImport, ProjectDocumentSessionPort,
-    ProjectDocumentSessionState, ProjectDocumentSnapshot, ProjectDocumentSource,
-    ProjectResourceHistory, ProjectTrashItem,
+    ProjectDocumentSessionState, ProjectDocumentSnapshot, ProjectDocumentSnapshotAsset,
+    ProjectDocumentSnapshotState, ProjectDocumentSource, ProjectResourceHistory, ProjectTrashItem,
 };
 mod working_document;
 pub use working_document::{ProjectDocumentBytes, ProjectDocumentRootId, WeakProjectDocumentBytes};

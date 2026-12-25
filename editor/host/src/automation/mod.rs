@@ -10,6 +10,7 @@ pub use breakpoint_protocol::BreakpointIntent;
 pub mod debug_output;
 pub mod debug_protocol;
 pub mod debug_schema;
+pub mod diagnostics;
 pub mod editor_ui_protocol;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 mod engine;
@@ -24,6 +25,7 @@ pub use model_preview_protocol::ModelPreviewAction;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 mod native;
 pub mod protocol;
+pub mod read_contract;
 pub mod runtime_protocol;
 pub mod runtime_schema;
 pub use runtime_protocol::{
@@ -34,6 +36,7 @@ pub mod schema;
 pub mod screenshot_protocol;
 pub use screenshot_protocol::{ScreenshotRegion, ScreenshotRequest};
 pub mod transport;
+pub mod write_context;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 pub use engine::{
     AdmissionGate, Automation, CompletedProjectOutcome, CompletedProjectResult, HostAdmission,

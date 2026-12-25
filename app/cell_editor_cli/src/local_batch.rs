@@ -9,12 +9,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use cell_editor_host::automation::protocol::{MAX_RESULT_BYTES, encode_bounded};
+use cell_editor_host::automation::write_context::{
+    DEFAULT_RETURN_PROJECTION, IdempotencyRegistry, IgnoredWriteNotice, NormalizedChange,
+    ReturnProjection, derive_idempotent_uuid, extract_normalized_changes_from_result,
+    filter_changes_by_intent_and_fields, fingerprint_request_payload, fold_diff_entries_for_range,
+    fold_normalized_changes,
+};
 use cell_editor_host::automation::{BridgeError, Reply};
 use cell_project::{
-    DesktopProjectStoreProvider, ProjectAccessMode, ProjectChange, ProjectCommand,
-    ProjectCommandId, ProjectCommandResult, ProjectCommandStatus, ProjectDocumentBaseline,
-    ProjectDocumentProjectHandle, ProjectDomainQuery, ProjectEntryRef, ProjectLocator,
-    ProjectRevision, ProjectStoreError, ProjectStoreProvider,
+    DesktopProjectStoreProvider, DocumentRevisionDiffRange, ProjectAccessMode, ProjectChange,
+    ProjectCommand, ProjectCommandId, ProjectCommandResult, ProjectCommandStatus,
+    ProjectDocumentBaseline, ProjectDocumentProjectHandle, ProjectDomainQuery, ProjectEntryRef,
+    ProjectLocator, ProjectRevision, ProjectStoreError, ProjectStoreProvider,
 };
 use cell_semantics::{
     SEMANTIC_SCHEMA_VERSION, SemanticActionRequest, SemanticChange, SemanticIdentity, SemanticName,
@@ -36,6 +42,9 @@ pub(crate) struct UiApplyTreeRequest {
     pub stylesheet: Option<String>,
     pub tree: Option<UiTreeNode>,
     pub children: Option<Vec<UiTreeNode>>,
+    pub idempotency_key: Option<String>,
+    pub return_projection: ReturnProjection,
+    pub payload_hash: String,
 }
 
 #[derive(Debug)]
@@ -55,6 +64,99 @@ pub(crate) struct CommandBatchRequest {
     pub expected_revision: u64,
     pub atomic: bool,
     pub steps: Vec<CommandBatchStep>,
+    pub idempotency_key: Option<String>,
+    pub return_projection: ReturnProjection,
+    pub payload_hash: String,
+}
+
+#[derive(Debug)]
+pub(crate) struct DocumentDiffRequest {
+    pub asset: AssetId,
+    pub since_revision: u64,
+    pub projection: ReturnProjection,
+    pub intent: Option<String>,
+    pub fields: Option<Vec<String>>,
+    pub limit: usize,
+    pub max_bytes: usize,
+    pub cursor: Option<usize>,
+}
+
+impl DocumentDiffRequest {
+    pub(crate) fn from_value(value: Value) -> Result<Self, BridgeError> {
+        let mut obj = expect_object(value, "document.diff arguments")?;
+        let asset_val = obj
+            .remove("asset")
+            .ok_or_else(|| invalid("`asset` is required"))?;
+        let asset: AssetId = serde_json::from_value(asset_val)
+            .map_err(|err| invalid(format!("invalid `asset`: {err}")))?;
+        let since_revision = obj
+            .remove("since_revision")
+            .and_then(|v| v.as_u64())
+            .ok_or_else(|| invalid("`since_revision` non-negative integer is required"))?;
+        let projection_raw = opt_string(&mut obj, "projection")?;
+        let projection = ReturnProjection::parse(projection_raw.as_deref())?;
+        let intent = opt_string(&mut obj, "intent")?;
+        if let Some(ref i) = intent
+            && !matches!(i.as_str(), "wiring" | "layout" | "rendering" | "inspect")
+        {
+            return Err(invalid(format!(
+                "invalid `intent` `{i}`; expected wiring, layout, rendering, or inspect"
+            )));
+        }
+        let fields = match obj.remove("fields") {
+            None | Some(Value::Null) => None,
+            Some(Value::Array(items)) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    let s = item
+                        .as_str()
+                        .ok_or_else(|| invalid("`fields` items must be strings"))?;
+                    out.push(s.to_owned());
+                }
+                Some(out)
+            }
+            Some(_) => return Err(invalid("`fields` must be an array of strings")),
+        };
+        let limit = match obj.remove("limit") {
+            None | Some(Value::Null) => 256,
+            Some(v) => v
+                .as_u64()
+                .filter(|&n| (1..=4096).contains(&n))
+                .ok_or_else(|| invalid("`limit` must be an integer in 1..=4096"))?
+                as usize,
+        };
+        let max_bytes = match obj.remove("max_bytes") {
+            None | Some(Value::Null) => 64 * 1024,
+            Some(v) => v
+                .as_u64()
+                .filter(|&n| (512..=2 * 1024 * 1024).contains(&n))
+                .ok_or_else(|| invalid("`max_bytes` must be an integer in 512..=2097152"))?
+                as usize,
+        };
+        let cursor = match obj.remove("cursor") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => {
+                let offset = s
+                    .strip_prefix("offset:")
+                    .unwrap_or(&s)
+                    .parse::<usize>()
+                    .map_err(|_| invalid("invalid diff `cursor`"))?;
+                Some(offset)
+            }
+            Some(_) => return Err(invalid("`cursor` must be a string or null")),
+        };
+        reject_extra_fields(obj, "document.diff")?;
+        Ok(Self {
+            asset,
+            since_revision,
+            projection,
+            intent,
+            fields,
+            limit,
+            max_bytes,
+            cursor,
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -66,6 +168,7 @@ pub(crate) struct CommandBatchStep {
 
 impl UiApplyTreeRequest {
     pub(crate) fn from_value(value: Value) -> Result<Self, BridgeError> {
+        let payload_hash = fingerprint_request_payload(&value);
         let mut obj = expect_object(value, "ui.apply_tree arguments")?;
         let asset_val = obj
             .remove("asset")
@@ -102,6 +205,9 @@ impl UiApplyTreeRequest {
             }
             Some(_) => return Err(invalid("`children` must be an array of UI nodes")),
         };
+        let idempotency_key = opt_idempotency_key(&mut obj)?;
+        let projection_raw = opt_string(&mut obj, "return_projection")?;
+        let return_projection = ReturnProjection::parse(projection_raw.as_deref())?;
         reject_extra_fields(obj, "ui.apply_tree")?;
         Ok(Self {
             asset,
@@ -111,6 +217,9 @@ impl UiApplyTreeRequest {
             stylesheet,
             tree,
             children,
+            idempotency_key,
+            return_projection,
+            payload_hash,
         })
     }
 }
@@ -166,6 +275,7 @@ impl UiTreeNode {
 
 impl CommandBatchRequest {
     pub(crate) fn from_value(value: Value) -> Result<Self, BridgeError> {
+        let payload_hash = fingerprint_request_payload(&value);
         let mut obj = expect_object(value, "command.batch arguments")?;
         let expected_revision = obj
             .remove("expected_revision")
@@ -176,6 +286,9 @@ impl CommandBatchRequest {
             Some(Value::Bool(b)) => b,
             Some(_) => return Err(invalid("`atomic` must be a boolean")),
         };
+        let idempotency_key = opt_idempotency_key(&mut obj)?;
+        let projection_raw = opt_string(&mut obj, "return_projection")?;
+        let return_projection = ReturnProjection::parse(projection_raw.as_deref())?;
         let steps_raw = match obj.remove("steps") {
             Some(Value::Array(items)) => items,
             _ => return Err(invalid("`steps` array is required")),
@@ -206,8 +319,23 @@ impl CommandBatchRequest {
             expected_revision,
             atomic,
             steps,
+            idempotency_key,
+            return_projection,
+            payload_hash,
         })
     }
+}
+
+fn opt_idempotency_key(obj: &mut Map<String, Value>) -> Result<Option<String>, BridgeError> {
+    let key = opt_string(obj, "idempotency_key")?;
+    if let Some(ref k) = key
+        && (k.trim().is_empty() || k.len() > 128)
+    {
+        return Err(invalid(
+            "`idempotency_key` must be a non-empty string up to 128 bytes",
+        ));
+    }
+    Ok(key)
 }
 
 fn expect_object(value: Value, context: &str) -> Result<Map<String, Value>, BridgeError> {
@@ -267,6 +395,18 @@ pub(crate) fn ui_apply_tree_input_schema() -> Value {
                 "minItems": 1,
                 "maxItems": MAX_UI_TREE_NODES,
                 "description": "Multiple sibling widget subtrees to create under parent (mutually exclusive with tree)."
+            },
+            "idempotency_key": {
+                "type": ["string", "null"],
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Optional client idempotency key; replaying the same key with identical arguments returns the original response with zero duplicate widgets."
+            },
+            "return_projection": {
+                "type": ["string", "null"],
+                "enum": ["minimal", "standard", "bounds", null],
+                "default": DEFAULT_RETURN_PROJECTION,
+                "description": "Controls response detail level: minimal (refs + id_map), standard (default, full created/affected/ignored), or bounds (standard + laid-out widget bounds)."
             }
         },
         "required": ["asset", "expected_revision"],
@@ -332,6 +472,18 @@ pub(crate) fn command_batch_input_schema() -> Value {
                 "default": true,
                 "description": "When true (default), automatically rolls back earlier document steps via ProjectCommand::Undo if a later step fails."
             },
+            "idempotency_key": {
+                "type": ["string", "null"],
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "Optional client idempotency key; replaying the same key with identical arguments returns the original response with zero duplicate nodes."
+            },
+            "return_projection": {
+                "type": ["string", "null"],
+                "enum": ["minimal", "standard", "bounds", null],
+                "default": DEFAULT_RETURN_PROJECTION,
+                "description": "Controls write-context detail: minimal (refs only), standard (default, full created+pins/affected/ignored), or bounds (standard + UI widget bounds)."
+            },
             "steps": {
                 "type": "array",
                 "minItems": 1,
@@ -364,23 +516,75 @@ pub(crate) fn command_batch_input_schema() -> Value {
     })
 }
 
+pub(crate) fn document_diff_input_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "asset": {
+                "type": "string",
+                "description": "Target asset ID (`asset:<uuid>`)."
+            },
+            "since_revision": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Client's saved document_revision watermark. Returns only incremental changes since this revision, or explicit `revision_too_old` if evicted."
+            },
+            "projection": {
+                "type": ["string", "null"],
+                "enum": ["minimal", "standard", "bounds", null],
+                "default": DEFAULT_RETURN_PROJECTION,
+                "description": "Projection detail level for changed items."
+            },
+            "intent": {
+                "type": ["string", "null"],
+                "enum": ["wiring", "layout", "rendering", "inspect", null],
+                "description": "Optional task-intent orthogonal filter (Projection x Diff)."
+            },
+            "fields": {
+                "type": ["array", "null"],
+                "items": {"type": "string"},
+                "description": "Optional field whitelist applied to modified item fields."
+            },
+            "limit": {
+                "type": ["integer", "null"],
+                "minimum": 1,
+                "maximum": 4096,
+                "default": 256
+            },
+            "max_bytes": {
+                "type": ["integer", "null"],
+                "minimum": 512,
+                "maximum": 2097152,
+                "default": 65536
+            },
+            "cursor": {
+                "type": ["string", "null"],
+                "description": "Continuation cursor returned when `truncated` is true."
+            }
+        },
+        "required": ["asset", "since_revision"],
+        "additionalProperties": false
+    })
+}
+
 /// Persistent writable `ProjectDocumentProjectHandle` cache owned by a long-lived
-/// local MCP backend so in-memory `DocumentHistory` survives across `ui.apply_tree`,
-/// `command.batch`, `history.undo`, and `history.redo` calls.
+/// local MCP backend so in-memory `DocumentHistory`, `DocumentDiffJournal`, and
+/// `IdempotencyRegistry` survive across calls.
 pub(crate) struct LocalWriteSessionCache {
     session: std::sync::Mutex<Option<ProjectDocumentProjectHandle>>,
+    idempotency: IdempotencyRegistry,
 }
 
 impl LocalWriteSessionCache {
     pub(crate) fn new() -> Self {
         Self {
             session: std::sync::Mutex::new(None),
+            idempotency: IdempotencyRegistry::new(),
         }
     }
 
     /// Drops the cached writable handle before an external CLI command (such as
-    /// `project.create`, `command.execute`, `project.save`, or `project.compact`)
-    /// opens the store directly, preventing stale revisions or lock conflicts.
+    /// `project.create` or `project.compact`) opens the store directly.
     pub(crate) fn invalidate(&self) {
         if let Ok(mut guard) = self.session.lock() {
             *guard = None;
@@ -424,11 +628,31 @@ impl LocalWriteSessionCache {
 
     pub(crate) fn run_ui_apply_tree(&self, path: &Path, request: UiApplyTreeRequest) -> Reply {
         validate_ui_tree_request(&request)?;
-        self.with_session(path, |session| execute_ui_apply_tree(session, request))
+        let scope = format!("ui.apply_tree:{}", path.to_string_lossy());
+        if let Some(key) = request.idempotency_key.as_deref()
+            && let Some(cached) = self.idempotency.lookup(&scope, key, &request.payload_hash)?
+        {
+            return Ok(cached);
+        }
+        let key_owned = request.idempotency_key.clone();
+        let hash = request.payload_hash.clone();
+        let reply = self.with_session(path, |session| execute_ui_apply_tree(session, request))?;
+        if let Some(key) = key_owned.as_deref() {
+            self.idempotency.insert(&scope, key, hash, reply.clone());
+        }
+        Ok(reply)
     }
 
     pub(crate) fn run_command_batch(&self, path: &Path, request: CommandBatchRequest) -> Reply {
         validate_command_batch_request(&request)?;
+        let scope = format!("command.batch:{}", path.to_string_lossy());
+        if let Some(key) = request.idempotency_key.as_deref()
+            && let Some(cached) = self.idempotency.lookup(&scope, key, &request.payload_hash)?
+        {
+            return Ok(cached);
+        }
+        let key_owned = request.idempotency_key.clone();
+        let hash = request.payload_hash.clone();
         let saved_clean = request
             .steps
             .iter()
@@ -442,7 +666,90 @@ impl LocalWriteSessionCache {
                 reply["storage_hint"] = json!(hint);
             }
         }
+        if let Some(key) = key_owned.as_deref() {
+            self.idempotency.insert(&scope, key, hash, reply.clone());
+        }
         Ok(reply)
+    }
+
+    pub(crate) fn run_command_execute(&self, path: &Path, arguments: Value) -> Reply {
+        let payload_hash = fingerprint_request_payload(&arguments);
+        let mut obj = expect_object(arguments, "command.execute arguments")?;
+        let idempotency_key = opt_idempotency_key(&mut obj)?;
+        let projection_raw = opt_string(&mut obj, "return_projection")?;
+        let return_projection = ReturnProjection::parse(projection_raw.as_deref())?;
+        let expected_revision = obj
+            .remove("expected_revision")
+            .and_then(|v| v.as_u64())
+            .ok_or_else(|| invalid("`expected_revision` non-negative integer is required"))?;
+        let command_id_opt = match obj.remove("command_id") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(
+                serde_json::from_value::<ProjectCommandId>(v)
+                    .map_err(|err| invalid(format!("invalid `command_id`: {err}")))?,
+            ),
+        };
+        let command_val = obj
+            .remove("command")
+            .ok_or_else(|| invalid("`command` object is required"))?;
+        reject_extra_fields(obj, "command.execute")?;
+
+        let scope = format!("command.execute:{}", path.to_string_lossy());
+        if let Some(key) = idempotency_key.as_deref()
+            && let Some(cached) = self.idempotency.lookup(&scope, key, &payload_hash)?
+        {
+            return Ok(cached);
+        }
+        let saved_clean = command_val.get("command").and_then(Value::as_str) == Some("save_all");
+        let reply = self.with_session(path, |session| {
+            execute_single_command_in_session(
+                session,
+                expected_revision,
+                command_id_opt,
+                command_val,
+                idempotency_key.clone(),
+                return_projection,
+            )
+        })?;
+        if saved_clean && reply.get("dirty").and_then(Value::as_bool) == Some(false) {
+            self.invalidate();
+        }
+        if let Some(key) = idempotency_key.as_deref() {
+            self.idempotency
+                .insert(&scope, key, payload_hash, reply.clone());
+        }
+        Ok(reply)
+    }
+
+    pub(crate) fn run_document_diff(
+        &self,
+        path: &Path,
+        writable: bool,
+        request: DocumentDiffRequest,
+    ) -> Reply {
+        if let Some(session) = self.cached_session() {
+            let value = pollster::block_on(execute_document_diff(session, request))?;
+            encode_bounded(&value, MAX_RESULT_BYTES)?;
+            return Ok(value);
+        }
+        let mode = if writable {
+            ProjectAccessMode::Writable
+        } else {
+            ProjectAccessMode::ReadOnly
+        };
+        let value = pollster::block_on(async {
+            let provider = DesktopProjectStoreProvider::new();
+            cell_editor_host::session_api::configure_product_provider(&provider)
+                .map_err(document_store_error)?;
+            let locator = ProjectLocator::DesktopPath(path.to_path_buf());
+            let session = provider
+                .open_document_project(locator, mode)
+                .await
+                .map_err(document_store_error)?;
+            execute_document_diff(session, request).await
+        })?;
+        encode_bounded(&value, MAX_RESULT_BYTES)?;
+        Ok(value)
     }
 
     pub(crate) fn run_local_history_step(
@@ -653,8 +960,32 @@ async fn execute_ui_apply_tree(
         (Some(_), Some(_)) => unreachable!(),
     };
 
+    let revision_before = project_rev.value();
+    let document_revision_before = baseline.document_revision();
+    let project_id = session.manifest().project_id;
+    let idem_key = request.idempotency_key.clone();
+    let return_projection = request.return_projection;
+    let mut op_seq = 0usize;
+    let mut next_ids = || -> (ProjectCommandId, SemanticRequestId) {
+        let idx = op_seq;
+        op_seq += 1;
+        if let Some(key) = idem_key.as_deref() {
+            let cmd_uuid = derive_idempotent_uuid("ui_tree_cmd", project_id, key, idx);
+            let req_uuid = derive_idempotent_uuid("ui_tree_req", project_id, key, idx);
+            (
+                format!("projectcmd:{cmd_uuid}").parse().expect("valid cmd id"),
+                format!("semreq:{req_uuid}").parse().expect("valid req id"),
+            )
+        } else {
+            (next_command_id(), next_request_id())
+        }
+    };
+
     let mut aliases = Map::new();
     let mut pending_edits: Vec<(SemanticRef, String, SemanticValue)> = Vec::new();
+    let mut created_records: Vec<NormalizedChange> = Vec::new();
+    let mut ignored: Vec<IgnoredWriteNotice> = Vec::new();
+    let mut root_created_ref: Option<SemanticRef> = None;
     let mut created_widgets = 0usize;
     let mut applied_steps = 0usize;
 
@@ -708,6 +1039,7 @@ async fn execute_ui_apply_tree(
     }
 
     while let Some(item) = stack.pop() {
+        let step_index = created_widgets;
         let operation = if item.replace {
             "ui.widget_replace_content"
         } else {
@@ -718,26 +1050,43 @@ async fn execute_ui_apply_tree(
             semantic_name("ui.widget_kind")?,
             SemanticValue::Text(item.node.widget.clone()),
         );
-        if let Some(name) = item.node.name.as_deref().or(item.node.id.as_deref()) {
+        let author_name = item
+            .node
+            .name
+            .as_deref()
+            .or(item.node.id.as_deref())
+            .map(str::to_owned);
+        if let Some(ref name) = author_name {
             args.insert(
                 semantic_name("ui.name")?,
-                SemanticValue::Text(name.to_owned()),
+                SemanticValue::Text(name.clone()),
             );
         }
-        if !item.replace {
-            if let Some(slot_val) = &item.node.slot {
-                let slot_sv = slot_value_to_semantic(slot_val)?;
-                args.insert(semantic_name("ui.slot")?, slot_sv);
+        if item.replace {
+            if item.node.slot.is_some() {
+                ignored.push(IgnoredWriteNotice {
+                    step_index,
+                    field: "slot".into(),
+                    reason: "ignored_on_replace_content".into(),
+                    requested: item.node.slot.clone(),
+                    applied: None,
+                });
             }
+        } else if let Some(slot_val) = &item.node.slot {
+            let slot_sv = slot_value_to_semantic(slot_val)?;
+            args.insert(semantic_name("ui.slot")?, slot_sv);
         }
 
-        let (result, next_baseline) = match run_semantic_step(
+        let (cmd_id, req_id) = next_ids();
+        let (result, next_baseline) = match run_semantic_step_with_ids(
             &session,
             request.asset,
             baseline,
             item.parent.clone(),
             operation,
             args,
+            cmd_id,
+            req_id,
         )
         .await
         {
@@ -762,6 +1111,21 @@ async fn execute_ui_apply_tree(
         let (created_ref, has_default_child) =
             extract_created_widget_ref(request.asset, &result, &item.parent)?;
         ack_step(&session, result).await?;
+        if root_created_ref.is_none() {
+            root_created_ref = Some(created_ref.clone());
+        }
+        created_records.push(NormalizedChange {
+            op: "added",
+            step_index: Some(step_index),
+            id: semantic_ref_id_string(&created_ref),
+            reference: created_ref.clone(),
+            kind: "ui.widget".into(),
+            author_name: author_name.clone(),
+            parent_ref: Some(item.parent.clone()),
+            fields: BTreeMap::new(),
+            pins: None,
+            bounds: None,
+        });
         created_widgets += 1;
         applied_steps += 1;
 
@@ -789,7 +1153,42 @@ async fn execute_ui_apply_tree(
                 SemanticValue::Bool(visible),
             ));
         }
+        let clamped_slider_val = if item.node.widget == "Slider" {
+            clamp_numeric_range_property(&item.node.properties)
+        } else {
+            None
+        };
         for (prop_key, prop_val) in &item.node.properties {
+            if !cell_editor_host::automation::agent_discovery::is_allowed_ui_widget_property(
+                &item.node.widget,
+                prop_key,
+            ) {
+                ignored.push(IgnoredWriteNotice {
+                    step_index,
+                    field: prop_key.clone(),
+                    reason: "unknown_field".into(),
+                    requested: Some(prop_val.clone()),
+                    applied: None,
+                });
+                continue;
+            }
+            if prop_key == "attribute.value"
+                && let Some((requested_num, clamped_num)) = clamped_slider_val
+            {
+                ignored.push(IgnoredWriteNotice {
+                    step_index,
+                    field: prop_key.clone(),
+                    reason: "clamped_to_range".into(),
+                    requested: Some(json!(requested_num)),
+                    applied: Some(json!(clamped_num)),
+                });
+                pending_edits.push((
+                    created_ref.clone(),
+                    prop_key.clone(),
+                    SemanticValue::Text(clamped_num.to_string()),
+                ));
+                continue;
+            }
             let sv = property_value_to_semantic(prop_key, prop_val)?;
             pending_edits.push((created_ref.clone(), prop_key.clone(), sv));
         }
@@ -847,13 +1246,16 @@ async fn execute_ui_apply_tree(
         let chunk_len = edits_list.len();
         let mut args = BTreeMap::new();
         args.insert(semantic_name("ui.edits")?, SemanticValue::List(edits_list));
-        let (result, next_baseline) = match run_semantic_step(
+        let (cmd_id, req_id) = next_ids();
+        let (result, next_baseline) = match run_semantic_step_with_ids(
             &session,
             request.asset,
             baseline,
             root_ref.clone(),
             "ui.properties_set",
             args,
+            cmd_id,
+            req_id,
         )
         .await
         {
@@ -881,13 +1283,16 @@ async fn execute_ui_apply_tree(
     if let Some(css) = request.stylesheet {
         let mut args = BTreeMap::new();
         args.insert(semantic_name("ui.stylesheet")?, SemanticValue::Text(css));
-        let (result, next_baseline) = match run_semantic_step(
+        let (cmd_id, req_id) = next_ids();
+        let (result, next_baseline) = match run_semantic_step_with_ids(
             &session,
             request.asset,
             baseline,
             root_ref.clone(),
             "ui.stylesheet_set",
             args,
+            cmd_id,
+            req_id,
         )
         .await
         {
@@ -909,16 +1314,44 @@ async fn execute_ui_apply_tree(
         ack_step(&session, result).await?;
         stylesheet_applied = true;
     }
+
+    if return_projection == ReturnProjection::Bounds {
+        let bounds_map = compute_ui_bounds_map(&session, request.asset).await;
+        attach_bounds_to_changes(&mut created_records, &bounds_map);
+    }
+
+    let created_json: Vec<Value> = created_records
+        .iter()
+        .map(|c| c.to_created_json(return_projection))
+        .collect();
+    let affected_json = vec![json!({
+        "ref": parent_ref,
+        "id": semantic_ref_id_string(&parent_ref),
+        "kind": "ui.widget",
+        "change": "modified",
+    })];
     let state = session.state()?;
+    let id_map = Value::Object(aliases.clone());
     Ok(json!({
-        "project": session.manifest().project_id,
+        "project": project_id,
         "asset": request.asset,
+        "revision_before": revision_before,
+        "revision_after": project_rev,
         "project_revision": project_rev,
+        "document_revision_before": document_revision_before,
+        "document_revision_after": baseline.document_revision(),
         "document_revision": baseline.document_revision(),
+        "root_ref": root_created_ref.unwrap_or_else(|| parent_ref.clone()),
+        "id_map": id_map,
+        "aliases": aliases,
         "created_widgets": created_widgets,
         "applied_property_edits": applied_property_edits,
         "stylesheet_applied": stylesheet_applied,
-        "aliases": aliases,
+        "created": created_json,
+        "affected": affected_json,
+        "ignored": ignored,
+        "diagnostics": [],
+        "return_projection": return_projection.as_str(),
         "recovery_synced": state.recovery_synced,
         "saved_through": state.saved_through,
         "dirty": state.dirty,
@@ -1125,6 +1558,7 @@ fn extract_created_widget_ref(
     ))
 }
 
+#[allow(dead_code)]
 async fn run_semantic_step(
     session: &ProjectDocumentProjectHandle,
     asset: AssetId,
@@ -1133,8 +1567,30 @@ async fn run_semantic_step(
     operation: &str,
     arguments: BTreeMap<SemanticName, SemanticValue>,
 ) -> Result<(ProjectCommandResult, ProjectDocumentBaseline), BridgeError> {
-    let cmd_id = next_command_id();
-    let req_id = next_request_id();
+    run_semantic_step_with_ids(
+        session,
+        asset,
+        baseline,
+        target,
+        operation,
+        arguments,
+        next_command_id(),
+        next_request_id(),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_semantic_step_with_ids(
+    session: &ProjectDocumentProjectHandle,
+    asset: AssetId,
+    baseline: ProjectDocumentBaseline,
+    target: SemanticRef,
+    operation: &str,
+    arguments: BTreeMap<SemanticName, SemanticValue>,
+    cmd_id: ProjectCommandId,
+    req_id: SemanticRequestId,
+) -> Result<(ProjectCommandResult, ProjectDocumentBaseline), BridgeError> {
     let request = SemanticActionRequest {
         request_id: req_id,
         target,
@@ -1161,6 +1617,97 @@ async fn run_semantic_step(
         ));
     }
     Ok((receipt.result, receipt.baseline))
+}
+
+fn parse_numeric_json(value: &Value) -> Option<f64> {
+    match value {
+        Value::Number(n) => n.as_f64().filter(|v| v.is_finite()),
+        Value::String(s) => s.trim().parse::<f64>().ok().filter(|v| v.is_finite()),
+        Value::Object(map) => map.get("value").and_then(parse_numeric_json),
+        _ => None,
+    }
+}
+
+fn clamp_numeric_range_property(props: &BTreeMap<String, Value>) -> Option<(f64, f64)> {
+    let val = props.get("attribute.value").and_then(parse_numeric_json)?;
+    let min = props.get("attribute.min").and_then(parse_numeric_json);
+    let max = props.get("attribute.max").and_then(parse_numeric_json);
+    let mut clamped = val;
+    if let Some(lo) = min {
+        clamped = clamped.max(lo);
+    }
+    if let Some(hi) = max {
+        clamped = clamped.min(hi);
+    }
+    if (clamped - val).abs() > f64::EPSILON {
+        Some((val, clamped))
+    } else {
+        None
+    }
+}
+
+async fn compute_ui_bounds_map(
+    session: &ProjectDocumentProjectHandle,
+    asset: AssetId,
+) -> BTreeMap<String, Value> {
+    let req = cell_editor_host::automation::headless_preview::HeadlessUiPreviewRequest {
+        asset,
+        width: None,
+        height: None,
+        theme: None,
+        background: None,
+        max_width: None,
+        max_height: None,
+        output_path: None,
+        include_base64: Some(false),
+        include_widgets: Some(true),
+        node_ref: None,
+        scale: None,
+        padding: None,
+        eval_initial: Some(false),
+        include_diagnostics: Some(false),
+    };
+    let Ok(preview) = cell_editor_host::automation::headless_preview::render_session_ui_preview(
+        session.as_ref(),
+        cell_project::ProjectDocumentSource::Author,
+        &req,
+    )
+    .await
+    else {
+        return BTreeMap::new();
+    };
+    let mut out = BTreeMap::new();
+    if let Some(widgets) = preview.get("widgets").and_then(Value::as_array) {
+        for w in widgets {
+            if let (Some(id), Some(b)) = (w.get("id").and_then(Value::as_str), w.get("bounds"))
+                && b.is_object()
+            {
+                let x = b.get("x").and_then(Value::as_f64).unwrap_or(0.0);
+                let y = b.get("y").and_then(Value::as_f64).unwrap_or(0.0);
+                let width = b.get("width").and_then(Value::as_f64).unwrap_or(0.0);
+                let height = b.get("height").and_then(Value::as_f64).unwrap_or(0.0);
+                out.insert(
+                    id.to_owned(),
+                    json!({ "x": x, "y": y, "w": width, "h": height, "width": width, "height": height }),
+                );
+            }
+        }
+    }
+    out
+}
+
+fn attach_bounds_to_changes(changes: &mut [NormalizedChange], bounds_map: &BTreeMap<String, Value>) {
+    if bounds_map.is_empty() {
+        return;
+    }
+    for change in changes {
+        if let SemanticIdentity::DocumentPath { path, .. } = &change.reference.identity
+            && let Some(node_id) = path.as_str().strip_prefix("ui/widget/")
+            && let Some(bounds) = bounds_map.get(node_id)
+        {
+            change.bounds = Some(bounds.clone());
+        }
+    }
 }
 
 fn validate_command_batch_request(request: &CommandBatchRequest) -> Result<(), BridgeError> {
@@ -1457,6 +2004,180 @@ fn prevalidate_command_batch_steps(steps: &[CommandBatchStep]) -> Result<(), Bri
     Ok(())
 }
 
+async fn lookup_ui_widget_tag(
+    session: &ProjectDocumentProjectHandle,
+    asset: AssetId,
+    baseline: ProjectDocumentBaseline,
+    target: &SemanticRef,
+) -> Option<String> {
+    let query = ProjectDomainQuery {
+        schema_version: SEMANTIC_SCHEMA_VERSION,
+        asset,
+        query: SemanticQuery {
+            scope: Some(target.clone()),
+            kinds: BTreeSet::new(),
+            include_descendants: false,
+            cursor: None,
+            limit: Some(1),
+        },
+    };
+    let view = session.query_document(baseline, query).await.ok()?;
+    let node = view.snapshot.nodes.first()?;
+    semantic_prop_text(node, "ui.widget_kind")
+        .or_else(|| semantic_prop_text(node, "ui.tag"))
+        .map(str::to_owned)
+}
+
+async fn sanitize_batch_ui_property_step(
+    session: &ProjectDocumentProjectHandle,
+    asset: AssetId,
+    baseline: ProjectDocumentBaseline,
+    step_idx: usize,
+    resolved_cmd: &mut Value,
+    ignored: &mut Vec<IgnoredWriteNotice>,
+) -> bool {
+    let Some(req) = resolved_cmd.get_mut("request").and_then(Value::as_object_mut) else {
+        return true;
+    };
+    let op = req
+        .get("operation")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    if op != "ui.property_set" && op != "ui.properties_set" {
+        return true;
+    }
+    if op == "ui.property_set" {
+        let Some(target) = req
+            .get("target")
+            .and_then(|v| serde_json::from_value::<SemanticRef>(v.clone()).ok())
+        else {
+            return true;
+        };
+        let Some(tag) = lookup_ui_widget_tag(session, asset, baseline, &target).await else {
+            return true;
+        };
+        let Some(args) = req.get_mut("arguments").and_then(Value::as_object_mut) else {
+            return true;
+        };
+        let Some(prop_name) = args
+            .get("ui.property_name")
+            .and_then(|v| v.get("value"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        else {
+            return true;
+        };
+        if !cell_editor_host::automation::agent_discovery::is_allowed_ui_widget_property(
+            &tag, &prop_name,
+        ) {
+            let requested = args.get("ui.property_value").cloned();
+            ignored.push(IgnoredWriteNotice {
+                step_index: step_idx,
+                field: prop_name,
+                reason: "unknown_field".into(),
+                requested,
+                applied: None,
+            });
+            return false;
+        }
+        return true;
+    }
+
+    // `ui.properties_set`: filter out unknown fields and clamp Slider value against min/max.
+    let Some(edits) = req
+        .get_mut("arguments")
+        .and_then(|a| a.get_mut("ui.edits"))
+        .and_then(|e| e.get_mut("value"))
+        .and_then(Value::as_array_mut)
+    else {
+        return true;
+    };
+    let mut tag_cache: BTreeMap<String, String> = BTreeMap::new();
+    // Pre-scan per-node min/max/value in this edit batch for Slider range clamping.
+    let mut node_props_map: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
+    for entry in edits.iter() {
+        if let Some(obj) = entry.get("value").and_then(Value::as_object)
+            && let Some(node_ref) = obj
+                .get("ui.node")
+                .and_then(|v| v.get("value"))
+                .and_then(|v| serde_json::from_value::<SemanticRef>(v.clone()).ok())
+            && let Some(prop_name) = obj
+                .get("ui.property_name")
+                .and_then(|v| v.get("value"))
+                .and_then(Value::as_str)
+            && let Some(prop_val) = obj.get("ui.property_value")
+        {
+            node_props_map
+                .entry(semantic_ref_id_string(&node_ref))
+                .or_default()
+                .insert(prop_name.to_owned(), prop_val.clone());
+        }
+    }
+
+    let mut kept = Vec::with_capacity(edits.len());
+    for mut entry in std::mem::take(edits) {
+        let mut drop_entry = false;
+        if let Some(obj) = entry.get_mut("value").and_then(Value::as_object_mut)
+            && let Some(node_ref) = obj
+                .get("ui.node")
+                .and_then(|v| v.get("value"))
+                .and_then(|v| serde_json::from_value::<SemanticRef>(v.clone()).ok())
+            && let Some(prop_name) = obj
+                .get("ui.property_name")
+                .and_then(|v| v.get("value"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        {
+            let nid = semantic_ref_id_string(&node_ref);
+            let tag = if let Some(cached) = tag_cache.get(&nid) {
+                Some(cached.clone())
+            } else {
+                let fetched = lookup_ui_widget_tag(session, asset, baseline, &node_ref).await;
+                if let Some(ref t) = fetched {
+                    tag_cache.insert(nid.clone(), t.clone());
+                }
+                fetched
+            };
+            if let Some(tag) = tag {
+                if !cell_editor_host::automation::agent_discovery::is_allowed_ui_widget_property(
+                    &tag, &prop_name,
+                ) {
+                    ignored.push(IgnoredWriteNotice {
+                        step_index: step_idx,
+                        field: prop_name,
+                        reason: "unknown_field".into(),
+                        requested: obj.get("ui.property_value").cloned(),
+                        applied: None,
+                    });
+                    drop_entry = true;
+                } else if tag == "Slider"
+                    && prop_name == "attribute.value"
+                    && let Some(props) = node_props_map.get(&nid)
+                    && let Some((requested_num, clamped_num)) = clamp_numeric_range_property(props)
+                {
+                    ignored.push(IgnoredWriteNotice {
+                        step_index: step_idx,
+                        field: prop_name,
+                        reason: "clamped_to_range".into(),
+                        requested: Some(json!(requested_num)),
+                        applied: Some(json!(clamped_num)),
+                    });
+                    obj.insert(
+                        "ui.property_value".into(),
+                        json!({"kind": "text", "value": clamped_num.to_string()}),
+                    );
+                }
+            }
+        }
+        if !drop_entry {
+            kept.push(entry);
+        }
+    }
+    *edits = kept;
+    !edits.is_empty()
+}
+
 async fn execute_command_batch(
     session: ProjectDocumentProjectHandle,
     request: CommandBatchRequest,
@@ -1474,10 +2195,21 @@ async fn execute_command_batch(
         ));
     }
 
+    let revision_before = project_rev.value();
+    let project_id = session.manifest().project_id;
+    let idem_key = request.idempotency_key.clone();
+    let return_projection = request.return_projection;
+
     let mut baselines: BTreeMap<AssetId, ProjectDocumentBaseline> = BTreeMap::new();
+    let mut doc_rev_before: Option<u64> = None;
+    let mut doc_rev_after: Option<u64> = None;
     let mut outputs: BTreeMap<String, Value> = BTreeMap::new();
     let mut step_summaries: Vec<Value> = Vec::with_capacity(request.steps.len());
     let mut applied_doc_steps: Vec<AssetId> = Vec::new();
+    let mut created_all: Vec<NormalizedChange> = Vec::new();
+    let mut affected_batches: Vec<Vec<NormalizedChange>> = Vec::new();
+    let mut ignored: Vec<IgnoredWriteNotice> = Vec::new();
+    let mut touched_ui_assets: BTreeSet<AssetId> = BTreeSet::new();
 
     for (idx, step) in request.steps.into_iter().enumerate() {
         let step_label = step
@@ -1501,15 +2233,57 @@ async fn execute_command_batch(
                 b
             } else {
                 let doc = session.open_document(asset).await?;
+                if matches!(&doc.asset.kind, db::AssetKind::Custom(k) if k == "ui") {
+                    touched_ui_assets.insert(asset);
+                }
+                if doc_rev_before.is_none() {
+                    doc_rev_before = Some(doc.baseline.document_revision());
+                }
                 baselines.insert(asset, doc.baseline);
                 doc.baseline
             };
+
+            // Detect unknown UI fields / clamped Slider values into `ignored` instead of silent drop.
+            let should_execute = sanitize_batch_ui_property_step(
+                &session,
+                asset,
+                baseline,
+                idx,
+                &mut resolved_cmd,
+                &mut ignored,
+            )
+            .await;
+            if !should_execute {
+                let summary = json!({
+                    "id": step_label,
+                    "status": "ignored",
+                    "project_revision": project_rev,
+                    "asset": asset,
+                    "document_revision": baseline.document_revision(),
+                    "created": [],
+                    "created_by_kind": {},
+                });
+                if let Some(id) = step.id {
+                    outputs.insert(id, summary.clone());
+                }
+                step_summaries.push(summary);
+                continue;
+            }
+
             if let Some(req_obj) = resolved_cmd
                 .get_mut("request")
                 .and_then(Value::as_object_mut)
             {
                 if !req_obj.contains_key("request_id") || req_obj["request_id"].is_null() {
-                    req_obj.insert("request_id".into(), json!(next_request_id()));
+                    let req_id = if let Some(key) = idem_key.as_deref() {
+                        format!(
+                            "semreq:{}",
+                            derive_idempotent_uuid("batch_req", project_id, key, idx)
+                        )
+                    } else {
+                        next_request_id().to_string()
+                    };
+                    req_obj.insert("request_id".into(), json!(req_id));
                 }
                 if !req_obj.contains_key("expected_revision")
                     || req_obj["expected_revision"].is_null()
@@ -1553,7 +2327,18 @@ async fn execute_command_batch(
             }
             _ => None,
         };
-        let cmd_id = step.command_id.unwrap_or_else(next_command_id);
+        let cmd_id = step.command_id.unwrap_or_else(|| {
+            if let Some(key) = idem_key.as_deref() {
+                format!(
+                    "projectcmd:{}",
+                    derive_idempotent_uuid("batch_cmd", project_id, key, idx)
+                )
+                .parse()
+                .expect("valid deterministic command id")
+            } else {
+                next_command_id()
+            }
+        });
         let exec_res: Result<(ProjectCommandResult, Option<ProjectDocumentBaseline>), BridgeError> =
             if let ProjectCommand::ApplySemanticAction { asset, .. } = &command {
                 let asset = *asset;
@@ -1631,6 +2416,7 @@ async fn execute_command_batch(
         if let (Some(asset), Some(b)) = (semantic_asset, next_baseline) {
             baselines.insert(asset, b);
             applied_doc_steps.push(asset);
+            doc_rev_after = Some(b.document_revision());
         }
         let mut summary = build_step_output(
             &step_label,
@@ -1649,6 +2435,41 @@ async fn execute_command_batch(
                 &mut summary,
             )
             .await;
+
+            // Single-source write-context extraction (identical reducer used by `document.diff`).
+            let step_changes = extract_normalized_changes_from_result(
+                asset,
+                &result,
+                def_id_hint.as_deref(),
+                Some(idx),
+            );
+            let pins_by_id: BTreeMap<String, Vec<Value>> = summary
+                .get("created")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|e| {
+                            let id = e.get("id").and_then(Value::as_str)?.to_owned();
+                            let pins = e.get("pins").and_then(Value::as_array)?.clone();
+                            Some((id, pins))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut step_affected = Vec::new();
+            for mut ch in step_changes {
+                if ch.op == "added" {
+                    if let Some(pins) = pins_by_id.get(&ch.id) {
+                        ch.pins = Some(pins.clone());
+                    }
+                    created_all.push(ch);
+                } else {
+                    step_affected.push(ch);
+                }
+            }
+            if !step_affected.is_empty() {
+                affected_batches.push(step_affected);
+            }
         }
         ack_step(&session, result).await?;
         if let Some(id) = step.id {
@@ -1656,17 +2477,344 @@ async fn execute_command_batch(
         }
         step_summaries.push(summary);
     }
+
+    let mut affected_all = fold_normalized_changes(affected_batches);
+    // Remove newly created nodes from affected list so created and affected remain cleanly partitioned.
+    let created_ids: BTreeSet<String> = created_all.iter().map(|c| c.id.clone()).collect();
+    affected_all.retain(|c| !created_ids.contains(&c.id));
+
+    if return_projection == ReturnProjection::Bounds {
+        for asset in &touched_ui_assets {
+            let bounds_map = compute_ui_bounds_map(&session, *asset).await;
+            attach_bounds_to_changes(&mut created_all, &bounds_map);
+            attach_bounds_to_changes(&mut affected_all, &bounds_map);
+        }
+    }
+
+    let created_json: Vec<Value> = created_all
+        .iter()
+        .map(|c| c.to_created_json(return_projection))
+        .collect();
+    let affected_json: Vec<Value> = affected_all
+        .iter()
+        .map(|c| c.to_affected_json(return_projection))
+        .collect();
+
     let state = session.state()?;
-    Ok(json!({
-        "project": session.manifest().project_id,
+    let mut reply = json!({
+        "project": project_id,
+        "revision_before": revision_before,
+        "revision_after": project_rev,
         "project_revision": project_rev,
         "completed_steps": step_summaries.len(),
+        "created": created_json,
+        "affected": affected_json,
+        "ignored": ignored,
+        "diagnostics": [],
+        "return_projection": return_projection.as_str(),
         "steps": step_summaries,
         "outputs": outputs,
         "recovery_synced": state.recovery_synced,
         "saved_through": state.saved_through,
         "dirty": state.dirty,
-    }))
+    });
+    if let Some(b) = doc_rev_before {
+        reply["document_revision_before"] = json!(b);
+    }
+    if let Some(a) = doc_rev_after {
+        reply["document_revision_after"] = json!(a);
+    }
+    Ok(reply)
+}
+
+async fn execute_single_command_in_session(
+    session: ProjectDocumentProjectHandle,
+    expected_revision: u64,
+    command_id: Option<ProjectCommandId>,
+    command_val: Value,
+    idempotency_key: Option<String>,
+    return_projection: ReturnProjection,
+) -> Reply {
+    let project_id = session.manifest().project_id;
+    let command: ProjectCommand =
+        serde_json::from_value(command_val).map_err(|err| invalid(err.to_string()))?;
+    if !matches!(
+        command,
+        ProjectCommand::CreateAsset { .. }
+            | ProjectCommand::CreateFolder { .. }
+            | ProjectCommand::RenameEntry { .. }
+            | ProjectCommand::DeleteEntries { .. }
+            | ProjectCommand::SetEntrypoint { .. }
+            | ProjectCommand::UpdateProjectSettings { .. }
+            | ProjectCommand::SaveAll
+            | ProjectCommand::ApplySemanticAction { .. }
+    ) {
+        return Err(BridgeError::unsupported(
+            "command unavailable for local document projects",
+        ));
+    }
+    let revision = ProjectRevision::new(expected_revision);
+    let cmd_id = command_id.unwrap_or_else(|| {
+        if let Some(key) = idempotency_key.as_deref() {
+            format!(
+                "projectcmd:{}",
+                derive_idempotent_uuid("exec_cmd", project_id, key, 0)
+            )
+            .parse()
+            .expect("valid deterministic command id")
+        } else {
+            next_command_id()
+        }
+    });
+    let ticket = session.project_command_result_ticket(revision, cmd_id, &command)?;
+    let def_id_hint = match &command {
+        ProjectCommand::ApplySemanticAction { request, .. } => {
+            extract_def_id_from_ref(&request.target)
+        }
+        _ => None,
+    };
+    let mut doc_rev_before = None;
+    let mut touched_ui_asset = None;
+    let (result, baseline, semantic_asset) =
+        if let ProjectCommand::ApplySemanticAction { asset, request } = command {
+            if request.expected_revision.is_none() {
+                return Err(invalid(
+                    "semantic command requires the original document revision",
+                ));
+            }
+            let doc = session.open_document(asset).await?;
+            if doc.baseline.project_revision() != revision {
+                return Err(BridgeError::new(
+                    "revision_conflict",
+                    "document project revision changed",
+                ));
+            }
+            doc_rev_before = Some(doc.baseline.document_revision());
+            if matches!(&doc.asset.kind, db::AssetKind::Custom(k) if k == "ui") {
+                touched_ui_asset = Some(asset);
+            }
+            let plan = session
+                .prepare_document_command(
+                    doc.baseline,
+                    cmd_id,
+                    ProjectCommand::ApplySemanticAction { asset, request },
+                )
+                .await?;
+            let receipt = session.apply_prepared_document_command(plan).await?;
+            (receipt.result, Some(receipt.baseline), Some(asset))
+        } else {
+            (
+                session
+                    .execute_project_command(revision, cmd_id, command)
+                    .await?,
+                None,
+                None,
+            )
+        };
+
+    let mut created_changes = Vec::new();
+    let mut affected_changes = Vec::new();
+    if let (Some(asset), Some(b)) = (semantic_asset, baseline) {
+        let mut summary = build_step_output(
+            "execute",
+            &result,
+            Some(asset),
+            Some(b),
+            def_id_hint.as_deref(),
+        );
+        enrich_created_blueprint_members(
+            &session,
+            asset,
+            b,
+            &result,
+            def_id_hint.as_deref(),
+            &mut summary,
+        )
+        .await;
+        let pins_by_id: BTreeMap<String, Vec<Value>> = summary
+            .get("created")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|e| {
+                        let id = e.get("id").and_then(Value::as_str)?.to_owned();
+                        let pins = e.get("pins").and_then(Value::as_array)?.clone();
+                        Some((id, pins))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        for mut ch in extract_normalized_changes_from_result(
+            asset,
+            &result,
+            def_id_hint.as_deref(),
+            Some(0),
+        ) {
+            if ch.op == "added" {
+                if let Some(pins) = pins_by_id.get(&ch.id) {
+                    ch.pins = Some(pins.clone());
+                }
+                created_changes.push(ch);
+            } else {
+                affected_changes.push(ch);
+            }
+        }
+        if return_projection == ReturnProjection::Bounds
+            && let Some(ui_asset) = touched_ui_asset
+        {
+            let bounds_map = compute_ui_bounds_map(&session, ui_asset).await;
+            attach_bounds_to_changes(&mut created_changes, &bounds_map);
+            attach_bounds_to_changes(&mut affected_changes, &bounds_map);
+        }
+    }
+
+    let result_clone = result.clone();
+    ack_step(&session, result).await?;
+    let state = session.state()?;
+    let mut value = json!({
+        "project": project_id,
+        "revision_before": expected_revision,
+        "revision_after": result_clone.revision,
+        "project_revision": result_clone.revision,
+        "command": result_clone,
+        "result_ticket": ticket,
+        "created": created_changes.iter().map(|c| c.to_created_json(return_projection)).collect::<Vec<_>>(),
+        "affected": affected_changes.iter().map(|c| c.to_affected_json(return_projection)).collect::<Vec<_>>(),
+        "ignored": [],
+        "diagnostics": [],
+        "return_projection": return_projection.as_str(),
+        "recovery_synced": state.recovery_synced,
+        "saved_through": state.saved_through,
+        "dirty": state.dirty,
+    });
+    if let Some(b) = baseline {
+        value["asset"] = json!(b.asset());
+        value["document_revision"] = json!(b.document_revision());
+        value["document_revision_after"] = json!(b.document_revision());
+    }
+    if let Some(before) = doc_rev_before {
+        value["document_revision_before"] = json!(before);
+    }
+    Ok(value)
+}
+
+async fn execute_document_diff(
+    session: ProjectDocumentProjectHandle,
+    request: DocumentDiffRequest,
+) -> Reply {
+    let doc = session.open_document(request.asset).await?;
+    let range = session.document_revision_diffs(request.asset, request.since_revision)?;
+    match range {
+        DocumentRevisionDiffRange::RevisionTooOld {
+            requested_revision,
+            earliest_available_revision,
+            current_document_revision,
+            current_project_revision,
+        } => Err(BridgeError::new(
+            "revision_too_old",
+            format!(
+                "requested since_revision {requested_revision} is outside retained diff window [{earliest_available_revision}..={current_document_revision}] (project_revision={}); re-fetch full document snapshot",
+                current_project_revision.value()
+            ),
+        )),
+        DocumentRevisionDiffRange::UpToDate {
+            current_document_revision,
+            current_project_revision,
+        } => {
+            let mut reply = json!({
+                "project": session.manifest().project_id,
+                "asset": request.asset,
+                "revision": current_document_revision,
+                "document_revision": current_document_revision,
+                "project_revision": current_project_revision,
+                "base_revision": request.since_revision,
+                "changes": [],
+                "total_changes": 0,
+                "truncated": false,
+                "next_cursor": Value::Null,
+            });
+            let approx_bytes = serde_json::to_vec(&reply).map(|b| b.len()).unwrap_or(0);
+            reply["approx_bytes"] = json!(approx_bytes);
+            Ok(reply)
+        }
+        DocumentRevisionDiffRange::Entries {
+            base_revision,
+            current_document_revision,
+            current_project_revision,
+            entries,
+        } => {
+            let mut changes = fold_diff_entries_for_range(request.asset, &entries, None);
+            // Attach pins for newly added blueprint nodes when projection != minimal.
+            if request.projection != ReturnProjection::Minimal {
+                let bp_refs: Vec<SemanticRef> = changes
+                    .iter()
+                    .filter(|c| c.op == "added" && c.kind == "blueprint.node")
+                    .map(|c| c.reference.clone())
+                    .collect();
+                if !bp_refs.is_empty() {
+                    let pins_by_node = fetch_pins_for_blueprint_nodes(
+                        &session,
+                        request.asset,
+                        doc.baseline,
+                        &bp_refs,
+                    )
+                    .await;
+                    for ch in &mut changes {
+                        if ch.op == "added"
+                            && let Some(pins) = pins_by_node.get(&ch.id)
+                        {
+                            ch.pins = Some(pins.clone());
+                        }
+                    }
+                }
+            }
+            if request.projection == ReturnProjection::Bounds
+                && matches!(&doc.asset.kind, db::AssetKind::Custom(k) if k == "ui")
+            {
+                let bounds_map = compute_ui_bounds_map(&session, request.asset).await;
+                attach_bounds_to_changes(&mut changes, &bounds_map);
+            }
+            changes = filter_changes_by_intent_and_fields(
+                changes,
+                request.intent.as_deref(),
+                request.fields.as_deref(),
+            );
+            let total_changes = changes.len();
+            let offset = request.cursor.unwrap_or(0);
+            if offset > total_changes {
+                return Err(invalid("diff cursor offset out of range"));
+            }
+            let mut page_items = Vec::new();
+            let mut bytes = 256usize;
+            for ch in changes.iter().skip(offset).take(request.limit) {
+                let val = ch.to_diff_change_json(request.projection);
+                let item_bytes = serde_json::to_vec(&val).map(|b| b.len()).unwrap_or(256);
+                if !page_items.is_empty() && bytes + item_bytes > request.max_bytes {
+                    break;
+                }
+                bytes += item_bytes;
+                page_items.push(val);
+            }
+            let next_offset = offset + page_items.len();
+            let truncated = next_offset < total_changes;
+            let next_cursor = truncated.then(|| format!("offset:{next_offset}"));
+            let mut reply = json!({
+                "project": session.manifest().project_id,
+                "asset": request.asset,
+                "revision": current_document_revision,
+                "document_revision": current_document_revision,
+                "project_revision": current_project_revision,
+                "base_revision": base_revision,
+                "changes": page_items,
+                "total_changes": total_changes,
+                "truncated": truncated,
+                "next_cursor": next_cursor,
+            });
+            let approx_bytes = serde_json::to_vec(&reply).map(|b| b.len()).unwrap_or(0);
+            reply["approx_bytes"] = json!(approx_bytes);
+            Ok(reply)
+        }
+    }
 }
 
 fn build_step_output(
@@ -1855,7 +3003,7 @@ fn extract_def_id_from_ref(reference: &SemanticRef) -> Option<String> {
     };
     path.as_str()
         .split('/')
-        .find(|seg| seg.starts_with("bpdef:"))
+        .find(|seg| seg.starts_with("bpdefinition:") || seg.starts_with("bpdef:"))
         .map(str::to_owned)
 }
 
@@ -1912,7 +3060,7 @@ fn collect_raw_ui_embedded_blueprint_members(
             let path_def_id = path
                 .iter()
                 .filter_map(|s| s.get("value").and_then(Value::as_str))
-                .find(|v| v.starts_with("bpdef:"))
+                .find(|v| v.starts_with("bpdefinition:") || v.starts_with("bpdef:"))
                 .map(str::to_owned);
             let Some(member_key) = path.last().and_then(|s| s.get("value")) else {
                 continue;
@@ -2173,7 +3321,7 @@ async fn enrich_created_blueprint_members(
         }
     }
 
-    // Attach pins (ref, id, label, direction, port_key, type) for created blueprint.node entries.
+    // Attach pins (ref, id, name, port_key, label, direction, type) for ALL created blueprint.node entries.
     let node_refs: Vec<SemanticRef> = summary
         .get("created_by_kind")
         .and_then(|m| m.get("blueprint.node"))
@@ -2185,68 +3333,10 @@ async fn enrich_created_blueprint_members(
                 .collect()
         })
         .unwrap_or_default();
-    if node_refs.is_empty() || node_refs.len() > 64 {
+    if node_refs.is_empty() {
         return;
     }
-    let Ok(pin_kind) = semantic_name("blueprint.pin") else {
-        return;
-    };
-    let mut pins_by_node: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-    for node_ref in node_refs {
-        let mut kinds = BTreeSet::new();
-        kinds.insert(pin_kind.clone());
-        let query = ProjectDomainQuery {
-            schema_version: SEMANTIC_SCHEMA_VERSION,
-            asset,
-            query: SemanticQuery {
-                scope: Some(node_ref.clone()),
-                kinds,
-                include_descendants: false,
-                cursor: None,
-                limit: Some(64),
-            },
-        };
-        let Ok(view) = session.query_document(baseline, query).await else {
-            continue;
-        };
-        let mut pins: Vec<Value> = view
-            .snapshot
-            .nodes
-            .iter()
-            .filter(|n| n.reference.kind.as_str() == "blueprint.pin")
-            .map(|pin| {
-                let mut obj = Map::new();
-                obj.insert("id".into(), json!(semantic_ref_id_string(&pin.reference)));
-                obj.insert("ref".into(), json!(pin.reference));
-                obj.insert("label".into(), json!(pin.label));
-                if let Some(dir) = semantic_prop_text(pin, "blueprint.port_direction") {
-                    obj.insert("direction".into(), json!(dir));
-                }
-                if let Some(key) = semantic_prop_text(pin, "blueprint.port_key") {
-                    obj.insert("port_key".into(), json!(key));
-                }
-                if let Some(ty) = semantic_prop_text(pin, "blueprint.port_type") {
-                    obj.insert("type".into(), json!(ty));
-                }
-                Value::Object(obj)
-            })
-            .collect();
-        // Sort pins deterministically by (direction, port_key) so inputs/outputs are readable.
-        pins.sort_by(|a, b| {
-            let ka = (
-                a.get("direction").and_then(Value::as_str).unwrap_or(""),
-                a.get("port_key").and_then(Value::as_str).unwrap_or(""),
-            );
-            let kb = (
-                b.get("direction").and_then(Value::as_str).unwrap_or(""),
-                b.get("port_key").and_then(Value::as_str).unwrap_or(""),
-            );
-            ka.cmp(&kb)
-        });
-        if !pins.is_empty() {
-            pins_by_node.insert(semantic_ref_id_string(&node_ref), pins);
-        }
-    }
+    let pins_by_node = fetch_pins_for_blueprint_nodes(session, asset, baseline, &node_refs).await;
     if pins_by_node.is_empty() {
         return;
     }
@@ -2272,6 +3362,73 @@ async fn enrich_created_blueprint_members(
             }
         }
     }
+}
+
+async fn fetch_pins_for_blueprint_nodes(
+    session: &ProjectDocumentProjectHandle,
+    asset: AssetId,
+    baseline: ProjectDocumentBaseline,
+    node_refs: &[SemanticRef],
+) -> BTreeMap<String, Vec<Value>> {
+    let mut pins_by_node: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for node_ref in node_refs {
+        let query = ProjectDomainQuery {
+            schema_version: SEMANTIC_SCHEMA_VERSION,
+            asset,
+            query: SemanticQuery {
+                scope: Some(node_ref.clone()),
+                kinds: BTreeSet::new(),
+                include_descendants: true,
+                cursor: None,
+                limit: Some(128),
+            },
+        };
+        let Ok(view) = session.query_document(baseline, query).await else {
+            continue;
+        };
+        let mut pins: Vec<Value> = view
+            .snapshot
+            .nodes
+            .iter()
+            .filter(|n| n.reference.kind.as_str() == "blueprint.pin")
+            .map(|pin| {
+                let mut obj = Map::new();
+                obj.insert("id".into(), json!(semantic_ref_id_string(&pin.reference)));
+                obj.insert("ref".into(), json!(pin.reference));
+                obj.insert("label".into(), json!(pin.label));
+                if let Some(dir) = semantic_prop_text(pin, "blueprint.port_direction") {
+                    obj.insert("direction".into(), json!(dir));
+                }
+                if let Some(key) = semantic_prop_text(pin, "blueprint.port_key") {
+                    obj.insert("port_key".into(), json!(key));
+                    obj.insert("name".into(), json!(key));
+                }
+                if let Some(ty) = semantic_prop_text(pin, "blueprint.port_type") {
+                    let wire_ty =
+                        cell_editor_host::automation::agent_discovery::canonical_wire_type_name(ty);
+                    obj.insert("type".into(), json!(wire_ty));
+                    obj.insert("wire_type".into(), json!(wire_ty));
+                }
+                Value::Object(obj)
+            })
+            .collect();
+        // Sort pins deterministically by (direction, port_key) so inputs/outputs are readable.
+        pins.sort_by(|a, b| {
+            let ka = (
+                a.get("direction").and_then(Value::as_str).unwrap_or(""),
+                a.get("port_key").and_then(Value::as_str).unwrap_or(""),
+            );
+            let kb = (
+                b.get("direction").and_then(Value::as_str).unwrap_or(""),
+                b.get("port_key").and_then(Value::as_str).unwrap_or(""),
+            );
+            ka.cmp(&kb)
+        });
+        if !pins.is_empty() {
+            pins_by_node.insert(semantic_ref_id_string(node_ref), pins);
+        }
+    }
+    pins_by_node
 }
 
 async fn execute_local_history_step(

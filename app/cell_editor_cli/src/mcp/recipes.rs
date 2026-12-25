@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 pub(super) const RECIPES_RESOURCE_URI: &str = "cell://recipes/quickstart";
 pub(super) const CATALOG_MATH_FUNCTIONS_URI: &str = "cell://catalog/math-functions";
 pub(super) const CATALOG_BLUEPRINT_NODES_URI: &str = "cell://catalog/blueprint-nodes";
+pub(super) const CATALOG_UI_WIDGETS_URI: &str = "cell://catalog/ui-widgets";
 pub(super) const STATIC_RESOURCE_TTL_MS: u64 = 60_000;
 
 pub(super) fn recipes_resource_spec() -> McpResourceSpec {
@@ -44,12 +45,28 @@ pub(super) fn blueprint_nodes_catalog_resource_spec() -> McpResourceSpec {
     }
 }
 
+pub(super) fn ui_widgets_catalog_resource_spec() -> McpResourceSpec {
+    McpResourceSpec {
+        uri: CATALOG_UI_WIDGETS_URI.into(),
+        name: "UI Author Widgets Catalog".into(),
+        description: Some(
+            "Auto-generated Single Source of Truth catalog of all registered UI author widgets, child policies, and allowed attribute.<key> contracts."
+                .into(),
+        ),
+        mime_type: Some("application/json".into()),
+    }
+}
+
 pub(super) fn math_functions_catalog_value() -> Value {
     cell_editor_host::automation::agent_discovery::math_functions_catalog_value()
 }
 
 pub(super) fn blueprint_nodes_catalog_value() -> Value {
     cell_editor_host::automation::agent_discovery::blueprint_nodes_catalog_value()
+}
+
+pub(super) fn ui_widgets_catalog_value() -> Value {
+    cell_editor_host::automation::agent_discovery::ui_widgets_catalog_value()
 }
 
 pub(super) fn quickstart_recipes_value() -> Value {
@@ -102,14 +119,31 @@ pub(super) fn quickstart_recipes_value() -> Value {
     };
     let sample_doc = "00000000-0000-4000-8000-000000000001";
 
+    let slider_ref = sv_doc_ref("ui.widget", sample_doc, "ui/widget/uinode:<slider-uuid>");
     let slider_edits = sv_list(vec![
-        sv_obj(json!({"ui.key": sv_text("attribute.min"), "ui.value": sv_text("-3")})),
-        sv_obj(json!({"ui.key": sv_text("attribute.max"), "ui.value": sv_text("3")})),
-        sv_obj(json!({"ui.key": sv_text("attribute.step"), "ui.value": sv_text("0.1")})),
-        sv_obj(json!({"ui.key": sv_text("attribute.value"), "ui.value": sv_text("1")})),
+        sv_obj(json!({
+            "ui.node": slider_ref.clone(),
+            "ui.property_name": sv_text("attribute.min"),
+            "ui.property_value": sv_text("-3")
+        })),
+        sv_obj(json!({
+            "ui.node": slider_ref.clone(),
+            "ui.property_name": sv_text("attribute.max"),
+            "ui.property_value": sv_text("3")
+        })),
+        sv_obj(json!({
+            "ui.node": slider_ref.clone(),
+            "ui.property_name": sv_text("attribute.step"),
+            "ui.property_value": sv_text("0.1")
+        })),
+        sv_obj(json!({
+            "ui.node": slider_ref,
+            "ui.property_name": sv_text("attribute.value"),
+            "ui.property_value": sv_text("1")
+        })),
     ]);
     let slider_attributes = json!({
-        "notes": "Target the Slider's ui.widget.layout SemanticRef. All ui.properties_set ui.edits entries for attribute.<key> (including min/max/step/value) MUST use {\"kind\": \"text\", \"value\": \"...\"} or {\"kind\": \"null\"}, never numeric literals. Note: Frame is single-child — use ui.widget_replace_content instead of ui.widget_create when replacing a Frame's child.",
+        "notes": "Target the UI root widget ref for batch `ui.properties_set`, passing each edit entry with `ui.node` (widget SemanticRef), `ui.property_name` (`attribute.<key>`), and `ui.property_value` (always {\"kind\": \"text\", \"value\": \"...\"} or {\"kind\": \"null\"}, never numeric literals). Note: Frame is single-child — use ui.widget_replace_content instead of ui.widget_create when replacing a Frame's child.",
         "tool": "command.execute",
         "arguments": {
             "expected_revision": 1,
@@ -119,7 +153,7 @@ pub(super) fn quickstart_recipes_value() -> Value {
                 "asset": "asset:<uuid>",
                 "request": {
                     "request_id": "semreq:00000000-0000-4000-8000-000000000002",
-                    "target": doc_ref("ui.widget", sample_doc, "ui/widget/uinode:<slider-uuid>"),
+                    "target": doc_ref("ui.widget", sample_doc, "ui/widget/uinode:<root-uuid>"),
                     "operation": "ui.properties_set",
                     "arguments": {
                         "ui.edits": slider_edits
@@ -131,8 +165,32 @@ pub(super) fn quickstart_recipes_value() -> Value {
         }
     });
 
+    let numeric_label_format = json!({
+        "notes": "Pure numeric-bound Label widgets MUST specify `attribute.format` (e.g. \"%.2f\") or author decimal text (e.g. \"1.00\") so runtime Blueprint numeric updates preserve decimal places instead of truncating or dropping trailing zeros.",
+        "tool": "command.execute",
+        "arguments": {
+            "expected_revision": 1,
+            "command_id": "projectcmd:00000000-0000-4000-8000-000000000006",
+            "command": {
+                "command": "apply_semantic_action",
+                "asset": "asset:<uuid>",
+                "request": {
+                    "request_id": "semreq:00000000-0000-4000-8000-000000000006",
+                    "target": doc_ref("ui.widget", sample_doc, "ui/widget/uinode:<label-uuid>"),
+                    "operation": "ui.property_set",
+                    "arguments": {
+                        "ui.property_name": sv_text("attribute.format"),
+                        "ui.property_value": sv_text("%.2f")
+                    },
+                    "expected_revision": 1,
+                    "dry_run": false
+                }
+            }
+        }
+    });
+
     let variable_initial_value = json!({
-        "notes": "Target the blueprint.variable SemanticRef (document_path identity `behavior/bpdef:<def>/variables/bpvariable:<var>`, created via behavior.variable_create on the blueprint.definition ref). Use \"behavior.type\": \"number\" (not \"float\"), \"boolean\", \"integer\", \"string\", \"text\", etc., and pass default values via \"behavior.value\" (not \"behavior.initial_value\") as {\"behavior.kind\": {\"kind\": \"text\", \"value\": \"number\"}, \"behavior.value\": {\"kind\": \"number\", \"value\": 1.0}}.",
+        "notes": "Target the blueprint.variable SemanticRef (document_path identity `behavior/bpdefinition:<def>/variables/bpvariable:<var>`, created via behavior.variable_create on the blueprint.definition ref). Use \"behavior.type\": \"number\" (not \"float\"), \"boolean\", \"integer\", \"string\", \"text\", etc., and pass default values via \"behavior.value\" (not \"behavior.initial_value\") as {\"behavior.kind\": {\"kind\": \"text\", \"value\": \"number\"}, \"behavior.value\": {\"kind\": \"number\", \"value\": 1.0}}.",
         "tool": "command.execute",
         "arguments": {
             "expected_revision": 2,
@@ -142,7 +200,7 @@ pub(super) fn quickstart_recipes_value() -> Value {
                 "asset": "asset:<uuid>",
                 "request": {
                     "request_id": "semreq:00000000-0000-4000-8000-000000000003",
-                    "target": doc_ref("blueprint.variable", sample_doc, "behavior/bpdef:<def-uuid>/variables/bpvariable:<var-uuid>"),
+                    "target": doc_ref("blueprint.variable", sample_doc, "behavior/bpdefinition:<def-uuid>/variables/bpvariable:<var-uuid>"),
                     "operation": "behavior.variable_set",
                     "arguments": {
                         "behavior.name": sv_text("param_a"),
@@ -173,7 +231,7 @@ pub(super) fn quickstart_recipes_value() -> Value {
         "ui.version": json!({"kind": "integer", "value": 1}),
         "ui.target": sv_text("uinode:<plot-node-uuid>"),
         "ui.behavior_slot": sv_text("bpslot:<slot-uuid>"),
-        "ui.definition": sv_text("bpdef:<def-uuid>"),
+        "ui.definition": sv_text("bpdefinition:<def-uuid>"),
         "ui.function": sv_text("bpexport:<func-uuid>"),
         "ui.x": sv_text("bpport:<x-port-uuid>"),
         "ui.y": sv_text("bpport:<y-port-uuid>"),
@@ -208,7 +266,7 @@ pub(super) fn quickstart_recipes_value() -> Value {
 
     let graph_aliases = sv_list(vec![sv_obj(json!({
         "behavior.alias": sv_text("handler"),
-        "behavior.reference": sv_doc_ref("blueprint.node", sample_doc, "behavior/bpdef:<def-uuid>/graphs/bpgraph:<graph-uuid>/nodes/bpnode:<entry-node-uuid>")
+        "behavior.reference": sv_doc_ref("blueprint.node", sample_doc, "behavior/bpdefinition:<def-uuid>/graphs/bpgraph:<graph-uuid>/nodes/bpnode:<entry-node-uuid>")
     }))]);
     let graph_actions = sv_list(vec![
         sv_obj(json!({
@@ -223,22 +281,22 @@ pub(super) fn quickstart_recipes_value() -> Value {
         })),
         sv_obj(json!({
             "behavior.operation": sv_text("blueprint.node_create"),
-            "behavior.alias": sv_text("set_var"),
+            "behavior.alias": sv_text("print_node"),
             "behavior.arguments": sv_obj(json!({
-                "blueprint.node_kind": sv_text("blueprint.program.set_variable"),
+                "blueprint.node_kind": sv_text("blueprint.output.print_string"),
                 "blueprint.position_x": sv_num(480.0),
                 "blueprint.position_y": sv_num(120.0)
             }))
         })),
         sv_obj(json!({
             "behavior.operation": sv_text("blueprint.pin_connect"),
+            "behavior.target": sv_obj(json!({
+                "behavior.node_alias": sv_text("handler"),
+                "behavior.pin_key": sv_text("then")
+            })),
             "behavior.arguments": sv_obj(json!({
-                "blueprint.from": sv_obj(json!({
-                    "behavior.node_alias": sv_text("handler"),
-                    "behavior.pin_key": sv_text("then")
-                })),
-                "blueprint.to": sv_obj(json!({
-                    "behavior.node_alias": sv_text("set_var"),
+                "blueprint.target_pin": sv_obj(json!({
+                    "behavior.node_alias": sv_text("print_node"),
                     "behavior.pin_key": sv_text("exec")
                 }))
             }))
@@ -255,7 +313,7 @@ pub(super) fn quickstart_recipes_value() -> Value {
                 "asset": "asset:<uuid>",
                 "request": {
                     "request_id": "semreq:00000000-0000-4000-8000-000000000005",
-                    "target": doc_ref("blueprint.graph", sample_doc, "behavior/bpdef:<def-uuid>/graphs/bpgraph:<graph-uuid>"),
+                    "target": doc_ref("blueprint.graph", sample_doc, "behavior/bpdefinition:<def-uuid>/graphs/bpgraph:<graph-uuid>"),
                     "operation": "behavior.graph_actions",
                     "arguments": {
                         "behavior.aliases": graph_aliases,
@@ -320,6 +378,14 @@ pub(super) fn quickstart_recipes_value() -> Value {
                                             "attribute.step": 0.1,
                                             "attribute.value": 1
                                         }
+                                    },
+                                    {
+                                        "id": "value_a",
+                                        "widget": "Label",
+                                        "text": "1.00",
+                                        "properties": {
+                                            "attribute.format": "%.2f"
+                                        }
                                     }
                                 ]
                             }
@@ -361,13 +427,14 @@ pub(super) fn quickstart_recipes_value() -> Value {
 
     json!({
         "schema_version": 1,
-        "summary": "Minimal runnable JSON recipes for common Cell local/session MCP authoring tasks. Read cell://catalog/blueprint-nodes for all Blueprint NodeTemplates & pin directions and cell://catalog/math-functions for all MathExpression built-in functions. Prefer ui.apply_tree (plain-JSON properties & slot) for UI trees and command.batch (atomic by default) for chaining edits. Document-scoped nodes (ui.widget, blueprint.*) use document_path SemanticRef identities.",
+        "summary": "Minimal runnable JSON recipes for common Cell local/session MCP authoring tasks. Read cell://catalog/blueprint-nodes for all Blueprint NodeTemplates & pin directions, cell://catalog/ui-widgets for all UI widgets & attribute.<key> contracts, and cell://catalog/math-functions for all MathExpression built-in functions. Prefer ui.apply_tree (plain-JSON properties & slot) for UI trees and command.batch (atomic by default) for chaining edits. Numeric-bound Labels should declare attribute.format (e.g. \"%.2f\"). Document-scoped nodes (ui.widget, blueprint.*) use document_path SemanticRef identities.",
         "recipes": {
             "create_ui_asset": create_ui_asset,
             "ui_apply_tree": ui_apply_tree,
             "command_batch": command_batch,
             "lightweight_query": lightweight_query,
             "slider_attributes": slider_attributes,
+            "numeric_label_format": numeric_label_format,
             "variable_initial_value": variable_initial_value,
             "plot_curve_with_parameters": plot_curve_with_parameters,
             "event_handler_and_graph_actions": event_handler_and_graph_actions,
@@ -379,7 +446,10 @@ pub(super) fn quickstart_recipes_value() -> Value {
 pub(super) fn is_static_resource(uri: &str) -> bool {
     matches!(
         uri,
-        RECIPES_RESOURCE_URI | CATALOG_MATH_FUNCTIONS_URI | CATALOG_BLUEPRINT_NODES_URI
+        RECIPES_RESOURCE_URI
+            | CATALOG_MATH_FUNCTIONS_URI
+            | CATALOG_BLUEPRINT_NODES_URI
+            | CATALOG_UI_WIDGETS_URI
     )
 }
 
@@ -388,6 +458,7 @@ pub(super) fn static_resource_specs() -> Vec<McpResourceSpec> {
         recipes_resource_spec(),
         math_functions_catalog_resource_spec(),
         blueprint_nodes_catalog_resource_spec(),
+        ui_widgets_catalog_resource_spec(),
     ]
 }
 
@@ -396,6 +467,7 @@ pub(super) fn read_static_resource(uri: &str) -> Option<Value> {
         RECIPES_RESOURCE_URI => Some(quickstart_recipes_value()),
         CATALOG_MATH_FUNCTIONS_URI => Some(math_functions_catalog_value()),
         CATALOG_BLUEPRINT_NODES_URI => Some(blueprint_nodes_catalog_value()),
+        CATALOG_UI_WIDGETS_URI => Some(ui_widgets_catalog_value()),
         _ => None,
     }
 }

@@ -38,6 +38,15 @@ impl HeadlessRuntime {
             .iter()
             .filter_map(|n| n.parent.map(|p| (n.object, p)))
             .collect();
+        let source_by_object: std::collections::HashMap<_, _> = raw_nodes
+            .iter()
+            .map(|n| (n.object, n.source))
+            .collect();
+        let mut children_counts: std::collections::HashMap<_, usize> =
+            std::collections::HashMap::new();
+        for &p in parent_map.values() {
+            *children_counts.entry(p).or_insert(0) += 1;
+        }
         let bounds_map: std::collections::HashMap<_, _> = raw_nodes
             .iter()
             .map(|n| (n.object, n.bounds))
@@ -57,6 +66,11 @@ impl HeadlessRuntime {
             .map(|(idx, node)| {
                 let target = RuntimeObjectRef::from_ui(node.object)?;
                 let parent = node.parent.map(RuntimeObjectRef::from_ui).transpose()?;
+                let parent_id = node
+                    .parent
+                    .and_then(|p| source_by_object.get(&p))
+                    .map(|s| s.to_string());
+                let children_count = children_counts.get(&node.object).copied().unwrap_or(0);
                 let value = if node.sensitive {
                     Value::Null
                 } else {
@@ -105,7 +119,7 @@ impl HeadlessRuntime {
                             && cy <= other.bounds.max.y
                     });
                 let hit_testable = node.visible && node.enabled && in_viewport && in_parent && !occluded;
-                let actions = if blocked || !node.enabled {
+                let actions: Vec<&'static str> = if blocked || !node.enabled {
                     vec![]
                 } else if !node.visible {
                     node.actions
@@ -118,6 +132,13 @@ impl HeadlessRuntime {
                     node.actions.iter().copied().map(action_name).collect()
                 };
                 Ok(json!({
+                    "id": node.source.to_string(),
+                    "node_id": node.source,
+                    "author_name": node.name,
+                    "kind": "ui.widget",
+                    "widget_kind": node.tag,
+                    "parent_id": parent_id,
+                    "children_count": children_count,
                     "source": node.source,
                     "target": target,
                     "input_generation": node.input_generation,
@@ -135,13 +156,28 @@ impl HeadlessRuntime {
                     "occluded": occluded,
                     "hit_testable": hit_testable,
                     "bounds": {"x": b.min.x, "y": b.min.y, "width": b.width(), "height": b.height()},
-                    "actions": actions
+                    "state": {
+                        "visible": node.visible,
+                        "enabled": node.enabled,
+                        "focused": node.focused,
+                        "label": node.label,
+                        "value": value,
+                        "in_viewport": in_viewport,
+                        "in_parent": in_parent,
+                        "occluded": occluded,
+                        "hit_testable": hit_testable,
+                    },
+                    "actions": actions,
+                    "affordance_kinds": actions
                 }))
             })
             .collect::<Result<Vec<_>, BridgeError>>()?;
+        let node_count = nodes.len();
         Ok(
-            json!({"owner":owner,"asset":observation.asset.asset,"generation":observation.generation,"region":observation.region,
-            "region_generation":observation.region_generation,"viewport":{"width":observation.viewport.x,"height":observation.viewport.y},"interaction_blocked":blocked,"nodes":nodes,"private_widget_ids_available":false}),
+            json!({"schema_version": cell_editor_host::automation::read_contract::READ_ENVELOPE_SCHEMA_VERSION,
+            "owner":owner,"asset":observation.asset.asset,"generation":observation.generation,"region":observation.region,
+            "region_generation":observation.region_generation,"viewport":{"width":observation.viewport.x,"height":observation.viewport.y},"interaction_blocked":blocked,"nodes":nodes,"private_widget_ids_available":false,
+            "meta": {"projection_level": "runtime_ui", "total_nodes": node_count, "returned_nodes": node_count}}),
         )
     }
     pub(super) fn ui_perform(
@@ -290,6 +326,24 @@ impl HeadlessRuntime {
                 .input_generation
                 .clone()
         };
+        let before_state: std::collections::BTreeMap<_, _> = current
+            .nodes
+            .iter()
+            .map(|n| {
+                (
+                    n.source,
+                    (
+                        n.name.clone(),
+                        n.tag.clone(),
+                        n.label.clone(),
+                        if n.sensitive { None } else { n.value.clone() },
+                        n.visible,
+                        n.enabled,
+                        n.focused,
+                    ),
+                )
+            })
+            .collect();
         live.host
             .perform_automation(
                 live.run.session_mut(),
@@ -304,8 +358,59 @@ impl HeadlessRuntime {
             .host
             .observe_automation(owner.into())
             .map_err(rejected)?;
+        let affected: Vec<Value> = current
+            .nodes
+            .iter()
+            .filter_map(|n| {
+                let after_val = if n.sensitive { None } else { n.value.clone() };
+                let changed = before_state.get(&n.source).is_none_or(|b| {
+                    b.2 != n.label
+                        || b.3 != after_val
+                        || b.4 != n.visible
+                        || b.5 != n.enabled
+                        || b.6 != n.focused
+                });
+                if !changed {
+                    return None;
+                }
+                let fmt_val = |v: &Option<eui::UiValue>| match v {
+                    Some(eui::UiValue::Text(s)) => json!({"kind": "text", "value": s}),
+                    Some(eui::UiValue::Bool(b)) => json!({"kind": "boolean", "value": b}),
+                    Some(eui::UiValue::Number(num)) => json!({"kind": "number", "value": num}),
+                    Some(eui::UiValue::Range { start, end }) => {
+                        json!({"kind": "range", "start": start, "end": end})
+                    }
+                    None => Value::Null,
+                };
+                let before_json = before_state
+                    .get(&n.source)
+                    .map(|b| {
+                        json!({
+                            "label": b.2,
+                            "value": fmt_val(&b.3),
+                            "visible": b.4,
+                            "enabled": b.5,
+                            "focused": b.6,
+                        })
+                    })
+                    .unwrap_or(Value::Null);
+                Some(json!({
+                    "id": n.source.to_string(),
+                    "author_name": n.name,
+                    "widget_kind": n.tag,
+                    "before": before_json,
+                    "after": {
+                        "label": n.label,
+                        "value": fmt_val(&after_val),
+                        "visible": n.visible,
+                        "enabled": n.enabled,
+                        "focused": n.focused,
+                    }
+                }))
+            })
+            .collect();
         Ok(
-            json!({"accepted":true,"owner":owner,"target":target,"generation":current.generation,"author_history_changed":false,"event_effects":"queued for original runtime scheduler"}),
+            json!({"accepted":true,"owner":owner,"target":target,"generation":current.generation,"author_history_changed":false,"affected":affected,"event_effects":"queued for original runtime scheduler"}),
         )
     }
 }

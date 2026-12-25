@@ -489,6 +489,24 @@ impl<S: AsyncStorage> Session<S> {
                         .opened
                         .get_mut(&baseline.asset)
                         .expect("validated view");
+                    for change in &result.diff.changes {
+                        if let ProjectChange::Semantic {
+                            asset,
+                            diff,
+                            before_author_revision: Some(before_rev),
+                            after_author_revision: Some(after_rev),
+                        } = change
+                            && *asset == baseline.asset
+                        {
+                            doc.diff_journal.record(
+                                preview.expected_revision,
+                                result_baseline.project_revision,
+                                *before_rev,
+                                *after_rev,
+                                diff,
+                            );
+                        }
+                    }
                     doc.opened = opened;
                     doc.history = history;
                 }

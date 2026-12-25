@@ -130,6 +130,41 @@ pub const PROJECT_DOCUMENT_IMPORT_MAX_ASSETS: usize = 256;
 pub const PROJECT_DOCUMENT_IMPORT_MAX_BYTES: usize = 128 << 20;
 pub const PROJECT_DOCUMENT_RESOURCE_MAX_BYTES: usize = 48 << 20;
 
+/// Single-point retention bounds for the in-memory per-document revision diff journal (D3).
+pub const DOCUMENT_DIFF_JOURNAL_MAX_REVISIONS: usize = 256;
+pub const DOCUMENT_DIFF_JOURNAL_MAX_BYTES: usize = 32 * 1024 * 1024;
+
+/// One monotonic in-memory document revision transition recorded without domain special cases.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DocumentRevisionDiffEntry {
+    pub project_revision_before: ProjectRevision,
+    pub project_revision_after: ProjectRevision,
+    pub document_revision_before: u64,
+    pub document_revision_after: u64,
+    pub diff: cell_semantics::SemanticDiff,
+}
+
+/// Result of querying monotonic in-memory diffs since a client's saved document revision.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DocumentRevisionDiffRange {
+    UpToDate {
+        current_document_revision: u64,
+        current_project_revision: ProjectRevision,
+    },
+    Entries {
+        base_revision: u64,
+        current_document_revision: u64,
+        current_project_revision: ProjectRevision,
+        entries: Vec<DocumentRevisionDiffEntry>,
+    },
+    RevisionTooOld {
+        requested_revision: u64,
+        earliest_available_revision: u64,
+        current_document_revision: u64,
+        current_project_revision: ProjectRevision,
+    },
+}
+
 /// Trusted lifecycle input for a newly created container.
 pub struct ProjectDocumentInitialState {
     pub main: Option<AssetId>,
@@ -519,6 +554,20 @@ pub trait ProjectDocumentSessionPort {
         &self,
         baseline: ProjectDocumentBaseline,
     ) -> Result<crate::ProjectHistoryState, ProjectSessionPortError>;
+    /// Read bounded in-memory monotonic `SemanticDiff` entries for an open document
+    /// since `since_revision`. Returns `RevisionTooOld` when `since_revision` predates
+    /// the retained in-memory window; never fabricates partial diffs or returns a full snapshot.
+    fn document_revision_diffs(
+        &self,
+        _asset: AssetId,
+        _since_revision: u64,
+    ) -> Result<DocumentRevisionDiffRange, ProjectSessionPortError> {
+        Err(ProjectSessionPortError::new(
+            crate::ProjectSessionErrorCode::Unsupported,
+            "document revision diffs",
+            "provider does not retain in-memory document revision diffs",
+        ))
+    }
     fn current_document_view(
         &self,
         baseline: ProjectDocumentBaseline,

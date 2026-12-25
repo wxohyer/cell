@@ -828,6 +828,55 @@ impl PinType {
         }
     }
 
+    /// Canonical lowercase wire type name shared across MCP catalogs, schemas, and pin outputs.
+    pub const fn wire_name(self) -> &'static str {
+        match self {
+            Self::NamedType(_) => "named_type",
+            Self::ImportedType { .. } => "imported_type",
+            Self::LibraryType { .. } => "library_type",
+            Self::ImportedLibraryType { .. } => "imported_library_type",
+            Self::Flow => "flow",
+            Self::Boolean => "boolean",
+            Self::Integer => "integer",
+            Self::Number => "number",
+            Self::String => "string",
+            Self::Text => "text",
+            Self::Color => "color",
+            Self::Name => "name",
+            Self::Vector => "vector",
+            Self::Object => "object",
+            Self::Handle => "handle",
+            Self::Resource => "resource",
+            Self::Bytes => "bytes",
+            Self::Any => "any",
+        }
+    }
+
+    /// Map a localized `label()` or legacy Debug name to its canonical `wire_name()`.
+    pub fn wire_name_from_str(raw: &str) -> Option<&'static str> {
+        Some(match raw {
+            "命名类型" | "NamedType" | "named_type" => "named_type",
+            "导入类型" | "ImportedType" | "imported_type" => "imported_type",
+            "库类型" | "LibraryType" | "library_type" => "library_type",
+            "公开库类型" | "ImportedLibraryType" | "imported_library_type" => "imported_library_type",
+            "执行" | "Flow" | "flow" => "flow",
+            "布尔" | "Boolean" | "Bool" | "bool" | "boolean" => "boolean",
+            "整数" | "Integer" | "Int" | "int" | "integer" => "integer",
+            "浮点" | "Number" | "Float" | "float" | "number" => "number",
+            "字符串" | "String" | "string" => "string",
+            "文本" | "Text" | "text" => "text",
+            "颜色" | "Color" | "color" => "color",
+            "名称" | "Name" | "name" => "name",
+            "向量" | "Vector" | "vector" => "vector",
+            "对象" | "Object" | "object" => "object",
+            "运行句柄" | "Handle" | "handle" => "handle",
+            "冻结资源" | "Resource" | "resource" => "resource",
+            "字节流" | "Bytes" | "bytes" => "bytes",
+            "任意" | "Any" | "any" => "any",
+            _ => return None,
+        })
+    }
+
     pub fn accepts(self, other: Self) -> bool {
         // Execution and opaque Bytes wires require exact types; Any is no authority bypass.
         if matches!(self, Self::Flow | Self::Bytes) || matches!(other, Self::Flow | Self::Bytes) {

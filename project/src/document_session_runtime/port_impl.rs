@@ -608,6 +608,26 @@ impl<S: AsyncStorage> ProjectDocumentSessionPort for Session<S> {
         Ok(state.opened[&baseline.asset].history.state())
     }
 
+    fn document_revision_diffs(
+        &self,
+        asset: AssetId,
+        since_revision: u64,
+    ) -> PortResult<DocumentRevisionDiffRange> {
+        self.authorize_project_view()?;
+        self.check_asset(asset, "asset.view")?;
+        let state = self.lock()?;
+        let current_project_revision = ProjectRevision::new(state.author.sequence);
+        let Some(doc) = state.opened.get(&asset) else {
+            return Err(conflict("open the document before querying revision diffs"));
+        };
+        for dep in &doc.opened.dependencies {
+            self.check(dep)?;
+        }
+        doc.diff_journal
+            .query(since_revision, current_project_revision)
+            .map_err(|error| port("document revision diffs", error))
+    }
+
     fn open_document(&self, asset: AssetId) -> ProjectSessionFuture<'_, ProjectDocumentSnapshot> {
         Box::pin(self.open_selected(asset, false, false))
     }

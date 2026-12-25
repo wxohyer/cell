@@ -575,7 +575,7 @@ impl<R: Clone> RuntimeUiInstance<R> {
                 let start = Vec2::new(node.bounds.min.x + from[0], node.bounds.min.y + from[1]);
                 let end = Vec2::new(node.bounds.min.x + to[0], node.bounds.min.y + to[1]);
                 self.retire_automation_input()?;
-                let lease = self.input_lease();
+                let down_lease = self.input_lease();
                 let mut down = UiInput {
                     window_focused: Some(true),
                     pointer: Some(eui::PointerState {
@@ -590,13 +590,15 @@ impl<R: Clone> RuntimeUiInstance<R> {
                     eui::PointerButton::Secondary => down.secondary_pointer_pressed = true,
                     eui::PointerButton::Middle => down.middle_pointer = Some(true),
                 }
-                let combined = self.update_input(self.viewport, down, None, None, lease, false)?;
+                let combined =
+                    self.update_input(self.viewport, down, None, None, down_lease, false)?;
                 let mut mesh_changed = combined.frame.mesh_changed;
                 let mut wheel_consumed = combined.frame.wheel_consumed;
                 let mut events = combined.events;
                 for i in 1..=steps {
                     let t = i as f32 / steps as f32;
                     let pos = Vec2::new(start.x + (end.x - start.x) * t, start.y + (end.y - start.y) * t);
+                    let move_lease = self.input_lease();
                     let step = self.update_input(
                         self.viewport,
                         UiInput {
@@ -610,7 +612,7 @@ impl<R: Clone> RuntimeUiInstance<R> {
                         },
                         None,
                         None,
-                        lease,
+                        move_lease,
                         false,
                     )?;
                     mesh_changed |= step.frame.mesh_changed;
@@ -631,8 +633,9 @@ impl<R: Clone> RuntimeUiInstance<R> {
                 } else if button == eui::PointerButton::Middle {
                     up.middle_pointer = Some(false);
                 }
+                let up_lease = self.input_lease();
                 let mut final_step =
-                    self.update_input(self.viewport, up, None, None, lease, false)?;
+                    self.update_input(self.viewport, up, None, None, up_lease, false)?;
                 mesh_changed |= final_step.frame.mesh_changed;
                 wheel_consumed |= final_step.frame.wheel_consumed;
                 events.extend(final_step.events);

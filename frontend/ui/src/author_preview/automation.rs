@@ -15,6 +15,9 @@ pub struct PreviewAutomationNode {
     pub source: UiNodeId,
     pub parent: Option<UiNodeId>,
     pub target: WidgetId,
+    pub author_name: Option<String>,
+    pub tag: Option<String>,
+    pub children_count: usize,
     /// 内层预览中的逻辑像素；外层平移和缩放变换由 Host 提供。
     pub bounds: Rect,
     pub clip: Rect,
@@ -155,6 +158,10 @@ pub(super) fn observe(
             order.push(*source);
         }
     }
+    let mut children_counts: BTreeMap<UiNodeId, usize> = BTreeMap::new();
+    for parent in preview.parents.values() {
+        *children_counts.entry(*parent).or_insert(0) += 1;
+    }
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     preview.automation_epoch.hash(&mut hash);
     let mut text_bytes = 0usize;
@@ -205,10 +212,24 @@ pub(super) fn observe(
             && display.actual_bounds.min.y < display.clip_rect.max.y
             && display.actual_bounds.width() > 0.
             && display.actual_bounds.height() > 0.;
+        let (author_name, tag) = preview
+            .node_meta
+            .get(&source)
+            .map(|(n, t)| {
+                (
+                    (!n.is_empty()).then(|| n.clone()),
+                    (!t.is_empty()).then(|| t.clone()),
+                )
+            })
+            .unwrap_or((None, None));
+        let children_count = children_counts.get(&source).copied().unwrap_or(0);
         let node = PreviewAutomationNode {
             source,
             parent: preview.parents.get(&source).copied(),
             target: widget,
+            author_name,
+            tag,
+            children_count,
             bounds: display.actual_bounds,
             clip: display.clip_rect,
             visible,

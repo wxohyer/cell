@@ -163,6 +163,7 @@ pub(super) fn run_projected_query(
     input: cell_editor_host::automation::agent_discovery::AgentQueryInput,
 ) -> Reply {
     input.pagination.validate()?;
+    cell_editor_host::automation::read_contract::validate_intent(input.intent.as_deref())?;
     let provider = DesktopProjectStoreProvider::new();
     cell_editor_host::session_api::configure_product_provider(&provider)
         .map_err(document_store_error)?;
@@ -195,10 +196,39 @@ pub(super) fn run_projected_query(
             asset: input.asset,
             query: input.query,
         };
+        let include_affordances = input.projection.include_affordances;
+        let include_schema = input.projection.include_schema;
+        let mut projection = input.projection;
+        if let Some(intent) = input.intent.as_deref()
+            && projection
+                .properties
+                .as_ref()
+                .is_none_or(|p| p.is_empty())
+            && let Some(intent_props) =
+                cell_editor_host::automation::read_contract::intent_default_projection_properties(
+                    intent,
+                )
+        {
+            projection.properties = Some(intent_props);
+        }
         let view = session
-            .query_projected_document(snapshot.baseline, domain_query, input.projection)
+            .query_projected_document(snapshot.baseline, domain_query, projection)
             .await?;
-        cell_editor_host::automation::agent_discovery::projected_value(view, force_read_only)
+        let mut out =
+            cell_editor_host::automation::agent_discovery::projected_value(view, force_read_only)?;
+        if input.intent.is_some() || input.fields.is_some() {
+            cell_editor_host::automation::read_contract::normalize_document_query_value(
+                &mut out,
+                &cell_editor_host::automation::read_contract::DocumentQueryProjectionOptions {
+                    include_affordances,
+                    include_schema,
+                    intent: input.intent,
+                    fields: input.fields,
+                    projection_level: "projected".into(),
+                },
+            )?;
+        }
+        Ok::<Value, BridgeError>(out)
     })?;
     encode_bounded(&value, MAX_RESULT_BYTES)?;
     Ok(value)
@@ -210,6 +240,8 @@ pub(crate) fn run_projected_query_with_session(
     write: bool,
     input: cell_editor_host::automation::agent_discovery::AgentQueryInput,
 ) -> Reply {
+    input.pagination.validate()?;
+    cell_editor_host::automation::read_contract::validate_intent(input.intent.as_deref())?;
     let doc_source = match source {
         ProjectSource::Author => ProjectDocumentSource::Author,
         ProjectSource::Saved => ProjectDocumentSource::Saved,
@@ -229,13 +261,228 @@ pub(crate) fn run_projected_query_with_session(
             asset: input.asset,
             query: input.query,
         };
+        let include_affordances = input.projection.include_affordances;
+        let include_schema = input.projection.include_schema;
+        let mut projection = input.projection;
+        if let Some(intent) = input.intent.as_deref()
+            && projection
+                .properties
+                .as_ref()
+                .is_none_or(|p| p.is_empty())
+            && let Some(intent_props) =
+                cell_editor_host::automation::read_contract::intent_default_projection_properties(
+                    intent,
+                )
+        {
+            projection.properties = Some(intent_props);
+        }
         let view = session
-            .query_projected_document(snapshot.baseline, domain_query, input.projection)
+            .query_projected_document(snapshot.baseline, domain_query, projection)
             .await?;
-        cell_editor_host::automation::agent_discovery::projected_value(view, force_read_only)
+        let mut out =
+            cell_editor_host::automation::agent_discovery::projected_value(view, force_read_only)?;
+        if input.intent.is_some() || input.fields.is_some() {
+            cell_editor_host::automation::read_contract::normalize_document_query_value(
+                &mut out,
+                &cell_editor_host::automation::read_contract::DocumentQueryProjectionOptions {
+                    include_affordances,
+                    include_schema,
+                    intent: input.intent,
+                    fields: input.fields,
+                    projection_level: "projected".into(),
+                },
+            )?;
+        }
+        Ok::<Value, BridgeError>(out)
     })?;
     encode_bounded(&value, MAX_RESULT_BYTES)?;
     Ok(value)
+}
+
+pub(crate) fn run_document_query_with_session(
+    session: &cell_project::ProjectDocumentProjectHandle,
+    source: ProjectSource,
+    query: ProjectDomainQuery,
+    opts: &cell_editor_host::automation::read_contract::DocumentQueryProjectionOptions,
+) -> Reply {
+    opts.validate()?;
+    let doc_source = match source {
+        ProjectSource::Author => ProjectDocumentSource::Author,
+        ProjectSource::Saved => ProjectDocumentSource::Saved,
+    };
+    let mut value = pollster::block_on(async {
+        let snapshot = match doc_source {
+            ProjectDocumentSource::Author => session.open_document(query.asset).await?,
+            ProjectDocumentSource::Saved => {
+                let saved = session.open_saved_document(query.asset).await?;
+                session.recheck_saved_document(saved.baseline).await?;
+                saved
+            }
+        };
+        let view = session.query_document(snapshot.baseline, query).await?;
+        serde_json::to_value(view)
+            .map_err(|error| BridgeError::new("internal", error.to_string()))
+    })?;
+    cell_editor_host::automation::read_contract::normalize_document_query_value(&mut value, opts)?;
+    encode_bounded(&value, MAX_RESULT_BYTES)?;
+    Ok(value)
+}
+
+pub(crate) fn run_document_query(
+    path: &Path,
+    source: ProjectSource,
+    query: ProjectDomainQuery,
+    opts: &cell_editor_host::automation::read_contract::DocumentQueryProjectionOptions,
+) -> Reply {
+    opts.validate()?;
+    let provider = DesktopProjectStoreProvider::new();
+    cell_editor_host::session_api::configure_product_provider(&provider)
+        .map_err(document_store_error)?;
+    let session = pollster::block_on(
+        provider.open_document_project(
+            ProjectLocator::DesktopPath(path.to_path_buf()),
+            ProjectAccessMode::ReadOnly,
+        ),
+    )
+    .map_err(document_store_error)?;
+    run_document_query_with_session(&session, source, query, opts)
+}
+
+pub(crate) fn run_project_basic_info_with_session(
+    session: &cell_project::ProjectDocumentProjectHandle,
+    source: ProjectSource,
+) -> Reply {
+    let doc_source = match source {
+        ProjectSource::Author => ProjectDocumentSource::Author,
+        ProjectSource::Saved => ProjectDocumentSource::Saved,
+    };
+    let manifest = session.project_manifest(doc_source)?;
+    let state = session.state()?;
+    let (source_label, revision) = match doc_source {
+        ProjectDocumentSource::Author => ("author", state.author),
+        ProjectDocumentSource::Saved => ("saved", state.saved_through),
+    };
+    let mut assets_json = Vec::new();
+    let mut after: Option<AssetId> = None;
+    for _ in 0..8 {
+        let page = pollster::block_on(session.list_project_documents(doc_source, after, 64))?;
+        for a in &page.assets {
+            if let Ok(val) = serde_json::to_value(a) {
+                assets_json.push(val);
+            }
+        }
+        if let Some(next) = page.next_after {
+            after = Some(next);
+        } else {
+            break;
+        }
+    }
+    let entrypoints = serde_json::to_value(&manifest.entrypoints).unwrap_or(Value::Null);
+    let value = cell_editor_host::automation::read_contract::build_project_basic_info(
+        &manifest.project_id.to_string(),
+        &manifest.name,
+        revision,
+        source_label,
+        state.dirty,
+        entrypoints,
+        &assets_json,
+    );
+    encode_bounded(&value, MAX_RESULT_BYTES)?;
+    Ok(value)
+}
+
+pub(crate) fn run_project_basic_info(path: &Path, source: ProjectSource) -> Reply {
+    let provider = DesktopProjectStoreProvider::new();
+    cell_editor_host::session_api::configure_product_provider(&provider)
+        .map_err(document_store_error)?;
+    let session = pollster::block_on(
+        provider.open_document_project(
+            ProjectLocator::DesktopPath(path.to_path_buf()),
+            ProjectAccessMode::ReadOnly,
+        ),
+    )
+    .map_err(document_store_error)?;
+    run_project_basic_info_with_session(&session, source)
+}
+
+pub(crate) fn run_document_tree_summary_with_session(
+    session: &cell_project::ProjectDocumentProjectHandle,
+    source: ProjectSource,
+    asset: AssetId,
+    max_depth: Option<usize>,
+    max_nodes: usize,
+    text_preview_chars: usize,
+    intent: Option<&str>,
+) -> Reply {
+    cell_editor_host::automation::read_contract::validate_intent(intent)?;
+    let doc_source = match source {
+        ProjectSource::Author => ProjectDocumentSource::Author,
+        ProjectSource::Saved => ProjectDocumentSource::Saved,
+    };
+    let raw_view = pollster::block_on(async {
+        let snapshot = match doc_source {
+            ProjectDocumentSource::Author => session.open_document(asset).await?,
+            ProjectDocumentSource::Saved => {
+                let saved = session.open_saved_document(asset).await?;
+                session.recheck_saved_document(saved.baseline).await?;
+                saved
+            }
+        };
+        let query = ProjectDomainQuery {
+            schema_version: cell_semantics::SEMANTIC_SCHEMA_VERSION,
+            asset,
+            query: cell_semantics::SemanticQuery {
+                scope: None,
+                kinds: Default::default(),
+                include_descendants: true,
+                cursor: None,
+                limit: Some(max_nodes.clamp(1, 1024) as u32),
+            },
+        };
+        let view = session.query_document(snapshot.baseline, query).await?;
+        serde_json::to_value(view)
+            .map_err(|error| BridgeError::new("internal", error.to_string()))
+    })?;
+    let value = cell_editor_host::automation::read_contract::build_tree_summary_from_domain_view(
+        &raw_view,
+        max_depth,
+        max_nodes,
+        text_preview_chars,
+        intent,
+    )?;
+    encode_bounded(&value, MAX_RESULT_BYTES)?;
+    Ok(value)
+}
+
+pub(crate) fn run_document_tree_summary(
+    path: &Path,
+    source: ProjectSource,
+    asset: AssetId,
+    max_depth: Option<usize>,
+    max_nodes: usize,
+    text_preview_chars: usize,
+    intent: Option<&str>,
+) -> Reply {
+    cell_editor_host::automation::read_contract::validate_intent(intent)?;
+    let provider = DesktopProjectStoreProvider::new();
+    cell_editor_host::session_api::configure_product_provider(&provider)
+        .map_err(document_store_error)?;
+    let session = pollster::block_on(
+        provider.open_document_project(
+            ProjectLocator::DesktopPath(path.to_path_buf()),
+            ProjectAccessMode::ReadOnly,
+        ),
+    )
+    .map_err(document_store_error)?;
+    run_document_tree_summary_with_session(
+        &session,
+        source,
+        asset,
+        max_depth,
+        max_nodes,
+        text_preview_chars,
+        intent,
+    )
 }
 
 pub(crate) fn run_headless_ui_preview_with_session(
@@ -255,6 +502,57 @@ pub(crate) fn run_headless_ui_preview_with_session(
             &request,
         ),
     )?;
+    encode_bounded(&value, MAX_RESULT_BYTES)?;
+    Ok(value)
+}
+
+pub(crate) fn run_headless_ui_interact_with_session(
+    session: &cell_project::ProjectDocumentProjectHandle,
+    source: ProjectSource,
+    request: cell_editor_host::automation::headless_preview::HeadlessUiInteractRequest,
+) -> Reply {
+    request.validate()?;
+    let doc_source = match source {
+        ProjectSource::Author => ProjectDocumentSource::Author,
+        ProjectSource::Saved => ProjectDocumentSource::Saved,
+    };
+    let value = pollster::block_on(
+        cell_editor_host::automation::headless_preview::interact_session_ui_preview(
+            session.as_ref(),
+            doc_source,
+            &request,
+        ),
+    )?;
+    encode_bounded(&value, MAX_RESULT_BYTES)?;
+    Ok(value)
+}
+
+pub(super) fn run_headless_ui_interact(
+    path: &Path,
+    source: ProjectSource,
+    request: cell_editor_host::automation::headless_preview::HeadlessUiInteractRequest,
+) -> Reply {
+    request.validate()?;
+    let provider = DesktopProjectStoreProvider::new();
+    cell_editor_host::session_api::configure_product_provider(&provider)
+        .map_err(document_store_error)?;
+    let doc_source = match source {
+        ProjectSource::Author => ProjectDocumentSource::Author,
+        ProjectSource::Saved => ProjectDocumentSource::Saved,
+    };
+    let value = pollster::block_on(async {
+        let locator = ProjectLocator::DesktopPath(path.to_path_buf());
+        let session = provider
+            .open_document_project(locator, ProjectAccessMode::ReadOnly)
+            .await
+            .map_err(document_store_error)?;
+        cell_editor_host::automation::headless_preview::interact_session_ui_preview(
+            session.as_ref(),
+            doc_source,
+            &request,
+        )
+        .await
+    })?;
     encode_bounded(&value, MAX_RESULT_BYTES)?;
     Ok(value)
 }

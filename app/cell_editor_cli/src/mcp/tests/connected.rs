@@ -16,9 +16,11 @@ fn connected_backend_retains_operation_id_on_receipt_errors_and_exposes_instruct
     )
     .unwrap();
     assert_eq!(discover["result"]["resultType"], "complete");
-    assert_eq!(
-        discover["result"]["supportedVersions"],
-        json!([MCP_PROTOCOL_VERSION])
+    assert!(
+        discover["result"]["supportedVersions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(MCP_PROTOCOL_VERSION))
     );
     assert_eq!(
         discover["result"]["capabilities"]["tools"]["listChanged"],

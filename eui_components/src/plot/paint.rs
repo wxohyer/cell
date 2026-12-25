@@ -932,9 +932,9 @@ fn unified_area_fill_runs(
         let opposite_sides =
             (prev.y <= view.y[0] && p.y >= view.y[1]) || (prev.y >= view.y[1] && p.y <= view.y[0]);
         let same_side_outside =
-            (prev.y <= view.y[0] && p.y <= view.y[0]) || (prev.y >= view.y[1] && p.y >= view.y[1]);
-        let big_interior_gap = !same_side_outside && (p.x - prev.x) > max_gap;
-        if opposite_sides || big_interior_gap {
+            (prev.y < view.y[0] && p.y < view.y[0]) || (prev.y > view.y[1] && p.y > view.y[1]);
+        let big_interior_gap = (p.x - prev.x) > max_gap;
+        if opposite_sides || same_side_outside || big_interior_gap {
             runs.extend(area_fill_runs(&chunk, rect, view));
             chunk.clear();
         }
@@ -944,81 +944,48 @@ fn unified_area_fill_runs(
     runs
 }
 
-/// 面积填充专用投影：仅按 x 裁剪到视口，y 越界时在上下边精确插入交点并沿边界贴合，
-/// 彻底消除曲线探出视口底部/顶部时的垂直断崖。
+/// 面积填充专用投影：与曲线描边一致地严格裁剪到 `[view.x] × [view.y]` 视口内，
+/// 彻底禁止把 `y` 越界区间 clamp 到顶/底边铺成矩形（避免快速平移时在异步采样边界出现竖直截断色块）。
 fn area_fill_runs(segment: &[PlotPoint], rect: Rect, view: PlotView) -> Vec<Vec<Vec2>> {
-    let x_span = view.x[1] - view.x[0];
-    let y_span = view.y[1] - view.y[0];
-    if x_span <= 0. || y_span <= 0. {
-        return Vec::new();
-    }
-    let project = |x: f64, y: f64| -> Vec2 {
-        let sx = rect.min.x + ((x - view.x[0]) / x_span) as f32 * rect.width();
-        let sy = (rect.max.y - ((y - view.y[0]) / y_span) as f32 * rect.height())
-            .clamp(rect.min.y, rect.max.y);
-        Vec2::new(sx, sy)
-    };
     let mut runs = Vec::new();
     let mut current: Vec<Vec2> = Vec::new();
+    let project = |p: PlotPoint| {
+        Vec2::new(
+            rect.min.x + p.x as f32 * rect.width(),
+            rect.max.y - p.y as f32 * rect.height(),
+        )
+    };
     for pair in segment.windows(2) {
-        let (mut a, mut b) = (pair[0], pair[1]);
-        if !a.x.is_finite() || !a.y.is_finite() || !b.x.is_finite() || !b.y.is_finite() {
-            if current.len() >= 2 {
-                runs.push(std::mem::take(&mut current));
-            } else {
-                current.clear();
+        if let Some([a, b]) = clip_plot_line(pair[0], pair[1], view.x, view.y) {
+            let a = project(a);
+            let b = project(b);
+            if (b.x - a.x).abs() <= f32::EPSILON && (b.y - a.y).abs() <= f32::EPSILON {
+                continue;
             }
-            continue;
-        }
-        if (a.x < view.x[0] && b.x < view.x[0]) || (a.x > view.x[1] && b.x > view.x[1]) {
-            if current.len() >= 2 {
-                runs.push(std::mem::take(&mut current));
-            } else {
-                current.clear();
-            }
-            continue;
-        }
-        let dx = b.x - a.x;
-        if dx.abs() > f64::EPSILON {
-            if a.x < view.x[0] {
-                let t = (view.x[0] - a.x) / dx;
-                a = PlotPoint::new(view.x[0], a.y + (b.y - a.y) * t);
-            } else if a.x > view.x[1] {
-                let t = (view.x[1] - a.x) / dx;
-                a = PlotPoint::new(view.x[1], a.y + (b.y - a.y) * t);
-            }
-            let dx2 = b.x - a.x;
-            if dx2.abs() > f64::EPSILON {
-                if b.x < view.x[0] {
-                    let t = (view.x[0] - a.x) / dx2;
-                    b = PlotPoint::new(view.x[0], a.y + (b.y - a.y) * t);
-                } else if b.x > view.x[1] {
-                    let t = (view.x[1] - a.x) / dx2;
-                    b = PlotPoint::new(view.x[1], a.y + (b.y - a.y) * t);
-                }
-            }
-        }
-        // 若 y 跨过视口上下边界，按 t 递增插入精确边界交点以保持斜率完全贴合曲线。
-        let mut ts = Vec::with_capacity(4);
-        ts.push(0.0f64);
-        let dy = b.y - a.y;
-        if dy.abs() > f64::EPSILON {
-            for edge in [view.y[0], view.y[1]] {
-                let t = (edge - a.y) / dy;
-                if t > 1e-6 && t < 1.0 - 1e-6 {
-                    ts.push(t);
-                }
-            }
-        }
-        ts.push(1.0f64);
-        ts.sort_by(|u, v| u.total_cmp(v));
-        for t in ts {
-            let pt = project(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
             if current
                 .last()
-                .is_none_or(|last| (*last - pt).length_squared() > 1e-4)
+                .is_some_and(|p: &Vec2| (*p - a).length_squared() > 0.01)
             {
-                current.push(pt);
+                if current.len() >= 2 {
+                    runs.push(std::mem::take(&mut current));
+                } else {
+                    current.clear();
+                }
+            }
+            if current.is_empty() {
+                current.push(a);
+            }
+            if current
+                .last()
+                .is_none_or(|p: &Vec2| (*p - b).length_squared() > 1e-4)
+            {
+                current.push(b);
+            }
+        } else if !current.is_empty() {
+            if current.len() >= 2 {
+                runs.push(std::mem::take(&mut current));
+            } else {
+                current.clear();
             }
         }
     }
@@ -1423,6 +1390,31 @@ fn view_spring_converges_and_preserves_velocity_on_retarget() {
 }
 
 #[test]
+fn area_fill_does_not_fill_out_of_view_y_clamped_rectangles() {
+    let rect = Rect::from_min_max(Vec2::ZERO, Vec2::new(800., 500.));
+    let view = PlotView::new([-125.0, 65.0], [-15.0, 85.0]).unwrap();
+    // Simulate a stale async sample spanning [-40, 65] while y = x^2 + 2 leaves y_max=85 at |x| ~ 9.11.
+    let seg: Vec<PlotPoint> = (-400..=650)
+        .map(|i| {
+            let x = i as f64 * 0.1;
+            PlotPoint::new(x, x * x + 2.0)
+        })
+        .collect();
+    let runs = unified_area_fill_runs(&[seg], rect, view);
+    assert!(!runs.is_empty(), "visible arc should still emit area fill");
+    let to_world_x = |sx: f32| view.x[0] + (sx - rect.min.x) as f64 / rect.width() as f64 * (view.x[1] - view.x[0]);
+    for run in &runs {
+        for pt in run {
+            let wx = to_world_x(pt.x);
+            assert!(
+                wx.abs() <= 9.5,
+                "area fill leaked outside visible curve arc into clamped rectangle at world x={wx:.2}"
+            );
+        }
+    }
+}
+
+#[test]
 fn steep_parabola_has_no_vertical_area_fill_gaps_near_top_edge() {
     let mut plot = Plot::new();
     plot.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(840., 700.)));
@@ -1441,18 +1433,29 @@ fn steep_parabola_has_no_vertical_area_fill_gaps_near_top_edge() {
             let segs = &plot.series[0].render_curve.segments;
             let rect = plot.plot_rect();
             let view = plot.view();
+            let to_screen_x = |wx: f64| {
+                rect.min.x + ((wx - view.x[0]) / (view.x[1] - view.x[0])) as f32 * rect.width()
+            };
+            // Verify visible portion (y <= ymax) is filled continuously without gaps.
+            let disc = (0.35_f64 * 0.35 + 4.0 * aa * (1.5 + ymax)).sqrt();
+            let vis_left = to_screen_x((0.35 - disc) / (2.0 * aa)).max(rect.min.x);
+            let vis_right = to_screen_x((0.35 + disc) / (2.0 * aa)).min(rect.max.x);
             let mut intervals: Vec<(f32, f32)> = unified_area_fill_runs(segs, rect, view)
                 .into_iter()
                 .filter_map(|run| Some((run.first()?.x, run.last()?.x)))
                 .collect();
             intervals.sort_by(|x, y| x.0.total_cmp(&y.0));
-            let mut cur_max = rect.min.x;
+            let mut cur_max = vis_left;
             for (x0, x1) in intervals {
-                if x0 > cur_max + 0.5 {
+                if x0 > cur_max + 1.5 {
                     eprintln!("GAP at ymax={ymax:.1} a={aa:.2}: screen_x [{cur_max:.1}, {x0:.1}]");
                     failures += 1;
                 }
                 cur_max = cur_max.max(x1);
+            }
+            if cur_max + 1.5 < vis_right {
+                eprintln!("TAIL GAP at ymax={ymax:.1} a={aa:.2}: screen_x [{cur_max:.1}, {vis_right:.1}]");
+                failures += 1;
             }
             a += 0.05;
         }

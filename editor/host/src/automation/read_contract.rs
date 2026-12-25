@@ -670,10 +670,13 @@ pub fn build_tree_summary_from_domain_view(
         "items": items,
     });
     let approx_bytes = serde_json::to_vec(&envelope).map(|b| b.len()).unwrap_or(0);
+    let total_nodes_exact = upstream_next_cursor.is_none();
     envelope["meta"] = json!({
         "projection_level": "L1",
         "intent": intent,
-        "total_nodes": total_nodes,
+        "page_nodes": total_nodes,
+        "total_nodes": if total_nodes_exact { json!(total_nodes) } else { Value::Null },
+        "total_nodes_exact": total_nodes_exact,
         "returned_nodes": returned_nodes,
         "approx_bytes": approx_bytes,
     });

@@ -97,6 +97,9 @@ impl NormalizedChange {
         obj.insert("kind".into(), json!(self.kind));
         if projection != ReturnProjection::Minimal {
             obj.insert("author_name".into(), json!(self.author_name));
+            if let Some(label) = &self.author_name {
+                obj.insert("label".into(), json!(label));
+            }
             if let Some(parent) = &self.parent_ref {
                 obj.insert("parent_ref".into(), json!(parent));
             }

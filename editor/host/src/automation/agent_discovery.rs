@@ -546,7 +546,7 @@ pub fn blueprint_nodes_catalog_value() -> Value {
                     );
                 }
                 blueprint_definition::NodeTemplate::MathExpression => {
-                    entry["config_properties"] = json!(["blueprint.expression"]);
+                    entry["config_properties"] = json!(["blueprint.math_expression"]);
                 }
                 blueprint_definition::NodeTemplate::GetLocal => {
                     entry["create_params"] = json!(["blueprint.variable"]);

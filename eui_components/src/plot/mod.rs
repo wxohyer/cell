@@ -495,11 +495,16 @@ impl Plot {
         }
         let mut cur = view_to_log_state(self.view);
         let tgt = view_to_log_state(spring.target);
+        // Exact analytical critically damped spring solution: unconditionally stable
+        // for any `omega > 0` and `dt > 0` (avoids semi-implicit Euler blowup when
+        // `omega * dt > 2*(sqrt(2)-1)` such as wheel zoom `omega = 18, dt = 0.05`).
+        let decay = (-spring.omega * dt).exp();
         for i in 0..4 {
             let disp = cur[i] - tgt[i];
-            let accel = -spring.omega * spring.omega * disp - 2.0 * spring.omega * spring.vel[i];
-            spring.vel[i] += accel * dt;
-            cur[i] += spring.vel[i] * dt;
+            let c = spring.vel[i] + spring.omega * disp;
+            let new_disp = (disp + c * dt) * decay;
+            spring.vel[i] = (spring.vel[i] - spring.omega * c * dt) * decay;
+            cur[i] = tgt[i] + new_disp;
         }
         let hx_t = tgt[2].exp();
         let hy_t = tgt[3].exp();
@@ -697,7 +702,7 @@ impl Plot {
             (&mut v.y, ay, self.zoom_axes.y()),
         ] {
             if enabled {
-                *range = [at + (range[0] - at) / factor, at + (range[1] - at) / factor];
+                *range = clamp_zoom_range(*range, at, factor);
             }
         }
         self.animate_to_view(v, omega)
@@ -1277,7 +1282,7 @@ impl Plot {
             (&mut v.y, p.y, self.zoom_axes.y()),
         ] {
             if enabled {
-                *r = [at + (r[0] - at) / factor, at + (r[1] - at) / factor];
+                *r = clamp_zoom_range(*r, at, factor);
             }
         }
         self.request_view(v)
@@ -1341,6 +1346,22 @@ impl Plot {
         }
     }
 }
+const MIN_PLOT_ZOOM_SPAN: f64 = 1e-6;
+const MAX_PLOT_ZOOM_SPAN: f64 = 1e6;
+
+fn clamp_zoom_range(range: [f64; 2], anchor: f64, factor: f64) -> [f64; 2] {
+    let old_span = (range[1] - range[0]).abs();
+    if !old_span.is_finite() || old_span <= 0.0 || !factor.is_finite() || factor <= 0.0 {
+        return range;
+    }
+    let desired_span = (old_span / factor).clamp(MIN_PLOT_ZOOM_SPAN, MAX_PLOT_ZOOM_SPAN);
+    let eff_factor = old_span / desired_span;
+    [
+        anchor + (range[0] - anchor) / eff_factor,
+        anchor + (range[1] - anchor) / eff_factor,
+    ]
+}
+
 fn finite(p: Vec2) -> bool {
     p.x.is_finite() && p.y.is_finite()
 }

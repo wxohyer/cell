@@ -1390,6 +1390,45 @@ fn view_spring_converges_and_preserves_velocity_on_retarget() {
 }
 
 #[test]
+fn view_spring_wheel_zoom_remains_stable_at_large_dt() {
+    let mut plot = Plot::new();
+    plot.layout(Vec2::ZERO, Vec2::new(400., 300.));
+    let center = Vec2::new(200., 150.);
+
+    // Simulate wheel delta_y = -240 (zoom in) with omega = 18.0 and dt = 0.05 (24 settle frames).
+    let factor_in = (240.0_f64 * 0.002).clamp(-2., 2.).exp();
+    plot.animate_zoom_at(factor_in, center, 18.0).unwrap();
+    for _ in 0..24 {
+        plot.step_view_spring(0.05);
+    }
+    let v_in = plot.view();
+    let span_x_in = v_in.x[1] - v_in.x[0];
+    let span_y_in = v_in.y[1] - v_in.y[0];
+    assert!(span_x_in.is_finite() && span_x_in > 5.0 && span_x_in < 20.0, "span_x_in={span_x_in}");
+    assert!(span_y_in.is_finite() && span_y_in > 3.0 && span_y_in < 12.0, "span_y_in={span_y_in}");
+
+    // Simulate wheel delta_y = +100 (zoom out) with omega = 18.0 and dt = 0.05 (24 settle frames).
+    let factor_out = (-100.0_f64 * 0.002).clamp(-2., 2.).exp();
+    plot.animate_zoom_at(factor_out, center, 18.0).unwrap();
+    for _ in 0..24 {
+        plot.step_view_spring(0.05);
+    }
+    let v_out = plot.view();
+    let span_x_out = v_out.x[1] - v_out.x[0];
+    assert!(span_x_out > span_x_in && span_x_out < 30.0, "span_x_out={span_x_out}");
+
+    // Repeated extreme zooms must stay clamped within [1e-6, 1e6].
+    for _ in 0..40 {
+        plot.zoom_at(100.0, center).unwrap();
+    }
+    assert!(plot.view().x[1] - plot.view().x[0] >= 1e-6 - 1e-12);
+    for _ in 0..40 {
+        plot.zoom_at(0.01, center).unwrap();
+    }
+    assert!(plot.view().x[1] - plot.view().x[0] <= 1e6 + 1e-6);
+}
+
+#[test]
 fn area_fill_does_not_fill_out_of_view_y_clamped_rectangles() {
     let rect = Rect::from_min_max(Vec2::ZERO, Vec2::new(800., 500.));
     let view = PlotView::new([-125.0, 65.0], [-15.0, 85.0]).unwrap();

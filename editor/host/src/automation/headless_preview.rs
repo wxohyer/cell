@@ -306,6 +306,10 @@ pub struct HeadlessUiInteractRequest {
     pub screenshot_node_ref: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_path: Option<String>,
+    /// When `include_screenshot` is true, controls whether `png_base64` is embedded in JSON.
+    /// Defaults to `false` when `output_path` is provided, and `true` otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_base64: Option<bool>,
     /// Optional session identifier to persist widget, Blueprint variable, and Plot viewport state across calls.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
@@ -546,6 +550,7 @@ pub fn interact_tool_input_schema() -> Value {
             "include_screenshot": {"type": ["boolean", "null"], "default": false},
             "screenshot_node_ref": {"type": ["string", "null"]},
             "output_path": {"type": ["string", "null"], "minLength": 1, "maxLength": 1024},
+            "include_base64": {"type": ["boolean", "null"], "description": "When include_screenshot is true, whether to embed png_base64 in the JSON reply (defaults to false when output_path is set, true otherwise)."},
             "session_id": {"type": ["string", "null"], "minLength": 1, "maxLength": 128, "description": "Optional persistent session ID to preserve widget, Blueprint variable, and Plot viewport state across preview.interact calls. Invalidated automatically when document_revision changes."},
             "reset_session": {"type": ["boolean", "null"], "default": false, "description": "When true with session_id, discards any prior session state before executing this call."}
         }
@@ -2754,7 +2759,11 @@ pub fn interact_ui_document_preview(
                 max_width: None,
                 max_height: None,
                 output_path: request.output_path.clone(),
-                include_base64: Some(true),
+                include_base64: Some(
+                    request
+                        .include_base64
+                        .unwrap_or_else(|| request.output_path.is_none()),
+                ),
             },
         )?;
         let mut shot = encoded.into_json();
@@ -3411,6 +3420,7 @@ mod tests {
             include_screenshot: Some(false),
             screenshot_node_ref: None,
             output_path: None,
+            include_base64: None,
             session_id: None,
             reset_session: None,
         };
@@ -3696,6 +3706,7 @@ mod tests {
                 include_screenshot: Some(true),
                 screenshot_node_ref: None,
                 output_path: None,
+                include_base64: None,
                 session_id: None,
                 reset_session: None,
             },
@@ -3741,6 +3752,7 @@ mod tests {
                 include_screenshot: Some(true),
                 screenshot_node_ref: None,
                 output_path: None,
+                include_base64: None,
                 session_id: None,
                 reset_session: None,
             },
@@ -3757,8 +3769,8 @@ mod tests {
         let aw = wheel_affected["after"]["x_range"][1].as_f64().unwrap()
             - wheel_affected["after"]["x_range"][0].as_f64().unwrap();
         assert!(
-            (aw - bw).abs() > 0.5,
-            "expected Plot x_range span to change after wheel zoom: before_span={bw}, after_span={aw}"
+            (aw - bw).abs() > 0.5 && aw > 5.0 && aw < bw,
+            "expected Plot x_range span to zoom in smoothly without blowup: before_span={bw}, after_span={aw}"
         );
         assert_ne!(
             wheel_res["screenshot"]["data_base64"],
@@ -3792,6 +3804,7 @@ mod tests {
                 include_screenshot: Some(false),
                 screenshot_node_ref: None,
                 output_path: None,
+                include_base64: None,
                 session_id: Some(sid.clone()),
                 reset_session: Some(true),
             },
@@ -3828,6 +3841,7 @@ mod tests {
                 include_screenshot: Some(false),
                 screenshot_node_ref: None,
                 output_path: None,
+                include_base64: None,
                 session_id: Some(sid),
                 reset_session: Some(false),
             },

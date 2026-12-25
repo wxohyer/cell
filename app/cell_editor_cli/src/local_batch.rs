@@ -2468,6 +2468,19 @@ async fn execute_command_batch(
                 }
             }
             if !step_affected.is_empty() {
+                let updated_pin_map =
+                    enrich_affected_blueprint_node_pins(&session, asset, b, &mut step_affected)
+                        .await;
+                if !updated_pin_map.is_empty() {
+                    let affected_json: Vec<Value> = step_affected
+                        .iter()
+                        .filter(|c| c.pins.is_some())
+                        .map(|c| c.to_affected_json(return_projection))
+                        .collect();
+                    if !affected_json.is_empty() {
+                        summary["affected"] = Value::Array(affected_json);
+                    }
+                }
                 affected_batches.push(step_affected);
             }
         }
@@ -2658,6 +2671,11 @@ async fn execute_single_command_in_session(
             } else {
                 affected_changes.push(ch);
             }
+        }
+        if !affected_changes.is_empty() {
+            let _ =
+                enrich_affected_blueprint_node_pins(&session, asset, b, &mut affected_changes)
+                    .await;
         }
         if return_projection == ReturnProjection::Bounds
             && let Some(ui_asset) = touched_ui_asset
@@ -3362,6 +3380,59 @@ async fn enrich_created_blueprint_members(
             }
         }
     }
+}
+
+fn parent_node_ref_from_pin_ref(pin_ref: &SemanticRef) -> Option<SemanticRef> {
+    let SemanticIdentity::DocumentPath { document, path } = &pin_ref.identity else {
+        return None;
+    };
+    let (node_path, _) = path.as_str().rsplit_once("/pins/")?;
+    let kind = SemanticName::new("blueprint.node").ok()?;
+    let parsed_path = SemanticPath::new(node_path).ok()?;
+    Some(SemanticRef::document_path(kind, *document, parsed_path))
+}
+
+/// For any modified `blueprint.node` (e.g. after `blueprint.property_set` updates
+/// `blueprint.symbol`, `blueprint.expression`, or `blueprint.arguments`) or any
+/// `blueprint.pin` change whose parent node is already tracked in `affected`,
+/// fetch the node's refreshed pins and attach them directly so callers don't need
+/// a follow-up `agent.query`.
+async fn enrich_affected_blueprint_node_pins(
+    session: &ProjectDocumentProjectHandle,
+    asset: AssetId,
+    baseline: ProjectDocumentBaseline,
+    affected: &mut [NormalizedChange],
+) -> BTreeMap<String, Vec<Value>> {
+    let mut node_refs_by_id: BTreeMap<String, SemanticRef> = BTreeMap::new();
+    for ch in affected.iter() {
+        if ch.kind == "blueprint.node" && ch.op != "deleted" {
+            node_refs_by_id
+                .entry(ch.id.clone())
+                .or_insert_with(|| ch.reference.clone());
+        } else if ch.kind == "blueprint.pin"
+            && let Some(parent_ref) = parent_node_ref_from_pin_ref(&ch.reference)
+        {
+            node_refs_by_id
+                .entry(semantic_ref_id_string(&parent_ref))
+                .or_insert(parent_ref);
+        }
+    }
+    if node_refs_by_id.is_empty() {
+        return BTreeMap::new();
+    }
+    let node_refs: Vec<SemanticRef> = node_refs_by_id.into_values().collect();
+    let pins_by_node = fetch_pins_for_blueprint_nodes(session, asset, baseline, &node_refs).await;
+    if pins_by_node.is_empty() {
+        return pins_by_node;
+    }
+    for ch in affected.iter_mut() {
+        if ch.kind == "blueprint.node"
+            && let Some(pins) = pins_by_node.get(&ch.id)
+        {
+            ch.pins = Some(pins.clone());
+        }
+    }
+    pins_by_node
 }
 
 async fn fetch_pins_for_blueprint_nodes(

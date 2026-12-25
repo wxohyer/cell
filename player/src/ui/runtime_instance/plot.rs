@@ -113,6 +113,12 @@ impl<R: Clone> RuntimeUiInstance<R> {
             .with_widget(self.widget_for(node)?, projection::pixels)
             .flatten()
     }
+    pub fn plot_view(&self, node: UiNodeId) -> Option<projection::View> {
+        let root = self.view_for_node(node)?;
+        self.view_scene(root)?
+            .with_widget(self.widget_for(node)?, projection::view)
+            .flatten()
+    }
     pub fn project_plot<T>(
         &mut self,
         node: UiNodeId,

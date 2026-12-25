@@ -521,6 +521,104 @@ fn recipes_quickstart_full_e2e_replay() {
         replayed_keys.insert("variable_initial_value".into());
     }
 
+    // 6b. Replay `document_diff`
+    {
+        let recipe = &recipes["document_diff"];
+        let mut args = replace_placeholders(&recipe["arguments"], &[("asset:<uuid>", &ui_asset)]);
+        args["since_revision"] = json!(1);
+        let res = call_tool_ok(&mut rw, recipe["tool"].as_str().unwrap(), args);
+        assert!(res["changes"].is_array());
+        replayed_keys.insert("document_diff".into());
+    }
+
+    // 6c. Replay `node_create_and_bind_variable` and verify affected[].pins on blueprint.symbol bind & rebind
+    {
+        let recipe = &recipes["node_create_and_bind_variable"];
+        let mut args = replace_placeholders(
+            &recipe["arguments"],
+            &[
+                ("asset:<uuid>", &ui_asset),
+                (sample_doc, &ui_doc_uuid),
+                ("bpdefinition:<def-uuid>", &def_id),
+                ("bpgraph:<graph-uuid>", &handler_graph_id),
+                ("bpvariable:<var-uuid>", &var_a_id),
+            ],
+        );
+        args["expected_revision"] = json!(project_rev);
+        args["steps"][0]["command"]["request"]["request_id"] =
+            json!(format!("semreq:{}", uuid::Uuid::new_v4()));
+        args["steps"][0]["command"]["request"]["expected_revision"] = json!(doc_rev);
+        args["steps"][1]["command"]["request"]["request_id"] =
+            json!(format!("semreq:{}", uuid::Uuid::new_v4()));
+        let res = call_tool_ok(&mut rw, recipe["tool"].as_str().unwrap(), args);
+        project_rev = res["project_revision"].as_u64().unwrap();
+        doc_rev = res["document_revision_after"].as_u64().unwrap();
+        let bind_affected = res["outputs"]["bind"]["affected"]
+            .as_array()
+            .expect("bind step must echo affected[] with updated pins");
+        let bound_node = bind_affected
+            .iter()
+            .find(|c| c["kind"] == "blueprint.node")
+            .expect("bind step must echo blueprint.node in affected[]");
+        assert!(
+            bound_node["pins"]
+                .as_array()
+                .is_some_and(|p| p.iter().any(|pin| pin["port_key"] == "out")),
+            "blueprint.symbol bind must echo `out` pin in steps[].affected[]: {bound_node}"
+        );
+        let node_ref = bound_node["ref"].clone();
+
+        // Also verify standalone `command.execute` rebind echoes updated pins in top-level affected[].
+        let rebind_res = call_tool_ok(
+            &mut rw,
+            "command.execute",
+            json!({
+                "expected_revision": project_rev,
+                "command_id": format!("projectcmd:{}", uuid::Uuid::new_v4()),
+                "command": {
+                    "command": "apply_semantic_action",
+                    "asset": ui_asset,
+                    "request": {
+                        "request_id": format!("semreq:{}", uuid::Uuid::new_v4()),
+                        "target": node_ref,
+                        "operation": "blueprint.property_set",
+                        "arguments": {
+                            "blueprint.property_name": {"kind": "text", "value": "blueprint.symbol"},
+                            "blueprint.property_value": {
+                                "kind": "reference",
+                                "value": {
+                                    "kind": "blueprint.variable",
+                                    "identity": {
+                                        "identity": "document_path",
+                                        "document": ui_doc_uuid,
+                                        "path": format!("behavior/{def_id}/variables/{var_b_id}")
+                                    }
+                                }
+                            }
+                        },
+                        "expected_revision": doc_rev,
+                        "dry_run": false
+                    }
+                }
+            }),
+        );
+        project_rev = rebind_res["project_revision"].as_u64().unwrap();
+        doc_rev = rebind_res["document_revision"].as_u64().unwrap();
+        let affected_node = rebind_res["affected"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["kind"] == "blueprint.node")
+            .expect("blueprint.symbol rebind must report blueprint.node in affected[]");
+        assert!(
+            affected_node["pins"]
+                .as_array()
+                .is_some_and(|p| p.iter().any(|pin| pin["port_key"] == "out")),
+            "blueprint.symbol rebind must echo updated pins in affected[]: {affected_node}"
+        );
+        replayed_keys.insert("node_create_and_bind_variable".into());
+    }
+
     // 7. Replay `plot_curve_with_parameters`
     {
         let recipe = &recipes["plot_curve_with_parameters"];
@@ -629,6 +727,39 @@ fn catalogs_match_wire_schema_and_unify_boolean_type_name() {
 
     let bp_catalog = read_resource_json(&mut rw, "cell://catalog/blueprint-nodes");
     assert_no_nonstandard_bool_type(&bp_catalog, "cell://catalog/blueprint-nodes");
+    let catalog_nodes = bp_catalog["nodes"].as_array().unwrap();
+    for template_name in ["GetVariable", "SetVariable", "GetLocal", "SetLocal"] {
+        let entry = catalog_nodes
+            .iter()
+            .find(|n| n["template"] == template_name)
+            .unwrap_or_else(|| panic!("missing {template_name} in blueprint-nodes catalog"));
+        assert_eq!(
+            entry["create_params"],
+            json!(["blueprint.variable"]),
+            "{template_name} create_params mismatch"
+        );
+        assert_eq!(
+            entry["config_properties"],
+            json!(["blueprint.symbol"]),
+            "{template_name} config_properties must use blueprint.symbol"
+        );
+        assert!(
+            entry["post_config_pins"].as_array().is_some_and(|p| !p.is_empty()),
+            "{template_name} must document post_config_pins"
+        );
+    }
+    let math_entry = catalog_nodes
+        .iter()
+        .find(|n| n["template"] == "MathExpression")
+        .expect("MathExpression in catalog");
+    let math_out = math_entry["pins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["port_key"] == "result")
+        .expect("MathExpression result output pin");
+    assert_eq!(math_out["label"], "结果");
+    assert_eq!(math_out["static_label"], "y");
 
     let ui_catalog = read_resource_json(&mut rw, "cell://catalog/ui-widgets");
     assert_no_nonstandard_bool_type(&ui_catalog, "cell://catalog/ui-widgets");

@@ -86,7 +86,7 @@ pub(super) fn quickstart_recipes_value() -> Value {
     });
 
     let lightweight_query = json!({
-        "notes": "Prefer agent.query over document.query/capabilities.discover for node inspection; default projection omits the ~250KB operation schema. Pass next_cursor back in query.cursor to paginate.",
+        "notes": "Prefer agent.query over document.query/capabilities.discover for node inspection; default projection omits the ~250KB operation schema. Use query.scope (e.g. a blueprint.graph or blueprint.node SemanticRef) and query.kinds to avoid full-document pagination scans. Pass next_cursor back in query.cursor to paginate.",
         "tool": "agent.query",
         "arguments": {
             "asset": "asset:<uuid>",
@@ -186,6 +186,62 @@ pub(super) fn quickstart_recipes_value() -> Value {
                     "dry_run": false
                 }
             }
+        }
+    });
+
+    let document_diff = json!({
+        "notes": "Read only incremental changes since a known document revision watermark instead of re-scanning the entire document with agent.query. Optionally pass `intent` (wiring|layout|rendering|inspect) and `projection` (minimal|standard|bounds).",
+        "tool": "document.diff",
+        "arguments": {
+            "asset": "asset:<uuid>",
+            "since_revision": 0,
+            "intent": "wiring"
+        }
+    });
+
+    let node_create_and_bind_variable = json!({
+        "notes": "For UI-embedded Blueprints, create the node and bind it in ONE atomic command.batch using `blueprint.property_set` with `blueprint.property_name=\"blueprint.symbol\"` — updated pins are echoed directly in `affected[].pins` (no follow-up agent.query needed). Standalone `kind: \"blueprint\"` assets additionally accept `blueprint.variable` directly on `blueprint.node_create`.",
+        "tool": "command.batch",
+        "arguments": {
+            "expected_revision": 3,
+            "steps": [
+                {
+                    "id": "node",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": "asset:<uuid>",
+                        "request": {
+                            "request_id": "semreq:00000000-0000-4000-8000-000000000007",
+                            "target": doc_ref("blueprint.graph", sample_doc, "behavior/bpdefinition:<def-uuid>/graphs/bpgraph:<graph-uuid>"),
+                            "operation": "blueprint.node_create",
+                            "arguments": {
+                                "blueprint.node_kind": sv_text("blueprint.program.get_variable"),
+                                "blueprint.position_x": sv_num(120.0),
+                                "blueprint.position_y": sv_num(120.0)
+                            },
+                            "expected_revision": 3,
+                            "dry_run": false
+                        }
+                    }
+                },
+                {
+                    "id": "bind",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": "asset:<uuid>",
+                        "request": {
+                            "request_id": "semreq:00000000-0000-4000-8000-000000000008",
+                            "target": {"$ref": "node", "$path": "/created_by_kind/blueprint.node/0/ref"},
+                            "operation": "blueprint.property_set",
+                            "arguments": {
+                                "blueprint.property_name": sv_text("blueprint.symbol"),
+                                "blueprint.property_value": sv_doc_ref("blueprint.variable", sample_doc, "behavior/bpdefinition:<def-uuid>/variables/bpvariable:<var-uuid>")
+                            },
+                            "dry_run": false
+                        }
+                    }
+                }
+            ]
         }
     });
 
@@ -433,9 +489,11 @@ pub(super) fn quickstart_recipes_value() -> Value {
             "ui_apply_tree": ui_apply_tree,
             "command_batch": command_batch,
             "lightweight_query": lightweight_query,
+            "document_diff": document_diff,
             "slider_attributes": slider_attributes,
             "numeric_label_format": numeric_label_format,
             "variable_initial_value": variable_initial_value,
+            "node_create_and_bind_variable": node_create_and_bind_variable,
             "plot_curve_with_parameters": plot_curve_with_parameters,
             "event_handler_and_graph_actions": event_handler_and_graph_actions,
             "headless_ui_preview": headless_ui_preview

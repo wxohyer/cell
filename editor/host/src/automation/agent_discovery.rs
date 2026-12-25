@@ -454,6 +454,11 @@ pub fn blueprint_nodes_catalog_value() -> Value {
                     if template == blueprint_definition::NodeTemplate::MathExpression
                         && pin.id == blueprint_definition::MATH_EXPRESSION_OUTPUT_PIN_ID
                     {
+                        pin_obj["static_label"] = json!(pin.label);
+                        pin_obj["label"] =
+                            json!(blueprint_definition::MATH_EXPRESSION_OUTPUT_PIN_LABEL);
+                        pin_obj["runtime_default_label"] =
+                            json!(blueprint_definition::MATH_EXPRESSION_OUTPUT_PIN_LABEL);
                         pin_obj["runtime_label_note"] = json!(format!(
                             "Uses equation LHS when source contains '=', otherwise \"{}\".",
                             blueprint_definition::MATH_EXPRESSION_OUTPUT_PIN_LABEL
@@ -479,26 +484,64 @@ pub fn blueprint_nodes_catalog_value() -> Value {
                 blueprint_definition::NodeTemplate::FormatText => {
                     entry["config_properties"] = json!(["blueprint.arguments"]);
                     entry["evaluation_note"] = json!(
-                        "Starts with 1 argument pin (`arg0`); set `blueprint.arguments` (1..=8) to add `arg1`..`arg7`."
+                        "Starts with 1 argument pin (`arg0`); set `blueprint.arguments` (1..=8) via blueprint.property_set to add `arg1`..`arg7`."
                     );
                 }
                 blueprint_definition::NodeTemplate::GetVariable => {
-                    entry["config_properties"] = json!(["blueprint.variable"]);
+                    entry["create_params"] = json!(["blueprint.variable"]);
+                    entry["config_properties"] = json!(["blueprint.symbol"]);
+                    entry["post_config_pins"] = json!([
+                        {"port_key": "out", "label": "输出值", "direction": "output", "type": "<variable_type>"}
+                    ]);
                     entry["evaluation_note"] = json!(
-                        "Pure node: re-evaluates lazily after each execution-flow step or SetVariable write. Use SetLocal/GetLocal frame locals to snapshot values before mutating variables."
+                        "Standalone Blueprint assets accept `blueprint.variable` on `blueprint.node_create` to bind in one step. UI-embedded Blueprints create the node first, then bind via `blueprint.property_set` with `blueprint.property_name=\"blueprint.symbol\"` (returns updated `pins` in `affected[]`). Pure node: re-evaluates lazily after each execution-flow step or SetVariable write. Use SetLocal/GetLocal frame locals to snapshot values before mutating variables."
                     );
                 }
                 blueprint_definition::NodeTemplate::SetVariable => {
-                    entry["config_properties"] = json!(["blueprint.variable"]);
+                    entry["create_params"] = json!(["blueprint.variable"]);
+                    entry["config_properties"] = json!(["blueprint.symbol"]);
+                    entry["post_config_pins"] = json!([
+                        {"port_key": "exec", "label": "执行", "direction": "input", "type": "flow"},
+                        {"port_key": "value", "label": "值", "direction": "input", "type": "<variable_type>"},
+                        {"port_key": "then", "label": "继续", "direction": "output", "type": "flow"},
+                        {"port_key": "out", "label": "输出值", "direction": "output", "type": "<variable_type>"}
+                    ]);
+                    entry["evaluation_note"] = json!(
+                        "Standalone Blueprint assets accept `blueprint.variable` on `blueprint.node_create` to bind in one step. UI-embedded Blueprints create the node first, then bind via `blueprint.property_set` with `blueprint.property_name=\"blueprint.symbol\"` (returns updated `pins` in `affected[]`)."
+                    );
                 }
                 blueprint_definition::NodeTemplate::MathExpression => {
                     entry["config_properties"] = json!(["blueprint.expression"]);
                 }
-                blueprint_definition::NodeTemplate::SetLocal
-                | blueprint_definition::NodeTemplate::GetLocal => {
-                    entry["config_properties"] = json!(["blueprint.local"]);
+                blueprint_definition::NodeTemplate::GetLocal => {
+                    entry["create_params"] = json!(["blueprint.variable"]);
+                    entry["config_properties"] = json!(["blueprint.symbol"]);
+                    entry["post_config_pins"] = json!([
+                        {"port_key": "out", "label": "输出值", "direction": "output", "type": "<local_type>"}
+                    ]);
                     entry["evaluation_note"] = json!(
-                        "Frame-local register scoped to the current invocation; ideal for snapshotting pure inputs across sequential SetVariable steps."
+                        "Frame-local register scoped to the current invocation; ideal for snapshotting pure inputs across sequential SetVariable steps. Standalone Blueprint assets accept `blueprint.variable` (full `blueprint.local` ref) on `blueprint.node_create`. UI-embedded Blueprints bind via `blueprint.property_set` with `blueprint.property_name=\"blueprint.symbol\"` (returns updated `pins` in `affected[]`)."
+                    );
+                }
+                blueprint_definition::NodeTemplate::SetLocal => {
+                    entry["create_params"] = json!(["blueprint.variable"]);
+                    entry["config_properties"] = json!(["blueprint.symbol"]);
+                    entry["post_config_pins"] = json!([
+                        {"port_key": "exec", "label": "执行", "direction": "input", "type": "flow"},
+                        {"port_key": "value", "label": "值", "direction": "input", "type": "<local_type>"},
+                        {"port_key": "then", "label": "继续", "direction": "output", "type": "flow"},
+                        {"port_key": "out", "label": "输出值", "direction": "output", "type": "<local_type>"}
+                    ]);
+                    entry["evaluation_note"] = json!(
+                        "Frame-local register scoped to the current invocation; ideal for snapshotting pure inputs across sequential SetVariable steps. Standalone Blueprint assets accept `blueprint.variable` (full `blueprint.local` ref) on `blueprint.node_create`. UI-embedded Blueprints bind via `blueprint.property_set` with `blueprint.property_name=\"blueprint.symbol\"` (returns updated `pins` in `affected[]`)."
+                    );
+                }
+                blueprint_definition::NodeTemplate::CallFunction
+                | blueprint_definition::NodeTemplate::CallTask => {
+                    entry["create_params"] = json!(["blueprint.interface"]);
+                    entry["config_properties"] = json!(["blueprint.symbol"]);
+                    entry["evaluation_note"] = json!(
+                        "Standalone Blueprint assets accept `blueprint.interface` on `blueprint.node_create`. UI-embedded Blueprints bind via `blueprint.property_set` with `blueprint.property_name=\"blueprint.symbol\"`. Pin signatures mirror the referenced function/task ports and are returned in `created[].pins` / `affected[].pins`."
                     );
                 }
                 _ => {}

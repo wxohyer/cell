@@ -216,11 +216,68 @@ pub enum HeadlessUiActionKind {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct HeadlessUiActionStep {
     pub target: String,
     #[serde(flatten)]
     pub action: HeadlessUiActionKind,
+}
+
+impl<'de> Deserialize<'de> for HeadlessUiActionStep {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = Value::deserialize(deserializer)?;
+        let mut obj = match value {
+            Value::Object(map) => map,
+            _ => {
+                return Err(serde::de::Error::custom(
+                    "interaction step must be an object with `target` and `action`, e.g. {\"target\":\"slider_a\",\"action\":\"set_value\",\"value\":1.5} or {\"target\":\"slider_a\",\"action\":{\"action\":\"set_value\",\"value\":1.5}}",
+                ));
+            }
+        };
+        let target = obj
+            .remove("target")
+            .and_then(|v| match v {
+                Value::String(s) if !s.trim().is_empty() => Some(s),
+                _ => None,
+            })
+            .ok_or_else(|| serde::de::Error::custom("interaction step requires non-empty string `target`"))?;
+
+        // Accept both:
+        // - flat form:   {"target": "slider_a", "action": "set_value", "value": 1.5}
+        // - nested form: {"target": "slider_a", "action": {"action": "set_value", "value": 1.5}}
+        let action_val = match obj.get("action") {
+            Some(Value::Object(inner)) => {
+                let mut inner_map = inner.clone();
+                if !inner_map.contains_key("action") {
+                    return Err(serde::de::Error::custom(
+                        "nested `action` object must contain an `action` kind string, e.g. {\"target\":\"slider_a\",\"action\":{\"action\":\"set_value\",\"value\":1.5}}",
+                    ));
+                }
+                for (k, v) in obj {
+                    if k != "action" {
+                        inner_map.entry(k).or_insert(v);
+                    }
+                }
+                Value::Object(inner_map)
+            }
+            Some(Value::String(_)) => Value::Object(obj),
+            _ => {
+                return Err(serde::de::Error::custom(
+                    "interaction step requires `action` as a string (e.g. {\"target\":\"slider_a\",\"action\":\"set_value\",\"value\":1.5}) or object (e.g. {\"target\":\"slider_a\",\"action\":{\"action\":\"set_value\",\"value\":1.5}})",
+                ));
+            }
+        };
+
+        let action: HeadlessUiActionKind = serde_json::from_value(action_val).map_err(|err| {
+            serde::de::Error::custom(format!(
+                "invalid interaction `action`: {err}. Examples: {{\"target\":\"slider_a\",\"action\":\"set_value\",\"value\":1.5}} or {{\"target\":\"curve_plot\",\"action\":\"pointer_wheel\",\"delta\":[0,-120]}}"
+            ))
+        })?;
+        Ok(Self { target, action })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -442,10 +499,38 @@ pub fn interact_tool_input_schema() -> Value {
                     "required": ["target", "action"],
                     "properties": {
                         "target": {"type": "string"},
-                        "action": {"type": "string"}
+                        "action": {
+                            "oneOf": [
+                                {
+                                    "type": "string",
+                                    "enum": [
+                                        "focus",
+                                        "activate",
+                                        "toggle",
+                                        "submit",
+                                        "scroll_into_view",
+                                        "set_text",
+                                        "set_value",
+                                        "pointer_drag",
+                                        "pointer_wheel"
+                                    ]
+                                },
+                                action_schema
+                            ]
+                        },
+                        "value": {},
+                        "from": {"type": ["array", "null"], "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+                        "to": {"type": ["array", "null"], "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+                        "from_norm": {"type": ["array", "null"], "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+                        "to_norm": {"type": ["array", "null"], "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+                        "position": {"type": ["array", "null"], "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+                        "position_norm": {"type": ["array", "null"], "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+                        "delta": {"type": ["array", "null"], "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+                        "button": {"type": ["string", "null"], "enum": ["primary", "secondary", "middle", null]},
+                        "steps": {"type": ["integer", "null"], "minimum": 1, "maximum": 32}
                     }
                 },
-                "description": "Optional batch of sequential interactions evaluated in one headless session."
+                "description": "Optional batch of sequential interactions evaluated in one headless session. Each item accepts either flat form {\"target\":\"slider_a\",\"action\":\"set_value\",\"value\":1.5} or nested form {\"target\":\"slider_a\",\"action\":{\"action\":\"set_value\",\"value\":1.5}}."
             },
             "width": {"type": ["integer", "null"], "minimum": MIN_PREVIEW_DIMENSION, "maximum": MAX_PREVIEW_DIMENSION},
             "height": {"type": ["integer", "null"], "minimum": MIN_PREVIEW_DIMENSION, "maximum": MAX_PREVIEW_DIMENSION},
@@ -1547,6 +1632,7 @@ fn evaluate_inline_plot_curves(
         >,
     >,
     live_variables: Option<&BTreeMap<blueprint_definition::VariableId, blueprint::Value>>,
+    plot_view_overrides: Option<&BTreeMap<UiNodeId, cell_ui_eui::plot::View>>,
     nodes: &BTreeMap<UiNodeId, cell_ui::UiLayoutNode<cell_project::ProjectDomainAssetReference>>,
     prepared: &PreparedUiDocument<cell_project::ProjectDomainAssetReference>,
     scene: &mut eui::UiScene,
@@ -1598,7 +1684,10 @@ fn evaluate_inline_plot_curves(
             .with_widget(widget_id, cell_ui_eui::plot::pixels)
             .flatten()
             .unwrap_or(Vec2::new(600.0, 320.0));
-        let (x_view, y_view) = preview_plot_view(nodes.get(&curve.target));
+        let (x_view, y_view) = plot_view_overrides
+            .and_then(|m| m.get(&curve.target))
+            .map(|v| (v.x, v.y))
+            .unwrap_or_else(|| preview_plot_view(nodes.get(&curve.target)));
 
         let eval_res: Result<EvaluatedCurveOutcome, String> = match (&inline, &compiled_result) {
             (Some((slot_id, def, slot)), Ok(program)) => {
@@ -1958,6 +2047,7 @@ pub fn render_ui_document_preview(
         document_revision,
         document.attachment.as_ref(),
         live_variables_snapshot.as_ref(),
+        None,
         &document.nodes,
         &prepared,
         &mut built.scene,
@@ -2118,6 +2208,8 @@ pub fn render_ui_document_preview(
 struct WidgetSnapshot {
     text: Option<String>,
     value: Option<Value>,
+    x_range: Option<[f64; 2]>,
+    y_range: Option<[f64; 2]>,
     visible: bool,
     enabled: bool,
     bounds: [f32; 4],
@@ -2142,11 +2234,14 @@ fn capture_runtime_snapshots(
     for node in obs.nodes {
         let text = driver.get_text(node.source).ok().or(node.label.clone());
         let value = node.value.as_ref().map(ui_value_to_json);
+        let plot_view = driver.plot_view(node.source);
         map.insert(
             node.source,
             WidgetSnapshot {
                 text,
                 value,
+                x_range: plot_view.map(|v| v.x),
+                y_range: plot_view.map(|v| v.y),
                 visible: node.visible,
                 enabled: node.enabled,
                 bounds: [
@@ -2168,6 +2263,12 @@ fn snapshot_to_json(snap: &WidgetSnapshot) -> Value {
     }
     if let Some(v) = &snap.value {
         obj.insert("value".into(), v.clone());
+    }
+    if let Some(xr) = &snap.x_range {
+        obj.insert("x_range".into(), json!(xr));
+    }
+    if let Some(yr) = &snap.y_range {
+        obj.insert("y_range".into(), json!(yr));
     }
     obj.insert("visible".into(), json!(snap.visible));
     obj.insert("enabled".into(), json!(snap.enabled));
@@ -2380,14 +2481,24 @@ pub fn interact_ui_document_preview(
                 handler_errors.extend(errs);
             }
         }
-        // Settle frame to ensure pointer capture / layout cleanly finalize.
-        let _ = driver.update(
-            viewport,
-            UiInput {
-                window_focused: Some(true),
-                ..Default::default()
-            },
-        );
+        // Settle frame(s) so pointer capture releases and autonomous view springs (e.g. Plot wheel zoom) converge.
+        let settle_frames = if matches!(step.action, HeadlessUiActionKind::PointerWheel { .. })
+            || document.nodes.get(&target_node).is_some_and(|n| n.tag == "Plot")
+        {
+            24usize
+        } else {
+            1usize
+        };
+        for _ in 0..settle_frames {
+            let _ = driver.update(
+                viewport,
+                UiInput {
+                    window_focused: Some(true),
+                    delta_seconds: 0.05,
+                    ..Default::default()
+                },
+            );
+        }
         executed_steps.push(json!({
             "step_index": idx,
             "target": target_node.to_string(),
@@ -2434,8 +2545,12 @@ pub fn interact_ui_document_preview(
         Some(&placeholder),
     )
     .map_err(|e| BridgeError::new("internal", e.to_string()))?;
-    // Mirror post-interaction texts & values into eval_scene for diagnostics/screenshot.
+    // Mirror post-interaction texts, slider values, and live Plot viewports into eval_scene for diagnostics/screenshot.
+    let mut live_plot_views: BTreeMap<UiNodeId, cell_ui_eui::plot::View> = BTreeMap::new();
     for (&nid, snap) in &after_snapshots {
+        if let (Some(xr), Some(yr)) = (snap.x_range, snap.y_range) {
+            live_plot_views.insert(nid, cell_ui_eui::plot::View { x: xr, y: yr });
+        }
         if let Some(&wid) = eval_scene.widgets.get(&nid) {
             let _ = eval_scene.scene.with_widget_mut(wid, |w| {
                 if let Some(t) = &snap.text {
@@ -2450,6 +2565,9 @@ pub fn interact_ui_document_preview(
                 {
                     slider.set_value(n as f32);
                 }
+                if let (Some(xr), Some(yr)) = (snap.x_range, snap.y_range) {
+                    let _ = cell_ui_eui::plot::set_view(w, cell_ui_eui::plot::View { x: xr, y: yr });
+                }
             });
         }
     }
@@ -2460,6 +2578,7 @@ pub fn interact_ui_document_preview(
         document_revision,
         document.attachment.as_ref(),
         live_vars,
+        (!live_plot_views.is_empty()).then_some(&live_plot_views),
         &document.nodes,
         &prepared,
         &mut eval_scene.scene,
@@ -3351,6 +3470,289 @@ mod tests {
                 .iter()
                 .any(|d| d["code"] == "plot_curve_compile_error" && d["severity"] == "error"),
             "expected plot_curve_compile_error diagnostic: {diags:?}"
+        );
+    }
+
+    #[test]
+    fn preview_interact_accepts_flat_and_nested_action_steps() {
+        let flat: HeadlessUiActionStep = serde_json::from_value(json!({
+            "target": "slider_a",
+            "action": "set_value",
+            "value": 1.5
+        }))
+        .expect("flat action step parses");
+        assert_eq!(flat.target, "slider_a");
+        assert!(matches!(flat.action, HeadlessUiActionKind::SetValue { .. }));
+
+        let nested: HeadlessUiActionStep = serde_json::from_value(json!({
+            "target": "curve_plot",
+            "action": {
+                "action": "pointer_wheel",
+                "delta": [0.0, -120.0]
+            }
+        }))
+        .expect("nested action step parses");
+        assert_eq!(nested.target, "curve_plot");
+        assert!(matches!(nested.action, HeadlessUiActionKind::PointerWheel { .. }));
+
+        let schema = interact_tool_input_schema();
+        let item_props = schema["properties"]["actions"]["items"]["properties"]
+            .as_object()
+            .expect("actions items properties");
+        for key in ["target", "action", "value", "from_norm", "to_norm", "delta"] {
+            assert!(
+                item_props.contains_key(key),
+                "actions.items.properties missing `{key}`"
+            );
+        }
+    }
+
+    #[test]
+    fn preview_interact_plot_drag_and_wheel_sync_view_and_pixels() {
+        let mut ids = SequenceIdGenerator::new(72_000);
+        let asset: AssetId = ids.generate();
+        let adapter = UiProjectAdapter::new();
+        let initial_bytes = adapter.create_layout_document(asset).unwrap();
+        let mut doc = adapter.decode_layout(&initial_bytes).unwrap();
+
+        let mut plot = UiLayoutNode::new("Plot");
+        plot.name = "curve_plot".into();
+        plot.attributes.insert("x-min".into(), "-10".into());
+        plot.attributes.insert("x-max".into(), "10".into());
+        plot.attributes.insert("y-min".into(), "-5".into());
+        plot.attributes.insert("y-max".into(), "5".into());
+        let plot_id = plot.id;
+        doc.nodes.insert(plot_id, plot);
+        doc.nodes
+            .get_mut(&doc.root)
+            .unwrap()
+            .children
+            .push(ChildLink {
+                child: plot_id,
+                slot: StoredSlot::Overlay {
+                    item: StoredItemLayout::default(),
+                    horizontal: StoredAlign::Stretch,
+                    vertical: StoredAlign::Stretch,
+                },
+                public_slot: None,
+            });
+        let encoded = adapter.encode_layout(&doc).unwrap();
+
+        let base_shot = render_ui_document_preview(
+            asset,
+            1,
+            &encoded,
+            &HeadlessUiPreviewRequest {
+                asset,
+                width: Some(640),
+                height: Some(360),
+                theme: Some("dark".into()),
+                background: None,
+                max_width: None,
+                max_height: None,
+                output_path: None,
+                include_base64: Some(true),
+                include_widgets: Some(false),
+                node_ref: None,
+                scale: None,
+                padding: None,
+                eval_initial: Some(false),
+                include_diagnostics: Some(false),
+            },
+        )
+        .unwrap();
+
+        // 1. Pan via pointer_drag.
+        let drag_res = interact_ui_document_preview(
+            asset,
+            1,
+            &encoded,
+            &HeadlessUiInteractRequest {
+                asset,
+                target: Some("curve_plot".into()),
+                action: Some(HeadlessUiActionKind::PointerDrag {
+                    from: None,
+                    to: None,
+                    from_norm: Some([0.3, 0.5]),
+                    to_norm: Some([0.7, 0.5]),
+                    button: Some("primary".into()),
+                    steps: Some(6),
+                }),
+                actions: None,
+                width: Some(640),
+                height: Some(360),
+                theme: Some("dark".into()),
+                eval_initial: Some(false),
+                include_diagnostics: Some(false),
+                include_screenshot: Some(true),
+                screenshot_node_ref: None,
+                output_path: None,
+            },
+        )
+        .unwrap();
+        let drag_affected = drag_res["affected"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["author_name"] == "curve_plot")
+            .expect("Plot pan must appear in affected[]");
+        let before_x = drag_affected["before"]["x_range"].as_array().unwrap();
+        let after_x = drag_affected["after"]["x_range"].as_array().unwrap();
+        assert!(
+            (after_x[0].as_f64().unwrap() - before_x[0].as_f64().unwrap()).abs() > 0.5,
+            "expected Plot x_range to shift after drag: before={before_x:?}, after={after_x:?}"
+        );
+        assert_ne!(
+            drag_res["screenshot"]["data_base64"],
+            base_shot["data_base64"],
+            "expected screenshot pixels to change after Plot pan"
+        );
+
+        // 2. Zoom via pointer_wheel.
+        let wheel_res = interact_ui_document_preview(
+            asset,
+            1,
+            &encoded,
+            &HeadlessUiInteractRequest {
+                asset,
+                target: Some("curve_plot".into()),
+                action: Some(HeadlessUiActionKind::PointerWheel {
+                    position: None,
+                    position_norm: Some([0.5, 0.5]),
+                    delta: [0.0, -240.0],
+                }),
+                actions: None,
+                width: Some(640),
+                height: Some(360),
+                theme: Some("dark".into()),
+                eval_initial: Some(false),
+                include_diagnostics: Some(false),
+                include_screenshot: Some(true),
+                screenshot_node_ref: None,
+                output_path: None,
+            },
+        )
+        .unwrap();
+        let wheel_affected = wheel_res["affected"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["author_name"] == "curve_plot")
+            .expect("Plot wheel zoom must appear in affected[]");
+        let bw = wheel_affected["before"]["x_range"][1].as_f64().unwrap()
+            - wheel_affected["before"]["x_range"][0].as_f64().unwrap();
+        let aw = wheel_affected["after"]["x_range"][1].as_f64().unwrap()
+            - wheel_affected["after"]["x_range"][0].as_f64().unwrap();
+        assert!(
+            (aw - bw).abs() > 0.5,
+            "expected Plot x_range span to change after wheel zoom: before_span={bw}, after_span={aw}"
+        );
+        assert_ne!(
+            wheel_res["screenshot"]["data_base64"],
+            base_shot["data_base64"],
+            "expected screenshot pixels to change after Plot wheel zoom"
+        );
+    }
+
+    #[test]
+    fn diagnostics_text_overflow_ignores_padding_leading_but_catches_real_glyph_clip() {
+        let mut ids = SequenceIdGenerator::new(82_000);
+        let asset: AssetId = ids.generate();
+        let adapter = UiProjectAdapter::new();
+        let initial_bytes = adapter.create_layout_document(asset).unwrap();
+        let mut doc = adapter.decode_layout(&initial_bytes).unwrap();
+
+        let mut compact = UiLayoutNode::new("Label");
+        compact.name = "compact_label".into();
+        compact.text = "1.00".into();
+        let compact_id = compact.id;
+
+        let mut clipped = UiLayoutNode::new("Label");
+        clipped.name = "clipped_label".into();
+        clipped.text = "1.00".into();
+        let clipped_id = clipped.id;
+
+        let mut vbox = UiLayoutNode::new("VBox");
+        vbox.name = "box".into();
+        let vbox_id = vbox.id;
+        vbox.children.push(ChildLink {
+            child: compact_id,
+            slot: StoredSlot::Linear {
+                item: StoredItemLayout {
+                    width: cell_ui::StoredLength::Pixels(80.0),
+                    height: cell_ui::StoredLength::Pixels(20.0),
+                    ..StoredItemLayout::default()
+                },
+                grow: 0.0,
+                cross_align: StoredAlign::Start,
+            },
+            public_slot: None,
+        });
+        vbox.children.push(ChildLink {
+            child: clipped_id,
+            slot: StoredSlot::Linear {
+                item: StoredItemLayout {
+                    width: cell_ui::StoredLength::Pixels(80.0),
+                    height: cell_ui::StoredLength::Pixels(10.0),
+                    ..StoredItemLayout::default()
+                },
+                grow: 0.0,
+                cross_align: StoredAlign::Start,
+            },
+            public_slot: None,
+        });
+        doc.nodes.insert(compact_id, compact);
+        doc.nodes.insert(clipped_id, clipped);
+        doc.nodes.insert(vbox_id, vbox);
+        doc.nodes
+            .get_mut(&doc.root)
+            .unwrap()
+            .children
+            .push(ChildLink {
+                child: vbox_id,
+                slot: StoredSlot::Overlay {
+                    item: StoredItemLayout::default(),
+                    horizontal: StoredAlign::Start,
+                    vertical: StoredAlign::Start,
+                },
+                public_slot: None,
+            });
+        let encoded = adapter.encode_layout(&doc).unwrap();
+        let shot = render_ui_document_preview(
+            asset,
+            1,
+            &encoded,
+            &HeadlessUiPreviewRequest {
+                asset,
+                width: Some(320),
+                height: Some(240),
+                theme: Some("dark".into()),
+                background: None,
+                max_width: None,
+                max_height: None,
+                output_path: None,
+                include_base64: Some(false),
+                include_widgets: Some(false),
+                node_ref: None,
+                scale: None,
+                padding: None,
+                eval_initial: Some(false),
+                include_diagnostics: Some(true),
+            },
+        )
+        .unwrap();
+        let diags = shot["diagnostics"].as_array().unwrap();
+        assert!(
+            !diags
+                .iter()
+                .any(|d| d["code"] == "text_overflow" && d["author_name"] == "compact_label"),
+            "compact 20px Label (font 14px) must not falsely warn text_overflow: {diags:?}"
+        );
+        assert!(
+            diags
+                .iter()
+                .any(|d| d["code"] == "text_overflow" && d["author_name"] == "clipped_label"),
+            "10px Label (font 14px) must warn text_overflow: {diags:?}"
         );
     }
 }

@@ -127,6 +127,11 @@ impl NormalizedChange {
         if !self.fields.is_empty() && projection != ReturnProjection::Minimal {
             obj.insert("fields".into(), json!(self.fields));
         }
+        if projection != ReturnProjection::Minimal
+            && let Some(pins) = &self.pins
+        {
+            obj.insert("pins".into(), Value::Array(pins.clone()));
+        }
         if projection == ReturnProjection::Bounds
             && let Some(bounds) = &self.bounds
         {

@@ -87,6 +87,29 @@ fn is_scroll_container_tag(tag: &str) -> bool {
     matches!(tag, "ScrollView" | "ScrollArea" | "ListView" | "VirtualList")
 }
 
+fn widget_glyph_min_height(
+    scene: &PreparedUiScene,
+    widget_id: eui::WidgetId,
+    live_text: &str,
+) -> Option<f32> {
+    let lines = live_text.lines().count().max(1) as f32;
+    scene
+        .scene
+        .with_widget(widget_id, |w| {
+            if let Some(lbl) = w.as_any().downcast_ref::<eui::Label>() {
+                return Some(lines * lbl.style().font_size);
+            }
+            if let Some(btn) = w.as_any().downcast_ref::<eui::Button>() {
+                return Some(lines * btn.style().font_size);
+            }
+            if let Some(txt) = w.as_any().downcast_ref::<eui::Text>() {
+                return Some(lines * txt.style().font_size);
+            }
+            None
+        })
+        .flatten()
+}
+
 fn widget_live_text(scene: &PreparedUiScene, widget_id: eui::WidgetId) -> Option<String> {
     scene
         .scene
@@ -207,8 +230,21 @@ pub fn collect_ui_diagnostics(
                 && let Some(pref) = built.scene.with_widget(widget_id, Widget::preferred_size)
             {
                 let overflow_x = pref.x - rect.width();
-                let overflow_y = pref.y - rect.height();
-                if overflow_x > 2.0 || overflow_y > 2.0 {
+                let preferred_overflow_y = pref.y - rect.height();
+                // For Label/Button/Text, `preferred_size().y` includes vertical padding,
+                // line-height leading, and theme `min_size.y`. Only warn on vertical overflow
+                // when actual glyph height exceeds the arranged height; avoid noisy warnings
+                // for compact single-line widgets that visually fit without clipping.
+                let min_glyph_height = widget_glyph_min_height(built, widget_id, &live_text);
+                let vertical_overflow = match min_glyph_height {
+                    Some(glyph_h) => glyph_h - rect.height() > 1.0,
+                    None => preferred_overflow_y > 2.0,
+                };
+                if overflow_x > 2.0 || vertical_overflow {
+                    let reported_overflow_y = match min_glyph_height {
+                        Some(glyph_h) => (glyph_h - rect.height()).max(0.0),
+                        None => preferred_overflow_y.max(0.0),
+                    };
                     diagnostics.push(AutomationDiagnostic {
                         severity: DiagnosticSeverity::Warning,
                         code: "text_overflow".into(),
@@ -220,8 +256,10 @@ pub fn collect_ui_diagnostics(
                             "actual_height": rect.height(),
                             "preferred_width": pref.x,
                             "preferred_height": pref.y,
+                            "min_glyph_height": min_glyph_height,
                             "overflow_x": overflow_x.max(0.0),
-                            "overflow_y": overflow_y.max(0.0),
+                            "overflow_y": reported_overflow_y,
+                            "preferred_overflow_y": preferred_overflow_y.max(0.0),
                             "text_len": live_text.chars().count(),
                         }),
                         fix_hint: "Increase widget/container width or height, shorten text, or reduce font-size.".into(),

@@ -45,6 +45,15 @@ pub fn pixels(widget: &dyn Widget) -> Option<Vec2> {
     let rect = widget.as_any().downcast_ref::<Plot>()?.plot_rect();
     Some(rect.size())
 }
+pub fn view(widget: &dyn Widget) -> Option<View> {
+    Some(widget.as_any().downcast_ref::<Plot>()?.view())
+}
+pub fn set_view(widget: &mut dyn Widget, view: View) -> Result<(), String> {
+    plot(widget)?
+        .contain_view(view)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
 pub fn take_view_intent(widget: &mut dyn Widget) -> Option<View> {
     widget
         .as_any_mut()

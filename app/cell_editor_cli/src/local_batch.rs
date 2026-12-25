@@ -2468,9 +2468,15 @@ async fn execute_command_batch(
                 }
             }
             if !step_affected.is_empty() {
-                let updated_pin_map =
-                    enrich_affected_blueprint_node_pins(&session, asset, b, &mut step_affected)
-                        .await;
+                let updated_pin_map = enrich_affected_blueprint_node_pins(
+                    &session,
+                    asset,
+                    b,
+                    &result,
+                    def_id_hint.as_deref(),
+                    &mut step_affected,
+                )
+                .await;
                 if !updated_pin_map.is_empty() {
                     let affected_json: Vec<Value> = step_affected
                         .iter()
@@ -2673,9 +2679,15 @@ async fn execute_single_command_in_session(
             }
         }
         if !affected_changes.is_empty() {
-            let _ =
-                enrich_affected_blueprint_node_pins(&session, asset, b, &mut affected_changes)
-                    .await;
+            let _ = enrich_affected_blueprint_node_pins(
+                &session,
+                asset,
+                b,
+                &result,
+                def_id_hint.as_deref(),
+                &mut affected_changes,
+            )
+            .await;
         }
         if return_projection == ReturnProjection::Bounds
             && let Some(ui_asset) = touched_ui_asset
@@ -3370,7 +3382,22 @@ async fn enrich_created_blueprint_members(
     if node_refs.is_empty() {
         return;
     }
-    let pins_by_node = fetch_pins_for_blueprint_nodes(session, asset, baseline, &node_refs).await;
+    // Fast path: extract dynamic_pins directly from ui.authoring_record in `result.diff`
+    // (O(1), zero full-document snapshot rebuilds). Fall back to query_document only for
+    // nodes whose pins are not present in the diff (e.g. static pins or standalone blueprints).
+    let mut pins_by_node = extract_pins_from_authoring_diff(asset, result, def_id_hint);
+    let missing_refs: Vec<SemanticRef> = node_refs
+        .iter()
+        .filter(|r| !pins_by_node.contains_key(&semantic_ref_id_string(r)))
+        .cloned()
+        .collect();
+    if !missing_refs.is_empty() {
+        let fetched =
+            fetch_pins_for_blueprint_nodes(session, asset, baseline, &missing_refs).await;
+        for (k, v) in fetched {
+            pins_by_node.entry(k).or_insert(v);
+        }
+    }
     if pins_by_node.is_empty() {
         return;
     }
@@ -3408,6 +3435,131 @@ fn parent_node_ref_from_pin_ref(pin_ref: &SemanticRef) -> Option<SemanticRef> {
     Some(SemanticRef::document_path(kind, *document, parsed_path))
 }
 
+/// Extract pin metadata directly from `ui.authoring_record` diff entries when a node's
+/// `dynamic_pins` and `pins` ID arrays are both present, avoiding expensive full-document
+/// `query_document` snapshot rebuilds during large `command.batch` writes.
+fn extract_pins_from_authoring_diff(
+    asset: AssetId,
+    result: &ProjectCommandResult,
+    def_id_hint: Option<&str>,
+) -> BTreeMap<String, Vec<Value>> {
+    let mut out = BTreeMap::new();
+    let doc_id = asset.into_raw();
+    for change in &result.diff.changes {
+        let ProjectChange::Semantic { diff, .. } = change else {
+            continue;
+        };
+        for sem in &diff.changes {
+            let SemanticChange::PropertyChanged {
+                property,
+                after: Some(SemanticValue::Text(after_raw)),
+                ..
+            } = sem
+            else {
+                continue;
+            };
+            if property.as_str() != "ui.authoring_record" {
+                continue;
+            }
+            let Ok(after_json) = serde_json::from_str::<Value>(after_raw) else {
+                continue;
+            };
+            if after_json.pointer("/record/presence").and_then(Value::as_str) != Some("present") {
+                continue;
+            }
+            let Some(path) = after_json.get("path").and_then(Value::as_array) else {
+                continue;
+            };
+            if path
+                .first()
+                .and_then(|s| s.get("value"))
+                .and_then(Value::as_str)
+                != Some("attachment")
+            {
+                continue;
+            }
+            let Some(member_obj) = path
+                .last()
+                .and_then(|s| s.get("value"))
+                .and_then(Value::as_object)
+            else {
+                continue;
+            };
+            let Some(node_arr) = member_obj.get("node").and_then(Value::as_array) else {
+                continue;
+            };
+            let (Some(graph_id), Some(node_id)) = (
+                node_arr.first().and_then(Value::as_str),
+                node_arr.get(1).and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            let Some(def_id) = path
+                .iter()
+                .filter_map(|s| s.get("value").and_then(Value::as_str))
+                .find(|v| v.starts_with("bpdefinition:") || v.starts_with("bpdef:"))
+                .or(def_id_hint)
+            else {
+                continue;
+            };
+            let record_val = after_json.pointer("/record/value").unwrap_or(&Value::Null);
+            let value_obj = record_val.get("value").unwrap_or(record_val);
+            let (Some(pin_ids), Some(dynamic_pins)) = (
+                value_obj.get("pins").and_then(Value::as_array),
+                value_obj.get("dynamic_pins").and_then(Value::as_array),
+            ) else {
+                continue;
+            };
+            if dynamic_pins.is_empty() || pin_ids.len() != dynamic_pins.len() {
+                continue;
+            }
+            let node_path = format!("behavior/{def_id}/graphs/{graph_id}/nodes/{node_id}");
+            let mut pins = Vec::with_capacity(dynamic_pins.len());
+            let mut valid = true;
+            for (pid_val, dp_val) in pin_ids.iter().zip(dynamic_pins.iter()) {
+                let (Some(pid), Some(port_key), Some(dir), Some(ty_raw)) = (
+                    pid_val.as_str(),
+                    dp_val.get("id").and_then(Value::as_str),
+                    dp_val.get("direction").and_then(Value::as_str),
+                    dp_val.get("data_type").and_then(Value::as_str),
+                ) else {
+                    valid = false;
+                    break;
+                };
+                let (Ok(pin_kind), Ok(pin_path)) = (
+                    SemanticName::new("blueprint.pin"),
+                    SemanticPath::new(format!("{node_path}/pin/{pid}")),
+                ) else {
+                    valid = false;
+                    break;
+                };
+                let pin_ref = SemanticRef::document_path(pin_kind, doc_id, pin_path);
+                let label = dp_val
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .unwrap_or(port_key);
+                let wire_ty =
+                    cell_editor_host::automation::agent_discovery::canonical_wire_type_name(ty_raw);
+                pins.push(json!({
+                    "id": semantic_ref_id_string(&pin_ref),
+                    "ref": pin_ref,
+                    "label": label,
+                    "direction": dir,
+                    "port_key": port_key,
+                    "name": port_key,
+                    "type": wire_ty,
+                    "wire_type": wire_ty,
+                }));
+            }
+            if valid && !pins.is_empty() {
+                sort_pins_deterministically(&mut pins);
+                out.insert(format!("{doc_id}/{node_path}"), pins);
+            }
+        }
+    }
+    out
+}
+
 /// For any modified `blueprint.node` (e.g. after `blueprint.property_set` updates
 /// `blueprint.symbol`, `blueprint.expression`, or `blueprint.arguments`) or any
 /// `blueprint.pin` change whose parent node is already tracked in `affected`,
@@ -3417,6 +3569,8 @@ async fn enrich_affected_blueprint_node_pins(
     session: &ProjectDocumentProjectHandle,
     asset: AssetId,
     baseline: ProjectDocumentBaseline,
+    result: &ProjectCommandResult,
+    def_id_hint: Option<&str>,
     affected: &mut [NormalizedChange],
 ) -> BTreeMap<String, Vec<Value>> {
     let mut node_refs_by_id: BTreeMap<String, SemanticRef> = BTreeMap::new();
@@ -3436,8 +3590,19 @@ async fn enrich_affected_blueprint_node_pins(
     if node_refs_by_id.is_empty() {
         return BTreeMap::new();
     }
-    let node_refs: Vec<SemanticRef> = node_refs_by_id.into_values().collect();
-    let pins_by_node = fetch_pins_for_blueprint_nodes(session, asset, baseline, &node_refs).await;
+    let mut pins_by_node = extract_pins_from_authoring_diff(asset, result, def_id_hint);
+    let missing_refs: Vec<SemanticRef> = node_refs_by_id
+        .iter()
+        .filter(|(id, _)| !pins_by_node.contains_key(*id))
+        .map(|(_, r)| r.clone())
+        .collect();
+    if !missing_refs.is_empty() {
+        let fetched =
+            fetch_pins_for_blueprint_nodes(session, asset, baseline, &missing_refs).await;
+        for (k, v) in fetched {
+            pins_by_node.entry(k).or_insert(v);
+        }
+    }
     if pins_by_node.is_empty() {
         return pins_by_node;
     }

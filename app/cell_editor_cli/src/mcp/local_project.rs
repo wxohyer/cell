@@ -929,6 +929,10 @@ impl McpBackend for LocalProjectMcpBackend {
                         cell_editor_host::automation::read_contract::DEFAULT_TREE_SUMMARY_TEXT_MAX_CHARS,
                     );
                 let intent = obj.get("intent").and_then(Value::as_str);
+                let cursor = obj
+                    .get("cursor")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
                 if let Some(session) = self.write_session.cached_session() {
                     crate::local_document::run_document_tree_summary_with_session(
                         &session,
@@ -938,6 +942,7 @@ impl McpBackend for LocalProjectMcpBackend {
                         max_nodes,
                         text_preview_chars,
                         intent,
+                        cursor,
                     )
                     .map_err(bridge_to_mcp_error)
                 } else {
@@ -949,6 +954,7 @@ impl McpBackend for LocalProjectMcpBackend {
                         max_nodes,
                         text_preview_chars,
                         intent,
+                        cursor,
                     )
                     .map_err(bridge_to_mcp_error)
                 }

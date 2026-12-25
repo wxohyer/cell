@@ -306,6 +306,12 @@ pub struct HeadlessUiInteractRequest {
     pub screenshot_node_ref: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_path: Option<String>,
+    /// Optional session identifier to persist widget, Blueprint variable, and Plot viewport state across calls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// If true, drops any existing session matching `session_id` before running this interaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset_session: Option<bool>,
 }
 
 impl HeadlessUiInteractRequest {
@@ -539,7 +545,9 @@ pub fn interact_tool_input_schema() -> Value {
             "include_diagnostics": {"type": ["boolean", "null"], "default": true},
             "include_screenshot": {"type": ["boolean", "null"], "default": false},
             "screenshot_node_ref": {"type": ["string", "null"]},
-            "output_path": {"type": ["string", "null"], "minLength": 1, "maxLength": 1024}
+            "output_path": {"type": ["string", "null"], "minLength": 1, "maxLength": 1024},
+            "session_id": {"type": ["string", "null"], "minLength": 1, "maxLength": 128, "description": "Optional persistent session ID to preserve widget, Blueprint variable, and Plot viewport state across preview.interact calls. Invalidated automatically when document_revision changes."},
+            "reset_session": {"type": ["boolean", "null"], "default": false, "description": "When true with session_id, discards any prior session state before executing this call."}
         }
     })
 }
@@ -2284,6 +2292,52 @@ fn snapshot_to_json(snap: &WidgetSnapshot) -> Value {
     Value::Object(obj)
 }
 
+struct CachedInteractSession {
+    key: (String, AssetId, u64, String, u32, u32),
+    driver: RuntimeUiInstance<cell_project::ProjectDomainAssetReference>,
+    behavior: Option<CompiledInlineBehavior>,
+    behavior_compile_error: Option<String>,
+    dynamically_numeric_labels: BTreeSet<UiNodeId>,
+}
+
+const MAX_CACHED_INTERACT_SESSIONS: usize = 8;
+
+thread_local! {
+    static INTERACT_SESSION_CACHE: std::cell::RefCell<Vec<CachedInteractSession>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn take_cached_interact_session(
+    key: &(String, AssetId, u64, String, u32, u32),
+    reset: bool,
+) -> Option<CachedInteractSession> {
+    INTERACT_SESSION_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if reset {
+            cache.retain(|s| s.key.0 != key.0);
+            return None;
+        }
+        if let Some(pos) = cache.iter().position(|s| &s.key == key) {
+            Some(cache.remove(pos))
+        } else {
+            // Invalidate any stale entry with same session_id but different asset/rev/viewport.
+            cache.retain(|s| s.key.0 != key.0);
+            None
+        }
+    })
+}
+
+fn store_cached_interact_session(entry: CachedInteractSession) {
+    INTERACT_SESSION_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        cache.retain(|s| s.key.0 != entry.key.0);
+        if cache.len() >= MAX_CACHED_INTERACT_SESSIONS {
+            cache.remove(0);
+        }
+        cache.push(entry);
+    });
+}
+
 /// Execute headless UI interaction(s) (`pointer_drag`, `pointer_wheel`, `activate`, `set_value`,
 /// `set_text`, `toggle`, `submit`) against a decoded UI document, step synchronous inline Blueprint
 /// handlers, re-sample Plot curves, and return `affected` widget states + diagnostics in one call.
@@ -2339,38 +2393,77 @@ pub fn interact_ui_document_preview(
     let height = request.height.unwrap_or(DEFAULT_PREVIEW_HEIGHT);
     let viewport = Vec2::new(width as f32, height as f32);
 
-    let mut driver = RuntimeUiInstance::build(
-        &prepared,
-        &registry,
-        eui::FontAtlas::default_shared(),
-        eui::UiTextureAtlas::default_shared(),
-        theme,
-    )
-    .map_err(|e| BridgeError::new("internal", format!("failed to build runtime UI: {e}")))?;
-    driver
-        .set_input_gate(RuntimeInputGate::Running)
-        .map_err(|e| BridgeError::new("internal", e.to_string()))?;
-    driver
-        .set_host_focus(true)
-        .map_err(|e| BridgeError::new("internal", e.to_string()))?;
-    driver
-        .arrange(viewport)
-        .map_err(|e| BridgeError::new("internal", e.to_string()))?;
+    let session_id = request
+        .session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let session_key = session_id
+        .as_ref()
+        .map(|sid| (sid.clone(), asset, document_revision, theme_name.to_owned(), width, height));
+    let cached = session_key
+        .as_ref()
+        .and_then(|k| take_cached_interact_session(k, request.reset_session.unwrap_or(false)));
+    let session_reused = cached.is_some();
 
-    let mut dynamically_numeric_labels: BTreeSet<UiNodeId> = BTreeSet::new();
-    let (mut behavior, behavior_compile_error) =
-        match CompiledInlineBehavior::try_compile(asset, document_revision, &document) {
-            Ok(b) => (b, None),
-            Err(err) => (None, Some(err)),
-        };
-    let mut initial_eval_handlers = 0usize;
-    if request.eval_initial.unwrap_or(true)
-        && let Some(beh) = behavior.as_mut()
-    {
-        let (ran, _errs) = beh.run_initial_handlers(&mut driver, &mut dynamically_numeric_labels);
-        initial_eval_handlers = ran;
-        let _ = driver.arrange(viewport);
-    }
+    let (
+        mut driver,
+        mut behavior,
+        behavior_compile_error,
+        mut dynamically_numeric_labels,
+        initial_eval_handlers,
+    ) = if let Some(prev) = cached {
+        let _ = prev.driver.scene();
+        (
+            prev.driver,
+            prev.behavior,
+            prev.behavior_compile_error,
+            prev.dynamically_numeric_labels,
+            0usize,
+        )
+    } else {
+        let mut driver = RuntimeUiInstance::build(
+            &prepared,
+            &registry,
+            eui::FontAtlas::default_shared(),
+            eui::UiTextureAtlas::default_shared(),
+            theme,
+        )
+        .map_err(|e| BridgeError::new("internal", format!("failed to build runtime UI: {e}")))?;
+        driver
+            .set_input_gate(RuntimeInputGate::Running)
+            .map_err(|e| BridgeError::new("internal", e.to_string()))?;
+        driver
+            .set_host_focus(true)
+            .map_err(|e| BridgeError::new("internal", e.to_string()))?;
+        driver
+            .arrange(viewport)
+            .map_err(|e| BridgeError::new("internal", e.to_string()))?;
+
+        let mut dynamically_numeric_labels: BTreeSet<UiNodeId> = BTreeSet::new();
+        let (mut behavior, behavior_compile_error) =
+            match CompiledInlineBehavior::try_compile(asset, document_revision, &document) {
+                Ok(b) => (b, None),
+                Err(err) => (None, Some(err)),
+            };
+        let mut initial_eval_handlers = 0usize;
+        if request.eval_initial.unwrap_or(true)
+            && let Some(beh) = behavior.as_mut()
+        {
+            let (ran, _errs) =
+                beh.run_initial_handlers(&mut driver, &mut dynamically_numeric_labels);
+            initial_eval_handlers = ran;
+            let _ = driver.arrange(viewport);
+        }
+        (
+            driver,
+            behavior,
+            behavior_compile_error,
+            dynamically_numeric_labels,
+            initial_eval_handlers,
+        )
+    };
 
     let before_snapshots = capture_runtime_snapshots(&driver);
     let mut executed_steps = Vec::with_capacity(steps.len());
@@ -2604,8 +2697,12 @@ pub fn interact_ui_document_preview(
     if !handler_errors.is_empty() {
         response["handler_errors"] = json!(handler_errors);
     }
-    if let Some(err) = behavior_compile_error {
+    if let Some(ref err) = behavior_compile_error {
         response["behavior_compile_error"] = json!(err);
+    }
+    if let Some(ref sid) = session_id {
+        response["session_id"] = json!(sid);
+        response["session_reused"] = json!(session_reused);
     }
 
     if request.include_diagnostics.unwrap_or(true) {
@@ -2665,6 +2762,16 @@ pub fn interact_ui_document_preview(
         shot["total_pixels"] = json!(total);
         shot["blank_suspected"] = json!(non_bg == 0);
         response["screenshot"] = shot;
+    }
+
+    if let Some(key) = session_key {
+        store_cached_interact_session(CachedInteractSession {
+            key,
+            driver,
+            behavior,
+            behavior_compile_error,
+            dynamically_numeric_labels,
+        });
     }
 
     Ok(response)
@@ -3304,6 +3411,8 @@ mod tests {
             include_screenshot: Some(false),
             screenshot_node_ref: None,
             output_path: None,
+            session_id: None,
+            reset_session: None,
         };
         let res = interact_ui_document_preview(asset, 1, &bytes, &interact_req).unwrap();
         assert_eq!(res["accepted"], true);
@@ -3587,6 +3696,8 @@ mod tests {
                 include_screenshot: Some(true),
                 screenshot_node_ref: None,
                 output_path: None,
+                session_id: None,
+                reset_session: None,
             },
         )
         .unwrap();
@@ -3630,6 +3741,8 @@ mod tests {
                 include_screenshot: Some(true),
                 screenshot_node_ref: None,
                 output_path: None,
+                session_id: None,
+                reset_session: None,
             },
         )
         .unwrap();
@@ -3651,6 +3764,87 @@ mod tests {
             wheel_res["screenshot"]["data_base64"],
             base_shot["data_base64"],
             "expected screenshot pixels to change after Plot wheel zoom"
+        );
+
+        // 3. Persistent session_id carries zoomed/panned viewport across calls and resets cleanly.
+        let sid = format!("plot-session-{}", ids.generate::<AssetId>());
+        let step1 = interact_ui_document_preview(
+            asset,
+            1,
+            &encoded,
+            &HeadlessUiInteractRequest {
+                asset,
+                target: Some("curve_plot".into()),
+                action: Some(HeadlessUiActionKind::PointerDrag {
+                    from: None,
+                    to: None,
+                    from_norm: Some([0.3, 0.5]),
+                    to_norm: Some([0.7, 0.5]),
+                    button: Some("primary".into()),
+                    steps: Some(4),
+                }),
+                actions: None,
+                width: Some(640),
+                height: Some(360),
+                theme: Some("dark".into()),
+                eval_initial: Some(false),
+                include_diagnostics: Some(false),
+                include_screenshot: Some(false),
+                screenshot_node_ref: None,
+                output_path: None,
+                session_id: Some(sid.clone()),
+                reset_session: Some(true),
+            },
+        )
+        .unwrap();
+        assert_eq!(step1["session_reused"], false);
+        let x1_after = step1["affected"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["author_name"] == "curve_plot")
+            .unwrap()["after"]["x_range"][0]
+            .as_f64()
+            .unwrap();
+
+        let step2 = interact_ui_document_preview(
+            asset,
+            1,
+            &encoded,
+            &HeadlessUiInteractRequest {
+                asset,
+                target: Some("curve_plot".into()),
+                action: Some(HeadlessUiActionKind::PointerWheel {
+                    position: None,
+                    position_norm: Some([0.5, 0.5]),
+                    delta: [0.0, -120.0],
+                }),
+                actions: None,
+                width: Some(640),
+                height: Some(360),
+                theme: Some("dark".into()),
+                eval_initial: Some(false),
+                include_diagnostics: Some(false),
+                include_screenshot: Some(false),
+                screenshot_node_ref: None,
+                output_path: None,
+                session_id: Some(sid),
+                reset_session: Some(false),
+            },
+        )
+        .unwrap();
+        assert_eq!(step2["session_reused"], true);
+        let x2_before = step2["affected"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["author_name"] == "curve_plot")
+            .unwrap()["before"]["x_range"][0]
+            .as_f64()
+            .unwrap();
+        assert!(
+            (x2_before - x1_after).abs() < 1e-4,
+            "persistent session must carry Plot viewport into next call: x1_after={x1_after}, x2_before={x2_before}"
         );
     }
 

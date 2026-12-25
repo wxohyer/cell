@@ -413,6 +413,7 @@ pub(crate) fn run_document_tree_summary_with_session(
     max_nodes: usize,
     text_preview_chars: usize,
     intent: Option<&str>,
+    cursor: Option<String>,
 ) -> Reply {
     cell_editor_host::automation::read_contract::validate_intent(intent)?;
     let doc_source = match source {
@@ -435,7 +436,7 @@ pub(crate) fn run_document_tree_summary_with_session(
                 scope: None,
                 kinds: Default::default(),
                 include_descendants: true,
-                cursor: None,
+                cursor,
                 limit: Some(max_nodes.clamp(1, 1024) as u32),
             },
         };
@@ -462,6 +463,7 @@ pub(crate) fn run_document_tree_summary(
     max_nodes: usize,
     text_preview_chars: usize,
     intent: Option<&str>,
+    cursor: Option<String>,
 ) -> Reply {
     cell_editor_host::automation::read_contract::validate_intent(intent)?;
     let provider = DesktopProjectStoreProvider::new();
@@ -482,6 +484,7 @@ pub(crate) fn run_document_tree_summary(
         max_nodes,
         text_preview_chars,
         intent,
+        cursor,
     )
 }
 

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use blueprint_editor::{BlueprintDefinition, NodeTemplate};
+use blueprint_editor::{BlueprintDefinition, NodeProperty, NodeTemplate};
 use db::AssetKind;
 use serde::Serialize;
 
@@ -90,6 +90,7 @@ pub fn lint_compiled_input(compiled: &CompiledRunInput) -> Vec<SemanticLintIssue
                 }
                 if let Some(def) = def {
                     collect_unconnected_nodes(key.asset, def, &mut issues);
+                    collect_unbound_symbol_nodes(key.asset, def, &mut issues);
                 }
             }
             AssetKind::Blueprint => {
@@ -98,6 +99,7 @@ pub fn lint_compiled_input(compiled: &CompiledRunInput) -> Vec<SemanticLintIssue
                         &doc.attachment.source
                     {
                         collect_unconnected_nodes(key.asset, definition, &mut issues);
+                        collect_unbound_symbol_nodes(key.asset, definition, &mut issues);
                     }
                 }
             }
@@ -150,6 +152,52 @@ fn collect_unconnected_nodes(
     }
 }
 
+fn collect_unbound_symbol_nodes(
+    asset: db::AssetId,
+    definition: &BlueprintDefinition,
+    issues: &mut Vec<SemanticLintIssue>,
+) {
+    for graph in &definition.graphs {
+        let mut unbound: Vec<String> = Vec::new();
+        for node in &graph.data.nodes {
+            let missing_symbol = matches!(
+                (node.template, &node.property),
+                (
+                    NodeTemplate::GetVariable | NodeTemplate::SetVariable,
+                    NodeProperty::Variable(None)
+                ) | (
+                    NodeTemplate::GetLocal | NodeTemplate::SetLocal,
+                    NodeProperty::Local(None)
+                ) | (
+                    NodeTemplate::CallFunction | NodeTemplate::CallTask,
+                    NodeProperty::Export(None)
+                )
+            );
+            if missing_symbol {
+                unbound.push(format!("{} ({:?})", node.id, node.template));
+            }
+        }
+        if !unbound.is_empty() {
+            let preview = if unbound.len() > 8 {
+                format!("{} (+{} more)", unbound[..8].join(", "), unbound.len() - 8)
+            } else {
+                unbound.join(", ")
+            };
+            issues.push(SemanticLintIssue {
+                severity: "warning",
+                code: "unbound_blueprint_symbol",
+                asset,
+                target: Some(graph.id.to_string()),
+                message: format!(
+                    "Graph `{}` has {} node(s) missing a bound symbol: {preview}",
+                    graph.name,
+                    unbound.len()
+                ),
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,5 +228,34 @@ mod tests {
         assert_eq!(issues[0].severity, "warning");
         assert_eq!(issues[0].code, "unconnected_blueprint_nodes");
         assert!(issues[0].message.contains(&isolated_id.to_string()));
+    }
+
+    #[test]
+    fn collect_unbound_symbol_nodes_flags_missing_variable_local_or_export() {
+        let mut def = BlueprintDefinition::new(SystemIdGenerator.generate());
+        let asset: db::AssetId = SystemIdGenerator.generate();
+        let mut data = blueprint_editor::GraphData::default();
+        let unbound_var = blueprint_editor::NodeData::new(
+            SystemIdGenerator.generate(),
+            NodeTemplate::GetVariable,
+        );
+        let unbound_local =
+            blueprint_editor::NodeData::new(SystemIdGenerator.generate(), NodeTemplate::SetLocal);
+        let unbound_id = unbound_var.id;
+        data.push_node(unbound_var, [0.0, 0.0]);
+        data.push_node(unbound_local, [200.0, 0.0]);
+        def.graphs.push(blueprint_editor::GraphDefinition {
+            locals: Vec::new(),
+            id: SystemIdGenerator.generate(),
+            name: "Main".into(),
+            data,
+        });
+
+        let mut issues = Vec::new();
+        collect_unbound_symbol_nodes(asset, &def, &mut issues);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].severity, "warning");
+        assert_eq!(issues[0].code, "unbound_blueprint_symbol");
+        assert!(issues[0].message.contains(&unbound_id.to_string()));
     }
 }

@@ -646,6 +646,16 @@ pub fn build_tree_summary_from_domain_view(
         items.push(Value::Object(entry));
     }
 
+    let upstream_next_cursor = view
+        .pointer("/snapshot/next_cursor")
+        .or_else(|| view.get("next_cursor"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    if upstream_next_cursor.is_some() {
+        truncated = true;
+    }
+
     let returned_nodes = items.len();
     let mut envelope = json!({
         "schema_version": READ_ENVELOPE_SCHEMA_VERSION,
@@ -656,7 +666,7 @@ pub fn build_tree_summary_from_domain_view(
         "project_revision": project_revision,
         "document_revision": document_revision,
         "truncated": truncated,
-        "next_cursor": Value::Null,
+        "next_cursor": upstream_next_cursor,
         "items": items,
     });
     let approx_bytes = serde_json::to_vec(&envelope).map(|b| b.len()).unwrap_or(0);
@@ -788,6 +798,10 @@ pub fn document_tree_summary_input_schema() -> Value {
             "intent": {
                 "type": ["string", "null"],
                 "enum": ["wiring", "layout", "rendering", "inspect", null]
+            },
+            "cursor": {
+                "type": ["string", "null"],
+                "description": "Optional pagination cursor returned as `next_cursor` from the previous truncated tree_summary call."
             }
         }
     })

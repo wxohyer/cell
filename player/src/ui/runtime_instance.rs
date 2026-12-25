@@ -64,6 +64,7 @@ impl RuntimeInputLease {
 pub enum RuntimeUiEventKind {
     Activated,
     ValueChanged,
+    EditConfirmed,
     Submitted,
     PlotViewRequested,
     PlotPointDragged,
@@ -276,6 +277,7 @@ pub struct RuntimeUiInstance<R: Clone> {
     automation_epoch: u64,
     proxy_geometry_cache: std::cell::RefCell<BTreeMap<UiNodeId, ProxyGeometrySnapshot>>,
     cached_mesh: eui::SharedUiMesh,
+    deferred_slider_values: BTreeMap<UiNodeId, UiValue>,
 }
 impl<R: Clone> RuntimeUiInstance<R> {
     pub fn build(
@@ -425,6 +427,7 @@ impl<R: Clone> RuntimeUiInstance<R> {
             automation_epoch: 0,
             proxy_geometry_cache: Default::default(),
             cached_mesh: Default::default(),
+            deferred_slider_values: BTreeMap::new(),
         })
     }
     fn live(&self) -> Result<(), LayoutError> {
@@ -1019,6 +1022,16 @@ impl<R: Clone> RuntimeUiInstance<R> {
             ));
         }
         let id = self.built.widgets[&node];
+        // Guard against programmatic `UiSetValue` fighting an actively dragged Slider handle:
+        // defer the write until pointer capture releases so the drag never drifts mid-gesture.
+        if !self.replaying
+            && original.tag == "Slider"
+            && self.built.scene.active_pointer_capture() == Some(id)
+        {
+            self.deferred_slider_values.insert(node, value.clone());
+            return Ok(original.value.unwrap_or(value));
+        }
+        self.deferred_slider_values.remove(&node);
         let normalized = self
             .built
             .scene
@@ -1642,6 +1655,7 @@ impl<R: Clone> RuntimeUiInstance<R> {
                 let kind = match action.kind {
                     UiActionKind::Activated => RuntimeUiEventKind::Activated,
                     UiActionKind::ValueChanged => RuntimeUiEventKind::ValueChanged,
+                    UiActionKind::EditConfirmed => RuntimeUiEventKind::EditConfirmed,
                     #[cfg(feature = "color-picker")]
                     UiActionKind::Cleared if state.tag == "ColorPicker" => {
                         RuntimeUiEventKind::ValueChanged
@@ -1663,7 +1677,9 @@ impl<R: Clone> RuntimeUiInstance<R> {
                 };
                 if matches!(
                     kind,
-                    RuntimeUiEventKind::ValueChanged | RuntimeUiEventKind::Submitted
+                    RuntimeUiEventKind::ValueChanged
+                        | RuntimeUiEventKind::EditConfirmed
+                        | RuntimeUiEventKind::Submitted
                 ) && let Some(value) = &value
                 {
                     state.value = Some(value.clone());
@@ -1686,6 +1702,19 @@ impl<R: Clone> RuntimeUiInstance<R> {
             return Err(problem);
         }
         self.state = candidate;
+        if !self.deferred_slider_values.is_empty() {
+            let active_cap = self.built.scene.active_pointer_capture();
+            let ready: Vec<(UiNodeId, UiValue)> = self
+                .deferred_slider_values
+                .iter()
+                .filter(|(nid, _)| self.built.widgets.get(nid).copied() != active_cap)
+                .map(|(nid, v)| (*nid, v.clone()))
+                .collect();
+            for (nid, val) in ready {
+                self.deferred_slider_values.remove(&nid);
+                let _ = self.set_value_active(nid, val);
+            }
+        }
         // Business events have their own scoped queue. Never leak actions into the
         // outer author command dispatcher; the platform frame retains only effects.
         frame.actions.clear();

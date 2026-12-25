@@ -516,10 +516,15 @@ pub fn blueprint_nodes_catalog_value() -> Value {
                 "pins": pins,
             });
             match template {
+                blueprint_definition::NodeTemplate::HostCommand => {
+                    entry["evaluation_note"] = json!(
+                        "UI programmatic writes (`ui.set_value`, `ui.set_text`, `ui.set_class`, `ui.toggle_class`) are silent and never recursively re-emit `ui.value_changed`, so defensive `var_syncing` reentrancy flags are unnecessary. For coupled sliders, update derived readouts on `ui.value_changed` and normalize/snap on `ui.edit_confirmed`."
+                    );
+                }
                 blueprint_definition::NodeTemplate::FormatText => {
                     entry["config_properties"] = json!(["blueprint.arguments"]);
                     entry["evaluation_note"] = json!(
-                        "Starts with 1 argument pin (`arg0`); set `blueprint.arguments` (1..=8) via blueprint.property_set to add `arg1`..`arg7`."
+                        "Starts with 1 argument pin (`arg0`); set `blueprint.arguments` (1..=8) via blueprint.property_set to add `arg1`..`arg7` in order."
                     );
                 }
                 blueprint_definition::NodeTemplate::GetVariable => {
@@ -664,6 +669,10 @@ pub fn ui_widgets_catalog_value() -> Value {
             if descriptor.tag == "Label" {
                 entry["authoring_note"] = json!(
                     "For numeric-bound Label widgets, explicitly set `attribute.format` (e.g. \"%.2f\") or provide decimal places in author text (e.g. \"1.00\") so runtime numeric updates preserve expected formatting."
+                );
+            } else if descriptor.tag == "MathFormula" {
+                entry["authoring_note"] = json!(
+                    "Set LaTeX formula source via the widget `text` property (and update dynamically via `HostCommand` `ui.set_text`); there is no `attribute.latex`."
                 );
             } else if single_child {
                 entry["authoring_note"] = json!(

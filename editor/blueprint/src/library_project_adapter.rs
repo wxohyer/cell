@@ -113,6 +113,7 @@ impl BehaviorHost<cell_project::ProjectDomainAssetReference, BindingId> for Libr
                 "ui.unmount",
                 "ui.activate",
                 "ui.value_changed",
+                "ui.edit_confirmed",
                 "ui.submitted",
             ][..],
             LibraryHostKind::Scene => &["scene.ready", "scene.closed", "audio.ended"][..],
@@ -146,7 +147,10 @@ impl BehaviorHost<cell_project::ProjectDomainAssetReference, BindingId> for Libr
                 },
             ]);
         }
-        if !matches!(event, "ui.activate" | "ui.value_changed" | "ui.submitted") {
+        if !matches!(
+            event,
+            "ui.activate" | "ui.value_changed" | "ui.edit_confirmed" | "ui.submitted"
+        ) {
             if target.is_some() {
                 return Err(error("lifecycle has no target"));
             }

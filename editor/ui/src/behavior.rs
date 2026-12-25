@@ -10,11 +10,12 @@ use std::collections::BTreeMap;
 
 /// Domain-owned, closed host event vocabulary. Supported payloads are checked
 /// against each real WidgetDescriptor below; this is not a free-form bridge list.
-pub const UI_HOST_EVENTS: [&str; 7] = [
+pub const UI_HOST_EVENTS: [&str; 8] = [
     "ui.mount",
     "ui.unmount",
     "ui.activate",
     "ui.value_changed",
+    "ui.edit_confirmed",
     "ui.submitted",
     "plot.viewport_changed",
     "plot.point_dragged",
@@ -301,6 +302,7 @@ impl UiBehaviorHost<'_> {
         let action = match event {
             "ui.activate" => UiActionKind::Activated,
             "ui.value_changed" => UiActionKind::ValueChanged,
+            "ui.edit_confirmed" => UiActionKind::EditConfirmed,
             "ui.submitted" => UiActionKind::Submitted,
             _ => return Err(invalid("unknown UI host event")),
         };
@@ -445,6 +447,7 @@ impl BehaviorHost<UiBehaviorResource, UiBehaviorTarget> for UiBehaviorHost<'_> {
         let action = match event {
             "ui.activate" => UiActionKind::Activated,
             "ui.value_changed" => UiActionKind::ValueChanged,
+            "ui.edit_confirmed" => UiActionKind::EditConfirmed,
             "ui.submitted" => UiActionKind::Submitted,
             _ => return Err(invalid("unbound UI host event name is unsupported")),
         };
@@ -542,8 +545,11 @@ pub(crate) fn event_capabilities_in(
             .iter()
             .filter_map(|event| {
                 let parameters = host.event_schema(event, target.as_ref()).ok()?;
-                let runtime_supported =
-                    !(protected && matches!(*event, "ui.value_changed" | "ui.submitted"));
+                let runtime_supported = !(protected
+                    && matches!(
+                        *event,
+                        "ui.value_changed" | "ui.edit_confirmed" | "ui.submitted"
+                    ));
                 Some(SemanticValue::Object(BTreeMap::from([
                     (
                         "behavior.host_event".parse().unwrap(),

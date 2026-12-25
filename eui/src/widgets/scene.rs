@@ -717,6 +717,17 @@ impl UiScene {
         })
     }
 
+    pub fn active_pointer_capture(&self) -> Option<WidgetId> {
+        self.has_active_pointer_capture()
+            .then(|| {
+                self.pointer_router
+                    .capture
+                    .as_ref()
+                    .and_then(|path| path.last().copied())
+            })
+            .flatten()
+    }
+
     /// 针对上次排列的场景进行只读目标仲裁，复用保留路由器的浮层、裁剪、平移与不可交互节点处理顺序；
     /// 既不聚焦控件，也不开始输入事务。
     pub fn hit_test_widget(&self, position: Vec2) -> Option<WidgetId> {

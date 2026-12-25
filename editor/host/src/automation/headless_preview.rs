@@ -1143,6 +1143,7 @@ impl CompiledInlineBehavior {
         let event_name = match event.kind {
             RuntimeUiEventKind::Activated => "ui.activate",
             RuntimeUiEventKind::ValueChanged => "ui.value_changed",
+            RuntimeUiEventKind::EditConfirmed => "ui.edit_confirmed",
             RuntimeUiEventKind::Submitted => "ui.submitted",
             RuntimeUiEventKind::PlotPointDragged => "plot.point_dragged",
             RuntimeUiEventKind::PlotViewRequested => return (0, Vec::new()),

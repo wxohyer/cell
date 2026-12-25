@@ -399,6 +399,7 @@ impl<R> BlueprintLibraryDocument<R> {
                     "ui.unmount",
                     "ui.activate",
                     "ui.value_changed",
+                    "ui.edit_confirmed",
                     "ui.submitted",
                 ][..],
                 LibraryHostKind::Scene => &["scene.ready", "scene.closed", "audio.ended"][..],
@@ -412,7 +413,11 @@ impl<R> BlueprintLibraryDocument<R> {
             }
             let local = matches!(
                 handler.host_event.as_str(),
-                "ui.activate" | "ui.value_changed" | "ui.submitted" | "audio.ended"
+                "ui.activate"
+                    | "ui.value_changed"
+                    | "ui.edit_confirmed"
+                    | "ui.submitted"
+                    | "audio.ended"
             );
             if local != handler.target.is_some() {
                 return Err(DefinitionError::InvalidDeclaration(

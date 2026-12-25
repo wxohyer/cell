@@ -2874,6 +2874,7 @@ fn build_step_output(
                             "id": semantic_ref_id_string(&node.reference),
                             "ref": node.reference,
                             "label": node.label,
+                            "author_name": node.label,
                         });
                         created_by_kind
                             .entry(kind)
@@ -2895,6 +2896,7 @@ fn build_step_output(
                     "id": widget.node_id,
                     "ref": widget.reference,
                     "label": widget.label,
+                    "author_name": widget.label,
                 });
                 created_by_kind
                     .entry("ui.widget".to_owned())
@@ -2916,6 +2918,7 @@ fn build_step_output(
                 "id": member.id,
                 "ref": member.reference,
                 "label": member.label,
+                "author_name": member.label,
             });
             created_by_kind
                 .entry(member.kind.clone())
@@ -3350,6 +3353,7 @@ async fn enrich_created_blueprint_members(
                     "id": id,
                     "ref": reference,
                     "label": member.label,
+                    "author_name": member.label,
                 });
                 if let Some(arr) = summary.get_mut("created").and_then(Value::as_array_mut) {
                     arr.push(entry.clone());
@@ -3382,9 +3386,11 @@ async fn enrich_created_blueprint_members(
     if node_refs.is_empty() {
         return;
     }
-    // Fast path: extract dynamic_pins directly from ui.authoring_record in `result.diff`
-    // (O(1), zero full-document snapshot rebuilds). Fall back to query_document only for
-    // nodes whose pins are not present in the diff (e.g. static pins or standalone blueprints).
+    // Fast path: extract pins directly from ui.authoring_record in `result.diff` for both
+    // dynamic-signature nodes (`dynamic_pins`) and static-signature nodes (`template` +
+    // `format_text_arguments`) in O(1) without full-document snapshot rebuilds. Fall back
+    // to query_document only for nodes whose pins are not present in the diff (e.g.
+    // standalone blueprints or custom dynamic layouts).
     let mut pins_by_node = extract_pins_from_authoring_diff(asset, result, def_id_hint);
     let missing_refs: Vec<SemanticRef> = node_refs
         .iter()
@@ -3435,8 +3441,9 @@ fn parent_node_ref_from_pin_ref(pin_ref: &SemanticRef) -> Option<SemanticRef> {
     Some(SemanticRef::document_path(kind, *document, parsed_path))
 }
 
-/// Extract pin metadata directly from `ui.authoring_record` diff entries when a node's
-/// `dynamic_pins` and `pins` ID arrays are both present, avoiding expensive full-document
+/// Extract pin metadata directly from `ui.authoring_record` diff entries for both
+/// dynamic-signature nodes (`dynamic_pins` + `pins`) and static-signature nodes
+/// (`template` + `format_text_arguments` + `pins`), avoiding expensive full-document
 /// `query_document` snapshot rebuilds during large `command.batch` writes.
 fn extract_pins_from_authoring_diff(
     asset: AssetId,
@@ -3504,53 +3511,103 @@ fn extract_pins_from_authoring_diff(
             };
             let record_val = after_json.pointer("/record/value").unwrap_or(&Value::Null);
             let value_obj = record_val.get("value").unwrap_or(record_val);
-            let (Some(pin_ids), Some(dynamic_pins)) = (
-                value_obj.get("pins").and_then(Value::as_array),
-                value_obj.get("dynamic_pins").and_then(Value::as_array),
-            ) else {
+            let Some(pin_ids) = value_obj.get("pins").and_then(Value::as_array) else {
                 continue;
             };
-            if dynamic_pins.is_empty() || pin_ids.len() != dynamic_pins.len() {
-                continue;
-            }
+            let dynamic_pins = value_obj.get("dynamic_pins").and_then(Value::as_array);
             let node_path = format!("behavior/{def_id}/graphs/{graph_id}/nodes/{node_id}");
-            let mut pins = Vec::with_capacity(dynamic_pins.len());
+            let mut pins = Vec::with_capacity(pin_ids.len());
             let mut valid = true;
-            for (pid_val, dp_val) in pin_ids.iter().zip(dynamic_pins.iter()) {
-                let (Some(pid), Some(port_key), Some(dir), Some(ty_raw)) = (
-                    pid_val.as_str(),
-                    dp_val.get("id").and_then(Value::as_str),
-                    dp_val.get("direction").and_then(Value::as_str),
-                    dp_val.get("data_type").and_then(Value::as_str),
-                ) else {
-                    valid = false;
-                    break;
+
+            if let Some(dynamic_pins) = dynamic_pins.filter(|dp| !dp.is_empty()) {
+                if pin_ids.len() != dynamic_pins.len() {
+                    continue;
+                }
+                for (pid_val, dp_val) in pin_ids.iter().zip(dynamic_pins.iter()) {
+                    let (Some(pid), Some(port_key), Some(dir), Some(ty_raw)) = (
+                        pid_val.as_str(),
+                        dp_val.get("id").and_then(Value::as_str),
+                        dp_val.get("direction").and_then(Value::as_str),
+                        dp_val.get("data_type").and_then(Value::as_str),
+                    ) else {
+                        valid = false;
+                        break;
+                    };
+                    let (Ok(pin_kind), Ok(pin_path)) = (
+                        SemanticName::new("blueprint.pin"),
+                        SemanticPath::new(format!("{node_path}/pin/{pid}")),
+                    ) else {
+                        valid = false;
+                        break;
+                    };
+                    let pin_ref = SemanticRef::document_path(pin_kind, doc_id, pin_path);
+                    let label = dp_val
+                        .get("label")
+                        .and_then(Value::as_str)
+                        .unwrap_or(port_key);
+                    let wire_ty =
+                        cell_editor_host::automation::agent_discovery::canonical_wire_type_name(
+                            ty_raw,
+                        );
+                    pins.push(json!({
+                        "id": semantic_ref_id_string(&pin_ref),
+                        "ref": pin_ref,
+                        "label": label,
+                        "direction": dir,
+                        "port_key": port_key,
+                        "name": port_key,
+                        "type": wire_ty,
+                        "wire_type": wire_ty,
+                    }));
+                }
+            } else {
+                let Some(template_name) = value_obj.get("template").and_then(Value::as_str) else {
+                    continue;
                 };
-                let (Ok(pin_kind), Ok(pin_path)) = (
-                    SemanticName::new("blueprint.pin"),
-                    SemanticPath::new(format!("{node_path}/pin/{pid}")),
-                ) else {
-                    valid = false;
-                    break;
+                let format_args = value_obj
+                    .get("format_text_arguments")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(1) as usize;
+                let Some(static_pins) =
+                    cell_editor_host::automation::agent_discovery::static_node_pins_for_template(
+                        template_name,
+                        format_args,
+                    )
+                else {
+                    continue;
                 };
-                let pin_ref = SemanticRef::document_path(pin_kind, doc_id, pin_path);
-                let label = dp_val
-                    .get("label")
-                    .and_then(Value::as_str)
-                    .unwrap_or(port_key);
-                let wire_ty =
-                    cell_editor_host::automation::agent_discovery::canonical_wire_type_name(ty_raw);
-                pins.push(json!({
-                    "id": semantic_ref_id_string(&pin_ref),
-                    "ref": pin_ref,
-                    "label": label,
-                    "direction": dir,
-                    "port_key": port_key,
-                    "name": port_key,
-                    "type": wire_ty,
-                    "wire_type": wire_ty,
-                }));
+                if pin_ids.len() != static_pins.len() {
+                    continue;
+                }
+                for (pid_val, (port_key, label, dir, wire_ty)) in
+                    pin_ids.iter().zip(static_pins.into_iter())
+                {
+                    let Some(pid) = pid_val.as_str() else {
+                        valid = false;
+                        break;
+                    };
+                    let (Ok(pin_kind), Ok(pin_path)) = (
+                        SemanticName::new("blueprint.pin"),
+                        SemanticPath::new(format!("{node_path}/pin/{pid}")),
+                    ) else {
+                        valid = false;
+                        break;
+                    };
+                    let pin_ref = SemanticRef::document_path(pin_kind, doc_id, pin_path);
+                    let effective_label = if label.is_empty() { port_key } else { label };
+                    pins.push(json!({
+                        "id": semantic_ref_id_string(&pin_ref),
+                        "ref": pin_ref,
+                        "label": effective_label,
+                        "direction": dir,
+                        "port_key": port_key,
+                        "name": port_key,
+                        "type": wire_ty,
+                        "wire_type": wire_ty,
+                    }));
+                }
             }
+
             if valid && !pins.is_empty() {
                 sort_pins_deterministically(&mut pins);
                 out.insert(format!("{doc_id}/{node_path}"), pins);

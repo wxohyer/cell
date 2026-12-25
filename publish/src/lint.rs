@@ -91,6 +91,7 @@ pub fn lint_compiled_input(compiled: &CompiledRunInput) -> Vec<SemanticLintIssue
                 if let Some(def) = def {
                     collect_unconnected_nodes(key.asset, def, &mut issues);
                     collect_unbound_symbol_nodes(key.asset, def, &mut issues);
+                    collect_empty_event_handlers(key.asset, def, &mut issues);
                 }
             }
             AssetKind::Blueprint => {
@@ -100,6 +101,7 @@ pub fn lint_compiled_input(compiled: &CompiledRunInput) -> Vec<SemanticLintIssue
                     {
                         collect_unconnected_nodes(key.asset, definition, &mut issues);
                         collect_unbound_symbol_nodes(key.asset, definition, &mut issues);
+                        collect_empty_event_handlers(key.asset, definition, &mut issues);
                     }
                 }
             }
@@ -198,6 +200,35 @@ fn collect_unbound_symbol_nodes(
     }
 }
 
+fn collect_empty_event_handlers(
+    asset: db::AssetId,
+    definition: &BlueprintDefinition,
+    issues: &mut Vec<SemanticLintIssue>,
+) {
+    for handler in &definition.handlers {
+        let Some(graph) = definition.graphs.iter().find(|g| g.id == handler.graph) else {
+            continue;
+        };
+        let has_outgoing = graph
+            .data
+            .connections
+            .iter()
+            .any(|conn| conn.from_node == handler.entry);
+        if !has_outgoing {
+            issues.push(SemanticLintIssue {
+                severity: "warning",
+                code: "empty_event_handler",
+                asset,
+                target: Some(handler.id.to_string()),
+                message: format!(
+                    "Event handler `{}` ({}) has no outgoing connections from entry node {}",
+                    handler.host_event, handler.id, handler.entry
+                ),
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -257,5 +288,40 @@ mod tests {
         assert_eq!(issues[0].severity, "warning");
         assert_eq!(issues[0].code, "unbound_blueprint_symbol");
         assert!(issues[0].message.contains(&unbound_id.to_string()));
+    }
+
+    #[test]
+    fn collect_empty_event_handlers_flags_handler_with_no_outgoing_edges() {
+        let mut def = BlueprintDefinition::new(SystemIdGenerator.generate());
+        let asset: db::AssetId = SystemIdGenerator.generate();
+        let graph_id = SystemIdGenerator.generate();
+        let entry =
+            blueprint_editor::NodeData::new(SystemIdGenerator.generate(), NodeTemplate::BeginPlay);
+        let entry_id = entry.id;
+        let mut data = blueprint_editor::GraphData::default();
+        data.push_node(entry, [0.0, 0.0]);
+        def.graphs.push(blueprint_editor::GraphDefinition {
+            locals: Vec::new(),
+            id: graph_id,
+            name: "Main".into(),
+            data,
+        });
+        let handler_id = SystemIdGenerator.generate();
+        def.handlers.push(blueprint_editor::EventHandlerDeclaration {
+            id: handler_id,
+            event: SystemIdGenerator.generate(),
+            graph: graph_id,
+            entry: entry_id,
+            target: None,
+            host_event: "ui.clicked".into(),
+        });
+
+        let mut issues = Vec::new();
+        collect_empty_event_handlers(asset, &def, &mut issues);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].severity, "warning");
+        assert_eq!(issues[0].code, "empty_event_handler");
+        assert_eq!(issues[0].target.as_deref(), Some(handler_id.to_string().as_str()));
+        assert!(issues[0].message.contains("ui.clicked"));
     }
 }

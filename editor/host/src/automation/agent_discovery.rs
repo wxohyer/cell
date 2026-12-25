@@ -422,6 +422,41 @@ pub fn canonical_wire_type_name(raw: &str) -> &str {
     }
 }
 
+/// Resolve static pin definitions `(port_key, label, direction, wire_type)` for a
+/// `NodeTemplate` serialized in `snake_case` (e.g. `"add"`, `"branch"`, `"format_text"`).
+/// Returns `None` for templates with dynamic signatures (which carry `dynamic_pins` in
+/// `ui.authoring_record`) or unknown template names.
+pub fn static_node_pins_for_template(
+    template_snake_case: &str,
+    format_text_arguments: usize,
+) -> Option<Vec<(&'static str, &'static str, &'static str, &'static str)>> {
+    let template: blueprint_definition::NodeTemplate =
+        serde_json::from_value(Value::String(template_snake_case.to_owned())).ok()?;
+    if template.has_dynamic_signature() {
+        return None;
+    }
+    let pin_count = if template == blueprint_definition::NodeTemplate::FormatText {
+        format_text_arguments.clamp(1, 8) + 2
+    } else {
+        template.pins().len()
+    };
+    let mut out = Vec::with_capacity(pin_count);
+    for idx in 0..pin_count {
+        let pin = blueprint_definition::node_pin(template, format_text_arguments, idx)?;
+        let direction = match pin.direction {
+            blueprint_definition::PinDirection::Input => "input",
+            blueprint_definition::PinDirection::Output => "output",
+        };
+        out.push((
+            pin.id.as_ref(),
+            pin.label.as_ref(),
+            direction,
+            pin.data_type.wire_name(),
+        ));
+    }
+    Some(out)
+}
+
 /// Auto-generated catalog of `NodeTemplate` entries with static pin signatures and canonical wire types.
 pub fn blueprint_nodes_catalog_value() -> Value {
     let nodes: Vec<Value> = blueprint_definition::NodeTemplate::ALL
@@ -694,4 +729,33 @@ pub fn client_capabilities(mut value: Value, runtime: bool, closed_features: &[&
         grants.retain(|name, _| closed_features.contains(&name.as_str()));
     }
     value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn static_node_pins_for_template_resolves_static_and_format_text_and_skips_dynamic() {
+        let add_pins = static_node_pins_for_template("add", 1).expect("add pins");
+        assert_eq!(add_pins.len(), 3);
+        assert_eq!(add_pins[0], ("a", "A", "input", "number"));
+        assert_eq!(add_pins[1], ("b", "B", "input", "number"));
+        assert_eq!(add_pins[2], ("result", "结果", "output", "number"));
+
+        let fmt1 = static_node_pins_for_template("format_text", 1).expect("format_text 1");
+        assert_eq!(fmt1.len(), 3);
+        assert_eq!(fmt1[0].0, "format");
+        assert_eq!(fmt1[1].0, "arg0");
+        assert_eq!(fmt1[2].0, "out");
+
+        let fmt3 = static_node_pins_for_template("format_text", 3).expect("format_text 3");
+        assert_eq!(fmt3.len(), 5);
+        assert_eq!(fmt3[3].0, "arg2");
+        assert_eq!(fmt3[4].0, "out");
+
+        assert!(static_node_pins_for_template("get_variable", 1).is_none());
+        assert!(static_node_pins_for_template("math_expression", 1).is_none());
+        assert!(static_node_pins_for_template("nonexistent_template", 1).is_none());
+    }
 }

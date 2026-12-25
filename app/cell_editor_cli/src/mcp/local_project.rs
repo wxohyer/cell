@@ -541,7 +541,7 @@ impl McpBackend for LocalProjectMcpBackend {
             {
                 let mut tree_tool = tool_spec(
                     "document.tree_summary",
-                    "Read L1 compact document tree summary (id/author_name/kind/parent_id/children_count + 64-char text preview + revision watermark for document.diff). Returns up to `max_nodes` (default 256, max 1024); check `truncated` and use `agent.query` with `query.scope` / `query.kinds` for larger graphs or pin inspection.",
+                    "Read L1 compact document tree summary (id/author_name/kind/parent_id/children_count + 64-char text preview + revision watermark for document.diff). Returns up to `max_nodes` (default 256, max 1024); when `truncated` is true, pass `next_cursor` back via `cursor` to paginate through remaining pages, or use `agent.query` with `query.scope` / `query.kinds` for targeted subgraph or pin inspection.",
                     json!({}),
                     &[],
                     true,

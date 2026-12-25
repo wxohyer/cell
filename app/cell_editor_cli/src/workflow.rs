@@ -148,11 +148,24 @@ impl Policy {
                             "save result is incomplete or is not the original typed receipt",
                         )
                     })?;
+                let saved_through = payload
+                    .get("saved_through")
+                    .map(|value| {
+                        serde_json::from_value::<cell_project::ProjectEditCursor>(value.clone())
+                    })
+                    .transpose()
+                    .map_err(|_| {
+                        BridgeError::new(
+                            "unknown",
+                            "save result is incomplete or is not the original typed receipt",
+                        )
+                    })?;
                 if !matches!(
                     save.status,
                     cell_project::ProjectCommandStatus::Applied
                         | cell_project::ProjectCommandStatus::Validated
-                ) || !save.diagnostics.is_empty()
+                ) || saved_through != self.context.author_cursor
+                    || !save.diagnostics.is_empty()
                 {
                     return Err(BridgeError::new(
                         "unknown",

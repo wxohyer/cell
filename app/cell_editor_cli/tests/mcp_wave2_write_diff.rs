@@ -1103,3 +1103,201 @@ fn wave_a_property_bindings_embedded_blueprint_diff_and_handler_fault_diagnostic
 
     let _ = std::fs::remove_dir_all(&project_path);
 }
+
+#[test]
+fn command_batch_coalesces_40_embedded_pin_connect_steps_into_single_transaction() {
+    let project_path = unique_temp_project("pin-connect-coalesce-40");
+    let mut rw = LocalProjectMcpBackend::new(project_path.clone(), ProjectSource::Author, true);
+
+    let created = call_ok(&mut rw, "project.create", json!({ "name": "Coalesce40" }));
+    let project_id = created["project"].as_str().unwrap().to_owned();
+    let rev = created["project_revision"].as_u64().unwrap();
+    let create_ui = call_ok(
+        &mut rw,
+        "command.batch",
+        json!({
+            "expected_revision": rev,
+            "steps": [{
+                "id": "ui",
+                "command": {
+                    "command": "create_asset",
+                    "kind": { "custom": "ui" },
+                    "name": "CoalesceUI",
+                    "parent": { "entry": "project", "id": project_id }
+                }
+            }]
+        }),
+    );
+    let rev = create_ui["project_revision"].as_u64().unwrap();
+    let ui_asset = create_ui["outputs"]["ui"]["created_asset"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Ensure an embedded UI blueprint graph by creating a button and an activate handler.
+    let tree_res = call_ok(
+        &mut rw,
+        "ui.apply_tree",
+        json!({
+            "expected_revision": rev,
+            "asset": ui_asset,
+            "tree": {
+                "id": "root_col",
+                "widget": "VBox",
+                "children": [{ "id": "btn", "widget": "Button", "text": "Go" }]
+            }
+        }),
+    );
+    let rev = tree_res["project_revision"].as_u64().unwrap();
+    let btn_ref = tree_res["id_map"]["btn"]["ref"].clone();
+    let doc_id = ui_asset.strip_prefix("asset:").unwrap_or(&ui_asset).to_owned();
+    let owner_ref = json!({
+        "kind": "behavior.owner",
+        "identity": { "identity": "document_path", "document": doc_id, "path": "behavior" }
+    });
+    let h_res = call_ok(
+        &mut rw,
+        "command.batch",
+        json!({
+            "expected_revision": rev,
+            "steps": [{
+                "id": "h",
+                "command": {
+                    "command": "apply_semantic_action",
+                    "asset": ui_asset,
+                    "request": {
+                        "target": owner_ref,
+                        "operation": "behavior.event_handler_ensure",
+                        "arguments": {
+                            "behavior.target": { "kind": "reference", "value": btn_ref },
+                            "behavior.host_event": { "kind": "text", "value": "ui.activate" }
+                        }
+                    }
+                }
+            }]
+        }),
+    );
+    let rev = h_res["project_revision"].as_u64().unwrap();
+    let bh_q = call_ok(
+        &mut rw,
+        "agent.query",
+        json!({
+            "asset": ui_asset,
+            "query": {"scope": null, "kinds": [], "include_descendants": true, "cursor": null, "limit": 64},
+            "projection": {"properties": [], "max_bytes": 131072}
+        }),
+    );
+    let graph_ref = bh_q["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["reference"]["kind"] == "blueprint.graph")
+        .expect("blueprint.graph")["reference"]
+        .clone();
+
+    // Create 41 math add nodes in one batch with return_projection: "minimal" (verifies compact pins too!).
+    let node_steps: Vec<Value> = (0..41)
+        .map(|i| {
+            json!({
+                "id": format!("n{i}"),
+                "command": {
+                    "command": "apply_semantic_action",
+                    "asset": ui_asset,
+                    "request": {
+                        "target": graph_ref,
+                        "operation": "blueprint.node_create",
+                        "arguments": {
+                            "blueprint.node_kind": { "kind": "text", "value": "blueprint.math.add" },
+                            "blueprint.position_x": { "kind": "number", "value": (i as f64) * 40.0 },
+                            "blueprint.position_y": { "kind": "number", "value": 0.0 }
+                        }
+                    }
+                }
+            })
+        })
+        .collect();
+    let nodes_res = call_ok(
+        &mut rw,
+        "command.batch",
+        json!({
+            "expected_revision": rev,
+            "return_projection": "minimal",
+            "steps": node_steps
+        }),
+    );
+    let rev = nodes_res["project_revision"].as_u64().unwrap();
+    let mut out_pins = Vec::with_capacity(41);
+    let mut in_pins = Vec::with_capacity(41);
+    for i in 0..41 {
+        let created = &nodes_res["outputs"][format!("n{i}")]["created"][0];
+        let pins = created["pins"]
+            .as_array()
+            .expect("minimal projection must still preserve compact pins");
+        let out_id = pins
+            .iter()
+            .find(|p| p["direction"] == "output")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let in_id = pins
+            .iter()
+            .find(|p| p["direction"] == "input")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let make_pin_ref = |full_id: &str| {
+            let (doc, path) = full_id.split_once('/').unwrap();
+            json!({
+                "kind": "blueprint.pin",
+                "identity": { "identity": "document_path", "document": doc, "path": path }
+            })
+        };
+        out_pins.push(make_pin_ref(&out_id));
+        in_pins.push(make_pin_ref(&in_id));
+    }
+
+    // Wire 40 consecutive pin_connect steps in ONE batch -> must coalesce into 1 document revision!
+    let wire_steps: Vec<Value> = (0..40)
+        .map(|i| {
+            json!({
+                "id": format!("w{i}"),
+                "command": {
+                    "command": "apply_semantic_action",
+                    "asset": ui_asset,
+                    "request": {
+                        "target": out_pins[i],
+                        "operation": "blueprint.pin_connect",
+                        "arguments": {
+                            "blueprint.target_pin": { "kind": "reference", "value": in_pins[i + 1] }
+                        }
+                    }
+                }
+            })
+        })
+        .collect();
+    let t0 = std::time::Instant::now();
+    let wire_res = call_ok(
+        &mut rw,
+        "command.batch",
+        json!({
+            "expected_revision": rev,
+            "return_projection": "minimal",
+            "steps": wire_steps
+        }),
+    );
+    let elapsed_ms = t0.elapsed().as_millis();
+    eprintln!("[BENCH] 40 coalesced pin_connect steps took {elapsed_ms} ms");
+
+    assert_eq!(wire_res["steps"].as_array().unwrap().len(), 40);
+    let doc_before = wire_res["document_revision_before"].as_u64().unwrap();
+    let doc_after = wire_res["document_revision_after"].as_u64().unwrap();
+    assert_eq!(
+        doc_after,
+        doc_before + 1,
+        "40 consecutive pin_connect steps must coalesce into 1 document revision (before={doc_before}, after={doc_after})"
+    );
+
+    let _ = std::fs::remove_dir_all(&project_path);
+}

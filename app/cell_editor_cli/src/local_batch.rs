@@ -2446,6 +2446,66 @@ async fn sanitize_batch_ui_property_step(
     !edits.is_empty()
 }
 
+const MAX_COALESCED_GRAPH_ACTIONS: usize = 256;
+
+fn try_extract_coalesceable_pin_op(
+    resolved_cmd: &Value,
+) -> Option<(AssetId, SemanticRef, SemanticValue)> {
+    if resolved_cmd.get("command").and_then(Value::as_str) != Some("apply_semantic_action") {
+        return None;
+    }
+    let asset: AssetId = serde_json::from_value(resolved_cmd.get("asset")?.clone()).ok()?;
+    let req_obj = resolved_cmd.get("request")?.as_object()?;
+    if req_obj.get("dry_run").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    if req_obj
+        .get("expected_revision")
+        .is_some_and(|v| !v.is_null())
+    {
+        return None;
+    }
+    let op = req_obj.get("operation")?.as_str()?;
+    if !matches!(op, "blueprint.pin_connect" | "blueprint.pin_disconnect") {
+        return None;
+    }
+    let pin_ref: SemanticRef = serde_json::from_value(req_obj.get("target")?.clone()).ok()?;
+    if pin_ref.kind.as_str() != "blueprint.pin" {
+        return None;
+    }
+    let SemanticIdentity::DocumentPath { document, path } = &pin_ref.identity else {
+        return None;
+    };
+    let path_str = path.as_str();
+    if !path_str.starts_with("behavior/") {
+        return None;
+    }
+    let (graph_path, _) = path_str.split_once("/nodes/")?;
+    let graph_ref = SemanticRef {
+        kind: semantic_name("blueprint.graph").ok()?,
+        identity: SemanticIdentity::DocumentPath {
+            document: *document,
+            path: cell_semantics::SemanticPath::new(graph_path).ok()?,
+        },
+    };
+    let args: BTreeMap<cell_semantics::SemanticName, SemanticValue> =
+        serde_json::from_value(req_obj.get("arguments")?.clone()).ok()?;
+    let mut action_map = BTreeMap::new();
+    action_map.insert(
+        semantic_name("behavior.operation").ok()?,
+        SemanticValue::Text(op.to_owned()),
+    );
+    action_map.insert(
+        semantic_name("behavior.target").ok()?,
+        SemanticValue::Reference(Box::new(pin_ref)),
+    );
+    action_map.insert(
+        semantic_name("behavior.arguments").ok()?,
+        SemanticValue::Object(args),
+    );
+    Some((asset, graph_ref, SemanticValue::Object(action_map)))
+}
+
 async fn execute_command_batch(
     session: ProjectDocumentProjectHandle,
     request: CommandBatchRequest,
@@ -2478,13 +2538,203 @@ async fn execute_command_batch(
     let mut affected_batches: Vec<Vec<NormalizedChange>> = Vec::new();
     let mut ignored: Vec<IgnoredWriteNotice> = Vec::new();
     let mut touched_ui_assets: BTreeSet<AssetId> = BTreeSet::new();
+    let mut coalesce_capable_assets: BTreeSet<AssetId> = BTreeSet::new();
 
-    for (idx, step) in request.steps.into_iter().enumerate() {
-        let step_label = step
+    let steps = request.steps;
+    let mut idx = 0usize;
+    while idx < steps.len() {
+        let step_label = steps[idx]
             .id
             .clone()
             .unwrap_or_else(|| format!("step_{idx}"));
-        let mut resolved_cmd = resolve_step_value(&step.command, &outputs, idx)?;
+        let mut resolved_cmd = resolve_step_value(&steps[idx].command, &outputs, idx)?;
+
+        // Fast-path coalescing: fold consecutive `blueprint.pin_connect` / `blueprint.pin_disconnect`
+        // steps targeting the same embedded `(asset, blueprint.graph)` into ONE transactional
+        // `behavior.graph_actions` document command, eliminating N× per-wire persistence overhead.
+        if steps[idx].command_id.is_none()
+            && let Some((c_asset, c_graph_ref, first_action)) =
+                try_extract_coalesceable_pin_op(&resolved_cmd)
+        {
+            let mut actions = vec![first_action];
+            let mut end = idx + 1;
+            while end < steps.len()
+                && actions.len() < MAX_COALESCED_GRAPH_ACTIONS
+                && steps[end].command_id.is_none()
+            {
+                let Ok(next_resolved) = resolve_step_value(&steps[end].command, &outputs, end)
+                else {
+                    break;
+                };
+                let Some((n_asset, n_graph_ref, next_action)) =
+                    try_extract_coalesceable_pin_op(&next_resolved)
+                else {
+                    break;
+                };
+                if n_asset != c_asset || n_graph_ref != c_graph_ref {
+                    break;
+                }
+                actions.push(next_action);
+                end += 1;
+            }
+            if actions.len() >= 2 {
+                let baseline = if let Some(b) = baselines.get(&c_asset).copied() {
+                    b
+                } else {
+                    let doc = session.open_document(c_asset).await?;
+                    if matches!(&doc.asset.kind, db::AssetKind::Custom(k) if k == "ui") {
+                        touched_ui_assets.insert(c_asset);
+                        coalesce_capable_assets.insert(c_asset);
+                    } else if matches!(&doc.asset.kind, db::AssetKind::Scene) {
+                        coalesce_capable_assets.insert(c_asset);
+                    }
+                    if doc_rev_before.is_none() {
+                        doc_rev_before = Some(doc.baseline.document_revision());
+                    }
+                    baselines.insert(c_asset, doc.baseline);
+                    doc.baseline
+                };
+                if coalesce_capable_assets.contains(&c_asset) {
+                let req_id: cell_semantics::SemanticRequestId = if let Some(key) = idem_key.as_deref() {
+                    format!(
+                        "semreq:{}",
+                        derive_idempotent_uuid("batch_req", project_id, key, idx)
+                    )
+                    .parse()
+                    .expect("valid deterministic request id")
+                } else {
+                    next_request_id()
+                };
+                let cmd_id = if let Some(key) = idem_key.as_deref() {
+                    format!(
+                        "projectcmd:{}",
+                        derive_idempotent_uuid("batch_cmd", project_id, key, idx)
+                    )
+                    .parse()
+                    .expect("valid deterministic command id")
+                } else {
+                    next_command_id()
+                };
+                let def_id_hint = extract_def_id_from_ref(&c_graph_ref);
+                let mut graph_args = BTreeMap::new();
+                graph_args.insert(
+                    semantic_name("behavior.actions")?,
+                    SemanticValue::List(actions),
+                );
+                let coalesced_cmd = ProjectCommand::ApplySemanticAction {
+                    asset: c_asset,
+                    request: cell_semantics::SemanticActionRequest {
+                        request_id: req_id,
+                        target: c_graph_ref,
+                        operation: semantic_name("behavior.graph_actions")?,
+                        arguments: graph_args,
+                        expected_revision: Some(baseline.document_revision()),
+                        dry_run: false,
+                    },
+                };
+                let exec_res: Result<(ProjectCommandResult, ProjectDocumentBaseline), BridgeError> =
+                    match session
+                        .prepare_document_command(baseline, cmd_id, coalesced_cmd)
+                        .await
+                    {
+                        Ok(plan) => match session.apply_prepared_document_command(plan).await {
+                            Ok(receipt) => Ok((receipt.result, receipt.baseline)),
+                            Err(err) => Err(err.into()),
+                        },
+                        Err(err) => Err(err.into()),
+                    };
+                let (result, next_baseline) = match exec_res {
+                    Ok(ok) => ok,
+                    Err(err) => {
+                        let mut rollback_note = String::new();
+                        if request.atomic && !applied_doc_steps.is_empty() {
+                            let mut rolled_back = 0usize;
+                            for undo_asset in applied_doc_steps.into_iter().rev() {
+                                let Some(cur_baseline) = baselines.get(&undo_asset).copied() else {
+                                    break;
+                                };
+                                match session
+                                    .prepare_document_command(
+                                        cur_baseline,
+                                        next_command_id(),
+                                        ProjectCommand::Undo,
+                                    )
+                                    .await
+                                {
+                                    Ok(plan) => {
+                                        match session.apply_prepared_document_command(plan).await {
+                                            Ok(receipt) => {
+                                                project_rev = receipt.result.revision;
+                                                baselines.insert(undo_asset, receipt.baseline);
+                                                let _ = ack_step(&session, receipt.result).await;
+                                                rolled_back += 1;
+                                            }
+                                            Err(_) => break,
+                                        }
+                                    }
+                                    Err(_) => break,
+                                }
+                            }
+                            rollback_note = format!(
+                                " (atomic rollback reverted {rolled_back} document step(s) to project_revision {})",
+                                project_rev.value()
+                            );
+                        }
+                        return Err(BridgeError::new(
+                            &err.code,
+                            format!(
+                                "command.batch coalesced pin steps `{step_label}`..index {} failed after {idx} completed step(s) at project_revision {}: {}{rollback_note}",
+                                end - 1,
+                                project_rev.value(),
+                                err.message
+                            ),
+                        ));
+                    }
+                };
+                project_rev = result.revision;
+                baselines.insert(c_asset, next_baseline);
+                applied_doc_steps.push(c_asset);
+                doc_rev_after = Some(next_baseline.document_revision());
+
+                let step_changes = extract_normalized_changes_from_result(
+                    c_asset,
+                    &result,
+                    def_id_hint.as_deref(),
+                    Some(idx),
+                );
+                let step_affected: Vec<NormalizedChange> =
+                    step_changes.into_iter().filter(|c| c.op != "added").collect();
+                if !step_affected.is_empty() {
+                    affected_batches.push(step_affected);
+                }
+                ack_step(&session, result).await?;
+
+                for j in idx..end {
+                    let j_label = steps[j]
+                        .id
+                        .clone()
+                        .unwrap_or_else(|| format!("step_{j}"));
+                    let mut j_summary = json!({
+                        "id": j_label,
+                        "status": "applied",
+                        "project_revision": project_rev,
+                        "asset": c_asset,
+                        "document_revision": next_baseline.document_revision(),
+                        "created": [],
+                    });
+                    if return_projection != ReturnProjection::Minimal {
+                        j_summary["created_by_kind"] = json!({});
+                    }
+                    if let Some(id) = steps[j].id.clone() {
+                        outputs.insert(id, j_summary.clone());
+                    }
+                    step_summaries.push(j_summary);
+                }
+                idx = end;
+                continue;
+                }
+            }
+        }
 
         // For apply_semantic_action, auto-fill request_id and expected_revision if omitted.
         let mut semantic_asset: Option<AssetId> = None;
@@ -2503,6 +2753,9 @@ async fn execute_command_batch(
                 let doc = session.open_document(asset).await?;
                 if matches!(&doc.asset.kind, db::AssetKind::Custom(k) if k == "ui") {
                     touched_ui_assets.insert(asset);
+                    coalesce_capable_assets.insert(asset);
+                } else if matches!(&doc.asset.kind, db::AssetKind::Scene) {
+                    coalesce_capable_assets.insert(asset);
                 }
                 if doc_rev_before.is_none() {
                     doc_rev_before = Some(doc.baseline.document_revision());
@@ -2531,10 +2784,11 @@ async fn execute_command_batch(
                     "created": [],
                     "created_by_kind": {},
                 });
-                if let Some(id) = step.id {
+                if let Some(id) = steps[idx].id.clone() {
                     outputs.insert(id, summary.clone());
                 }
                 step_summaries.push(summary);
+                idx += 1;
                 continue;
             }
 
@@ -2596,7 +2850,7 @@ async fn execute_command_batch(
             }
             _ => None,
         };
-        let cmd_id = step.command_id.unwrap_or_else(|| {
+        let cmd_id = steps[idx].command_id.unwrap_or_else(|| {
             if let Some(key) = idem_key.as_deref() {
                 format!(
                     "projectcmd:{}",
@@ -2760,7 +3014,7 @@ async fn execute_command_batch(
             }
         }
         ack_step(&session, result).await?;
-        if let Some(id) = step.id {
+        if let Some(id) = steps[idx].id.clone() {
             outputs.insert(id, summary.clone());
         }
         if return_projection == ReturnProjection::Minimal
@@ -2776,6 +3030,7 @@ async fn execute_command_batch(
             }
         }
         step_summaries.push(summary);
+        idx += 1;
     }
 
     let mut affected_all = fold_normalized_changes(affected_batches);

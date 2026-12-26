@@ -194,12 +194,7 @@ impl TimePickerStyle {
         let metrics = theme.metrics;
         Self {
             input: TextInputStyle::from_theme(theme),
-            popup_shadow: Shadow {
-                offset: Vec2::new(0., 4.),
-                spread: 0.,
-                blur: 12.,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 48),
-            },
+            popup_shadow: theme.shadow(crate::ShadowLevel::Popup),
             disabled_color: super::super::visual::multiply_alpha(palette.muted, 0.45),
             size: Vec2::new(190.0, 32.0),
             padding: Vec2::new(12.0, 0.0),

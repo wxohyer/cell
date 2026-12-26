@@ -12,6 +12,10 @@ pub struct MenuStyle {
     pub popup_border_color: Option<Color32>,
     pub popup_border_width: f32,
     pub corner_radii: CornerRadii,
+    /// 弹出形态（子菜单）阴影；内联菜单为 None，弹出时填 popup_shadow。
+    pub shadow: Option<crate::frame::Shadow>,
+    /// 子菜单弹出阴影预设（L2 档），随主题刷新。
+    pub popup_shadow: crate::frame::Shadow,
     pub item_corner_radii: CornerRadii,
     pub padding: Vec2,
     pub item_padding: Vec2,
@@ -50,6 +54,8 @@ impl MenuStyle {
             popup_border_color: Some(palette.border),
             popup_border_width: 1.0,
             corner_radii: CornerRadii::ZERO,
+            shadow: None,
+            popup_shadow: theme.shadow(crate::ShadowLevel::Popup),
             item_corner_radii: CornerRadii::same(metrics.corner_radius),
             padding: Vec2::new(4.0, 4.0),
             item_padding: Vec2::new(16.0, 0.0),

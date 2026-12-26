@@ -474,12 +474,7 @@ impl PopconfirmStyle {
             border_color: Some(palette.border),
             border_width: 1.0,
             corner_radii: CornerRadii::same(theme.metrics.overlay_corner_radius),
-            shadow: Some(crate::frame::Shadow {
-                offset: Vec2::new(0.0, 8.0),
-                spread: 0.0,
-                blur: 24.0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 96),
-            }),
+            shadow: Some(theme.shadow(crate::ShadowLevel::Popup)),
             button_width: 96.0,
             button_height: theme.metrics.control_height_compact,
             button_spacing: 12.0,

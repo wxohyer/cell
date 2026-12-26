@@ -1,20 +1,17 @@
 <OverlayPanel id="studio-overlay-root" class="studio-layer-root">
   <SizeBox id="studio-root" class="studio-root" width="1600" height="1000">
     <DockPanel id="studio-shell" class="app-shell">
-      <Top size="56">
+      <Top size="52">
         <Frame class="topbar-frame">
-          <HBox class="topbar">
-            <HBox class="brand-group">
-              <SizeBox width="32" height="32">
-                <Frame class="brand-mark">
-                  <Icon class="brand-icon" icon-ref="cell/menu/sparkles" size="18"/>
+          <HBox class="topbar" cross-align="center">
+            <HBox id="topbar-left" class="topbar-left" cross-align="center" slot-grow="1">
+              <HBox class="brand-group">
+                <Frame class="brand-mark" slot-cross-align="end">
+                  <Icon class="brand-icon" icon-ref="cell/menu/sparkles" size="16"/>
                 </Frame>
-              </SizeBox>
-              <VBox class="brand-text-col">
-                <Label class="brand-title" text="EUI Studio"/>
-                <Label class="brand-sub" text="cell 组件库设计系统"/>
-              </VBox>
-              <Button id="brand-home-btn" class="brand-version-btn" type="text" size="small" text="v0.1" on-click="nav:overview/components"/>
+                <Label class="brand-title" slot-cross-align="end" text="EUI Studio"/>
+                <VBox class="brand-version-wrap" slot-cross-align="end" slot-height="48"><SizeBox slot-height="26"/><Button id="brand-home-btn" class="brand-version-btn" type="text" size="small" text="v0.1" on-click="nav:overview/components"/></VBox>
+              </HBox>
             </HBox>
 
             <TextInput
@@ -22,37 +19,37 @@
               class="global-search"
               bind="search.query"
               prefix-icon="cell/navigation/search"
+              suffix="⌘K"
               allow-clear="true"
-              placeholder="搜索组件、中文名或别名 (⌘K)"
+              placeholder="搜索组件、中文名或别名"
             />
 
-            <Label id="search-hint-label" class="search-hint" bind="search.hint"/>
+            <HBox id="topbar-right" class="topbar-right" cross-align="center" slot-grow="1">
+              <SizeBox class="topbar-spacer" slot-grow="1"/>
+              <Frame class="topbar-tools-frame"><HBox class="topbar-tools" cross-align="center">
+                <SegmentedControl id="theme-selector" class="theme-segment" size="small" slot-width="118" slot-height="32" selected="1" semantics-label="主题">
+                  <Item key="light" icon-ref="cell/editor/theme-sun" semantics-label="浅色主题"/>
+                  <Item key="dark" icon-ref="cell/editor/theme-moon" semantics-label="深色主题"/>
+                  <Item key="system" icon-ref="cell/editor/theme-auto" semantics-label="跟随系统主题"/>
+                </SegmentedControl>
+                <Divider class="topbar-tools-divider" orientation="vertical"/>
+                <SegmentedControl id="density-selector" class="density-segment" size="small" slot-width="102" slot-height="32" selected="0" semantics-label="密度">
+                  <Item key="comfortable" text="舒适"/>
+                  <Item key="compact" text="紧凑"/>
+                </SegmentedControl>
+              </HBox></Frame>
 
-            <SizeBox class="topbar-seg-theme-wrap">
-              <SegmentedControl id="theme-selector" class="theme-segment" size="small" shape="round" selected="1">
-                <Item key="light" text="Light"/>
-                <Item key="dark" text="Dark"/>
-                <Item key="system" text="跟随系统"/>
-              </SegmentedControl>
-            </SizeBox>
-
-            <SizeBox class="topbar-seg-density-wrap">
-              <SegmentedControl id="density-selector" class="density-segment" size="small" shape="round" selected="0">
-                <Item key="comfortable" text="舒适"/>
-                <Item key="compact" text="紧凑"/>
-              </SegmentedControl>
-            </SizeBox>
-
-            <Tooltip title="选择界面元素以检查 (⌘⇧C)" placement="bottom">
-              <Button id="inspect-toggle-btn" class="inspect-toggle-btn" type="default" size="small" icon-ref="cell/editor/select" text="检查" on-click="inspect:toggle"/>
-            </Tooltip>
+              <Tooltip title="选择界面元素以检查 (⌘⇧C)" placement="bottom">
+                <Button id="inspect-toggle-btn" class="inspect-toggle-btn" type="text" size="small" icon-ref="cell/editor/select" text="检查" on-click="inspect:toggle"/>
+              </Tooltip>
+            </HBox>
           </HBox>
         </Frame>
       </Top>
 
       <Center>
         <Splitter id="studio-main-splitter" orientation="horizontal" collapse-icons="auto">
-          <SplitterPanel default-size="264" min="200" max="360" collapsible="true">
+          <SplitterPanel default-size="248" min="200" max="360" collapsible="true">
             <Frame class="sidebar-frame">
               <ScrollView id="sidebar-scroll" class="sidebar-scroll">
                 <VBox class="sidebar">

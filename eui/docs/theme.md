@@ -45,7 +45,7 @@ fn reduce_motion(runtime: &mut UiRuntime) {
 
 ## 浅色主题与动态控件
 
-浅色模式把工作区（`canvas`）、白色面板（`surface`）、输入表面（`field`）和悬停层（`elevated`）分开。正文使用 `text`，辅助说明使用 `muted`，实心强调色按钮上的文字使用 `on-accent`。活动页签的浅蓝底由 `ThemePalette::selection_surface` 生成。需要在两种不透明令牌间取色阶时可用 `ThemePalette::blend`，混色比例表示第二个颜色的权重。
+浅色模式把应用外壳（`shell`，顶栏／侧栏）、工作区舞台（`canvas`）、白色面板（`surface`）、输入表面（`field`）和悬停层（`elevated`）分开，三区明度逐档拉开。正文使用 `text`，辅助说明使用 `muted`，实心强调色按钮上的文字使用 `on-accent`。活动页签的浅蓝底由 `ThemePalette::selection_surface` 生成。需要在两种不透明令牌间取色阶时可用 `ThemePalette::blend`，混色比例表示第二个颜色的权重。
 
 在已运行的场景中挂载新控件时，使用场景已校验的 `theme.apply_to_subtree(root.as_mut())` 将主题传给整棵新子树，包括隐藏和折叠的子项。工作台页签、属性行和过滤后生成的组件卡片都走这条路径。整窗换肤仍通过运行时的 `set_theme` 或带挂载输出的声明式更新入口，以便重新解析 CSS 令牌和刷新已绘制的内容。
 
@@ -76,6 +76,25 @@ style 保有所有权；声明式适配器保留未声明 Host 配置、实际�
 重放 Panel 初值。悬停只 Paint；几何改变才 Layout，lazy 中途只画候选线。
 首版折叠即时完成，详见 [Splitter](splitter.md)。
 
+## 浮层阴影规范
+
+所有浮窗类控件的默认阴影只引用 `ShadowLevel` 档位（`Theme::shadow(level)`），
+不写死数值；同档一致、跨档可辨。浅色阴影色为冷色调 `#1C2940`，深色为纯黑
+更高 alpha；spread 一律 0；背景统一 `surface` 单表面，边框 1px `border` 发丝线。
+
+| 档 | 用途 | offset | blur | 浅 alpha | 深 alpha | 圆角 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `Card` | 静态卡片（Panel 默认） | 0 4 | 16 | 26 | 56 | 按卡片 |
+| `Tooltip` | Tooltip | 0 3 | 12 | 30 | 64 | 8 |
+| `Popup` | Popover、菜单、右键菜单、各类下拉弹层、Message | 0 6 | 24 | 40 | 84 | 10 |
+| `Window` | Window、Modal、Drawer | 0 12 | 32 | 46 | 96 | 12–14 |
+
+Drawer 借 `Window` 档 alpha/blur，offset 朝贴边反侧。Frame 角色与档位对应：
+`group` 无阴影靠边框（布局内分组，嵌套不层层投影），`elevated` 是弹出面板
+预设（surface + 发丝边框 + Popup 档），`window` 与浮动 Window 同档同貌。
+声明式 CSS 用 `token(shadow.card-color)`、`token(shadow.popup-offset)`、
+`token(shadow.window-blur)` 等引用同一档位。
+
 ## 声明式 Token 与运行时主题
 
 CSS 值可使用 `token(...)` 引用语义角色，例如：
@@ -90,7 +109,7 @@ CSS 值可使用 `token(...)` 引用语义角色，例如：
 }
 ```
 
-支持 `color.canvas/surface/elevated/field/border/text/muted/accent/on-accent/success/warning/danger`、
+支持 `color.shell/canvas/surface/elevated/field/border/text/muted/accent/on-accent/success/warning/danger`、
 共享 `metric.*` 以及正文、段落、Title 1–5 的字号 Token。未知 Token 会在构建阶段作为 CSS
 错误返回，避免静默降级。`UiDocument::build_with_theme` 和
 `DeclarativeUi::new_with_theme`/`with_shared_resources_and_theme` 会用同一个 Theme 解析 CSS、

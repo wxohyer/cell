@@ -26,7 +26,7 @@ impl PanelStyle {
             border_color: Some(theme.palette.border),
             border_width: 1.0,
             corner_radii: CornerRadii::same(theme.metrics.corner_radius),
-            shadow: Some(theme.frame().visuals.window.shadow),
+            shadow: Some(theme.shadow(crate::ShadowLevel::Card)),
             scrollbar: ScrollbarStyle::from_theme(theme),
         }
     }

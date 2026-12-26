@@ -208,7 +208,7 @@ fn theme_and_density_switch_preserves_active_page_and_tokens() {
     // 确认初始 Dark Token
     assert_eq!(
         studio.declarative().view_model().get("tokens.color.canvas"),
-        Some(&UiValue::Text("#0B0E13".into()))
+        Some(&UiValue::Text("#0D1017".into()))
     );
 
     // 切换至 Light + Compact，确认当前页不丢失且 Token 实时更新
@@ -217,7 +217,7 @@ fn theme_and_density_switch_preserves_active_page_and_tokens() {
     assert_eq!(active_tab_route(&studio), Some("data-entry/text-input"));
     assert_eq!(
         studio.declarative().view_model().get("tokens.color.canvas"),
-        Some(&UiValue::Text("#F4F6F9".into()))
+        Some(&UiValue::Text("#E7EDF5".into()))
     );
     assert_eq!(
         studio.declarative().view_model().get("tokens.metric.spacing"),
@@ -321,19 +321,19 @@ fn system_theme_hook_updates_studio_when_choice_is_system() {
     assert!(!studio.on_system_theme_changed(eui::ThemeMode::Light));
     assert_eq!(
         studio.declarative().view_model().get("tokens.color.canvas"),
-        Some(&UiValue::Text("#0B0E13".into()))
+        Some(&UiValue::Text("#0D1017".into()))
     );
 
     assert!(studio.set_appearance(ThemeChoice::System, ThemeDensity::Comfortable));
     assert_eq!(
         studio.declarative().view_model().get("tokens.color.canvas"),
-        Some(&UiValue::Text("#F4F6F9".into()))
+        Some(&UiValue::Text("#E7EDF5".into()))
     );
 
     assert!(studio.on_system_theme_changed(eui::ThemeMode::Dark));
     assert_eq!(
         studio.declarative().view_model().get("tokens.color.canvas"),
-        Some(&UiValue::Text("#0B0E13".into()))
+        Some(&UiValue::Text("#0D1017".into()))
     );
 }
 
@@ -568,9 +568,9 @@ fn sidebar_collapse_keeps_groups_open_left_aligns_and_refreshes_children_on_them
     assert!(active_keys.iter().any(|k| k == "general"));
     assert!(active_keys.iter().any(|k| k == "navigation"));
 
-    // 切换回深色模式：所有曾经点击过的侧栏按钮都必须同步到深色表面色与居左对齐。
+    // 切换回深色模式：所有曾经点击过的侧栏按钮都必须同步到深色 shell 外壳色与居左对齐。
     assert!(studio.set_appearance(ThemeChoice::Dark, ThemeDensity::Comfortable));
-    let dark_surface = studio.declarative().theme().palette.surface;
+    let dark_surface = studio.declarative().theme().palette.shell;
     let dark_muted = studio.declarative().theme().palette.muted;
     for slug in [
         "general-button",
@@ -613,7 +613,7 @@ fn export_visual_snapshots_for_review() {
 
     let dump = |s: &mut EuiStudio, name: &str| {
         for _ in 0..4 {
-            let _ = s.runtime_mut().update(size);
+            let _ = EuiApplication::update(s, &eui::UiInputFrame::default(), size);
         }
         let bg = s.declarative().theme().palette.canvas;
         let snap = s.runtime_mut().scene_mut().mesh_snapshot(size);
@@ -1273,7 +1273,7 @@ fn tooltip_follows_dark_and_light_themes_in_studio() {
             *w.as_any().downcast_ref::<eui::Tooltip>().unwrap().style()
         })
         .unwrap();
-    assert_eq!(dark_style.background, dark_palette.elevated);
+    assert_eq!(dark_style.background, dark_palette.surface);
     assert_eq!(dark_style.text_color, dark_palette.text);
     assert_eq!(dark_style.border_color, Some(dark_palette.border));
 
@@ -1287,7 +1287,7 @@ fn tooltip_follows_dark_and_light_themes_in_studio() {
             *w.as_any().downcast_ref::<eui::Tooltip>().unwrap().style()
         })
         .unwrap();
-    assert_eq!(light_style.background, light_palette.elevated);
+    assert_eq!(light_style.background, light_palette.surface);
     assert_eq!(light_style.text_color, light_palette.text);
     assert_eq!(light_style.border_color, Some(light_palette.border));
     assert_ne!(dark_style.background, light_style.background);

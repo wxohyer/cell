@@ -106,3 +106,11 @@ fn colliding_short_labels_keep_full_accessible_names_and_navigation_keys() {
         assert_eq!(breadcrumb.hit((bounds.min + bounds.max) * 0.5), Some(index));
     }
 }
+
+#[test]
+fn default_style_is_legible_at_page_header_scale() {
+    let style = BreadcrumbStyle::from_theme(&Theme::light());
+    assert_eq!(style.font_size, 13.5);
+    assert_eq!(style.height, 30.0);
+    assert_eq!(style.accent, Theme::light().palette.accent);
+}

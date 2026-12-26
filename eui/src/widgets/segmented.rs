@@ -11,7 +11,7 @@ use super::{
 };
 use crate::widgets::widget::WidgetSurface;
 use crate::{
-    FontRequest, FontRole, IconRef, TextLayoutOptions,
+    FontRequest, FontRole, FontWeight, IconRef, TextLayoutOptions,
     motion::{InteractionMotion, MotionTheme, SelectionPositionMotion, TransitionSpec},
     renderer::{Renderer, StrokeStyle},
     style::Theme,
@@ -1228,7 +1228,11 @@ impl Widget for SegmentedControl {
                     self.style.font_size,
                     *origin,
                     None,
-                    &FontRequest::role(FontRole::Ui),
+                    &FontRequest::role(FontRole::Ui).with_weight(if selected {
+                        self.style.selected_font_weight
+                    } else {
+                        FontWeight::REGULAR
+                    }),
                 );
                 if let Some(first) = layout.glyphs.first() {
                     let (mut lo, mut hi) = (first.rect.min.y, first.rect.max.y);
@@ -1609,6 +1613,8 @@ pub struct SegmentedStyle {
     pub min_segment_size: Vec2,
     pub min_size: Vec2,
     pub font_size: f32,
+    /// 选中段文字字重；默认 Regular，工具栏类场景可设 Semibold 强化选中态。
+    pub selected_font_weight: FontWeight,
     pub icon_size: f32,
     pub icon_gap: f32,
     pub selected_shadow: Option<crate::frame::Shadow>,
@@ -1664,6 +1670,7 @@ impl SegmentedStyle {
             min_segment_size: Vec2::new(56.0, theme.metrics.control_height_compact),
             min_size: Vec2::new(160.0, theme.metrics.control_height),
             font_size: 14.0,
+            selected_font_weight: FontWeight::REGULAR,
             icon_size: 14.0,
             icon_gap: 6.0,
             selected_shadow: Some(crate::frame::Shadow {

@@ -99,11 +99,12 @@ impl Widget for Menu {
             .style
             .border_color
             .map(|color| StrokeStyle::new(color, self.style.border_width));
-        renderer.draw_rounded_rect(
+        renderer.draw_rounded_rect_with_shadow(
             self.bounds,
             self.style.corner_radii,
             Some(self.style.background),
             stroke,
+            self.style.shadow,
         );
 
         for row in &self.rows {

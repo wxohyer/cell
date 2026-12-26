@@ -3,7 +3,7 @@ Label { font-family: system-ui, sans-serif; }
 
 /* ── Root & 3-Region DockPanel Shell ─────────────────────────────────────── */
 .studio-layer-root { padding: 0; spacing: 0; background: token(color.canvas); border-color: none; border-width: 0; }
-.studio-root { padding: 0; background: token(color.canvas); }
+.studio-root { padding: 0; background: token(color.canvas); border-color: none; border-width: 0; corner-radius: 0; }
 .app-shell {
   padding: 0;
   background: token(color.canvas);
@@ -13,134 +13,165 @@ Label { font-family: system-ui, sans-serif; }
   splitter-color: token(color.border);
   splitter-hover-color: token(color.accent);
   splitter-active-color: token(color.accent);
+  corner-radius: 0;
 }
 
-/* ── Topbar (56px, clean frosted-feel hairline) ──────────────────────────── */
+/* ── Topbar (52px shell 外壳，品牌左 / 搜索居中 / 工具组+检查右) ─────────── */
 .topbar-frame {
   padding: 0;
-  background: token(color.surface);
-  border-color: none;
-  border-width: 0;
+  background: token(color.shell);
+  border-color: token(color.border);
+  border-width: 1;
   corner-radius: 0;
 }
 .topbar {
-  padding: 10 20;
-  spacing: 14;
-  background: token(color.surface);
+  padding: 7 16;
+  spacing: 16;
+  background: token(color.shell);
   border-color: none;
 }
+.topbar-left {
+  padding: 0;
+  spacing: 16;
+  background: token(color.shell);
+  border-color: none;
+}
+.topbar-right {
+  padding: 0;
+  spacing: 12;
+  background: token(color.shell);
+  border-color: none;
+}
+.topbar-spacer { padding: 0; background: none; border-color: none; border-width: 0; }
 .brand-group {
   padding: 0;
-  spacing: 10;
-  background: token(color.surface);
+  spacing: 8;
+  background: token(color.shell);
   border-color: none;
 }
 .brand-mark {
-  padding: 0;
+  padding: 6 6;
   background: token(color.accent);
   border-color: none;
   border-width: 0;
   corner-radius: 8;
 }
 .brand-icon {
-  size: 30;
+  size: 16;
   color: #FFFFFF;
   background: none;
   border-color: none;
   border-width: 0;
 }
-.brand-text-col {
-  padding: 0;
-  spacing: 0;
-  background: token(color.surface);
-  border-color: none;
-}
 .brand-title {
   color: token(color.text);
   font-size: 15;
-  font-weight: 700;
-  padding: 0;
+  font-weight: 600;
+  padding: 13 0;
   min-width: 40;
 }
-.brand-sub {
-  color: token(color.muted);
-  font-size: 11;
-  padding: 0;
-  min-width: 78;
-}
+.brand-version-wrap { padding: 0; spacing: 0; background: none; border-color: none; border-width: 0; }
 .brand-version-btn {
-  height: 24;
-  padding: 2 8;
+  padding: 2 4;
   font-size: 11;
-  font-weight: 600;
+  font-weight: 400;
   color: token(color.muted);
-  background: token(color.elevated);
-  hover-background: token(color.field);
+  background: none;
+  hover-background: none;
   hover-color: token(color.accent);
-  border-color: token(color.border);
-  border-width: 1;
+  border-color: none;
+  border-width: 0;
   corner-radius: 6;
 }
 .global-search {
-  width: 280;
-  height: 36;
+  width: 360;
+  height: 34;
   padding: 6 12;
-  background: token(color.elevated);
-  background-hover: token(color.elevated);
+  background: token(color.surface);
+  background-hover: token(color.surface);
   background-focus: token(color.surface);
   color: token(color.text);
   placeholder-color: token(color.muted);
   border-color: token(color.border);
-  hover-border-color: token(color.accent);
+  border-width: 1;
+  hover-border-color: token(color.border);
   focus-border-color: token(color.accent);
   font-size: 13;
-  corner-radius: 8;
+  corner-radius: 9;
 }
-.search-hint {
-  color: token(color.muted);
-  font-size: 11;
-  padding: 8 2;
-  min-width: 68;
+/* 原型工具组：field 容器 padding 3、圆角 10；内段高 32、选中药丸圆角 7（同心） */
+.topbar-tools-frame {
+  padding: 3 3;
+  background: token(color.field);
+  border-color: none;
+  border-width: 0;
+  corner-radius: 10;
 }
-.topbar-seg-theme-wrap { width: 224; height: 34; }
-.topbar-seg-density-wrap { width: 118; height: 34; }
+.topbar-tools {
+  padding: 0;
+  spacing: 2;
+  background: none;
+  border-color: none;
+}
+.topbar-tools-divider {
+  slot-width: 1;
+  slot-height: 20;
+  slot-cross-align: center;
+  color: token(color.border);
+  background: token(color.border);
+  border-color: none;
+}
 .inspect-toggle-btn {
   height: 32;
   padding: 0 10;
-  corner-radius: 6;
+  color: token(color.muted);
+  background: none;
+  hover-background: token(color.field);
+  hover-color: token(color.text);
+  border-color: none;
+  border-width: 0;
+  corner-radius: 8;
 }
-.topbar-spacer { background: token(color.surface); border-color: none; }
+/* 主题图标段：每段 38×32、图标 18，不再压扁；与密度段共用同一套分段视觉 */
 .theme-segment {
-  width: 224;
-  height: 34;
+  segment-size: 32 38;
   block: true;
-  background: token(color.elevated);
-  border-color: token(color.border);
-  border-width: 1;
-  corner-radius: 8;
-  selection-radius: 6;
-  control-padding: 3 3;
-  segment-padding: 4 10;
+  background: none;
+  border-color: none;
+  border-width: 0;
+  corner-radius: 7;
+  selection-radius: 7;
+  control-padding: 0 0;
+  segment-padding: 6 8;
   segment-spacing: 2;
   divider-width: 0;
   color: token(color.muted);
-  font-size: 12;
+  hover-color: token(color.text);
+  selected-background: token(color.surface);
+  selected-color: token(color.text);
+  selected-font-weight: semibold;
+  font-size: 13;
+  icon-size: 18;
 }
+/* 舒适/紧凑与原型一致：段高 32、内边距 6/12、13px，选中白药丸 semibold，未选中 muted */
 .density-segment {
-  width: 118;
-  height: 34;
+  segment-size: 32 50;
   block: true;
-  background: token(color.elevated);
-  border-color: token(color.border);
-  border-width: 1;
-  corner-radius: 8;
-  selection-radius: 6;
-  control-padding: 3 3;
-  segment-padding: 4 10;
+  background: none;
+  border-color: none;
+  border-width: 0;
+  corner-radius: 7;
+  selection-radius: 7;
+  control-padding: 0 0;
+  segment-padding: 6 12;
   segment-spacing: 2;
   divider-width: 0;
   color: token(color.muted);
-  font-size: 12;
+  hover-color: token(color.text);
+  selected-background: token(color.surface);
+  selected-color: token(color.text);
+  selected-font-weight: semibold;
+  font-size: 13;
 }
 .platform-badge {
   color: token(color.muted);
@@ -154,10 +185,12 @@ Label { font-family: system-ui, sans-serif; }
   min-width: 64;
 }
 
-/* ── Left Sidebar Navigation (264px rail matching prototype) ─────────────── */
+/* ── Left Sidebar Navigation (248px shell 外壳，与顶栏同色一体) ───────────── */
+/* 侧栏 Frame 不自带边框：右边线只留 splitter 1px，顶线只留顶栏下边线，
+   三区交界直角相接，不叠双线、无圆角切口 */
 .sidebar-frame {
   padding: 0;
-  background: token(color.surface);
+  background: token(color.shell);
   border-color: none;
   border-width: 0;
   corner-radius: 0;
@@ -166,25 +199,28 @@ Label { font-family: system-ui, sans-serif; }
   padding: 0;
   spacing: 0;
   horizontal-scroll: false;
-  background: token(color.surface);
+  background: token(color.shell);
   border-color: none;
   border-width: 0;
+  corner-radius: 0;
 }
 .sidebar {
-  padding: 14 12;
-  spacing: 4;
-  background: token(color.surface);
+  padding: 12 8;
+  spacing: 2;
+  background: token(color.shell);
   border-color: none;
+  border-width: 0;
+  corner-radius: 0;
 }
 .sidebar-collapse {
   min-width: 176;
-  header-height: 30;
-  header-padding: 6 10;
+  header-height: 28;
+  header-padding: 5 8;
   body-padding: 3 0;
-  background: token(color.surface);
-  header-background: token(color.surface);
-  header-hover-background: token(color.elevated);
-  body-background: token(color.surface);
+  background: token(color.shell);
+  header-background: token(color.shell);
+  header-hover-background: token(color.field);
+  body-background: token(color.shell);
   border-color: token(color.border);
   border-width: 0;
   corner-radius: 6;
@@ -192,41 +228,41 @@ Label { font-family: system-ui, sans-serif; }
   extra-color: token(color.muted);
   arrow-color: token(color.muted);
   focus-color: token(color.accent);
-  arrow-size: 10;
+  arrow-size: 9;
   arrow-gap: 6;
   font-size: 11;
   extra-font-size: 10;
 }
-.nav-group { padding: 0; spacing: 2; background: token(color.surface); border-color: none; }
+.nav-group { padding: 0; spacing: 2; background: token(color.shell); border-color: none; }
 .nav-item-btn {
-  height: 34;
-  padding: 6 14;
+  height: 32;
+  padding: 5 18;
   text-align: left;
-  background: token(color.surface);
-  hover-background: token(color.elevated);
+  background: token(color.shell);
+  hover-background: token(color.field);
   hover-color: token(color.text);
   color: token(color.muted);
   border-color: none;
   border-width: 0;
-  corner-radius: 6;
+  corner-radius: 8;
   font-size: 13;
   font-weight: 400;
 }
 .nav-item-planned {
-  height: 30;
-  padding: 5 14;
+  height: 32;
+  padding: 5 18;
   text-align: left;
-  background: token(color.surface);
+  background: token(color.shell);
   color: token(color.muted);
   border-color: none;
   border-width: 0;
-  corner-radius: 6;
+  corner-radius: 8;
   font-size: 12;
 }
 .sidebar-footer {
-  padding: 10 10;
+  padding: 10 8;
   spacing: 3;
-  background: token(color.surface);
+  background: token(color.shell);
   border-color: none;
 }
 .sidebar-footer-text {
@@ -262,18 +298,21 @@ Label { font-family: system-ui, sans-serif; }
   background: token(color.canvas);
   border-color: none;
   border-width: 0;
+  corner-radius: 0;
 }
 .page {
-  padding: 32 40;
-  spacing: 22;
+  padding: 36 48;
+  spacing: 16;
   background: token(color.canvas);
   border-color: none;
+  border-width: 0;
+  corner-radius: 0;
 }
 
 /* ── Breadcrumb, PageHeader & Meta Chips ─────────────────────────────────── */
 .page-header { padding: 0; spacing: 10; background: token(color.canvas); border-color: none; }
 .title-row { padding: 0; spacing: 12; background: token(color.canvas); border-color: none; }
-.page-title-zh { color: token(color.text); font-size: 30; font-weight: 700; padding: 0; }
+.page-title-zh { color: token(color.text); font-size: 28; font-weight: 700; padding: 0; }
 .page-title-en { color: token(color.muted); font-size: 17; font-weight: 500; font-family: monospace; padding: 5 0; }
 .status-pill-ready {
   color: token(color.success);
@@ -301,10 +340,14 @@ Label { font-family: system-ui, sans-serif; }
   background: token(color.surface);
   border-color: token(color.border);
   border-width: 1;
-  corner-radius: 10;
+  corner-radius: 14;
+  shadow-color: token(shadow.card-color);
+  shadow-offset: token(shadow.card-offset);
+  shadow-blur: token(shadow.card-blur);
+  shadow-spread: 0;
 }
-.when-to-use-body { padding: 16 20; spacing: 6; background: token(color.surface); border-color: none; }
-.section-heading { color: token(color.text); font-size: 19; font-weight: 700; padding: 6 0; }
+.when-to-use-body { padding: 18 16; spacing: 6; background: token(color.surface); border-color: none; }
+.section-heading { color: token(color.text); font-size: 17; font-weight: 700; padding: 6 0; }
 .section-desc { color: token(color.muted); font-size: 13; padding: 2 0; }
 .body-text { color: token(color.text); font-size: 13; padding: 2 0; }
 .muted-text { color: token(color.muted); font-size: 12; padding: 1 0; }
@@ -356,27 +399,27 @@ Label { font-family: system-ui, sans-serif; }
   background: token(color.surface);
   border-color: token(color.border);
   border-width: 1;
-  corner-radius: 12;
-  shadow-color: #00000040;
-  shadow-offset: 0 2;
-  shadow-blur: 10;
+  corner-radius: 14;
+  shadow-color: token(shadow.card-color);
+  shadow-offset: token(shadow.card-offset);
+  shadow-blur: token(shadow.card-blur);
   shadow-spread: 0;
 }
-.hero-plot-inner { padding: 16 20; spacing: 12; background: token(color.surface); border-color: none; }
+.hero-plot-inner { padding: 18 16; spacing: 12; background: token(color.surface); border-color: none; }
 .overview-grid { padding: 0; spacing: 16 16; }
 .overview-card {
   padding: 0;
   background: token(color.surface);
   border-color: token(color.border);
   border-width: 1;
-  corner-radius: 12;
-  shadow-color: #00000033;
-  shadow-offset: 0 2;
-  shadow-blur: 8;
+  corner-radius: 14;
+  shadow-color: token(shadow.card-color);
+  shadow-offset: token(shadow.card-offset);
+  shadow-blur: token(shadow.card-blur);
   shadow-spread: 0;
 }
 .overview-card-box { width: 256; }
-.overview-card-body { padding: 18 18; spacing: 6; background: token(color.surface); border-color: none; }
+.overview-card-body { padding: 18 16; spacing: 6; background: token(color.surface); border-color: none; }
 .overview-card-title { color: token(color.text); font-size: 15; font-weight: 600; padding: 0; }
 .principle-box { width: 252; }
 .principle-icon-box {
@@ -390,36 +433,37 @@ Label { font-family: system-ui, sans-serif; }
 
 /* ── DemoCard (flush stage on top, crisp info footer below — NO nested box!) ─ */
 .demo-grid { padding: 0; spacing: 20 20; }
-.demo-card-wrap { width: 516; }
-.demo-card-wide { width: 1052; }
+/* 流式宽：两列各占约一半减间距，1180 窗宽（内容约 836）仍两列不裁切 */
+.demo-card-wrap { slot-width: 48.5%; }
+.demo-card-wide { slot-width: 100%; }
 .demo-card {
   padding: 0;
   background: token(color.surface);
   border-color: token(color.border);
   border-width: 1;
-  corner-radius: 12;
-  shadow-color: #00000038;
-  shadow-offset: 0 2;
-  shadow-blur: 10;
+  corner-radius: 14;
+  shadow-color: token(shadow.card-color);
+  shadow-offset: token(shadow.card-offset);
+  shadow-blur: token(shadow.card-blur);
   shadow-spread: 0;
 }
-.demo-card-inner { padding: 0; spacing: 0; background: token(color.surface); border-color: none; }
+.demo-card-inner { padding: 0 16 16 16; spacing: 0; background: token(color.surface); border-color: none; }
 .demo-card-info { padding: 0; spacing: 0; background: token(color.surface); border-color: none; }
-.demo-card-header { padding: 16 20; spacing: 6; background: token(color.surface); border-color: none; }
+.demo-card-header { padding: 16 0; spacing: 6; background: token(color.surface); border-color: none; }
 .demo-card-title { color: token(color.text); font-size: 14; font-weight: 600; padding: 0; }
 .demo-card-desc { color: token(color.muted); font-size: 12; padding: 0; }
 .demo-stage {
-  padding: 26 24;
+  padding: 24 16;
   spacing: 14;
   background: token(color.field);
   border-color: none;
   border-width: 0;
-  corner-radius: 0;
+  corner-radius: 10;
 }
 .demo-row { padding: 0; spacing: 10; background: token(color.field); border-color: none; }
 .demo-col { padding: 0; spacing: 8; background: token(color.field); border-color: none; }
 .demo-wrap { padding: 0; spacing: 10 10; }
-.demo-footer { padding: 12 20; spacing: 12; background: token(color.surface); border-color: none; }
+.demo-footer { padding: 12 0; spacing: 12; background: token(color.surface); border-color: none; }
 .demo-state-readout { color: token(color.accent); font-size: 12; font-weight: 600; font-family: monospace; padding: 4 0; }
 
 /* ── Desmos-Style Plot Workbench ─────────────────────────────────────────── */
@@ -427,7 +471,7 @@ Label { font-family: system-ui, sans-serif; }
 .plot-workbench { padding: 0; spacing: 0; background: token(color.surface); border-color: none; }
 .plot-panel {
   width: 316;
-  padding: 20 20;
+  padding: 20 16;
   spacing: 14;
   background: token(color.field);
   border-color: none;
@@ -448,14 +492,16 @@ Label { font-family: system-ui, sans-serif; }
 .plot-stat-line { padding: 0; spacing: 8; background: token(color.field); border-color: none; }
 .plot-stat-key { color: token(color.muted); font-size: 12; min-width: 84; }
 .plot-stat-val { color: token(color.text); font-size: 12; font-weight: 600; font-family: monospace; }
-.plot-canvas-wrap { padding: 14 14; background: token(color.surface); border-color: none; }
+.plot-canvas-wrap { padding: 14 16; background: token(color.surface); border-color: none; }
 
 /* ── Code Drawer (XML / Rust Dual-Tab inside Collapse) ───────────────────── */
+/* 代码展开条：左右 inset 16 与卡片内边距对齐，圆角 8，elevated tint 与卡面区分 */
 .code-collapse {
-  min-width: 476;
-  header-height: 32;
-  header-padding: 5 12;
-  body-padding: 8 10;
+  slot-width: 100%;
+  min-width: 0;
+  header-height: 34;
+  header-padding: 6 12;
+  body-padding: 10 12;
   background: token(color.elevated);
   header-background: token(color.elevated);
   header-hover-background: token(color.field);
@@ -474,7 +520,7 @@ Label { font-family: system-ui, sans-serif; }
 }
 .code-tabs {
   outer-padding: 0;
-  content-padding: 10;
+  content-padding: 10 12;
   tab-padding: 4 12;
   tab-spacing: 4;
   tab-min-width: 68;
@@ -497,7 +543,7 @@ Label { font-family: system-ui, sans-serif; }
   border-color: none;
   font-size: 12;
   font-family: monospace;
-  padding: 10 14;
+  padding: 10 12;
 }
 
 /* ── Design Language Token Swatches & Elevation Cards ────────────────────── */
@@ -507,16 +553,16 @@ Label { font-family: system-ui, sans-serif; }
   background: token(color.surface);
   border-color: token(color.border);
   border-width: 1;
-  corner-radius: 10;
-  shadow-color: #0000002E;
-  shadow-offset: 0 2;
-  shadow-blur: 6;
+  corner-radius: 14;
+  shadow-color: token(shadow.card-color);
+  shadow-offset: token(shadow.card-offset);
+  shadow-blur: token(shadow.card-blur);
   shadow-spread: 0;
 }
 .swatch-col { padding: 0; spacing: 0; background: token(color.surface); border-color: none; }
 .swatch-color-bar { padding: 0; border-color: none; border-width: 0; corner-radius: 0; }
 .swatch-bar-label { min-width: 248; min-height: 64; padding: 0; background: none; border-color: none; border-width: 0; }
-.swatch-meta { padding: 12 14; spacing: 3; background: token(color.surface); border-color: none; }
+.swatch-meta { padding: 12 16; spacing: 3; background: token(color.surface); border-color: none; }
 .swatch-canvas { background: token(color.canvas); }
 .swatch-surface { background: token(color.surface); }
 .swatch-elevated { background: token(color.elevated); }
@@ -526,18 +572,18 @@ Label { font-family: system-ui, sans-serif; }
 .swatch-warning { background: token(color.warning); }
 .swatch-danger { background: token(color.danger); }
 .elevation-card-wrap { width: 248; }
-.elevation-0 { padding: 18 18; spacing: 6; background: token(color.canvas); border-color: token(color.border); border-width: 1; corner-radius: 12; }
-.elevation-1 { padding: 18 18; spacing: 6; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 12; shadow-color: #00000030; shadow-offset: 0 1; shadow-blur: 4; shadow-spread: 0; }
-.elevation-2 { padding: 18 18; spacing: 6; background: token(color.elevated); border-color: token(color.border); border-width: 1; corner-radius: 12; shadow-color: #00000040; shadow-offset: 0 4; shadow-blur: 14; shadow-spread: 0; }
-.elevation-3 { padding: 18 18; spacing: 6; background: token(color.surface); border-color: token(color.accent); border-width: 1; corner-radius: 12; shadow-color: #00000055; shadow-offset: 0 10; shadow-blur: 28; shadow-spread: 0; }
+.elevation-0 { padding: 18 16; spacing: 6; background: token(color.canvas); border-color: token(color.border); border-width: 1; corner-radius: 14; }
+.elevation-1 { padding: 18 16; spacing: 6; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 14; shadow-color: token(shadow.card-color); shadow-offset: token(shadow.card-offset); shadow-blur: token(shadow.card-blur); shadow-spread: 0; }
+.elevation-2 { padding: 18 16; spacing: 6; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 14; shadow-color: token(shadow.popup-color); shadow-offset: token(shadow.popup-offset); shadow-blur: token(shadow.popup-blur); shadow-spread: 0; }
+.elevation-3 { padding: 18 16; spacing: 6; background: token(color.surface); border-color: token(color.accent); border-width: 1; corner-radius: 14; shadow-color: token(shadow.window-color); shadow-offset: token(shadow.window-offset); shadow-blur: token(shadow.window-blur); shadow-spread: 0; }
 .token-mono { color: token(color.muted); font-size: 11; font-family: monospace; padding: 0; }
 
 /* ── Icon Gallery ────────────────────────────────────────────────────────── */
 .icon-gallery-header { padding: 6 0; spacing: 10; background: token(color.canvas); border-color: none; }
 .icon-toolbar { padding: 0; spacing: 16; background: token(color.canvas); border-color: none; }
 .icon-categories-stack { padding: 0; spacing: 20; background: token(color.canvas); border-color: none; }
-.icon-cat-header { padding: 14 20; spacing: 8; background: token(color.surface); border-color: none; }
-.icon-wrap-grid { padding: 18 20; spacing: 12 12; }
+.icon-cat-header { padding: 14 0; spacing: 8; background: token(color.surface); border-color: none; }
+.icon-wrap-grid { padding: 18 0; spacing: 12 12; }
 .icon-tile-wrap { width: 112; }
 .icon-tile {
   padding: 12 8;
@@ -589,13 +635,13 @@ Label { font-family: system-ui, sans-serif; }
   background: token(color.surface);
   border-color: token(color.border);
   border-width: 1;
-  corner-radius: 12;
-  shadow-color: #00000033;
-  shadow-offset: 0 2;
-  shadow-blur: 8;
+  corner-radius: 14;
+  shadow-color: token(shadow.card-color);
+  shadow-offset: token(shadow.card-offset);
+  shadow-blur: token(shadow.card-blur);
   shadow-spread: 0;
 }
-.api-body { padding: 18 20; spacing: 10; background: token(color.surface); border-color: none; }
+.api-body { padding: 18 16; spacing: 10; background: token(color.surface); border-color: none; }
 .prev-next-bar { padding: 14 0; spacing: 14; background: token(color.canvas); border-color: none; }
 
 /* ── Overlays: Message & Modal ───────────────────────────────────────────── */
@@ -622,9 +668,9 @@ Label { font-family: system-ui, sans-serif; }
   border-color: token(color.border);
   border-width: 1;
   corner-radius: 14;
-  shadow-color: #00000066;
-  shadow-offset: 0 18;
-  shadow-blur: 48;
+  shadow-color: token(shadow.window-color);
+  shadow-offset: token(shadow.window-offset);
+  shadow-blur: token(shadow.window-blur);
   shadow-spread: 0;
 }
 .modal-body { padding: 22 24; spacing: 14; background: token(color.surface); border-color: none; }
@@ -634,7 +680,7 @@ Label { font-family: system-ui, sans-serif; }
 .modal-close-btn { height: 28; padding: 2 10; color: token(color.muted); hover-color: token(color.text); hover-background: token(color.elevated); corner-radius: 6; }
 .modal-warn-icon { size: 20; color: token(color.warning); }
 .modal-footer { padding: 4 0; spacing: 10; background: token(color.surface); border-color: none; }
-.viewport-empty-hud { padding: 14 18; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 10; shadow-color: #00000044; shadow-offset: 0 6; shadow-blur: 18; shadow-spread: 0; }
+.viewport-empty-hud { padding: 14 18; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 10; shadow-color: token(shadow.popup-color); shadow-offset: token(shadow.popup-offset); shadow-blur: token(shadow.popup-blur); shadow-spread: 0; }
 .viewport-empty-hud-body { padding: 0; spacing: 6; background: token(color.surface); border-color: none; }
 .viewport-empty-hud-title-row { padding: 0; spacing: 8; background: token(color.surface); border-color: none; }
 
@@ -655,24 +701,24 @@ Label { font-family: system-ui, sans-serif; }
 .demo-dock-pane { padding: 10 12; background: token(color.surface); border-color: none; border-width: 0; corner-radius: 6; }
 .demo-dock-center { padding: 12 14; background: token(color.field); border-color: none; border-width: 0; corner-radius: 6; }
 .demo-grid-cell { padding: 12 14; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 8; }
-.drawer-body { padding: 18 20; spacing: 14; background: token(color.surface); border-color: none; }
+.drawer-body { padding: 18 16; spacing: 14; background: token(color.surface); border-color: none; }
 /* 浮动 Window 内容：直接排在窗口表面上，不自带背景／边框／内边距（留边由 Window content_padding 给） */
 .window-body { padding: 0; spacing: 12; background: none; border-color: none; }
 .window-row { padding: 0; spacing: 10; background: none; border-color: none; }
 .window-label { color: token(color.muted); font-size: 12; min-width: 64; }
 .window-slider { width: 196; }
 .window-divider { width: 328; }
-.code-box { padding: 12 14; background: token(color.field); border-color: token(color.border); border-width: 1; corner-radius: 8; }
+.code-box { padding: 12 16; background: token(color.field); border-color: token(color.border); border-width: 1; corner-radius: 8; }
 .code-text { font-size: 12; font-family: monospace; color: token(color.text); }
 
 /* ── BorderBeam Sample Host Cards (visible border matching ui_showcase) ──── */
-.beam-host { padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 10; }
+.beam-host { padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 14; }
 .beam-host-sm { padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 8; }
 .beam-host-w2 { padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 2; corner-radius: 8; }
 .beam-host-w4 { padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 4; corner-radius: 8; }
 .beam-host-r24 { padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 24; }
 .beam-host-sq { padding: 0; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 0; }
-.beam-content { padding: 16 18; spacing: 6; background: none; border-color: none; }
+.beam-content { padding: 18 16; spacing: 6; background: none; border-color: none; }
 
 /* ── Figma 7 Official Effects Workbench (Theme-aware via token(color.*)) ── */
 .fx-app {

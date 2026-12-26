@@ -28,6 +28,7 @@ pub fn sync_theme_tokens(declarative: &mut DeclarativeUi, theme_label: &str, den
     );
     let vm = declarative.view_model_mut();
     vm.insert("tokens.summary".into(), UiValue::Text(summary));
+    vm.insert("tokens.color.shell".into(), UiValue::Text(format_color_hex(p.shell)));
     vm.insert("tokens.color.canvas".into(), UiValue::Text(format_color_hex(p.canvas)));
     vm.insert("tokens.color.surface".into(), UiValue::Text(format_color_hex(p.surface)));
     vm.insert("tokens.color.elevated".into(), UiValue::Text(format_color_hex(p.elevated)));

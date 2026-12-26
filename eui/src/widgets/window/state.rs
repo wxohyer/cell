@@ -244,12 +244,7 @@ impl WindowStyle {
             border_color: with_alpha(palette.border, 179),
             border_width: 1.0,
             corner_radii: CornerRadii::same(CORNER_RADIUS),
-            shadow: Some(Shadow {
-                offset: Vec2::new(0.0, 12.0),
-                spread: 0.0,
-                blur: 32.0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 46),
-            }),
+            shadow: Some(theme.shadow(crate::ShadowLevel::Window)),
             title_bar_color: palette.surface,
             title_text_color: palette.text,
             title_font_size: 13.0,

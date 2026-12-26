@@ -24,6 +24,20 @@ pub enum ThemeDensity {
     Comfortable,
 }
 
+/// 浮层阴影层级。所有浮窗类控件的默认阴影只引用档位，不写死数值；
+/// 档位数值见 `Theme::shadow` 与 eui/docs/theme.md 的浮层阴影规范。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ShadowLevel {
+    /// 静态卡片（Panel/Frame group 类）：极轻，只托起不抢戏。
+    Card,
+    /// L1 提示层：Tooltip。
+    Tooltip,
+    /// L2 弹出层：Popover、菜单、右键菜单及各类下拉弹层。
+    Popup,
+    /// L3 窗口层：Window、Modal、Drawer（Drawer 只借 alpha/blur，方向按贴边）。
+    Window,
+}
+
 /// 组件稀疏样式补丁中的一个字段。
 ///
 /// `Inherited` 跟随当前主题；`Override` 在切换主题时保留显式 Rust 或声明式值。
@@ -87,6 +101,8 @@ pub fn color_from_srgb_rgba(red: u8, green: u8, blue: u8, alpha: u8) -> Color32 
 /// 作者侧语义颜色定义，保留 sRGB 字节供完整主题校验与解析。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ThemePaletteDefinition {
+    /// 应用外壳（顶栏／侧栏）底色，与舞台 canvas、卡片 surface 拉开明度档。
+    pub shell: SrgbColor,
     pub canvas: SrgbColor,
     pub surface: SrgbColor,
     pub elevated: SrgbColor,
@@ -105,6 +121,7 @@ impl ThemePaletteDefinition {
     /// 将作者 sRGB 字节转换为语义颜色值，保持到 GPU 上传边界才线性化。
     pub fn resolve(self) -> ThemePalette {
         ThemePalette {
+            shell: self.shell.resolve(),
             canvas: self.canvas.resolve(),
             surface: self.surface.resolve(),
             elevated: self.elevated.resolve(),
@@ -124,6 +141,7 @@ impl ThemePaletteDefinition {
 /// 控件共享的语义颜色。控件按颜色角色取值，不内嵌产品专用颜色常量。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThemePalette {
+    pub shell: Color32,
     pub canvas: Color32,
     pub surface: Color32,
     pub elevated: Color32,
@@ -269,6 +287,7 @@ impl ThemeDefinition {
             mode: ThemeMode::Dark,
             density: ThemeDensity::Compact,
             palette: ThemePaletteDefinition {
+                shell: SrgbColor::rgb(0x27, 0x2f, 0x3e),
                 canvas: SrgbColor::rgb(0x15, 0x18, 0x1e),
                 surface: SrgbColor::rgb(0x21, 0x25, 0x2c),
                 elevated: SrgbColor::rgb(0x2d, 0x33, 0x3d),
@@ -294,6 +313,7 @@ impl ThemeDefinition {
             mode: ThemeMode::Light,
             density: ThemeDensity::Compact,
             palette: ThemePaletteDefinition {
+                shell: SrgbColor::rgb(0xd9, 0xe2, 0xef),
                 canvas: SrgbColor::rgb(0xed, 0xf1, 0xf6),
                 surface: SrgbColor::rgb(0xff, 0xff, 0xff),
                 elevated: SrgbColor::rgb(0xe5, 0xeb, 0xf3),
@@ -400,6 +420,35 @@ impl Theme {
         FrameTheme::from_theme(self.mode, self.palette)
     }
 
+    /// 浮层阴影规范的唯一数值来源：同档一致、跨档可辨。
+    /// 浅色阴影带冷色调（#1C2940 系）避免发灰；深色用纯黑更高 alpha
+    /// 才能在暗底上读出层级。Window 档锚定浮动窗口定版值（46/32）。
+    pub fn shadow(&self, level: ShadowLevel) -> Shadow {
+        Self::shadow_for(self.mode, level)
+    }
+
+    /// 按模式取档位阴影，供只有 mode/palette 的派生路径使用。
+    pub fn shadow_for(mode: ThemeMode, level: ShadowLevel) -> Shadow {
+        let (offset_y, blur, light_alpha, dark_alpha) = match level {
+            ShadowLevel::Card => (4.0, 16.0, 26, 56),
+            ShadowLevel::Tooltip => (3.0, 12.0, 30, 64),
+            ShadowLevel::Popup => (6.0, 24.0, 40, 84),
+            ShadowLevel::Window => (12.0, 32.0, 46, 96),
+        };
+        let color = match mode {
+            ThemeMode::Light => {
+                Color32::from_rgba_unmultiplied(0x1C, 0x29, 0x40, light_alpha)
+            }
+            ThemeMode::Dark => Color32::from_rgba_unmultiplied(0, 0, 0, dark_alpha),
+        };
+        Shadow {
+            offset: Vec2::new(0.0, offset_y),
+            spread: 0.0,
+            blur,
+            color,
+        }
+    }
+
     /// 校验所有运行时主题必须满足的不变量。
     pub fn validate(&self) -> Result<(), ThemeValidationError> {
         let positive = [
@@ -503,6 +552,7 @@ impl Theme {
         }
 
         for (role, color) in [
+            ("shell", self.palette.shell),
             ("canvas", self.palette.canvas),
             ("surface", self.palette.surface),
             ("elevated", self.palette.elevated),
@@ -573,6 +623,7 @@ impl eui_declarative::ThemeTokenResolver for Theme {
     fn resolve_token(&self, name: &str) -> Result<String, eui_declarative::DeclarativeError> {
         let palette = self.palette;
         let color = match name {
+            "color.shell" => Some(palette.shell),
             "color.canvas" => Some(palette.canvas),
             "color.surface" => Some(palette.surface),
             "color.elevated" => Some(palette.elevated),
@@ -585,6 +636,10 @@ impl eui_declarative::ThemeTokenResolver for Theme {
             "color.success" => Some(palette.success),
             "color.warning" => Some(palette.warning),
             "color.danger" => Some(palette.danger),
+            "shadow.card-color" => Some(self.shadow(ShadowLevel::Card).color),
+            "shadow.tooltip-color" => Some(self.shadow(ShadowLevel::Tooltip).color),
+            "shadow.popup-color" => Some(self.shadow(ShadowLevel::Popup).color),
+            "shadow.window-color" => Some(self.shadow(ShadowLevel::Window).color),
             _ => None,
         };
         if let Some(color) = color {
@@ -595,6 +650,17 @@ impl eui_declarative::ThemeTokenResolver for Theme {
                 format!("#{red:02X}{green:02X}{blue:02X}{alpha:02X}")
             });
         }
+        let offset = match name {
+            "shadow.card-offset" => Some(ShadowLevel::Card),
+            "shadow.tooltip-offset" => Some(ShadowLevel::Tooltip),
+            "shadow.popup-offset" => Some(ShadowLevel::Popup),
+            "shadow.window-offset" => Some(ShadowLevel::Window),
+            _ => None,
+        };
+        if let Some(level) = offset {
+            let shadow = self.shadow(level);
+            return Ok(format!("{} {}", shadow.offset.x, shadow.offset.y));
+        }
         let number = match name {
             "metric.control-height-compact" => Some(self.metrics.control_height_compact),
             "metric.control-height" => Some(self.metrics.control_height),
@@ -604,6 +670,10 @@ impl eui_declarative::ThemeTokenResolver for Theme {
             "metric.focus-ring-width" => Some(self.metrics.focus_ring_width),
             "metric.focus-ring-gap" => Some(self.metrics.focus_ring_gap),
             "metric.spacing" => Some(self.metrics.spacing),
+            "shadow.card-blur" => Some(self.shadow(ShadowLevel::Card).blur),
+            "shadow.tooltip-blur" => Some(self.shadow(ShadowLevel::Tooltip).blur),
+            "shadow.popup-blur" => Some(self.shadow(ShadowLevel::Popup).blur),
+            "shadow.window-blur" => Some(self.shadow(ShadowLevel::Window).blur),
             "typography.text-size" => Some(self.typography.text.font_size),
             "typography.text-line-height" => Some(self.typography.text.line_height),
             "typography.paragraph-size" => Some(self.typography.paragraph.font_size),
@@ -662,35 +732,23 @@ pub struct FrameTheme {
 impl FrameTheme {
     /// 从主题模式和语义配色派生各 Frame 角色预设，不保留另一份独立主题权威。
     pub fn from_theme(mode: ThemeMode, palette: ThemePalette) -> Self {
-        let shadow = if mode == ThemeMode::Dark {
-            Shadow {
-                offset: Vec2::new(0.0, 8.0),
-                spread: 2.0,
-                blur: 24.0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 150),
-            }
-        } else {
-            Shadow {
-                offset: Vec2::new(0.0, 6.0),
-                spread: 1.0,
-                blur: 18.0,
-                color: Color32::from_rgba_unmultiplied(35, 50, 65, 45),
-            }
-        };
+        let shadow = Theme::shadow_for(mode, ShadowLevel::Window);
         Self {
             spacing: Spacing::default(),
             visuals: Visuals {
                 none: FrameVisuals::none(),
+                // group 是布局内分组：靠边框分界，不带阴影，避免嵌套时层层投影。
                 group: FrameVisuals {
                     fill: Some(palette.surface),
                     stroke: Some(Stroke::new(1.0, palette.border)),
-                    rounding: CornerRadii::same(6.0),
+                    rounding: CornerRadii::same(8.0),
                     shadow: Shadow::NONE,
                 },
+                // window 与浮动 Window 同档：单表面 surface、圆角 12、L3 阴影。
                 window: FrameVisuals {
-                    fill: Some(palette.elevated),
+                    fill: Some(palette.surface),
                     stroke: Some(Stroke::new(1.0, palette.border)),
-                    rounding: CornerRadii::same(10.0),
+                    rounding: CornerRadii::same(12.0),
                     shadow,
                 },
                 canvas: FrameVisuals {
@@ -754,13 +812,8 @@ impl Default for Visuals {
                     1.0,
                     Color32::from_rgba_unmultiplied(255, 255, 255, 45),
                 )),
-                rounding: CornerRadii::same(6.0),
-                shadow: Shadow {
-                    offset: Vec2::new(6.0, 6.0),
-                    spread: 6.0,
-                    blur: 18.0,
-                    color: Color32::from_rgba_unmultiplied(0, 0, 0, 160),
-                },
+                rounding: CornerRadii::same(12.0),
+                shadow: Theme::dark().shadow(ShadowLevel::Window),
             },
             canvas: FrameVisuals {
                 fill: Some(Color32::from_rgb(20, 22, 26)),
@@ -925,6 +978,7 @@ mod tests {
         use eui_declarative::{DefaultThemeTokens, ThemeTokenResolver};
         let theme = Theme::default();
         for name in [
+            "color.shell",
             "color.canvas",
             "color.surface",
             "color.elevated",
@@ -954,6 +1008,18 @@ mod tests {
             "typography.title-3-size",
             "typography.title-4-size",
             "typography.title-5-size",
+            "shadow.card-color",
+            "shadow.card-blur",
+            "shadow.card-offset",
+            "shadow.tooltip-color",
+            "shadow.tooltip-blur",
+            "shadow.tooltip-offset",
+            "shadow.popup-color",
+            "shadow.popup-blur",
+            "shadow.popup-offset",
+            "shadow.window-color",
+            "shadow.window-blur",
+            "shadow.window-offset",
         ] {
             assert_eq!(
                 theme.resolve_token(name).unwrap(),

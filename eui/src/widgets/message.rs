@@ -918,12 +918,7 @@ impl MessageStyle {
             border_color: palette.border,
             border_width: 1.0,
             corner_radii: CornerRadii::same(theme.metrics.overlay_corner_radius),
-            shadow: Shadow {
-                offset: Vec2::new(0.0, 6.0),
-                spread: 0.0,
-                blur: 18.0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 96),
-            },
+            shadow: theme.shadow(crate::ShadowLevel::Popup),
             icon_size: 18.0,
             icon_font_size: 12.0,
             icon_gap: 10.0,

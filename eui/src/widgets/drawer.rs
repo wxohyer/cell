@@ -103,11 +103,10 @@ impl DrawerStyle {
             close_size: 32.0,
             close_icon_size: 12.0,
             corner_radii: CornerRadii::ZERO,
+            // L3 窗口档的 alpha/blur，方向朝贴边反侧（默认右抽屉向左投）。
             shadow: Some(Shadow {
-                offset: Vec2::new(-4.0, 0.0),
-                spread: 0.0,
-                blur: 18.0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 48),
+                offset: Vec2::new(-8.0, 0.0),
+                ..theme.shadow(crate::ShadowLevel::Window)
             }),
         }
     }

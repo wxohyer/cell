@@ -148,10 +148,12 @@ impl Frame {
             FrameRole::Surface => Self::none()
                 .with_fill(theme.palette.surface)
                 .with_rounding(theme.metrics.corner_radius),
+            // elevated 是弹出面板预设：单表面 + 发丝边框 + L2 阴影。
             FrameRole::Elevated => Self::none()
-                .with_fill(theme.palette.elevated)
+                .with_fill(theme.palette.surface)
                 .with_stroke(Stroke::new(1.0, theme.palette.border))
-                .with_rounding(theme.metrics.overlay_corner_radius),
+                .with_rounding(theme.metrics.overlay_corner_radius)
+                .with_shadow(theme.shadow(crate::ShadowLevel::Popup)),
         }
     }
 

@@ -722,6 +722,126 @@ fn recipes_quickstart_full_e2e_replay() {
         replayed_keys.insert("event_handler_and_graph_actions".into());
     }
 
+    // 8b. Replay `select_zero_guard`, `ui_style_class_switching`, `ui_edit_confirmed_coupled_sliders`,
+    //     `ui_property_binding`, and `plot_dynamic_annotations` E2E!
+    for key in [
+        "select_zero_guard",
+        "ui_style_class_switching",
+        "plot_dynamic_annotations",
+    ] {
+        let recipe = &recipes[key];
+        let mut args = replace_placeholders(
+            &recipe["arguments"],
+            &[
+                ("asset:<uuid>", &ui_asset),
+                (sample_doc, &ui_doc_uuid),
+                ("bpdefinition:<def-uuid>", &def_id),
+                ("bpgraph:<graph-uuid>", &handler_graph_id),
+            ],
+        );
+        args["expected_revision"] = json!(project_rev);
+        let res = call_tool_ok(&mut rw, recipe["tool"].as_str().unwrap(), args);
+        project_rev = res["project_revision"].as_u64().unwrap();
+        if let Some(drev) = res["document_revision_after"].as_u64() {
+            doc_rev = drev;
+        }
+        replayed_keys.insert(key.into());
+    }
+    {
+        let recipe = &recipes["ui_edit_confirmed_coupled_sliders"];
+        let mut args = replace_placeholders(
+            &recipe["arguments"],
+            &[
+                ("asset:<uuid>", &ui_asset),
+                (sample_doc, &ui_doc_uuid),
+                ("uinode:<slider-uuid>", slider_node_id),
+            ],
+        );
+        args["expected_revision"] = json!(project_rev);
+        args["command_id"] = json!(format!("projectcmd:{}", uuid::Uuid::new_v4()));
+        args["command"]["request"]["request_id"] = json!(format!("semreq:{}", uuid::Uuid::new_v4()));
+        args["command"]["request"]["expected_revision"] = json!(doc_rev);
+        let res = call_tool_ok(&mut rw, recipe["tool"].as_str().unwrap(), args);
+        project_rev = res["project_revision"].as_u64().unwrap();
+        replayed_keys.insert("ui_edit_confirmed_coupled_sliders".into());
+    }
+    {
+        // Create a zero-arg pure function for the `bind_class_fn` step of `ui_property_binding`
+        let zero_arg_fn_res = call_tool_ok(
+            &mut rw,
+            "command.batch",
+            json!({
+                "expected_revision": project_rev,
+                "steps": [{
+                    "id": "zero_arg_fn",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": ui_asset,
+                        "request": {
+                            "target": def_ref,
+                            "operation": "behavior.function_create",
+                            "arguments": {
+                                "behavior.name": {"kind": "text", "value": "badge_cls_fn"},
+                                "behavior.inputs": {"kind": "list", "value": []},
+                                "behavior.outputs": {"kind": "list", "value": [{
+                                    "kind": "object",
+                                    "value": {
+                                        "behavior.name": {"kind": "text", "value": "cls"},
+                                        "behavior.type": {"kind": "text", "value": "string"}
+                                    }
+                                }]},
+                                "behavior.pure": {"kind": "boolean", "value": true}
+                            }
+                        }
+                    }
+                }]
+            }),
+        );
+        project_rev = zero_arg_fn_res["project_revision"].as_u64().unwrap();
+        let zero_fn_ref = zero_arg_fn_res["outputs"]["zero_arg_fn"]["created_by_kind"]
+            ["blueprint.interface"][0]["ref"]
+            .clone();
+        let zero_fn_id = zero_fn_ref["identity"]["path"]
+            .as_str()
+            .unwrap()
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .to_owned();
+        let fn_q = call_tool_ok(
+            &mut rw,
+            "agent.query",
+            json!({
+                "asset": ui_asset,
+                "query": {"scope": zero_fn_ref, "kinds": ["blueprint.interface"], "include_descendants": false, "cursor": null, "limit": 8},
+                "projection": {"properties": null, "max_bytes": 131072}
+            }),
+        );
+        let zero_out_port = fn_q["nodes"][0]["properties"]["behavior.public_signature"]["value"]
+            ["value"]["behavior.outputs"]["value"][0]["value"]["behavior.id"]["value"]
+            .as_str()
+            .unwrap_or_else(|| panic!("zero-arg pure fn output port missing in: {fn_q}"))
+            .to_owned();
+
+        let recipe = &recipes["ui_property_binding"];
+        let mut args = replace_placeholders(
+            &recipe["arguments"],
+            &[
+                ("asset:<uuid>", &ui_asset),
+                (sample_doc, &ui_doc_uuid),
+                ("uinode:<label-uuid>", label_node_id),
+                ("uinode:<badge-uuid>", label_node_id),
+                ("bpvariable:<var-uuid>", &var_a_id),
+                ("bpexport:<pure-fn-uuid>", &zero_fn_id),
+                ("bpport:<out-port-uuid>", &zero_out_port),
+            ],
+        );
+        args["expected_revision"] = json!(project_rev);
+        let res = call_tool_ok(&mut rw, recipe["tool"].as_str().unwrap(), args);
+        project_rev = res["project_revision"].as_u64().unwrap();
+        replayed_keys.insert("ui_property_binding".into());
+    }
+
     // 9. Replay `command_batch`
     {
         let recipe = &recipes["command_batch"];

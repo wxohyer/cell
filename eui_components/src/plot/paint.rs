@@ -401,7 +401,7 @@ impl Plot {
                 secondary_width
             });
             let curve = s.display_curve(y_span);
-            if should_emit_area_fill(is_primary, s.line_style, &curve.segments) {
+            if self.show_area_fill && should_emit_area_fill(is_primary, s.line_style, &curve.segments) {
                 // 将所有有效有限点（含 FunctionSampler 视口外裁剪留下的单点）合并为连续的
                 // x 单调填充序列，仅在异侧渐近线跳变或大定义域缺口处断开，彻底消除竖向黑条断缝。
                 for run in unified_area_fill_runs(&curve.segments, rect, self.view) {

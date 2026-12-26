@@ -276,6 +276,7 @@ pub struct Plot {
     corner_radius: f32,
     tick_placement: PlotTickPlacement,
     show_range_pill: bool,
+    show_area_fill: bool,
     dirty: bool,
     drag: Option<Drag>,
     hover: Option<Vec2>,
@@ -314,6 +315,7 @@ impl Plot {
             corner_radius: 14.,
             tick_placement: PlotTickPlacement::default(),
             show_range_pill: true,
+            show_area_fill: true,
             dirty: true,
             drag: None,
             hover: None,
@@ -378,6 +380,15 @@ impl Plot {
     pub fn set_show_range_pill(&mut self, show: bool) {
         if self.show_range_pill != show {
             self.show_range_pill = show;
+            self.dirty = true;
+        }
+    }
+    pub fn show_area_fill(&self) -> bool {
+        self.show_area_fill
+    }
+    pub fn set_show_area_fill(&mut self, show: bool) {
+        if self.show_area_fill != show {
+            self.show_area_fill = show;
             self.dirty = true;
         }
     }

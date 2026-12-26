@@ -2257,6 +2257,7 @@ fn prevalidate_command_batch_steps(steps: &[CommandBatchStep]) -> Result<(), Bri
                         req_obj.insert("dry_run".into(), json!(false));
                     }
                 }
+                normalize_ui_semantic_command_value(&mut probe)?;
             }
             let _: ProjectCommand = serde_json::from_value(probe).map_err(|err| {
                 invalid(format!(

@@ -381,6 +381,11 @@ fn local_mcp_supports_lightweight_agent_query_quickstart_recipes_and_command_id_
         "plot_curve_with_parameters",
         "event_handler_and_graph_actions",
         "headless_ui_preview",
+        "select_zero_guard",
+        "ui_style_class_switching",
+        "ui_edit_confirmed_coupled_sliders",
+        "ui_property_binding",
+        "plot_dynamic_annotations",
     ] {
         assert!(recipes.contains_key(key), "missing recipe {key}");
     }
@@ -390,6 +395,7 @@ fn local_mcp_supports_lightweight_agent_query_quickstart_recipes_and_command_id_
         "variable_initial_value",
         "plot_curve_with_parameters",
         "event_handler_and_graph_actions",
+        "ui_edit_confirmed_coupled_sliders",
     ] {
         let req = &recipes[key]["arguments"]["command"]["request"];
         let parsed: Result<cell_semantics::SemanticActionRequest, _> =

@@ -524,7 +524,37 @@ pub fn blueprint_nodes_catalog_value() -> Value {
                 blueprint_definition::NodeTemplate::FormatText => {
                     entry["config_properties"] = json!(["blueprint.arguments"]);
                     entry["evaluation_note"] = json!(
-                        "Starts with 1 argument pin (`arg0`); set `blueprint.arguments` (1..=8) via blueprint.property_set to add `arg1`..`arg7` in order."
+                        "Starts with 1 argument pin (`arg0`, plus `format` input and `out` output); set `blueprint.arguments` (integer 1..=8) via `blueprint.property_set` to add `arg1`..`arg7` in order. Use `{0}`, `{1}`, ... placeholders in `format`."
+                    );
+                }
+                blueprint_definition::NodeTemplate::Select => {
+                    entry["evaluation_note"] = json!(
+                        "Pure short-circuit ternary: evaluates `condition` first and ONLY evaluates the selected branch (`true_value` or `false_value`). Safe for divide-by-zero / NaN guards without faulting on the unselected branch."
+                    );
+                }
+                blueprint_definition::NodeTemplate::SelectInt => {
+                    entry["evaluation_note"] = json!(
+                        "Pure short-circuit integer switch: evaluates `index` first and ONLY evaluates the matching connected `option_0`..`option_3` (falling back to `default` when out of range or unconnected)."
+                    );
+                }
+                blueprint_definition::NodeTemplate::And => {
+                    entry["evaluation_note"] = json!(
+                        "Pure short-circuit logical AND: evaluates `lhs` first; when `lhs` is false, returns false without evaluating `rhs`."
+                    );
+                }
+                blueprint_definition::NodeTemplate::Or => {
+                    entry["evaluation_note"] = json!(
+                        "Pure short-circuit logical OR: evaluates `lhs` first; when `lhs` is true, returns true without evaluating `rhs`."
+                    );
+                }
+                blueprint_definition::NodeTemplate::NearlyEqual => {
+                    entry["evaluation_note"] = json!(
+                        "Pure float tolerance compare `|lhs - rhs| <= tolerance`. Optional `tolerance` defaults to 1e-4 when left unconnected."
+                    );
+                }
+                blueprint_definition::NodeTemplate::Clamp => {
+                    entry["evaluation_note"] = json!(
+                        "Pure numeric clamp to `[min, max]` (handles swapped bounds safely). Optional `min`/`max` default to 0.0 / 1.0 when left unconnected."
                     );
                 }
                 blueprint_definition::NodeTemplate::GetVariable => {

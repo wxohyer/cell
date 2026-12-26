@@ -3,9 +3,9 @@ name: Rust
 on:
   workflow_dispatch:
   push:
-    branches: ["main"]
+    branches: ["main", "mcp*"]
   pull_request:
-    branches: ["main"]
+    branches: ["main", "mcp*"]
 
 env:
   CARGO_TERM_COLOR: always

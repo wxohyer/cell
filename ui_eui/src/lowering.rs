@@ -576,7 +576,7 @@ pub fn validate_slot_parent(
     if !valid {
         return Err(error(
             "slot",
-            "slot kind or main-axis growth does not match parent contract",
+            "slot kind or main-axis growth does not match parent contract (when grow > 0, main-axis size must be Auto: width=Auto in HBox, height=Auto in VBox)",
         ));
     }
     Ok(())

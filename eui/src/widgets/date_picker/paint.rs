@@ -4,7 +4,7 @@ pub(crate) fn render_date_picker_popup(picker: &DatePicker, renderer: &mut Rende
     if !picker.open {
         return;
     }
-    renderer.draw_rounded_rect(
+    renderer.draw_rounded_rect_with_shadow(
         picker.popup_bounds,
         picker.style.popup_corner_radii,
         Some(picker.style.popup_background),
@@ -12,6 +12,7 @@ pub(crate) fn render_date_picker_popup(picker: &DatePicker, renderer: &mut Rende
             picker.style.popup_border_color,
             picker.style.border_width,
         )),
+        Some(picker.style.popup_shadow),
     );
     draw_centered(
         renderer,

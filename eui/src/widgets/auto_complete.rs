@@ -117,12 +117,7 @@ impl AutoCompleteStyle {
             loading_color: theme.palette.muted,
             font_size: theme.typography.text.font_size,
             secondary_font_size: 11.0,
-            popup_shadow: Shadow {
-                offset: Vec2::new(0.0, 5.0),
-                spread: 0.0,
-                blur: 16.0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 72),
-            },
+            popup_shadow: theme.shadow(crate::ShadowLevel::Popup),
         }
     }
 }

@@ -52,6 +52,18 @@ impl ThemeTokenResolver for DefaultThemeTokens {
             "typography.title-3-size" => "24",
             "typography.title-4-size" => "20",
             "typography.title-5-size" => "16",
+            "shadow.card-color" => "#00000038",
+            "shadow.card-blur" => "16",
+            "shadow.card-offset" => "0 4",
+            "shadow.tooltip-color" => "#00000040",
+            "shadow.tooltip-blur" => "12",
+            "shadow.tooltip-offset" => "0 3",
+            "shadow.popup-color" => "#00000054",
+            "shadow.popup-blur" => "24",
+            "shadow.popup-offset" => "0 6",
+            "shadow.window-color" => "#00000060",
+            "shadow.window-blur" => "32",
+            "shadow.window-offset" => "0 12",
             _ => {
                 return Err(DeclarativeError::Css(format!(
                     "unknown theme token '{name}'"

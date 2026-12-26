@@ -159,7 +159,7 @@ pub struct FloatingToolPanel {
     background: Color32,
     edge: Option<Color32>,
     grip: Color32,
-    shadow: Color32,
+    shadow: eui::frame::Shadow,
 }
 impl FloatingToolPanel {
     pub fn new(body: WidgetRef) -> Self {
@@ -182,7 +182,7 @@ impl FloatingToolPanel {
             background: theme.palette.surface,
             edge: Some(theme.palette.border),
             grip: theme.palette.muted,
-            shadow: Color32::from_rgba_unmultiplied(0, 0, 0, 62),
+            shadow: theme.shadow(eui::ShadowLevel::Popup),
         }
     }
     pub fn snapshot(&self) -> FloatingToolPanelState {
@@ -400,12 +400,7 @@ impl Widget for FloatingToolPanel {
                 math::CornerRadii::same(7.),
                 Some(self.background),
                 Some(eui::StrokeStyle::new(edge, 1.)),
-                Some(eui::frame::Shadow {
-                    offset: Vec2::new(0., 3.),
-                    spread: 0.,
-                    blur: 10.,
-                    color: self.shadow,
-                }),
+                Some(self.shadow),
             );
         } else {
             renderer.draw_rect(self.bounds, Some(self.background), None);
@@ -461,10 +456,7 @@ impl Widget for FloatingToolPanel {
         let background = theme.palette.surface;
         let edge = (theme.mode == eui::ThemeMode::Dark).then_some(theme.palette.border);
         let grip = theme.palette.muted;
-        let shadow = match theme.mode {
-            eui::ThemeMode::Dark => Color32::from_rgba_unmultiplied(0, 0, 0, 62),
-            eui::ThemeMode::Light => Color32::from_rgba_unmultiplied(0, 0, 0, 28),
-        };
+        let shadow = theme.shadow(eui::ShadowLevel::Popup);
         if self.background != background
             || self.edge != edge
             || self.grip != grip

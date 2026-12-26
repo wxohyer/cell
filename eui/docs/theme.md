@@ -76,6 +76,25 @@ style 保有所有权；声明式适配器保留未声明 Host 配置、实际�
 重放 Panel 初值。悬停只 Paint；几何改变才 Layout，lazy 中途只画候选线。
 首版折叠即时完成，详见 [Splitter](splitter.md)。
 
+## 浮层阴影规范
+
+所有浮窗类控件的默认阴影只引用 `ShadowLevel` 档位（`Theme::shadow(level)`），
+不写死数值；同档一致、跨档可辨。浅色阴影色为冷色调 `#1C2940`，深色为纯黑
+更高 alpha；spread 一律 0；背景统一 `surface` 单表面，边框 1px `border` 发丝线。
+
+| 档 | 用途 | offset | blur | 浅 alpha | 深 alpha | 圆角 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `Card` | 静态卡片（Panel 默认） | 0 4 | 16 | 26 | 56 | 按卡片 |
+| `Tooltip` | Tooltip | 0 3 | 12 | 30 | 64 | 8 |
+| `Popup` | Popover、菜单、右键菜单、各类下拉弹层、Message | 0 6 | 24 | 40 | 84 | 10 |
+| `Window` | Window、Modal、Drawer | 0 12 | 32 | 46 | 96 | 12–14 |
+
+Drawer 借 `Window` 档 alpha/blur，offset 朝贴边反侧。Frame 角色与档位对应：
+`group` 无阴影靠边框（布局内分组，嵌套不层层投影），`elevated` 是弹出面板
+预设（surface + 发丝边框 + Popup 档），`window` 与浮动 Window 同档同貌。
+声明式 CSS 用 `token(shadow.card-color)`、`token(shadow.popup-offset)`、
+`token(shadow.window-blur)` 等引用同一档位。
+
 ## 声明式 Token 与运行时主题
 
 CSS 值可使用 `token(...)` 引用语义角色，例如：

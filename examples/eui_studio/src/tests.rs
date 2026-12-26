@@ -1273,7 +1273,7 @@ fn tooltip_follows_dark_and_light_themes_in_studio() {
             *w.as_any().downcast_ref::<eui::Tooltip>().unwrap().style()
         })
         .unwrap();
-    assert_eq!(dark_style.background, dark_palette.elevated);
+    assert_eq!(dark_style.background, dark_palette.surface);
     assert_eq!(dark_style.text_color, dark_palette.text);
     assert_eq!(dark_style.border_color, Some(dark_palette.border));
 
@@ -1287,7 +1287,7 @@ fn tooltip_follows_dark_and_light_themes_in_studio() {
             *w.as_any().downcast_ref::<eui::Tooltip>().unwrap().style()
         })
         .unwrap();
-    assert_eq!(light_style.background, light_palette.elevated);
+    assert_eq!(light_style.background, light_palette.surface);
     assert_eq!(light_style.text_color, light_palette.text);
     assert_eq!(light_style.border_color, Some(light_palette.border));
     assert_ne!(dark_style.background, light_style.background);

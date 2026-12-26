@@ -128,7 +128,8 @@ pub use renderer::{Renderer, StaleMeshError, StrokeStyle};
 pub use runtime::UiRuntime;
 /// 样式系统中的常用别名。
 pub use style::{
-    FrameTheme, FrameVisuals, Spacing as FrameSpacing, SrgbColor, StyleOverride, Theme,
+    FrameTheme, FrameVisuals, ShadowLevel, Spacing as FrameSpacing, SrgbColor, StyleOverride,
+    Theme,
     ThemeDefinition, ThemeDensity, ThemeMetrics, ThemeMode, ThemePalette, ThemePaletteDefinition,
     ThemeTypography, ThemeValidationError, TypographyToken, color_from_srgb, color_from_srgb_rgba,
     contrast_ratio,

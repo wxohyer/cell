@@ -512,7 +512,9 @@ impl Menu {
         popup_style.item_height = popup_style.item_height.max(28.0);
         popup_style.item_padding = Vec2::new(popup_style.item_padding.x.max(12.0), 0.0);
         popup_style.min_width = popup_style.min_width.max(160.0);
-        popup_style.corner_radii = CornerRadii::same(6.0);
+        popup_style.corner_radii =
+            CornerRadii::same(crate::Theme::default().metrics.overlay_corner_radius);
+        popup_style.shadow = Some(self.style.popup_shadow);
         let highlighted = self
             .horizontal_popup
             .as_ref()

@@ -889,12 +889,7 @@ impl DropdownStyle {
             popup_min_width: 160.0,
             popup_min_height: 40.0,
             popup_offset: 6.0,
-            popup_shadow: Some(Shadow {
-                offset: Vec2::new(0.0, 6.0),
-                spread: 0.0,
-                blur: 16.0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 40),
-            }),
+            popup_shadow: Some(theme.shadow(crate::ShadowLevel::Popup)),
             arrow_size: 8.0,
             chevron_size: 6.0,
         }

@@ -53,24 +53,9 @@ pub struct TooltipStyle {
 impl TooltipStyle {
     /// 跟随当前明暗主题生成浮层表面、正文、边框与阴影样式。
     pub fn from_theme(theme: &Theme) -> Self {
-        let is_light = is_light_color(theme.palette.canvas);
-        let shadow = if is_light {
-            crate::frame::Shadow {
-                offset: Vec2::new(0.0, 4.0),
-                spread: 0.0,
-                blur: 14.0,
-                color: Color32::from_rgba_unmultiplied(15, 23, 42, 34),
-            }
-        } else {
-            crate::frame::Shadow {
-                offset: Vec2::new(0.0, 6.0),
-                spread: 0.0,
-                blur: 18.0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 110),
-            }
-        };
+        let shadow = theme.shadow(crate::ShadowLevel::Tooltip);
         Self {
-            background: theme.palette.elevated,
+            background: theme.palette.surface,
             text_color: theme.palette.text,
             border_color: Some(theme.palette.border),
             border_width: 1.0,
@@ -78,7 +63,7 @@ impl TooltipStyle {
             font_size: 14.0,
             padding: Vec2::new(10.0, 6.0),
             max_width: 250.0,
-            corner_radius: theme.metrics.corner_radius.clamp(4.0, 8.0),
+            corner_radius: 8.0,
             gap: 4.0,
             arrow_size: 6.0,
         }
@@ -1165,10 +1150,10 @@ mod tests {
     fn tooltip_style_follows_dark_and_light_themes() {
         let dark = TooltipStyle::from_theme(&Theme::dark());
         let light = TooltipStyle::from_theme(&Theme::light());
-        assert_eq!(dark.background, Theme::dark().palette.elevated);
+        assert_eq!(dark.background, Theme::dark().palette.surface);
         assert_eq!(dark.text_color, Theme::dark().palette.text);
         assert_eq!(dark.border_color, Some(Theme::dark().palette.border));
-        assert_eq!(light.background, Theme::light().palette.elevated);
+        assert_eq!(light.background, Theme::light().palette.surface);
         assert_eq!(light.text_color, Theme::light().palette.text);
         assert_eq!(light.border_color, Some(Theme::light().palette.border));
         assert_ne!(dark.background, light.background);
@@ -1179,10 +1164,10 @@ mod tests {
     fn managed_tooltip_updates_on_apply_theme() {
         let mut tooltip = Tooltip::new(Box::new(crate::Label::new("Trigger")), "Hint");
         tooltip.apply_theme(&Theme::light());
-        assert_eq!(tooltip.style().background, Theme::light().palette.elevated);
+        assert_eq!(tooltip.style().background, Theme::light().palette.surface);
         assert_eq!(tooltip.style().text_color, Theme::light().palette.text);
         tooltip.apply_theme(&Theme::dark());
-        assert_eq!(tooltip.style().background, Theme::dark().palette.elevated);
+        assert_eq!(tooltip.style().background, Theme::dark().palette.surface);
         assert_eq!(tooltip.style().text_color, Theme::dark().palette.text);
     }
 

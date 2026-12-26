@@ -2361,6 +2361,9 @@ impl EuiApplication for EuiStudio {
             }
         }
         self.refresh_anchored_overlays();
+        if self.active_route == "editor-components/viewport-tools" {
+            self.configure_demo_viewport();
+        }
         let suppress_shortcut = std::mem::take(&mut self.suppress_shortcut_text);
         let mut suppress_pointer_click = false;
         if self.inspect_picking

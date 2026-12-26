@@ -1196,13 +1196,55 @@ fn viewport_tools_page_shows_checkerboard_guides_and_live_hud_status() {
     assert!(checkerboard, "空视口应启用棋盘格底纹");
     assert!(has_bg, "空视口应配置主题背景回退");
     assert!(guide_count >= 4, "空视口应显示三分线/中心参考引导线");
+    let vt_id = studio
+        .declarative()
+        .output()
+        .id("demo-viewport-tools")
+        .expect("demo-viewport-tools must exist");
+    let (vt_bounds, vt_err) = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(vt_id, |w| {
+            let vt = w
+                .as_any()
+                .downcast_ref::<eui_components::ViewportTools>()
+                .unwrap();
+            (eui::Widget::bounds(vt), vt.last_layout_error().cloned())
+        })
+        .unwrap();
+    let vp_bounds = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(vp_id, |w| eui::Widget::bounds(w))
+        .unwrap();
+    let hud_id = studio
+        .declarative()
+        .output()
+        .id("demo-viewport-empty-hud")
+        .expect("demo-viewport-empty-hud must exist");
+    let hud_bounds = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(hud_id, |w| eui::Widget::bounds(w))
+        .unwrap();
     assert!(
-        studio
-            .declarative()
-            .output()
-            .id("demo-viewport-empty-hud")
-            .is_some(),
-        "视口应包含空场景说明 HUD"
+        vt_err.is_none(),
+        "ViewportTools 不应有布局错误：{vt_err:?}"
+    );
+    assert!(
+        vt_bounds.width() > 300.0 && vt_bounds.height() >= 300.0,
+        "ViewportTools 应有可见非零宽高：vt={vt_bounds:?}, vp={vp_bounds:?}, hud={hud_bounds:?}"
+    );
+    assert!(
+        vp_bounds.width() > 300.0 && vp_bounds.height() >= 300.0,
+        "ImageViewport 应填满视口区域：vp={vp_bounds:?}"
+    );
+    assert!(
+        hud_bounds.width() > 100.0 && hud_bounds.height() > 40.0,
+        "空场景说明 HUD 应有可见非零尺寸：hud={hud_bounds:?}"
     );
 
     assert!(studio.handle_command("demo:vp:rotate"));

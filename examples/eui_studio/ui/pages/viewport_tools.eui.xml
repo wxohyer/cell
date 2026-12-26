@@ -31,7 +31,7 @@
             <Label class="demo-card-title" text="ViewportTools 视口与浮动编辑工具条"/>
             <Label class="demo-card-desc" text="点击浮动工具栏中的变换工具按钮，观察当前激活工具与视口状态同步反馈。"/>
           </VBox>
-          <SizeBox height="320">
+          <SizeBox height="320" slot-width="100%">
             <ViewportTools id="demo-viewport-tools">
               <Content>
                 <ImageViewport id="demo-image-viewport" alt="Cell 3D 渲染视口（无外部纹理时显示棋盘格与参考线）"/>

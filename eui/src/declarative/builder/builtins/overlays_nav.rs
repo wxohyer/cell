@@ -150,6 +150,9 @@ impl Builder<'_> {
         style: &ResolvedStyle,
     ) -> Result<Window, DeclarativeError> {
         let mut window = Window::new(property(element, style, "title").unwrap_or("Window"));
+        if let Some(value) = property(element, style, "subtitle") {
+            window.set_subtitle(value);
+        }
         if let Some(value) = vector(element, style, "position")? {
             window.set_position(value);
         }
@@ -158,6 +161,7 @@ impl Builder<'_> {
         }
         window.set_open(bool_property(element, style, "open")?.unwrap_or(true));
         window.set_closable(bool_property(element, style, "closable")?.unwrap_or(true));
+        window.set_maximizable(bool_property(element, style, "maximizable")?.unwrap_or(false));
         window.set_collapsible(bool_property(element, style, "collapsible")?.unwrap_or(true));
         window.set_resizable(bool_property(element, style, "resizable")?.unwrap_or(true));
         window.set_horizontal_scroll(

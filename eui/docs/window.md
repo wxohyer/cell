@@ -33,13 +33,22 @@
 
 ## 标题栏与样式
 
-- `set_subtitle` 和 `set_title_icon` 增加弱化副标题及可选正式图标。
-- 主副标题按实际字形垂直居中，并在按钮之前的文字区域内裁剪，不换行挤压按钮。
+- `set_subtitle` 和 `set_title_icon` 增加弱化副标题及可选正式图标；声明式
+  `subtitle`／`maximizable` 属性与之对应（`maximizable` 默认 false）。
+- 主副标题以「·」分隔、按实际字形垂直居中，并在按钮之前的文字区域内裁剪，
+  不换行挤压按钮。
+- 默认样式为单表面工具窗：本体与标题栏同用 `surface`，标题栏 38px，
+  下方以发丝线分层，圆角 12，阴影为黑 18%／blur 32。最大化时去圆角、
+  阴影与边框。
 - `WindowStyle::content_padding` 为 `Some` 时独立指定内容外留边；`None` 沿用旧 `padding`。
-- `transparent_idle_chrome=true` 在空闲时隐藏按钮底板，只在悬停／按下时绘制状态。
-  默认值为 false，已有调用方不自动切换到编辑器紧凑样式。
+  默认值为 `Some((16, 14))`，`padding.x` 只管标题栏左右留边（默认 8）。
+- `transparent_idle_chrome=true` 在空闲时隐藏按钮底板，只在悬停／按下时绘制状态，
+  且为默认值：装饰按钮 26×26 幽灵态，图标 idle 为 `muted`、悬停转 `text`，
+  关闭悬停／按下转 danger 系（`close_hover_background`／`close_hover_icon_color`）。
+  折叠 chevron 与关闭 X 手绘，不依赖图标注册表；最大化／还原图标沿正式
+  IconRequestCollector 和图集绘制。
 - `subtitle_font_size`／`subtitle_text_color` 控制副标题；其余标题栏、按钮、边框和阴影
-  继续使用既有 `WindowStyle` 字段。图标沿正式 IconRequestCollector 和图集绘制。
+  继续使用既有 `WindowStyle` 字段。
 
 Cell Editor 的样式与生命周期组合见
 [UI 测试浮窗](../../app/cell_editor/docs/ui-test-window.md)。

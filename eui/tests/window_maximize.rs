@@ -158,8 +158,8 @@ fn maximized_window_ignores_title_drag_and_resize_gestures() {
 }
 
 #[test]
-fn default_window_keeps_legacy_padding_and_has_no_maximize_control() {
-    let window = Window::new("Legacy");
+fn default_window_is_single_surface_ghost_chrome_without_maximize_control() {
+    let window = Window::new("Default");
     let id = window.id();
     let mut runtime = UiRuntime::new(UiScene::new(window));
     runtime.update(HOST);
@@ -171,7 +171,14 @@ fn default_window_keeps_legacy_padding_and_has_no_maximize_control() {
                 .iter()
                 .all(|n| n.semantics.label.as_deref() != Some("最大化"))
         );
-        assert_eq!(w.style().content_padding, None);
+        // 单表面工具窗默认：本体与标题栏同色、幽灵装饰、内容留边独立。
+        let style = w.style();
+        assert_eq!(style.background, style.title_bar_color);
+        assert!(style.transparent_idle_chrome);
+        assert_eq!(style.title_bar_height, 38.0);
+        assert_eq!(style.button_size, Vec2::new(26.0, 26.0));
+        assert_eq!(style.content_padding, Some(Vec2::new(16.0, 14.0)));
+        assert_eq!(style.padding.x, 8.0);
     });
 }
 #[test]

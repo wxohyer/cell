@@ -481,9 +481,203 @@ pub(super) fn quickstart_recipes_value() -> Value {
         }
     });
 
+    let select_zero_guard = json!({
+        "notes": "Select (`blueprint.flow.select`), SelectInt (`blueprint.flow.select_int`), And (`blueprint.logic.and`), and Or (`blueprint.logic.or`) truly short-circuit in the VM: `condition`/`index`/`lhs` is evaluated first and unselected branches are NEVER evaluated, so `Select(NearlyEqual(a, 0, 1e-4), 0.0, -b / (2*a))` will NOT fault on division by zero when `a == 0`. Unconnected `NearlyEqual.tolerance` defaults to `1e-4`, and unconnected `Clamp.min`/`max` default to `0.0`/`1.0`.",
+        "tool": "command.batch",
+        "arguments": {
+            "expected_revision": 5,
+            "steps": [
+                {
+                    "id": "near_zero",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": "asset:<uuid>",
+                        "request": {
+                            "target": doc_ref("blueprint.graph", sample_doc, "behavior/bpdefinition:<def-uuid>/graphs/bpgraph:<graph-uuid>"),
+                            "operation": "blueprint.node_create",
+                            "arguments": {"blueprint.node_kind": sv_text("blueprint.math.nearly_equal")}
+                        }
+                    }
+                },
+                {
+                    "id": "safe_select",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": "asset:<uuid>",
+                        "request": {
+                            "target": doc_ref("blueprint.graph", sample_doc, "behavior/bpdefinition:<def-uuid>/graphs/bpgraph:<graph-uuid>"),
+                            "operation": "blueprint.node_create",
+                            "arguments": {"blueprint.node_kind": sv_text("blueprint.flow.select")}
+                        }
+                    }
+                }
+            ]
+        }
+    });
+
+    let ui_style_class_switching = json!({
+        "notes": "Switch visual themes, active tabs, or challenge-completed badges at runtime using `ui.set_class` (replace class list) or `ui.toggle_class` (add/remove one class token). Define matching selectors in `ui.apply_tree.stylesheet` (e.g. `.tab { background: #1e293b; } .tab.active { background: #0284c7; color: #ffffff; }`). Both operations are silent and non-reentrant.",
+        "tool": "command.batch",
+        "arguments": {
+            "expected_revision": 6,
+            "steps": [
+                {
+                    "id": "set_cls_node",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": "asset:<uuid>",
+                        "request": {
+                            "target": doc_ref("blueprint.graph", sample_doc, "behavior/bpdefinition:<def-uuid>/graphs/bpgraph:<graph-uuid>"),
+                            "operation": "behavior.host_node_create",
+                            "arguments": {
+                                "behavior.operation": sv_text("ui.set_class")
+                            }
+                        }
+                    }
+                },
+                {
+                    "id": "toggle_cls_node",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": "asset:<uuid>",
+                        "request": {
+                            "target": doc_ref("blueprint.graph", sample_doc, "behavior/bpdefinition:<def-uuid>/graphs/bpgraph:<graph-uuid>"),
+                            "operation": "behavior.host_node_create",
+                            "arguments": {
+                                "behavior.operation": sv_text("ui.toggle_class")
+                            }
+                        }
+                    }
+                }
+            ]
+        }
+    });
+
+    let ui_edit_confirmed_coupled_sliders = json!({
+        "notes": "For coupled sliders (e.g. a/b/c <-> h/k <-> x1/x2), `ui.set_value` is silent (never re-emits `ui.value_changed`), so defensive `var_syncing` locks are NOT needed. Moreover, during an active pointer drag on a Slider, programmatic `ui.set_value` writes to that same dragged Slider are deferred until pointer release, preventing drag drift. Bind `ui.value_changed` for live recalculation and `ui.edit_confirmed` (emitted on pointer release / commit) to snap or normalize values cleanly. Test in headless preview with `preview.interact` `pointer_drag` (which emits `ui.value_changed` during drag and `ui.edit_confirmed` on release).",
+        "tool": "command.execute",
+        "arguments": {
+            "expected_revision": 7,
+            "command_id": "projectcmd:00000000-0000-4000-8000-000000000007",
+            "command": {
+                "command": "apply_semantic_action",
+                "asset": "asset:<uuid>",
+                "request": {
+                    "request_id": "semreq:00000000-0000-4000-8000-000000000007",
+                    "target": doc_ref("behavior.owner", sample_doc, "behavior"),
+                    "operation": "behavior.event_handler_ensure",
+                    "arguments": {
+                        "behavior.target": sv_doc_ref("ui.widget", sample_doc, "ui/widget/uinode:<slider-uuid>"),
+                        "behavior.host_event": sv_text("ui.edit_confirmed")
+                    },
+                    "expected_revision": 7,
+                    "dry_run": false
+                }
+            }
+        }
+    });
+
+    let ui_property_binding = json!({
+        "notes": "Declarative one-way UI property bindings (`UiPropertyBinding`) bind a widget's `text`, `value`, `visible`, `enabled`, or `class` directly to an inline Blueprint variable (`kind: \"variable\"`) or zero-argument pure function (`kind: \"pure_function\"`), eliminating imperative `UiSetText`/`UiSetValue`/`UiSetClass` refresh boilerplate. Works via BOTH `ui.apply_tree` inline `bindings: [...]` AND `command.batch` / `command.execute` `ui.property_binding_set` (plain JSON keys or `ui.*`-prefixed keys both accepted; `version`, `id`, `target`, `behavior_slot`, and `definition` are auto-filled when omitted; full `${step:/created/0/id}` paths are auto-trimmed to typed IDs). Remove with `ui.property_binding_remove` passing `ui.binding: \"text\"` or `\"uibind:...\"`.",
+        "tool": "command.batch",
+        "arguments": {
+            "expected_revision": 8,
+            "steps": [
+                {
+                    "id": "bind_text",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": "asset:<uuid>",
+                        "request": {
+                            "target": doc_ref("ui.widget", sample_doc, "ui/widget/uinode:<label-uuid>"),
+                            "operation": "ui.property_binding_set",
+                            "arguments": {
+                                "ui.binding": {
+                                    "property": "text",
+                                    "source": {
+                                        "kind": "variable",
+                                        "variable": "bpvariable:<var-uuid>"
+                                    },
+                                    "format": "%.2f"
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "id": "bind_class_fn",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": "asset:<uuid>",
+                        "request": {
+                            "target": doc_ref("ui.widget", sample_doc, "ui/widget/uinode:<badge-uuid>"),
+                            "operation": "ui.property_binding_set",
+                            "arguments": {
+                                "ui.binding": {
+                                    "property": "class",
+                                    "source": {
+                                        "kind": "pure_function",
+                                        "function": "bpexport:<pure-fn-uuid>",
+                                        "output": "bpport:<out-port-uuid>"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            ]
+        }
+    });
+
+    let plot_dynamic_annotations = json!({
+        "notes": "Plot supports dynamic named annotations via flat Blueprint HostCommands (`plot.upsert_point`, `plot.upsert_line`, `plot.remove_annotation`, `plot.clear_annotations`, up to 64 per Plot) without constructing JSON strings. Multiple annotations coexist by `id`, render in both GUI and headless `preview.screenshot`/`preview.interact`, and are echoed in `affected[].annotations_count` & `annotation_ids`. To disable translucent under-curve area shading on a Plot, set widget property `attribute.show-area-fill: \"false\"`.",
+        "tool": "command.batch",
+        "arguments": {
+            "expected_revision": 9,
+            "steps": [
+                {
+                    "id": "upsert_pt",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": "asset:<uuid>",
+                        "request": {
+                            "target": doc_ref("blueprint.graph", sample_doc, "behavior/bpdefinition:<def-uuid>/graphs/bpgraph:<graph-uuid>"),
+                            "operation": "behavior.host_node_create",
+                            "arguments": {"behavior.operation": sv_text("plot.upsert_point")}
+                        }
+                    }
+                },
+                {
+                    "id": "upsert_ln",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": "asset:<uuid>",
+                        "request": {
+                            "target": doc_ref("blueprint.graph", sample_doc, "behavior/bpdefinition:<def-uuid>/graphs/bpgraph:<graph-uuid>"),
+                            "operation": "behavior.host_node_create",
+                            "arguments": {"behavior.operation": sv_text("plot.upsert_line")}
+                        }
+                    }
+                },
+                {
+                    "id": "rm_ann",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": "asset:<uuid>",
+                        "request": {
+                            "target": doc_ref("blueprint.graph", sample_doc, "behavior/bpdefinition:<def-uuid>/graphs/bpgraph:<graph-uuid>"),
+                            "operation": "behavior.host_node_create",
+                            "arguments": {"behavior.operation": sv_text("plot.remove_annotation")}
+                        }
+                    }
+                }
+            ]
+        }
+    });
+
     json!({
         "schema_version": 1,
-        "summary": "Minimal runnable JSON recipes for common Cell local/session MCP authoring tasks. Read cell://catalog/blueprint-nodes for all Blueprint NodeTemplates & pin directions, cell://catalog/ui-widgets for all UI widgets & attribute.<key> contracts, and cell://catalog/math-functions for all MathExpression built-in functions. Prefer ui.apply_tree (plain-JSON properties & slot) for UI trees and command.batch (atomic by default) for chaining edits. Numeric-bound Labels should declare attribute.format (e.g. \"%.2f\"). Document-scoped nodes (ui.widget, blueprint.*) use document_path SemanticRef identities.",
+        "summary": "Minimal runnable JSON recipes for common Cell local/session MCP authoring tasks. Read cell://catalog/blueprint-nodes for all Blueprint NodeTemplates & pin directions, cell://catalog/ui-widgets for all UI widgets & attribute.<key> contracts, and cell://catalog/math-functions for all MathExpression built-in functions. Prefer ui.apply_tree (plain-JSON properties, slot, & inline bindings) for UI trees, command.batch (atomic by default, supports return_projection: minimal) for chaining edits, UiPropertyBinding for zero-boilerplate label/class/value refresh, short-circuit Select/SelectInt/And/Or for divide-by-zero guards, and CLI `publish --output <abs.cellapp> --overwrite` when updating an existing .cellapp. Document-scoped nodes (ui.widget, blueprint.*) use document_path SemanticRef identities.",
         "recipes": {
             "create_ui_asset": create_ui_asset,
             "ui_apply_tree": ui_apply_tree,
@@ -496,7 +690,12 @@ pub(super) fn quickstart_recipes_value() -> Value {
             "node_create_and_bind_variable": node_create_and_bind_variable,
             "plot_curve_with_parameters": plot_curve_with_parameters,
             "event_handler_and_graph_actions": event_handler_and_graph_actions,
-            "headless_ui_preview": headless_ui_preview
+            "headless_ui_preview": headless_ui_preview,
+            "select_zero_guard": select_zero_guard,
+            "ui_style_class_switching": ui_style_class_switching,
+            "ui_edit_confirmed_coupled_sliders": ui_edit_confirmed_coupled_sliders,
+            "ui_property_binding": ui_property_binding,
+            "plot_dynamic_annotations": plot_dynamic_annotations
         }
     })
 }

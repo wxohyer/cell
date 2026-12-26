@@ -69,6 +69,7 @@ pub(crate) fn quote(
     } else {
         1 + rows(plan.field_path("/records/steps"))
             + rows(plan.get("retired_curves"))
+            + rows(plan.get("retired_bindings"))
             + slot(plan.get("unbind"))
             + slot(edit.get("effect"))
             + slot(edit.get("slot_effect"))
@@ -98,7 +99,7 @@ pub(crate) fn quote(
             // exact serializer comparison before their paired Diff is built.
             upper = add_upper(upper, Shape::raw_input(delta, cause.delta_bytes)?.upper()?)?;
         }
-        if !result.curves.is_empty() {
+        if !result.curves.is_empty() || !result.bindings.is_empty() {
             use blueprint_editor::BlueprintDefinitionRecordKey as Key;
             let mut keys = 0u64;
             before.visit_changed_record_keys_for_quote(delta, |key| {
@@ -106,16 +107,20 @@ pub(crate) fn quote(
                 Ok(())
             })?;
             let curve_reads = keys
-                .checked_mul(result.curves.record_count() as u64)
+                .checked_mul(
+                    (result.curves.record_count() + result.bindings.record_count()) as u64,
+                )
                 .and_then(|n| n.checked_mul(2048))
                 .ok_or_else(overflow)?;
             b.reserve(curve_reads, 512, 512)?;
         }
         let curve_work = result.curve_transition_work(delta, cause.delta_bytes)?;
+        let binding_work = result.binding_transition_work(delta, cause.delta_bytes)?;
         upper.work_units = upper
             .work_units
             .checked_add(lookup)
             .and_then(|n| n.checked_add(curve_work))
+            .and_then(|n| n.checked_add(binding_work))
             .ok_or_else(overflow)?;
     }
     Ok(upper)
@@ -187,6 +192,9 @@ pub(crate) fn verify(
                 records.verify_forward_membership(source)?
             }
             current_plan::Mutation::Curve { edit } => edit.verify_forward_membership(source)?,
+            current_plan::Mutation::PropertyBinding { edit } => {
+                edit.verify_forward_membership(source)?
+            }
             current_plan::Mutation::Behavior {
                 edit: current_behavior::BehaviorEdit::Definition { delta, .. },
             } => {

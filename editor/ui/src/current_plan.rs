@@ -9,12 +9,17 @@ pub(super) enum Mutation {
     Tree {
         records: TreePlan,
         retired_curves: Vec<current_curves::CurveEdit>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        retired_bindings: Vec<current_bindings::BindingEdit>,
         unbind: Option<
             blueprint_editor::attachment_working::SlotEffect<crate::behavior::UiBehaviorTarget>,
         >,
     },
     Curve {
         edit: current_curves::CurveEdit,
+    },
+    PropertyBinding {
+        edit: current_bindings::BindingEdit,
     },
     Behavior {
         edit: current_behavior::BehaviorEdit,
@@ -33,6 +38,8 @@ pub(super) fn handles(operation: &str) -> bool {
                 | "ui.plot_curve_create"
                 | "ui.plot_curve_set"
                 | "ui.plot_curve_remove"
+                | "ui.property_binding_set"
+                | "ui.property_binding_remove"
         )
 }
 impl Mutation {
@@ -70,16 +77,23 @@ impl Mutation {
                         ));
                     }
                     let retired_curves = root.curves.retire_targets(&removed)?;
+                    let retired_bindings = root.bindings.retire_targets(&removed)?;
                     let unbind = Self::retired_bindings(root, &removed)?;
                     return Ok(Self::Tree {
                         records,
                         retired_curves,
+                        retired_bindings,
                         unbind,
                     });
                 }
                 if request.operation.as_str().starts_with("ui.plot_curve_") {
                     return Ok(Self::Curve {
                         edit: current_curves::CurveEdit::prepare(root, request, false)?,
+                    });
+                }
+                if request.operation.as_str().starts_with("ui.property_binding_") {
+                    return Ok(Self::PropertyBinding {
+                        edit: current_bindings::BindingEdit::prepare(root, request, false)?,
                     });
                 }
                 if request.operation.as_str() != "ui.stylesheet_set"
@@ -170,6 +184,26 @@ impl Mutation {
                 &serde_json::to_value(edit).map_err(invalid)?,
             )? {
                 return Err(invalid("Plot mutation differs from original intent"));
+            }
+            return Ok(None);
+        }
+        if let Self::PropertyBinding { edit } = self {
+            let actual = blueprint_editor::behavior::author_identity::with_confirmed_behavior_ids(
+                root.asset,
+                request
+                    .expected_revision
+                    .ok_or_else(|| invalid("missing UI property binding replay revision"))?,
+                request,
+                &birth.context(),
+                || current_bindings::BindingEdit::prepare(root, request, true),
+            )?;
+            if !same(
+                &serde_json::to_value(actual).map_err(invalid)?,
+                &serde_json::to_value(edit).map_err(invalid)?,
+            )? {
+                return Err(invalid(
+                    "UI property binding mutation differs from original intent",
+                ));
             }
             return Ok(None);
         }
@@ -304,6 +338,7 @@ impl Mutation {
         if let Self::Tree {
             records,
             retired_curves,
+            retired_bindings,
             unbind,
         } = self
         {
@@ -317,6 +352,15 @@ impl Mutation {
                 &serde_json::to_value(retired_curves).map_err(invalid)?,
             )? {
                 return Err(invalid("tree Plot retirement closure differs"));
+            }
+            let expected_bindings = root.bindings.retire_targets(&records.removed_nodes())?;
+            if !same(
+                &serde_json::to_value(expected_bindings).map_err(invalid)?,
+                &serde_json::to_value(retired_bindings).map_err(invalid)?,
+            )? {
+                return Err(invalid(
+                    "tree UI property binding retirement closure differs",
+                ));
             }
             return blueprint_editor::behavior::author_identity::with_confirmed_behavior_ids(
                 root.asset,
@@ -344,10 +388,12 @@ impl Mutation {
                 records,
                 unbind,
                 retired_curves,
+                retired_bindings,
             } => {
                 records.len()
                     + unbind.as_ref().map_or(0, |v| v.records().len())
                     + retired_curves.len()
+                    + retired_bindings.len()
             }
             _ => 1,
         }
@@ -362,6 +408,7 @@ impl Mutation {
                     || matches!(edit,current_behavior::BehaviorEdit::Definition{delta,slot_effect,..} if slot_effect.as_ref().is_none_or(|s|s.records().is_empty()) && delta.field_path("/definition_sequence/steps").or_else(||delta.field_path("/definition_declarations/edits")).and_then(Value::as_array).is_some_and(Vec::is_empty))
             }
             Self::Curve { edit } => edit.unchanged(),
+            Self::PropertyBinding { edit } => edit.unchanged(),
             Self::Tree { records, .. } => records.is_empty(),
             Self::Stylesheet { before, after } => before == after,
         }
@@ -370,14 +417,19 @@ impl Mutation {
         match self {
             Self::Behavior { .. } if current_behavior::handles(operation) => Ok(()),
             Self::Curve { edit } => edit.validate_shape(operation),
+            Self::PropertyBinding { edit } => edit.validate_shape(operation),
             Self::Tree {
                 records,
                 retired_curves,
+                retired_bindings,
                 unbind,
             } if is_structure_operation(operation) => {
                 records.validate_shape()?;
                 if matches!(operation, "ui.widget_paste" | "ui.widget_duplicate") {
-                    if unbind.is_some() || !retired_curves.is_empty() {
+                    if unbind.is_some()
+                        || !retired_curves.is_empty()
+                        || !retired_bindings.is_empty()
+                    {
                         return Err(invalid("copy cannot retire UI bindings or curves"));
                     }
                     return records.validate_copy_shape();
@@ -399,6 +451,9 @@ impl Mutation {
                 for edit in retired_curves {
                     edit.validate_shape("ui.plot_curve_remove")?
                 }
+                for edit in retired_bindings {
+                    edit.validate_shape("ui.property_binding_remove")?
+                }
                 Ok(())
             }
             Self::Stylesheet { after, .. } if operation == "ui.stylesheet_set" => {
@@ -416,15 +471,23 @@ impl Mutation {
         match self {
             Self::Behavior { edit } => record_diff(asset, &edit.changes(root, next)?),
             Self::Curve { edit } => edit.diff(asset),
+            Self::PropertyBinding { edit } => edit.diff(asset),
             Self::Tree {
                 records,
                 retired_curves,
+                retired_bindings,
                 unbind,
             } => {
                 let (mut forward, tree_reverse) = records.diff(asset)?;
-                let mut reverse_parts = Vec::with_capacity(retired_curves.len() + 2);
+                let mut reverse_parts =
+                    Vec::with_capacity(retired_curves.len() + retired_bindings.len() + 2);
                 reverse_parts.push(tree_reverse.changes);
                 for edit in retired_curves {
+                    let (f, r) = edit.diff(asset)?;
+                    forward.changes.extend(f.changes);
+                    reverse_parts.push(r.changes);
+                }
+                for edit in retired_bindings {
                     let (f, r) = edit.diff(asset)?;
                     forward.changes.extend(f.changes);
                     reverse_parts.push(r.changes);
@@ -469,9 +532,11 @@ impl Mutation {
         match self {
             Self::Behavior { edit } => edit.apply(root, reverse, candidate, phase),
             Self::Curve { edit } => edit.apply(root, reverse),
+            Self::PropertyBinding { edit } => edit.apply(root, reverse),
             Self::Tree {
                 records,
                 retired_curves,
+                retired_bindings,
                 unbind,
             } => {
                 let mut next = records.apply(root, reverse)?;
@@ -482,6 +547,14 @@ impl Mutation {
                         i
                     };
                     next = retired_curves[index].apply(&next, reverse)?;
+                }
+                for i in 0..retired_bindings.len() {
+                    let index = if reverse {
+                        retired_bindings.len() - 1 - i
+                    } else {
+                        i
+                    };
+                    next = retired_bindings[index].apply(&next, reverse)?;
                 }
                 if let Some(unbind) = unbind {
                     next.attachment = Some(

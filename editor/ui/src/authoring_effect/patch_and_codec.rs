@@ -110,7 +110,7 @@ pub(super) fn validate_patch(p: &Patch) -> Result<(), ProjectCommandError> {
     };
     if !matches!(
         root.as_str(),
-        "attachment" | "plot_curves" | "stylesheet" | "nodes"
+        "attachment" | "plot_curves" | "property_bindings" | "stylesheet" | "nodes"
     ) {
         return Err(invalid(
             "UI authoring patch escapes its owned record families",
@@ -122,12 +122,12 @@ pub(super) fn validate_patch(p: &Patch) -> Result<(), ProjectCommandError> {
         ));
     }
     if p.path.len() == 1
-        && root == "plot_curves"
+        && matches!(root.as_str(), "plot_curves" | "property_bindings")
         && p.before.value().is_some()
         && p.after.value().is_some()
     {
         return Err(invalid(
-            "existing Plot list cannot be replaced as one record",
+            "existing Plot or binding list cannot be replaced as one record",
         ));
     }
     if p.path.len() == 1 && root == "nodes" {
@@ -225,7 +225,10 @@ pub(super) fn apply_patch(root: &mut Value, p: &Patch, reverse: bool) -> Result<
     let mut parent = root;
     for segment in &p.path[..p.path.len() - 1] {
         parent = match segment {
-            Segment::Child(_) | Segment::Series(_) | Segment::Blueprint(_) => {
+            Segment::Child(_)
+            | Segment::Series(_)
+            | Segment::PropertyBinding(_)
+            | Segment::Blueprint(_) => {
                 return Err(invalid("stable placement requires tree reducer"));
             }
             Segment::Key(k) => parent.as_object_mut().and_then(|v| v.get_mut(k)),
@@ -242,7 +245,10 @@ pub(super) fn apply_patch(root: &mut Value, p: &Patch, reverse: bool) -> Result<
         .ok_or_else(|| invalid("UI authoring patch parent differs"))?;
     }
     match p.path.last().expect("validated path") {
-        Segment::Child(_) | Segment::Series(_) | Segment::Blueprint(_) => {
+        Segment::Child(_)
+        | Segment::Series(_)
+        | Segment::PropertyBinding(_)
+        | Segment::Blueprint(_) => {
             return Err(invalid("stable placement requires tree reducer"));
         }
         Segment::Key(k) => {

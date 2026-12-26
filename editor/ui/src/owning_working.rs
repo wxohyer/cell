@@ -23,6 +23,8 @@ pub const MAX_PROPERTY_DIFF_BYTES: usize = 128 * 1024;
 pub const MAX_PROPERTY_BATCH_DIFF_BYTES: usize = 1024 * 1024;
 #[path = "authoring_effect.rs"]
 pub(crate) mod authoring_effect;
+#[path = "current_bindings.rs"]
+mod current_bindings;
 #[path = "current_curves.rs"]
 mod current_curves;
 #[path = "current_query.rs"]
@@ -244,6 +246,7 @@ pub struct UiOwningWorking {
     references: Arc<Vec<ProjectDomainAssetReference>>,
     stylesheet: Option<Arc<str>>,
     curves: current_curves::Curves,
+    bindings: current_bindings::Bindings,
     style_shape: eui::declarative::StyleSheetShape,
     styles: Arc<eui::StyleSheet>,
     text_bytes: usize,
@@ -274,6 +277,7 @@ impl Clone for UiOwningWorking {
             references: self.references.clone(),
             stylesheet: self.stylesheet.clone(),
             curves: self.curves.clone(),
+            bindings: self.bindings.clone(),
             style_shape: self.style_shape,
             styles: self.styles.clone(),
             text_bytes: self.text_bytes,
@@ -298,6 +302,7 @@ impl UiOwningWorking {
         }
         let attachment = self.attachment.as_ref().map(AttachmentRoot::materialize);
         let curves = self.curves.iter().cloned().collect::<Vec<_>>();
+        let bindings = self.bindings.iter().cloned().collect::<Vec<_>>();
         crate::author_codec::encode_current_shell(
             &self.base,
             self.nodes(),
@@ -305,6 +310,7 @@ impl UiOwningWorking {
             None,
             self.stylesheet(),
             &curves,
+            &bindings,
             LayoutBudget::default().max_bytes,
             capacity,
         )
@@ -323,6 +329,7 @@ impl UiOwningWorking {
             .collect::<Vec<_>>();
         let attachment = self.attachment.as_ref().map(AttachmentRoot::materialize);
         let curves = self.curves.iter().cloned().collect::<Vec<_>>();
+        let bindings = self.bindings.iter().cloned().collect::<Vec<_>>();
         crate::author_codec::encode_current_shell(
             &self.base,
             transient.iter().map(|n| n.as_ref()),
@@ -330,6 +337,7 @@ impl UiOwningWorking {
             None,
             self.stylesheet(),
             &curves,
+            &bindings,
             LayoutBudget::default().max_bytes,
             Some(capacity),
         )
@@ -428,6 +436,8 @@ impl UiOwningWorking {
             crate::project_adapter::domain_full::UiFullMetadata::from_document(&base, &references)?;
         let tree = current_tree::CurrentTreeIndex::open(&base);
         let curves = current_curves::Curves::open(&std::mem::take(&mut base.plot_curves))?;
+        let bindings =
+            current_bindings::Bindings::open(&std::mem::take(&mut base.property_bindings))?;
         let live_nodes = base.nodes.len();
         let mounts = base
             .nodes
@@ -484,6 +494,7 @@ impl UiOwningWorking {
             references: Arc::new(references),
             stylesheet: None,
             curves,
+            bindings,
             style_shape: styles.authoring_shape().map_err(invalid)?,
             styles,
             text_bytes,
@@ -594,6 +605,14 @@ impl UiOwningWorking {
         ProjectCommandError,
     > {
         current_curves::Curves::default().paths_upper(edits, 0, params)
+    }
+    pub(crate) fn opening_binding_paths(
+        edits: usize,
+    ) -> Result<
+        blueprint_definition::author_collections::CollectionAllocationUpper,
+        ProjectCommandError,
+    > {
+        current_bindings::Bindings::default().paths_upper(edits)
     }
     pub(crate) fn opening_live_upper(n: usize) -> Result<u64, ProjectCommandError> {
         let nodes = Map::<UiNodeId, UiNodeImage>::default()
@@ -768,6 +787,7 @@ impl UiOwningWorking {
     fn retirement_quote_work(&self, roots: u64) -> Result<u64, ProjectCommandError> {
         if roots == 0
             || self.curves.is_empty()
+                && self.bindings.is_empty()
                 && self
                     .attachment
                     .as_ref()
@@ -785,7 +805,8 @@ impl UiOwningWorking {
             .map(AttachmentRoot::slot_quote_scan_upper)
             .transpose()?
             .unwrap_or(0);
-        let curves = self.curves.record_count() as u64 * (32 * 64 + 256);
+        let curves = (self.curves.record_count() + self.bindings.record_count()) as u64
+            * (32 * 64 + 256);
         roots
             .checked_mul(
                 tree.checked_add(slots)
@@ -799,7 +820,7 @@ impl UiOwningWorking {
             self.attachment.is_some(),
             !self.references.is_empty(),
             !self.base.public_slots.is_empty(),
-            !self.curves.is_empty(),
+            !self.curves.is_empty() || !self.bindings.is_empty(),
             self.stylesheet.as_deref().unwrap_or(&self.base.stylesheet),
         )
     }
@@ -1395,6 +1416,10 @@ impl ProjectDomainWorkingState for UiOwningWorking {
             || delta
                 .field_path("/plan/retired_curves")
                 .and_then(serde_json::Value::as_array)
+                .is_some_and(|v| !v.is_empty())
+            || delta
+                .field_path("/plan/retired_bindings")
+                .and_then(serde_json::Value::as_array)
                 .is_some_and(|v| !v.is_empty());
         let extra = if cleanup {
             self.attachment
@@ -1561,6 +1586,7 @@ impl ProjectDomainWorkingState for UiOwningWorking {
                 .map_or(0, |s| s.len() as u64 + 64),
             parsed,
             self.curves.retained_upper()?,
+            self.bindings.retained_upper()?,
             self.attachment
                 .as_ref()
                 .map_or(0, AttachmentRoot::slot_retained_upper),

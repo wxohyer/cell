@@ -558,6 +558,53 @@ impl ProgramInvocation {
             ]
             .into();
         }
+        if matches!(top.node.kind, NodeKind::Select) && top.index == 1 && top.keys.len() == 1 {
+            let condition = cast(top.inputs["condition"].clone(), ValueType::Bool)?;
+            top.keys = vec![
+                "condition".into(),
+                if condition == Value::Bool(true) {
+                    "true_value"
+                } else {
+                    "false_value"
+                }
+                .into(),
+            ]
+            .into();
+        }
+        if matches!(top.node.kind, NodeKind::SelectInt) && top.index == 1 && top.keys.len() == 1 {
+            let idx_val = &top.inputs["index"];
+            let idx = idx_val
+                .as_i64()
+                .or_else(|| {
+                    idx_val
+                        .as_f64()
+                        .filter(|v| v.is_finite())
+                        .map(|v| v.trunc() as i64)
+                })
+                .ok_or("SelectInt expects integer index")?;
+            let chosen = match idx {
+                0 => Some("option_0"),
+                1 => Some("option_1"),
+                2 => Some("option_2"),
+                3 => Some("option_3"),
+                _ => None,
+            }
+            .filter(|port| top.node.inputs.contains_key(*port))
+            .unwrap_or("default");
+            top.keys = vec!["index".into(), chosen.into()].into();
+        }
+        if matches!(top.node.kind, NodeKind::And) && top.index == 1 && top.keys.len() == 1 {
+            let lhs = cast(top.inputs["lhs"].clone(), ValueType::Bool)?;
+            if lhs == Value::Bool(true) {
+                top.keys = vec!["lhs".into(), "rhs".into()].into();
+            }
+        }
+        if matches!(top.node.kind, NodeKind::Or) && top.index == 1 && top.keys.len() == 1 {
+            let lhs = cast(top.inputs["lhs"].clone(), ValueType::Bool)?;
+            if lhs == Value::Bool(false) {
+                top.keys = vec!["lhs".into(), "rhs".into()].into();
+            }
+        }
         if matches!(top.node.kind, NodeKind::Loop) && top.index == 1 && top.loop_remaining.is_none()
         {
             let count = cast(top.inputs["count"].clone(), ValueType::Int)?
@@ -601,6 +648,17 @@ impl ProgramInvocation {
                 }
                 if matches!(top.node.kind, NodeKind::Timeline(_)) && pin == "new_time" {
                     top.inputs.insert(pin, Value::Float(0.0));
+                    top.index += 1;
+                    return Ok(());
+                }
+                if matches!(top.node.kind, NodeKind::NearlyEqual) && pin == "tolerance" {
+                    top.inputs.insert(pin, Value::Float(1e-4));
+                    top.index += 1;
+                    return Ok(());
+                }
+                if matches!(top.node.kind, NodeKind::Clamp) && (pin == "min" || pin == "max") {
+                    let default_v = if pin == "min" { 0.0 } else { 1.0 };
+                    top.inputs.insert(pin, Value::Float(default_v));
                     top.index += 1;
                     return Ok(());
                 }

@@ -539,6 +539,7 @@ pub fn build_tree_summary_from_domain_view(
     max_nodes: usize,
     text_preview_chars: usize,
     intent: Option<&str>,
+    has_input_cursor: bool,
 ) -> Result<Value, BridgeError> {
     validate_intent(intent)?;
 
@@ -670,7 +671,7 @@ pub fn build_tree_summary_from_domain_view(
         "items": items,
     });
     let approx_bytes = serde_json::to_vec(&envelope).map(|b| b.len()).unwrap_or(0);
-    let total_nodes_exact = upstream_next_cursor.is_none();
+    let total_nodes_exact = !has_input_cursor && upstream_next_cursor.is_none();
     envelope["meta"] = json!({
         "projection_level": "L1",
         "intent": intent,
@@ -808,4 +809,50 @@ pub fn document_tree_summary_input_schema() -> Value {
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tree_summary_last_page_marks_total_nodes_inexact_when_cursor_supplied() {
+        let view = json!({
+            "project": "project:00000000-0000-4000-8000-000000000001",
+            "project_revision": 5,
+            "snapshot": {
+                "asset": "asset:00000000-0000-4000-8000-000000000002",
+                "revision": 3,
+                "next_cursor": null,
+                "nodes": [
+                    {
+                        "reference": {
+                            "kind": "ui.widget",
+                            "identity": {
+                                "identity": "document_path",
+                                "document": "00000000-0000-4000-8000-000000000002",
+                                "path": "ui/widget/uinode:00000000-0000-4000-8000-000000000010"
+                            }
+                        },
+                        "properties": {
+                            "ui.name": {"value": {"kind": "text", "value": "root"}}
+                        }
+                    }
+                ]
+            }
+        });
+        // Single-page (no input cursor, no next_cursor) -> exact total_nodes = 1
+        let first_page =
+            build_tree_summary_from_domain_view(&view, None, 256, 64, None, false).unwrap();
+        assert_eq!(first_page["meta"]["page_nodes"], 1);
+        assert_eq!(first_page["meta"]["total_nodes"], 1);
+        assert_eq!(first_page["meta"]["total_nodes_exact"], true);
+
+        // Final page of a paginated walk (input cursor present, next_cursor None) -> total_nodes_exact = false, total_nodes = null
+        let last_page =
+            build_tree_summary_from_domain_view(&view, None, 256, 64, None, true).unwrap();
+        assert_eq!(last_page["meta"]["page_nodes"], 1);
+        assert_eq!(last_page["meta"]["total_nodes"], Value::Null);
+        assert_eq!(last_page["meta"]["total_nodes_exact"], false);
+    }
 }

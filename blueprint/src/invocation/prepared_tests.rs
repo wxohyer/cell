@@ -696,3 +696,236 @@ fn prepared_shared_value_computation_matches_expected_values_and_steps() {
     );
     assert_eq!(budget.remaining_steps(), 99_998);
 }
+
+#[test]
+fn program_invocation_short_circuits_select_select_int_and_or_without_div_zero_fault() {
+    let mut ids = cell_id::SystemIdGenerator;
+    let owner = SourceOwner {
+        project: ids.next_raw(),
+        resource: ids.next_raw(),
+        definition: ids.generate::<DefinitionId>(),
+    };
+    let graph_id: GraphId = ids.generate();
+    let handler_id: HandlerId = ids.generate();
+    let cond_port: PortId = ids.generate();
+    let idx_port: PortId = ids.generate();
+    let out_sel_port: PortId = ids.generate();
+    let out_int_port: PortId = ids.generate();
+    let out_and_port: PortId = ids.generate();
+    let out_or_port: PortId = ids.generate();
+    let out_ne_port: PortId = ids.generate();
+
+    let mut g = Graph::new();
+    let mut entry = Node::new("entry", NodeKind::BeginPlay);
+    entry.execution_outputs.insert("then".into(), "ret".into());
+    g.add_node(entry);
+
+    g.add_node(Node::new(
+        "in_cond",
+        NodeKind::Input {
+            name: cond_port.to_string(),
+            ty: ValueType::Bool,
+        },
+    ));
+    g.add_node(Node::new(
+        "in_idx",
+        NodeKind::Input {
+            name: idx_port.to_string(),
+            ty: ValueType::Int,
+        },
+    ));
+
+    let add_const = |g: &mut Graph, id: &str, v: Value| {
+        g.add_node(Node::new(id, NodeKind::Const { value: v }));
+    };
+    add_const(&mut g, "one", Value::Float(1.0));
+    add_const(&mut g, "zero", Value::Float(0.0));
+    add_const(&mut g, "v42", Value::Float(42.0));
+    add_const(&mut g, "v7", Value::Float(7.0));
+    add_const(&mut g, "v99", Value::Float(99.0));
+    add_const(&mut g, "b_false", Value::Bool(false));
+    add_const(&mut g, "b_true", Value::Bool(true));
+
+    // 1.0 / 0.0 node that faults if ever evaluated!
+    let mut div_zero = Node::new("div_zero", NodeKind::Divide);
+    div_zero
+        .inputs
+        .insert("lhs".into(), ("one".into(), "out".into()));
+    div_zero
+        .inputs
+        .insert("rhs".into(), ("zero".into(), "out".into()));
+    g.add_node(div_zero);
+
+    // 0.0 < (1.0 / 0.0) boolean node that faults if ever evaluated!
+    let mut lt_fault = Node::new("lt_fault", NodeKind::Less);
+    lt_fault
+        .inputs
+        .insert("lhs".into(), ("zero".into(), "out".into()));
+    lt_fault
+        .inputs
+        .insert("rhs".into(), ("div_zero".into(), "out".into()));
+    g.add_node(lt_fault);
+
+    let mut sel_true = Node::new("sel_true", NodeKind::Select);
+    sel_true
+        .inputs
+        .insert("condition".into(), ("in_cond".into(), "out".into()));
+    sel_true
+        .inputs
+        .insert("true_value".into(), ("v42".into(), "out".into()));
+    sel_true
+        .inputs
+        .insert("false_value".into(), ("div_zero".into(), "out".into()));
+    g.add_node(sel_true);
+
+    let mut sel_int = Node::new("sel_int", NodeKind::SelectInt);
+    sel_int
+        .inputs
+        .insert("index".into(), ("in_idx".into(), "out".into()));
+    sel_int
+        .inputs
+        .insert("option_0".into(), ("div_zero".into(), "out".into()));
+    sel_int
+        .inputs
+        .insert("option_1".into(), ("v99".into(), "out".into()));
+    // option_2 intentionally unconnected -> falls back to default (7.0)!
+    sel_int
+        .inputs
+        .insert("option_3".into(), ("div_zero".into(), "out".into()));
+    sel_int
+        .inputs
+        .insert("default".into(), ("v7".into(), "out".into()));
+    g.add_node(sel_int);
+
+    let mut and_n = Node::new("and_n", NodeKind::And);
+    and_n
+        .inputs
+        .insert("lhs".into(), ("b_false".into(), "out".into()));
+    and_n
+        .inputs
+        .insert("rhs".into(), ("lt_fault".into(), "out".into()));
+    g.add_node(and_n);
+
+    let mut or_n = Node::new("or_n", NodeKind::Or);
+    or_n.inputs
+        .insert("lhs".into(), ("b_true".into(), "out".into()));
+    or_n.inputs
+        .insert("rhs".into(), ("lt_fault".into(), "out".into()));
+    g.add_node(or_n);
+
+    let mut ne_n = Node::new("ne_n", NodeKind::NearlyEqual);
+    ne_n.inputs
+        .insert("lhs".into(), ("one".into(), "out".into()));
+    ne_n.inputs
+        .insert("rhs".into(), ("one".into(), "out".into()));
+    // tolerance intentionally unconnected -> defaults to 1e-4 without unconnected fault!
+    g.add_node(ne_n);
+
+    let outputs_schema = vec![
+        (out_sel_port.to_string(), ValueType::Float),
+        (out_int_port.to_string(), ValueType::Float),
+        (out_and_port.to_string(), ValueType::Bool),
+        (out_or_port.to_string(), ValueType::Bool),
+        (out_ne_port.to_string(), ValueType::Bool),
+    ];
+    let mut ret = Node::new(
+        "ret",
+        NodeKind::Return {
+            outputs: outputs_schema.iter().cloned().collect(),
+        },
+    );
+    ret.inputs
+        .insert(out_sel_port.to_string(), ("sel_true".into(), "out".into()));
+    ret.inputs
+        .insert(out_int_port.to_string(), ("sel_int".into(), "out".into()));
+    ret.inputs
+        .insert(out_and_port.to_string(), ("and_n".into(), "out".into()));
+    ret.inputs
+        .insert(out_or_port.to_string(), ("or_n".into(), "out".into()));
+    ret.inputs
+        .insert(out_ne_port.to_string(), ("ne_n".into(), "out".into()));
+    g.add_node(ret);
+
+    let mut program = CompiledProgram::new(owner);
+    program.graphs.insert(graph_id, Arc::new(g));
+    program.entries.insert(
+        EntryKey::Handler(handler_id),
+        CompiledEntry {
+            graph: graph_id,
+            node: "entry".into(),
+            inputs: vec![
+                EntryPort {
+                    id: cond_port,
+                    name: "cond".into(),
+                    ty: ValueType::Bool,
+                },
+                EntryPort {
+                    id: idx_port,
+                    name: "idx".into(),
+                    ty: ValueType::Int,
+                },
+            ],
+            outputs: vec![
+                EntryPort {
+                    id: out_sel_port,
+                    name: "out_sel".into(),
+                    ty: ValueType::Float,
+                },
+                EntryPort {
+                    id: out_int_port,
+                    name: "out_int".into(),
+                    ty: ValueType::Float,
+                },
+                EntryPort {
+                    id: out_and_port,
+                    name: "out_and".into(),
+                    ty: ValueType::Bool,
+                },
+                EntryPort {
+                    id: out_or_port,
+                    name: "out_or".into(),
+                    ty: ValueType::Bool,
+                },
+                EntryPort {
+                    id: out_ne_port,
+                    name: "out_ne".into(),
+                    ty: ValueType::Bool,
+                },
+            ],
+        },
+    );
+    let prepared = PreparedProgram::prepare(Arc::new(program)).unwrap();
+
+    let run_case = |cond: bool, idx: i64| -> Result<NamedValues, String> {
+        let mut args = NamedValues::new();
+        args.insert(cond_port, Value::Bool(cond));
+        args.insert(idx_port, Value::Int(idx));
+        let mut vm = ProgramInvocation::new_synchronous_prepared(
+            prepared.clone(),
+            EntryKey::Handler(handler_id),
+            scope(),
+            args,
+            ExecutionLimits::default(),
+        )?;
+        let mut host = QuietHost;
+        match vm.step(&mut host, 1_000).state {
+            InvocationState::Completed(out) => Ok(out),
+            InvocationState::Faulted(err) => Err(err),
+            other => Err(format!("unexpected state: {other:?}")),
+        }
+    };
+
+    let out1 = run_case(true, 1).expect("short-circuit should prevent 1/0 fault");
+    assert_eq!(out1.get(&out_sel_port), Some(&Value::Float(42.0)));
+    assert_eq!(out1.get(&out_int_port), Some(&Value::Float(99.0)));
+    assert_eq!(out1.get(&out_and_port), Some(&Value::Bool(false)));
+    assert_eq!(out1.get(&out_or_port), Some(&Value::Bool(true)));
+    assert_eq!(out1.get(&out_ne_port), Some(&Value::Bool(true)));
+
+    let out2 =
+        run_case(true, 2).expect("unconnected SelectInt option should fall back to default");
+    assert_eq!(out2.get(&out_int_port), Some(&Value::Float(7.0)));
+
+    let err = run_case(false, 1).expect_err("selecting 1/0 branch must fault");
+    assert!(err.contains("zero"), "unexpected fault message: {err}");
+}

@@ -95,6 +95,7 @@ pub(super) fn eligible(
         && document.attachment.is_none()
         && document.public_slots.is_empty()
         && document.plot_curves.is_empty()
+        && document.property_bindings.is_empty()
         && document.nodes.values().all(|node| {
             node.visible
                 && node.attributes.is_empty()

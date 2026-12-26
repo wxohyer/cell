@@ -16,6 +16,7 @@ pub(crate) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
         "equal-units",
         "tick-placement",
         "show-range-pill",
+        "show-area-fill",
         "curve-width",
         "annotations",
         WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE,
@@ -40,7 +41,7 @@ pub(crate) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
 }
 
 impl eui::AuthoringLeaf for Plot {
-    type Configuration = (PlotConfiguration, PlotTickPlacement, bool, Option<f32>);
+    type Configuration = (PlotConfiguration, PlotTickPlacement, bool, bool, Option<f32>);
     fn parse(
         attributes: &std::collections::BTreeMap<String, String>,
         _: &str,
@@ -54,6 +55,11 @@ impl eui::AuthoringLeaf for Plot {
             None | Some("true") => true,
             Some("false") => false,
             _ => return Err(error("show-range-pill must be true or false".into())),
+        };
+        let show_area_fill = match attributes.get("show-area-fill").map(String::as_str) {
+            None | Some("true") => true,
+            Some("false") => false,
+            _ => return Err(error("show-area-fill must be true or false".into())),
         };
         let curve_width = match attributes.get("curve-width") {
             Some(raw) => {
@@ -74,12 +80,13 @@ impl eui::AuthoringLeaf for Plot {
             author_values(attributes)?,
             parse_tick(attributes)?,
             show_range_pill,
+            show_area_fill,
             curve_width,
         ))
     }
 
     fn from_configuration(
-        (config, tick, show_range_pill, curve_width): Self::Configuration,
+        (config, tick, show_range_pill, show_area_fill, curve_width): Self::Configuration,
     ) -> Result<Self, DeclarativeError> {
         let mut plot = Plot::new();
         let error = |e: PlotError| DeclarativeError::Build {
@@ -88,6 +95,7 @@ impl eui::AuthoringLeaf for Plot {
         };
         plot.set_tick_placement(tick);
         plot.set_show_range_pill(show_range_pill);
+        plot.set_show_area_fill(show_area_fill);
         if let Some(width) = curve_width {
             plot.set_curve_width(width).map_err(error)?;
         }
@@ -382,5 +390,24 @@ mod tests {
         assert!(plot.set_series_style("k", Some(0.1), PlotLineStyle::Solid).is_err());
         assert!(plot.set_series_style("k", Some(f32::NAN), PlotLineStyle::Solid).is_err());
         assert!(plot.set_series_style("missing", Some(2.0), PlotLineStyle::Solid).is_err());
+    }
+
+    #[test]
+    fn show_area_fill_attribute_defaults_true_and_parses_false() {
+        use eui::AuthoringLeaf;
+        let style = eui::ResolvedStyle::default();
+        let default_cfg =
+            <Plot as AuthoringLeaf>::parse(&std::collections::BTreeMap::new(), "", &style).unwrap();
+        let default_plot = <Plot as AuthoringLeaf>::from_configuration(default_cfg).unwrap();
+        assert!(default_plot.show_area_fill());
+
+        let mut attrs = std::collections::BTreeMap::new();
+        attrs.insert("show-area-fill".into(), "false".into());
+        let off_cfg = <Plot as AuthoringLeaf>::parse(&attrs, "", &style).unwrap();
+        let off_plot = <Plot as AuthoringLeaf>::from_configuration(off_cfg).unwrap();
+        assert!(!off_plot.show_area_fill());
+
+        attrs.insert("show-area-fill".into(), "invalid".into());
+        assert!(<Plot as AuthoringLeaf>::parse(&attrs, "", &style).is_err());
     }
 }

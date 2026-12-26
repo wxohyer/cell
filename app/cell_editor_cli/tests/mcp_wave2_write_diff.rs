@@ -419,3 +419,687 @@ fn wave2_a3_a4_a5_a6_a7_a8_a9_apply_tree_ignored_idempotency_and_diff() {
 
     let _ = std::fs::remove_dir_all(&project_path);
 }
+
+#[test]
+fn wave_a_property_bindings_embedded_blueprint_diff_and_handler_fault_diagnostics() {
+    let project_path = unique_temp_project("wave-a-p0");
+    let mut rw = LocalProjectMcpBackend::new(project_path.clone(), ProjectSource::Author, true);
+
+    let created = call_ok(&mut rw, "project.create", json!({ "name": "WaveAP0" }));
+    let project_id = created["project"].as_str().unwrap().to_owned();
+    let rev = created["project_revision"].as_u64().unwrap();
+
+    let asset_res = call_ok(
+        &mut rw,
+        "command.batch",
+        json!({
+            "expected_revision": rev,
+            "steps": [{
+                "id": "ui",
+                "command": {
+                    "command": "create_asset",
+                    "parent": {"entry": "project", "id": project_id},
+                    "name": "MainUI",
+                    "kind": {"custom": "ui"}
+                }
+            }]
+        }),
+    );
+    let rev = asset_res["project_revision"].as_u64().unwrap();
+    let ui_asset = asset_res["outputs"]["ui"]["created_asset"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // 1. Build initial UI tree with a Slider, a bound value Label, a bound class Badge, and a FaultButton.
+    let tree1 = call_ok(
+        &mut rw,
+        "ui.apply_tree",
+        json!({
+            "asset": ui_asset,
+            "expected_revision": rev,
+            "stylesheet": ".badge { color: #94a3b8; } .badge.active { color: #22c55e; }",
+            "tree": {
+                "id": "root_col",
+                "widget": "VBox",
+                "children": [
+                    {
+                        "id": "slider_a",
+                        "widget": "Slider",
+                        "name": "slider_a",
+                        "properties": {"attribute.min": 0, "attribute.max": 10, "attribute.value": 2}
+                    },
+                    {
+                        "id": "lbl_a",
+                        "widget": "Label",
+                        "name": "lbl_a",
+                        "text": "0.00"
+                    },
+                    {
+                        "id": "badge",
+                        "widget": "Label",
+                        "name": "badge",
+                        "text": "Status",
+                        "properties": {"attribute.class": "badge"}
+                    },
+                    {
+                        "id": "fault_btn",
+                        "widget": "Button",
+                        "name": "fault_btn",
+                        "text": "Fault"
+                    }
+                ]
+            }
+        }),
+    );
+    let rev = tree1["project_revision"].as_u64().unwrap();
+    let doc_rev_before_bp = tree1["document_revision_after"].as_u64().unwrap();
+    let slider_ref = tree1["id_map"]["slider_a"]["ref"].clone();
+    let lbl_ref = tree1["id_map"]["lbl_a"]["ref"].clone();
+    let badge_ref = tree1["id_map"]["badge"]["ref"].clone();
+    let fault_btn_ref = tree1["id_map"]["fault_btn"]["ref"].clone();
+    let doc_uuid = ui_asset.strip_prefix("asset:").unwrap_or(&ui_asset);
+    let owner_ref = json!({
+        "kind": "behavior.owner",
+        "identity": {
+            "identity": "document_path",
+            "document": doc_uuid,
+            "path": "behavior"
+        }
+    });
+
+    // 2. Ensure inline behavior, create `var_a` + `var_cls`, wire `slider_a` `ui.value_changed` -> `SetVariable(var_a)`
+    //    AND attach a `UiPropertyBinding` via `command.batch` (`ui.property_binding_set` with plain JSON)!
+    let bp_setup = call_ok(
+        &mut rw,
+        "command.batch",
+        json!({
+            "expected_revision": rev,
+            "steps": [
+                {
+                    "id": "handler_a",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": ui_asset,
+                        "request": {
+                            "target": owner_ref,
+                            "operation": "behavior.event_handler_ensure",
+                            "arguments": {
+                                "behavior.target": {"kind": "reference", "value": slider_ref},
+                                "behavior.host_event": {"kind": "text", "value": "ui.value_changed"}
+                            }
+                        }
+                    }
+                }
+            ]
+        }),
+    );
+    let rev = bp_setup["project_revision"].as_u64().unwrap();
+    let handler_created = bp_setup["steps"][0]["created"].as_array().unwrap();
+    let bh_query = call_ok(
+        &mut rw,
+        "agent.query",
+        json!({
+            "asset": ui_asset,
+            "query": {"scope": null, "kinds": [], "include_descendants": true, "cursor": null, "limit": 256},
+            "projection": {"properties": null, "max_bytes": 524288}
+        }),
+    );
+    let bh_nodes = bh_query["nodes"].as_array().unwrap();
+    let def_ref = bh_nodes
+        .iter()
+        .find(|n| n["reference"]["kind"] == "blueprint.definition")
+        .expect("blueprint.definition")["reference"]
+        .clone();
+    let graph_ref = handler_created
+        .iter()
+        .find(|c| c["kind"] == "blueprint.graph")
+        .map(|c| c["ref"].clone())
+        .unwrap_or_else(|| {
+            bh_nodes
+                .iter()
+                .find(|n| n["reference"]["kind"] == "blueprint.graph")
+                .expect("blueprint.graph")["reference"]
+                .clone()
+        });
+    let entry_node_ref = bh_nodes
+        .iter()
+        .find(|n| n["reference"]["kind"] == "blueprint.node")
+        .expect("blueprint.node")["reference"]
+        .clone();
+    let entry_node_id = entry_node_ref["identity"]["path"].as_str().unwrap().to_owned();
+    let entry_pin_nodes: Vec<&Value> = bh_nodes
+        .iter()
+        .filter(|n| n["reference"]["kind"] == "blueprint.pin")
+        .collect();
+    let entry_exec_pin = entry_pin_nodes
+        .iter()
+        .find(|p| p["properties"]["blueprint.port_key"]["value"]["value"] == "then")
+        .unwrap_or_else(|| panic!("missing exec pin in: {entry_pin_nodes:?}"))["reference"]
+        .clone();
+    let entry_val_pin = entry_pin_nodes
+        .iter()
+        .find(|p| p["label"] == "Value")
+        .unwrap_or_else(|| panic!("missing number pin in: {entry_pin_nodes:?}"))["reference"]
+        .clone();
+
+    // Create variable `var_a`, local `tmp_loc`, `SetVariable(var_a)`, wire handler, AND bind `badge` via `command.batch` `ui.property_binding_set`!
+    let batch2 = call_ok(
+        &mut rw,
+        "command.batch",
+        json!({
+            "expected_revision": rev,
+            "steps": [
+                {
+                    "id": "var_a",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": ui_asset,
+                        "request": {
+                            "target": def_ref,
+                            "operation": "behavior.variable_create",
+                            "arguments": {
+                                "behavior.name": {"kind": "text", "value": "var_a"},
+                                "behavior.type": {"kind": "text", "value": "number"}
+                            }
+                        }
+                    }
+                },
+                {
+                    "id": "var_cls",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": ui_asset,
+                        "request": {
+                            "target": def_ref,
+                            "operation": "behavior.variable_create",
+                            "arguments": {
+                                "behavior.name": {"kind": "text", "value": "var_cls"},
+                                "behavior.type": {"kind": "text", "value": "string"}
+                            }
+                        }
+                    }
+                },
+                {
+                    "id": "local_tmp",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": ui_asset,
+                        "request": {
+                            "target": graph_ref,
+                            "operation": "behavior.local_create",
+                            "arguments": {
+                                "behavior.name": {"kind": "text", "value": "tmp_loc"},
+                                "behavior.type": {"kind": "text", "value": "number"},
+                                "behavior.value": {
+                                    "kind": "object",
+                                    "value": {
+                                        "behavior.kind": {"kind": "text", "value": "number"},
+                                        "behavior.value": {"kind": "number", "value": 0.0}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "id": "set_a",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": ui_asset,
+                        "request": {
+                            "target": graph_ref,
+                            "operation": "blueprint.node_create",
+                            "arguments": {
+                                "blueprint.node_kind": {"kind": "text", "value": "blueprint.program.set_variable"}
+                            }
+                        }
+                    }
+                },
+                {
+                    "id": "bind_set_a",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": ui_asset,
+                        "request": {
+                            "target": {"$ref": "set_a", "$path": "/created/0/ref"},
+                            "operation": "blueprint.property_set",
+                            "arguments": {
+                                "blueprint.property_name": {"kind": "text", "value": "blueprint.symbol"},
+                                "blueprint.property_value": {"kind": "reference", "value": {"$ref": "var_a", "$path": "/created/0/ref"}}
+                            }
+                        }
+                    }
+                },
+                {
+                    "id": "bind_badge_cls",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": ui_asset,
+                        "request": {
+                            "target": badge_ref,
+                            "operation": "ui.property_binding_set",
+                            "arguments": {
+                                "ui.binding": {
+                                    "property": "class",
+                                    "source": {
+                                        "kind": "variable",
+                                        "variable": "${var_cls:/created/0/id}"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            ]
+        }),
+    );
+    let rev = batch2["project_revision"].as_u64().unwrap();
+    let var_a_path = batch2["outputs"]["var_a"]["created"][0]["ref"]["identity"]["path"]
+        .as_str()
+        .unwrap();
+    let var_a_member_id = var_a_path.rsplit('/').next().unwrap().to_owned();
+    let set_a_pins = batch2["outputs"]["bind_set_a"]["affected"][0]["pins"]
+        .as_array()
+        .unwrap();
+    let set_a_exec_in = set_a_pins
+        .iter()
+        .find(|p| p["direction"] == "input" && p["type"] == "flow")
+        .unwrap_or_else(|| panic!("missing flow in: {set_a_pins:?}"))["ref"]
+        .clone();
+    let set_a_val_in = set_a_pins
+        .iter()
+        .find(|p| p["direction"] == "input" && p["type"] != "flow")
+        .unwrap_or_else(|| panic!("missing val in: {set_a_pins:?}"))["ref"]
+        .clone();
+
+    let wire_res = call_ok(
+        &mut rw,
+        "command.batch",
+        json!({
+            "expected_revision": rev,
+            "steps": [
+                {
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": ui_asset,
+                        "request": {
+                            "target": entry_exec_pin,
+                            "operation": "blueprint.pin_connect",
+                            "arguments": {"blueprint.target_pin": {"kind": "reference", "value": set_a_exec_in}}
+                        }
+                    }
+                },
+                {
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": ui_asset,
+                        "request": {
+                            "target": entry_val_pin,
+                            "operation": "blueprint.pin_connect",
+                            "arguments": {"blueprint.target_pin": {"kind": "reference", "value": set_a_val_in}}
+                        }
+                    }
+                }
+            ]
+        }),
+    );
+    let rev = wire_res["project_revision"].as_u64().unwrap();
+
+    // 3. Test Path 2 (`ui.apply_tree` inline `bindings` with plain JSON on a freshly attached child label)!
+    let tree_bind = call_ok(
+        &mut rw,
+        "ui.apply_tree",
+        json!({
+            "asset": ui_asset,
+            "expected_revision": rev,
+            "parent": tree1["id_map"]["root_col"]["ref"],
+            "replace_content": false,
+            "tree": {
+                "id": "bound_echo",
+                "widget": "Label",
+                "name": "bound_echo",
+                "text": "--",
+                "bindings": [
+                    {
+                        "property": "text",
+                        "source": {
+                            "kind": "variable",
+                            "variable": var_a_member_id
+                        },
+                        "format": "%.2f"
+                    }
+                ]
+            }
+        }),
+    );
+    assert_eq!(tree_bind["applied_property_bindings"], 1);
+    let rev = tree_bind["project_revision"].as_u64().unwrap();
+
+    // 4. Test Path 3 (`command.execute` `ui.property_binding_set` + `ui.property_binding_remove` on `lbl_a`)!
+    let exec_set = call_ok(
+        &mut rw,
+        "command.execute",
+        json!({
+            "expected_revision": rev,
+            "command": {
+                "command": "apply_semantic_action",
+                "asset": ui_asset,
+                "request": {
+                    "request_id": "semreq:00000000-0000-4000-8000-000000000901",
+                    "target": lbl_ref,
+                    "operation": "ui.property_binding_set",
+                    "arguments": {
+                        "ui.binding": {
+                            "property": "text",
+                            "source": {
+                                "kind": "variable",
+                                "variable": var_a_member_id
+                            },
+                            "format": "%.2f"
+                        }
+                    },
+                    "expected_revision": tree_bind["document_revision_after"].as_u64().unwrap(),
+                    "dry_run": false
+                }
+            }
+        }),
+    );
+    let rev = exec_set["project_revision"].as_u64().unwrap();
+
+    // 5. Verify `document.diff` since `doc_rev_before_bp` now surfaces embedded Blueprint nodes, locals, variables, AND UI property bindings!
+    let diff = call_ok(
+        &mut rw,
+        "document.diff",
+        json!({
+            "asset": ui_asset,
+            "since_revision": doc_rev_before_bp
+        }),
+    );
+    let diff_kinds: BTreeSet<String> = diff["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["kind"].as_str().map(str::to_owned))
+        .collect();
+    assert!(
+        diff_kinds.contains("blueprint.node"),
+        "document.diff missed embedded blueprint.node changes: {diff_kinds:?} ( entry={entry_node_id} )"
+    );
+    assert!(
+        diff_kinds.contains("blueprint.local"),
+        "document.diff missed embedded blueprint.local changes: {diff_kinds:?}"
+    );
+    assert!(
+        diff_kinds.contains("blueprint.variable"),
+        "document.diff missed embedded blueprint.variable changes: {diff_kinds:?}"
+    );
+    assert!(
+        diff_kinds.contains("ui.property_binding"),
+        "document.diff missed ui.property_binding changes: {diff_kinds:?}"
+    );
+
+    // 6. Save project, drop & reopen cold, then drag `slider_a` in `preview.interact` -> bound labels update WITHOUT any UiSetText node!
+    let _saved = call_ok(
+        &mut rw,
+        "command.execute",
+        json!({
+            "expected_revision": rev,
+            "command": { "command": "save_all" }
+        }),
+    );
+    drop(rw);
+    let mut rw = LocalProjectMcpBackend::new(project_path.clone(), ProjectSource::Author, true);
+
+    let interact_res = call_ok(
+        &mut rw,
+        "preview.interact",
+        json!({
+            "asset": ui_asset,
+            "width": 640,
+            "height": 480,
+            "actions": [
+                {
+                    "target": "slider_a",
+                    "action": "pointer_drag",
+                    "from_norm": [0.2, 0.5],
+                    "to_norm": [0.8, 0.5],
+                    "steps": 6
+                }
+            ]
+        }),
+    );
+    assert_eq!(interact_res["diagnostic_counts"]["error"], 0);
+    let affected = interact_res["affected"].as_array().unwrap();
+    let echo_aff = affected
+        .iter()
+        .find(|a| a["author_name"] == "bound_echo")
+        .expect("bound_echo label should auto-update via UiPropertyBinding");
+    let echo_text = echo_aff["after"]["text"].as_str().unwrap();
+    assert!(
+        echo_text != "--" && echo_text != "2.00" && echo_text.contains('.'),
+        "unexpected bound_echo text after slider drag: {echo_text}"
+    );
+
+    // 7. Wire `fault_btn` (`ui.activate`) with an unguarded `1.0 / 0.0` -> `UiSetText` so it faults on click,
+    //    and verify `preview.interact` surfaces `blueprint_handler_fault` inside `diagnostics` & `diagnostic_counts.error >= 1`!
+    let info = call_ok(&mut rw, "project.basic_info", json!({}));
+    let rev = info["project_revision"].as_u64().unwrap();
+    let fault_setup = call_ok(
+        &mut rw,
+        "command.batch",
+        json!({
+            "expected_revision": rev,
+            "steps": [
+                {
+                    "id": "h_fault",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": ui_asset,
+                        "request": {
+                            "target": owner_ref,
+                            "operation": "behavior.event_handler_ensure",
+                            "arguments": {
+                                "behavior.target": {"kind": "reference", "value": fault_btn_ref},
+                                "behavior.host_event": {"kind": "text", "value": "ui.activate"}
+                            }
+                        }
+                    }
+                },
+                {
+                    "id": "c_one",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": ui_asset,
+                        "request": {
+                            "target": graph_ref,
+                            "operation": "blueprint.node_create",
+                            "arguments": {"blueprint.node_kind": {"kind": "text", "value": "blueprint.data.float"}}
+                        }
+                    }
+                },
+                {
+                    "id": "c_zero",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": ui_asset,
+                        "request": {
+                            "target": graph_ref,
+                            "operation": "blueprint.node_create",
+                            "arguments": {"blueprint.node_kind": {"kind": "text", "value": "blueprint.data.float"}}
+                        }
+                    }
+                },
+                {
+                    "id": "set_c_zero",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": ui_asset,
+                        "request": {
+                            "target": {"$ref": "c_zero", "$path": "/created/0/ref"},
+                            "operation": "blueprint.property_set",
+                            "arguments": {
+                                "blueprint.property_name": {"kind": "text", "value": "blueprint.value"},
+                                "blueprint.property_value": {"kind": "number", "value": 0.0}
+                            }
+                        }
+                    }
+                },
+                {
+                    "id": "div0",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": ui_asset,
+                        "request": {
+                            "target": graph_ref,
+                            "operation": "blueprint.node_create",
+                            "arguments": {"blueprint.node_kind": {"kind": "text", "value": "blueprint.program.divide"}}
+                        }
+                    }
+                },
+                {
+                    "id": "set_fault_a",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": ui_asset,
+                        "request": {
+                            "target": graph_ref,
+                            "operation": "blueprint.node_create",
+                            "arguments": {"blueprint.node_kind": {"kind": "text", "value": "blueprint.program.set_variable"}}
+                        }
+                    }
+                },
+                {
+                    "id": "bind_fault_a",
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": ui_asset,
+                        "request": {
+                            "target": {"$ref": "set_fault_a", "$path": "/created/0/ref"},
+                            "operation": "blueprint.property_set",
+                            "arguments": {
+                                "blueprint.property_name": {"kind": "text", "value": "blueprint.symbol"},
+                                "blueprint.property_value": {"kind": "reference", "value": batch2["outputs"]["var_a"]["created"][0]["ref"]}
+                            }
+                        }
+                    }
+                }
+            ]
+        }),
+    );
+    let rev = fault_setup["project_revision"].as_u64().unwrap();
+    let fault_entry_pins = fault_setup["outputs"]["h_fault"]["created_by_kind"]["blueprint.node"][0]["pins"]
+        .as_array()
+        .unwrap_or_else(|| panic!("missing fault EventEntry pins in: {}", fault_setup["outputs"]["h_fault"]));
+    let fault_entry_exec = fault_entry_pins
+        .iter()
+        .find(|p| p["direction"] == "output" && p["type"] == "flow")
+        .unwrap_or_else(|| panic!("missing fault entry flow pin: {fault_entry_pins:?}"))["ref"]
+        .clone();
+    let c_one_out = fault_setup["outputs"]["c_one"]["created"][0]["pins"][0]["ref"].clone();
+    let c_zero_out = fault_setup["outputs"]["c_zero"]["created"][0]["pins"][0]["ref"].clone();
+    let div_pins = fault_setup["outputs"]["div0"]["created"][0]["pins"]
+        .as_array()
+        .unwrap();
+    let div_inputs: Vec<&Value> = div_pins
+        .iter()
+        .filter(|p| p["direction"] == "input")
+        .collect();
+    let div_lhs = div_inputs[0]["ref"].clone();
+    let div_rhs = div_inputs[1]["ref"].clone();
+    let div_out = div_pins
+        .iter()
+        .find(|p| p["direction"] == "output")
+        .unwrap()["ref"]
+        .clone();
+    let set_fault_pins = fault_setup["outputs"]["bind_fault_a"]["affected"][0]["pins"]
+        .as_array()
+        .unwrap();
+    let set_fault_exec = set_fault_pins
+        .iter()
+        .find(|p| p["direction"] == "input" && p["type"] == "flow")
+        .unwrap()["ref"]
+        .clone();
+    let set_fault_val = set_fault_pins
+        .iter()
+        .find(|p| p["direction"] == "input" && p["type"] != "flow")
+        .unwrap()["ref"]
+        .clone();
+
+    call_ok(
+        &mut rw,
+        "command.batch",
+        json!({
+            "expected_revision": rev,
+            "steps": [
+                {
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": ui_asset,
+                        "request": {
+                            "target": c_one_out,
+                            "operation": "blueprint.pin_connect",
+                            "arguments": {"blueprint.target_pin": {"kind": "reference", "value": div_lhs}}
+                        }
+                    }
+                },
+                {
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": ui_asset,
+                        "request": {
+                            "target": c_zero_out,
+                            "operation": "blueprint.pin_connect",
+                            "arguments": {"blueprint.target_pin": {"kind": "reference", "value": div_rhs}}
+                        }
+                    }
+                },
+                {
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": ui_asset,
+                        "request": {
+                            "target": fault_entry_exec,
+                            "operation": "blueprint.pin_connect",
+                            "arguments": {"blueprint.target_pin": {"kind": "reference", "value": set_fault_exec}}
+                        }
+                    }
+                },
+                {
+                    "command": {
+                        "command": "apply_semantic_action",
+                        "asset": ui_asset,
+                        "request": {
+                            "target": div_out,
+                            "operation": "blueprint.pin_connect",
+                            "arguments": {"blueprint.target_pin": {"kind": "reference", "value": set_fault_val}}
+                        }
+                    }
+                }
+            ]
+        }),
+    );
+
+    let fault_interact = call_ok(
+        &mut rw,
+        "preview.interact",
+        json!({
+            "asset": ui_asset,
+            "actions": [{ "target": "fault_btn", "action": "activate" }]
+        }),
+    );
+    assert!(
+        fault_interact["diagnostic_counts"]["error"].as_u64().unwrap() >= 1,
+        "expected handler fault to increment diagnostic_counts.error: {fault_interact}"
+    );
+    assert!(
+        fault_interact["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == "blueprint_handler_fault"),
+        "expected blueprint_handler_fault in diagnostics: {fault_interact}"
+    );
+
+    let _ = std::fs::remove_dir_all(&project_path);
+}

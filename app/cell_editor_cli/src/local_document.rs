@@ -420,6 +420,7 @@ pub(crate) fn run_document_tree_summary_with_session(
         ProjectSource::Author => ProjectDocumentSource::Author,
         ProjectSource::Saved => ProjectDocumentSource::Saved,
     };
+    let has_input_cursor = cursor.is_some();
     let raw_view = pollster::block_on(async {
         let snapshot = match doc_source {
             ProjectDocumentSource::Author => session.open_document(asset).await?,
@@ -450,6 +451,7 @@ pub(crate) fn run_document_tree_summary_with_session(
         max_nodes,
         text_preview_chars,
         intent,
+        has_input_cursor,
     )?;
     encode_bounded(&value, MAX_RESULT_BYTES)?;
     Ok(value)

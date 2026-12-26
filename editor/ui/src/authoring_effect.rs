@@ -46,6 +46,8 @@ pub(crate) const OPERATIONS: &[&str] = &[
     "ui.plot_curve_create",
     "ui.plot_curve_set",
     "ui.plot_curve_remove",
+    "ui.property_binding_set",
+    "ui.property_binding_remove",
     "behavior.ensure",
     "behavior.event_handler_ensure",
     "behavior.event_handler_bind",
@@ -125,6 +127,7 @@ pub(super) enum Segment {
     Node(UiNodeId),
     Child(UiNodeId),
     Series(cell_ui::plot::PlotSeriesId),
+    PropertyBinding(cell_ui::binding::UiPropertyBindingId),
     Blueprint(blueprint_editor::BlueprintDefinitionRecordKey),
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -192,16 +195,17 @@ pub(crate) fn changed_page_rows(
         current_plan::Mutation::Tree {
             records,
             retired_curves,
+            retired_bindings,
             unbind,
         } => {
             rows.widgets = records.changed_widget_rows();
-            rows.shell = !retired_curves.is_empty();
+            rows.shell = !retired_curves.is_empty() || !retired_bindings.is_empty();
             rows.attachment = unbind.is_some();
         }
         current_plan::Mutation::Behavior { .. } => rows.attachment = true,
-        current_plan::Mutation::Curve { .. } | current_plan::Mutation::Stylesheet { .. } => {
-            rows.shell = true
-        }
+        current_plan::Mutation::Curve { .. }
+        | current_plan::Mutation::PropertyBinding { .. }
+        | current_plan::Mutation::Stylesheet { .. } => rows.shell = true,
     }
     Ok(rows)
 }

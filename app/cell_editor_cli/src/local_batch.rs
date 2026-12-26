@@ -910,6 +910,197 @@ fn plain_json_to_semantic(value: &Value) -> Result<SemanticValue, BridgeError> {
     }
 }
 
+/// Convert either a tagged `SemanticValue` JSON or plain JSON into a `SemanticValue`,
+/// automatically prefixing bare object field keys (without a `.` namespace) with `"ui."`.
+fn ui_namespace_json_to_semantic(value: &Value) -> Result<SemanticValue, BridgeError> {
+    if let Some(obj) = value.as_object() {
+        let tag_kind = obj.get("kind").and_then(Value::as_str);
+        let is_tagged = tag_kind.is_some_and(|k| {
+            matches!(
+                k,
+                "null"
+                    | "boolean"
+                    | "integer"
+                    | "number"
+                    | "text"
+                    | "list"
+                    | "object"
+                    | "reference"
+            )
+        }) && (obj.contains_key("value") && obj.len() == 2
+            || tag_kind == Some("null") && obj.len() == 1);
+        if is_tagged {
+            return match tag_kind.unwrap() {
+                "object" => {
+                    let inner = obj
+                        .get("value")
+                        .and_then(Value::as_object)
+                        .ok_or_else(|| invalid("tagged SemanticValue object requires map value"))?;
+                    let mut out = BTreeMap::new();
+                    for (k, v) in inner {
+                        let namespaced = if k.contains('.') {
+                            k.clone()
+                        } else {
+                            format!("ui.{k}")
+                        };
+                        out.insert(
+                            semantic_name(&namespaced)?,
+                            ui_namespace_json_to_semantic(v)?,
+                        );
+                    }
+                    Ok(SemanticValue::Object(out))
+                }
+                "list" => {
+                    let items = obj
+                        .get("value")
+                        .and_then(Value::as_array)
+                        .ok_or_else(|| invalid("tagged SemanticValue list requires array value"))?;
+                    let mut out = Vec::with_capacity(items.len());
+                    for item in items {
+                        out.push(ui_namespace_json_to_semantic(item)?);
+                    }
+                    Ok(SemanticValue::List(out))
+                }
+                _ => serde_json::from_value(value.clone())
+                    .map_err(|err| invalid(format!("invalid UI SemanticValue: {err}"))),
+            };
+        }
+    }
+    match value {
+        Value::Null => Ok(SemanticValue::Null),
+        Value::Bool(b) => Ok(SemanticValue::Bool(*b)),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Ok(SemanticValue::Integer(i))
+            } else if let Some(f) = n.as_f64() {
+                Ok(SemanticValue::Number(f))
+            } else {
+                Err(invalid("unsupported JSON number in UI object"))
+            }
+        }
+        Value::String(s) => Ok(SemanticValue::Text(s.clone())),
+        Value::Array(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                out.push(ui_namespace_json_to_semantic(item)?);
+            }
+            Ok(SemanticValue::List(out))
+        }
+        Value::Object(map) => {
+            let mut out = BTreeMap::new();
+            for (k, v) in map {
+                let namespaced = if k.contains('.') {
+                    k.clone()
+                } else {
+                    format!("ui.{k}")
+                };
+                out.insert(
+                    semantic_name(&namespaced)?,
+                    ui_namespace_json_to_semantic(v)?,
+                );
+            }
+            Ok(SemanticValue::Object(out))
+        }
+    }
+}
+
+/// Allow callers to pass full semantic path strings (e.g. `"${var_a:/created/0/id}"`)
+/// for typed ID fields inside `ui.binding` by extracting the trailing typed ID segment.
+fn normalize_ui_binding_semantic_ids(sv: &mut SemanticValue) {
+    fn strip_path_to_typed_id(val: &mut SemanticValue, prefixes: &[&str]) {
+        if let SemanticValue::Text(s) = val
+            && let Some(tail) = s.rsplit('/').next()
+            && prefixes.iter().any(|p| tail.starts_with(p))
+            && tail.len() < s.len()
+        {
+            *s = tail.to_owned();
+        }
+    }
+    let SemanticValue::Object(map) = sv else {
+        return;
+    };
+    if let Some(v) = map.get_mut("ui.target") {
+        strip_path_to_typed_id(v, &["uinode:"]);
+    }
+    if let Some(v) = map.get_mut("ui.behavior_slot") {
+        strip_path_to_typed_id(v, &["bpslot:"]);
+    }
+    if let Some(v) = map.get_mut("ui.definition") {
+        strip_path_to_typed_id(v, &["bpdefinition:", "bpdef:"]);
+    }
+    if let Some(SemanticValue::Object(src)) = map.get_mut("ui.source") {
+        if let Some(v) = src.get_mut("ui.variable") {
+            strip_path_to_typed_id(v, &["bpvariable:", "bpvar:"]);
+        }
+        if let Some(v) = src.get_mut("ui.function") {
+            strip_path_to_typed_id(v, &["bpexport:", "bpinterface:"]);
+        }
+        if let Some(v) = src.get_mut("ui.output") {
+            strip_path_to_typed_id(v, &["bpport:", "bppin:"]);
+        }
+    }
+}
+
+fn normalize_ui_semantic_command_value(cmd_val: &mut Value) -> Result<(), BridgeError> {
+    if cmd_val.get("command").and_then(Value::as_str) != Some("apply_semantic_action") {
+        return Ok(());
+    }
+    let Some(req_obj) = cmd_val.get_mut("request").and_then(Value::as_object_mut) else {
+        return Ok(());
+    };
+    let op = req_obj
+        .get("operation")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let Some(args_obj) = req_obj.get_mut("arguments").and_then(Value::as_object_mut) else {
+        return Ok(());
+    };
+    match op.as_str() {
+        "ui.property_binding_set" => {
+            if !args_obj.contains_key("ui.binding")
+                && let Some(raw) = args_obj.remove("binding")
+            {
+                args_obj.insert("ui.binding".into(), raw);
+            }
+            if let Some(raw) = args_obj.get("ui.binding") {
+                let mut sv = ui_namespace_json_to_semantic(raw)?;
+                normalize_ui_binding_semantic_ids(&mut sv);
+                let encoded =
+                    serde_json::to_value(sv).map_err(|err| invalid(err.to_string()))?;
+                args_obj.insert("ui.binding".into(), encoded);
+            }
+        }
+        "ui.property_binding_remove" => {
+            if !args_obj.contains_key("ui.binding")
+                && let Some(raw) = args_obj.remove("binding")
+            {
+                args_obj.insert("ui.binding".into(), raw);
+            }
+            if let Some(Value::String(s)) = args_obj.get("ui.binding").cloned() {
+                let encoded = serde_json::to_value(SemanticValue::Text(s))
+                    .map_err(|err| invalid(err.to_string()))?;
+                args_obj.insert("ui.binding".into(), encoded);
+            }
+        }
+        "ui.plot_curve_create" | "ui.plot_curve_set" => {
+            if !args_obj.contains_key("ui.curve")
+                && let Some(raw) = args_obj.remove("curve")
+            {
+                args_obj.insert("ui.curve".into(), raw);
+            }
+            if let Some(raw) = args_obj.get("ui.curve") {
+                let sv = ui_namespace_json_to_semantic(raw)?;
+                let encoded =
+                    serde_json::to_value(sv).map_err(|err| invalid(err.to_string()))?;
+                args_obj.insert("ui.curve".into(), encoded);
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 fn property_value_to_semantic(key: &str, value: &Value) -> Result<SemanticValue, BridgeError> {
     if key.trim().is_empty() {
         return Err(invalid("property name must not be empty"));
@@ -1297,22 +1488,25 @@ async fn execute_ui_apply_tree(
     }
 
     let mut applied_property_bindings = 0usize;
-    for (node_ref, mut binding_val) in pending_bindings {
-        let Some(obj) = binding_val.as_object_mut() else {
+    for (node_ref, binding_val) in pending_bindings {
+        if !binding_val.is_object() {
             let note = rollback_ui_tree(&session, baseline, applied_steps, &mut project_rev).await;
             return Err(invalid(format!(
                 "ui.apply_tree binding entry must be a JSON object{note}"
             )));
-        };
-        obj.entry("version".to_owned()).or_insert_with(|| json!(1));
-        obj.entry("id".to_owned())
-            .or_insert_with(|| json!(format!("uibind:{}", uuid::Uuid::new_v4())));
-        if let SemanticIdentity::DocumentPath { path, .. } = &node_ref.identity
-            && let Some(node_id) = path.as_str().rsplit('/').next()
-        {
-            obj.insert("target".to_owned(), json!(node_id));
         }
-        let binding_sv = slot_value_to_semantic(&binding_val)?;
+        let mut binding_sv = match ui_namespace_json_to_semantic(&binding_val) {
+            Ok(sv) => sv,
+            Err(err) => {
+                let note =
+                    rollback_ui_tree(&session, baseline, applied_steps, &mut project_rev).await;
+                return Err(BridgeError::new(
+                    &err.code,
+                    format!("{}{note}", err.message),
+                ));
+            }
+        };
+        normalize_ui_binding_semantic_ids(&mut binding_sv);
         let mut args = BTreeMap::new();
         args.insert(semantic_name("ui.binding")?, binding_sv);
         let (cmd_id, req_id) = next_ids();
@@ -1434,12 +1628,14 @@ async fn find_ui_root_ref(
     baseline: ProjectDocumentBaseline,
     asset: AssetId,
 ) -> Result<SemanticRef, BridgeError> {
+    let mut kinds = BTreeSet::new();
+    kinds.insert(semantic_name("ui.widget.layout")?);
     let query = ProjectDomainQuery {
         schema_version: SEMANTIC_SCHEMA_VERSION,
         asset,
         query: SemanticQuery {
             scope: None,
-            kinds: BTreeSet::new(),
+            kinds,
             include_descendants: true,
             cursor: None,
             limit: Some(16),
@@ -2061,6 +2257,7 @@ fn prevalidate_command_batch_steps(steps: &[CommandBatchStep]) -> Result<(), Bri
                         req_obj.insert("dry_run".into(), json!(false));
                     }
                 }
+                normalize_ui_semantic_command_value(&mut probe)?;
             }
             let _: ProjectCommand = serde_json::from_value(probe).map_err(|err| {
                 invalid(format!(
@@ -2368,6 +2565,7 @@ async fn execute_command_batch(
                     req_obj.insert("dry_run".into(), json!(false));
                 }
             }
+            normalize_ui_semantic_command_value(&mut resolved_cmd)?;
         }
 
         let command: ProjectCommand = serde_json::from_value(resolved_cmd).map_err(|err| {
@@ -2565,6 +2763,26 @@ async fn execute_command_batch(
         if let Some(id) = step.id {
             outputs.insert(id, summary.clone());
         }
+        if return_projection == ReturnProjection::Minimal
+            && let Some(obj) = summary.as_object_mut()
+        {
+            obj.remove("created_by_kind");
+            if let Some(arr) = obj.get_mut("created").and_then(Value::as_array_mut) {
+                for entry in arr.iter_mut() {
+                    if let Some(eobj) = entry.as_object_mut() {
+                        eobj.remove("pins");
+                    }
+                }
+            }
+            if let Some(arr) = obj.get_mut("affected").and_then(Value::as_array_mut) {
+                for entry in arr.iter_mut() {
+                    if let Some(eobj) = entry.as_object_mut() {
+                        eobj.remove("pins");
+                        eobj.remove("fields");
+                    }
+                }
+            }
+        }
         step_summaries.push(summary);
     }
 
@@ -2621,11 +2839,12 @@ async fn execute_single_command_in_session(
     session: ProjectDocumentProjectHandle,
     expected_revision: u64,
     command_id: Option<ProjectCommandId>,
-    command_val: Value,
+    mut command_val: Value,
     idempotency_key: Option<String>,
     return_projection: ReturnProjection,
 ) -> Reply {
     let project_id = session.manifest().project_id;
+    normalize_ui_semantic_command_value(&mut command_val)?;
     let command: ProjectCommand =
         serde_json::from_value(command_val).map_err(|err| invalid(err.to_string()))?;
     if !matches!(
@@ -2799,6 +3018,82 @@ async fn execute_single_command_in_session(
     Ok(value)
 }
 
+async fn resolve_embedded_def_id_hint(
+    session: &ProjectDocumentProjectHandle,
+    asset: AssetId,
+    baseline: ProjectDocumentBaseline,
+    entries: &[cell_project::DocumentRevisionDiffEntry],
+) -> Option<String> {
+    let touches_attachment = entries.iter().any(|entry| {
+        entry.diff.changes.iter().any(|ch| match ch {
+            SemanticChange::PropertyChanged {
+                property,
+                before,
+                after,
+                ..
+            } if property.as_str() == "ui.authoring_record" => [after.as_ref(), before.as_ref()]
+                .into_iter()
+                .flatten()
+                .any(|sv| {
+                    matches!(sv, SemanticValue::Text(raw) if raw.contains("\"attachment\""))
+                }),
+            _ => false,
+        })
+    });
+    if !touches_attachment {
+        return None;
+    }
+    if let Ok(def_kind) = semantic_name("blueprint.definition") {
+        let mut kinds = BTreeSet::new();
+        kinds.insert(def_kind);
+        let query = ProjectDomainQuery {
+            schema_version: SEMANTIC_SCHEMA_VERSION,
+            asset,
+            query: SemanticQuery {
+                scope: None,
+                kinds,
+                include_descendants: true,
+                cursor: None,
+                limit: Some(4),
+            },
+        };
+        if let Ok(view) = session.query_document(baseline, query).await
+            && let Some(def_id) = view
+                .snapshot
+                .nodes
+                .iter()
+                .find_map(|node| extract_def_id_from_ref(&node.reference))
+        {
+            return Some(def_id);
+        }
+    }
+    // Fallback: inspect raw attachment birth/death records inside entries if attachment is no longer live.
+    for entry in entries {
+        for ch in &entry.diff.changes {
+            if let SemanticChange::PropertyChanged {
+                property,
+                before,
+                after,
+                ..
+            } = ch
+                && property.as_str() == "ui.authoring_record"
+            {
+                for sv in [after.as_ref(), before.as_ref()].into_iter().flatten() {
+                    if let SemanticValue::Text(raw) = sv
+                        && let Ok(parsed) = serde_json::from_str::<Value>(raw)
+                        && let Some(def_id) = parsed
+                            .pointer("/value/source/definition/id")
+                            .and_then(Value::as_str)
+                    {
+                        return Some(def_id.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 async fn execute_document_diff(
     session: ProjectDocumentProjectHandle,
     request: DocumentDiffRequest,
@@ -2844,7 +3139,12 @@ async fn execute_document_diff(
             current_project_revision,
             entries,
         } => {
-            let mut changes = fold_diff_entries_for_range(request.asset, &entries, None);
+            let resolved_def_id = resolve_embedded_def_id_hint(&session, request.asset, doc.baseline, &entries).await;
+            let mut changes = fold_diff_entries_for_range(
+                request.asset,
+                &entries,
+                resolved_def_id.as_deref(),
+            );
             // Attach pins for newly added blueprint nodes when projection != minimal.
             if request.projection != ReturnProjection::Minimal {
                 let bp_refs: Vec<SemanticRef> = changes
@@ -3587,6 +3887,13 @@ fn extract_pins_from_authoring_diff(
             };
             let dynamic_pins = value_obj.get("dynamic_pins").and_then(Value::as_array);
             let node_path = format!("behavior/{def_id}/graphs/{graph_id}/nodes/{node_id}");
+            // Newly created unbound dynamic-signature nodes (e.g. GetVariable/SetVariable/GetLocal/SetLocal/CallFunction)
+            // legitimately have zero pins until bound via `blueprint.property_set`. Record `[]` so the caller does not
+            // fall back to a full-document `query_document` scan for every unbound node creation.
+            if pin_ids.is_empty() && dynamic_pins.is_none_or(|dp| dp.is_empty()) {
+                out.insert(format!("{doc_id}/{node_path}"), Vec::new());
+                continue;
+            }
             let mut pins = Vec::with_capacity(pin_ids.len());
             let mut valid = true;
 

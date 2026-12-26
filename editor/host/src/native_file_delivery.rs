@@ -281,7 +281,18 @@ impl StagedFile {
         } else {
             std::fs::hard_link(temporary, &self.destination)
         }
-        .map_err(|e| DeliveryError::new("install", e))?;
+        .map_err(|e| {
+            if !self.output.overwrite && e.kind() == std::io::ErrorKind::AlreadyExists {
+                DeliveryError::new(
+                    "install",
+                    format!(
+                        "{e} (destination already exists; pass `--overwrite` or `overwrite: true` to replace)"
+                    ),
+                )
+            } else {
+                DeliveryError::new("install", e)
+            }
+        })?;
         self.delivered = true;
         if self.output.overwrite {
             self.temporary = None;

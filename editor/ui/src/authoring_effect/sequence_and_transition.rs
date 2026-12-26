@@ -208,6 +208,9 @@ pub(crate) fn typed_upper(
     if request.operation.as_str().starts_with("ui.plot_curve_") {
         return current_budget::curve_prepare(state, request, input);
     }
+    if request.operation.as_str().starts_with("ui.property_binding_") {
+        return current_budget::binding_prepare(state, request, input);
+    }
     if request.operation.as_str() == "behavior.ensure" {
         return current_budget::ensure(state, input, state.attachment.is_none(), true)
             .map(|c| c.peak);
@@ -235,10 +238,13 @@ pub(crate) fn typed_upper(
             })?
         {
             let mut combined = add_upper(q, current_budget::envelope_prepare(request, input, 1)?)?;
+            let curve_work = state.curve_request_work(request)?;
+            let binding_work = state.binding_request_work(request)?;
             combined.work_units = combined
                 .work_units
-                .checked_add(state.curve_request_work(request)?)
-                .ok_or_else(|| budget("UI Plot request Work overflow"))?;
+                .checked_add(curve_work)
+                .and_then(|w| w.checked_add(binding_work))
+                .ok_or_else(|| budget("UI Plot/binding request Work overflow"))?;
             return Ok(combined);
         }
     } else if request.operation.as_str() == "behavior.event_handler_ensure" {
@@ -559,11 +565,14 @@ pub(in super::super) fn current_transition(
                     q
                 };
                 w.peak = add_upper(w.peak, host)?;
+                let curve_work = root.curve_transition_work(delta, input)?;
+                let binding_work = root.binding_transition_work(delta, input)?;
                 w.peak.work_units = w
                     .peak
                     .work_units
-                    .checked_add(root.curve_transition_work(delta, input)?)
-                    .ok_or_else(|| budget("UI Plot transition Work overflow"))?;
+                    .checked_add(curve_work)
+                    .and_then(|u| u.checked_add(binding_work))
+                    .ok_or_else(|| budget("UI Plot/binding transition Work overflow"))?;
                 w
             } else {
                 cell_project::ProjectDomainTransitionUpperBound {
@@ -587,6 +596,18 @@ pub(in super::super) fn current_transition(
                 value
                     .get("plan")
                     .ok_or_else(|| invalid("missing curve plan"))?,
+                reverse,
+                input,
+            )?;
+            q.peak = add_upper(q.peak, current_budget::wrapper_input(value, input)?)?;
+            Ok(Some(q))
+        }
+        Some("property_binding") => {
+            let mut q = current_budget::binding_transition(
+                root,
+                value
+                    .get("plan")
+                    .ok_or_else(|| invalid("missing property_binding plan"))?,
                 reverse,
                 input,
             )?;

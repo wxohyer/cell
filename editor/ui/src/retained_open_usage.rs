@@ -257,6 +257,7 @@ pub(super) fn stage(
         || doc.attachment.is_some()
         || !doc.public_slots.is_empty()
         || !doc.plot_curves.is_empty()
+        || !doc.property_bindings.is_empty()
         || doc.nodes.values().any(|node| {
             !node.visible
                 || !node.attributes.is_empty()

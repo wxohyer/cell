@@ -56,6 +56,7 @@ fn shell_supported(document: &LayoutDocument) -> bool {
     document.attachment.is_none()
         && document.public_slots.is_empty()
         && document.plot_curves.is_empty()
+        && document.property_bindings.is_empty()
         && stylesheet_supported(&document.stylesheet)
 }
 pub(super) fn validate_profile(document: &LayoutDocument) -> Result<(), ProjectCommandError> {
@@ -554,6 +555,7 @@ fn count_source_shape_prechecked(bytes: &[u8]) -> Result<UiRootSourceShape, Proj
                     "attachment" => 6,
                     "public_slots" => 7,
                     "plot_curves" => 8,
+                    "property_bindings" => 9,
                     _ => return Err(de::Error::custom("unknown UI document field")),
                 };
                 if seen & (1 << bit) != 0 {
@@ -568,7 +570,7 @@ fn count_source_shape_prechecked(bytes: &[u8]) -> Result<UiRootSourceShape, Proj
                         builtin &= allowed;
                     }
                     6 => builtin &= map.next_value::<Option<IgnoredAny>>()?.is_none(),
-                    7 | 8 => builtin &= map.next_value_seed(Empty)?,
+                    7 | 8 | 9 => builtin &= map.next_value_seed(Empty)?,
                     _ => {
                         map.next_value::<IgnoredAny>()?;
                     }

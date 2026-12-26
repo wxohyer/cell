@@ -35,11 +35,12 @@ pub(super) fn prepare(
         return Ok(zero());
     }
     let a = root.attachment.as_ref().filter(|a| a.slot_counts().2 != 0);
-    if a.is_none() && root.curves.is_empty() {
+    if a.is_none() && root.curves.is_empty() && root.bindings.is_empty() {
         return Ok(zero());
     }
     let mut slot = zero();
     let mut curves = curves::Changes::default();
+    let mut prop_bindings = bindings::Changes::default();
     let consumer = |id: UiNodeId| {
         if let Some(a) = a {
             let q = a.retire_targets_quote([id.into_raw()])?;
@@ -57,10 +58,13 @@ pub(super) fn prepare(
                 )?);
             }
         }
-        root.curves.for_target(id, |curve| curves.retire(curve))
+        root.curves.for_target(id, |curve| curves.retire(curve))?;
+        root.bindings
+            .for_target(id, |binding| prop_bindings.retire(binding))
     };
     removed(root, r, consumer)?;
-    add_transition(slot, curves.quote(root, 0, true)?)
+    let combined = add_transition(slot, curves.quote(root, 0, true)?)?;
+    add_transition(combined, prop_bindings.quote(root, 0, true)?)
 }
 pub(super) fn removed(
     root: &UiOwningWorking,
@@ -149,5 +153,12 @@ pub(super) fn transition(
     for row in rows {
         curves.raw(root, row, reverse)?;
     }
-    add_transition(sums, curves.quote(root, 0, false)?)
+    let mut prop_bindings = bindings::Changes::default();
+    if let Some(b_rows) = plan.get("retired_bindings").and_then(Value::as_array) {
+        for row in b_rows {
+            prop_bindings.raw(root, row, reverse)?;
+        }
+    }
+    let sums = add_transition(sums, curves.quote(root, 0, false)?)?;
+    add_transition(sums, prop_bindings.quote(root, 0, false)?)
 }

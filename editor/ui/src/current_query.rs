@@ -11,7 +11,7 @@ impl UiOwningWorking {
             stylesheet: self.stylesheet().to_owned(),
             public_slots: self.base.public_slots.clone(),
             plot_curves: self.curves.iter().cloned().collect(),
-            property_bindings: self.base.property_bindings.clone(),
+            property_bindings: self.bindings.iter().cloned().collect(),
         }
     }
 
@@ -36,7 +36,7 @@ impl UiOwningWorking {
             stylesheet: self.stylesheet().to_owned(),
             public_slots: self.base.public_slots.clone(),
             plot_curves: self.curves.iter().cloned().collect(),
-            property_bindings: self.base.property_bindings.clone(),
+            property_bindings: self.bindings.iter().cloned().collect(),
             nodes: self
                 .nodes
                 .iter()

@@ -41,10 +41,11 @@ fn validate_binding_values(b: &UiPropertyBinding) -> Result<(), String> {
     if b.version != UI_PROPERTY_BINDING_VERSION {
         return Err("unsupported UI property binding version".into());
     }
-    if let Some(fmt) = &b.format
-        && fmt.len() > MAX_BINDING_FORMAT_BYTES
-    {
-        return Err("UI property binding format exceeds 64 bytes".into());
+    if let Some(fmt) = &b.format {
+        if fmt.len() > MAX_BINDING_FORMAT_BYTES {
+            return Err("UI property binding format exceeds 64 bytes".into());
+        }
+        cell_ui::binding::validate_binding_format(fmt)?;
     }
     Ok(())
 }

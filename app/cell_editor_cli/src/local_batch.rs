@@ -494,7 +494,7 @@ pub(crate) fn command_batch_input_schema() -> Value {
                 "type": ["string", "null"],
                 "enum": ["minimal", "standard", "bounds", null],
                 "default": DEFAULT_RETURN_PROJECTION,
-                "description": "Controls write-context detail: minimal (refs only), standard (default, full created+pins/affected/ignored), or bounds (standard + UI widget bounds)."
+                "description": "Controls write-context detail: minimal (compact refs + minimal `{id, name, direction}` pins for zero-query wiring, omits created_by_kind/fields/author_name), standard (default, full created+pins/affected/ignored), or bounds (standard + UI widget bounds)."
             },
             "steps": {
                 "type": "array",
@@ -2767,17 +2767,9 @@ async fn execute_command_batch(
             && let Some(obj) = summary.as_object_mut()
         {
             obj.remove("created_by_kind");
-            if let Some(arr) = obj.get_mut("created").and_then(Value::as_array_mut) {
-                for entry in arr.iter_mut() {
-                    if let Some(eobj) = entry.as_object_mut() {
-                        eobj.remove("pins");
-                    }
-                }
-            }
             if let Some(arr) = obj.get_mut("affected").and_then(Value::as_array_mut) {
                 for entry in arr.iter_mut() {
                     if let Some(eobj) = entry.as_object_mut() {
-                        eobj.remove("pins");
                         eobj.remove("fields");
                     }
                 }

@@ -27,12 +27,13 @@ impl PreparedUiDocument {
         budget: LayoutBudget,
     ) -> Result<Self, LayoutError> {
         let parts = document.builtin_ir_parts(registry, budget)?;
-        RuntimePrepared::from_lowered_parts(
+        RuntimePrepared::from_lowered_parts_with_bindings(
             document.root,
             &document.nodes,
             &document.stylesheet,
             &document.public_slots,
             &document.plot_curves,
+            &document.property_bindings,
             revision,
             document.attachment.as_ref().map(|a| a.slot_id.into_raw()),
             parts,

@@ -1181,10 +1181,10 @@ impl CompiledInlineBehavior {
         }))
     }
 
-    fn run_handler(
+    fn run_entry(
         &mut self,
         driver: &mut RuntimeUiInstance<cell_project::ProjectDomainAssetReference>,
-        handler: &blueprint_definition::EventHandlerDeclaration,
+        entry: blueprint::EntryKey,
         args: blueprint::NamedValues,
         dynamically_numeric_labels: &mut BTreeSet<UiNodeId>,
     ) -> Result<(), String> {
@@ -1212,7 +1212,7 @@ impl CompiledInlineBehavior {
         };
         let mut vm = ProgramInvocation::new_synchronous_prepared(
             self.program.clone(),
-            blueprint::EntryKey::Handler(handler.id),
+            entry,
             scope,
             args,
             ExecutionLimits {
@@ -1228,29 +1228,50 @@ impl CompiledInlineBehavior {
         }
     }
 
+    fn run_handler(
+        &mut self,
+        driver: &mut RuntimeUiInstance<cell_project::ProjectDomainAssetReference>,
+        handler: &blueprint_definition::EventHandlerDeclaration,
+        args: blueprint::NamedValues,
+        dynamically_numeric_labels: &mut BTreeSet<UiNodeId>,
+    ) -> Result<(), String> {
+        self.run_entry(
+            driver,
+            blueprint::EntryKey::Handler(handler.id),
+            args,
+            dynamically_numeric_labels,
+        )
+    }
+
     fn run_initial_handlers(
         &mut self,
         driver: &mut RuntimeUiInstance<cell_project::ProjectDomainAssetReference>,
         dynamically_numeric_labels: &mut BTreeSet<UiNodeId>,
     ) -> (usize, Vec<String>) {
-        let handlers: Vec<_> = self
-            .definition
-            .handlers
-            .iter()
-            .filter(|h| {
-                matches!(
-                    h.host_event.as_str(),
-                    "lifecycle.start" | "BeginPlay" | "ui.ready" | "ui.mount"
-                )
-            })
-            .cloned()
-            .collect();
+        let mut entries: Vec<blueprint::EntryKey> = Vec::new();
+        let mut seen: BTreeSet<blueprint::EntryKey> = BTreeSet::new();
+        for &entry in &self.program.program().startup {
+            if seen.insert(entry) {
+                entries.push(entry);
+            }
+        }
+        for h in &self.definition.handlers {
+            if matches!(
+                h.host_event.as_str(),
+                "lifecycle.start" | "BeginPlay" | "ui.ready" | "ui.mount"
+            ) {
+                let key = blueprint::EntryKey::Handler(h.id);
+                if seen.insert(key) {
+                    entries.push(key);
+                }
+            }
+        }
         let mut ran = 0usize;
         let mut errors = Vec::new();
-        for handler in handlers {
-            match self.run_handler(
+        for entry in entries {
+            match self.run_entry(
                 driver,
-                &handler,
+                entry,
                 blueprint::NamedValues::new(),
                 dynamically_numeric_labels,
             ) {
@@ -1392,11 +1413,15 @@ impl CompiledInlineBehavior {
                 UiBindableProperty::Text => {
                     let text = match &val {
                         blueprint::Value::Float(f) => {
-                            dynamically_numeric_labels.insert(binding.target);
+                            if binding.format.is_none() {
+                                dynamically_numeric_labels.insert(binding.target);
+                            }
                             format_bound_number(*f, binding.format.as_deref())
                         }
                         blueprint::Value::Int(i) => {
-                            dynamically_numeric_labels.insert(binding.target);
+                            if binding.format.is_none() {
+                                dynamically_numeric_labels.insert(binding.target);
+                            }
                             format_bound_number(*i as f64, binding.format.as_deref())
                         }
                         blueprint::Value::Text(s) | blueprint::Value::Str(s) => s.clone(),
@@ -1468,15 +1493,20 @@ fn interpolate_sampled_y(sampled: &math::plot::SampledCurve, x: f64) -> Option<f
     best_y
 }
 
-struct PurePreviewHost;
+struct PurePreviewHost {
+    variables: BTreeMap<blueprint_definition::VariableId, blueprint::Value>,
+}
 
 impl blueprint::Host for PurePreviewHost {
     fn variable_get(
         &mut self,
         _: &blueprint::InvocationScope,
-        _: blueprint_definition::VariableId,
+        variable: blueprint_definition::VariableId,
     ) -> Result<blueprint::Value, String> {
-        Err("pure plot preview cannot read variables".into())
+        self.variables
+            .get(&variable)
+            .cloned()
+            .ok_or_else(|| format!("pure plot preview variable `{variable}` not found"))
     }
     fn variable_set(
         &mut self,
@@ -1584,6 +1614,7 @@ fn compile_pure_preview_program(
     use blueprint_definition::{FunctionPurity, InterfaceKind};
     let mut pure_def = blueprint_definition::BlueprintDefinition::new(definition.id);
     pure_def.types = definition.types.clone();
+    pure_def.variables = definition.variables.clone();
     pure_def.library_imports = definition.library_imports.clone();
     let mut keep_graphs = BTreeSet::new();
     for iface in &definition.interfaces {
@@ -1799,7 +1830,19 @@ fn evaluate_single_curve(
         instance: ids.generate(),
         generation: 1,
     };
-    let mut host = PurePreviewHost;
+    let mut preview_variables = BTreeMap::new();
+    for var in &definition.variables {
+        let av = slot.initial_values.get(&var.id).unwrap_or(&var.default);
+        preview_variables.insert(var.id, author_value_to_bp(av));
+    }
+    if let Some(live) = live_variables {
+        for (&var_id, val) in live {
+            preview_variables.insert(var_id, val.clone());
+        }
+    }
+    let mut host = PurePreviewHost {
+        variables: preview_variables,
+    };
 
     while let Some(x) = sampler.next_x() {
         let eval_y = evaluate_pure_point(
@@ -4766,6 +4809,258 @@ mod tests {
         assert_ne!(
             png_two_anns, png_one_ann,
             "removing point annotation must visually change the rendered Plot PNG"
+        );
+    }
+
+    #[test]
+    fn pure_preview_compiles_variable_reading_pure_fn_and_cold_start_runs_begin_play() {
+        use blueprint_definition::{
+            AuthorValue, BehaviorAttachment, BehaviorSlot, BlueprintDefinition, ConnectionData,
+            EventDeclaration, EventHandlerDeclaration, ExportId, FunctionPurity, GraphData,
+            GraphDefinition, GraphId, InterfaceDeclaration, InterfaceKind, InterfaceVisibility,
+            NodeData, NodeProperty, NodeTemplate, PinDirection, PinType, PortDeclaration, PortId,
+            VariableDeclaration, VariableId, node_signature,
+        };
+        use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+        use cell_ui::binding::{
+            UI_PROPERTY_BINDING_VERSION, UiBindableProperty, UiBindingSource, UiPropertyBinding,
+        };
+        use cell_ui::{ChildLink, StoredAlign, StoredItemLayout, StoredSlot, UiLayoutNode, UiNodeId};
+
+        let mut ids = SequenceIdGenerator::new(620_000);
+        let asset: AssetId = ids.generate();
+        let def_id = ids.generate();
+        let main_graph_id: GraphId = ids.generate();
+        let fn_graph_id: GraphId = ids.generate();
+        let var_a: VariableId = ids.generate();
+        let pure_fn_id: ExportId = ids.generate();
+        let pure_out_port: PortId = ids.generate();
+
+        let mut def = BlueprintDefinition::new(def_id);
+        def.main_event_graph = Some(main_graph_id);
+        def.variables.push(VariableDeclaration {
+            id: var_a,
+            name: "a".into(),
+            data_type: PinType::Number,
+            default: AuthorValue::Number(1.0),
+        });
+        def.interfaces.push(InterfaceDeclaration {
+            id: pure_fn_id,
+            name: "read_a_pure".into(),
+            kind: InterfaceKind::Function,
+            visibility: InterfaceVisibility::Public,
+            purity: FunctionPurity::Pure,
+            inputs: vec![],
+            outputs: vec![PortDeclaration {
+                id: pure_out_port,
+                name: "out".into(),
+                data_type: PinType::Number,
+            }],
+            graph: Some(fn_graph_id),
+            event: None,
+            variable: None,
+        });
+
+        let mk_dyn = |ids: &mut SequenceIdGenerator,
+                      def: &BlueprintDefinition,
+                      gid: GraphId,
+                      tpl: NodeTemplate,
+                      prop: NodeProperty| {
+            let mut n = NodeData::new(ids.generate(), tpl);
+            n.property = prop;
+            n.dynamic_pins = node_signature(def, gid, &n, &[]).unwrap();
+            n.pins = n.dynamic_pins.iter().map(|_| ids.generate()).collect();
+            n
+        };
+        let mk_static = |ids: &mut SequenceIdGenerator, tpl: NodeTemplate, prop: NodeProperty| {
+            let mut n = NodeData::new(ids.generate(), tpl);
+            n.property = prop;
+            n.pins = n.template.pins().iter().map(|_| ids.generate()).collect();
+            n
+        };
+        let pin_id = |n: &NodeData, name: &str| {
+            let defs = if !n.dynamic_pins.is_empty() {
+                n.dynamic_pins.as_slice()
+            } else {
+                n.template.pins()
+            };
+            let idx = defs
+                .iter()
+                .position(|p| p.id == name || (name == "out" && p.direction == PinDirection::Output))
+                .unwrap_or_else(|| panic!("pin `{name}` missing on {:?}", n.template));
+            n.pins[idx]
+        };
+        let wire = |a: &NodeData, pa: &str, b: &NodeData, pb: &str| ConnectionData {
+            from_node: a.id,
+            from_pin: pin_id(a, pa),
+            to_node: b.id,
+            to_pin: pin_id(b, pb),
+        };
+
+        // 1. Main graph with ui.mount startup handler (BeginPlay) -> SetVariable(a = 2.5)
+        let mut main_graph = GraphDefinition {
+            id: main_graph_id,
+            name: "main".into(),
+            locals: vec![],
+            data: GraphData::default(),
+        };
+        let begin = mk_static(&mut ids, NodeTemplate::BeginPlay, NodeProperty::None);
+        let begin_id = begin.id;
+        let mount_ev = ids.generate();
+        def.events.push(EventDeclaration {
+            id: mount_ev,
+            name: "on_mount".into(),
+            host_event: Some("ui.mount".into()),
+            entry: None,
+            parameters: vec![],
+        });
+        def.handlers.push(EventHandlerDeclaration {
+            id: ids.generate(),
+            host_event: "ui.mount".into(),
+            event: mount_ev,
+            target: None,
+            graph: main_graph_id,
+            entry: begin_id,
+        });
+        let lit = mk_static(&mut ids, NodeTemplate::Float, NodeProperty::Float(2.5));
+        let set_a = mk_dyn(
+            &mut ids,
+            &def,
+            main_graph_id,
+            NodeTemplate::SetVariable,
+            NodeProperty::Variable(Some(var_a)),
+        );
+        let main_conns = vec![
+            wire(&begin, "then", &set_a, "exec"),
+            wire(&lit, "out", &set_a, "value"),
+        ];
+        main_graph.data.nodes.extend([begin, lit, set_a]);
+        main_graph.data.connections.extend(main_conns);
+        def.graphs.push(main_graph);
+
+        // 2. Zero-arg pure function reading variable `a` (used to break compile_pure_preview_program)
+        def.graphs.push(GraphDefinition {
+            id: fn_graph_id,
+            name: "read_a_pure".into(),
+            locals: vec![],
+            data: GraphData::default(),
+        });
+        let fn_entry = mk_dyn(
+            &mut ids,
+            &def,
+            fn_graph_id,
+            NodeTemplate::FunctionEntry,
+            NodeProperty::Export(Some(pure_fn_id)),
+        );
+        let get_a = mk_dyn(
+            &mut ids,
+            &def,
+            fn_graph_id,
+            NodeTemplate::GetVariable,
+            NodeProperty::Variable(Some(var_a)),
+        );
+        let ret = mk_dyn(
+            &mut ids,
+            &def,
+            fn_graph_id,
+            NodeTemplate::Return,
+            NodeProperty::Export(Some(pure_fn_id)),
+        );
+        let fn_conns = vec![
+            wire(&fn_entry, "then", &ret, "exec"),
+            ConnectionData {
+                from_node: get_a.id,
+                from_pin: pin_id(&get_a, "out"),
+                to_node: ret.id,
+                to_pin: *ret.pins.last().unwrap(),
+            },
+        ];
+        let fn_graph = def.graphs.last_mut().unwrap();
+        fn_graph.data.nodes.extend([fn_entry, get_a, ret]);
+        fn_graph.data.connections.extend(fn_conns);
+
+        // P0-2 check: compile_pure_preview_program must succeed with variable-reading pure fn
+        compile_pure_preview_program(asset, 1, &def)
+            .expect("compile_pure_preview_program must include definition variables");
+
+        // P1-1 + P1-3 check: cold-start screenshot runs BeginPlay (a = 2.5) and applies binding format "a=%.2f"
+        let adapter = ui_editor::UiProjectAdapter::new();
+        let mut doc = LayoutDocument::new("test", UiLayoutNode::new("VBox"));
+        let label_id: UiNodeId = ids.generate();
+        let mut label = UiLayoutNode::new("Label");
+        label.id = label_id;
+        label.name = "lbl_a".into();
+        label.text = "uninitialized".into();
+        doc.nodes.insert(label_id, label);
+        doc.nodes.get_mut(&doc.root).unwrap().children.push(ChildLink {
+            child: label_id,
+            slot: StoredSlot::Linear {
+                item: StoredItemLayout::default(),
+                grow: 0.0,
+                cross_align: StoredAlign::Start,
+            },
+            public_slot: None,
+        });
+        let slot_id = ids.generate();
+        doc.property_bindings.push(UiPropertyBinding {
+            version: UI_PROPERTY_BINDING_VERSION,
+            id: ids.generate(),
+            target: label_id,
+            property: UiBindableProperty::Text,
+            behavior_slot: slot_id,
+            definition: def_id,
+            source: UiBindingSource::PureFunction {
+                function: pure_fn_id,
+                output: pure_out_port,
+            },
+            format: Some("a=%.2f".into()),
+        });
+        doc.attachment = Some(BehaviorAttachment {
+            slot_id,
+            source: blueprint_definition::BehaviorSource::Inline {
+                definition: Box::new(def),
+            },
+            slot: BehaviorSlot::default(),
+        });
+        let encoded = adapter.encode_layout(&doc).unwrap();
+        let res = render_ui_document_preview(
+            asset,
+            1,
+            &encoded,
+            &HeadlessUiPreviewRequest {
+                asset,
+                width: Some(320),
+                height: Some(180),
+                theme: Some("dark".into()),
+                background: None,
+                max_width: None,
+                max_height: None,
+                output_path: None,
+                include_base64: Some(false),
+                include_widgets: Some(true),
+                node_ref: None,
+                scale: None,
+                padding: None,
+                eval_initial: Some(true),
+                include_diagnostics: Some(true),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            res["initial_eval_handlers"], 1,
+            "ui.mount startup handler must run on cold start: {res}"
+        );
+        assert_eq!(res["diagnostic_counts"]["error"], 0, "{res}");
+        assert_eq!(res["diagnostic_counts"]["warning"], 0, "{res}");
+        let lbl = res["widgets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["author_name"] == "lbl_a")
+            .expect("lbl_a widget missing");
+        assert_eq!(
+            lbl["text"], "a=2.50",
+            "cold-start ui.mount + pure_function binding + prefix format must render a=2.50"
         );
     }
 }

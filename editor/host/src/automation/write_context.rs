@@ -86,6 +86,27 @@ pub struct NormalizedChange {
     pub bounds: Option<Value>,
 }
 
+fn compact_pins(pins: &[Value]) -> Vec<Value> {
+    pins.iter()
+        .map(|pin| {
+            let Some(obj) = pin.as_object() else {
+                return pin.clone();
+            };
+            let mut out = Map::new();
+            for key in ["id", "name", "direction"] {
+                if let Some(val) = obj.get(key) {
+                    out.insert(key.into(), val.clone());
+                }
+            }
+            if out.is_empty() {
+                pin.clone()
+            } else {
+                Value::Object(out)
+            }
+        })
+        .collect()
+}
+
 impl NormalizedChange {
     pub fn to_created_json(&self, projection: ReturnProjection) -> Value {
         let mut obj = Map::new();
@@ -106,6 +127,8 @@ impl NormalizedChange {
             if let Some(pins) = &self.pins {
                 obj.insert("pins".into(), Value::Array(pins.clone()));
             }
+        } else if let Some(pins) = &self.pins {
+            obj.insert("pins".into(), Value::Array(compact_pins(pins)));
         }
         if projection == ReturnProjection::Bounds
             && let Some(bounds) = &self.bounds
@@ -121,19 +144,21 @@ impl NormalizedChange {
         obj.insert("id".into(), json!(self.id));
         obj.insert("kind".into(), json!(self.kind));
         obj.insert("change".into(), json!(self.op));
-        if let Some(author_name) = &self.author_name {
-            obj.insert("author_name".into(), json!(author_name));
-        }
-        if let Some(parent) = &self.parent_ref {
-            obj.insert("parent_ref".into(), json!(parent));
-        }
-        if !self.fields.is_empty() && projection != ReturnProjection::Minimal {
-            obj.insert("fields".into(), json!(self.fields));
-        }
-        if projection != ReturnProjection::Minimal
-            && let Some(pins) = &self.pins
-        {
-            obj.insert("pins".into(), Value::Array(pins.clone()));
+        if projection != ReturnProjection::Minimal {
+            if let Some(author_name) = &self.author_name {
+                obj.insert("author_name".into(), json!(author_name));
+            }
+            if let Some(parent) = &self.parent_ref {
+                obj.insert("parent_ref".into(), json!(parent));
+            }
+            if !self.fields.is_empty() {
+                obj.insert("fields".into(), json!(self.fields));
+            }
+            if let Some(pins) = &self.pins {
+                obj.insert("pins".into(), Value::Array(pins.clone()));
+            }
+        } else if let Some(pins) = &self.pins {
+            obj.insert("pins".into(), Value::Array(compact_pins(pins)));
         }
         if projection == ReturnProjection::Bounds
             && let Some(bounds) = &self.bounds
@@ -156,10 +181,12 @@ impl NormalizedChange {
         if !self.fields.is_empty() && projection != ReturnProjection::Minimal {
             obj.insert("fields".into(), json!(self.fields));
         }
-        if projection != ReturnProjection::Minimal
-            && let Some(pins) = &self.pins
-        {
-            obj.insert("pins".into(), Value::Array(pins.clone()));
+        if let Some(pins) = &self.pins {
+            if projection == ReturnProjection::Minimal {
+                obj.insert("pins".into(), Value::Array(compact_pins(pins)));
+            } else {
+                obj.insert("pins".into(), Value::Array(pins.clone()));
+            }
         }
         if projection == ReturnProjection::Bounds
             && let Some(bounds) = &self.bounds
@@ -1108,5 +1135,49 @@ impl IdempotencyRegistry {
                 recorded_at: now,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn minimal_projection_keeps_compact_pins_and_omits_verbose_fields() {
+        let change = NormalizedChange {
+            op: "modified".into(),
+            step_index: Some(0),
+            reference: SemanticRef {
+                kind: cell_semantics::SemanticName::new("blueprint.node").unwrap(),
+                identity: SemanticIdentity::Persistent {
+                    id: cell_id::CellId::from_bytes([1; 16]).unwrap(),
+                },
+            },
+            id: "bpnode:test".into(),
+            kind: "blueprint.node".into(),
+            author_name: Some("ReadA".into()),
+            parent_ref: None,
+            fields: BTreeMap::from([("blueprint.value".into(), json!(1.5))]),
+            pins: Some(vec![json!({
+                "id": "bpnode:test/pin/out",
+                "name": "value",
+                "direction": "output",
+                "type": "number",
+                "label": "Value",
+                "extra_verbose": "drop-me"
+            })]),
+            bounds: None,
+        };
+        let created = change.to_created_json(ReturnProjection::Minimal);
+        assert!(created.get("author_name").is_none());
+        let pins = created["pins"].as_array().expect("compact pins present");
+        assert_eq!(pins.len(), 1);
+        assert_eq!(
+            pins[0],
+            json!({"id": "bpnode:test/pin/out", "name": "value", "direction": "output"})
+        );
+        let affected = change.to_affected_json(ReturnProjection::Minimal);
+        assert!(affected.get("fields").is_none());
+        assert_eq!(affected["pins"].as_array().unwrap().len(), 1);
     }
 }

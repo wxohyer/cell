@@ -547,6 +547,21 @@ pub(in crate::declarative::builder) fn apply_segmented_style(
     if let Some(value) = color(element, style, "selected-border-color")? {
         target.visuals.selected.border = value;
     }
+    // selected-font-weight 与通用 font-weight 同语法，只作用于选中段文字。
+    if let Some(raw) = property(element, style, "selected-font-weight") {
+        target.selected_font_weight = match raw {
+            "regular" | "normal" | "400" => crate::FontWeight::REGULAR,
+            "medium" | "500" | "semibold" | "600" | "bold" | "700" => {
+                crate::FontWeight::SEMIBOLD
+            }
+            _ => {
+                return Err(build_error(
+                    element,
+                    "selected-font-weight supports regular/400, medium/500, semibold/600, or bold/700",
+                ));
+            }
+        };
+    }
     Ok(())
 }
 

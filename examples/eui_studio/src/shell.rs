@@ -661,7 +661,9 @@ impl EuiStudio {
     fn sync_active_nav_highlight(&mut self) {
         let theme = self.declarative.theme();
         let palette = theme.palette;
-        let active_bg = palette.selection_surface();
+        // shell 外壳上的选中底块：accent 16% 混入 shell；hover 为 text 7%。
+        let active_bg = eui::ThemePalette::blend(palette.shell, palette.accent, 0.16);
+        let hover_bg = eui::ThemePalette::blend(palette.shell, palette.text, 0.07);
         let next_id = self
             .declarative
             .output()
@@ -694,13 +696,13 @@ impl EuiStudio {
                             s.pressed.text_color = palette.accent;
                             s.font_weight = FontWeight::SEMIBOLD;
                         } else {
-                            s.normal.background = palette.surface;
+                            s.normal.background = palette.shell;
                             s.normal.text_color = palette.muted;
-                            s.hover.background = palette.elevated;
+                            s.hover.background = hover_bg;
                             s.hover.text_color = palette.text;
-                            s.focus.background = palette.elevated;
+                            s.focus.background = hover_bg;
                             s.focus.text_color = palette.text;
-                            s.pressed.background = palette.elevated;
+                            s.pressed.background = active_bg;
                             s.pressed.text_color = palette.accent;
                             s.font_weight = FontWeight::REGULAR;
                         }
@@ -2169,10 +2171,6 @@ impl EuiStudio {
         self.last_search_query.clone_from(&query);
         let trimmed = query.trim();
         if trimmed.is_empty() {
-            self.declarative.view_model_mut().insert(
-                "search.hint".into(),
-                UiValue::Text("⌘K 聚焦搜索".into()),
-            );
             return true;
         }
         let matches = search_entries(trimmed);
@@ -2180,24 +2178,9 @@ impl EuiStudio {
             .iter()
             .copied()
             .find(|entry| entry.status == PageStatus::Ready)
+            && (jump_on_match || matches.len() == 1)
         {
-            self.declarative.view_model_mut().insert(
-                "search.hint".into(),
-                UiValue::Text(format!("匹配 {} 项 → {}", matches.len(), ready.title_zh)),
-            );
-            if jump_on_match || matches.len() == 1 {
-                self.navigate_to_route(ready.route);
-            }
-        } else if let Some(planned) = matches.first() {
-            self.declarative.view_model_mut().insert(
-                "search.hint".into(),
-                UiValue::Text(format!("{}（规划中）", planned.title_zh)),
-            );
-        } else {
-            self.declarative.view_model_mut().insert(
-                "search.hint".into(),
-                UiValue::Text("无匹配组件".into()),
-            );
+            self.navigate_to_route(ready.route);
         }
         true
     }
@@ -2817,11 +2800,12 @@ fn resolve_theme(mode: ThemeMode, density: ThemeDensity) -> eui::Theme {
         ThemeMode::Dark => {
             let mut d = ThemeDefinition::dark();
             d.palette = ThemePaletteDefinition {
-                canvas: SrgbColor::rgb(0x0b, 0x0e, 0x13),
-                surface: SrgbColor::rgb(0x13, 0x17, 0x20),
-                elevated: SrgbColor::rgb(0x1a, 0x1f, 0x2a),
-                field: SrgbColor::rgb(0x10, 0x14, 0x1c),
-                border: SrgbColor::rgb(0x26, 0x30, 0x42),
+                shell: SrgbColor::rgb(0x1d, 0x25, 0x34),
+                canvas: SrgbColor::rgb(0x0d, 0x10, 0x17),
+                surface: SrgbColor::rgb(0x17, 0x1e, 0x2a),
+                elevated: SrgbColor::rgb(0x23, 0x2d, 0x40),
+                field: SrgbColor::rgb(0x11, 0x17, 0x22),
+                border: SrgbColor::rgb(0x31, 0x40, 0x5a),
                 text: SrgbColor::rgb(0xe8, 0xed, 0xf6),
                 muted: SrgbColor::rgb(0x94, 0xa3, 0xb8),
                 accent: SrgbColor::rgb(0x25, 0x63, 0xeb),
@@ -2835,11 +2819,12 @@ fn resolve_theme(mode: ThemeMode, density: ThemeDensity) -> eui::Theme {
         ThemeMode::Light => {
             let mut d = ThemeDefinition::light();
             d.palette = ThemePaletteDefinition {
-                canvas: SrgbColor::rgb(0xf4, 0xf6, 0xf9),
+                shell: SrgbColor::rgb(0xd9, 0xe2, 0xef),
+                canvas: SrgbColor::rgb(0xe7, 0xed, 0xf5),
                 surface: SrgbColor::rgb(0xff, 0xff, 0xff),
-                elevated: SrgbColor::rgb(0xee, 0xf2, 0xf7),
-                field: SrgbColor::rgb(0xfb, 0xfc, 0xfe),
-                border: SrgbColor::rgb(0xe2, 0xe8, 0xf2),
+                elevated: SrgbColor::rgb(0xe3, 0xeb, 0xf5),
+                field: SrgbColor::rgb(0xf2, 0xf5, 0xfa),
+                border: SrgbColor::rgb(0xc3, 0xd0, 0xe2),
                 text: SrgbColor::rgb(0x17, 0x23, 0x3a),
                 muted: SrgbColor::rgb(0x51, 0x63, 0x7c),
                 accent: SrgbColor::rgb(0x25, 0x63, 0xeb),
@@ -2883,7 +2868,6 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
     BTreeMap::from([
         ("runtime.platform".into(), UiValue::Text(PLATFORM_LABEL.into())),
         ("search.query".into(), UiValue::Text(String::new())),
-        ("search.hint".into(), UiValue::Text("⌘K 聚焦搜索".into())),
         ("demo.button.state".into(), UiValue::Text("等待点击按钮".into())),
         ("demo.button.loading_text".into(), UiValue::Text("加载状态：空闲".into())),
         ("demo.icon.selected".into(), UiValue::Text("点击任意图标复制 icon-ref".into())),

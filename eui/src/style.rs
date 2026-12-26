@@ -87,6 +87,8 @@ pub fn color_from_srgb_rgba(red: u8, green: u8, blue: u8, alpha: u8) -> Color32 
 /// 作者侧语义颜色定义，保留 sRGB 字节供完整主题校验与解析。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ThemePaletteDefinition {
+    /// 应用外壳（顶栏／侧栏）底色，与舞台 canvas、卡片 surface 拉开明度档。
+    pub shell: SrgbColor,
     pub canvas: SrgbColor,
     pub surface: SrgbColor,
     pub elevated: SrgbColor,
@@ -105,6 +107,7 @@ impl ThemePaletteDefinition {
     /// 将作者 sRGB 字节转换为语义颜色值，保持到 GPU 上传边界才线性化。
     pub fn resolve(self) -> ThemePalette {
         ThemePalette {
+            shell: self.shell.resolve(),
             canvas: self.canvas.resolve(),
             surface: self.surface.resolve(),
             elevated: self.elevated.resolve(),
@@ -124,6 +127,7 @@ impl ThemePaletteDefinition {
 /// 控件共享的语义颜色。控件按颜色角色取值，不内嵌产品专用颜色常量。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThemePalette {
+    pub shell: Color32,
     pub canvas: Color32,
     pub surface: Color32,
     pub elevated: Color32,
@@ -269,6 +273,7 @@ impl ThemeDefinition {
             mode: ThemeMode::Dark,
             density: ThemeDensity::Compact,
             palette: ThemePaletteDefinition {
+                shell: SrgbColor::rgb(0x27, 0x2f, 0x3e),
                 canvas: SrgbColor::rgb(0x15, 0x18, 0x1e),
                 surface: SrgbColor::rgb(0x21, 0x25, 0x2c),
                 elevated: SrgbColor::rgb(0x2d, 0x33, 0x3d),
@@ -294,6 +299,7 @@ impl ThemeDefinition {
             mode: ThemeMode::Light,
             density: ThemeDensity::Compact,
             palette: ThemePaletteDefinition {
+                shell: SrgbColor::rgb(0xd9, 0xe2, 0xef),
                 canvas: SrgbColor::rgb(0xed, 0xf1, 0xf6),
                 surface: SrgbColor::rgb(0xff, 0xff, 0xff),
                 elevated: SrgbColor::rgb(0xe5, 0xeb, 0xf3),
@@ -503,6 +509,7 @@ impl Theme {
         }
 
         for (role, color) in [
+            ("shell", self.palette.shell),
             ("canvas", self.palette.canvas),
             ("surface", self.palette.surface),
             ("elevated", self.palette.elevated),
@@ -573,6 +580,7 @@ impl eui_declarative::ThemeTokenResolver for Theme {
     fn resolve_token(&self, name: &str) -> Result<String, eui_declarative::DeclarativeError> {
         let palette = self.palette;
         let color = match name {
+            "color.shell" => Some(palette.shell),
             "color.canvas" => Some(palette.canvas),
             "color.surface" => Some(palette.surface),
             "color.elevated" => Some(palette.elevated),
@@ -925,6 +933,7 @@ mod tests {
         use eui_declarative::{DefaultThemeTokens, ThemeTokenResolver};
         let theme = Theme::default();
         for name in [
+            "color.shell",
             "color.canvas",
             "color.surface",
             "color.elevated",

@@ -34,6 +34,9 @@ pub(in crate::declarative::builder) fn apply_breadcrumb_style(
     if let Some(Some(value)) = color(element, style, "muted-color")? {
         target.muted = value;
     }
+    if let Some(Some(value)) = color(element, style, "accent-color")? {
+        target.accent = value;
+    }
     if let Some(Some(value)) = color(element, style, "hover-color")? {
         target.hover = value;
     }

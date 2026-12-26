@@ -10,7 +10,9 @@ use super::widget::{
     estimate_text_size,
 };
 use super::{UiAction, UiActionKind, UiActionValue, UiSelectionKey};
-use crate::{Renderer, StrokeStyle, Theme};
+use crate::{
+    FontRequest, FontRole, FontWeight, Renderer, StrokeStyle, Theme,
+};
 use math::{Color32, CornerRadii, Rect, Vec2};
 use std::borrow::Cow;
 use unicode_segmentation::UnicodeSegmentation;
@@ -53,6 +55,8 @@ pub struct BreadcrumbStyle {
     pub corner_radius: f32,
     pub text: Color32,
     pub muted: Color32,
+    /// 可点前级悬停时的文字色。
+    pub accent: Color32,
     pub hover: Color32,
     pub pressed: Color32,
     pub focus: Color32,
@@ -61,15 +65,16 @@ impl BreadcrumbStyle {
     /// 从主题解析路径导航的默认视觉参数，不修改控件状态。
     pub fn from_theme(theme: &Theme) -> Self {
         Self {
-            font_size: 10.5,
-            height: 26.0,
-            spacing: 10.0,
-            padding: 6.0,
-            min_item_width: 42.0,
-            max_item_width: 130.0,
-            corner_radius: 3.0,
+            font_size: 13.5,
+            height: 30.0,
+            spacing: 16.0,
+            padding: 8.0,
+            min_item_width: 24.0,
+            max_item_width: 190.0,
+            corner_radius: 6.0,
             text: theme.palette.text,
             muted: theme.palette.muted,
+            accent: theme.palette.accent,
             hover: theme.palette.elevated,
             pressed: theme.palette.field,
             focus: theme.palette.accent,
@@ -366,15 +371,16 @@ impl Widget for Breadcrumb {
                 continue;
             };
             if index > 0 {
-                renderer.draw_text(
-                    Vec2::new(
-                        rect.min.x - finite(self.style.spacing),
-                        rect.min.y + (rect.height() - finite(self.style.font_size)) * 0.5,
-                    ),
-                    "›",
-                    self.style.muted,
-                    finite(self.style.font_size),
-                    Some(finite(self.style.spacing)),
+                // 分隔符用手绘 chevron 折线，居中在层级间距里，不依赖字体字形。
+                let gap_center = rect.min.x - finite(self.style.spacing) * 0.5;
+                let mid_y = rect.min.y + rect.height() * 0.5;
+                renderer.draw_polyline_aa(
+                    &[
+                        Vec2::new(gap_center - 2.0, mid_y - 4.0),
+                        Vec2::new(gap_center + 2.0, mid_y),
+                        Vec2::new(gap_center - 2.0, mid_y + 4.0),
+                    ],
+                    StrokeStyle::new(self.style.muted, 1.5),
                 );
             }
             if self.item_bounds(index).is_none() {
@@ -400,20 +406,33 @@ impl Widget for Breadcrumb {
                 stroke,
             );
             let display_label = ellipsize(&item.label);
-            renderer.draw_text(
+            let is_current = index + 1 == self.items.len();
+            let color = if is_current {
+                self.style.text
+            } else if enabled && self.hovered == Some(index) {
+                self.style.accent
+            } else {
+                self.style.muted
+            };
+            let request = FontRequest {
+                weight: if is_current {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::REGULAR
+                },
+                ..FontRequest::role(FontRole::Ui)
+            };
+            renderer.draw_text_with_request(
                 Vec2::new(
                     rect.min.x + finite(self.style.padding),
                     rect.min.y + (rect.height() - finite(self.style.font_size)) * 0.5,
                 ),
                 &display_label,
-                if enabled {
-                    self.style.text
-                } else {
-                    self.style.muted
-                },
+                color,
                 finite(self.style.font_size),
                 // 宽度只影响路径裁剪，不触发标签换行或省略。
                 None,
+                &request,
             );
         }
         renderer.pop_clip();

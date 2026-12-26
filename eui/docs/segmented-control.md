@@ -124,7 +124,7 @@ Rust 图标常量应以实际注册包为准；声明式示例使用正式已注
 父名称与 Item 文字／名称保留 XML 字面空格和 `token(...)` 样文本；CSS 按自己的值语法解析。
 原先宽泛 descriptor 中未实现的 items/mode 与多余动作登记已移除，实际只发 SelectionChanged。
 
-样式保留 width/height、segment-size、background/border-color/color、selected-background/color；
+样式保留 width/height、segment-size、background/border-color/color、selected-background/color、selected-font-weight（选中段字重，默认 regular，工具栏场景可 semibold）；
 补充 font-size、control-padding、segment-padding、segment-spacing、rounding/radii、各状态色、
 icon-size/icon-gap、focus ring 和 divider。完整登记以 `WidgetFactoryRegistry` 为准。
 顶栏 88×32 使用紧凑 segment-padding 保住 Dark/Light 完整文字；Inspector 保留 42×26

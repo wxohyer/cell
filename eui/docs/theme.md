@@ -45,7 +45,7 @@ fn reduce_motion(runtime: &mut UiRuntime) {
 
 ## 浅色主题与动态控件
 
-浅色模式把工作区（`canvas`）、白色面板（`surface`）、输入表面（`field`）和悬停层（`elevated`）分开。正文使用 `text`，辅助说明使用 `muted`，实心强调色按钮上的文字使用 `on-accent`。活动页签的浅蓝底由 `ThemePalette::selection_surface` 生成。需要在两种不透明令牌间取色阶时可用 `ThemePalette::blend`，混色比例表示第二个颜色的权重。
+浅色模式把应用外壳（`shell`，顶栏／侧栏）、工作区舞台（`canvas`）、白色面板（`surface`）、输入表面（`field`）和悬停层（`elevated`）分开，三区明度逐档拉开。正文使用 `text`，辅助说明使用 `muted`，实心强调色按钮上的文字使用 `on-accent`。活动页签的浅蓝底由 `ThemePalette::selection_surface` 生成。需要在两种不透明令牌间取色阶时可用 `ThemePalette::blend`，混色比例表示第二个颜色的权重。
 
 在已运行的场景中挂载新控件时，使用场景已校验的 `theme.apply_to_subtree(root.as_mut())` 将主题传给整棵新子树，包括隐藏和折叠的子项。工作台页签、属性行和过滤后生成的组件卡片都走这条路径。整窗换肤仍通过运行时的 `set_theme` 或带挂载输出的声明式更新入口，以便重新解析 CSS 令牌和刷新已绘制的内容。
 
@@ -90,7 +90,7 @@ CSS 值可使用 `token(...)` 引用语义角色，例如：
 }
 ```
 
-支持 `color.canvas/surface/elevated/field/border/text/muted/accent/on-accent/success/warning/danger`、
+支持 `color.shell/canvas/surface/elevated/field/border/text/muted/accent/on-accent/success/warning/danger`、
 共享 `metric.*` 以及正文、段落、Title 1–5 的字号 Token。未知 Token 会在构建阶段作为 CSS
 错误返回，避免静默降级。`UiDocument::build_with_theme` 和
 `DeclarativeUi::new_with_theme`/`with_shared_resources_and_theme` 会用同一个 Theme 解析 CSS、

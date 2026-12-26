@@ -7761,6 +7761,78 @@
         }
       ],
       "license": "Cell-owned"
+    },
+    {
+      "name": "editor/theme-sun",
+      "category": "editor",
+      "tags": [
+        "appearance",
+        "light",
+        "sun",
+        "theme"
+      ],
+      "description": "浅色主题",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/theme-sun.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/theme-moon",
+      "category": "editor",
+      "tags": [
+        "appearance",
+        "dark",
+        "moon",
+        "theme"
+      ],
+      "description": "深色主题",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/theme-moon.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/theme-auto",
+      "category": "editor",
+      "tags": [
+        "appearance",
+        "auto",
+        "system",
+        "theme"
+      ],
+      "description": "跟随系统主题",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/theme-auto.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "license": "Cell-owned"
     }
   ],
   "aliases": {

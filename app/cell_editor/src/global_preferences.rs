@@ -73,6 +73,7 @@ impl Appearance {
                 mode: ThemeMode::Dark,
                 density: ThemeDensity::Compact,
                 palette: ThemePaletteDefinition {
+                    shell: SrgbColor::rgb(0x2e, 0x2f, 0x36),
                     canvas: SrgbColor::rgb(0x17, 0x18, 0x1c),
                     surface: SrgbColor::rgb(0x24, 0x25, 0x2b),
                     elevated: SrgbColor::rgb(0x30, 0x31, 0x37),

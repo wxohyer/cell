@@ -22,6 +22,7 @@ pub struct DefaultThemeTokens;
 impl ThemeTokenResolver for DefaultThemeTokens {
     fn resolve_token(&self, name: &str) -> Result<String, DeclarativeError> {
         let value = match name {
+            "color.shell" => "#272F3E",
             "color.canvas" => "#15181E",
             "color.surface" => "#21252C",
             "color.elevated" => "#2D333D",

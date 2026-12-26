@@ -130,3 +130,20 @@ fn embedded_color_and_bitmap_fixtures_are_valid_packages() {
         );
     }
 }
+
+#[cfg(feature = "builtin")]
+#[test]
+fn theme_appearance_icons_are_registered() {
+    use cell_icons::builtin;
+    let pack = builtin::pack().unwrap();
+    for key in [
+        builtin::editor::THEME_SUN,
+        builtin::editor::THEME_MOON,
+        builtin::editor::THEME_AUTO,
+    ] {
+        assert!(
+            pack.icons.iter().any(|icon| icon.key == key),
+            "{key} 应在内置图标目录中"
+        );
+    }
+}

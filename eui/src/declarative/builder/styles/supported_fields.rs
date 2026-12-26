@@ -13,6 +13,7 @@ pub(in crate::declarative::builder) fn supported_fields(tag: &str) -> &'static [
             "corner-radius",
             "text-color",
             "muted-color",
+            "accent-color",
             "hover-color",
             "pressed-color",
             "focus-color",
@@ -571,6 +572,7 @@ pub(in crate::declarative::builder) fn supported_fields(tag: &str) -> &'static [
             "segment-border-width",
             "selected-background",
             "selected-color",
+            "selected-font-weight",
             "selected-border-color",
             "hover-background",
             "hover-color",
@@ -735,6 +737,12 @@ pub(in crate::declarative::builder) fn supported_fields(tag: &str) -> &'static [
             "splitter-size",
         ],
         "Panel" => &[
+            "background",
+            "border-color",
+            "border-width",
+            "corner-radius",
+        ],
+        "ScrollView" => &[
             "background",
             "border-color",
             "border-width",

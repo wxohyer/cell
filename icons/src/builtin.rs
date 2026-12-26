@@ -101,6 +101,9 @@ pub mod editor {
     pub const SNAP: IconRef = IconRef::from_static("cell/editor/snap");
     pub const SWITCH_ON_INT: IconRef = IconRef::from_static("cell/editor/switch-on-int");
     pub const SWITCH_ON_STRING: IconRef = IconRef::from_static("cell/editor/switch-on-string");
+    pub const THEME_AUTO: IconRef = IconRef::from_static("cell/editor/theme-auto");
+    pub const THEME_MOON: IconRef = IconRef::from_static("cell/editor/theme-moon");
+    pub const THEME_SUN: IconRef = IconRef::from_static("cell/editor/theme-sun");
     pub const TIMELINE_EASING_AUTO: IconRef =
         IconRef::from_static("cell/editor/timeline-easing-auto");
     pub const TIMELINE_EASING_EASE_IN: IconRef =
@@ -645,6 +648,18 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: bdd4a7c3a6c76db77d115b134f64723c8da4cfde86bbc9bfcf858bbafbe51717
             "assets/editor/switch-on-string.svg" => {
                 include_bytes!("../packs/cell/assets/editor/switch-on-string.svg")
+            }
+            // sha256: b00f11d2842ff9f26ff77bf94cdf1718ca0958a2d11cf08f5d7e8e4ff93e48f1
+            "assets/editor/theme-auto.svg" => {
+                include_bytes!("../packs/cell/assets/editor/theme-auto.svg")
+            }
+            // sha256: caa8e49d65eac0a025a766c67c6df2f2fcf4f25ca8b719d6bb7fb864887aedd1
+            "assets/editor/theme-moon.svg" => {
+                include_bytes!("../packs/cell/assets/editor/theme-moon.svg")
+            }
+            // sha256: bca46cef62cee7ba4f249a8f66cc65990fb959a04c56cce08d6a4eca52b3c820
+            "assets/editor/theme-sun.svg" => {
+                include_bytes!("../packs/cell/assets/editor/theme-sun.svg")
             }
             // sha256: c54e5c77f6227eda23adfef2311231e396766b55ff53b14008ae096c6b4a162c
             "assets/editor/timeline-easing-auto.svg" => {

@@ -121,6 +121,43 @@ fn series(body: &mut Value, id: &Value, before: Option<&Value>, after: Option<&V
         map.remove("plot_curves");
     }
 }
+fn property_binding(body: &mut Value, id: &Value, before: Option<&Value>, after: Option<&Value>) {
+    let map = body.as_object_mut().unwrap();
+    if !map.contains_key("property_bindings") {
+        assert!(before.is_none());
+        map.insert("property_bindings".into(), Value::Array(vec![]));
+    }
+    let rows = map
+        .get_mut("property_bindings")
+        .unwrap()
+        .as_array_mut()
+        .unwrap();
+    let found: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(i, row)| (&row["id"] == id).then_some(i))
+        .collect();
+    match (found.as_slice(), before) {
+        ([], None) => {}
+        ([index], Some(old)) => {
+            assert_eq!(old["binding"]["id"], *id);
+            assert!(exact(&rows[*index], &old["binding"]));
+            let (previous, next) = neighbors(rows, *index, "id");
+            assert_eq!(previous, old["previous"]);
+            assert_eq!(next, old["next"]);
+            rows.remove(*index);
+        }
+        _ => panic!("complete old property binding identity and membership"),
+    }
+    if let Some(new) = after {
+        assert_eq!(new["binding"]["id"], *id);
+        let index = insertion(rows, &new["previous"], &new["next"], "id");
+        rows.insert(index, new["binding"].clone());
+    }
+    if rows.is_empty() {
+        map.remove("property_bindings");
+    }
+}
 pub(crate) fn replay(mut body: Value, diff: &SemanticDiff) -> Value {
     for change in &diff.changes {
         let SemanticChange::PropertyChanged {
@@ -174,6 +211,13 @@ pub(crate) fn replay(mut body: Value, diff: &SemanticDiff) -> Value {
             assert_eq!(path[0]["kind"], "key");
             assert_eq!(path[0]["value"], "plot_curves");
             series(&mut body, &last["value"], before, after);
+            continue;
+        }
+        if last["kind"] == "property_binding" {
+            assert_eq!(path.len(), 2);
+            assert_eq!(path[0]["kind"], "key");
+            assert_eq!(path[0]["value"], "property_bindings");
+            property_binding(&mut body, &last["value"], before, after);
             continue;
         }
         let mut parent = &mut body;

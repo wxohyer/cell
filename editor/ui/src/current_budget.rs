@@ -18,6 +18,8 @@ fn mul(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
 
 use blueprint_definition::author_collections::CollectionAllocationUpper as Paths;
 use blueprint_editor::BlueprintDefinitionWitnessShape as Shape;
+#[path = "current_budget/bindings.rs"]
+mod bindings;
 #[path = "current_budget/cleanup.rs"]
 mod cleanup;
 #[path = "current_budget/copy.rs"]
@@ -30,6 +32,7 @@ mod properties;
 mod records;
 #[path = "current_budget/tree_images.rs"]
 mod tree_images;
+pub(super) use bindings::{binding_prepare, binding_transition};
 pub(super) use curves::{curve_prepare, curve_transition};
 pub(super) use properties::property;
 pub(crate) use properties::property_prepare;
@@ -171,6 +174,10 @@ pub(crate) fn transition_tree(
         && (plan.get("unbind").is_some_and(|v| !v.is_null())
             || plan
                 .get("retired_curves")
+                .and_then(Value::as_array)
+                .is_some_and(|v| !v.is_empty())
+            || plan
+                .get("retired_bindings")
                 .and_then(Value::as_array)
                 .is_some_and(|v| !v.is_empty()))
     {

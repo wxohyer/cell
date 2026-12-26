@@ -36,6 +36,8 @@ struct Header<'a> {
     public_slots: Option<&'a serde_json::value::RawValue>,
     #[serde(borrow, default)]
     plot_curves: Option<&'a serde_json::value::RawValue>,
+    #[serde(borrow, default)]
+    property_bindings: Option<&'a serde_json::value::RawValue>,
 }
 fn sum(fee: &mut Fee, cost: Option<Fee>) -> Result<(), ProjectCommandError> {
     let c = cost.ok_or_else(|| {
@@ -295,9 +297,13 @@ pub(super) fn quote(
     // live at a time. FullBuilder fallback is restricted to its old reservation.
     let live = crate::owning_working::UiOwningWorking::opening_live_upper(nodes as usize)?;
     let mut auxiliary = 0;
-    for field in [header.public_slots, header.plot_curves]
-        .into_iter()
-        .flatten()
+    for field in [
+        header.public_slots,
+        header.plot_curves,
+        header.property_bindings,
+    ]
+    .into_iter()
+    .flatten()
     {
         let shape = JsonLayout::count(field.get().as_bytes())?;
         auxiliary = checked(&[auxiliary, shape.parser(0)?])?;
@@ -349,11 +355,16 @@ pub(super) fn quote(
     let headers = input
         - ui.bytes
         - css_bytes
-        - [header.attachment, header.public_slots, header.plot_curves]
-            .into_iter()
-            .flatten()
-            .map(|v| v.get().len() as u64)
-            .sum::<u64>();
+        - [
+            header.attachment,
+            header.public_slots,
+            header.plot_curves,
+            header.property_bindings,
+        ]
+        .into_iter()
+        .flatten()
+        .map(|v| v.get().len() as u64)
+        .sum::<u64>();
     let common = checked(&[
         parse,
         row_mem,

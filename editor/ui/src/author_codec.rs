@@ -296,6 +296,7 @@ pub(crate) fn encode_current_shell<'a, I>(
     definition: Option<&'a BlueprintDefinition>,
     stylesheet: &'a str,
     plot_curves: &'a [cell_ui::plot::PlotCurveBinding],
+    property_bindings: &'a [cell_ui::binding::UiPropertyBinding],
     max_bytes: usize,
     capacity: Option<usize>,
 ) -> Result<(Vec<u8>, usize), LayoutError>
@@ -305,6 +306,7 @@ where
     let mut view = document_view(document, nodes, attachment, definition)?;
     view.stylesheet = stylesheet;
     view.plot_curves = plot_curves;
+    view.property_bindings = property_bindings;
     encode_view(view, max_bytes, capacity)
 }
 

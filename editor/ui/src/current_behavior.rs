@@ -202,6 +202,7 @@ impl BehaviorEdit {
                     if current.slot_id() != created.slot_id
                         || root.definition().is_none_or(|d| d.id() != original.id)
                         || !root.curves.is_empty()
+                        || !root.bindings.is_empty()
                     {
                         return Err(invalid("attachment birth source differs"));
                     }
@@ -351,6 +352,7 @@ impl BehaviorEdit {
                     && delta.get("definition_sequence").is_none()
                 {
                     next.validate_affected_curves(delta)?;
+                    next.validate_affected_bindings(delta)?;
                 }
             }
         }
@@ -433,6 +435,7 @@ impl BehaviorEdit {
                     .into_iter()
                     .map(|c| {
                         next.validate_curve_consumers(c.record)?;
+                        next.validate_binding_consumers(c.record)?;
                         Ok(Patch {
                             path: vec![
                                 Segment::Key("attachment".into()),

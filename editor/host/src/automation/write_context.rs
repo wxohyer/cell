@@ -399,9 +399,114 @@ fn extract_ui_authoring_record_change(
         });
     }
 
+    // Case 2b: UI Plot curve binding (`path = [Key("plot_curves"), Series(id)]`)
+    if path.len() == 2
+        && path[0].get("value").and_then(Value::as_str) == Some("plot_curves")
+        && path[1].get("kind").and_then(Value::as_str) == Some("series")
+    {
+        let series_id = path[1].get("value").and_then(Value::as_str)?;
+        let kind = SemanticName::new("ui.plot_curve").ok()?;
+        let sem_path = SemanticPath::new(format!("ui/plot-curve/{series_id}")).ok()?;
+        let reference = SemanticRef::document_path(kind, asset.into_raw(), sem_path);
+        let curve_obj = active_val.get("curve").unwrap_or(active_val);
+        let author_name = curve_obj
+            .get("label")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let parent_ref = curve_obj
+            .get("target")
+            .and_then(Value::as_str)
+            .and_then(|tid| ui_widget_ref(asset, tid));
+        let mut fields = BTreeMap::new();
+        if let Some(obj) = curve_obj.as_object() {
+            for (k, v) in obj {
+                fields.insert(k.clone(), v.clone());
+            }
+        }
+        return Some(NormalizedChange {
+            op,
+            step_index,
+            id: semantic_ref_id_string(&reference),
+            reference,
+            kind: "ui.plot_curve".into(),
+            author_name,
+            parent_ref,
+            fields,
+            pins: None,
+            bounds: None,
+        });
+    }
+
+    // Case 2c: UI property binding (`path = [Key("property_bindings"), PropertyBinding(id)]`)
+    if path.len() == 2
+        && path[0].get("value").and_then(Value::as_str) == Some("property_bindings")
+        && path[1].get("kind").and_then(Value::as_str) == Some("property_binding")
+    {
+        let binding_id = path[1].get("value").and_then(Value::as_str)?;
+        let kind = SemanticName::new("ui.property_binding").ok()?;
+        let sem_path = SemanticPath::new(format!("ui/property-binding/{binding_id}")).ok()?;
+        let reference = SemanticRef::document_path(kind, asset.into_raw(), sem_path);
+        let binding_obj = active_val.get("binding").unwrap_or(active_val);
+        let author_name = binding_obj
+            .get("property")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let parent_ref = binding_obj
+            .get("target")
+            .and_then(Value::as_str)
+            .and_then(|tid| ui_widget_ref(asset, tid));
+        let mut fields = BTreeMap::new();
+        if let Some(obj) = binding_obj.as_object() {
+            for (k, v) in obj {
+                fields.insert(k.clone(), v.clone());
+            }
+        }
+        return Some(NormalizedChange {
+            op,
+            step_index,
+            id: semantic_ref_id_string(&reference),
+            reference,
+            kind: "ui.property_binding".into(),
+            author_name,
+            parent_ref,
+            fields,
+            pins: None,
+            bounds: None,
+        });
+    }
+
     // Case 3: Embedded Blueprint members under `attachment`
     if path.first().and_then(|s| s.get("value")).and_then(Value::as_str) == Some("attachment") {
         let value_obj = active_val.get("value").unwrap_or(active_val);
+        if path.len() == 1 {
+            let def_id = value_obj
+                .pointer("/source/definition/id")
+                .and_then(Value::as_str)
+                .or(def_id_hint)?;
+            let kind = SemanticName::new("blueprint.definition").ok()?;
+            let sem_path = SemanticPath::new(format!("behavior/{def_id}")).ok()?;
+            let reference = SemanticRef::document_path(kind, asset.into_raw(), sem_path);
+            let mut fields = BTreeMap::new();
+            if let Some(slot_id) = value_obj.get("slot_id") {
+                fields.insert("slot_id".into(), slot_id.clone());
+            }
+            return Some(NormalizedChange {
+                op,
+                step_index,
+                id: semantic_ref_id_string(&reference),
+                reference,
+                kind: "blueprint.definition".into(),
+                author_name: value_obj
+                    .pointer("/source/definition/name")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                parent_ref: None,
+                fields,
+                pins: None,
+                bounds: None,
+            });
+        }
         let path_def_id = path
             .iter()
             .filter_map(|s| s.get("value").and_then(Value::as_str))

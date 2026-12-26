@@ -214,8 +214,14 @@ impl PreparedProgram {
                 budget.rows::<String>(node.input_types.len().max(1), key_text)?;
                 let mut keys: Vec<_> = node.input_types.keys().cloned().collect();
                 keys.sort();
-                if matches!(node.kind, NodeKind::Conditional) {
+                if matches!(node.kind, NodeKind::Conditional | NodeKind::Select) {
                     keys = vec!["condition".into()];
+                }
+                if matches!(node.kind, NodeKind::SelectInt) {
+                    keys = vec!["index".into()];
+                }
+                if matches!(node.kind, NodeKind::And | NodeKind::Or) {
+                    keys = vec!["lhs".into()];
                 }
                 if matches!(node.kind, NodeKind::Loop) {
                     keys = vec!["count".into()];

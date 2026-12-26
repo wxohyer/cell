@@ -2375,7 +2375,7 @@ pub fn render_ui_document_preview(
     }
 
     if request.effective_include_diagnostics() {
-        let diagnostics = collect_ui_diagnostics(
+        let mut diagnostics = collect_ui_diagnostics(
             &document,
             &prepared,
             &built,
@@ -2383,6 +2383,22 @@ pub fn render_ui_document_preview(
             &dynamically_numeric_labels,
             &plot_curve_errors,
         );
+        for err_msg in &initial_eval_errors {
+            diagnostics.push(super::diagnostics::AutomationDiagnostic {
+                severity: super::diagnostics::DiagnosticSeverity::Error,
+                code: "blueprint_handler_fault".into(),
+                target_ref: document.root.to_string(),
+                author_name: document
+                    .nodes
+                    .get(&document.root)
+                    .and_then(|n| (!n.name.is_empty()).then(|| n.name.clone())),
+                metrics: json!({
+                    "phase": "initial_eval",
+                    "error": err_msg,
+                }),
+                fix_hint: "Inspect the faulted Blueprint handler/pure node (e.g. guard division by zero with Select + NearlyEqual or check unbound references).".into(),
+            });
+        }
         payload["diagnostic_counts"] = summarize_diagnostic_counts(&diagnostics);
         payload["diagnostics"] = json!(diagnostics);
     }
@@ -2954,7 +2970,7 @@ pub fn interact_ui_document_preview(
     }
 
     if request.include_diagnostics.unwrap_or(true) {
-        let diagnostics = collect_ui_diagnostics(
+        let mut diagnostics = collect_ui_diagnostics(
             &document,
             &prepared,
             &eval_scene,
@@ -2962,6 +2978,37 @@ pub fn interact_ui_document_preview(
             &dynamically_numeric_labels,
             &plot_curve_errors,
         );
+        if let Some(ref compile_err) = behavior_compile_error {
+            diagnostics.push(super::diagnostics::AutomationDiagnostic {
+                severity: super::diagnostics::DiagnosticSeverity::Error,
+                code: "blueprint_compile_error".into(),
+                target_ref: document.root.to_string(),
+                author_name: document
+                    .nodes
+                    .get(&document.root)
+                    .and_then(|n| (!n.name.is_empty()).then(|| n.name.clone())),
+                metrics: json!({
+                    "error": compile_err,
+                }),
+                fix_hint: "Fix the Blueprint compilation error reported in metrics.error before running UI interactions.".into(),
+            });
+        }
+        for err_msg in &handler_errors {
+            diagnostics.push(super::diagnostics::AutomationDiagnostic {
+                severity: super::diagnostics::DiagnosticSeverity::Error,
+                code: "blueprint_handler_fault".into(),
+                target_ref: document.root.to_string(),
+                author_name: document
+                    .nodes
+                    .get(&document.root)
+                    .and_then(|n| (!n.name.is_empty()).then(|| n.name.clone())),
+                metrics: json!({
+                    "phase": "interact",
+                    "error": err_msg,
+                }),
+                fix_hint: "Inspect the faulted Blueprint handler/pure node reported in metrics.error (e.g. guard division by zero with Select + NearlyEqual or check unbound variables).".into(),
+            });
+        }
         response["diagnostic_counts"] = summarize_diagnostic_counts(&diagnostics);
         response["diagnostics"] = json!(diagnostics);
     }

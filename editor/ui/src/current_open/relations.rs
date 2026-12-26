@@ -76,8 +76,10 @@ pub(super) fn cost<'a>(
         validation_peak: 0,
     };
     let plots = layout(header.plot_curves)?;
+    let prop_bindings = layout(header.property_bindings)?;
     let public = layout(header.public_slots)?;
     let plot_count = plots.top_items;
+    let binding_count = prop_bindings.top_items;
     let mut params = 0u64;
     if let Some(raw) = header.plot_curves {
         // One borrowed RawValue per series. The parameter map may be empty
@@ -100,12 +102,25 @@ pub(super) fn cost<'a>(
         plot_count as usize,
         params as usize,
     )?;
-    let owned = plots.parser(plot_count)?;
-    q.opening.work_units = checked(&[curve_paths.staged_shallow_bytes, owned * 2])?;
-    q.opening.staged_bytes = checked(&[curve_paths.staged_shallow_bytes, owned])?;
-    // Stable series, target+function and each linked variable have at most
-    // two levels of fixed-width tree records, plus the owned curve value.
-    let rows = plot_count * 5 + params * 2;
+    let binding_paths =
+        crate::owning_working::UiOwningWorking::opening_binding_paths(binding_count as usize)?;
+    let owned = checked(&[
+        plots.parser(plot_count)?,
+        prop_bindings.parser(binding_count)?,
+    ])?;
+    q.opening.work_units = checked(&[
+        curve_paths.staged_shallow_bytes,
+        binding_paths.staged_shallow_bytes,
+        owned * 2,
+    ])?;
+    q.opening.staged_bytes = checked(&[
+        curve_paths.staged_shallow_bytes,
+        binding_paths.staged_shallow_bytes,
+        owned,
+    ])?;
+    // Stable series/bindings, target+function and each linked variable have at most
+    // two levels of fixed-width tree records, plus the owned curve/binding value.
+    let rows = (plot_count + binding_count) * 6 + params * 2;
     q.opening.resident_bytes = checked(&[
         owned,
         rows * (11 * size_of::<cell_ui::plot::PlotSeriesId>() + 256) as u64,
@@ -115,6 +130,7 @@ pub(super) fn cost<'a>(
         public.bytes,
         public_rows * (nodes.max(1).ilog2() as u64 + 1) * 256,
         plots.bytes,
+        prop_bindings.bytes,
     ])?;
     q.validation.staged_bytes = checked(&[public.parser(public_rows)?, owned])?;
     q.validation_peak = q.validation.staged_bytes;

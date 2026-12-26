@@ -5,8 +5,8 @@ use super::{
     UiActionKind, UiEvent, UiEventKind, UiEventPhase, UiFocusEventKind, Widget, WidgetId,
     WidgetInvalidation, WidgetRef, WidgetSemantics, WidgetUpdate,
 };
-use crate::{Renderer, SemanticsBudget, SemanticsSnapshotError, Theme};
-use math::{Color32, Rect, Vec2};
+use crate::{Renderer, SemanticsBudget, SemanticsSnapshotError, StrokeStyle, Theme};
+use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 pub use super::dropdown::DropdownPlacement as TooltipPlacement;
@@ -40,6 +40,9 @@ impl TooltipTrigger {
 pub struct TooltipStyle {
     pub background: Color32,
     pub text_color: Color32,
+    pub border_color: Option<Color32>,
+    pub border_width: f32,
+    pub shadow: Option<crate::frame::Shadow>,
     pub font_size: f32,
     pub padding: Vec2,
     pub max_width: f32,
@@ -48,17 +51,36 @@ pub struct TooltipStyle {
     pub arrow_size: f32,
 }
 impl TooltipStyle {
-    /// 提示沿用 spotlight 语义，在 Dark/Light 中均保持深底浅字。
-    pub fn from_theme(_theme: &Theme) -> Self {
+    /// 跟随当前明暗主题生成浮层表面、正文、边框与阴影样式。
+    pub fn from_theme(theme: &Theme) -> Self {
+        let is_light = is_light_color(theme.palette.canvas);
+        let shadow = if is_light {
+            crate::frame::Shadow {
+                offset: Vec2::new(0.0, 4.0),
+                spread: 0.0,
+                blur: 14.0,
+                color: Color32::from_rgba_unmultiplied(15, 23, 42, 34),
+            }
+        } else {
+            crate::frame::Shadow {
+                offset: Vec2::new(0.0, 6.0),
+                spread: 0.0,
+                blur: 18.0,
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 110),
+            }
+        };
         Self {
-            background: Color32::from_rgba_unmultiplied(0, 0, 0, 220),
-            text_color: Color32::from_rgb(255, 255, 255),
-            font_size: 14.,
-            padding: Vec2::new(8., 6.),
-            max_width: 250.,
-            corner_radius: 6.,
-            gap: 4.,
-            arrow_size: 4.,
+            background: theme.palette.elevated,
+            text_color: theme.palette.text,
+            border_color: Some(theme.palette.border),
+            border_width: 1.0,
+            shadow: Some(shadow),
+            font_size: 14.0,
+            padding: Vec2::new(10.0, 6.0),
+            max_width: 250.0,
+            corner_radius: theme.metrics.corner_radius.clamp(4.0, 8.0),
+            gap: 4.0,
+            arrow_size: 6.0,
         }
     }
 }
@@ -328,7 +350,7 @@ impl Tooltip {
         }
     }
     pub(crate) fn declarative_style_owned(&self) -> bool {
-        !self.declarative_managed
+        !self.theme_managed && !self.declarative_managed
     }
     fn allowed(&self) -> bool {
         self.enabled && !self.title.is_empty()
@@ -411,20 +433,28 @@ impl Tooltip {
             return;
         }
         let padding = Vec2::new(
-            finite(self.style.padding.x, 8., 0., 64.),
+            finite(self.style.padding.x, 10., 0., 64.),
             finite(self.style.padding.y, 6., 0., 64.),
         );
         let font = finite(self.style.font_size, 14., 1., 96.);
         let viewport = self.viewport;
         let max_width = finite(self.style.max_width, 250., 1., 4096.).min(viewport.width().max(1.));
-        let natural = super::widget::estimate_text_size(&self.title, font);
-        let width = (natural.x + padding.x * 2.).min(max_width).max(1.);
+        let font_request = crate::FontRequest::default();
+        let natural = super::widget::estimate_text_size_with_options(
+            &self.title,
+            font,
+            &font_request,
+            crate::TextLayoutOptions::default(),
+        );
+        let width = (natural.x.ceil() + 2.0 + padding.x * 2.)
+            .min(max_width)
+            .max(1.);
         let content = (width - padding.x * 2.).max(1.);
-        // 使用与 draw_text 相同的正文宽度和行高测量；显式换行不能按总宽度推导行数。
+        // 使用与 render_overlay 相同的字体请求、正文宽度和行高测量，避免单行文本被误判折行。
         let measured = super::widget::estimate_text_size_with_options(
             &self.title,
             font,
-            &crate::FontRequest::role(crate::FontRole::Ui),
+            &font_request,
             crate::TextLayoutOptions {
                 max_width: Some(content),
                 ..crate::TextLayoutOptions::default()
@@ -439,7 +469,7 @@ impl Tooltip {
         let size = Vec2::new(width, height);
         let gap = finite(self.style.gap, 4., 0., 128.)
             + if self.arrow {
-                finite(self.style.arrow_size, 4., 0., 32.)
+                finite(self.style.arrow_size, 6., 0., 32.)
             } else {
                 0.
             };
@@ -760,48 +790,41 @@ impl crate::widgets::widget::OverlayWidget for Tooltip {
                 self.style.text_color
             }
         });
-        r.draw_rounded_rect_aa(
-            self.popup,
-            finite(self.style.corner_radius, 6., 0., 64.),
-            Some(bg),
-            None,
-        );
-        if self.arrow {
-            let mut anchor = self.bounds;
-            if !self.point_at_center {
-                let p = self.resolved_placement;
-                let edge = 12.;
-                if matches!(p, TooltipPlacement::TopLeft | TooltipPlacement::BottomLeft) {
-                    anchor.min.x = self.popup.min.x + edge;
-                    anchor.max.x = anchor.min.x;
-                } else if matches!(
-                    p,
-                    TooltipPlacement::TopRight | TooltipPlacement::BottomRight
-                ) {
-                    anchor.min.x = self.popup.max.x - edge;
-                    anchor.max.x = anchor.min.x;
-                } else if matches!(p, TooltipPlacement::LeftTop | TooltipPlacement::RightTop) {
-                    anchor.min.y = self.popup.min.y + edge;
-                    anchor.max.y = anchor.min.y;
-                } else if matches!(
-                    p,
-                    TooltipPlacement::LeftBottom | TooltipPlacement::RightBottom
-                ) {
-                    anchor.min.y = self.popup.max.y - edge;
-                    anchor.max.y = anchor.min.y;
-                }
-            }
-            super::dropdown::draw_popup_arrow(
-                r,
-                anchor,
+        let radius = finite(self.style.corner_radius, 6., 0., 64.);
+        let border_width = finite(self.style.border_width, 1., 0., 16.);
+        let border = if self.background_override.is_some() || border_width <= 0.0 {
+            None
+        } else {
+            self.style
+                .border_color
+                .map(|color| StrokeStyle::new(color, border_width))
+        };
+        let arrow_len = if self.arrow {
+            finite(self.style.arrow_size, 6., 0., 32.)
+        } else {
+            0.0
+        };
+        if arrow_len > 0.0 && self.popup.width() >= 4.0 && self.popup.height() >= 4.0 {
+            let edge = arrow_edge_for_placement(self.resolved_placement);
+            let tip = arrow_tip_coord(
+                self.bounds,
                 self.popup,
                 self.resolved_placement,
-                bg,
-                finite(self.style.arrow_size, 4., 0., 32.),
+                self.point_at_center,
+            );
+            let contour = tooltip_bubble_contour(self.popup, radius, arrow_len, arrow_len, edge, tip);
+            r.draw_polygon_with_shadow(&contour, Some(bg), border, self.style.shadow);
+        } else {
+            r.draw_rounded_rect_with_shadow(
+                self.popup,
+                CornerRadii::same(radius),
+                Some(bg),
+                border,
+                self.style.shadow,
             );
         }
         let padding = Vec2::new(
-            finite(self.style.padding.x, 8., 0., 64.),
+            finite(self.style.padding.x, 10., 0., 64.),
             finite(self.style.padding.y, 6., 0., 64.),
         );
         r.push_clip(self.popup);
@@ -924,8 +947,192 @@ fn main_overflow(o: Vec2, s: Vec2, v: Rect, p: TooltipPlacement) -> f32 {
     }
 }
 
-/// 在不带其它背景事实的纯色提示上，选择相对亮度对比更高的黑或白。
-fn contrast_text(color: Color32) -> Color32 {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TooltipArrowEdge {
+    Top,
+    Right,
+    Bottom,
+    Left,
+}
+
+fn arrow_edge_for_placement(placement: TooltipPlacement) -> TooltipArrowEdge {
+    use TooltipPlacement::*;
+    match placement {
+        Top | TopLeft | TopRight => TooltipArrowEdge::Bottom,
+        Bottom | BottomLeft | BottomRight => TooltipArrowEdge::Top,
+        Left | LeftTop | LeftBottom => TooltipArrowEdge::Right,
+        Right | RightTop | RightBottom => TooltipArrowEdge::Left,
+    }
+}
+
+fn arrow_tip_coord(
+    anchor: Rect,
+    popup: Rect,
+    placement: TooltipPlacement,
+    point_at_center: bool,
+) -> f32 {
+    use TooltipPlacement::*;
+    let edge_inset = 16.0;
+    match placement {
+        Top | Bottom => (anchor.min.x + anchor.max.x) * 0.5,
+        TopLeft | BottomLeft => {
+            if point_at_center {
+                (anchor.min.x + anchor.max.x) * 0.5
+            } else {
+                popup.min.x + edge_inset
+            }
+        }
+        TopRight | BottomRight => {
+            if point_at_center {
+                (anchor.min.x + anchor.max.x) * 0.5
+            } else {
+                popup.max.x - edge_inset
+            }
+        }
+        Left | Right => (anchor.min.y + anchor.max.y) * 0.5,
+        LeftTop | RightTop => {
+            if point_at_center {
+                (anchor.min.y + anchor.max.y) * 0.5
+            } else {
+                popup.min.y + edge_inset
+            }
+        }
+        LeftBottom | RightBottom => {
+            if point_at_center {
+                (anchor.min.y + anchor.max.y) * 0.5
+            } else {
+                popup.max.y - edge_inset
+            }
+        }
+    }
+}
+
+/// 生成四向带箭头的单一闭合圆角气泡轮廓（顺时针），确保填充、边框与阴影连续无接缝。
+fn tooltip_bubble_contour(
+    rect: Rect,
+    radius: f32,
+    arrow_len: f32,
+    arrow_half_w: f32,
+    edge: TooltipArrowEdge,
+    tip_coord: f32,
+) -> Vec<Vec2> {
+    const ARC_SEGMENTS: usize = 6;
+    let r = radius
+        .clamp(0.0, (rect.width() * 0.5).min(rect.height() * 0.5).max(0.0));
+    let mut pts = Vec::with_capacity((ARC_SEGMENTS + 1) * 4 + 3);
+    let push_arc = |pts: &mut Vec<Vec2>, center: Vec2, r: f32, start: f32, end: f32| {
+        if r <= f32::EPSILON {
+            pts.push(center);
+            return;
+        }
+        for i in 0..=ARC_SEGMENTS {
+            let t = i as f32 / ARC_SEGMENTS as f32;
+            let a = start + (end - start) * t;
+            pts.push(Vec2::new(center.x + a.cos() * r, center.y + a.sin() * r));
+        }
+    };
+
+    // Top-left corner
+    push_arc(
+        &mut pts,
+        Vec2::new(rect.min.x + r, rect.min.y + r),
+        r,
+        std::f32::consts::PI,
+        std::f32::consts::PI * 1.5,
+    );
+    // Top edge (left -> right)
+    if edge == TooltipArrowEdge::Top && arrow_len > 0.0 {
+        let min_x = rect.min.x + r;
+        let max_x = rect.max.x - r;
+        let half_w = arrow_half_w.min(((max_x - min_x) * 0.5).max(0.0));
+        if half_w > 0.5 {
+            let cx = tip_coord.clamp(min_x + half_w, (max_x - half_w).max(min_x + half_w));
+            pts.push(Vec2::new(cx - half_w, rect.min.y));
+            pts.push(Vec2::new(cx, rect.min.y - arrow_len));
+            pts.push(Vec2::new(cx + half_w, rect.min.y));
+        }
+    }
+    // Top-right corner
+    push_arc(
+        &mut pts,
+        Vec2::new(rect.max.x - r, rect.min.y + r),
+        r,
+        std::f32::consts::PI * 1.5,
+        std::f32::consts::TAU,
+    );
+    // Right edge (top -> bottom)
+    if edge == TooltipArrowEdge::Right && arrow_len > 0.0 {
+        let min_y = rect.min.y + r;
+        let max_y = rect.max.y - r;
+        let half_w = arrow_half_w.min(((max_y - min_y) * 0.5).max(0.0));
+        if half_w > 0.5 {
+            let cy = tip_coord.clamp(min_y + half_w, (max_y - half_w).max(min_y + half_w));
+            pts.push(Vec2::new(rect.max.x, cy - half_w));
+            pts.push(Vec2::new(rect.max.x + arrow_len, cy));
+            pts.push(Vec2::new(rect.max.x, cy + half_w));
+        }
+    }
+    // Bottom-right corner
+    push_arc(
+        &mut pts,
+        Vec2::new(rect.max.x - r, rect.max.y - r),
+        r,
+        0.0,
+        std::f32::consts::FRAC_PI_2,
+    );
+    // Bottom edge (right -> left)
+    if edge == TooltipArrowEdge::Bottom && arrow_len > 0.0 {
+        let min_x = rect.min.x + r;
+        let max_x = rect.max.x - r;
+        let half_w = arrow_half_w.min(((max_x - min_x) * 0.5).max(0.0));
+        if half_w > 0.5 {
+            let cx = tip_coord.clamp(min_x + half_w, (max_x - half_w).max(min_x + half_w));
+            pts.push(Vec2::new(cx + half_w, rect.max.y));
+            pts.push(Vec2::new(cx, rect.max.y + arrow_len));
+            pts.push(Vec2::new(cx - half_w, rect.max.y));
+        }
+    }
+    // Bottom-left corner
+    push_arc(
+        &mut pts,
+        Vec2::new(rect.min.x + r, rect.max.y - r),
+        r,
+        std::f32::consts::FRAC_PI_2,
+        std::f32::consts::PI,
+    );
+    // Left edge (bottom -> top)
+    if edge == TooltipArrowEdge::Left && arrow_len > 0.0 {
+        let min_y = rect.min.y + r;
+        let max_y = rect.max.y - r;
+        let half_w = arrow_half_w.min(((max_y - min_y) * 0.5).max(0.0));
+        if half_w > 0.5 {
+            let cy = tip_coord.clamp(min_y + half_w, (max_y - half_w).max(min_y + half_w));
+            pts.push(Vec2::new(rect.min.x, cy + half_w));
+            pts.push(Vec2::new(rect.min.x - arrow_len, cy));
+            pts.push(Vec2::new(rect.min.x, cy - half_w));
+        }
+    }
+
+    // 去除极近重合顶点，避免退化边影响描边与三角剖分。
+    let mut deduped: Vec<Vec2> = Vec::with_capacity(pts.len());
+    for pt in pts {
+        if deduped
+            .last()
+            .is_none_or(|prev| (*prev - pt).length_squared() > 1e-4)
+        {
+            deduped.push(pt);
+        }
+    }
+    if deduped.len() > 2
+        && let (Some(first), Some(last)) = (deduped.first(), deduped.last())
+        && (*first - *last).length_squared() <= 1e-4
+    {
+        deduped.pop();
+    }
+    deduped
+}
+
+fn relative_luminance(color: Color32) -> f32 {
     let linear = |channel: u8| {
         let value = channel as f32 / 255.;
         if value <= 0.04045 {
@@ -934,11 +1141,63 @@ fn contrast_text(color: Color32) -> Color32 {
             ((value + 0.055) / 1.055).powf(2.4)
         }
     };
-    let luminance =
-        0.2126 * linear(color.r()) + 0.7152 * linear(color.g()) + 0.0722 * linear(color.b());
-    if luminance > 0.179 {
+    0.2126 * linear(color.r()) + 0.7152 * linear(color.g()) + 0.0722 * linear(color.b())
+}
+
+fn is_light_color(color: Color32) -> bool {
+    relative_luminance(color) > 0.179
+}
+
+/// 在不带其它背景事实的纯色提示上，选择相对亮度对比更高的黑或白。
+fn contrast_text(color: Color32) -> Color32 {
+    if is_light_color(color) {
         Color32::from_rgb(0, 0, 0)
     } else {
         Color32::from_rgb(255, 255, 255)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tooltip_style_follows_dark_and_light_themes() {
+        let dark = TooltipStyle::from_theme(&Theme::dark());
+        let light = TooltipStyle::from_theme(&Theme::light());
+        assert_eq!(dark.background, Theme::dark().palette.elevated);
+        assert_eq!(dark.text_color, Theme::dark().palette.text);
+        assert_eq!(dark.border_color, Some(Theme::dark().palette.border));
+        assert_eq!(light.background, Theme::light().palette.elevated);
+        assert_eq!(light.text_color, Theme::light().palette.text);
+        assert_eq!(light.border_color, Some(Theme::light().palette.border));
+        assert_ne!(dark.background, light.background);
+        assert_ne!(dark.text_color, light.text_color);
+    }
+
+    #[test]
+    fn managed_tooltip_updates_on_apply_theme() {
+        let mut tooltip = Tooltip::new(Box::new(crate::Label::new("Trigger")), "Hint");
+        tooltip.apply_theme(&Theme::light());
+        assert_eq!(tooltip.style().background, Theme::light().palette.elevated);
+        assert_eq!(tooltip.style().text_color, Theme::light().palette.text);
+        tooltip.apply_theme(&Theme::dark());
+        assert_eq!(tooltip.style().background, Theme::dark().palette.elevated);
+        assert_eq!(tooltip.style().text_color, Theme::dark().palette.text);
+    }
+
+    #[test]
+    fn contour_protrudes_on_each_of_four_edges() {
+        let rect = Rect::from_min_max(Vec2::new(100.0, 100.0), Vec2::new(220.0, 136.0));
+        let arrow = 6.0;
+        let top = tooltip_bubble_contour(rect, 6.0, arrow, arrow, TooltipArrowEdge::Top, 160.0);
+        assert!(top.iter().any(|p| (p.y - (rect.min.y - arrow)).abs() < 1e-3));
+        let bottom =
+            tooltip_bubble_contour(rect, 6.0, arrow, arrow, TooltipArrowEdge::Bottom, 160.0);
+        assert!(bottom.iter().any(|p| (p.y - (rect.max.y + arrow)).abs() < 1e-3));
+        let left = tooltip_bubble_contour(rect, 6.0, arrow, arrow, TooltipArrowEdge::Left, 118.0);
+        assert!(left.iter().any(|p| (p.x - (rect.min.x - arrow)).abs() < 1e-3));
+        let right = tooltip_bubble_contour(rect, 6.0, arrow, arrow, TooltipArrowEdge::Right, 118.0);
+        assert!(right.iter().any(|p| (p.x - (rect.max.x + arrow)).abs() < 1e-3));
     }
 }

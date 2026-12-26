@@ -1254,3 +1254,80 @@ fn viewport_tools_page_shows_checkerboard_guides_and_live_hud_status() {
         Some(&UiValue::Text("当前工具：旋转 Gizmo (E) · 已渲染 1 帧".into()))
     );
 }
+
+#[test]
+fn tooltip_follows_dark_and_light_themes_in_studio() {
+    let mut studio = EuiStudio::new();
+    let tip_id = studio
+        .declarative()
+        .output()
+        .id("demo-tooltip-top")
+        .expect("demo-tooltip-top must exist");
+
+    let dark_palette = studio.declarative().theme().palette;
+    let dark_style = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(tip_id, |w| {
+            *w.as_any().downcast_ref::<eui::Tooltip>().unwrap().style()
+        })
+        .unwrap();
+    assert_eq!(dark_style.background, dark_palette.elevated);
+    assert_eq!(dark_style.text_color, dark_palette.text);
+    assert_eq!(dark_style.border_color, Some(dark_palette.border));
+
+    assert!(studio.set_appearance(ThemeChoice::Light, ThemeDensity::Comfortable));
+    let light_palette = studio.declarative().theme().palette;
+    let light_style = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(tip_id, |w| {
+            *w.as_any().downcast_ref::<eui::Tooltip>().unwrap().style()
+        })
+        .unwrap();
+    assert_eq!(light_style.background, light_palette.elevated);
+    assert_eq!(light_style.text_color, light_palette.text);
+    assert_eq!(light_style.border_color, Some(light_palette.border));
+    assert_ne!(dark_style.background, light_style.background);
+    assert_ne!(dark_style.text_color, light_style.text_color);
+}
+
+#[test]
+#[ignore]
+fn export_tooltip_visual_snapshots() {
+    let out_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/selftest_shots");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let size = Vec2::new(1440.0, 900.0);
+    let mut studio = EuiStudio::new();
+    assert!(studio.navigate_to_route("feedback/overlays-more"));
+
+    let open_ids = ["demo-tooltip-top", "demo-tooltip-bottom", "demo-tooltip-multiline"];
+    for id_name in open_ids {
+        let wid = studio.declarative().output().id(id_name).unwrap();
+        let _ = studio
+            .declarative_mut_for_test()
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(wid, |w| {
+                let tip = w.as_any_mut().downcast_mut::<eui::Tooltip>().unwrap();
+                tip.set_open(true);
+            });
+    }
+
+    for (choice, filename) in [
+        (ThemeChoice::Dark, "tooltip_dark.png"),
+        (ThemeChoice::Light, "tooltip_light.png"),
+    ] {
+        let _ = studio.set_appearance(choice, ThemeDensity::Comfortable);
+        for _ in 0..4 {
+            let _ = EuiApplication::update(&mut studio, &eui::UiInputFrame::default(), size);
+        }
+        let bg = studio.declarative().theme().palette.canvas;
+        let snap = studio.runtime_mut().scene_mut().mesh_snapshot(size);
+        snap.write_png(out_dir.join(filename), bg.into()).unwrap();
+    }
+}
+

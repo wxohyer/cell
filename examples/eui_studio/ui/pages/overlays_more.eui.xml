@@ -58,26 +58,39 @@
             <VBox class="demo-card-inner">
               <VBox class="demo-card-header">
                 <Label class="demo-card-title" text="Tooltip 悬停与聚焦提示"/>
-                <Label class="demo-card-desc" text="悬停或聚焦按钮即可查看不同方位的文字气泡提示。"/>
+                <Label class="demo-card-desc" text="一体圆角气泡轮廓与连续描边阴影，完整跟随明暗主题切换。"/>
               </VBox>
               <VBox class="demo-stage">
-                <HBox class="demo-row">
-                  <Tooltip title="上方提示 · Top" placement="top" arrow="true">
-                    <Button type="default" size="small" text="Top"/>
-                  </Tooltip>
-                  <Tooltip title="右侧提示 · Right" placement="right" arrow="true">
-                    <Button type="default" size="small" text="Right"/>
-                  </Tooltip>
-                  <Tooltip title="下方提示 · Bottom" placement="bottom" arrow="true">
-                    <Button type="default" size="small" text="Bottom"/>
-                  </Tooltip>
-                  <Tooltip title="左侧提示 · Left" placement="left" arrow="true">
-                    <Button type="default" size="small" text="Left"/>
-                  </Tooltip>
-                </HBox>
+                <VBox spacing="10">
+                  <WrapBox class="demo-row">
+                    <Tooltip id="demo-tooltip-top" title="上方提示 · Top" placement="top" arrow="true">
+                      <Button type="default" size="small" text="Top"/>
+                    </Tooltip>
+                    <Tooltip id="demo-tooltip-right" title="右侧提示 · Right" placement="right" arrow="true">
+                      <Button type="default" size="small" text="Right"/>
+                    </Tooltip>
+                    <Tooltip id="demo-tooltip-bottom" title="下方提示 · Bottom" placement="bottom" arrow="true">
+                      <Button type="default" size="small" text="Bottom"/>
+                    </Tooltip>
+                    <Tooltip id="demo-tooltip-left" title="左侧提示 · Left" placement="left" arrow="true">
+                      <Button type="default" size="small" text="Left"/>
+                    </Tooltip>
+                  </WrapBox>
+                  <WrapBox class="demo-row">
+                    <Tooltip id="demo-tooltip-click" title="点击触发 · 支持 Esc 与点击外部关闭" placement="top" trigger="click" arrow="true">
+                      <Button type="default" size="small" text="Click 触发"/>
+                    </Tooltip>
+                    <Tooltip id="demo-tooltip-plain" title="无箭头模式 · 简洁气泡卡片" placement="top" arrow="false">
+                      <Button type="default" size="small" text="无箭头"/>
+                    </Tooltip>
+                    <Tooltip id="demo-tooltip-multiline" title="支持多行自动换行与视口边界翻转避让，并自动适配当前 Dark / Light 主题表面与文字对比度。" placement="bottom-left" arrow="true" arrow-point-at-center="true">
+                      <Button type="default" size="small" text="多行 · 居中箭头"/>
+                    </Tooltip>
+                  </WrapBox>
+                </VBox>
               </VBox>
               <HBox class="demo-footer">
-                <Label class="muted-text" text="支持 enter-delay / leave-delay / 自动避让溢出"/>
+                <Label class="muted-text" text="支持 12 方位 / 一体轮廓描边阴影 / 明暗主题同步 / 延时与自动避让"/>
               </HBox>
             </VBox>
           </Frame>

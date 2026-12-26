@@ -628,7 +628,11 @@ pub(in crate::declarative::builder) fn apply_tooltip_style(
     if let Some(value) = color(element, style, "color")?.flatten() {
         target.text_color = value;
     }
+    if let Some(value) = color(element, style, "border-color")? {
+        target.border_color = value;
+    }
     for (name, field) in [
+        ("border-width", &mut target.border_width),
         ("font-size", &mut target.font_size),
         ("max-width", &mut target.max_width),
         ("corner-radius", &mut target.corner_radius),

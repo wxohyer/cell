@@ -656,9 +656,11 @@ impl Builder<'_> {
             bool_property(element, style, "auto-adjust-overflow")?.unwrap_or(true),
         );
         tooltip.set_open(bool_property(element, style, "open")?.unwrap_or(false));
-        let mut visual = crate::TooltipStyle::default();
-        styles::apply_tooltip_style(element, style, &mut visual)?;
-        tooltip.set_declarative_style(visual);
+        if has_any_property(element, style, styles::supported_fields("Tooltip")) {
+            let mut visual = *tooltip.style();
+            styles::apply_tooltip_style(element, style, &mut visual)?;
+            tooltip.set_declarative_style(visual);
+        }
         Ok(tooltip)
     }
 

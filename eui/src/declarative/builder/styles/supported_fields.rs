@@ -507,6 +507,8 @@ pub(in crate::declarative::builder) fn supported_fields(tag: &str) -> &'static [
         "Tooltip" => &[
             "background",
             "color",
+            "border-color",
+            "border-width",
             "font-size",
             "padding",
             "max-width",

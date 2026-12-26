@@ -148,11 +148,28 @@
     </VBox>
   </Drawer>
 
-  <!-- 浮动工具窗口与右键菜单演示浮层 -->
-  <Window id="demo-floating-window" title="浮动窗口 · Window" position="380 960" size="210 380" open="false" closable="true" collapsible="true" resizable="true">
-    <VBox class="drawer-body">
-      <Label class="body-text" text="可拖动、折叠与调整大小的 eui::Window。"/>
-      <Label class="muted-text" text="点击右上角 × 关闭。"/>
+  <!-- 浮动工具窗口与右键菜单演示浮层。
+       注意 position/size 为声明式 vector 的「纵 横」顺序：
+       position="380 960" 即 x=960、y=380；size="220 360" 即宽 360、高 220。 -->
+  <Window id="demo-floating-window" title="浮动窗口" subtitle="Window" position="380 960" size="220 360" open="false" closable="true" maximizable="true" collapsible="true" resizable="true">
+    <VBox class="window-body">
+      <HBox class="window-row">
+        <Label class="window-label" text="模糊半径"/>
+        <Slider class="window-slider" min="0" max="64" step="1" value="18" tooltip="auto"/>
+      </HBox>
+      <HBox class="window-row">
+        <Label class="window-label" text="吸附网格"/>
+        <Switch size="small" checked="true" semantics-label="吸附网格"/>
+      </HBox>
+      <HBox class="window-row">
+        <Label class="window-label" text="密度"/>
+        <SegmentedControl size="small" shape="round" selected="1" semantics-label="密度">
+          <Item key="compact" text="紧凑"/>
+          <Item key="comfortable" text="舒适"/>
+        </SegmentedControl>
+      </HBox>
+      <Divider class="window-divider" orientation="horizontal"/>
+      <Label class="muted-text" text="拖动标题栏移动，拖右下角缩放。"/>
     </VBox>
   </Window>
   <ContextMenu id="demo-standalone-ctx-menu" open="false">

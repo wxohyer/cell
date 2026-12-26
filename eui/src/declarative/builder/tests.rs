@@ -239,6 +239,23 @@ fn application_layer_host_builds_one_content_tree_and_global_overlays() {
     assert_eq!(host.global_overlays().len(), 1);
 }
 
+#[cfg(feature = "floating-window")]
+#[test]
+fn window_builds_subtitle_and_maximizable_from_declarative_props() {
+    let mut output = build(
+        r#"<Window id="tool" title="浮动窗口" subtitle="Window" maximizable="true"><Label text="内容"/></Window>"#,
+    );
+    assert!(output.id("tool").is_some());
+    let root = output.take_root();
+    let window = root.as_any().downcast_ref::<Window>().unwrap();
+    assert_eq!(window.title(), "浮动窗口");
+    assert_eq!(window.subtitle(), "Window");
+    assert!(window.maximize_button_bounds().width() > 0.);
+    let descriptor = WidgetFactoryRegistry::new().descriptor("Window").unwrap();
+    assert!(descriptor.properties.iter().any(|p| p == "subtitle"));
+    assert!(descriptor.properties.iter().any(|p| p == "maximizable"));
+}
+
 #[test]
 fn application_layer_host_rejects_flow_widgets_in_global_overlays() {
     let document = UiDocument::parse(

@@ -656,6 +656,12 @@ Label { font-family: system-ui, sans-serif; }
 .demo-dock-center { padding: 12 14; background: token(color.field); border-color: none; border-width: 0; corner-radius: 6; }
 .demo-grid-cell { padding: 12 14; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 8; }
 .drawer-body { padding: 18 20; spacing: 14; background: token(color.surface); border-color: none; }
+/* 浮动 Window 内容：直接排在窗口表面上，不自带背景／边框／内边距（留边由 Window content_padding 给） */
+.window-body { padding: 0; spacing: 12; background: none; border-color: none; }
+.window-row { padding: 0; spacing: 10; background: none; border-color: none; }
+.window-label { color: token(color.muted); font-size: 12; min-width: 64; }
+.window-slider { width: 196; }
+.window-divider { width: 328; }
 .code-box { padding: 12 14; background: token(color.field); border-color: token(color.border); border-width: 1; corner-radius: 8; }
 .code-text { font-size: 12; font-family: monospace; color: token(color.text); }
 

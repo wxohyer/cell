@@ -4,7 +4,7 @@ use math::{Rect, Vec2};
 use uuid::Uuid;
 
 use super::widget::{SemanticsRole, Widget, WidgetId, WidgetSemantics, WidgetUpdate};
-use crate::layout::Panel;
+use crate::layout::{Panel, PanelStyle};
 use crate::renderer::Renderer;
 use crate::style::Theme;
 
@@ -20,10 +20,10 @@ use state::{
 };
 pub use state::{WindowEvent, WindowStyle};
 
-// 正式图标库 key，不强制基础 EUI 加载可选的内置 SVG 图标包。
+// 最大化／还原走正式图标库 key；折叠 chevron 与关闭 X 手绘，
+// 不强制基础 EUI 加载可选的内置 SVG 图标包。
 const MAXIMIZE_ICON: crate::IconRef = crate::IconRef::from_static("cell/navigation/fullscreen");
 const RESTORE_ICON: crate::IconRef = crate::IconRef::from_static("cell/navigation/fit-view");
-const CLOSE_ICON: crate::IconRef = crate::IconRef::from_static("cell/actions/close");
 
 /// 拥有标题装饰、内容 Panel 及移动／缩放／折叠／最大化状态的浮动窗口；保留内容身份并向宿主报告操作结果。
 pub struct Window {
@@ -54,8 +54,16 @@ impl Window {
     }
 
     fn themed(title: String, style: WindowStyle, theme_managed: bool) -> Self {
-        let mut content = Panel::new();
-        content.set_padding(12.0);
+        // 内容 Panel 只做滚动与布局容器，不自带表面：单表面窗口里
+        // 再套一层 surface＋边框＋阴影正是旧版「窗中窗」的来源。
+        // 留边由 WindowStyle::content_padding 统一给出，Panel padding 归零。
+        let mut content_style = PanelStyle::from_theme(&Theme::default());
+        content_style.background = None;
+        content_style.border_color = None;
+        content_style.border_width = 0.0;
+        content_style.shadow = None;
+        let mut content = Panel::with_style(content_style);
+        content.set_padding(0.0);
         content.set_spacing(8.0);
 
         let mut window = Self {
@@ -669,12 +677,6 @@ impl crate::widgets::widget::WidgetSurface for Window {
             collector.request(
                 &icon,
                 icon_rect(self.geometry.chrome_bounds.maximize_button),
-            );
-        }
-        if self.model.closable && self.style.transparent_idle_chrome {
-            collector.request(
-                &CLOSE_ICON,
-                icon_rect(self.geometry.chrome_bounds.close_button),
             );
         }
     }

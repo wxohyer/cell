@@ -267,17 +267,25 @@ impl Window {
                 Rect::from_min_max(self.geometry.chrome_bounds.title_bar.max, self.geometry.chrome_bounds.title_bar.max);
         }
 
+        // 标题文字留白与按钮间距解耦：按钮间距收紧到 2 时，
+        // 标题仍与 chevron／右侧按钮保持可读距离；无折叠按钮时
+        // 标题左缘与内容区左缘对齐。
+        let text_inset = self
+            .style
+            .content_padding
+            .map_or(self.style.padding.x, |padding| padding.x);
         let mut text_left = if self.model.title_bar && self.model.collapsible {
-            self.geometry.chrome_bounds.collapse_button.max.x + self.style.button_spacing
+            self.geometry.chrome_bounds.collapse_button.max.x
+                + self.style.button_spacing.max(6.0)
         } else {
-            self.geometry.chrome_bounds.title_bar.min.x + self.style.padding.x
+            self.geometry.chrome_bounds.title_bar.min.x + text_inset
         };
         let text_right = if self.model.title_bar && self.model.maximizable {
-            self.geometry.chrome_bounds.maximize_button.min.x - self.style.button_spacing
+            self.geometry.chrome_bounds.maximize_button.min.x - self.style.button_spacing.max(8.0)
         } else if self.model.title_bar && self.model.closable {
-            self.geometry.chrome_bounds.close_button.min.x - self.style.button_spacing
+            self.geometry.chrome_bounds.close_button.min.x - self.style.button_spacing.max(8.0)
         } else {
-            self.geometry.chrome_bounds.title_bar.max.x - self.style.padding.x
+            self.geometry.chrome_bounds.title_bar.max.x - text_inset
         };
         if self.model.title_icon.is_some() {
             let min = Vec2::new(

@@ -211,6 +211,10 @@ pub struct WindowStyle {
     pub button_hover_color: Color32,
     pub button_pressed_color: Color32,
     pub button_icon_color: Color32,
+    /// 关闭按钮悬停／按压时的底色（danger 系淡色）；按压时在此基础上加深 alpha。
+    pub close_hover_background: Color32,
+    /// 关闭按钮悬停／按压时的图标色（danger 系）。
+    pub close_hover_icon_color: Color32,
     pub button_icon_font_size: f32,
     pub button_icon_line_width: f32,
     pub button_corner_radii: CornerRadii,
@@ -226,45 +230,59 @@ impl Default for WindowStyle {
 
 impl WindowStyle {
     /// 从当前主题及给定角色生成样式快照；本方法不注册持续主题订阅。
+    ///
+    /// 默认视觉为单表面工具窗：本体与标题栏同用 `surface`，靠标题栏下
+    /// 发丝线分层；装饰按钮为幽灵态，悬停／按压才显底。与 `Drawer`
+    /// 同属一个表面家族，不再使用 `elevated` 托盘底。
     pub fn from_theme(theme: &Theme) -> Self {
         let palette = theme.palette;
+        // 工具窗专用圆角，不动全局 overlay token（Popover／Menu 不受影响）。
+        const CORNER_RADIUS: f32 = 12.0;
         Self {
-            background: palette.elevated,
-            border_color: palette.border,
+            background: palette.surface,
+            // 边框降到 70% alpha，浅色下不再发蓝灰；标题栏发丝线在此基础上再淡一档。
+            border_color: with_alpha(palette.border, 179),
             border_width: 1.0,
-            corner_radii: CornerRadii::same(theme.metrics.overlay_corner_radius),
+            corner_radii: CornerRadii::same(CORNER_RADIUS),
             shadow: Some(Shadow {
                 offset: Vec2::new(0.0, 12.0),
                 spread: 0.0,
-                blur: 28.0,
-                color: Color32::from_rgba_unmultiplied(0, 0, 0, 120),
+                blur: 32.0,
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 46),
             }),
             title_bar_color: palette.surface,
             title_text_color: palette.text,
-            title_font_size: theme.typography.text.font_size,
+            title_font_size: 13.0,
             subtitle_font_size: 12.,
             subtitle_text_color: palette.muted,
-            title_bar_height: 32.0,
-            title_bar_corner_radii: CornerRadii::new(
-                theme.metrics.overlay_corner_radius,
-                theme.metrics.overlay_corner_radius,
-                0.0,
-                0.0,
-            ),
-            padding: Vec2::new(12.0, 10.0),
-            content_padding: None,
-            transparent_idle_chrome: false,
-            button_size: Vec2::new(24.0, 24.0),
-            button_spacing: 6.0,
-            button_idle_color: palette.surface,
-            button_hover_color: palette.elevated,
-            button_pressed_color: palette.field,
-            button_icon_color: palette.text,
-            button_icon_font_size: 16.0,
-            button_icon_line_width: 2.0,
-            button_corner_radii: CornerRadii::same(6.0),
+            title_bar_height: 38.0,
+            title_bar_corner_radii: CornerRadii::new(CORNER_RADIUS, CORNER_RADIUS, 0.0, 0.0),
+            // padding.x 只管标题栏左右留边；内容留边由 content_padding 独立给出，
+            // 避免标题栏收窄到 8 时把内容一起压窄。padding.y 在 content_padding
+            // 为 Some 时不参与内容布局，保留 0 以示解耦。
+            padding: Vec2::new(8.0, 0.0),
+            content_padding: Some(Vec2::new(16.0, 14.0)),
+            transparent_idle_chrome: true,
+            button_size: Vec2::new(26.0, 26.0),
+            button_spacing: 2.0,
+            button_idle_color: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
+            button_hover_color: with_alpha(palette.text, 18),
+            button_pressed_color: with_alpha(palette.text, 30),
+            button_icon_color: palette.muted,
+            close_hover_background: with_alpha(palette.danger, 26),
+            close_hover_icon_color: palette.danger,
+            button_icon_font_size: 14.0,
+            button_icon_line_width: 1.8,
+            button_corner_radii: CornerRadii::same(7.0),
             resize_handle_size: 14.0,
             resize_edge_size: 6.0,
         }
     }
+}
+
+/// 保留 RGB、替换 alpha；与 drawer.rs 的同名私有辅助同义，
+/// 此处供 window 的 state／render 共用。
+pub(super) fn with_alpha(color: Color32, alpha: u8) -> Color32 {
+    let [red, green, blue, _] = color.to_rgba();
+    Color32::from_rgba_unmultiplied(red, green, blue, alpha)
 }

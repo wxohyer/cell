@@ -907,10 +907,12 @@ impl WidgetFactoryRegistry {
             build_window,
             &[
                 "title",
+                "subtitle",
                 "open",
                 "position",
                 "size",
                 "closable",
+                "maximizable",
                 "collapsible",
                 "resizable",
                 "horizontal-scroll",

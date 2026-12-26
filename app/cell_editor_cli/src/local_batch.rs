@@ -2762,6 +2762,26 @@ async fn execute_command_batch(
         if let Some(id) = step.id {
             outputs.insert(id, summary.clone());
         }
+        if return_projection == ReturnProjection::Minimal
+            && let Some(obj) = summary.as_object_mut()
+        {
+            obj.remove("created_by_kind");
+            if let Some(arr) = obj.get_mut("created").and_then(Value::as_array_mut) {
+                for entry in arr.iter_mut() {
+                    if let Some(eobj) = entry.as_object_mut() {
+                        eobj.remove("pins");
+                    }
+                }
+            }
+            if let Some(arr) = obj.get_mut("affected").and_then(Value::as_array_mut) {
+                for entry in arr.iter_mut() {
+                    if let Some(eobj) = entry.as_object_mut() {
+                        eobj.remove("pins");
+                        eobj.remove("fields");
+                    }
+                }
+            }
+        }
         step_summaries.push(summary);
     }
 
@@ -3866,6 +3886,13 @@ fn extract_pins_from_authoring_diff(
             };
             let dynamic_pins = value_obj.get("dynamic_pins").and_then(Value::as_array);
             let node_path = format!("behavior/{def_id}/graphs/{graph_id}/nodes/{node_id}");
+            // Newly created unbound dynamic-signature nodes (e.g. GetVariable/SetVariable/GetLocal/SetLocal/CallFunction)
+            // legitimately have zero pins until bound via `blueprint.property_set`. Record `[]` so the caller does not
+            // fall back to a full-document `query_document` scan for every unbound node creation.
+            if pin_ids.is_empty() && dynamic_pins.is_none_or(|dp| dp.is_empty()) {
+                out.insert(format!("{doc_id}/{node_path}"), Vec::new());
+                continue;
+            }
             let mut pins = Vec::with_capacity(pin_ids.len());
             let mut valid = true;
 

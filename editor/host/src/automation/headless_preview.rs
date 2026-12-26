@@ -723,6 +723,8 @@ struct HeadlessUiBlueprintHost<'a> {
     node_to_object: &'a BTreeMap<UiNodeId, blueprint::RuntimeObjectHandle>,
     specs: Vec<blueprint::HostOperationSpec>,
     dynamically_numeric_labels: &'a mut BTreeSet<UiNodeId>,
+    plot_named_annotations:
+        &'a mut BTreeMap<UiNodeId, BTreeMap<String, cell_ui_eui::plot::Annotation>>,
     logs: Vec<String>,
 }
 
@@ -929,16 +931,22 @@ impl blueprint::Host for HeadlessUiBlueprintHost<'_> {
                     (c[2].clamp(0.0, 1.0) * 255.0).round() as u8,
                     (c[3].clamp(0.0, 1.0) * 255.0).round() as u8,
                 );
-                let _ = self.driver.project_plot(node, |w| {
-                    cell_ui_eui::plot::set_annotations(
-                        w,
-                        vec![cell_ui_eui::plot::Annotation::Point {
-                            position: math::plot::PlotPoint::new(x, y),
-                            label: label.clone(),
-                            color,
-                        }],
-                    )
-                });
+                let map = self.plot_named_annotations.entry(node).or_default();
+                if !map.contains_key(id) && map.len() >= 64 {
+                    return Err("plot.upsert_point exceeds 64 annotations limit".into());
+                }
+                map.insert(
+                    id.clone(),
+                    cell_ui_eui::plot::Annotation::Point {
+                        position: math::plot::PlotPoint::new(x, y),
+                        label: label.clone(),
+                        color,
+                    },
+                );
+                let all: Vec<_> = map.values().cloned().collect();
+                let _ = self
+                    .driver
+                    .project_plot(node, |w| cell_ui_eui::plot::set_annotations(w, all));
                 return Ok(HostValues::from([("accepted".into(), Bp::Bool(true))]));
             }
             HostOperation::UiPlotUpsertLine => {
@@ -980,20 +988,40 @@ impl blueprint::Host for HeadlessUiBlueprintHost<'_> {
                         color,
                     }
                 };
-                let _ = self.driver.project_plot(node, |w| {
-                    cell_ui_eui::plot::set_annotations(w, vec![ann])
-                });
+                let map = self.plot_named_annotations.entry(node).or_default();
+                if !map.contains_key(id) && map.len() >= 64 {
+                    return Err("plot.upsert_line exceeds 64 annotations limit".into());
+                }
+                map.insert(id.clone(), ann);
+                let all: Vec<_> = map.values().cloned().collect();
+                let _ = self
+                    .driver
+                    .project_plot(node, |w| cell_ui_eui::plot::set_annotations(w, all));
                 return Ok(HostValues::from([("accepted".into(), Bp::Bool(true))]));
             }
             HostOperation::UiPlotRemoveAnnotation => {
-                let _node = self.resolve_target(&arguments["target"])?;
-                let (Bp::Str(_) | Bp::Text(_)) = &arguments["id"] else {
+                let node = self.resolve_target(&arguments["target"])?;
+                let (Bp::Str(id) | Bp::Text(id)) = &arguments["id"] else {
                     return Err("plot.remove_annotation requires text `id`".into());
                 };
-                return Ok(HostValues::from([("removed".into(), Bp::Bool(true))]));
+                let removed = self
+                    .plot_named_annotations
+                    .get_mut(&node)
+                    .and_then(|map| map.remove(id))
+                    .is_some();
+                let all: Vec<_> = self
+                    .plot_named_annotations
+                    .get(&node)
+                    .map(|map| map.values().cloned().collect())
+                    .unwrap_or_default();
+                let _ = self
+                    .driver
+                    .project_plot(node, |w| cell_ui_eui::plot::set_annotations(w, all));
+                return Ok(HostValues::from([("removed".into(), Bp::Bool(removed))]));
             }
             HostOperation::UiPlotClearAnnotations => {
                 let node = self.resolve_target(&arguments["target"])?;
+                self.plot_named_annotations.remove(&node);
                 let _ = self.driver.project_plot(node, |w| {
                     cell_ui_eui::plot::set_annotations(w, Vec::new())
                 });
@@ -1038,6 +1066,7 @@ struct CompiledInlineBehavior {
     binding_to_node: BTreeMap<blueprint_definition::BindingId, UiNodeId>,
     object_to_node: BTreeMap<blueprint::RuntimeObjectHandle, UiNodeId>,
     node_to_object: BTreeMap<UiNodeId, blueprint::RuntimeObjectHandle>,
+    plot_named_annotations: BTreeMap<UiNodeId, BTreeMap<String, cell_ui_eui::plot::Annotation>>,
     owner: blueprint::OwnerHandle,
     instance: blueprint::InstanceHandle,
     next_seq: u128,
@@ -1145,6 +1174,7 @@ impl CompiledInlineBehavior {
             binding_to_node,
             object_to_node,
             node_to_object,
+            plot_named_annotations: BTreeMap::new(),
             owner,
             instance,
             next_seq: 800_000,
@@ -1177,6 +1207,7 @@ impl CompiledInlineBehavior {
             node_to_object: &self.node_to_object,
             specs: blueprint::builtin_operation_specs(),
             dynamically_numeric_labels,
+            plot_named_annotations: &mut self.plot_named_annotations,
             logs: Vec::new(),
         };
         let mut vm = ProgramInvocation::new_synchronous_prepared(
@@ -1323,6 +1354,7 @@ impl CompiledInlineBehavior {
                         task: ids.generate(),
                     };
                     let mut vars = self.variables.clone();
+                    let mut dummy_annotations = BTreeMap::new();
                     let mut host = HeadlessUiBlueprintHost {
                         driver,
                         variables: &mut vars,
@@ -1331,6 +1363,7 @@ impl CompiledInlineBehavior {
                         node_to_object: &self.node_to_object,
                         specs: blueprint::builtin_operation_specs(),
                         dynamically_numeric_labels,
+                        plot_named_annotations: &mut dummy_annotations,
                         logs: Vec::new(),
                     };
                     blueprint::ProgramInvocation::new_synchronous_prepared(
@@ -2038,8 +2071,11 @@ fn evaluate_inline_plot_curves(
     (evaluated, reports, diag_errors)
 }
 
-fn apply_static_plot_annotations(
+fn apply_plot_annotations(
     document: &LayoutDocument,
+    dynamic_annotations: Option<
+        &BTreeMap<UiNodeId, BTreeMap<String, cell_ui_eui::plot::Annotation>>,
+    >,
     scene: &mut eui::UiScene,
     widget_map: &BTreeMap<UiNodeId, eui::WidgetId>,
 ) -> bool {
@@ -2048,18 +2084,22 @@ fn apply_static_plot_annotations(
         if node.tag != "Plot" {
             continue;
         }
-        let Some(raw) = node.attributes.get("annotations") else {
-            continue;
-        };
         let Some(&widget_id) = widget_map.get(node_id) else {
             continue;
         };
-        if let Ok(items) = cell_ui_eui::plot::parse_annotations_attr(raw)
-            && !items.is_empty()
+        let mut merged: Vec<cell_ui_eui::plot::Annotation> = Vec::new();
+        if let Some(raw) = node.attributes.get("annotations")
+            && let Ok(items) = cell_ui_eui::plot::parse_annotations_attr(raw)
         {
+            merged.extend(items);
+        }
+        if let Some(dyn_map) = dynamic_annotations.and_then(|m| m.get(node_id)) {
+            merged.extend(dyn_map.values().cloned());
+        }
+        if !merged.is_empty() {
             applied |= scene
                 .with_widget_mut(widget_id, |widget| {
-                    cell_ui_eui::plot::set_annotations(widget, items).is_ok()
+                    cell_ui_eui::plot::set_annotations(widget, merged).is_ok()
                 })
                 .unwrap_or(false);
         }
@@ -2187,6 +2227,10 @@ pub fn render_ui_document_preview(
     // execute them in a `RuntimeUiInstance` so labels/values/variables reflect true initial runtime state.
     let mut runtime_overrides_text: BTreeMap<UiNodeId, String> = BTreeMap::new();
     let mut runtime_overrides_value: BTreeMap<UiNodeId, UiValue> = BTreeMap::new();
+    let mut runtime_overrides_class: BTreeMap<UiNodeId, String> = BTreeMap::new();
+    let mut live_plot_annotations: Option<
+        BTreeMap<UiNodeId, BTreeMap<String, cell_ui_eui::plot::Annotation>>,
+    > = None;
     if request.effective_eval_initial() && document.attachment.is_some() {
         match CompiledInlineBehavior::try_compile(asset, document_revision, &document) {
             Ok(Some(mut behavior)) => {
@@ -2202,16 +2246,27 @@ pub fn render_ui_document_preview(
                     let _ = driver.arrange(viewport);
                     let (ran, errs) =
                         behavior.run_initial_handlers(&mut driver, &mut dynamically_numeric_labels);
+                    behavior.apply_property_bindings(
+                        &document.property_bindings,
+                        &mut driver,
+                        &mut dynamically_numeric_labels,
+                    );
                     initial_eval_handlers = ran;
                     initial_eval_errors = errs;
                     live_variables_snapshot = Some(behavior.variables.clone());
-                    if ran > 0 {
+                    if !behavior.plot_named_annotations.is_empty() {
+                        live_plot_annotations = Some(behavior.plot_named_annotations.clone());
+                    }
+                    if ran > 0 || !document.property_bindings.is_empty() {
                         for &nid in document.nodes.keys() {
                             if let Ok(t) = driver.get_text(nid) {
                                 runtime_overrides_text.insert(nid, t);
                             }
                             if let Ok(v) = driver.get_value(nid) {
                                 runtime_overrides_value.insert(nid, v);
+                            }
+                            if let Ok(c) = driver.get_class(nid) {
+                                runtime_overrides_class.insert(nid, c);
                             }
                         }
                     }
@@ -2266,10 +2321,26 @@ pub fn render_ui_document_preview(
         }
     }
 
+    for (nid, cls) in &runtime_overrides_class {
+        if let Some(&wid) = built.widgets.get(nid) {
+            let _ = built.output.restyle_widget_classes(
+                &mut built.scene,
+                wid,
+                &built.stylesheet,
+                &theme,
+                cls,
+            );
+        }
+    }
+
     built.scene.update(viewport, UiInput::default());
 
-    let applied_static_annotations =
-        apply_static_plot_annotations(&document, &mut built.scene, &built.widgets);
+    let applied_annotations = apply_plot_annotations(
+        &document,
+        live_plot_annotations.as_ref(),
+        &mut built.scene,
+        &built.widgets,
+    );
 
     let (plot_curves_evaluated, plot_curves, plot_curve_errors) = evaluate_inline_plot_curves(
         asset,
@@ -2282,7 +2353,7 @@ pub fn render_ui_document_preview(
         &mut built.scene,
         &built.widgets,
     );
-    if !prepared.plot_curves.is_empty() || applied_static_annotations || initial_eval_handlers > 0 {
+    if !prepared.plot_curves.is_empty() || applied_annotations || initial_eval_handlers > 0 {
         built.scene.update(viewport, UiInput::default());
     }
 
@@ -2456,6 +2527,8 @@ struct WidgetSnapshot {
     class: Option<String>,
     x_range: Option<[f64; 2]>,
     y_range: Option<[f64; 2]>,
+    annotations_count: Option<usize>,
+    annotation_ids: Option<Vec<String>>,
     visible: bool,
     enabled: bool,
     bounds: [f32; 4],
@@ -2472,6 +2545,7 @@ fn ui_value_to_json(v: &UiValue) -> Value {
 
 fn capture_runtime_snapshots(
     driver: &RuntimeUiInstance<cell_project::ProjectDomainAssetReference>,
+    behavior: Option<&CompiledInlineBehavior>,
 ) -> BTreeMap<UiNodeId, WidgetSnapshot> {
     let mut map = BTreeMap::new();
     let Ok(obs) = driver.observe_automation() else {
@@ -2485,6 +2559,15 @@ fn capture_runtime_snapshots(
             .ok()
             .filter(|c| !c.is_empty());
         let plot_view = driver.plot_view(node.source);
+        let (annotations_count, annotation_ids) = if plot_view.is_some() {
+            let ids: Vec<String> = behavior
+                .and_then(|b| b.plot_named_annotations.get(&node.source))
+                .map(|m| m.keys().cloned().collect())
+                .unwrap_or_default();
+            (Some(ids.len()), Some(ids))
+        } else {
+            (None, None)
+        };
         map.insert(
             node.source,
             WidgetSnapshot {
@@ -2493,6 +2576,8 @@ fn capture_runtime_snapshots(
                 class,
                 x_range: plot_view.map(|v| v.x),
                 y_range: plot_view.map(|v| v.y),
+                annotations_count,
+                annotation_ids,
                 visible: node.visible,
                 enabled: node.enabled,
                 bounds: [
@@ -2523,6 +2608,12 @@ fn snapshot_to_json(snap: &WidgetSnapshot) -> Value {
     }
     if let Some(yr) = &snap.y_range {
         obj.insert("y_range".into(), json!(yr));
+    }
+    if let Some(cnt) = snap.annotations_count {
+        obj.insert("annotations_count".into(), json!(cnt));
+    }
+    if let Some(ids) = &snap.annotation_ids {
+        obj.insert("annotation_ids".into(), json!(ids));
     }
     obj.insert("visible".into(), json!(snap.visible));
     obj.insert("enabled".into(), json!(snap.enabled));
@@ -2717,7 +2808,7 @@ pub fn interact_ui_document_preview(
         )
     };
 
-    let before_snapshots = capture_runtime_snapshots(&driver);
+    let before_snapshots = capture_runtime_snapshots(&driver, behavior.as_ref());
     let mut executed_steps = Vec::with_capacity(steps.len());
     let mut dispatched_handlers = 0usize;
     let mut handler_errors: Vec<String> = Vec::new();
@@ -2860,7 +2951,7 @@ pub fn interact_ui_document_preview(
     // Verify pointer capture is cleanly released after drag/release settle.
     let pointer_capture_released = !driver.scene().has_active_pointer_capture();
 
-    let after_snapshots = capture_runtime_snapshots(&driver);
+    let after_snapshots = capture_runtime_snapshots(&driver, behavior.as_ref());
     let mut affected = Vec::new();
     for (&node_id, after) in &after_snapshots {
         let changed = before_snapshots
@@ -2929,7 +3020,12 @@ pub fn interact_ui_document_preview(
         }
     }
     eval_scene.scene.update(viewport, UiInput::default());
-    let _ = apply_static_plot_annotations(&document, &mut eval_scene.scene, &eval_scene.widgets);
+    let applied_annotations = apply_plot_annotations(
+        &document,
+        behavior.as_ref().map(|b| &b.plot_named_annotations),
+        &mut eval_scene.scene,
+        &eval_scene.widgets,
+    );
     let (plot_curves_evaluated, plot_curves, plot_curve_errors) = evaluate_inline_plot_curves(
         asset,
         document_revision,
@@ -2941,7 +3037,7 @@ pub fn interact_ui_document_preview(
         &mut eval_scene.scene,
         &eval_scene.widgets,
     );
-    if !prepared.plot_curves.is_empty() {
+    if !prepared.plot_curves.is_empty() || applied_annotations {
         eval_scene.scene.update(viewport, UiInput::default());
     }
 
@@ -4251,6 +4347,425 @@ mod tests {
                 .iter()
                 .any(|d| d["code"] == "text_overflow" && d["author_name"] == "clipped_label"),
             "10px Label (font 14px) must warn text_overflow: {diags:?}"
+        );
+    }
+
+    #[test]
+    fn headless_interact_persists_renders_and_removes_dynamic_plot_annotations() {
+        use blueprint_definition::{
+            BehaviorAttachment, BehaviorSlot, BindingDeclaration, BindingKind,
+            BlueprintDefinition, ConnectionData, EventDeclaration, EventHandlerDeclaration,
+            GraphData, GraphDefinition, HostCallProperty, NodeData, NodeProperty, NodeTemplate,
+            PinDefinition, PinDirection, PinType,
+        };
+        use blueprint_editor::node_signature;
+        use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+        use cell_ui::{ChildLink, StoredAlign, StoredItemLayout, StoredSlot, UiBehaviorTarget};
+        use ui_editor::layout_document::UiLayoutNode;
+
+        let mut ids = SequenceIdGenerator::new(980_000);
+        let asset: AssetId = ids.generate();
+        let adapter = UiProjectAdapter::new();
+        let mut root_node = UiLayoutNode::new("OverlayPanel");
+        root_node.name = "root".into();
+        let mut doc = LayoutDocument::new("PlotAnnTest", root_node);
+
+        let mut plot_node = UiLayoutNode::new("Plot");
+        plot_node.name = "main_plot".into();
+        plot_node.attributes.insert("x-min".into(), "-5".into());
+        plot_node.attributes.insert("x-max".into(), "5".into());
+        plot_node.attributes.insert("y-min".into(), "-5".into());
+        plot_node.attributes.insert("y-max".into(), "5".into());
+        let plot_id = plot_node.id;
+
+        let mut add_btn = UiLayoutNode::new("Button");
+        add_btn.name = "add_btn".into();
+        add_btn.text = "Add".into();
+        let add_btn_id = add_btn.id;
+
+        let mut rm_btn = UiLayoutNode::new("Button");
+        rm_btn.name = "rm_btn".into();
+        rm_btn.text = "Remove".into();
+        let rm_btn_id = rm_btn.id;
+
+        let mut vbox = UiLayoutNode::new("VBox");
+        vbox.name = "root_vbox".into();
+        let vbox_id = vbox.id;
+        vbox.children.push(ChildLink {
+            child: plot_id,
+            slot: StoredSlot::Linear {
+                item: StoredItemLayout {
+                    width: cell_ui::StoredLength::Pixels(360.0),
+                    height: cell_ui::StoredLength::Pixels(220.0),
+                    ..StoredItemLayout::default()
+                },
+                grow: 0.0,
+                cross_align: StoredAlign::Start,
+            },
+            public_slot: None,
+        });
+        for cid in [add_btn_id, rm_btn_id] {
+            vbox.children.push(ChildLink {
+                child: cid,
+                slot: StoredSlot::Linear {
+                    item: StoredItemLayout {
+                        width: cell_ui::StoredLength::Pixels(120.0),
+                        height: cell_ui::StoredLength::Pixels(32.0),
+                        ..StoredItemLayout::default()
+                    },
+                    grow: 0.0,
+                    cross_align: StoredAlign::Start,
+                },
+                public_slot: None,
+            });
+        }
+        doc.nodes.insert(plot_id, plot_node);
+        doc.nodes.insert(add_btn_id, add_btn);
+        doc.nodes.insert(rm_btn_id, rm_btn);
+        doc.nodes.insert(vbox_id, vbox);
+        doc.nodes.get_mut(&doc.root).unwrap().children.push(ChildLink {
+            child: vbox_id,
+            slot: StoredSlot::Overlay {
+                item: StoredItemLayout::default(),
+                horizontal: StoredAlign::Start,
+                vertical: StoredAlign::Start,
+            },
+            public_slot: None,
+        });
+
+        let mut def = BlueprintDefinition::new(ids.generate());
+        let plot_bind = ids.generate();
+        let add_bind = ids.generate();
+        let rm_bind = ids.generate();
+        def.bindings.extend([
+            BindingDeclaration {
+                id: plot_bind,
+                name: "plot".into(),
+                kind: BindingKind::LocalTarget,
+            },
+            BindingDeclaration {
+                id: add_bind,
+                name: "add_btn".into(),
+                kind: BindingKind::LocalTarget,
+            },
+            BindingDeclaration {
+                id: rm_bind,
+                name: "rm_btn".into(),
+                kind: BindingKind::LocalTarget,
+            },
+        ]);
+        let ev_add = ids.generate();
+        let ev_rm = ids.generate();
+        def.events.extend([
+            EventDeclaration {
+                id: ev_add,
+                name: "on_add".into(),
+                host_event: Some("ui.activate".into()),
+                entry: None,
+                parameters: vec![],
+            },
+            EventDeclaration {
+                id: ev_rm,
+                name: "on_rm".into(),
+                host_event: Some("ui.activate".into()),
+                entry: None,
+                parameters: vec![],
+            },
+        ]);
+        let graph_id = ids.generate();
+        def.main_event_graph = Some(graph_id);
+        let entry_add_id = ids.generate();
+        let entry_rm_id = ids.generate();
+        def.handlers.extend([
+            EventHandlerDeclaration {
+                id: ids.generate(),
+                host_event: "ui.activate".into(),
+                event: ev_add,
+                target: Some(add_bind),
+                graph: graph_id,
+                entry: entry_add_id,
+            },
+            EventHandlerDeclaration {
+                id: ids.generate(),
+                host_event: "ui.activate".into(),
+                event: ev_rm,
+                target: Some(rm_bind),
+                graph: graph_id,
+                entry: entry_rm_id,
+            },
+        ]);
+        def.graphs.push(GraphDefinition {
+            id: graph_id,
+            name: "main".into(),
+            locals: vec![],
+            data: GraphData::default(),
+        });
+
+        let mut get_plot = NodeData::new(ids.generate(), NodeTemplate::GetBinding);
+        get_plot.property = NodeProperty::Binding(Some(plot_bind));
+        get_plot.dynamic_pins = node_signature(&def, graph_id, &get_plot, &[]).unwrap();
+        get_plot.pins = get_plot.dynamic_pins.iter().map(|_| ids.generate()).collect();
+        let target_pin_ty = get_plot.dynamic_pins[0].data_type;
+
+        let host_sigs: Vec<blueprint_definition::HostSignature> = vec![
+            blueprint_definition::HostSignature {
+                operation: blueprint::HostOperation::UiPlotUpsertPoint,
+                version: 1,
+                inputs: vec![
+                    PinDefinition::new("target", "target", target_pin_ty, PinDirection::Input),
+                    PinDefinition::new("id", "id", PinType::Text, PinDirection::Input),
+                    PinDefinition::new("x", "x", PinType::Number, PinDirection::Input),
+                    PinDefinition::new("y", "y", PinType::Number, PinDirection::Input),
+                    PinDefinition::new("label", "label", PinType::Text, PinDirection::Input),
+                    PinDefinition::new("color", "color", PinType::Color, PinDirection::Input),
+                ],
+                outputs: vec![PinDefinition::new(
+                    "accepted",
+                    "accepted",
+                    PinType::Boolean,
+                    PinDirection::Output,
+                )],
+            },
+            blueprint_definition::HostSignature {
+                operation: blueprint::HostOperation::UiPlotUpsertLine,
+                version: 1,
+                inputs: vec![
+                    PinDefinition::new("target", "target", target_pin_ty, PinDirection::Input),
+                    PinDefinition::new("id", "id", PinType::Text, PinDirection::Input),
+                    PinDefinition::new(
+                        "vertical",
+                        "vertical",
+                        PinType::Boolean,
+                        PinDirection::Input,
+                    ),
+                    PinDefinition::new("value", "value", PinType::Number, PinDirection::Input),
+                    PinDefinition::new("label", "label", PinType::Text, PinDirection::Input),
+                    PinDefinition::new("color", "color", PinType::Color, PinDirection::Input),
+                ],
+                outputs: vec![PinDefinition::new(
+                    "accepted",
+                    "accepted",
+                    PinType::Boolean,
+                    PinDirection::Output,
+                )],
+            },
+            blueprint_definition::HostSignature {
+                operation: blueprint::HostOperation::UiPlotRemoveAnnotation,
+                version: 1,
+                inputs: vec![
+                    PinDefinition::new("target", "target", target_pin_ty, PinDirection::Input),
+                    PinDefinition::new("id", "id", PinType::Text, PinDirection::Input),
+                ],
+                outputs: vec![PinDefinition::new(
+                    "removed",
+                    "removed",
+                    PinType::Boolean,
+                    PinDirection::Output,
+                )],
+            },
+        ];
+
+        let mk_dyn = |ids: &mut SequenceIdGenerator,
+                      def: &BlueprintDefinition,
+                      tpl: NodeTemplate,
+                      prop: NodeProperty| {
+            let mut n = NodeData::new(ids.generate(), tpl);
+            n.property = prop;
+            n.dynamic_pins = node_signature(def, graph_id, &n, &host_sigs).unwrap();
+            n.pins = n.dynamic_pins.iter().map(|_| ids.generate()).collect();
+            n
+        };
+        let mk_static = |ids: &mut SequenceIdGenerator, tpl: NodeTemplate, prop: NodeProperty| {
+            let mut n = NodeData::new(ids.generate(), tpl);
+            n.property = prop;
+            n.pins = n.template.pins().iter().map(|_| ids.generate()).collect();
+            n
+        };
+
+        let mut entry_add = NodeData::new(entry_add_id, NodeTemplate::BeginPlay);
+        entry_add.dynamic_pins = node_signature(&def, graph_id, &entry_add, &host_sigs).unwrap();
+        entry_add.pins = entry_add.dynamic_pins.iter().map(|_| ids.generate()).collect();
+
+        let mut entry_rm = NodeData::new(entry_rm_id, NodeTemplate::BeginPlay);
+        entry_rm.dynamic_pins = node_signature(&def, graph_id, &entry_rm, &host_sigs).unwrap();
+        entry_rm.pins = entry_rm.dynamic_pins.iter().map(|_| ids.generate()).collect();
+
+        let c_pt_id = mk_static(&mut ids, NodeTemplate::Text, NodeProperty::Text("vertex".into()));
+        let c_pt_lbl = mk_static(&mut ids, NodeTemplate::Text, NodeProperty::Text("V(1,2)".into()));
+        let c_x = mk_static(&mut ids, NodeTemplate::Float, NodeProperty::Float(1.0));
+        let c_y = mk_static(&mut ids, NodeTemplate::Float, NodeProperty::Float(2.0));
+        let c_col = mk_static(
+            &mut ids,
+            NodeTemplate::Color,
+            NodeProperty::Color([0.1, 0.9, 0.4, 1.0]),
+        );
+        let c_ln_id = mk_static(&mut ids, NodeTemplate::Text, NodeProperty::Text("axis".into()));
+        let c_ln_lbl = mk_static(&mut ids, NodeTemplate::Text, NodeProperty::Text("x=1".into()));
+        let c_vert = mk_static(&mut ids, NodeTemplate::Boolean, NodeProperty::Boolean(true));
+
+        let upsert_pt = mk_dyn(
+            &mut ids,
+            &def,
+            NodeTemplate::HostCommand,
+            NodeProperty::HostCall(HostCallProperty {
+                operation: Some(blueprint::HostOperation::UiPlotUpsertPoint),
+                version: 1,
+            }),
+        );
+        let upsert_ln = mk_dyn(
+            &mut ids,
+            &def,
+            NodeTemplate::HostCommand,
+            NodeProperty::HostCall(HostCallProperty {
+                operation: Some(blueprint::HostOperation::UiPlotUpsertLine),
+                version: 1,
+            }),
+        );
+        let rm_ann = mk_dyn(
+            &mut ids,
+            &def,
+            NodeTemplate::HostCommand,
+            NodeProperty::HostCall(HostCallProperty {
+                operation: Some(blueprint::HostOperation::UiPlotRemoveAnnotation),
+                version: 1,
+            }),
+        );
+        let pin_id = |n: &NodeData, name: &str| {
+            let defs = if !n.dynamic_pins.is_empty() {
+                n.dynamic_pins.as_slice()
+            } else {
+                n.template.pins()
+            };
+            let i = defs
+                .iter()
+                .position(|p| p.id == name || (name == "out" && p.direction == PinDirection::Output))
+                .unwrap_or_else(|| panic!("pin `{name}` missing on {:?}", n.template));
+            n.pins[i]
+        };
+        let wire = |a: &NodeData, pa: &str, b: &NodeData, pb: &str| ConnectionData {
+            from_node: a.id,
+            from_pin: pin_id(a, pa),
+            to_node: b.id,
+            to_pin: pin_id(b, pb),
+        };
+        let conns = vec![
+            wire(&entry_add, "then", &upsert_pt, "exec"),
+            wire(&get_plot, "out", &upsert_pt, "target"),
+            wire(&c_pt_id, "out", &upsert_pt, "id"),
+            wire(&c_pt_lbl, "out", &upsert_pt, "label"),
+            wire(&c_x, "out", &upsert_pt, "x"),
+            wire(&c_y, "out", &upsert_pt, "y"),
+            wire(&c_col, "out", &upsert_pt, "color"),
+            wire(&upsert_pt, "then", &upsert_ln, "exec"),
+            wire(&get_plot, "out", &upsert_ln, "target"),
+            wire(&c_ln_id, "out", &upsert_ln, "id"),
+            wire(&c_ln_lbl, "out", &upsert_ln, "label"),
+            wire(&c_vert, "out", &upsert_ln, "vertical"),
+            wire(&c_x, "out", &upsert_ln, "value"),
+            wire(&c_col, "out", &upsert_ln, "color"),
+            wire(&entry_rm, "then", &rm_ann, "exec"),
+            wire(&get_plot, "out", &rm_ann, "target"),
+            wire(&c_pt_id, "out", &rm_ann, "id"),
+        ];
+        def.graphs[0].data.nodes.extend([
+            entry_add, entry_rm, get_plot, c_pt_id, c_pt_lbl, c_x, c_y, c_col, c_ln_id, c_ln_lbl,
+            c_vert, upsert_pt, upsert_ln, rm_ann,
+        ]);
+        def.graphs[0].data.connections.extend(conns);
+
+        let mut slot = BehaviorSlot::default();
+        slot.targets.insert(plot_bind, UiBehaviorTarget::Widget { node: plot_id });
+        slot.targets.insert(add_bind, UiBehaviorTarget::Widget { node: add_btn_id });
+        slot.targets.insert(rm_bind, UiBehaviorTarget::Widget { node: rm_btn_id });
+        doc.attachment = Some(BehaviorAttachment {
+            slot_id: ids.generate(),
+            source: blueprint_definition::BehaviorSource::Inline {
+                definition: Box::new(def),
+            },
+            slot,
+        });
+
+        let encoded = adapter.encode_layout(&doc).unwrap();
+        let res1 = interact_ui_document_preview(
+            asset,
+            1,
+            &encoded,
+            &HeadlessUiInteractRequest {
+                asset,
+                width: Some(420),
+                height: Some(340),
+                theme: Some("dark".into()),
+                target: None,
+                action: None,
+                actions: Some(vec![HeadlessUiActionStep {
+                    target: "add_btn".into(),
+                    action: HeadlessUiActionKind::Activate,
+                }]),
+                include_screenshot: Some(true),
+                include_base64: Some(true),
+                screenshot_node_ref: Some("main_plot".into()),
+                output_path: None,
+                include_diagnostics: Some(true),
+                eval_initial: Some(false),
+                session_id: Some("plot-ann-sess".into()),
+                reset_session: Some(true),
+            },
+        )
+        .unwrap();
+        assert_eq!(res1["diagnostic_counts"]["error"], 0, "{res1}");
+        let plot_aff1 = res1["affected"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["author_name"] == "main_plot")
+            .expect("main_plot missing in affected");
+        assert_eq!(plot_aff1["after"]["annotations_count"], 2);
+        assert_eq!(plot_aff1["after"]["annotation_ids"], json!(["axis", "vertex"]));
+        let png_two_anns = res1["screenshot"]["data_base64"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let res2 = interact_ui_document_preview(
+            asset,
+            1,
+            &encoded,
+            &HeadlessUiInteractRequest {
+                asset,
+                width: Some(420),
+                height: Some(340),
+                theme: Some("dark".into()),
+                target: None,
+                action: None,
+                actions: Some(vec![HeadlessUiActionStep {
+                    target: "rm_btn".into(),
+                    action: HeadlessUiActionKind::Activate,
+                }]),
+                include_screenshot: Some(true),
+                include_base64: Some(true),
+                screenshot_node_ref: Some("main_plot".into()),
+                output_path: None,
+                include_diagnostics: Some(true),
+                eval_initial: Some(false),
+                session_id: Some("plot-ann-sess".into()),
+                reset_session: Some(false),
+            },
+        )
+        .unwrap();
+        assert_eq!(res2["session_reused"], true);
+        let plot_aff2 = res2["affected"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["author_name"] == "main_plot")
+            .expect("main_plot missing after remove_annotation");
+        assert_eq!(plot_aff2["before"]["annotations_count"], 2);
+        assert_eq!(plot_aff2["after"]["annotations_count"], 1);
+        assert_eq!(plot_aff2["after"]["annotation_ids"], json!(["axis"]));
+        let png_one_ann = res2["screenshot"]["data_base64"].as_str().unwrap();
+        assert_ne!(
+            png_two_anns, png_one_ann,
+            "removing point annotation must visually change the rendered Plot PNG"
         );
     }
 }

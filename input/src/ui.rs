@@ -594,7 +594,10 @@ impl UiInputCollector {
             }
             _ => {}
         }
-        if let Some(text) = text {
+        if let Some(text) = text
+            && !self.modifiers.super_key()
+            && !(self.modifiers.control_key() && !self.modifiers.alt_key())
+        {
             self.push_text(text);
         }
     }

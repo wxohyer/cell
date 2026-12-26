@@ -21,6 +21,7 @@ use crate::{
 pub struct Popconfirm {
     id: WidgetId,
     bounds: Rect,
+    anchor_rect: Option<Rect>,
     style: PopconfirmStyle,
     message: String,
     confirm_text: String,
@@ -54,6 +55,7 @@ impl Popconfirm {
         Self {
             id: Uuid::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            anchor_rect: None,
             style,
             message,
             confirm_text: "确定".to_string(),
@@ -67,6 +69,20 @@ impl Popconfirm {
             dirty: true,
             layout_dirty: true,
         }
+    }
+
+    /// 设置触发控件的屏幕坐标矩形；布局时将自动贴近锚点、按可用空间翻转并限制在视口内。
+    pub fn set_anchor_rect(&mut self, anchor: Option<Rect>) {
+        if self.anchor_rect != anchor {
+            self.anchor_rect = anchor;
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+
+    /// 查询当前绑定的锚点矩形。
+    pub fn anchor_rect(&self) -> Option<Rect> {
+        self.anchor_rect
     }
 
     /// 静默切换显示状态；变化时请求 Layout 与重绘并返回 true，不冒充用户确认或取消。
@@ -233,7 +249,12 @@ impl Widget for Popconfirm {
             self.style.size.x.min(max_size.x),
             self.style.size.y.min(max_size.y),
         );
-        let new_bounds = Rect::from_min_max(origin, origin + size);
+        let new_bounds = if let Some(anchor) = self.anchor_rect {
+            let viewport = Rect::from_min_max(origin, origin + max_size);
+            super::popover::compute_anchored_overlay_rect(anchor, size, viewport, 8.0, 8.0).0
+        } else {
+            Rect::from_min_max(origin, origin + size)
+        };
         if self.bounds != new_bounds {
             self.bounds = new_bounds;
             self.dirty = true;
@@ -354,6 +375,16 @@ impl crate::widgets::widget::OverlayWidget for Popconfirm {
         })
     }
 
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        if self.visible && self.anchor_rect.is_some() {
+            self.layout(viewport.min, viewport.size());
+        }
+    }
+
+    fn overlay_escapes_parent_clip(&self) -> bool {
+        self.anchor_rect.is_some()
+    }
+
     fn dismiss_overlay(
         &mut self,
         _reason: super::overlay::OverlayDismissReason,
@@ -454,7 +485,7 @@ impl PopconfirmStyle {
             button_spacing: 12.0,
             button_font_size: theme.typography.text.font_size,
             primary_button_color: palette.accent,
-            primary_button_text_color: palette.surface,
+            primary_button_text_color: palette.on_accent,
             secondary_button_color: palette.surface,
             secondary_button_text_color: palette.text,
             button_border_color: palette.border,

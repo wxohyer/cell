@@ -861,6 +861,9 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Tooltip {
 }
 
 impl crate::widgets::widget::WidgetSurface for Tooltip {
+    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
+        self.child.measure_with(input)
+    }
     fn arrange_in_slot(&mut self, r: Rect) {
         self.child.arrange_in_slot(r);
         self.bounds = r;

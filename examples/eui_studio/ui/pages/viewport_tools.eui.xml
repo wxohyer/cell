@@ -34,7 +34,7 @@
           <SizeBox height="320">
             <ViewportTools id="demo-viewport-tools">
               <Content>
-                <ImageViewport id="demo-image-viewport" alt="Cell 3D 渲染视口（无外部纹理时显示语义占位）"/>
+                <ImageViewport id="demo-image-viewport" alt="Cell 3D 渲染视口（无外部纹理时显示棋盘格与参考线）"/>
               </Content>
               <ToolLayer>
                 <AnchorPanel>
@@ -49,6 +49,16 @@
                     </EditToolbar>
                   </FloatingToolPanel>
                   <Button type="primary" size="small" icon-ref="cell/actions/play" text="渲染帧" on-click="demo:vp:render" slot-x="point(1, -14px)" slot-y="point(0, 14px)" slot-pivot-x="1"/>
+                  <Frame id="demo-viewport-empty-hud" class="viewport-empty-hud" slot-x="point(0.5, 0px)" slot-y="point(0.5, 12px)" slot-pivot-x="0.5" slot-pivot-y="0.5">
+                    <VBox class="viewport-empty-hud-body">
+                      <HBox class="viewport-empty-hud-title-row">
+                        <Icon icon-ref="cell/editor/viewport" size="18"/>
+                        <Label class="demo-card-title" text="默认视口画布（未挂载外部渲染宿主）"/>
+                      </HBox>
+                      <Label class="muted-text" text="已启用透明棋盘格与三分参考线 · 使用上方工具栏切换 Gizmo 或点击右上角「渲染帧」"/>
+                      <Label id="demo-viewport-hud-status" class="demo-state-readout" bind="demo.viewport.hud_status"/>
+                    </VBox>
+                  </Frame>
                 </AnchorPanel>
               </ToolLayer>
             </ViewportTools>

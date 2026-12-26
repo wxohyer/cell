@@ -116,18 +116,23 @@ fn build_sidebar_xml() -> String {
             match entry.status {
                 PageStatus::Ready => {
                     let slug = route_slug(entry.route);
+                    let full_title = format!("{} {}", entry.title_zh, entry.title_en);
+                    let escaped_title = xml_escape(&full_title);
                     xml.push_str(&format!(
-                        r#"      <Button id="nav-btn-{slug}" class="nav-item-btn" type="text" text="{} {}" on-click="nav:{}" slot-width="100%"/>"#,
-                        xml_escape(entry.title_zh),
-                        xml_escape(entry.title_en),
+                        r#"      <Tooltip title="{escaped_title}" placement="right" slot-width="100%">
+        <Button id="nav-btn-{slug}" class="nav-item-btn" type="text" text="{escaped_title}" on-click="nav:{}"/>
+      </Tooltip>"#,
                         entry.route
                     ));
                     xml.push('\n');
                 }
                 PageStatus::Planned => {
+                    let full_title = format!("{} · 规划中", entry.title_zh);
+                    let escaped_title = xml_escape(&full_title);
                     xml.push_str(&format!(
-                        r#"      <Button class="nav-item-planned" type="text" disabled="true" text="{} · 规划中" slot-width="100%"/>"#,
-                        xml_escape(entry.title_zh)
+                        r#"      <Tooltip title="{escaped_title}" placement="right" slot-width="100%">
+        <Button class="nav-item-planned" type="text" disabled="true" text="{escaped_title}"/>
+      </Tooltip>"#,
                     ));
                     xml.push('\n');
                 }

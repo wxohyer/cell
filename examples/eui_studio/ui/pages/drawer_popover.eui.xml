@@ -53,8 +53,8 @@
               </VBox>
               <VBox class="demo-stage">
                 <WrapBox class="demo-wrap">
-                  <Button type="default" text="切换 Popover 提示" on-click="overlay:toggle:popover"/>
-                  <Button type="primary" danger="true" text="触发 Popconfirm 确认" on-click="overlay:open:popconfirm"/>
+                  <Button id="demo-popover-trigger" type="default" text="切换 Popover 提示" on-click="overlay:toggle:popover"/>
+                  <Button id="demo-popconfirm-trigger" type="primary" danger="true" text="触发 Popconfirm 确认" on-click="overlay:open:popconfirm"/>
                 </WrapBox>
               </VBox>
               <HBox class="demo-footer">

@@ -848,13 +848,46 @@ impl Widget for Button {
         }
         if !self.label.is_empty() {
             let request = crate::FontRequest::default().with_weight(self.style.font_weight);
-            if let Ok(measured) = self.label_cache.get_or_measure(
-                renderer,
-                &self.label,
-                self.style.font_size,
-                crate::font::TextLayoutOptions::default(),
-                &request,
-            ) {
+            let available_text_width =
+                (self.bounds.width() - self.style.padding.x * 2.0 - self.icon_width()).max(0.0);
+            let display_label = if self.bounds.width() > 0.0 && available_text_width > 0.0 {
+                let full_w = estimate_text_size_with_options(
+                    &self.label,
+                    self.style.font_size,
+                    &request,
+                    crate::TextLayoutOptions::default(),
+                )
+                .x;
+                if full_w > available_text_width + 0.5 {
+                    super::widget::ellipsize_to_width(
+                        &self.label,
+                        "…",
+                        available_text_width,
+                        |s| {
+                            estimate_text_size_with_options(
+                                s,
+                                self.style.font_size,
+                                &request,
+                                crate::TextLayoutOptions::default(),
+                            )
+                            .x
+                        },
+                    )
+                } else {
+                    self.label.clone()
+                }
+            } else {
+                self.label.clone()
+            };
+            if !display_label.is_empty()
+                && let Ok(measured) = self.label_cache.get_or_measure(
+                    renderer,
+                    &display_label,
+                    self.style.font_size,
+                    crate::font::TextLayoutOptions::default(),
+                    &request,
+                )
+            {
                 let mut min_y = f32::INFINITY;
                 let mut max_y = f32::NEG_INFINITY;
                 for glyph in &measured.glyphs {

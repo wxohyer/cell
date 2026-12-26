@@ -13,11 +13,81 @@ use crate::{
     style::Theme,
 };
 
+/// 锚点定位后气泡箭头所处的边。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum PopoverArrowEdge {
+    #[default]
+    Bottom,
+    Top,
+    None,
+}
+
+/// 基于锚点矩形与视口区域计算浮层位置：按可用空间自动选择上下/左右方向并钳制在视口安全边距内。
+pub(crate) fn compute_anchored_overlay_rect(
+    anchor: Rect,
+    size: Vec2,
+    viewport: Rect,
+    gap: f32,
+    margin: f32,
+) -> (Rect, PopoverArrowEdge) {
+    let vp_min_x = viewport.min.x + margin;
+    let vp_min_y = viewport.min.y + margin;
+    let vp_max_x = (viewport.max.x - margin).max(vp_min_x);
+    let vp_max_y = (viewport.max.y - margin).max(vp_min_y);
+
+    let space_above = (anchor.min.y - gap) - vp_min_y;
+    let space_below = vp_max_y - (anchor.max.y + gap);
+    let space_right = vp_max_x - (anchor.max.x + gap);
+    let space_left = (anchor.min.x - gap) - vp_min_x;
+
+    let anchor_cx = (anchor.min.x + anchor.max.x) * 0.5;
+    let anchor_cy = (anchor.min.y + anchor.max.y) * 0.5;
+
+    let (raw_min, edge) = if space_above >= size.y {
+        (
+            Vec2::new(anchor_cx - size.x * 0.5, anchor.min.y - gap - size.y),
+            PopoverArrowEdge::Bottom,
+        )
+    } else if space_below >= size.y {
+        (
+            Vec2::new(anchor_cx - size.x * 0.5, anchor.max.y + gap),
+            PopoverArrowEdge::Top,
+        )
+    } else if space_right >= size.x {
+        (
+            Vec2::new(anchor.max.x + gap, anchor_cy - size.y * 0.5),
+            PopoverArrowEdge::None,
+        )
+    } else if space_left >= size.x {
+        (
+            Vec2::new(anchor.min.x - gap - size.x, anchor_cy - size.y * 0.5),
+            PopoverArrowEdge::None,
+        )
+    } else if space_below >= space_above {
+        (
+            Vec2::new(anchor_cx - size.x * 0.5, anchor.max.y + gap),
+            PopoverArrowEdge::Top,
+        )
+    } else {
+        (
+            Vec2::new(anchor_cx - size.x * 0.5, anchor.min.y - gap - size.y),
+            PopoverArrowEdge::Bottom,
+        )
+    };
+
+    let clamped_x = raw_min.x.clamp(vp_min_x, (vp_max_x - size.x).max(vp_min_x));
+    let clamped_y = raw_min.y.clamp(vp_min_y, (vp_max_y - size.y).max(vp_min_y));
+    let min = Vec2::new(clamped_x, clamped_y);
+    (Rect::from_min_max(min, min + size), edge)
+}
+
 /// 文本提示浮层，拥有显示内容、派生文本位置与可见状态，向场景登记弹层策略。
 #[derive(Clone, Debug)]
 pub struct Popover {
     id: WidgetId,
     bounds: Rect,
+    anchor_rect: Option<Rect>,
+    arrow_edge: PopoverArrowEdge,
     style: PopoverStyle,
     content: String,
     text_origin: Vec2,
@@ -48,6 +118,8 @@ impl Popover {
         Self {
             id: Uuid::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            anchor_rect: None,
+            arrow_edge: PopoverArrowEdge::Bottom,
             style,
             content,
             text_origin: Vec2::ZERO,
@@ -58,6 +130,25 @@ impl Popover {
             dirty: true,
             layout_dirty: true,
         }
+    }
+
+    /// 设置触发控件的屏幕坐标矩形；布局时将自动贴近锚点、按可用空间翻转并限制在视口内。
+    pub fn set_anchor_rect(&mut self, anchor: Option<Rect>) {
+        if self.anchor_rect != anchor {
+            self.anchor_rect = anchor;
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+
+    /// 查询当前绑定的锚点矩形。
+    pub fn anchor_rect(&self) -> Option<Rect> {
+        self.anchor_rect
+    }
+
+    /// 查询当前解析的箭头方向。
+    pub fn arrow_edge(&self) -> PopoverArrowEdge {
+        self.arrow_edge
     }
 
     /// 静默切换可见性；变化时请求 Layout 与重绘并返回 true，不发出关闭 Action。
@@ -115,6 +206,9 @@ impl Popover {
     }
 
     fn effective_arrow_size(&self) -> Vec2 {
+        if self.arrow_edge == PopoverArrowEdge::None {
+            return Vec2::ZERO;
+        }
         let width = self
             .style
             .arrow_size
@@ -132,15 +226,38 @@ impl Popover {
 
     fn body_rect(&self) -> Rect {
         let arrow_height = self.effective_arrow_size().y;
-        Rect::from_min_max(
-            self.bounds.min,
-            Vec2::new(self.bounds.max.x, self.bounds.max.y - arrow_height),
-        )
+        match self.arrow_edge {
+            PopoverArrowEdge::Bottom => Rect::from_min_max(
+                self.bounds.min,
+                Vec2::new(self.bounds.max.x, self.bounds.max.y - arrow_height),
+            ),
+            PopoverArrowEdge::Top => Rect::from_min_max(
+                Vec2::new(self.bounds.min.x, self.bounds.min.y + arrow_height),
+                self.bounds.max,
+            ),
+            PopoverArrowEdge::None => self.bounds,
+        }
     }
 
     fn content_max_width(&self) -> f32 {
         let body = self.body_rect();
         (body.width() - self.style.padding.x * 2.0).max(0.0)
+    }
+
+    fn arrow_tip_x(&self, body: Rect, half_w: f32) -> f32 {
+        let desired = self
+            .anchor_rect
+            .map(|a| (a.min.x + a.max.x) * 0.5)
+            .unwrap_or_else(|| (body.min.x + body.max.x) * 0.5);
+        let inset = self
+            .style
+            .corner_radii
+            .bottom_left
+            .max(self.style.corner_radii.top_left)
+            + half_w;
+        let min_x = (body.min.x + inset).min((body.min.x + body.max.x) * 0.5);
+        let max_x = (body.max.x - inset).max(min_x);
+        desired.clamp(min_x, max_x)
     }
 
     /// 按正文矩形及实际三角箭头判断几何包含关系，不额外检查可见性。
@@ -155,19 +272,27 @@ impl Popover {
             return false;
         }
 
-        if point.y < body.max.y || point.y > body.max.y + arrow.y {
-            return false;
-        }
-
-        let dy = point.y - body.max.y;
-        if dy < 0.0 || dy > arrow.y {
-            return false;
-        }
-
-        let center_x = (body.min.x + body.max.x) * 0.5;
         let half_width = arrow.x * 0.5;
-        let allowance = half_width * (1.0 - dy / arrow.y);
-        (point.x - center_x).abs() <= allowance
+        let center_x = self.arrow_tip_x(body, half_width);
+        match self.arrow_edge {
+            PopoverArrowEdge::Bottom => {
+                if point.y < body.max.y || point.y > body.max.y + arrow.y {
+                    return false;
+                }
+                let dy = point.y - body.max.y;
+                let allowance = half_width * (1.0 - dy / arrow.y);
+                (point.x - center_x).abs() <= allowance
+            }
+            PopoverArrowEdge::Top => {
+                if point.y > body.min.y || point.y < body.min.y - arrow.y {
+                    return false;
+                }
+                let dy = body.min.y - point.y;
+                let allowance = half_width * (1.0 - dy / arrow.y);
+                (point.x - center_x).abs() <= allowance
+            }
+            PopoverArrowEdge::None => false,
+        }
     }
 }
 
@@ -195,9 +320,18 @@ impl Widget for Popover {
             self.style.size.x.min(max_size.x),
             self.style.size.y.min(max_size.y),
         );
-        let new_bounds = Rect::from_min_max(origin, origin + size);
-        if self.bounds != new_bounds {
+        let (new_bounds, new_edge) = if let Some(anchor) = self.anchor_rect {
+            let viewport = Rect::from_min_max(origin, origin + max_size);
+            compute_anchored_overlay_rect(anchor, size, viewport, 8.0, 8.0)
+        } else {
+            (
+                Rect::from_min_max(origin, origin + size),
+                PopoverArrowEdge::Bottom,
+            )
+        };
+        if self.bounds != new_bounds || self.arrow_edge != new_edge {
             self.bounds = new_bounds;
+            self.arrow_edge = new_edge;
             self.dirty = true;
             self.layout_dirty = true;
         }
@@ -221,8 +355,15 @@ impl Widget for Popover {
             .border_color
             .map(|color| StrokeStyle::new(color, self.style.border_width));
 
-        if arrow.x > 0.0 && arrow.y > 0.0 {
-            let contour = popover_bubble_contour(body, self.style.corner_radii, arrow);
+        if arrow.x > 0.0 && arrow.y > 0.0 && self.arrow_edge != PopoverArrowEdge::None {
+            let tip_x = self.arrow_tip_x(body, arrow.x * 0.5);
+            let contour = popover_bubble_contour(
+                body,
+                self.style.corner_radii,
+                arrow,
+                self.arrow_edge,
+                tip_x,
+            );
             renderer.draw_polygon_with_shadow(
                 &contour,
                 Some(self.style.background_color),
@@ -333,6 +474,16 @@ impl crate::widgets::widget::OverlayWidget for Popover {
         })
     }
 
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        if self.visible && self.anchor_rect.is_some() {
+            self.layout(viewport.min, viewport.size());
+        }
+    }
+
+    fn overlay_escapes_parent_clip(&self) -> bool {
+        self.anchor_rect.is_some()
+    }
+
     fn dismiss_overlay(
         &mut self,
         _reason: super::overlay::OverlayDismissReason,
@@ -349,8 +500,14 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Popover {
     }
 }
 
-/// 生成底部带居中箭头的单一闭合圆角气泡轮廓（顺时针），确保填充、边框与阴影连续无接缝。
-fn popover_bubble_contour(rect: Rect, radii: CornerRadii, arrow: Vec2) -> Vec<Vec2> {
+/// 生成顶部或底部带箭头的单一闭合圆角气泡轮廓（顺时针），确保填充、边框与阴影连续无接缝。
+fn popover_bubble_contour(
+    rect: Rect,
+    radii: CornerRadii,
+    arrow: Vec2,
+    edge: PopoverArrowEdge,
+    tip_x: f32,
+) -> Vec<Vec2> {
     const ARC_SEGMENTS: usize = 6;
     let max_r = (rect.width() * 0.5).min(rect.height() * 0.5).max(0.0);
     let tl = radii.top_left.clamp(0.0, max_r);
@@ -378,6 +535,17 @@ fn popover_bubble_contour(rect: Rect, radii: CornerRadii, arrow: Vec2) -> Vec<Ve
         std::f32::consts::PI,
         std::f32::consts::PI * 1.5,
     );
+    if edge == PopoverArrowEdge::Top && arrow.y > 0.0 {
+        let min_x = rect.min.x + tl;
+        let max_x = rect.max.x - tr;
+        let half_w = (arrow.x * 0.5).min(((max_x - min_x) * 0.5).max(0.0));
+        if half_w > 0.0 {
+            let cx = tip_x.clamp(min_x + half_w, (max_x - half_w).max(min_x + half_w));
+            pts.push(Vec2::new(cx - half_w, rect.min.y));
+            pts.push(Vec2::new(cx, rect.min.y - arrow.y));
+            pts.push(Vec2::new(cx + half_w, rect.min.y));
+        }
+    }
     push_arc(
         &mut pts,
         Vec2::new(rect.max.x - tr, rect.min.y + tr),
@@ -393,14 +561,16 @@ fn popover_bubble_contour(rect: Rect, radii: CornerRadii, arrow: Vec2) -> Vec<Ve
         std::f32::consts::FRAC_PI_2,
     );
 
-    let min_x = rect.min.x + bl;
-    let max_x = rect.max.x - br;
-    let half_w = (arrow.x * 0.5).min(((max_x - min_x) * 0.5).max(0.0));
-    if half_w > 0.0 && arrow.y > 0.0 {
-        let cx = (rect.min.x + rect.max.x) * 0.5;
-        pts.push(Vec2::new(cx + half_w, rect.max.y));
-        pts.push(Vec2::new(cx, rect.max.y + arrow.y));
-        pts.push(Vec2::new(cx - half_w, rect.max.y));
+    if edge == PopoverArrowEdge::Bottom && arrow.y > 0.0 {
+        let min_x = rect.min.x + bl;
+        let max_x = rect.max.x - br;
+        let half_w = (arrow.x * 0.5).min(((max_x - min_x) * 0.5).max(0.0));
+        if half_w > 0.0 {
+            let cx = tip_x.clamp(min_x + half_w, (max_x - half_w).max(min_x + half_w));
+            pts.push(Vec2::new(cx + half_w, rect.max.y));
+            pts.push(Vec2::new(cx, rect.max.y + arrow.y));
+            pts.push(Vec2::new(cx - half_w, rect.max.y));
+        }
     }
 
     push_arc(

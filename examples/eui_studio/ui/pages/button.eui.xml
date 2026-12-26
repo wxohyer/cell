@@ -117,6 +117,7 @@
                   <Button type="link" danger="true" text="危险链接" on-click="demo:button:危险链接"/>
                   <Button type="primary" danger="true" ghost="true" text="危险幽灵" on-click="demo:button:危险幽灵"/>
                   <Button id="demo-loading-btn" type="primary" icon-ref="cell/actions/save" text="开始导出" on-click="demo:button:toggle-loading"/>
+                  <Button id="demo-loading-reset-btn" type="default" text="重置加载态" on-click="demo:button:reset-loading"/>
                   <Button type="primary" loading="true" text="加载中…"/>
                   <Button type="primary" disabled="true" text="主禁用"/>
                   <Button type="default" disabled="true" text="已禁用"/>

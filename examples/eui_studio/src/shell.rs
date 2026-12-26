@@ -7,10 +7,11 @@ use eui::{
     FontWeight, Icon, Inspector, Message, MessageConfig, MessageKind, Popconfirm, Popover,
     SegmentedControl, SizeBox, SrgbColor, TabView, ThemeDefinition, ThemeDensity, ThemeMetrics,
     ThemeMode, ThemePaletteDefinition, UiActionKind, UiActionValue, UiFrame, UiRuntime,
-    UiTextureAtlas, UiValue, UniformGridPanel, WidgetFactoryRegistry, WidgetId,
+    UiTextureAtlas, UiValue, UniformGridPanel, Widget, WidgetFactoryRegistry, WidgetId,
 };
 use eui_components::{
-    LogEntry, LogKind, LogView, ProjectBrowser, ProjectBrowserViewMode, Workbench, WorkbenchRegion,
+    ImageViewport, LogEntry, LogKind, LogView, ProjectBrowser, ProjectBrowserViewMode,
+    ViewportGuide, Workbench, WorkbenchRegion,
 };
 use eui_winit::{EuiApplication, FrameOutput};
 use input::{InputConfig, InputFrame, UiInputEventKind, UiInputKey};
@@ -122,6 +123,9 @@ pub struct EuiStudio {
     log_seq: u64,
     fx_state: crate::frame_effects_lab::FrameEffectsState,
     font_atlas: Rc<RefCell<FontAtlas>>,
+    suppress_shortcut_text: bool,
+    vp_active_tool: &'static str,
+    vp_render_frames: u32,
     inspect_picking: bool,
     inspect_drawer_open: bool,
     inspect_hovered: Option<crate::inspect_tool::WidgetInspectInfo>,
@@ -195,6 +199,9 @@ impl EuiStudio {
             log_seq: 0,
             fx_state: crate::frame_effects_lab::FrameEffectsState::default(),
             font_atlas,
+            suppress_shortcut_text: false,
+            vp_active_tool: "平移 Gizmo (W)",
+            vp_render_frames: 0,
             inspect_picking: false,
             inspect_drawer_open: false,
             inspect_hovered: None,
@@ -203,6 +210,7 @@ impl EuiStudio {
             hot_reload: HotReloadWatcher::from_env(),
         };
         studio.sync_fx_stage();
+        studio.configure_demo_viewport();
         studio.seed_demo_logs();
         studio.sync_checkbox_group_visual();
         studio.expand_sidebar_for_route("overview/components");
@@ -468,6 +476,7 @@ impl EuiStudio {
         }
         let route = self.active_route;
         self.sync_fx_stage();
+        self.configure_demo_viewport();
         self.seed_demo_logs();
         self.sync_checkbox_group_visual();
         self.navigate_to_route(route);
@@ -554,13 +563,23 @@ impl EuiStudio {
                     tabs.set_active(page_id);
                 }
             });
+        let prev_route = self.active_route;
         self.active_route = entry.route;
+        if prev_route != entry.route {
+            self.close_transient_overlays();
+            if prev_route == "general/button" && self.button_loading {
+                self.reset_button_loading();
+            }
+        }
         self.expand_sidebar_for_route(entry.route);
         self.sync_active_nav_highlight();
+        if entry.route == "editor-components/viewport-tools" {
+            self.configure_demo_viewport();
+        }
         if entry.route == "labs/frame-effects" {
             self.sync_fx_stage();
-            self.declarative.apply_bindings();
         }
+        self.declarative.apply_bindings();
         true
     }
 
@@ -583,6 +602,7 @@ impl EuiStudio {
         self.sync_active_nav_highlight();
         self.sync_icon_gallery_colors();
         self.sync_fx_stage();
+        self.configure_demo_viewport();
         self.sync_top_controls();
         self.declarative.apply_bindings();
         true
@@ -836,21 +856,221 @@ impl EuiStudio {
         updated
     }
 
-    fn toggle_popover(&mut self) -> bool {
+    fn widget_screen_bounds(&self, dom_id: &str) -> Option<math::Rect> {
+        fn walk(widget: &dyn Widget, target: WidgetId, offset: Vec2) -> Option<math::Rect> {
+            if widget.id() == target {
+                let b = widget.bounds();
+                if b.width() > 0.0 && b.height() > 0.0 {
+                    return Some(math::Rect::from_min_max(b.min + offset, b.max + offset));
+                }
+                return None;
+            }
+            let child_offset = offset + widget.children_translation();
+            let mut found = None;
+            widget.visit_children(&mut |child| {
+                if found.is_none() {
+                    found = walk(child, target, child_offset);
+                }
+            });
+            found
+        }
+        let target = self.declarative.output().id(dom_id)?;
+        walk(self.declarative.runtime().scene().root(), target, Vec2::ZERO)
+    }
+
+    fn is_popover_visible(&self) -> bool {
         let Some(id) = self.declarative.output().id("demo-popover") else {
             return false;
         };
-        let mut next = false;
+        self.declarative
+            .runtime()
+            .scene()
+            .with_widget(id, |w| {
+                w.as_any()
+                    .downcast_ref::<Popover>()
+                    .is_some_and(Popover::is_visible)
+            })
+            .unwrap_or(false)
+    }
+
+    fn is_popconfirm_visible(&self) -> bool {
+        let Some(id) = self.declarative.output().id("demo-popconfirm") else {
+            return false;
+        };
+        self.declarative
+            .runtime()
+            .scene()
+            .with_widget(id, |w| {
+                w.as_any()
+                    .downcast_ref::<Popconfirm>()
+                    .is_some_and(Popconfirm::is_visible)
+            })
+            .unwrap_or(false)
+    }
+
+    fn set_popover_open(&mut self, open: bool) -> bool {
+        let Some(id) = self.declarative.output().id("demo-popover") else {
+            return false;
+        };
+        let anchor = if open {
+            self.widget_screen_bounds("demo-popover-trigger")
+        } else {
+            None
+        };
+        let mut updated = false;
         let _ = self
             .declarative
             .runtime_mut()
             .scene_mut()
             .with_widget_mut(id, |w| {
                 if let Some(pop) = w.as_any_mut().downcast_mut::<Popover>() {
-                    next = !pop.is_visible();
-                    pop.set_visible(next);
+                    if open {
+                        pop.set_anchor_rect(anchor);
+                    }
+                    pop.set_visible(open);
+                    updated = true;
                 }
             });
+        updated
+    }
+
+    pub fn close_transient_overlays(&mut self) {
+        let mut closed = false;
+        if self.is_popover_visible() {
+            closed |= self.set_popover_open(false);
+        }
+        if self.is_popconfirm_visible() {
+            closed |= self.set_popconfirm_open(false);
+        }
+        if closed {
+            self.declarative.view_model_mut().insert(
+                "demo.popover.readout".into(),
+                UiValue::Text("等待触发 Popover / Popconfirm".into()),
+            );
+        }
+    }
+
+    fn refresh_anchored_overlays(&mut self) {
+        if self.is_popover_visible() {
+            let anchor = self.widget_screen_bounds("demo-popover-trigger");
+            if let Some(id) = self.declarative.output().id("demo-popover") {
+                let _ = self
+                    .declarative
+                    .runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut(id, |w| {
+                        if let Some(pop) = w.as_any_mut().downcast_mut::<Popover>() {
+                            pop.set_anchor_rect(anchor);
+                        }
+                    });
+            }
+        }
+        if self.is_popconfirm_visible() {
+            let anchor = self.widget_screen_bounds("demo-popconfirm-trigger");
+            if let Some(id) = self.declarative.output().id("demo-popconfirm") {
+                let _ = self
+                    .declarative
+                    .runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut(id, |w| {
+                        if let Some(pc) = w.as_any_mut().downcast_mut::<Popconfirm>() {
+                            pc.set_anchor_rect(anchor);
+                        }
+                    });
+            }
+        }
+    }
+
+    fn reset_button_loading(&mut self) {
+        self.button_loading = false;
+        if let Some(btn_id) = self.declarative.output().id("demo-loading-btn") {
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(btn_id, |w| {
+                    if let Some(btn) = w.as_any_mut().downcast_mut::<Button>() {
+                        btn.set_loading(false);
+                    }
+                });
+        }
+        self.declarative.view_model_mut().insert(
+            "demo.button.loading_text".into(),
+            UiValue::Text("加载状态：空闲".into()),
+        );
+    }
+
+    fn configure_demo_viewport(&mut self) {
+        let Some(vp_id) = self.declarative.output().id("demo-image-viewport") else {
+            return;
+        };
+        let accent = self.declarative.theme().palette.accent;
+        let border = self.declarative.theme().palette.border;
+        let guide_line = math::Color32::from_rgba_unmultiplied(border.r(), border.g(), border.b(), 140);
+        let cross_line = math::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 150);
+        let _ = self
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(vp_id, |w| {
+                if let Some(vp) = w.as_any_mut().downcast_mut::<ImageViewport>() {
+                    vp.set_checkerboard(true);
+                    vp.set_theme_background(Some(|theme| theme.palette.field));
+                    let b = vp.bounds();
+                    let width = if b.width() > 32.0 { b.width() } else { 960.0 };
+                    let height = if b.height() > 32.0 { b.height() } else { 320.0 };
+                    let cx = width * 0.5;
+                    let cy = height * 0.5;
+                    vp.set_guides(vec![
+                        ViewportGuide {
+                            points: vec![Vec2::new(width / 3.0, 0.0), Vec2::new(width / 3.0, height)],
+                            color: guide_line,
+                            width: 1.0,
+                        },
+                        ViewportGuide {
+                            points: vec![
+                                Vec2::new(width * 2.0 / 3.0, 0.0),
+                                Vec2::new(width * 2.0 / 3.0, height),
+                            ],
+                            color: guide_line,
+                            width: 1.0,
+                        },
+                        ViewportGuide {
+                            points: vec![Vec2::new(0.0, height / 3.0), Vec2::new(width, height / 3.0)],
+                            color: guide_line,
+                            width: 1.0,
+                        },
+                        ViewportGuide {
+                            points: vec![
+                                Vec2::new(0.0, height * 2.0 / 3.0),
+                                Vec2::new(width, height * 2.0 / 3.0),
+                            ],
+                            color: guide_line,
+                            width: 1.0,
+                        },
+                        ViewportGuide {
+                            points: vec![Vec2::new(cx - 14.0, cy), Vec2::new(cx + 14.0, cy)],
+                            color: cross_line,
+                            width: 1.25,
+                        },
+                        ViewportGuide {
+                            points: vec![Vec2::new(cx, cy - 14.0), Vec2::new(cx, cy + 14.0)],
+                            color: cross_line,
+                            width: 1.25,
+                        },
+                    ]);
+                }
+            });
+    }
+
+    fn toggle_popover(&mut self) -> bool {
+        let next = !self.is_popover_visible();
+        if next && self.is_popconfirm_visible() {
+            self.set_popconfirm_open(false);
+        }
+        if !self.set_popover_open(next) {
+            return false;
+        }
         self.declarative.view_model_mut().insert(
             "demo.popover.readout".into(),
             UiValue::Text(if next {
@@ -863,8 +1083,16 @@ impl EuiStudio {
     }
 
     pub fn set_popconfirm_open(&mut self, open: bool) -> bool {
+        if open && self.is_popover_visible() {
+            self.set_popover_open(false);
+        }
         let Some(id) = self.declarative.output().id("demo-popconfirm") else {
             return false;
+        };
+        let anchor = if open {
+            self.widget_screen_bounds("demo-popconfirm-trigger")
+        } else {
+            None
         };
         let mut updated = false;
         let _ = self
@@ -873,6 +1101,9 @@ impl EuiStudio {
             .scene_mut()
             .with_widget_mut(id, |w| {
                 if let Some(pc) = w.as_any_mut().downcast_mut::<Popconfirm>() {
+                    if open {
+                        pc.set_anchor_rect(anchor);
+                    }
                     pc.set_visible(open);
                     updated = true;
                 }
@@ -1149,11 +1380,15 @@ impl EuiStudio {
                 self.declarative.view_model_mut().insert(
                     "demo.button.loading_text".into(),
                     UiValue::Text(if self.button_loading {
-                        "加载中（再次点击或切换重置）".into()
+                        "加载中（点击「重置加载态」或切换页面重置）".into()
                     } else {
                         "加载状态：空闲".into()
                     }),
                 );
+                return true;
+            }
+            if btn_label == "reset-loading" {
+                self.reset_button_loading();
                 return true;
             }
             if btn_label == "form-validate" {
@@ -1480,16 +1715,32 @@ impl EuiStudio {
         }
         if let Some(vp_cmd) = command.strip_prefix("demo:vp:") {
             let desc = match vp_cmd {
-                "move" => "当前工具：平移 Gizmo (W)",
-                "rotate" => "当前工具：旋转 Gizmo (E)",
-                "scale" => "当前工具：缩放 Gizmo (R)",
-                "reset" => "视口相机已重置至默认视角",
-                "render" => "已触发视口单帧渲染快照",
+                "move" => {
+                    self.vp_active_tool = "平移 Gizmo (W)";
+                    "当前工具：平移 Gizmo (W)".to_owned()
+                }
+                "rotate" => {
+                    self.vp_active_tool = "旋转 Gizmo (E)";
+                    "当前工具：旋转 Gizmo (E)".to_owned()
+                }
+                "scale" => {
+                    self.vp_active_tool = "缩放 Gizmo (R)";
+                    "当前工具：缩放 Gizmo (R)".to_owned()
+                }
+                "reset" => "视口相机已重置至默认视角".to_owned(),
+                "render" => {
+                    self.vp_render_frames += 1;
+                    format!("已触发视口单帧渲染快照（累计 {} 帧）", self.vp_render_frames)
+                }
                 _ => return false,
             };
-            self.declarative
-                .view_model_mut()
-                .insert("demo.viewport.readout".into(), UiValue::Text(desc.into()));
+            let hud = format!(
+                "当前工具：{} · 已渲染 {} 帧",
+                self.vp_active_tool, self.vp_render_frames
+            );
+            let vm = self.declarative.view_model_mut();
+            vm.insert("demo.viewport.readout".into(), UiValue::Text(desc));
+            vm.insert("demo.viewport.hud_status".into(), UiValue::Text(hud));
             return true;
         }
         if let Some(log_cmd) = command.strip_prefix("demo:log:") {
@@ -1950,6 +2201,74 @@ impl EuiStudio {
         }
         true
     }
+
+    pub(crate) fn process_ui_input(&mut self, ui_input: &eui::UiInputFrame) {
+        let mods = ui_input.modifiers();
+        let search_id = self.declarative.output().id("global-search");
+
+        // ⌘K / Ctrl+K 聚焦顶部搜索框，并消费本帧按键防止把字母 k 写入输入框
+        let cmd_k = (mods.command || mods.control) && ui_input.events().iter().any(|ev| {
+            matches!(
+                ev.kind,
+                UiInputEventKind::Key {
+                    key: UiInputKey::Character(ref c),
+                    pressed: true,
+                    ..
+                } if c.eq_ignore_ascii_case("k")
+            )
+        });
+        if cmd_k {
+            self.suppress_shortcut_text = true;
+            if let Some(id) = search_id {
+                self.declarative.runtime_mut().focus_widget(id);
+            }
+        }
+
+        // ⌘⇧C / Ctrl+Shift+C 切换 DevTools Inspect It 元素拾取模式
+        let cmd_shift_c = (mods.command || mods.control)
+            && mods.shift
+            && ui_input.events().iter().any(|ev| {
+                matches!(
+                    ev.kind,
+                    UiInputEventKind::Key {
+                        key: UiInputKey::Character(ref c),
+                        pressed: true,
+                        ..
+                    } if c.eq_ignore_ascii_case("c")
+                )
+            });
+        if cmd_shift_c {
+            self.suppress_shortcut_text = true;
+            self.set_inspect_picking(!self.inspect_picking);
+        }
+
+        // Esc 优先退出 Inspect 拾取模式，其次按层级关闭瞬态浮层，最后在搜索框聚焦时清空搜索词
+        if ui_input.cancel_requested() {
+            if self.inspect_picking {
+                self.set_inspect_picking(false);
+            } else if self.is_popconfirm_visible() {
+                self.set_popconfirm_open(false);
+                self.declarative.view_model_mut().insert(
+                    "demo.popover.readout".into(),
+                    UiValue::Text("Popconfirm：已按 Escape 关闭".into()),
+                );
+                self.declarative.apply_bindings();
+            } else if self.is_popover_visible() {
+                self.set_popover_open(false);
+                self.declarative.view_model_mut().insert(
+                    "demo.popover.readout".into(),
+                    UiValue::Text("Popover 气泡已收起".into()),
+                );
+                self.declarative.apply_bindings();
+            } else if self.declarative.runtime().scene().focused_widget() == search_id {
+                self.declarative
+                    .view_model_mut()
+                    .insert("search.query".into(), UiValue::Text(String::new()));
+                self.sync_search_query(false);
+                self.declarative.apply_bindings();
+            }
+        }
+    }
 }
 
 impl Default for EuiStudio {
@@ -2000,6 +2319,7 @@ impl EuiApplication for EuiStudio {
             density_label(self.density),
         );
         self.sync_active_nav_highlight();
+        self.configure_demo_viewport();
         self.declarative.apply_bindings();
         true
     }
@@ -2016,54 +2336,7 @@ impl EuiApplication for EuiStudio {
     }
 
     fn process_input(&mut self, input: &InputFrame, _size: Vec2) {
-        let ui_input = input.ui();
-        let mods = ui_input.modifiers();
-        let search_id = self.declarative.output().id("global-search");
-
-        // ⌘K / Ctrl+K 聚焦顶部搜索框
-        let cmd_k = (mods.command || mods.control) && ui_input.events().iter().any(|ev| {
-            matches!(
-                ev.kind,
-                UiInputEventKind::Key {
-                    key: UiInputKey::Character(ref c),
-                    pressed: true,
-                    ..
-                } if c.eq_ignore_ascii_case("k")
-            )
-        });
-        if cmd_k && let Some(id) = search_id {
-            self.declarative.runtime_mut().focus_widget(id);
-        }
-
-        // ⌘⇧C / Ctrl+Shift+C 切换 DevTools Inspect It 元素拾取模式
-        let cmd_shift_c = (mods.command || mods.control)
-            && mods.shift
-            && ui_input.events().iter().any(|ev| {
-                matches!(
-                    ev.kind,
-                    UiInputEventKind::Key {
-                        key: UiInputKey::Character(ref c),
-                        pressed: true,
-                        ..
-                    } if c.eq_ignore_ascii_case("c")
-                )
-            });
-        if cmd_shift_c {
-            self.set_inspect_picking(!self.inspect_picking);
-        }
-
-        // Esc 优先退出 Inspect 拾取模式，其次在搜索框聚焦时清空搜索词
-        if ui_input.cancel_requested() {
-            if self.inspect_picking {
-                self.set_inspect_picking(false);
-            } else if self.declarative.runtime().scene().focused_widget() == search_id {
-                self.declarative
-                    .view_model_mut()
-                    .insert("search.query".into(), UiValue::Text(String::new()));
-                self.sync_search_query(false);
-                self.declarative.apply_bindings();
-            }
-        }
+        self.process_ui_input(input.ui());
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
@@ -2083,7 +2356,12 @@ impl EuiApplication for EuiStudio {
                         }
                     });
             }
+            if self.active_route == "editor-components/viewport-tools" {
+                self.configure_demo_viewport();
+            }
         }
+        self.refresh_anchored_overlays();
+        let suppress_shortcut = std::mem::take(&mut self.suppress_shortcut_text);
         let mut suppress_pointer_click = false;
         if self.inspect_picking
             && let Some(pos) = input.pointer_position()
@@ -2122,7 +2400,7 @@ impl EuiApplication for EuiStudio {
             }
         }
         let neutral = eui::UiInputFrame::default();
-        let effective_input = if suppress_pointer_click {
+        let effective_input = if suppress_pointer_click || suppress_shortcut {
             &neutral
         } else {
             input
@@ -2543,8 +2821,8 @@ fn resolve_theme(mode: ThemeMode, density: ThemeDensity) -> eui::Theme {
                 border: SrgbColor::rgb(0x26, 0x30, 0x42),
                 text: SrgbColor::rgb(0xe8, 0xed, 0xf6),
                 muted: SrgbColor::rgb(0x94, 0xa3, 0xb8),
-                accent: SrgbColor::rgb(0x3b, 0x82, 0xf6),
-                on_accent: SrgbColor::rgb(0x08, 0x12, 0x26),
+                accent: SrgbColor::rgb(0x25, 0x63, 0xeb),
+                on_accent: SrgbColor::rgb(0xff, 0xff, 0xff),
                 success: SrgbColor::rgb(0x4a, 0xde, 0x80),
                 warning: SrgbColor::rgb(0xfb, 0xbf, 0x24),
                 danger: SrgbColor::rgb(0xf8, 0x71, 0x71),
@@ -2676,6 +2954,10 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
         ("demo.inspector.readout".into(), UiValue::Text("Inspector 已解锁（可编辑属性）".into())),
         ("demo.anchor.readout".into(), UiValue::Text("当前对齐/锚点选择：左上".into())),
         ("demo.viewport.readout".into(), UiValue::Text("当前工具：平移 Gizmo (W)".into())),
+        (
+            "demo.viewport.hud_status".into(),
+            UiValue::Text("当前工具：平移 Gizmo (W) · 已渲染 0 帧".into()),
+        ),
         ("demo.console.command".into(), UiValue::Text(String::new())),
         ("demo.console.readout".into(), UiValue::Text("日志总数：3 · 控制台已就绪".into())),
         ("demo.project.readout".into(), UiValue::Text("当前视图模式：网格视图 (Tiles)".into())),

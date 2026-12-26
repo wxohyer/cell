@@ -855,3 +855,360 @@ fn inspect_it_picks_widget_opens_drawer_exports_json_and_builds_overlay() {
     assert!(!studio.inspect_picking_for_test());
     assert!(studio.inspect_selected_for_test().is_none());
 }
+
+#[test]
+fn popover_and_popconfirm_anchor_near_triggers_and_close_on_navigation_or_escape() {
+    let mut studio = EuiStudio::new();
+    let size = Vec2::new(1440.0, 900.0);
+    assert!(studio.navigate_to_route("feedback/drawer-popover"));
+    for _ in 0..3 {
+        let _ = EuiApplication::update(&mut studio, &eui::UiInputFrame::default(), size);
+    }
+
+    let trigger_pop = studio
+        .declarative()
+        .output()
+        .id("demo-popover-trigger")
+        .expect("demo-popover-trigger must exist");
+    let popover_id = studio
+        .declarative()
+        .output()
+        .id("demo-popover")
+        .expect("demo-popover must exist");
+    let trigger_pc = studio
+        .declarative()
+        .output()
+        .id("demo-popconfirm-trigger")
+        .expect("demo-popconfirm-trigger must exist");
+    let popconfirm_id = studio
+        .declarative()
+        .output()
+        .id("demo-popconfirm")
+        .expect("demo-popconfirm must exist");
+
+    // 1. 打开 Popover：应锚定在触发按钮附近，而非左上角 (0, 0)
+    assert!(studio.handle_command("overlay:toggle:popover"));
+    let _ = EuiApplication::update(&mut studio, &eui::UiInputFrame::default(), size);
+    let (pop_vis, pop_bounds, pop_anchor) = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(popover_id, |w| {
+            let p = w.as_any().downcast_ref::<eui::Popover>().unwrap();
+            (p.is_visible(), eui::Widget::bounds(p), p.anchor_rect())
+        })
+        .unwrap();
+    let trigger_bounds = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(trigger_pop, |w| eui::Widget::bounds(w))
+        .unwrap();
+    assert!(pop_vis, "Popover 应处于展开态");
+    assert!(pop_anchor.is_some(), "Popover 应绑定触发按钮锚点矩形");
+    assert!(
+        pop_bounds.min.x > 100.0 && pop_bounds.min.y > 50.0,
+        "Popover 不应停留在左上角，实际 bounds={pop_bounds:?}, trigger={trigger_bounds:?}"
+    );
+    assert!(
+        pop_bounds.max.x <= size.x && pop_bounds.max.y <= size.y,
+        "Popover 应限制在窗口边界内：{pop_bounds:?}"
+    );
+
+    // 2. 打开 Popconfirm：应互斥关闭旧 Popover，并锚定在 Popconfirm 触发按钮附近
+    assert!(studio.handle_command("overlay:open:popconfirm"));
+    let _ = EuiApplication::update(&mut studio, &eui::UiInputFrame::default(), size);
+    let pop_vis_after = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(popover_id, |w| {
+            w.as_any().downcast_ref::<eui::Popover>().unwrap().is_visible()
+        })
+        .unwrap();
+    let (pc_vis, pc_bounds, pc_anchor) = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(popconfirm_id, |w| {
+            let pc = w.as_any().downcast_ref::<eui::Popconfirm>().unwrap();
+            (pc.is_visible(), eui::Widget::bounds(pc), pc.anchor_rect())
+        })
+        .unwrap();
+    let _ = trigger_pc;
+    assert!(!pop_vis_after, "打开 Popconfirm 时应关闭互斥的 Popover");
+    assert!(pc_vis, "Popconfirm 应处于展开态");
+    assert!(pc_anchor.is_some(), "Popconfirm 应绑定触发按钮锚点矩形");
+    assert!(
+        pc_bounds.min.x > 100.0 && pc_bounds.min.y > 50.0,
+        "Popconfirm 不应停留在左上角，实际 bounds={pc_bounds:?}"
+    );
+
+    // 3. 路由切换应自动关闭旧浮层
+    assert!(studio.navigate_to_route("general/button"));
+    let pc_vis_after_nav = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(popconfirm_id, |w| {
+            w.as_any().downcast_ref::<eui::Popconfirm>().unwrap().is_visible()
+        })
+        .unwrap();
+    assert!(!pc_vis_after_nav, "路由切换后 Popconfirm 必须自动关闭");
+
+    // 4. 回到页面打开 Popover 后按 Escape 应关闭 Popover
+    assert!(studio.navigate_to_route("feedback/drawer-popover"));
+    let _ = EuiApplication::update(&mut studio, &eui::UiInputFrame::default(), size);
+    assert!(studio.handle_command("overlay:toggle:popover"));
+    let mut collector = input::UiInputCollector::default();
+    collector.key_input(input::UiInputKey::Escape, true, false);
+    let ui_frame = collector.next_frame_with_delta(None, 0.0);
+    studio.process_ui_input(&ui_frame);
+    let pop_vis_after_esc = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(popover_id, |w| {
+            w.as_any().downcast_ref::<eui::Popover>().unwrap().is_visible()
+        })
+        .unwrap();
+    assert!(!pop_vis_after_esc, "按 Escape 应关闭已展开的 Popover");
+}
+
+#[test]
+fn dark_theme_primary_button_and_popconfirm_use_high_contrast_light_text() {
+    let studio = EuiStudio::new();
+    let palette = studio.declarative().theme().palette;
+    assert_eq!(
+        palette.on_accent,
+        math::Color32::from_rgb(0xff, 0xff, 0xff),
+        "深色主题强调色前景色应为纯白高对比度"
+    );
+    assert_eq!(
+        palette.accent,
+        math::Color32::from_rgb(0x25, 0x63, 0xeb),
+        "深色主题强调色应满足 WCAG AA >= 4.5 对比度"
+    );
+
+    let btn_id = studio
+        .declarative()
+        .output()
+        .id("demo-loading-btn")
+        .expect("demo-loading-btn must exist");
+    let fg = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(btn_id, |w| {
+            w.as_any()
+                .downcast_ref::<eui::Button>()
+                .unwrap()
+                .style()
+                .normal
+                .text_color
+        })
+        .unwrap();
+    assert_eq!(fg, palette.on_accent, "深色主题主按钮文字应读取 palette.on_accent");
+}
+
+#[test]
+fn button_loading_demo_can_reset_explicitly_and_on_route_change() {
+    let mut studio = EuiStudio::new();
+    assert!(studio.navigate_to_route("general/button"));
+    let btn_id = studio
+        .declarative()
+        .output()
+        .id("demo-loading-btn")
+        .expect("demo-loading-btn must exist");
+    let is_loading = |s: &EuiStudio| {
+        s.declarative()
+            .runtime()
+            .scene()
+            .with_widget(btn_id, |w| {
+                w.as_any().downcast_ref::<eui::Button>().unwrap().is_loading()
+            })
+            .unwrap()
+    };
+
+    assert!(!is_loading(&studio));
+    assert!(studio.handle_command("demo:button:toggle-loading"));
+    assert!(is_loading(&studio));
+
+    // 通过专用重置按钮复位
+    assert!(studio.handle_command("demo:button:reset-loading"));
+    assert!(!is_loading(&studio));
+    assert_eq!(
+        studio.declarative().view_model().get("demo.button.loading_text"),
+        Some(&UiValue::Text("加载状态：空闲".into()))
+    );
+
+    // 再次进入加载态后切到其他页面，应自动复位
+    assert!(studio.handle_command("demo:button:toggle-loading"));
+    assert!(is_loading(&studio));
+    assert!(studio.navigate_to_route("overview/components"));
+    assert!(!is_loading(&studio), "离开 Button 页时应自动复位加载态");
+}
+
+#[test]
+fn cmd_k_shortcut_focuses_search_without_inserting_k_into_query() {
+    let mut studio = EuiStudio::new();
+    let size = Vec2::new(1440.0, 900.0);
+    let _ = EuiApplication::update(&mut studio, &eui::UiInputFrame::default(), size);
+
+    studio
+        .declarative_mut_for_test()
+        .view_model_mut()
+        .insert("search.query".into(), UiValue::Text("Slider".into()));
+    studio.declarative_mut_for_test().apply_bindings();
+
+    let mut collector = input::UiInputCollector::default();
+    collector.modifiers_input(input::UiModifiers {
+        command: true,
+        ..Default::default()
+    });
+    collector.key_input(input::UiInputKey::Character("k".into()), true, false);
+    let ui_frame = collector.next_frame_with_delta(None, 0.0);
+    studio.process_ui_input(&ui_frame);
+    let frame = EuiApplication::update(&mut studio, &ui_frame, size);
+    let _ = studio.process_frame(frame, size);
+
+    let search_id = studio
+        .declarative()
+        .output()
+        .id("global-search")
+        .expect("global-search must exist");
+    assert_eq!(
+        studio.declarative().runtime().scene().focused_widget(),
+        Some(search_id),
+        "⌘K 应聚焦全局搜索框"
+    );
+    let text = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(search_id, |w| {
+            w.as_any()
+                .downcast_ref::<eui::TextInput>()
+                .unwrap()
+                .text()
+                .to_owned()
+        })
+        .unwrap();
+    assert_eq!(text, "Slider", "⌘K 不得把字母 k 写入搜索框");
+}
+
+#[test]
+fn modal_close_button_is_right_aligned_away_from_title() {
+    let mut studio = EuiStudio::new();
+    let size = Vec2::new(1440.0, 900.0);
+    assert!(studio.handle_command("modal:open:basic"));
+    studio.declarative_mut_for_test().apply_bindings();
+    for _ in 0..3 {
+        let _ = EuiApplication::update(&mut studio, &eui::UiInputFrame::default(), size);
+    }
+
+    let title_id = studio
+        .declarative()
+        .output()
+        .id("demo-modal-basic-title")
+        .expect("demo-modal-basic-title must exist");
+    let close_id = studio
+        .declarative()
+        .output()
+        .id("demo-modal-basic-close")
+        .expect("demo-modal-basic-close must exist");
+    let title_bounds = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(title_id, |w| eui::Widget::bounds(w))
+        .unwrap();
+    let close_bounds = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(close_id, |w| eui::Widget::bounds(w))
+        .unwrap();
+    assert!(
+        close_bounds.min.x > title_bounds.max.x + 40.0,
+        "关闭按钮应右对齐远离标题：title={title_bounds:?}, close={close_bounds:?}"
+    );
+}
+
+#[test]
+fn sidebar_long_title_fits_inside_sidebar_with_right_padding() {
+    let mut studio = EuiStudio::new();
+    let size = Vec2::new(1440.0, 900.0);
+    assert!(studio.navigate_to_route("feedback/overlays-more"));
+    let mut collector = input::UiInputCollector::default();
+    for _ in 0..4 {
+        let tick = collector.next_frame_with_delta(None, 0.25);
+        let _ = EuiApplication::update(&mut studio, &tick, size);
+    }
+
+    let btn_id = studio
+        .declarative()
+        .output()
+        .id("nav-btn-feedback-overlays-more")
+        .expect("nav-btn-feedback-overlays-more must exist");
+    let (bounds, pad_x) = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(btn_id, |w| {
+            let b = w.as_any().downcast_ref::<eui::Button>().unwrap();
+            (eui::Widget::bounds(b), b.style().padding.x)
+        })
+        .unwrap();
+    assert!(pad_x >= 14.0, "侧栏长标题按钮应保留足够左右留白，实际 pad_x={pad_x}");
+    assert!(
+        bounds.width() > 100.0 && bounds.width() <= 264.0,
+        "侧栏按钮宽度应在侧栏容器范围内：{bounds:?}"
+    );
+}
+
+#[test]
+fn viewport_tools_page_shows_checkerboard_guides_and_live_hud_status() {
+    let mut studio = EuiStudio::new();
+    let size = Vec2::new(1440.0, 900.0);
+    assert!(studio.navigate_to_route("editor-components/viewport-tools"));
+    for _ in 0..3 {
+        let _ = EuiApplication::update(&mut studio, &eui::UiInputFrame::default(), size);
+    }
+
+    let vp_id = studio
+        .declarative()
+        .output()
+        .id("demo-image-viewport")
+        .expect("demo-image-viewport must exist");
+    let (checkerboard, has_bg, guide_count) = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(vp_id, |w| {
+            let vp = w
+                .as_any()
+                .downcast_ref::<eui_components::ImageViewport>()
+                .unwrap();
+            (vp.checkerboard(), vp.background().is_some(), vp.guides().len())
+        })
+        .unwrap();
+    assert!(checkerboard, "空视口应启用棋盘格底纹");
+    assert!(has_bg, "空视口应配置主题背景回退");
+    assert!(guide_count >= 4, "空视口应显示三分线/中心参考引导线");
+    assert!(
+        studio
+            .declarative()
+            .output()
+            .id("demo-viewport-empty-hud")
+            .is_some(),
+        "视口应包含空场景说明 HUD"
+    );
+
+    assert!(studio.handle_command("demo:vp:rotate"));
+    assert!(studio.handle_command("demo:vp:render"));
+    assert_eq!(
+        studio.declarative().view_model().get("demo.viewport.hud_status"),
+        Some(&UiValue::Text("当前工具：旋转 Gizmo (E) · 已渲染 1 帧".into()))
+    );
+}

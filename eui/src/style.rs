@@ -6,7 +6,7 @@ use thiserror::Error;
 use crate::{
     font::{FontRole, FontWeight},
     frame::{Margin, Shadow},
-    motion::MotionTheme,
+    motion::{MotionPreset, MotionTheme},
 };
 
 /// 完整 EUI 主题的高层配色模式。
@@ -339,6 +339,12 @@ impl ThemeDefinition {
         self
     }
 
+    /// 切换主题动效预设（Tool / Expressive / Reduced）。
+    pub fn with_motion_preset(mut self, preset: MotionPreset) -> Self {
+        self.motion = self.motion.with_preset(preset);
+        self
+    }
+
     /// 切换密度并同步替换共享尺寸令牌。
     pub fn with_density(mut self, density: ThemeDensity) -> Self {
         self.density = density;
@@ -411,6 +417,12 @@ impl Theme {
     /// 返回修改了减少动画偏好的主题副本；安装到 Scene 后才影响运行控件。
     pub fn with_reduced_motion(mut self, reduced_motion: bool) -> Self {
         self.motion = self.motion.with_reduced_motion(reduced_motion);
+        self
+    }
+
+    /// 返回切换了动效预设的主题副本；安装到 Scene 后支持运行时热切换，不重建 GPU 管线。
+    pub fn with_motion_preset(mut self, preset: MotionPreset) -> Self {
+        self.motion = self.motion.with_preset(preset);
         self
     }
 

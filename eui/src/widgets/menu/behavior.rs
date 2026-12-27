@@ -24,7 +24,9 @@ impl Menu {
             rows: Vec::new(),
             selected_key: None,
             hovered_key: None,
+            last_hovered_key: None,
             pressed_key: None,
+            hover_motion: InteractionMotion::default(),
             pointer_down: false,
             selectable: true,
             horizontal_popup_owner: None,
@@ -38,6 +40,40 @@ impl Menu {
             dirty: true,
             layout_dirty: true,
         }
+    }
+
+    pub(crate) fn advance_motion(&mut self, delta_seconds: f32, theme: MotionTheme) -> bool {
+        let hovered_enabled = self.hovered_key.as_deref().is_some_and(|key| {
+            self.rows
+                .iter()
+                .any(|row| row.enabled && row.key.as_deref() == Some(key))
+        });
+        let active_hovered = if hovered_enabled {
+            self.hovered_key.as_deref()
+        } else {
+            None
+        };
+        if active_hovered.is_some() && active_hovered != self.last_hovered_key.as_deref() {
+            self.last_hovered_key = active_hovered.map(str::to_owned);
+            self.hover_motion.snap_to(false, false, false);
+        }
+        let mut changed = self.hover_motion.update(
+            active_hovered.is_some(),
+            self.pressed_key.is_some(),
+            false,
+            delta_seconds,
+            theme,
+        );
+        if active_hovered.is_none() && self.hover_motion.hover() <= f32::EPSILON {
+            self.last_hovered_key = None;
+        }
+        if let Some(popup) = &mut self.horizontal_popup {
+            changed |= popup.advance_motion(delta_seconds, theme);
+        }
+        if changed {
+            self.dirty = true;
+        }
+        changed
     }
 
     /// 设置动作激活时的焦点策略；Preserve 保留编辑焦点，打开的水平子菜单可独立接管键盘、文本、IME 与剪贴板命令。

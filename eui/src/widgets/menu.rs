@@ -20,6 +20,7 @@ use super::{
     },
 };
 use crate::{
+    motion::{InteractionMotion, MotionTheme},
     IconRef, IconRequestCollector,
     renderer::{Renderer, StrokeStyle},
     style::Theme,
@@ -288,7 +289,9 @@ pub struct Menu {
     rows: Vec<MenuRow>,
     selected_key: Option<String>,
     hovered_key: Option<String>,
+    last_hovered_key: Option<String>,
     pressed_key: Option<String>,
+    hover_motion: InteractionMotion,
     pointer_down: bool,
     selectable: bool,
     horizontal_popup_owner: Option<String>,

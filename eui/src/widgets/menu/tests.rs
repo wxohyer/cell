@@ -370,3 +370,34 @@ fn scene_routes_horizontal_popup_leaf_back_to_the_menu_command_source() {
             && action.value == UiActionValue::Text("file.open".into())
     }));
 }
+
+#[test]
+fn menu_hover_animates_via_interaction_motion_and_sleeps() {
+    let mut menu = sample_menu();
+    menu.layout(Vec2::ZERO, Vec2::new(200.0, 120.0));
+    let row_center = (menu.rows[0].bounds.min + menu.rows[0].bounds.max) * 0.5;
+
+    let _ = menu.update_interaction(EventState {
+        pointer: Some(PointerState {
+            position: row_center,
+            pressed: false,
+            released: false,
+        }),
+        ..EventState::default()
+    });
+    menu.advance_motion(0.0, MotionTheme::default());
+    assert!(menu.widget_policy().needs_frame);
+
+    assert!(menu.advance_motion(0.05, MotionTheme::default()));
+    assert!(menu.hover_motion.hover() > 0.0 && menu.hover_motion.hover() < 1.0);
+
+    menu.advance_motion(0.2, MotionTheme::default());
+    assert_eq!(menu.hover_motion.hover(), 1.0);
+    assert!(!menu.widget_policy().needs_frame);
+
+    // 减少动效瞬切且不常驻重绘
+    let _ = menu.update_interaction(EventState::default());
+    menu.advance_motion(0.0, MotionTheme::reduced());
+    assert_eq!(menu.hover_motion.hover(), 0.0);
+    assert!(!menu.widget_policy().needs_frame);
+}

@@ -1216,4 +1216,52 @@ mod tests {
         custom.apply_theme(&Theme::light());
         assert_eq!(custom.style().background, Color32::from_rgb(255, 0, 255));
     }
+
+    #[test]
+    fn drawer_expressive_preset_uses_spring_and_clears_animations_active_when_settled() {
+        let mut root = Panel::new();
+        let mut drawer = Drawer::new(Box::new(Button::new("Inside")));
+        let drawer_id = drawer.id();
+        let _ = drawer.set_open(false);
+        root.push(drawer);
+
+        let mut scene = UiScene::new(root);
+        scene
+            .set_theme(Theme::dark().with_motion_preset(crate::MotionPreset::Expressive))
+            .unwrap();
+        let size = Vec2::new(640.0, 400.0);
+        let initial = scene.update(size, UiInput::default());
+        assert!(!initial.animations_active);
+
+        let _ = scene
+            .widget_mut(drawer_id)
+            .and_then(|widget| widget.as_any_mut().downcast_mut::<Drawer>())
+            .unwrap()
+            .set_open(true);
+        assert!(scene.needs_frame());
+
+        let mut frame = scene.update(
+            size,
+            UiInput {
+                delta_seconds: 1.0 / 60.0,
+                ..UiInput::default()
+            },
+        );
+        assert!(frame.animations_active);
+
+        let mut steps = 0;
+        while frame.animations_active {
+            frame = scene.update(
+                size,
+                UiInput {
+                    delta_seconds: 1.0 / 60.0,
+                    ..UiInput::default()
+                },
+            );
+            steps += 1;
+            assert!(steps < 300, "drawer expressive spring should settle");
+        }
+        assert!(!scene.needs_frame());
+        assert!(!frame.animations_active);
+    }
 }

@@ -684,7 +684,7 @@ impl SegmentedControl {
         let (Some(from), Some(to)) = (self.indicator_from, self.indicator_target) else {
             return self.target_indicator_bounds();
         };
-        let t = self.selection_motion.value().clamp(0., 1.);
+        let t = self.selection_motion.value();
         Some(Rect::from_min_max(
             lerp_vec2(from.min, to.min, t),
             lerp_vec2(from.max, to.max, t),

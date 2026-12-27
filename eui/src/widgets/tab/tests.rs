@@ -404,4 +404,60 @@ mod tests {
             tabs.style().bar_background
         );
     }
+
+    #[test]
+    fn tab_hover_animates_via_interaction_motion_and_sleeps() {
+        let mut tabs = TabView::new();
+        let mut p1 = TabPage::new("One", Label::new("1"));
+        p1.set_closable(true);
+        let p2 = TabPage::new("Two", Label::new("2"));
+        tabs.push_page(p1);
+        tabs.push_page(p2);
+        tabs.layout(Vec2::ZERO, Vec2::new(320.0, 160.0));
+
+        let second_center = (tabs.layouts[1].bounds.min + tabs.layouts[1].bounds.max) * 0.5;
+        tabs.apply_event_state_impl(
+            EventState {
+                pointer: Some(crate::widgets::PointerState {
+                    position: second_center,
+                    pressed: false,
+                    released: false,
+                }),
+                ..EventState::default()
+            },
+            0.0,
+            MotionTheme::default(),
+        );
+        assert_eq!(tabs.hovered_tab, Some(1));
+        assert!(tabs.widget_policy().needs_frame);
+        assert!(tabs.advance_motion(0.05, MotionTheme::default()));
+        assert!(tabs.hover_motion.hover() > 0.0 && tabs.hover_motion.hover() < 1.0);
+
+        tabs.advance_motion(0.2, MotionTheme::default());
+        assert_eq!(tabs.hover_motion.hover(), 1.0);
+        assert!(!tabs.widget_policy().needs_frame);
+
+        // 离开后平滑淡出并休眠
+        tabs.apply_event_state_impl(EventState::default(), 0.0, MotionTheme::default());
+        assert!(tabs.widget_policy().needs_frame);
+        tabs.advance_motion(0.3, MotionTheme::default());
+        assert_eq!(tabs.hover_motion.hover(), 0.0);
+        assert!(!tabs.widget_policy().needs_frame);
+
+        // Reduced 预设立即瞬切且不常驻重绘
+        tabs.apply_event_state_impl(
+            EventState {
+                pointer: Some(crate::widgets::PointerState {
+                    position: second_center,
+                    pressed: false,
+                    released: false,
+                }),
+                ..EventState::default()
+            },
+            0.0,
+            MotionTheme::reduced(),
+        );
+        assert_eq!(tabs.hover_motion.hover(), 1.0);
+        assert!(!tabs.widget_policy().needs_frame);
+    }
 }

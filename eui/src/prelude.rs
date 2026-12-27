@@ -17,7 +17,7 @@ pub use crate::font::{
 pub use crate::frame::{
     Frame, FrameBrush, FrameRects, FrameRole, Margin, NineSliceBrush, SdfBrush, SdfGlow, Shadow,
 };
-pub use crate::motion::{InteractionMotion, MotionTheme, TransitionSpec};
+pub use crate::motion::{InteractionMotion, MotionCurve, MotionPreset, MotionTheme, TransitionSpec};
 pub use crate::renderer::{Renderer, StrokeStyle};
 pub use crate::runtime::UiRuntime;
 pub use crate::style::{

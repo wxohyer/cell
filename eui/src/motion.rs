@@ -1,6 +1,6 @@
 //! 由工作区 `animation` crate 驱动的共享交互动画。
 
-use animation::{Easing, Transition};
+use animation::{Easing, SpringSpec, SpringState, Transition};
 
 /// 单次视觉状态过渡的时长和曲线。
 #[derive(Clone, Copy, Debug)]
@@ -19,11 +19,37 @@ impl TransitionSpec {
     }
 }
 
+/// 统一动效曲线描述：支持传统时间缓动或物理阻尼弹簧，零堆分配。
+#[derive(Clone, Copy, Debug)]
+pub enum MotionCurve {
+    Easing(TransitionSpec),
+    Spring(SpringSpec),
+}
+
+/// 主题级动效风格预设。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MotionPreset {
+    /// 利落工具风（默认）：全部通道采用无过冲 `CubicOut`。
+    #[default]
+    Tool,
+    /// 灵动弹簧风：Spatial 通道（指示条、抽屉、折叠面板）采用微弹性弹簧，Effects 通道保持无过冲 `CubicOut`。
+    Expressive,
+    /// 减少动效：所有通道瞬切到目标并立即休眠。
+    Reduced,
+}
+
+/// Expressive 预设下选中指示条（如 SegmentedControl）的弹簧参数（$\zeta \approx 0.78$）。
+pub const EXPRESSIVE_SELECTION_SPRING: SpringSpec = SpringSpec::new(420.0, 32.0, 1.0);
+
+/// Expressive 预设下浮层与面板展开（如 Drawer / Collapse）的弹簧参数（$\zeta \approx 0.81$）。
+pub const EXPRESSIVE_OVERLAY_SPRING: SpringSpec = SpringSpec::new(320.0, 29.0, 1.0);
+
 /// 交互控件共享的主题级动画时间参数。
 #[derive(Clone, Copy, Debug)]
 pub struct MotionTheme {
     pub enabled: bool,
     pub reduced_motion: bool,
+    pub preset: MotionPreset,
     pub hover_in: TransitionSpec,
     pub hover_out: TransitionSpec,
     pub press_in: TransitionSpec,
@@ -32,20 +58,90 @@ pub struct MotionTheme {
     pub focus_out: TransitionSpec,
     pub selection: TransitionSpec,
     pub overlay: TransitionSpec,
+    /// 选中指示条等空间位移通道曲线（`Tool` 为 `Easing`，`Expressive` 为 `Spring`）。
+    pub selection_spatial: MotionCurve,
+    /// 抽屉、折叠面板等空间展开通道曲线（`Tool` 为 `Easing`，`Expressive` 为 `Spring`）。
+    pub overlay_spatial: MotionCurve,
 }
 
 impl MotionTheme {
+    /// 利落工具风默认参数（向后兼容既有全部默认时长与 `CubicOut` 曲线）。
+    pub fn tool() -> Self {
+        let selection = TransitionSpec::new(0.16, Easing::CubicOut);
+        let overlay = TransitionSpec::new(0.18, Easing::CubicOut);
+        Self {
+            enabled: true,
+            reduced_motion: false,
+            preset: MotionPreset::Tool,
+            hover_in: TransitionSpec::new(0.10, Easing::CubicOut),
+            hover_out: TransitionSpec::new(0.14, Easing::CubicOut),
+            press_in: TransitionSpec::new(0.06, Easing::CubicOut),
+            press_out: TransitionSpec::new(0.12, Easing::CubicOut),
+            focus_in: TransitionSpec::new(0.12, Easing::CubicOut),
+            focus_out: TransitionSpec::new(0.12, Easing::CubicOut),
+            selection,
+            overlay,
+            selection_spatial: MotionCurve::Easing(selection),
+            overlay_spatial: MotionCurve::Easing(overlay),
+        }
+    }
+
+    /// 灵动弹簧风：仅 Spatial 通道启用微弹性阻尼弹簧，颜色/透明度类 Effects 通道保持无过冲 `CubicOut`。
+    pub fn expressive() -> Self {
+        Self {
+            preset: MotionPreset::Expressive,
+            selection_spatial: MotionCurve::Spring(EXPRESSIVE_SELECTION_SPRING),
+            overlay_spatial: MotionCurve::Spring(EXPRESSIVE_OVERLAY_SPRING),
+            ..Self::tool()
+        }
+    }
+
+    /// 减少动效预设：等价于 `reduced_motion = true` 的瞬切语义。
+    pub fn reduced() -> Self {
+        Self {
+            preset: MotionPreset::Reduced,
+            reduced_motion: true,
+            ..Self::tool()
+        }
+    }
+
+    /// 按预设构建完整 `MotionTheme`。
+    pub fn from_preset(preset: MotionPreset) -> Self {
+        match preset {
+            MotionPreset::Tool => Self::tool(),
+            MotionPreset::Expressive => Self::expressive(),
+            MotionPreset::Reduced => Self::reduced(),
+        }
+    }
+
+    /// 切换动效预设，保留当前 `enabled` 开关。
+    pub fn with_preset(self, preset: MotionPreset) -> Self {
+        let mut next = Self::from_preset(preset);
+        next.enabled = self.enabled;
+        next
+    }
+
     pub fn disabled() -> Self {
         Self {
             enabled: false,
             reduced_motion: true,
-            ..Self::default()
+            preset: MotionPreset::Reduced,
+            ..Self::tool()
         }
     }
 
     pub fn with_reduced_motion(mut self, reduced_motion: bool) -> Self {
         self.reduced_motion = reduced_motion;
+        if reduced_motion {
+            self.preset = MotionPreset::Reduced;
+        } else if self.preset == MotionPreset::Reduced {
+            self.preset = MotionPreset::Tool;
+        }
         self
+    }
+
+    fn is_reduced(self) -> bool {
+        !self.enabled || self.reduced_motion
     }
 
     fn spec(self, active: bool, enter: TransitionSpec, exit: TransitionSpec) -> TransitionSpec {
@@ -59,22 +155,111 @@ impl MotionTheme {
             easing: spec.easing,
         }
     }
+
+    fn selection_spatial_curve(self) -> MotionCurve {
+        match self.selection_spatial {
+            MotionCurve::Spring(spring) => MotionCurve::Spring(spring),
+            // 保留调用方通过 `MotionTheme { selection: custom, ..theme }` 覆写缓动时长的兼容性。
+            MotionCurve::Easing(_) => MotionCurve::Easing(self.selection),
+        }
+    }
+
+    fn overlay_spatial_curve(self) -> MotionCurve {
+        match self.overlay_spatial {
+            MotionCurve::Spring(spring) => MotionCurve::Spring(spring),
+            MotionCurve::Easing(_) => MotionCurve::Easing(self.overlay),
+        }
+    }
 }
 
 impl Default for MotionTheme {
     fn default() -> Self {
+        Self::tool()
+    }
+}
+
+/// 零堆分配的标量通道：支持在 `Easing` 与 `Spring` 间运行时热切换且不产生跳变。
+#[derive(Clone, Copy, Debug)]
+struct ScalarChannel {
+    transition: Transition<f32>,
+    spring: SpringState,
+    target: f32,
+    active: bool,
+    using_spring: bool,
+}
+
+impl Default for ScalarChannel {
+    fn default() -> Self {
         Self {
-            enabled: true,
-            reduced_motion: false,
-            hover_in: TransitionSpec::new(0.10, Easing::CubicOut),
-            hover_out: TransitionSpec::new(0.14, Easing::CubicOut),
-            press_in: TransitionSpec::new(0.06, Easing::CubicOut),
-            press_out: TransitionSpec::new(0.12, Easing::CubicOut),
-            focus_in: TransitionSpec::new(0.12, Easing::CubicOut),
-            focus_out: TransitionSpec::new(0.12, Easing::CubicOut),
-            selection: TransitionSpec::new(0.16, Easing::CubicOut),
-            overlay: TransitionSpec::new(0.18, Easing::CubicOut),
+            transition: Transition::new(0.0),
+            spring: SpringState::new(0.0),
+            target: 0.0,
+            active: false,
+            using_spring: false,
         }
+    }
+}
+
+impl ScalarChannel {
+    fn value(&self) -> f32 {
+        if self.using_spring {
+            self.spring.value
+        } else {
+            self.transition.value()
+        }
+    }
+
+    fn velocity(&self) -> f32 {
+        if self.using_spring {
+            self.spring.velocity
+        } else {
+            0.0
+        }
+    }
+
+    fn target(&self) -> f32 {
+        self.target
+    }
+
+    fn is_active(&self) -> bool {
+        self.active
+    }
+
+    fn snap_to(&mut self, value: f32) {
+        self.transition.snap_to(value);
+        self.spring.snap_to(value);
+        self.target = value;
+        self.active = false;
+    }
+
+    fn update(&mut self, target: f32, delta_seconds: f32, curve: MotionCurve, reduced: bool) -> bool {
+        let before = self.value();
+        self.target = target;
+        if reduced {
+            self.snap_to(target);
+            return before != self.value();
+        }
+        match curve {
+            MotionCurve::Easing(spec) => {
+                if self.using_spring {
+                    self.transition.snap_to(self.spring.value);
+                    self.using_spring = false;
+                }
+                self.transition.retarget(target, spec.duration, spec.easing);
+                self.transition.advance(delta_seconds);
+                self.spring.snap_to(self.transition.value());
+                self.active = self.transition.is_active();
+            }
+            MotionCurve::Spring(spec) => {
+                if !self.using_spring {
+                    self.spring.snap_to(self.transition.value());
+                    self.using_spring = true;
+                }
+                self.active = self.spring.step(target, delta_seconds, spec, false);
+                self.transition.snap_to(self.spring.value);
+            }
+        }
+        before != self.value()
     }
 }
 
@@ -96,41 +281,46 @@ pub struct SelectionMotion {
 /// 例如分段选择和页签。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SelectionPositionMotion {
-    value: Transition<f32>,
+    channel: ScalarChannel,
 }
 
 /// 抽屉、面板和其他浮层表面使用的可反向 0..1 通道。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct OverlayMotion {
-    value: Transition<f32>,
+    channel: ScalarChannel,
 }
 
 impl OverlayMotion {
     pub fn value(&self) -> f32 {
-        self.value.value()
+        self.channel.value()
+    }
+
+    pub fn velocity(&self) -> f32 {
+        self.channel.velocity()
     }
 
     pub fn is_active(&self) -> bool {
-        self.value.is_active()
+        self.channel.is_active()
     }
 
     /// 通道是否还需要帧来观察或达到请求的可见状态。
     /// 场景生成帧摘要后，外部应用仍可能修改控件目标；
     /// 目标不匹配使宿主保持唤醒，直到下一次场景更新重新定向过渡。
     pub fn needs_update(&self, visible: bool) -> bool {
-        self.is_active() || self.value.target() != progress_target(visible)
+        self.is_active() || self.channel.target() != progress_target(visible)
     }
 
     pub fn update(&mut self, visible: bool, delta_seconds: f32, theme: MotionTheme) -> bool {
-        let before = self.value();
-        let spec = theme.spec(visible, theme.overlay, theme.overlay);
-        retarget(&mut self.value, visible, spec);
-        self.value.advance(delta_seconds);
-        before != self.value()
+        self.channel.update(
+            progress_target(visible),
+            delta_seconds,
+            theme.overlay_spatial_curve(),
+            theme.is_reduced(),
+        )
     }
 
     pub fn snap_to(&mut self, visible: bool) {
-        self.value.snap_to(progress_target(visible));
+        self.channel.snap_to(progress_target(visible));
     }
 }
 
@@ -158,23 +348,32 @@ impl SelectionMotion {
 
 impl SelectionPositionMotion {
     pub fn value(&self) -> f32 {
-        self.value.value()
+        self.channel.value()
+    }
+
+    pub fn velocity(&self) -> f32 {
+        self.channel.velocity()
     }
 
     pub fn is_active(&self) -> bool {
-        self.value.is_active()
+        self.channel.is_active()
+    }
+
+    pub fn needs_update(&self, target: f32) -> bool {
+        self.is_active() || self.channel.target() != target
     }
 
     pub fn update(&mut self, target: f32, delta_seconds: f32, theme: MotionTheme) -> bool {
-        let before = self.value();
-        let spec = theme.spec(true, theme.selection, theme.selection);
-        self.value.retarget(target, spec.duration, spec.easing);
-        self.value.advance(delta_seconds);
-        before != self.value()
+        self.channel.update(
+            target,
+            delta_seconds,
+            theme.selection_spatial_curve(),
+            theme.is_reduced(),
+        )
     }
 
     pub fn snap_to(&mut self, target: f32) {
-        self.value.snap_to(target);
+        self.channel.snap_to(target);
     }
 }
 
@@ -305,5 +504,88 @@ mod tests {
         motion.update(1.0, 0.16, MotionTheme::default());
         assert_eq!(motion.value(), 1.0);
         assert!(!motion.is_active());
+    }
+
+    #[test]
+    fn motion_presets_preserve_tool_defaults_and_enable_spring_in_expressive() {
+        let tool = MotionTheme::default();
+        assert_eq!(tool.preset, MotionPreset::Tool);
+        assert!(!tool.reduced_motion);
+        assert!(matches!(tool.selection_spatial, MotionCurve::Easing(_)));
+        assert!(matches!(tool.overlay_spatial, MotionCurve::Easing(_)));
+        assert_eq!(tool.hover_in.duration, 0.10);
+        assert_eq!(tool.hover_out.duration, 0.14);
+        assert_eq!(tool.press_in.duration, 0.06);
+        assert_eq!(tool.press_out.duration, 0.12);
+        assert_eq!(tool.focus_in.duration, 0.12);
+        assert_eq!(tool.selection.duration, 0.16);
+        assert_eq!(tool.overlay.duration, 0.18);
+
+        let expressive = MotionTheme::from_preset(MotionPreset::Expressive);
+        assert_eq!(expressive.preset, MotionPreset::Expressive);
+        assert!(!expressive.reduced_motion);
+        assert!(matches!(expressive.selection_spatial, MotionCurve::Spring(_)));
+        assert!(matches!(expressive.overlay_spatial, MotionCurve::Spring(_)));
+        // 阻尼比位于 0.75..=0.85 微弹性区间
+        let sel_zeta = EXPRESSIVE_SELECTION_SPRING.damping_ratio();
+        let ovl_zeta = EXPRESSIVE_OVERLAY_SPRING.damping_ratio();
+        assert!((0.75..=0.85).contains(&sel_zeta), "sel_zeta={sel_zeta}");
+        assert!((0.75..=0.85).contains(&ovl_zeta), "ovl_zeta={ovl_zeta}");
+
+        let reduced = MotionTheme::from_preset(MotionPreset::Reduced);
+        assert_eq!(reduced.preset, MotionPreset::Reduced);
+        assert!(reduced.reduced_motion);
+    }
+
+    #[test]
+    fn expressive_spatial_channels_use_spring_preserve_velocity_and_settle() {
+        let expressive = MotionTheme::expressive();
+        let mut overlay = OverlayMotion::default();
+        assert!(overlay.needs_update(true));
+
+        for _ in 0..5 {
+            assert!(overlay.update(true, 1.0 / 60.0, expressive));
+        }
+        let val_before_turn = overlay.value();
+        let vel_before_turn = overlay.velocity();
+        assert!(vel_before_turn > 0.0);
+
+        // 中途反向折返：速度继承连续，不瞬跳
+        assert!(overlay.update(false, 0.002, expressive));
+        assert!(overlay.value() > val_before_turn);
+        assert!(overlay.velocity() < vel_before_turn);
+
+        // 持续推进后收敛并休眠
+        let mut steps = 0;
+        while overlay.is_active() {
+            overlay.update(false, 1.0 / 60.0, expressive);
+            steps += 1;
+            assert!(steps < 300);
+        }
+        assert_eq!(overlay.value(), 0.0);
+        assert_eq!(overlay.velocity(), 0.0);
+        assert!(!overlay.needs_update(false));
+
+        // Reduced 预设下立即瞬切
+        let reduced = MotionTheme::reduced();
+        assert!(overlay.update(true, 0.0, reduced));
+        assert_eq!(overlay.value(), 1.0);
+        assert!(!overlay.is_active());
+    }
+
+    #[test]
+    fn hot_switching_preset_mid_flight_preserves_sample_without_jump() {
+        let mut pos = SelectionPositionMotion::default();
+        assert!(pos.update(1.0, 0.05, MotionTheme::expressive()));
+        let mid_spring = pos.value();
+        assert!(mid_spring > 0.0 && mid_spring < 1.0);
+
+        // 运行时热切回 Tool 预设，当前值保持连续
+        pos.update(1.0, 0.0, MotionTheme::tool());
+        assert_eq!(pos.value(), mid_spring);
+        assert!(pos.is_active());
+        pos.update(1.0, 0.20, MotionTheme::tool());
+        assert_eq!(pos.value(), 1.0);
+        assert!(!pos.is_active());
     }
 }

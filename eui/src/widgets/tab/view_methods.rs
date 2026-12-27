@@ -41,9 +41,13 @@ impl TabView {
             content_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             layouts: Vec::new(),
             hovered_tab: None,
+            last_hovered_tab: None,
             pressed_tab: None,
             hovered_close: None,
+            last_hovered_close: None,
             pressed_close: None,
+            hover_motion: InteractionMotion::default(),
+            close_hover_motion: InteractionMotion::default(),
             theme_managed,
             declarative_managed: false,
             dirty: true,
@@ -517,13 +521,57 @@ impl TabView {
 }
 
 impl TabView {
+    pub(crate) fn advance_motion(&mut self, delta_seconds: f32, theme: MotionTheme) -> bool {
+        let hovered_tab = self
+            .hovered_tab
+            .filter(|&idx| self.enabled && self.active != Some(idx) && self.pages.get(idx).is_some_and(|p| p.enabled));
+        if hovered_tab.is_some() && hovered_tab != self.last_hovered_tab {
+            self.last_hovered_tab = hovered_tab;
+            self.hover_motion.snap_to(false, false, self.focus_visible);
+        }
+        let tab_changed = self.hover_motion.update(
+            hovered_tab.is_some(),
+            self.pressed_tab.is_some(),
+            self.enabled && self.focus_visible && self.focused,
+            delta_seconds,
+            theme,
+        );
+        if hovered_tab.is_none() && self.hover_motion.hover() <= f32::EPSILON {
+            self.last_hovered_tab = None;
+        }
+
+        let hovered_close = self.hovered_close.filter(|_| self.enabled);
+        if hovered_close.is_some() && hovered_close != self.last_hovered_close {
+            self.last_hovered_close = hovered_close;
+            self.close_hover_motion.snap_to(false, false, false);
+        }
+        let close_changed = self.close_hover_motion.update(
+            hovered_close.is_some(),
+            self.pressed_close.is_some(),
+            false,
+            delta_seconds,
+            theme,
+        );
+        if hovered_close.is_none() && self.close_hover_motion.hover() <= f32::EPSILON {
+            self.last_hovered_close = None;
+        }
+
+        if tab_changed || close_changed {
+            self.dirty = true;
+            true
+        } else {
+            false
+        }
+    }
+
     pub(super) fn apply_event_state_impl(
         &mut self,
         interaction: EventState,
-        _delta_seconds: f32,
-        _motion_theme: MotionTheme,
+        delta_seconds: f32,
+        motion_theme: MotionTheme,
     ) -> WidgetUpdate {
         let event = TabView::update_interaction(self, interaction);
+        self.advance_motion(delta_seconds, motion_theme);
         let mut output = self.event_update(event);
         output.layout_requested |= self.layout_dirty;
         output

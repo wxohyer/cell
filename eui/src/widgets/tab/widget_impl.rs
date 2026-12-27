@@ -9,6 +9,12 @@ impl Widget for TabView {
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if let UiEventKind::Frame { delta_seconds } = &event.kind {
+            if self.advance_motion(*delta_seconds, ctx.motion_theme()) {
+                ctx.request_paint();
+            }
+            return;
+        }
         if matches!(&event.kind, UiEventKind::Pointer(pointer) if pointer.kind == PointerEventKind::Cancel)
         {
             self.reset_transient_tab_state();
@@ -390,9 +396,26 @@ impl Widget for TabView {
             if self.active == Some(index) {
                 color = self.style.active_tab_color;
                 text_color = self.style.active_text_color;
-            } else if self.hovered_tab == Some(index) {
-                color = self.style.hover_tab_color;
-                text_color = self.style.hover_text_color;
+            } else {
+                let hover_t = if self.hovered_tab == Some(index)
+                    || (self.hovered_tab.is_none() && self.last_hovered_tab == Some(index))
+                {
+                    self.hover_motion.hover()
+                } else {
+                    0.0
+                };
+                if hover_t > 0.0 {
+                    color = super::super::visual::lerp_color(
+                        self.style.inactive_tab_color,
+                        self.style.hover_tab_color,
+                        hover_t,
+                    );
+                    text_color = super::super::visual::lerp_color(
+                        self.style.inactive_text_color,
+                        self.style.hover_text_color,
+                        hover_t,
+                    );
+                }
             }
 
             if !self.enabled || !page.enabled {
@@ -471,14 +494,31 @@ impl Widget for TabView {
                         Some(self.style.close_pressed_background),
                         None,
                     );
-                } else if self.hovered_close == Some(index) {
-                    icon_color = self.style.close_icon_hover_color;
-                    renderer.draw_rounded_rect(
-                        close_rect,
-                        CornerRadii::same(self.style.close_corner_radius.max(0.0)),
-                        Some(self.style.close_hover_background),
-                        None,
-                    );
+                } else {
+                    let close_hover_t = if self.hovered_close == Some(index)
+                        || (self.hovered_close.is_none() && self.last_hovered_close == Some(index))
+                    {
+                        self.close_hover_motion.hover()
+                    } else {
+                        0.0
+                    };
+                    if close_hover_t > 0.0 {
+                        icon_color = super::super::visual::lerp_color(
+                            self.style.close_icon_color,
+                            self.style.close_icon_hover_color,
+                            close_hover_t,
+                        );
+                        renderer.draw_rounded_rect(
+                            close_rect,
+                            CornerRadii::same(self.style.close_corner_radius.max(0.0)),
+                            Some(super::super::visual::lerp_color(
+                                Color32::from_rgba_unmultiplied(0, 0, 0, 0),
+                                self.style.close_hover_background,
+                                close_hover_t,
+                            )),
+                            None,
+                        );
+                    }
                 }
                 let stroke = StrokeStyle::new(icon_color, self.style.close_icon_thickness);
                 let icon_inset = close_rect.width().min(close_rect.height()) * 0.3;
@@ -562,6 +602,7 @@ impl Widget for TabView {
                 crate::widgets::widget::FocusPolicy::None
             },
             enabled: self.enabled,
+            needs_frame: self.hover_motion.is_active() || self.close_hover_motion.is_active(),
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
     }

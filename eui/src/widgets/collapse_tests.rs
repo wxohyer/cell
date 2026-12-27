@@ -722,3 +722,34 @@ fn child_popup_over_header_does_not_toggle_group() {
     );
     assert!(!actions.iter().any(|a| a.source == group_id), "{actions:?}");
 }
+
+#[test]
+fn collapse_expressive_preset_uses_spring_reports_needs_frame_and_settles() {
+    let mut collapse = Collapse::new();
+    collapse.items.push(CollapseItem::new("a", "Section A", Label::new("Body A")));
+    assert!(!collapse.widget_policy().needs_frame);
+
+    collapse.set_active_keys(["a"]);
+    assert!(collapse.widget_policy().needs_frame);
+
+    let expressive = MotionTheme::expressive();
+    let mut saw_progress = false;
+    for _ in 0..5 {
+        if collapse.advance_motion(1.0 / 60.0, expressive) {
+            saw_progress = true;
+        }
+    }
+    assert!(saw_progress);
+    assert!(collapse.items[0].motion.velocity() > 0.0);
+    assert!(collapse.widget_policy().needs_frame);
+
+    // 持续推进后收敛并休眠
+    let mut steps = 0;
+    while collapse.widget_policy().needs_frame {
+        collapse.advance_motion(1.0 / 60.0, expressive);
+        steps += 1;
+        assert!(steps < 300, "collapse spring should settle");
+    }
+    assert_eq!(collapse.items[0].motion.value(), 1.0);
+    assert!(!collapse.widget_policy().needs_frame);
+}

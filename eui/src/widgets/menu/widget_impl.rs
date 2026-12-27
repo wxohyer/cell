@@ -10,6 +10,12 @@ impl Widget for Menu {
         event: &super::super::widget::UiEvent,
     ) {
         use super::super::widget::{UiEventKind, UiEventPhase};
+        if let UiEventKind::Frame { delta_seconds } = &event.kind {
+            if self.advance_motion(*delta_seconds, ctx.motion_theme()) {
+                ctx.request_paint();
+            }
+            return;
+        }
         if ctx.phase() != UiEventPhase::Target {
             return;
         }
@@ -47,6 +53,7 @@ impl Widget for Menu {
             EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
         {
             let event = Menu::update_interaction(self, interaction);
+            self.advance_motion(0.0, ctx.motion_theme());
             let output = self.event_update(event);
             ctx.apply_widget_update(output);
         }
@@ -124,10 +131,23 @@ impl Widget for Menu {
             let key = row.key.as_deref();
             let selected = key.is_some() && key == self.selected_key.as_deref();
             let hovered = key.is_some() && key == self.hovered_key.as_deref() && row.enabled;
+            let fading_hover = self.hovered_key.is_none()
+                && key.is_some()
+                && key == self.last_hovered_key.as_deref()
+                && row.enabled;
+            let hover_t = if hovered || fading_hover {
+                self.hover_motion.hover()
+            } else {
+                0.0
+            };
             let fill = if selected {
                 Some(self.style.selected_background)
-            } else if hovered {
-                Some(self.style.hover_background)
+            } else if hover_t > 0.0 {
+                Some(super::super::visual::lerp_color(
+                    Color32::from_rgba_unmultiplied(0, 0, 0, 0),
+                    self.style.hover_background,
+                    hover_t,
+                ))
             } else {
                 None
             };
@@ -145,15 +165,23 @@ impl Widget for Menu {
             } else if !row.enabled {
                 self.style.disabled_text_color
             } else if row.danger {
-                if hovered {
-                    self.style.danger_hover_color
+                if hover_t > 0.0 {
+                    super::super::visual::lerp_color(
+                        self.style.danger_text_color,
+                        self.style.danger_hover_color,
+                        hover_t,
+                    )
                 } else {
                     self.style.danger_text_color
                 }
             } else if selected {
                 self.style.selected_text_color
-            } else if hovered {
-                self.style.hover_text_color
+            } else if hover_t > 0.0 {
+                super::super::visual::lerp_color(
+                    self.style.text_color,
+                    self.style.hover_text_color,
+                    hover_t,
+                )
             } else {
                 self.style.text_color
             };
@@ -234,6 +262,11 @@ impl Widget for Menu {
             layout_support: crate::layout::LayoutSupport::Slot,
             focus_policy: crate::widgets::widget::FocusPolicy::Strong,
             activation_focus_policy: self.activation_focus_policy,
+            needs_frame: self.hover_motion.is_active()
+                || self
+                    .horizontal_popup
+                    .as_ref()
+                    .is_some_and(|popup| popup.hover_motion.is_active()),
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
     }

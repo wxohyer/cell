@@ -14,5 +14,5 @@ pub use database::AnimationDatabase;
 pub use graph::{AddNode, LerpNode, ParamValue};
 pub use runtime::{
     AnimTarget, Animation, AnimationEvent, AnimationSequence, Animator, AnyAnim, AnyAnimNode,
-    Marker, SequenceNode, Transition,
+    Marker, SPRING_MAX_DT, SPRING_REST_EPSILON, SequenceNode, SpringSpec, SpringState, Transition,
 };

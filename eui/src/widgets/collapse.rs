@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::{
     IconRef, IconRequestCollector,
-    motion::{MotionTheme, SelectionMotion},
+    motion::{MotionTheme, OverlayMotion},
     renderer::{Renderer, StrokeStyle},
     style::Theme,
 };
@@ -92,7 +92,7 @@ pub struct CollapseItem {
     trigger: CollapseTrigger,
     show_arrow: bool,
     expanded: bool,
-    motion: SelectionMotion,
+    motion: OverlayMotion,
     header_bounds: Rect,
     arrow_bounds: Rect,
     extra_bounds: Option<Rect>,
@@ -131,7 +131,7 @@ impl CollapseItem {
             trigger: CollapseTrigger::Header,
             show_arrow: true,
             expanded: false,
-            motion: SelectionMotion::default(),
+            motion: OverlayMotion::default(),
             header_bounds: zero_rect(),
             arrow_bounds: zero_rect(),
             extra_bounds: None,
@@ -262,8 +262,6 @@ impl CollapseItem {
             return false;
         }
         self.expanded = expanded;
-        // 先建立 transition target，确保本次切换立即请求后续动画帧。
-        self.motion.update(expanded, 0.0, MotionTheme::default());
         true
     }
 
@@ -1134,7 +1132,7 @@ impl Widget for Collapse {
                         Some(lerp_color(
                             self.style.header_background,
                             self.style.body_background,
-                            item.motion.value(),
+                            item.motion.value().clamp(0.0, 1.0),
                         )),
                         None,
                     );
@@ -1246,7 +1244,7 @@ impl Widget for Collapse {
                 crate::widgets::widget::FocusPolicy::None
             },
             layout_support: crate::layout::LayoutSupport::Slot,
-            needs_frame: self.items.iter().any(|item| item.motion.is_active()),
+            needs_frame: self.items.iter().any(|item| item.motion.needs_update(item.expanded)),
             activation_focus_policy: crate::ActivationFocusPolicy::TargetPosition,
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }

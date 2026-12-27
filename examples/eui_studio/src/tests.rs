@@ -1572,3 +1572,126 @@ fn surface_lab_route_and_controls_work() {
     assert!(state.to_rust_snippet().contains("SurfaceStyle"));
     assert!(state.to_json_string().contains("\"radii\""));
 }
+
+#[test]
+fn surface_lab_three_tier_showcase_gallery_xml_sugar_and_telemetry_work() {
+    use crate::surface_lab::StudioSurfaceStage;
+    use eui::declarative::{DeclarativeUi, UiDocument, WidgetFactoryRegistry};
+    use eui_winit::{EuiApplication, HostFrameStats};
+    use math::Vec2;
+
+    let mut studio = EuiStudio::new();
+    assert!(studio.navigate_to_route("labs/surface"));
+    let size = Vec2::new(1440.0, 900.0);
+
+    // 1) Live XML declarative sugar cards inside surface.eui.xml must exist and lay out with non-zero bounds
+    let _ = studio.runtime_mut().update(size);
+    let frame = studio.runtime_mut().update(size);
+    for sugar_id in ["surface-sugar-card-a", "surface-sugar-card-b"] {
+        let id = studio
+            .declarative()
+            .output()
+            .id(sugar_id)
+            .unwrap_or_else(|| panic!("{sugar_id} must exist in surface.eui.xml"));
+        let bounds = studio
+            .declarative()
+            .runtime()
+            .scene()
+            .with_widget(id, |w| w.bounds())
+            .unwrap();
+        assert!(
+            bounds.width() > 100.0 && bounds.height() > 24.0,
+            "{sugar_id} must have valid non-zero layout bounds, got {bounds:?}"
+        );
+    }
+    // Live sugar card B carries a BorderBeam, so even in default Obsidian Hero mode border_beams is non-empty!
+    assert!(
+        !frame.mesh.border_beams.is_empty(),
+        "live XML sugar card B must emit a BorderBeam command"
+    );
+
+    // 2) Switch to BorderBeam preset -> stage requests continuous frame & copy-xml produces valid parseable XML
+    assert!(studio.handle_command("demo:surface:preset:border_beam"));
+    let stage_id = studio.declarative().output().id("studio-surface-stage").unwrap();
+    let needs_frame = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(stage_id, |w| w.widget_policy().needs_frame)
+        .unwrap();
+    assert!(needs_frame, "BorderBeam preset must mark stage needs_frame = true");
+
+    assert!(studio.handle_command("demo:surface:copy-xml"));
+    let xml_snippet = studio
+        .take_clipboard_text()
+        .expect("copy-xml must populate clipboard text");
+    assert!(xml_snippet.contains("<Column") && xml_snippet.contains("border-beam("));
+    let _parsed_doc = UiDocument::parse(&xml_snippet)
+        .unwrap_or_else(|e| panic!("exported XML snippet must parse cleanly: {e}"));
+    DeclarativeUi::new(
+        &xml_snippet,
+        "",
+        &WidgetFactoryRegistry::new(),
+        std::collections::BTreeMap::new(),
+        math::Color32::from_rgb(16, 20, 28),
+        eui::FontAtlas::default(),
+    )
+    .unwrap_or_else(|e| panic!("exported XML snippet must build cleanly: {e}"));
+
+    // 3) Soft UI Convex & Inset presets encode SoftUiDualShadow into SurfaceInstance
+    assert!(studio.handle_command("demo:surface:preset:soft_inset"));
+    let frame_soft = studio.runtime_mut().update(size);
+    let has_inset_soft_ui = frame_soft
+        .mesh
+        .surfaces
+        .iter()
+        .any(|s| s.instance.surface_fx[3] > 0.1 && s.instance.focus_ring_geom[2] > 0.1);
+    assert!(
+        has_inset_soft_ui,
+        "soft_inset preset must emit a SurfaceInstance with negative depth (inset SoftUiDualShadow)"
+    );
+
+    // 4) Switch to 2x3 Gallery mode -> emits >= 6 SurfaceInstances, BorderBeams, and coalesced O(1) BackdropGroup
+    assert!(studio.handle_command("demo:surface:mode:gallery"));
+    let frame_gallery = studio.runtime_mut().update(size);
+    assert!(
+        frame_gallery.mesh.surfaces.len() >= 6,
+        "2x3 Gallery must emit at least 6 SurfaceInstances, got {}",
+        frame_gallery.mesh.surfaces.len()
+    );
+    assert!(
+        !frame_gallery.mesh.border_beams.is_empty(),
+        "Gallery card #6 must emit a live BorderBeam"
+    );
+    // Verify Class B sibling cards in Gallery emit backdrop effect params
+    assert!(
+        !frame_gallery.mesh.effect_params.is_empty(),
+        "Gallery Class B cards must emit backdrop effect_params"
+    );
+
+    // 5) observe_host_frame feeds live Early-Z telemetry into ViewModel and Stage
+    let mut stats = HostFrameStats::default();
+    stats.cpu_frame_ms = 4.2;
+    stats.ui.early_z.total_orders = 128;
+    stats.ui.early_z.opaque_quad_count = 14;
+    stats.ui.early_z.transparent_index_count = 360;
+    stats.ui.early_z.surface_count = 8;
+    stats.ui.early_z.border_beam_count = 2;
+    stats.ui.early_z.fully_clipped_opaque_quads = 3;
+    studio.observe_host_frame(stats);
+    let pass_val = studio
+        .declarative()
+        .view_model()
+        .get("demo.surface.telemetry_pass")
+        .cloned();
+    assert_eq!(pass_val, Some(eui::UiValue::Text("P1:14 · P2:120△".to_owned())));
+    let stage_ok = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(stage_id, |w| {
+            w.as_any().downcast_ref::<StudioSurfaceStage>().is_some()
+        })
+        .unwrap();
+    assert!(stage_ok);
+}

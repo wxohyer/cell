@@ -568,8 +568,31 @@ impl<W: Widget> DecoratedWidget<W> {
     }
 }
 
-fn render_decorated_node(
+/// Renders a decorated UI region through the three-tier Class A / B / C pipeline.
+pub fn render_decorated_node(
     rect: Rect,
+    decorations: &NodeDecorations,
+    renderer: &mut Renderer,
+    emit_snapshot: bool,
+    group_id: u32,
+    render_inner: impl FnOnce(&mut Renderer),
+) {
+    render_decorated_surface(
+        rect,
+        None,
+        decorations,
+        renderer,
+        emit_snapshot,
+        group_id,
+        render_inner,
+    );
+}
+
+/// Renders a decorated UI region with an optional pre-built animated [`SurfaceInstance`]
+/// (preserving Spring Motion scale, lift, and pointer specular) through the Class A / B / C pipeline.
+pub fn render_decorated_surface(
+    rect: Rect,
+    pre_built_instance: Option<SurfaceInstance>,
     decorations: &NodeDecorations,
     renderer: &mut Renderer,
     emit_snapshot: bool,
@@ -579,7 +602,7 @@ fn render_decorated_node(
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
         return;
     }
-    if decorations.is_empty() {
+    if decorations.is_empty() && pre_built_instance.is_none() {
         render_inner(renderer);
         return;
     }
@@ -597,7 +620,24 @@ fn render_decorated_node(
         .surface
         .map(|s| s.radii)
         .unwrap_or(CornerRadii::ZERO);
-    let math_radii: MathCornerRadii = radii.into();
+    let (effective_rect, math_radii): (Rect, MathCornerRadii) =
+        if let Some(inst) = pre_built_instance {
+            let cx = inst.rect[0];
+            let cy = inst.rect[1];
+            let hw = inst.rect[2].max(0.0);
+            let hh = inst.rect[3].max(0.0);
+            (
+                Rect::from_min_max(Vec2::new(cx - hw, cy - hh), Vec2::new(cx + hw, cy + hh)),
+                MathCornerRadii {
+                    top_left: inst.corner_radii[0],
+                    top_right: inst.corner_radii[1],
+                    bottom_right: inst.corner_radii[2],
+                    bottom_left: inst.corner_radii[3],
+                },
+            )
+        } else {
+            (rect, radii.into())
+        };
     if let Some(backdrop) = cls.backdrop {
         let mut fx = SurfaceEffects::default();
         let mut tint_fill = None;
@@ -631,7 +671,7 @@ fn render_decorated_node(
             _ => {}
         }
         renderer.draw_rounded_surface_with_shared_backdrop(
-            rect,
+            effective_rect,
             math_radii,
             tint_fill,
             None,
@@ -643,7 +683,13 @@ fn render_decorated_node(
     }
 
     // 3) Class A: Single-pass analytic SDF Surface (zero RT switch).
-    if decorations.surface.is_some() || cls.has_class_a {
+    if let Some(mut instance) = pre_built_instance {
+        if let Some(op) = cls.group_opacity {
+            instance.concentric_cfg[3] = (instance.concentric_cfg[3] * op).clamp(0.0, 1.0);
+        }
+        decorations.apply_class_a_to_instance(&mut instance);
+        renderer.draw_surface(instance);
+    } else if decorations.surface.is_some() || cls.has_class_a {
         let base_style = decorations.surface.unwrap_or_default();
         let opacity_mul = cls.group_opacity.unwrap_or(1.0);
         let mut instance = base_style.build_instance(
@@ -675,7 +721,7 @@ fn render_decorated_node(
     }) = cls.border_beam
     {
         renderer.draw_border_beam(
-            rect,
+            effective_rect,
             math_radii,
             color_from,
             color_to,
@@ -849,6 +895,9 @@ impl<W: Widget + 'static> Widget for DecoratedWidget<W> {
         let mut policy = self.inner.widget_policy();
         // Keep decorator transparent to pointer hit-testing so inner layout/controls receive events directly.
         policy.hit_test_behavior = HitTestBehavior::ChildrenOnly;
+        if self.decorations.classify().border_beam.is_some() {
+            policy.needs_frame = true;
+        }
         policy
     }
 
@@ -922,6 +971,9 @@ impl Widget for DecoratedWidget<WidgetRef> {
     fn widget_policy(&self) -> WidgetPolicy {
         let mut policy = self.inner.widget_policy();
         policy.hit_test_behavior = HitTestBehavior::ChildrenOnly;
+        if self.decorations.classify().border_beam.is_some() {
+            policy.needs_frame = true;
+        }
         policy
     }
 
@@ -1108,5 +1160,29 @@ mod tests {
         assert_eq!(plan.member_indices, vec![0, 2]);
         assert!(plan.need_sharp_src);
         assert!(plan.union_bounds.min.x < 10.0 && plan.union_bounds.max.x > 350.0);
+    }
+
+    #[test]
+    fn decorated_widget_with_border_beam_requests_frame() {
+        use crate::Panel;
+        let static_panel = Panel::new().surface(SurfaceStyle::default());
+        assert!(
+            !static_panel.widget_policy().needs_frame,
+            "static Surface decorator must stay 0% idle"
+        );
+
+        let beam_panel = Panel::new()
+            .surface(SurfaceStyle::default())
+            .effect(UiEffect::BorderBeam {
+                color_from: Color32::from_rgb(56, 189, 248),
+                color_to: Color32::from_rgb(168, 85, 247),
+                speed_rps: 0.4,
+                width_px: 2.0,
+                tail_ratio: 0.3,
+            });
+        assert!(
+            beam_panel.widget_policy().needs_frame,
+            "BorderBeam decorator must report needs_frame = true for continuous animation"
+        );
     }
 }

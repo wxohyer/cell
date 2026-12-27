@@ -156,6 +156,14 @@ fn parse_surface_attr(
                     s.shadow.strength = 0.55;
                     Some(s)
                 }
+                "elevated" => {
+                    let mut s = SurfaceStyle::from_theme(theme);
+                    s.radii = SurfaceCornerRadii::all(20.0);
+                    s.shadow.blur_radius = 28.0;
+                    s.shadow.offset = [0.0, 14.0];
+                    s.shadow.strength = 0.78;
+                    Some(s)
+                }
                 "floating" | "floating-window" | "floating_window" => {
                     Some(SurfaceStyle::floating_window(theme))
                 }

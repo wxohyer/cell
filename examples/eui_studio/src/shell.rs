@@ -1953,8 +1953,10 @@ impl EuiStudio {
         state.push_to_view_model(self.declarative.view_model_mut());
 
         for (seg_id, idx) in [
+            ("surface-seg-mode", state.stage_mode.index()),
             ("surface-seg-bg", state.background.index()),
             ("surface-seg-state", state.forced_state_index()),
+            ("surface-seg-backdrop", state.backdrop_mode.index()),
             ("surface-seg-stroke-align", state.stroke_align_index()),
         ] {
             if let Some(id) = self.declarative.output().id(seg_id) {
@@ -1989,8 +1991,22 @@ impl EuiStudio {
     fn handle_surface_command(&mut self, cmd: &str) -> bool {
         if cmd == "copy-rust" {
             self.clipboard_pending = Some(self.surface_state.to_rust_snippet());
-            self.push_message("已复制 SurfaceStyle Rust 代码片段", MessageKind::Success);
+            self.push_message("已复制 SurfaceStyle + NodeDecorations Rust 代码片段", MessageKind::Success);
             return true;
+        }
+        if cmd == "copy-xml" {
+            self.clipboard_pending = Some(self.surface_state.to_xml_snippet());
+            self.push_message("已复制 XML 声明式属性糖代码片段", MessageKind::Success);
+            return true;
+        }
+        if let Some(mode_key) = cmd.strip_prefix("mode:") {
+            if let Some(parsed) = crate::surface_lab::SurfaceStageMode::from_key(mode_key) {
+                self.surface_state.stage_mode = parsed;
+                self.sync_surface_stage();
+                self.declarative.apply_bindings();
+                return true;
+            }
+            return false;
         }
         if cmd == "copy-json" {
             self.clipboard_pending = Some(self.surface_state.to_json_string());
@@ -2542,6 +2558,40 @@ impl EuiApplication for EuiStudio {
         self.clipboard_pending.take()
     }
 
+    fn observe_host_frame(&mut self, stats: eui_winit::HostFrameStats) {
+        let snap = crate::surface_lab::SurfaceTelemetrySnapshot {
+            total_orders: stats.ui.early_z.total_orders,
+            opaque_quad_count: stats.ui.early_z.opaque_quad_count,
+            transparent_tris: stats.ui.early_z.transparent_index_count / 3,
+            surface_count: stats.ui.early_z.surface_count,
+            border_beam_count: stats.ui.early_z.border_beam_count,
+            fully_clipped_opaque_quads: stats.ui.early_z.fully_clipped_opaque_quads,
+            frame_ms: stats.cpu_frame_ms as f32,
+        };
+        if self.surface_state.telemetry == snap {
+            return;
+        }
+        self.surface_state.telemetry = snap;
+        if self.active_route == "labs/surface" {
+            self.surface_state
+                .push_to_view_model(self.declarative.view_model_mut());
+            if let Some(id) = self.declarative.output().id("studio-surface-stage") {
+                let _ = self
+                    .declarative
+                    .runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(id, |w| {
+                        if let Some(stage) = w
+                            .as_any_mut()
+                            .downcast_mut::<crate::surface_lab::StudioSurfaceStage>()
+                        {
+                            stage.set_telemetry(snap);
+                        }
+                    });
+            }
+        }
+    }
+
     fn on_system_theme_changed(&mut self, mode: ThemeMode) -> bool {
         if self.system_mode == mode {
             return false;
@@ -2713,8 +2763,10 @@ impl EuiApplication for EuiStudio {
         let fx_seg_bb_mode_id = self.declarative.output().id("fx-seg-bb-mode");
         let fx_seg_noise_mode_id = self.declarative.output().id("fx-seg-noise-mode");
         let fx_seg_tex_kind_id = self.declarative.output().id("fx-seg-tex-kind");
+        let surface_seg_mode_id = self.declarative.output().id("surface-seg-mode");
         let surface_seg_bg_id = self.declarative.output().id("surface-seg-bg");
         let surface_seg_state_id = self.declarative.output().id("surface-seg-state");
+        let surface_seg_backdrop_id = self.declarative.output().id("surface-seg-backdrop");
         let surface_seg_stroke_align_id = self.declarative.output().id("surface-seg-stroke-align");
 
         for action in &frame.actions {
@@ -2756,6 +2808,22 @@ impl EuiApplication for EuiStudio {
             if action.kind == UiActionKind::SelectionChanged
                 && let UiActionValue::Selection { index, .. } = action.value
             {
+                if Some(action.source) == surface_seg_mode_id {
+                    self.surface_state.stage_mode =
+                        crate::surface_lab::SurfaceStageMode::from_index(index);
+                    self.sync_surface_stage();
+                    self.declarative.apply_bindings();
+                    changed = true;
+                    continue;
+                }
+                if Some(action.source) == surface_seg_backdrop_id {
+                    self.surface_state.backdrop_mode =
+                        crate::surface_lab::SurfaceBackdropMode::from_index(index);
+                    self.sync_surface_stage();
+                    self.declarative.apply_bindings();
+                    changed = true;
+                    continue;
+                }
                 if Some(action.source) == surface_seg_bg_id {
                     self.surface_state.background =
                         crate::surface_lab::SurfaceLabBackground::from_index(index);
@@ -3071,12 +3139,38 @@ impl EuiApplication for EuiStudio {
                 );
             }
             if self.active_route == "labs/surface" {
-                let sf_dirty = {
-                    let vm = self.declarative.view_model();
-                    self.surface_state.pull_from_view_model(vm)
-                };
-                if sf_dirty {
-                    self.sync_surface_stage();
+                let mut gallery_pick = None;
+                if let Some(id) = self.declarative.output().id("studio-surface-stage") {
+                    let _ = self
+                        .declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut_preserving_structure(id, |w| {
+                            if let Some(stage) = w
+                                .as_any_mut()
+                                .downcast_mut::<crate::surface_lab::StudioSurfaceStage>()
+                            {
+                                gallery_pick = stage.take_pending_gallery_preset();
+                            }
+                        });
+                }
+                if let Some(preset_key) = gallery_pick {
+                    if self.surface_state.apply_preset(preset_key) {
+                        self.surface_state.stage_mode = crate::surface_lab::SurfaceStageMode::Hero;
+                        self.sync_surface_stage();
+                        self.push_message(
+                            format!("已从三层矩阵载入「{}」", self.surface_state.active_preset_title),
+                            MessageKind::Success,
+                        );
+                    }
+                } else {
+                    let sf_dirty = {
+                        let vm = self.declarative.view_model();
+                        self.surface_state.pull_from_view_model(vm)
+                    };
+                    if sf_dirty {
+                        self.sync_surface_stage();
+                    }
                 }
             }
             if self.active_route == "labs/frame-effects" {

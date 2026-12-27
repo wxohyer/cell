@@ -763,6 +763,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                     "retained UI layer deferred to direct paint: {error}"
                 );
             }
+            self.renderer
+                .set_animation_time(context.queue(), frame_time_seconds() as f32);
             if let Err(error) = self.renderer.prepare_effects_frame(
                 context,
                 &mut pins,
@@ -936,6 +938,10 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                     "present_ui_work repaints={} composites={} live_draws={} surface_bakes={} window={:?}",
                     work.repaints, work.composites, work.live_draws, surface_bakes, self.window.id());
             }
+        }
+        if stats.ui.early_z.border_beam_count > 0 {
+            self.animations_active = true;
+            self.window.request_redraw();
         }
         self.app.observe_host_frame(stats);
         Ok(stats)

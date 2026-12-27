@@ -252,7 +252,7 @@ pub use surface::{
     Surface, SurfaceEffect, SurfaceFocusRing, SurfaceInnerGlow, SurfaceInteractionState,
     SurfaceMotionPreset, SurfaceMotionState, SurfaceMotionTargets, SurfaceOuterGlow,
     SurfaceShadow, SurfaceStroke, SurfaceStyle, UiEffect, WidgetDecorationsExt, classify_effects,
-    classify_legacy_frame, coalesce_backdrop_groups,
+    classify_legacy_frame, coalesce_backdrop_groups, render_decorated_node, render_decorated_surface,
 };
 pub use switch::{Switch, SwitchEvent, SwitchSize, SwitchStyle};
 pub use tab::{TabBarVisibility, TabEvent, TabId, TabPage, TabStyle, TabView};

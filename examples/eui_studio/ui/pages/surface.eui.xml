@@ -8,9 +8,16 @@
             <Label class="sf-brand-logo-text" text="Sf"/>
           </Frame>
           <Label class="sf-brand-title" text="Surface 表面实验室"/>
-          <Label class="sf-brand-badge" text="1 Pass · 0 RT"/>
+          <Label class="sf-brand-badge" bind="demo.surface.tier_badge"/>
 
-          <SizeBox class="sf-topbar-item" width="346" height="28">
+          <SizeBox class="sf-topbar-item" width="166" height="28">
+            <SegmentedControl id="surface-seg-mode" class="sf-seg" size="small" selected="0">
+              <Item key="hero" text="Hero 精调"/>
+              <Item key="gallery" text="三层矩阵"/>
+            </SegmentedControl>
+          </SizeBox>
+
+          <SizeBox class="sf-topbar-item" width="320" height="28">
             <SegmentedControl id="surface-seg-bg" class="sf-seg" size="small" selected="0">
               <Item key="obsidian" text="深空曜石"/>
               <Item key="warm_paper" text="温润浅纸"/>
@@ -20,7 +27,7 @@
             </SegmentedControl>
           </SizeBox>
 
-          <SizeBox class="sf-topbar-item" width="296" height="28">
+          <SizeBox class="sf-topbar-item" width="276" height="28">
             <SegmentedControl id="surface-seg-state" class="sf-seg" size="small" selected="0">
               <Item key="auto" text="自动"/>
               <Item key="rest" text="Rest"/>
@@ -32,46 +39,179 @@
           </SizeBox>
 
           <Button class="sf-btn" type="default" size="small" text="重置" on-click="demo:surface:preset:reset"/>
+          <Button class="sf-btn" type="default" size="small" text="复制 XML" on-click="demo:surface:copy-xml"/>
           <Button class="sf-btn" type="default" size="small" text="复制 JSON" on-click="demo:surface:copy-json"/>
           <Button class="sf-btn-primary" type="primary" size="small" text="复制 Rust" on-click="demo:surface:copy-rust"/>
         </HBox>
       </Frame>
     </Top>
 
-    <!-- 两栏工作台：左 实时单 Pass SDF 舞台 / 右 卡片分组紧凑检查器 -->
+    <!-- 两栏工作台：左 实时双模式舞台 / 右 卡片分组紧凑检查器 -->
     <Center>
       <Splitter id="surface-workspace-splitter" orientation="horizontal" collapse-icons="auto">
-        <!-- 左栏：全幅实时 SDF 舞台 -->
-        <SplitterPanel default-size="73%" min="420">
+        <!-- 左栏：全幅实时 SDF × 三层特效舞台 -->
+        <SplitterPanel default-size="72%" min="420">
           <Frame class="fx-app">
             <StudioSurfaceStage id="studio-surface-stage"/>
           </Frame>
         </SplitterPanel>
 
         <!-- 右栏：卡片式分组参数检查器（两列紧凑网格） -->
-        <SplitterPanel default-size="27%" min="368" collapsible="true">
+        <SplitterPanel default-size="28%" min="368" collapsible="true">
           <Frame class="sf-inspector">
             <ScrollView class="sf-inspector-scroll">
               <VBox class="sf-inspector-body">
-                <!-- 卡片 1：控件预设（2×2 卡片网格） -->
+                <!-- 卡片 1：精选材质预设（3×2 卡片网格） -->
                 <Frame class="sf-section">
                   <VBox class="sf-sec-inner">
                     <HBox class="sf-sec-head">
-                      <Label class="sf-sec-title" text="控件预设"/>
-                      <Label class="sf-sec-tag" text="4 Presets"/>
+                      <Label class="sf-sec-title" text="精选材质预设"/>
+                      <Label class="sf-sec-tag" text="6 Curated"/>
                     </HBox>
                     <HBox class="sf-preset-row">
-                      <Button class="sf-preset-btn" type="default" size="small" text="EUI 标准暗色" on-click="demo:surface:preset:eui_dark"/>
-                      <Button class="sf-preset-btn" type="default" size="small" text="温润浅纸卡片" on-click="demo:surface:preset:warm_paper"/>
+                      <Button class="sf-preset-btn" type="default" size="small" text="曜石精密 · Class A" on-click="demo:surface:preset:eui_dark"/>
+                      <Button class="sf-preset-btn" type="default" size="small" text="温润浅纸 · Class A" on-click="demo:surface:preset:warm_paper"/>
                     </HBox>
                     <HBox class="sf-preset-row">
-                      <Button class="sf-preset-btn" type="default" size="small" text="高亮选中节点" on-click="demo:surface:preset:node_selected"/>
-                      <Button class="sf-preset-btn" type="default" size="small" text="不对称斜角框" on-click="demo:surface:preset:asym_badge"/>
+                      <Button class="sf-preset-btn" type="default" size="small" text="霜雾毛玻璃 · Class B" on-click="demo:surface:preset:frosted_glass"/>
+                      <Button class="sf-preset-btn" type="default" size="small" text="液态折射 · Class B" on-click="demo:surface:preset:liquid_glass"/>
+                    </HBox>
+                    <HBox class="sf-preset-row">
+                      <Button class="sf-preset-btn" type="default" size="small" text="新拟态凸起 · Soft UI" on-click="demo:surface:preset:soft_convex"/>
+                      <Button class="sf-preset-btn" type="default" size="small" text="流光聚焦 · Class C" on-click="demo:surface:preset:border_beam"/>
                     </HBox>
                   </VBox>
                 </Frame>
 
-                <!-- 卡片 2：四角圆角 & Squircle -->
+                <!-- 卡片 2：三层视觉特效管线 (Class A / B / C) -->
+                <Frame class="sf-section">
+                  <VBox class="sf-sec-inner">
+                    <HBox class="sf-sec-head">
+                      <Label class="sf-sec-title" text="三层特效管线 (Class A/B/C)"/>
+                      <Label class="sf-sec-tag" text="NodeDecorations"/>
+                    </HBox>
+                    <HBox class="sf-switch-row">
+                      <Label class="sf-switch-lbl" text="Class A · Soft UI 双光源阴影"/>
+                      <Switch id="surface-sw-soft-ui" bind="demo.surface.soft_ui_en" size="small"/>
+                    </HBox>
+                    <HBox class="sf-switch-row">
+                      <Label class="sf-switch-lbl" text="Soft UI 凹槽模式 (Inset)"/>
+                      <Switch id="surface-sw-soft-inset" bind="demo.surface.soft_ui_inset" size="small"/>
+                    </HBox>
+                    <HBox class="sf-grid-2">
+                      <VBox class="sf-ctrl-half">
+                        <HBox class="sf-lbl-row-half">
+                          <Label class="sf-lbl-half" text="高光边强度"/>
+                          <Label class="sf-val-pill-sm" bind="demo.surface.soft_ui_hi_val"/>
+                        </HBox>
+                        <Slider class="sf-slider-half" min="0" max="150" step="5" bind="demo.surface.soft_ui_hi"/>
+                      </VBox>
+                      <VBox class="sf-ctrl-half">
+                        <HBox class="sf-lbl-row-half">
+                          <Label class="sf-lbl-half" text="立体深度"/>
+                          <Label class="sf-val-pill-sm" bind="demo.surface.soft_ui_depth_val"/>
+                        </HBox>
+                        <Slider class="sf-slider-half" min="0" max="150" step="5" bind="demo.surface.soft_ui_depth"/>
+                      </VBox>
+                    </HBox>
+                    <SizeBox width="314" height="28">
+                      <SegmentedControl id="surface-seg-backdrop" class="sf-seg" size="small" selected="0">
+                        <Item key="none" text="Class B 关闭"/>
+                        <Item key="blur" text="霜雾毛玻璃"/>
+                        <Item key="glass" text="液态折射"/>
+                      </SegmentedControl>
+                    </SizeBox>
+                    <HBox class="sf-grid-2">
+                      <VBox class="sf-ctrl-half">
+                        <HBox class="sf-lbl-row-half">
+                          <Label class="sf-lbl-half" text="Kawase 模糊"/>
+                          <Label class="sf-val-pill-sm" bind="demo.surface.backdrop_blur_val"/>
+                        </HBox>
+                        <Slider class="sf-slider-half" min="2" max="48" step="1" bind="demo.surface.backdrop_blur"/>
+                      </VBox>
+                      <VBox class="sf-ctrl-half">
+                        <HBox class="sf-lbl-row-half">
+                          <Label class="sf-lbl-half" text="边缘折射率"/>
+                          <Label class="sf-val-pill-sm" bind="demo.surface.glass_refract_val"/>
+                        </HBox>
+                        <Slider class="sf-slider-half" min="0" max="100" step="2" bind="demo.surface.glass_refract"/>
+                      </VBox>
+                    </HBox>
+                    <HBox class="sf-switch-row">
+                      <Label class="sf-switch-lbl" text="Class C · 稀疏 80B BorderBeam"/>
+                      <Switch id="surface-sw-beam" bind="demo.surface.beam_en" size="small"/>
+                    </HBox>
+                    <HBox class="sf-grid-2">
+                      <VBox class="sf-ctrl-half">
+                        <HBox class="sf-lbl-row-half">
+                          <Label class="sf-lbl-half" text="流光转速"/>
+                          <Label class="sf-val-pill-sm" bind="demo.surface.beam_speed_val"/>
+                        </HBox>
+                        <Slider class="sf-slider-half" min="5" max="150" step="5" bind="demo.surface.beam_speed"/>
+                      </VBox>
+                      <VBox class="sf-ctrl-half">
+                        <HBox class="sf-lbl-row-half">
+                          <Label class="sf-lbl-half" text="光带宽度"/>
+                          <Label class="sf-val-pill-sm" bind="demo.surface.beam_width_val"/>
+                        </HBox>
+                        <Slider class="sf-slider-half" min="10" max="60" step="2" bind="demo.surface.beam_width"/>
+                      </VBox>
+                    </HBox>
+                    <VBox class="sf-ctrl-full">
+                      <HBox class="sf-lbl-row-full">
+                        <Label class="sf-lbl-full" text="GroupOpacity 组透明度 (单叶 0 RT 折叠)"/>
+                        <Label class="sf-val-pill" bind="demo.surface.group_opacity_val"/>
+                      </HBox>
+                      <Slider class="sf-slider-full" min="20" max="100" step="1" bind="demo.surface.group_opacity"/>
+                    </VBox>
+                  </VBox>
+                </Frame>
+
+                <!-- 卡片 3：XML 声明式属性糖 (实时由 <Column surface="..." effect="..."> 渲染) -->
+                <Frame class="sf-section">
+                  <VBox class="sf-sec-inner">
+                    <HBox class="sf-sec-head">
+                      <Label class="sf-sec-title" text="XML 声明式属性糖 (Live)"/>
+                      <Label class="sf-sec-tag" text="Auto-Expand"/>
+                    </HBox>
+                    <Column id="surface-sugar-card-a" class="sf-sugar-card" surface="card; radius=12" effect="top-hairline(0.65)" concentric-padding="10">
+                      <Label class="sf-sugar-title" text="&lt;Column surface=&quot;card&quot; effect=&quot;top-hairline(0.65)&quot;/&gt;"/>
+                      <Label class="sf-sugar-sub" text="编译期自动展开为 DecoratedWidget · 0 RT Class A"/>
+                    </Column>
+                    <Column id="surface-sugar-card-b" class="sf-sugar-card" surface="glass; radius=12; opacity=0.72" effect="backdrop-blur(14, 1.25), border-beam(#38bdf8, #a855f7, 0.35, 1.6, 0.28)" concentric-padding="10">
+                      <Label class="sf-sugar-title" text="&lt;Column surface=&quot;glass&quot; effect=&quot;backdrop-blur, border-beam&quot;/&gt;"/>
+                      <Label class="sf-sugar-sub" text="Class B 共享模糊 + Class C 80B 稀疏流光实时驱动"/>
+                    </Column>
+                  </VBox>
+                </Frame>
+
+                <!-- 卡片 4：Early-Z & 管线实时遥测 -->
+                <Frame class="sf-section">
+                  <VBox class="sf-sec-inner">
+                    <HBox class="sf-sec-head">
+                      <Label class="sf-sec-title" text="Early-Z 深度排序遥测"/>
+                      <Label class="sf-sec-tag" text="Depth24Plus"/>
+                    </HBox>
+                    <Frame class="sf-readout-box">
+                      <VBox class="sf-sec-inner">
+                        <HBox class="sf-readout-row">
+                          <Label class="sf-readout-key" text="Pass1 / Pass2"/>
+                          <Label class="sf-readout-val" bind="demo.surface.telemetry_pass"/>
+                        </HBox>
+                        <HBox class="sf-readout-row">
+                          <Label class="sf-readout-key" text="Batch / Clipped"/>
+                          <Label class="sf-readout-val" bind="demo.surface.telemetry_batches"/>
+                        </HBox>
+                        <HBox class="sf-readout-row">
+                          <Label class="sf-readout-key" text="GPU IR / Frame"/>
+                          <Label class="sf-readout-val" bind="demo.surface.telemetry_ir"/>
+                        </HBox>
+                      </VBox>
+                    </Frame>
+                  </VBox>
+                </Frame>
+
+                <!-- 卡片 5：四角圆角 & Squircle -->
                 <Frame class="sf-section">
                   <VBox class="sf-sec-inner">
                     <HBox class="sf-sec-head">
@@ -124,7 +264,7 @@
                   </VBox>
                 </Frame>
 
-                <!-- 卡片 3：同心圆角嵌套 -->
+                <!-- 卡片 6：同心圆角嵌套 -->
                 <Frame class="sf-section">
                   <VBox class="sf-sec-inner">
                     <HBox class="sf-sec-head">
@@ -151,7 +291,7 @@
                   </VBox>
                 </Frame>
 
-                <!-- 卡片 4：方向性渐变描边 & 发丝线 -->
+                <!-- 卡片 7：方向性渐变描边 & 发丝线 -->
                 <Frame class="sf-section">
                   <VBox class="sf-sec-inner">
                     <HBox class="sf-sec-head">
@@ -191,7 +331,7 @@
                   </VBox>
                 </Frame>
 
-                <!-- 卡片 5：内反光 & 外发光 -->
+                <!-- 卡片 8：内反光 & 外发光 -->
                 <Frame class="sf-section">
                   <VBox class="sf-sec-inner">
                     <HBox class="sf-sec-head">
@@ -249,7 +389,7 @@
                   </VBox>
                 </Frame>
 
-                <!-- 卡片 6：第 3 代 erf() 环境色阴影 & 防色带 -->
+                <!-- 卡片 9：第 3 代 erf() 环境色阴影 & 防色带 -->
                 <Frame class="sf-section">
                   <VBox class="sf-sec-inner">
                     <HBox class="sf-sec-head">

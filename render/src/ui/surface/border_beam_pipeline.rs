@@ -94,7 +94,7 @@ impl BorderBeamPipeline {
                     entry_point: Some("fs_main"),
                     targets: &[Some(ColorTargetState {
                         format: target_format,
-                        blend: Some(BlendState::ALPHA_BLENDING),
+                        blend: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                         write_mask: ColorWrites::ALL,
                     })],
                     compilation_options: Default::default(),

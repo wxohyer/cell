@@ -38,7 +38,10 @@ impl UiMeshRenderer {
             paint_range_count: self.paint_range_count,
             mesh_upload_bytes: self.mesh_upload_bytes,
             atlas_upload_bytes: self.atlas_upload_bytes,
-            early_z: self.early_z_stats,
+            early_z: mesh_compile::EarlyZStats {
+                gpu_early_z_active: self.can_use_early_z_gpu(includes_grid),
+                ..self.early_z_stats
+            },
         });
         stats.vector = self.vector_stats();
         stats
@@ -164,7 +167,22 @@ impl UiMeshRenderer {
     /// 无分段特效时立即返回 `Ok(false)`，零分配、零额外开销。
     /// Returns per-frame Early-Z Opaque/Transparent bucketing statistics.
     pub fn early_z_stats(&self) -> mesh_compile::EarlyZStats {
-        self.early_z_stats
+        mesh_compile::EarlyZStats {
+            gpu_early_z_active: self.can_use_early_z_gpu(false),
+            ..self.early_z_stats
+        }
+    }
+
+    fn can_use_early_z_gpu(&self, includes_grid: bool) -> bool {
+        self.debug_mode == UiDebugMode::Normal
+            && !includes_grid
+            && !self.retained_layer.is_active_for_frame()
+            && !self.has_segmented_effects()
+            && self.num_opaque_indices > 0
+            && self.opaque_vertex_buffer.is_some()
+            && self.opaque_index_buffer.is_some()
+            && self.early_z_depth.is_some()
+            && self.draw_images.iter().all(|img| matches!(img, DrawImage::Atlas))
     }
 
     /// Lazily prepares or resizes the transient TBDR-friendly `Depth24Plus` attachment
@@ -551,15 +569,7 @@ impl UiMeshRenderer {
             return work;
         }
         {
-            let early_z_view = if self.debug_mode == UiDebugMode::Normal
-                && grid.is_none()
-                && !self.retained_layer.is_active_for_frame()
-                && !self.has_segmented_effects()
-                && self.num_opaque_indices > 0
-                && self.opaque_vertex_buffer.is_some()
-                && self.opaque_index_buffer.is_some()
-                && self.draw_images.iter().all(|img| matches!(img, DrawImage::Atlas))
-            {
+            let early_z_view = if self.can_use_early_z_gpu(grid.is_some()) {
                 self.early_z_depth.as_ref().map(|d| &d.view)
             } else {
                 None
@@ -972,6 +982,76 @@ impl UiMeshRenderer {
                         work.repaints += 1;
                     }
                 }
+                mesh_compile::CompiledEffectStep::Surface { start, end } => {
+                    if start < end {
+                        let (target_view, load) = if active_filter.is_some()
+                            && let Some(filter_src) = &blur.filter_src
+                        {
+                            (&filter_src.view, wgpu::LoadOp::Load)
+                        } else {
+                            let load = if cleared {
+                                wgpu::LoadOp::Load
+                            } else {
+                                cleared = true;
+                                wgpu::LoadOp::Clear(encoded_clear)
+                            };
+                            (&main_rt.view, load)
+                        };
+                        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                            label: Some("render.ui.effects.surface_slice"),
+                            color_attachments: &[Some(RenderPassColorAttachment {
+                                view: target_view,
+                                resolve_target: None,
+                                depth_slice: None,
+                                ops: wgpu::Operations {
+                                    load,
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        self.surface_pipeline.draw_range(&mut pass, start..end);
+                        work.repaints += 1;
+                    }
+                }
+                mesh_compile::CompiledEffectStep::BorderBeam { start, end } => {
+                    if start < end {
+                        let (target_view, load) = if active_filter.is_some()
+                            && let Some(filter_src) = &blur.filter_src
+                        {
+                            (&filter_src.view, wgpu::LoadOp::Load)
+                        } else {
+                            let load = if cleared {
+                                wgpu::LoadOp::Load
+                            } else {
+                                cleared = true;
+                                wgpu::LoadOp::Clear(encoded_clear)
+                            };
+                            (&main_rt.view, load)
+                        };
+                        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                            label: Some("render.ui.effects.border_beam_slice"),
+                            color_attachments: &[Some(RenderPassColorAttachment {
+                                view: target_view,
+                                resolve_target: None,
+                                depth_slice: None,
+                                ops: wgpu::Operations {
+                                    load,
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        self.border_beam_pipeline.draw_range(&mut pass, start..end);
+                        work.repaints += 1;
+                    }
+                }
             }
         }
         blur.encode_blit(device, encoder, &main_rt.view, final_view);
@@ -1052,32 +1132,41 @@ impl UiMeshRenderer {
             }
         }
 
-        // Pass 2: Transparent geometry, glyphs, rounded edges, shadows (back-to-front).
-        if self.num_transparent_indices > 0 {
-            if let (Some(vertex), Some(ti)) = (&self.vertex_buffer, &self.transparent_index_buffer) {
-                pass.set_pipeline(&self.pipeline_main_depth);
-                pass.set_bind_group(0, &self.uniform_bind_group, &[]);
-                pass.set_bind_group(1, &self.glyph_bind_group, &[]);
-                pass.set_bind_group(2, &self.image_bind_group, &[]);
-                pass.set_vertex_buffer(0, vertex.slice(..));
-                pass.set_index_buffer(ti.slice(..), IndexFormat::Uint32);
-                pass.draw_indexed(0..self.num_transparent_indices, 0, 0..1);
-                work.repaints += 1;
+        // Pass 2: Transparent geometry, glyphs, Surfaces, and BorderBeams interleaved strictly
+        // in ascending painter order (`LessEqual`, depth_write = false) so Surfaces never paint
+        // over their own child text/icons.
+        for &step in &self.transparent_painter_steps {
+            match step {
+                mesh_compile::CompiledPainterStep::Geometry { start, end } => {
+                    if start < end {
+                        if let (Some(vertex), Some(ti)) =
+                            (&self.vertex_buffer, &self.transparent_index_buffer)
+                        {
+                            pass.set_pipeline(&self.pipeline_main_depth);
+                            pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+                            pass.set_bind_group(1, &self.glyph_bind_group, &[]);
+                            pass.set_bind_group(2, &self.image_bind_group, &[]);
+                            pass.set_vertex_buffer(0, vertex.slice(..));
+                            pass.set_index_buffer(ti.slice(..), IndexFormat::Uint32);
+                            pass.draw_indexed(start..end, 0, 0..1);
+                            work.repaints += 1;
+                        }
+                    }
+                }
+                mesh_compile::CompiledPainterStep::Surface { start, end } => {
+                    if start < end {
+                        self.surface_pipeline.draw_range_with_depth(pass, start..end);
+                        work.repaints += 1;
+                    }
+                }
+                mesh_compile::CompiledPainterStep::BorderBeam { start, end } => {
+                    if start < end {
+                        self.border_beam_pipeline
+                            .draw_range_with_depth(pass, start..end);
+                        work.repaints += 1;
+                    }
+                }
             }
-        }
-
-        // Pass 2 (cont.): Instanced SDF Surfaces with matching `Depth24Plus` (`LessEqual`, no depth write).
-        if !self.surface_instances.is_empty() {
-            self.surface_pipeline
-                .draw_range_with_depth(pass, 0..self.surface_instances.len() as u32);
-            work.repaints += 1;
-        }
-
-        // Pass 2 (cont.): Sparse Class-C BorderBeam overlays (`LessEqual`, no depth write).
-        if !self.border_beam_instances.is_empty() {
-            self.border_beam_pipeline
-                .draw_range_with_depth(pass, 0..self.border_beam_instances.len() as u32);
-            work.repaints += 1;
         }
 
         work

@@ -222,6 +222,8 @@ pub fn pack_rgba8_unorm(xyzw: [f32; 4]) -> u32 {
 ///   - bit 2: `legacy_shadow_mode`
 ///   - bit 3: `is_light_theme`
 ///   - bit 4: `concentric_enabled`
+///   - bit 5..10 (6 bits): `concentric_padding` quantized integer px (`0..=63`)
+///   - bit 11..15 (5 bits): `dither_strength` quantized (`0..=31` -> `0.0..=0.04`)
 #[repr(C, align(16))]
 #[derive(Copy, Clone, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct SurfaceInstanceCompact {
@@ -246,6 +248,11 @@ impl SurfaceInstanceCompact {
     pub const FLAG_LEGACY_SHADOW: u16 = 1 << 2;
     pub const FLAG_LIGHT_THEME: u16 = 1 << 3;
     pub const FLAG_CONCENTRIC: u16 = 1 << 4;
+    pub const FLAG_CONC_PAD_SHIFT: u16 = 5;
+    pub const FLAG_CONC_PAD_MASK: u16 = 0x3F;
+    pub const FLAG_DITHER_SHIFT: u16 = 11;
+    pub const FLAG_DITHER_MASK: u16 = 0x1F;
+    pub const MAX_DITHER_STRENGTH: f32 = 0.04;
 
     /// Compacts a 240B [`SurfaceInstance`] into 96B with an explicit `clip_idx` (`0` = unclipped).
     pub fn from_instance(inst: &SurfaceInstance, clip_idx: u16) -> Self {
@@ -260,6 +267,15 @@ impl SurfaceInstanceCompact {
         if inst.concentric_cfg[0] > 0.5 {
             flags |= Self::FLAG_CONCENTRIC;
         }
+        let conc_pad_q =
+            (inst.concentric_cfg[1].round().clamp(0.0, 63.0) as u16) & Self::FLAG_CONC_PAD_MASK;
+        let dither_q = (((inst.surface_fx[2].clamp(0.0, Self::MAX_DITHER_STRENGTH)
+            / Self::MAX_DITHER_STRENGTH)
+            * 31.0)
+            .round() as u16)
+            & Self::FLAG_DITHER_MASK;
+        flags |= conc_pad_q << Self::FLAG_CONC_PAD_SHIFT;
+        flags |= dither_q << Self::FLAG_DITHER_SHIFT;
 
         Self {
             rect: inst.rect,
@@ -314,6 +330,17 @@ impl SurfaceInstanceCompact {
     #[inline]
     pub const fn flags(&self) -> u16 {
         ((self.radii_squircle_clip[3] >> 16) & 0xFFFF) as u16
+    }
+
+    #[inline]
+    pub fn concentric_padding_px(&self) -> f32 {
+        f32::from((self.flags() >> Self::FLAG_CONC_PAD_SHIFT) & Self::FLAG_CONC_PAD_MASK)
+    }
+
+    #[inline]
+    pub fn dither_strength(&self) -> f32 {
+        f32::from((self.flags() >> Self::FLAG_DITHER_SHIFT) & Self::FLAG_DITHER_MASK)
+            * (Self::MAX_DITHER_STRENGTH / 31.0)
     }
 }
 
@@ -461,5 +488,18 @@ mod tests {
         let [soft_hi, inset_d] = unpack_f16x2(compact.shadow_glow_packed[3]);
         assert!((soft_hi - 0.75).abs() < 0.01);
         assert!((inset_d - 0.65).abs() < 0.01);
+    }
+
+    #[test]
+    fn compact_packs_concentric_padding_and_dither_strength_in_96b() {
+        let mut inst = SurfaceInstance::default();
+        inst.concentric_cfg = [1.0, 22.0, 0.0, 1.0];
+        inst.surface_fx[2] = 0.025;
+        let compact = SurfaceInstanceCompact::from_instance(&inst, 7);
+        assert_eq!(std::mem::size_of_val(&compact), 96);
+        assert_eq!(compact.clip_idx(), 7);
+        assert_ne!(compact.flags() & SurfaceInstanceCompact::FLAG_CONCENTRIC, 0);
+        assert!((compact.concentric_padding_px() - 22.0).abs() < 1e-4);
+        assert!((compact.dither_strength() - 0.025).abs() < 0.0015);
     }
 }

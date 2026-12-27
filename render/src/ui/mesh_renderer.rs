@@ -744,6 +744,7 @@ pub struct UiMeshRenderer {
     border_beam_instances: Vec<cell_graphics::BorderBeamInstance>,
     border_beam_depths: Vec<f32>,
     painter_steps: Vec<mesh_compile::CompiledPainterStep>,
+    transparent_painter_steps: Vec<mesh_compile::CompiledPainterStep>,
     opaque_vertex_buffer: Option<Buffer>,
     opaque_index_buffer: Option<Buffer>,
     transparent_index_buffer: Option<Buffer>,

@@ -227,8 +227,8 @@ fn fs_main(inp: SurfaceVsOutput) -> @location(0) vec4<f32> {
   let ambRgb = ambGrad.rgb;
   let gradStrokeStr = ambGrad.a;
 
-  let concPad = 12.0;
-  let ditherStr = 0.008;
+  let concPad = f32((flags >> 5u) & 63u);
+  let ditherStr = f32((flags >> 11u) & 31u) * (0.04 / 31.0);
 
   let dist = sdRoundedBox4(p, halfSize, radii, squircle);
 

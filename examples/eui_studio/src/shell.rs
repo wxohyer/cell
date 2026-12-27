@@ -2566,6 +2566,7 @@ impl EuiApplication for EuiStudio {
             surface_count: stats.ui.early_z.surface_count,
             border_beam_count: stats.ui.early_z.border_beam_count,
             fully_clipped_opaque_quads: stats.ui.early_z.fully_clipped_opaque_quads,
+            gpu_early_z_active: stats.ui.early_z.gpu_early_z_active,
             frame_ms: stats.cpu_frame_ms as f32,
         };
         if self.surface_state.telemetry == snap {

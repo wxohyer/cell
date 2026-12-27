@@ -14,6 +14,10 @@ pub(super) enum CompiledEffectStep {
     CaptureBackdrop { request_index: usize },
     /// Draw backdrop-sampling quad(s) (`indices[start..end]`) using the active backdrop pyramid.
     BackdropDraw { start: u32, end: u32 },
+    /// Draw instanced SDF `Surface` slice (`surface_instances[start..end]`) in exact painter order.
+    Surface { start: u32, end: u32 },
+    /// Draw sparse Class-C `BorderBeam` slice (`border_beam_instances[start..end]`) in exact painter order.
+    BorderBeam { start: u32, end: u32 },
 }
 
 /// Per-frame Early-Z two-pass bucketing statistics.
@@ -25,6 +29,9 @@ pub struct EarlyZStats {
     pub surface_count: u32,
     pub border_beam_count: u32,
     pub fully_clipped_opaque_quads: u32,
+    /// True when the GPU frame actually executes the 2-pass `Depth24Plus` Early-Z pipeline
+    /// (false when segmented effects, retained-layer blit, grid, or external images take over).
+    pub gpu_early_z_active: bool,
 }
 
 /// Maps a monotonic pre-order traversal index `order` (`0..total_orders`) to WebGPU NDC depth
@@ -61,6 +68,9 @@ pub(crate) struct CompiledUiMesh {
     pub(super) border_beam_instances: Vec<cell_graphics::BorderBeamInstance>,
     pub(super) border_beam_depths: Vec<f32>,
     pub(super) painter_steps: Vec<CompiledPainterStep>,
+    /// Pass 2 (Transparent) painter steps referencing `transparent_indices`, `surface_instances`,
+    /// and `border_beam_instances` in exact ascending pre-order so Surfaces never paint over child text.
+    pub(super) transparent_painter_steps: Vec<CompiledPainterStep>,
     pub(super) paint_range_count: usize,
     pub(crate) opaque_vertices: Vec<GpuVertex>,
     pub(crate) opaque_indices: Vec<u32>,
@@ -85,6 +95,7 @@ impl CompiledUiMesh {
         self.border_beam_instances.clear();
         self.border_beam_depths.clear();
         self.painter_steps.clear();
+        self.transparent_painter_steps.clear();
         self.paint_range_count = 0;
         self.opaque_vertices.clear();
         self.opaque_indices.clear();
@@ -426,6 +437,17 @@ fn append_compiled_ui_mesh(
                             end: s_end,
                         }),
                     }
+                    if track_steps {
+                        match out.effect_steps.last_mut() {
+                            Some(CompiledEffectStep::Surface { end, .. }) if *end == s_start => {
+                                *end = s_end;
+                            }
+                            _ => out.effect_steps.push(CompiledEffectStep::Surface {
+                                start: s_start,
+                                end: s_end,
+                            }),
+                        }
+                    }
                     out.paint_range_count += 1;
                 }
                 continue;
@@ -447,6 +469,17 @@ fn append_compiled_ui_mesh(
                             start: b_start,
                             end: b_end,
                         }),
+                    }
+                    if track_steps {
+                        match out.effect_steps.last_mut() {
+                            Some(CompiledEffectStep::BorderBeam { end, .. }) if *end == b_start => {
+                                *end = b_end;
+                            }
+                            _ => out.effect_steps.push(CompiledEffectStep::BorderBeam {
+                                start: b_start,
+                                end: b_end,
+                            }),
+                        }
                     }
                     out.paint_range_count += 1;
                 }
@@ -770,12 +803,14 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
     let mut tri_orders: Vec<(u32, u32, u32, u32)> = Vec::new();
     let mut surface_orders: Vec<u32> = vec![0; out.surface_instances.len()];
     let mut border_beam_orders: Vec<u32> = vec![0; out.border_beam_instances.len()];
+    let mut transparent_steps: Vec<CompiledPainterStep> = Vec::with_capacity(steps.len());
     let mut next_order: u32 = 0;
     let mut fully_clipped_opaque: u32 = 0;
 
     for &step in steps {
         match step {
             CompiledPainterStep::Geometry { start, end } => {
+                let tri_start_idx = (tri_orders.len() * 3) as u32;
                 let mut cursor = start as usize;
                 let end_u = (end as usize).min(out.indices.len());
                 while cursor + 3 <= end_u {
@@ -809,6 +844,20 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
                     tri_orders.push((i0, i1, i2, order));
                     cursor += 3;
                 }
+                let tri_end_idx = (tri_orders.len() * 3) as u32;
+                if tri_end_idx > tri_start_idx {
+                    match transparent_steps.last_mut() {
+                        Some(CompiledPainterStep::Geometry { end, .. })
+                            if *end == tri_start_idx =>
+                        {
+                            *end = tri_end_idx;
+                        }
+                        _ => transparent_steps.push(CompiledPainterStep::Geometry {
+                            start: tri_start_idx,
+                            end: tri_end_idx,
+                        }),
+                    }
+                }
             }
             CompiledPainterStep::Surface { start, end } => {
                 let s0 = start as usize;
@@ -816,6 +865,19 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
                 for slot in &mut surface_orders[s0..s1] {
                     *slot = next_order;
                     next_order = next_order.saturating_add(1);
+                }
+                if s1 > s0 {
+                    let s_start = s0 as u32;
+                    let s_end = s1 as u32;
+                    match transparent_steps.last_mut() {
+                        Some(CompiledPainterStep::Surface { end, .. }) if *end == s_start => {
+                            *end = s_end;
+                        }
+                        _ => transparent_steps.push(CompiledPainterStep::Surface {
+                            start: s_start,
+                            end: s_end,
+                        }),
+                    }
                 }
             }
             CompiledPainterStep::BorderBeam { start, end } => {
@@ -825,9 +887,23 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
                     *slot = next_order;
                     next_order = next_order.saturating_add(1);
                 }
+                if b1 > b0 {
+                    let b_start = b0 as u32;
+                    let b_end = b1 as u32;
+                    match transparent_steps.last_mut() {
+                        Some(CompiledPainterStep::BorderBeam { end, .. }) if *end == b_start => {
+                            *end = b_end;
+                        }
+                        _ => transparent_steps.push(CompiledPainterStep::BorderBeam {
+                            start: b_start,
+                            end: b_end,
+                        }),
+                    }
+                }
             }
         }
     }
+    out.transparent_painter_steps = transparent_steps;
 
     let total_orders = next_order.max(1);
 
@@ -897,6 +973,7 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
         surface_count: out.surface_depths.len() as u32,
         border_beam_count: out.border_beam_depths.len() as u32,
         fully_clipped_opaque_quads: fully_clipped_opaque,
+        gpu_early_z_active: false,
     };
 }
 
@@ -1170,5 +1247,81 @@ mod live_region_tests {
         for pair in compiled.border_beam_depths.windows(2) {
             assert!(pair[1] < pair[0]);
         }
+    }
+
+    #[test]
+    fn segmented_effects_preserve_surface_and_border_beam_steps() {
+        let mut builder = UiMeshBuilder::new();
+        builder.add_rect(
+            Rect::from_min_max(Vec2::ZERO, Vec2::new(200.0, 200.0)),
+            Some(Color32::from_rgb(20, 24, 34)),
+            None,
+        );
+        builder.push_backdrop_snapshot(cell_graphics::UiBackdropRequest::new(
+            1,
+            Rect::from_min_max(Vec2::new(10.0, 10.0), Vec2::new(180.0, 120.0)),
+            16.0,
+            false,
+        ));
+        builder.push_surface_instance(cell_graphics::SurfaceInstance::default(), None);
+        builder.push_border_beam(cell_graphics::BorderBeamInstance::default());
+
+        let mut compiled = CompiledUiMesh::default();
+        compile_ui_mesh_into(&builder.finish(), &mut compiled);
+        assert!(
+            compiled
+                .effect_steps
+                .iter()
+                .any(|s| matches!(s, CompiledEffectStep::CaptureBackdrop { .. })),
+            "backdrop snapshot must trigger segmented effect_steps"
+        );
+        let surf_pos = compiled
+            .effect_steps
+            .iter()
+            .position(|s| matches!(s, CompiledEffectStep::Surface { start: 0, end: 1 }))
+            .expect("CompiledEffectStep::Surface must be emitted in segmented mode");
+        let beam_pos = compiled
+            .effect_steps
+            .iter()
+            .position(|s| matches!(s, CompiledEffectStep::BorderBeam { start: 0, end: 1 }))
+            .expect("CompiledEffectStep::BorderBeam must be emitted in segmented mode");
+        assert!(
+            surf_pos < beam_pos,
+            "Surface step must precede BorderBeam step in segmented effect_steps"
+        );
+    }
+
+    #[test]
+    fn early_z_pass2_interleaves_surface_before_child_transparent_geometry() {
+        let mut builder = UiMeshBuilder::new();
+        // Opaque backdrop (goes to Pass 1)
+        builder.add_rect(
+            Rect::from_min_max(Vec2::ZERO, Vec2::new(400.0, 300.0)),
+            Some(Color32::from_rgb(16, 20, 28)),
+            None,
+        );
+        // Surface card (Pass 2)
+        builder.push_surface_instance(cell_graphics::SurfaceInstance::default(), None);
+        // Semi-transparent child content / text overlay on top of Surface (Pass 2)
+        builder.add_rect(
+            Rect::from_min_max(Vec2::new(20.0, 20.0), Vec2::new(120.0, 60.0)),
+            Some(Color32::from_rgba_unmultiplied(255, 255, 255, 180)),
+            None,
+        );
+        // BorderBeam on top of card (Pass 2)
+        builder.push_border_beam(cell_graphics::BorderBeamInstance::default());
+
+        let mut compiled = CompiledUiMesh::default();
+        compile_ui_mesh_into(&builder.finish(), &mut compiled);
+        assert_eq!(compiled.early_z_stats.opaque_quad_count, 1);
+        assert_eq!(
+            compiled.transparent_painter_steps,
+            vec![
+                CompiledPainterStep::Surface { start: 0, end: 1 },
+                CompiledPainterStep::Geometry { start: 0, end: 6 },
+                CompiledPainterStep::BorderBeam { start: 0, end: 1 },
+            ],
+            "Pass 2 must strictly interleave Surface -> child Geometry -> BorderBeam in painter order"
+        );
     }
 }

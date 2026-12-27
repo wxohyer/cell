@@ -88,6 +88,7 @@ pub struct SurfaceTelemetrySnapshot {
     pub surface_count: u32,
     pub border_beam_count: u32,
     pub fully_clipped_opaque_quads: u32,
+    pub gpu_early_z_active: bool,
     pub frame_ms: f32,
 }
 
@@ -804,10 +805,15 @@ impl SurfaceLabState {
             "demo.surface.tier_badge".into(),
             UiValue::Text(self.active_tier_badge().to_owned()),
         );
+        let ez_mode = if self.telemetry.gpu_early_z_active {
+            "GPU"
+        } else {
+            "SEG"
+        };
         vm.insert(
             "demo.surface.telemetry_pass".into(),
             UiValue::Text(format!(
-                "P1:{} · P2:{}△",
+                "{ez_mode} · P1:{} · P2:{}△",
                 self.telemetry.opaque_quad_count, self.telemetry.transparent_tris
             )),
         );

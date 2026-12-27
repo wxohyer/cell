@@ -178,9 +178,9 @@
                       <Label class="sf-sugar-title" text="&lt;Column surface=&quot;card&quot; effect=&quot;top-hairline(0.65)&quot;/&gt;"/>
                       <Label class="sf-sugar-sub" text="编译期自动展开为 DecoratedWidget · 0 RT Class A"/>
                     </Column>
-                    <Column id="surface-sugar-card-b" class="sf-sugar-card" surface="glass; radius=12; opacity=0.72" effect="backdrop-blur(14, 1.25), border-beam(#38bdf8, #a855f7, 0.35, 1.6, 0.28)" concentric-padding="10">
-                      <Label class="sf-sugar-title" text="&lt;Column surface=&quot;glass&quot; effect=&quot;backdrop-blur, border-beam&quot;/&gt;"/>
-                      <Label class="sf-sugar-sub" text="Class B 共享模糊 + Class C 80B 稀疏流光实时驱动"/>
+                    <Column id="surface-sugar-card-b" class="sf-sugar-card" surface="glass; radius=12; opacity=0.72" effect="backdrop-blur(14, 1.25)" concentric-padding="10">
+                      <Label class="sf-sugar-title" text="&lt;Column surface=&quot;glass&quot; effect=&quot;backdrop-blur(14, 1.25)&quot;/&gt;"/>
+                      <Label class="sf-sugar-sub" text="Class B 共享模糊 · 默认静态 0% 空闲零重绘"/>
                     </Column>
                   </VBox>
                 </Frame>

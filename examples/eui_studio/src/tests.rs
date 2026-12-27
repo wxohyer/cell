@@ -1604,10 +1604,10 @@ fn surface_lab_three_tier_showcase_gallery_xml_sugar_and_telemetry_work() {
             "{sugar_id} must have valid non-zero layout bounds, got {bounds:?}"
         );
     }
-    // Live sugar card B carries a BorderBeam, so even in default Obsidian Hero mode border_beams is non-empty!
+    // Default Obsidian Hero view must stay 0%-idle (no always-on BorderBeam redraws).
     assert!(
-        !frame.mesh.border_beams.is_empty(),
-        "live XML sugar card B must emit a BorderBeam command"
+        frame.mesh.border_beams.is_empty(),
+        "default Obsidian Hero view must emit 0 BorderBeams so idle GPU sleep stays at 0%"
     );
 
     // 2) Switch to BorderBeam preset -> stage requests continuous frame & copy-xml produces valid parseable XML
@@ -1678,13 +1678,28 @@ fn surface_lab_three_tier_showcase_gallery_xml_sugar_and_telemetry_work() {
     stats.ui.early_z.surface_count = 8;
     stats.ui.early_z.border_beam_count = 2;
     stats.ui.early_z.fully_clipped_opaque_quads = 3;
+    stats.ui.early_z.gpu_early_z_active = false;
     studio.observe_host_frame(stats);
     let pass_val = studio
         .declarative()
         .view_model()
         .get("demo.surface.telemetry_pass")
         .cloned();
-    assert_eq!(pass_val, Some(eui::UiValue::Text("P1:14 · P2:120△".to_owned())));
+    assert_eq!(
+        pass_val,
+        Some(eui::UiValue::Text("SEG · P1:14 · P2:120△".to_owned()))
+    );
+    stats.ui.early_z.gpu_early_z_active = true;
+    studio.observe_host_frame(stats);
+    let pass_val_gpu = studio
+        .declarative()
+        .view_model()
+        .get("demo.surface.telemetry_pass")
+        .cloned();
+    assert_eq!(
+        pass_val_gpu,
+        Some(eui::UiValue::Text("GPU · P1:14 · P2:120△".to_owned()))
+    );
     let stage_ok = studio
         .declarative()
         .runtime()

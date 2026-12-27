@@ -345,6 +345,7 @@ impl UiMeshRenderer {
             border_beam_instances: Vec::new(),
             border_beam_depths: Vec::new(),
             painter_steps: Vec::new(),
+            transparent_painter_steps: Vec::new(),
             opaque_vertex_buffer: None,
             opaque_index_buffer: None,
             transparent_index_buffer: None,
@@ -640,11 +641,12 @@ impl UiMeshRenderer {
             [self.translation.x, self.translation.y],
             false,
         );
+        let pma_mode = if self.target_format.is_srgb() { 2.0 } else { 1.0 };
         self.border_beam_pipeline.upload_globals(
             ctx.queue(),
             cell_graphics::SurfaceGlobals {
                 viewport: [self.logical_size.x, self.logical_size.y, 1.0, 0.0],
-                flags: [0.0, 0.0, self.translation.x, self.translation.y],
+                flags: [pma_mode, 0.0, self.translation.x, self.translation.y],
             },
         );
         if let Some(debug) = &self.debug_wireframe {
@@ -677,11 +679,12 @@ impl UiMeshRenderer {
             [self.translation.x, self.translation.y],
             false,
         );
+        let pma_mode = if self.target_format.is_srgb() { 2.0 } else { 1.0 };
         self.border_beam_pipeline.upload_globals(
             queue,
             cell_graphics::SurfaceGlobals {
                 viewport: [self.logical_size.x, self.logical_size.y, 1.0, t],
-                flags: [0.0, 0.0, self.translation.x, self.translation.y],
+                flags: [pma_mode, 0.0, self.translation.x, self.translation.y],
             },
         );
     }
@@ -1011,6 +1014,7 @@ impl UiMeshRenderer {
             self.num_transparent_indices = 0;
             self.early_z_stats = mesh_compile::EarlyZStats::default();
             self.painter_steps.clear();
+            self.transparent_painter_steps.clear();
             self.paint_range_count = 0;
             self.mesh_upload_bytes = 0;
             self.resource_error = None;
@@ -1084,6 +1088,7 @@ impl UiMeshRenderer {
                 || *backdrop_requests != self.backdrop_requests;
             let surfaces_changed = compiled.surface_instances != self.surface_instances
                 || compiled.surface_clips != self.surface_clips
+                || compiled.border_beam_instances != self.border_beam_instances
                 || compiled.painter_steps != self.painter_steps;
             if *vertices == self.uploaded_vertices
                 && *indices == self.uploaded_indices
@@ -1270,6 +1275,9 @@ impl UiMeshRenderer {
                 .extend_from_slice(&compiled.border_beam_depths);
             self.painter_steps.clear();
             self.painter_steps.extend_from_slice(&compiled.painter_steps);
+            self.transparent_painter_steps.clear();
+            self.transparent_painter_steps
+                .extend_from_slice(&compiled.transparent_painter_steps);
             self.early_z_stats = compiled.early_z_stats;
             let surface_upload_bytes = self.surface_pipeline.upload_instances(
                 ctx.device(),

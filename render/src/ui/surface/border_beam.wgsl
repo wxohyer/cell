@@ -3,7 +3,7 @@
 
 struct SurfaceGlobals {
     viewport_and_dpi: vec4<f32>, // (width_px, height_px, dpi, time_sec)
-    reserved: vec4<f32>,
+    flags: vec4<f32>,            // (pma_srgb_mode > 1.5 ? sRGB : linear, reduced_motion, tx, ty)
 };
 
 struct BorderBeamInstance {
@@ -50,10 +50,11 @@ fn vs_main(
     let half_ext = inst.rect.zw + vec2<f32>(pad, pad);
     let local_pos = quad[v_idx] * half_ext;
     let screen_pos = inst.rect.xy + local_pos;
+    let translated_pos = screen_pos + globals.flags.zw;
 
     let vp = max(globals.viewport_and_dpi.xy, vec2<f32>(1.0, 1.0));
-    let ndc_x = (screen_pos.x / vp.x) * 2.0 - 1.0;
-    let ndc_y = 1.0 - (screen_pos.y / vp.y) * 2.0;
+    let ndc_x = (translated_pos.x / vp.x) * 2.0 - 1.0;
+    let ndc_y = 1.0 - (translated_pos.y / vp.y) * 2.0;
 
     var out: VertexOut;
     out.position = vec4<f32>(ndc_x, ndc_y, instance_depths[inst_idx], 1.0);
@@ -89,9 +90,9 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let ring_alpha = 1.0 - smoothstep(max(half_w - aa, 0.0), half_w + aa, dist_from_edge);
     let halo_alpha = exp(-dist_from_edge / max(width_px * 1.6, 1.0)) * 0.35;
 
-    // Angular perimeter parameter in [0, 1) animated smoothly by globals.time_sec.
+    // Aspect-normalized perimeter parameter in [0, 1) so wide/tall cards sweep smoothly.
     let two_pi = 6.28318530718;
-    let angle = atan2(in.local_pos.y, in.local_pos.x);
+    let angle = atan2(in.local_pos.y / half_size.y, in.local_pos.x / half_size.x);
     let norm_angle = fract(angle / two_pi + 1.0);
     let head_pos = fract(globals.viewport_and_dpi.w * inst.params.y + inst.params.w);
     // Distance behind the moving head along [0, 1).
@@ -114,5 +115,9 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     if alpha <= 0.001 {
         discard;
     }
-    return vec4<f32>(beam_rgb, alpha);
+    let lin_lo = beam_rgb / 12.92;
+    let lin_hi = pow(max((beam_rgb + vec3<f32>(0.055)) / 1.055, vec3<f32>(0.0)), vec3<f32>(2.4));
+    let lin_rgb = select(lin_hi, lin_lo, beam_rgb <= vec3<f32>(0.04045));
+    let final_rgb = select(beam_rgb, lin_rgb, globals.flags.x > 1.5);
+    return vec4<f32>(final_rgb * alpha, alpha);
 }

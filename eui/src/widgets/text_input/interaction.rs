@@ -583,6 +583,88 @@ impl TextInput {
         )
     }
 
+    /// 导出与渲染一致的逐行字符位置和宽度，供原生无障碍计算精确的文本范围包围盒。
+    pub(super) fn semantics_text_runs(&self) -> Vec<crate::SemanticsTextRun> {
+        let text = self.model.text.as_str();
+        if text.is_empty()
+            || !self.edit.preedit.is_empty()
+            || self.geometry.bounds.width() <= 0.0
+            || self.geometry.bounds.height() <= 0.0
+        {
+            return Vec::new();
+        }
+        let (geometry, origin) = self.geometry();
+        if geometry.lines.is_empty() {
+            return Vec::new();
+        }
+        let local_origin = origin - self.geometry.bounds.min;
+        let mut runs = Vec::with_capacity(geometry.lines.len());
+        for (line_idx, line) in geometry.lines.iter().enumerate() {
+            let (Some(first), Some(last)) = (line.boundaries.first(), line.boundaries.last())
+            else {
+                continue;
+            };
+            let start = first.byte.min(text.len());
+            let line_end = last.byte.min(text.len());
+            if start > line_end || !text.is_char_boundary(start) || !text.is_char_boundary(line_end)
+            {
+                continue;
+            }
+            let next_line_start = geometry
+                .lines
+                .get(line_idx + 1)
+                .and_then(|next| next.boundaries.first())
+                .map(|b| b.byte)
+                .unwrap_or(text.len());
+            let mut end = line_end;
+            if end < text.len() && text.as_bytes()[end] == b'\n' && next_line_start >= end + 1 {
+                end += 1;
+            }
+            let slice = &text[start..end];
+            let mut character_positions = Vec::new();
+            let mut character_widths = Vec::new();
+            let boundary_x = |byte: usize| -> f32 {
+                let idx = line
+                    .boundaries
+                    .partition_point(|b| b.byte <= byte)
+                    .saturating_sub(1);
+                line.boundaries
+                    .get(idx)
+                    .map_or(first.x, |b| b.x)
+            };
+            let advance_end = (line.advance_width - first.x).max(0.0);
+            for (rel_byte, ch) in slice.char_indices() {
+                let abs_byte = start + rel_byte;
+                if abs_byte >= line_end {
+                    character_positions.push(advance_end);
+                    character_widths.push(0.0);
+                } else {
+                    let x0 = boundary_x(abs_byte);
+                    let next_byte = (abs_byte + ch.len_utf8()).min(line_end);
+                    let x1 = if next_byte >= line_end {
+                        first.x + advance_end
+                    } else {
+                        boundary_x(next_byte)
+                    };
+                    character_positions.push((x0 - first.x).max(0.0));
+                    character_widths.push((x1 - x0).max(0.0));
+                }
+            }
+            let min = Vec2::new(local_origin.x + first.x, local_origin.y + line.top);
+            let max = Vec2::new(
+                min.x + advance_end,
+                min.y + line.height.max(self.style.font_size),
+            );
+            runs.push(crate::SemanticsTextRun {
+                byte_range: (start, end),
+                bounds: Rect::from_min_max(min, max),
+                character_positions,
+                character_widths,
+            });
+        }
+        runs
+    }
+
     pub(super) fn cache_geometry(&self, layout: &crate::font::MeasuredText, origin: Vec2) {
         // 临时字体来源失败可能在目录戳不变时恢复；
         // 重试派生几何，不能一直沿用后备结果。

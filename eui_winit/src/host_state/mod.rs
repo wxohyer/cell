@@ -251,8 +251,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         input.set_pointer_scale_factor(scale);
         app.runtime_mut().scene_mut().reset_clipboard_session();
         let clipboard = clipboard::HostClipboard::new(&window);
-        let accessibility =
-            accessibility::HostAccessibility::new(&window, U::native_accessibility_enabled());
+        let accessibility = accessibility::HostAccessibility::new(
+            &window,
+            U::native_accessibility_enabled(),
+            app.native_accessibility_active(),
+        );
         let uploads = match UploadScheduler::shared(bootstrap.context.device_resources()) {
             Ok(uploads) => uploads,
             Err(error) => return Err((error.into(), app)),

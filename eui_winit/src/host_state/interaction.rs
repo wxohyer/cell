@@ -183,6 +183,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     }
 
     fn route_pending_accessibility(&mut self) {
+        self.accessibility
+            .set_enabled(self.app.native_accessibility_active());
         if self.ui_font_preparation.error().is_some() {
             drop(self.accessibility.take_actions());
             return;
@@ -367,6 +369,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                 }
                 self.clipboard.publish(self.app.clipboard_context());
                 let app = &self.app;
+                self.accessibility
+                    .set_enabled(app.native_accessibility_active());
                 self.accessibility.publish(
                     accessibility_changed(app.accessibility_update_hint(), output.mesh_changed),
                     || app.accessibility_tree(),

@@ -260,6 +260,13 @@ impl crate::widgets::widget::BoundedSemanticsWidget for TextInput {
         &self,
         budget: &mut crate::SemanticsBudget,
     ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        let value = budget
+            .copy_optional_text((!self.model.password).then_some(self.model.text.as_str()))?;
+        let text_runs = if !self.model.password && value.is_some() {
+            self.semantics_text_runs()
+        } else {
+            Vec::new()
+        };
         Ok(WidgetSemantics {
             role: SemanticsRole::TextInput,
             actions: if self.model.read_only {
@@ -274,11 +281,11 @@ impl crate::widgets::widget::BoundedSemanticsWidget for TextInput {
                 self.edit.selection_anchor.unwrap_or(self.edit.cursor),
                 self.edit.cursor,
             )),
+            text_runs,
             label: budget
                 .field_name(self.field_label.as_ref(), self.model.placeholder.as_deref())?,
             description: budget.copy_optional_text(self.model.error.as_deref())?,
-            value: budget
-                .copy_optional_text((!self.model.password).then_some(self.model.text.as_str()))?,
+            value,
             sensitive: self.model.password,
             read_only: self.model.read_only,
             ..WidgetSemantics::default()

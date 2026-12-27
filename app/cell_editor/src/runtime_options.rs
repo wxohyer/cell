@@ -56,22 +56,8 @@ impl RuntimeOptions {
                     _ => Err("CELL_NATIVE_ACCESSIBILITY must be UTF-8".to_string()),
                 })?;
             let mut options = Self::parse_sync_reuse(value.as_deref())?;
-            options.native_accessibility = match accessibility.as_deref() {
-                Some(value) => Self::parse_native_accessibility(Some(value))?,
-                None => {
-                    #[cfg(target_os = "macos")]
-                    {
-                        crate::global_preferences::GlobalPreferences::load()
-                            .unwrap_or_else(|error| {
-                                eprintln!("无法读取编辑器全局设置：{error}");
-                                Default::default()
-                            })
-                            .native_accessibility
-                    }
-                    #[cfg(not(target_os = "macos"))]
-                    true
-                }
-            };
+            options.native_accessibility =
+                Self::parse_native_accessibility(accessibility.as_deref())?;
             Ok(options)
         }
         #[cfg(target_arch = "wasm32")]

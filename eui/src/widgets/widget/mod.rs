@@ -27,7 +27,7 @@ pub use pointer_state::PointerState;
 pub use runtime_update::WidgetUpdate;
 pub use state::{
     ActivationFocusPolicy, CheckedState, FocusPolicy, LayoutParticipation, SemanticsNode,
-    SemanticsRole, WidgetSemantics, WidgetState, WidgetVisibility,
+    SemanticsRole, SemanticsTextRun, WidgetSemantics, WidgetState, WidgetVisibility,
 };
 pub use text_edit_state::TextEditState;
 pub(crate) use text_measure::{

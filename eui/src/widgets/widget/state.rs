@@ -126,6 +126,21 @@ pub struct WidgetSemantics {
     pub actions: Vec<crate::SemanticsActionKind>,
     /// 可编辑文本中的 UTF-8 字节偏移。
     pub text_selection: Option<(usize, usize)>,
+    /// 可编辑文本的逐行逻辑几何运行段（供原生无障碍计算逐字/选区包围盒）。
+    pub text_runs: Vec<SemanticsTextRun>,
+}
+
+/// 文本编辑控件单行语义运行段，提供与渲染一致的字符位置与宽度（相对控件 `bounds.min`）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct SemanticsTextRun {
+    /// 本行在 `WidgetSemantics::value` 中的 UTF-8 字节范围 `[start, end)`。
+    pub byte_range: (usize, usize),
+    /// 本行相对控件 `bounds.min` 的局部包围盒。
+    pub bounds: Rect,
+    /// 本行内每个字符（按 `value[start..end].chars()`）相对 `bounds.min.x` 的起始 x 偏移。
+    pub character_positions: Vec<f32>,
+    /// 本行内每个字符对应的逻辑宽度。
+    pub character_widths: Vec<f32>,
 }
 
 /// 由 [`crate::UiScene`] 生成的平台无关辅助功能树节点；

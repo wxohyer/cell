@@ -378,12 +378,6 @@
                             <Label slot-cross-align="center" id="global-settings-accessibility-title" class="ce-global-row-title"/>
                           </HBox>
                           <Typography id="global-settings-accessibility-description" class="ce-global-description" variant="paragraph" slot-cross-align="stretch"/>
-                          <Visibility id="global-settings-accessibility-restart-note">
-                            <HBox padding="0" spacing="4">
-                              <Icon slot-cross-align="center" class="ce-global-note-icon" icon-ref="cell/widgets/clock"/>
-                              <Label slot-cross-align="center" class="ce-global-note" text="重启编辑器后生效"/>
-                            </HBox>
-                          </Visibility>
                         </VBox>
                         <HBox padding="0" spacing="7">
                           <Visibility id="global-settings-accessibility-restore-visible" state="collapsed" slot-cross-align="center">

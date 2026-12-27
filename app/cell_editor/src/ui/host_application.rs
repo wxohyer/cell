@@ -7,6 +7,11 @@ impl EuiApplication for CellEditor {
         crate::runtime_options::frozen().native_accessibility
     }
 
+    fn native_accessibility_active(&self) -> bool {
+        crate::runtime_options::frozen().native_accessibility
+            && self.global_settings.native_accessibility()
+    }
+
     fn gpu_requirements() -> render::core::device_profile::GpuRequirements {
         #[cfg(feature = "pathtrace")]
         let mut requirements = render::pathtrace::gpu_requirements(false);

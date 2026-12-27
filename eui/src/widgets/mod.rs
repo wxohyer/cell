@@ -270,8 +270,8 @@ pub use typography::{
 };
 pub use widget::{
     ActivationFocusPolicy, BoundedSemanticsWidget, CheckedState, ClipboardWidget, FocusPolicy,
-    HitTestBehavior, OverlayWidget, SemanticsNode, SemanticsRole, WidgetExt, WidgetPolicy,
-    WidgetSemantics, WidgetState, WidgetSurface, WidgetVisibility,
+    HitTestBehavior, OverlayWidget, SemanticsNode, SemanticsRole, SemanticsTextRun, WidgetExt,
+    WidgetPolicy, WidgetSemantics, WidgetState, WidgetSurface, WidgetVisibility,
 };
 pub use widget::{
     EventContext, EventState, LayoutConstraints, LayoutParticipation, PointerButton,

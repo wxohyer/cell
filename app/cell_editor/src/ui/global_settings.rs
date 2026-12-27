@@ -198,7 +198,8 @@ impl Preference {
     }
 
     fn requires_restart(self) -> bool {
-        matches!(self, Self::Accessibility)
+        let _ = self;
+        false
     }
 }
 
@@ -267,7 +268,7 @@ const SETTINGS: [Setting; 11] = [
         category: Category::Accessibility,
         title: "启用原生无障碍",
         description: "允许屏幕阅读器读取编辑器的界面结构与控件状态。",
-        aliases: "voiceover screen reader accessibility macOS 重启",
+        aliases: "voiceover screen reader accessibility macOS",
         mode: None,
     },
     Setting {
@@ -723,6 +724,10 @@ pub(super) struct GlobalSettingsState {
 }
 
 impl GlobalSettingsState {
+    pub(super) fn native_accessibility(&self) -> bool {
+        self.preferences.native_accessibility
+    }
+
     pub(super) fn record_startup_preferences(&mut self, preferences: &GlobalPreferences) {
         self.startup_restart_preferences = Some(Self::restart_preferences(preferences));
     }
@@ -731,8 +736,8 @@ impl GlobalSettingsState {
         self.pending_clipboard.take()
     }
 
-    fn restart_preferences(preferences: &GlobalPreferences) -> bool {
-        preferences.native_accessibility
+    fn restart_preferences(_preferences: &GlobalPreferences) -> bool {
+        false
     }
 
     fn restart_pending(&self) -> bool {
@@ -1685,7 +1690,8 @@ mod tests {
     }
 
     #[test]
-    fn global_settings_restart_notice_compares_against_startup() {
+    fn accessibility_setting_is_live_without_restart() {
+        assert!(!Preference::Accessibility.requires_restart());
         let mut state = GlobalSettingsState::default();
         let startup = GlobalPreferences {
             native_accessibility: false,
@@ -1693,14 +1699,12 @@ mod tests {
             ..GlobalPreferences::default()
         };
         state.record_startup_preferences(&startup);
-        assert!(state.restart_pending());
         state.preferences = startup;
-        state.preferences.show_status_fps = true;
-        state.preferences.ui_realtime_rendering = true;
-        state.preferences.ui_offscreen_rendering = false;
         assert!(!state.restart_pending());
+        assert!(!state.native_accessibility());
         state.preferences.native_accessibility = true;
-        assert!(state.restart_pending());
+        assert!(!state.restart_pending());
+        assert!(state.native_accessibility());
     }
 
     #[test]

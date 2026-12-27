@@ -43,7 +43,7 @@ pub use crate::widgets::{
     RichTextStyle, SegmentId, SegmentItem,
     SegmentVisual, SegmentVisualSet, SegmentedControl, SegmentedEvent, SegmentedOrientation,
     SegmentedShape, SegmentedSize, SegmentedStyle, Select, SelectEvent, SelectGroup, SelectOption,
-    SelectStyle, SemanticsNode, SemanticsRole, SharedUiMesh, SizeBox, Slider, SliderHandleShape,
+    SelectStyle, SemanticsNode, SemanticsRole, SemanticsTextRun, SharedUiMesh, SizeBox, Slider, SliderHandleShape,
     SliderMark, SliderOrientation, SliderResponse, SliderStyle, SliderTooltipVisibility, Splitter,
     SplitterCollapseIconMode, SplitterError, SplitterOrientation, SplitterPanel,
     SplitterPanelConfig, SplitterSize, SplitterStyle, Spinner, SpinnerSize, SpinnerStyle, Switch,

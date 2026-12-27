@@ -226,6 +226,7 @@ fn collect(
     if semantics.sensitive {
         semantics.value = None;
         semantics.text_selection = None;
+        semantics.text_runs.clear();
     }
     if widget.focus_policy().accepts_programmatic()
         && !semantics

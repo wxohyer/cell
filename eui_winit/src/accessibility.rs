@@ -1,6 +1,8 @@
 //! Accessibility remains a host adapter; UI widgets contain no native objects.
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(any(target_os = "macos", test))]
+mod tree;
 use std::sync::Arc;
 use winit::{event::WindowEvent, window::Window};
 
@@ -9,12 +11,12 @@ pub(super) struct HostAccessibility {
     adapter: Option<macos::MacAccessibility>,
 }
 impl HostAccessibility {
-    pub fn new(window: &Arc<Window>, enabled: bool) -> Self {
-        let _ = (window, enabled);
+    pub fn new(window: &Arc<Window>, attach: bool, initially_enabled: bool) -> Self {
+        let _ = (window, attach, initially_enabled);
         Self {
             #[cfg(target_os = "macos")]
-            adapter: if enabled {
-                match macos::MacAccessibility::new(window) {
+            adapter: if attach {
+                match macos::MacAccessibility::new(window, initially_enabled) {
                     Ok(adapter) => Some(adapter),
                     Err(error) => {
                         log::warn!("macOS accessibility adapter unavailable: {error}");
@@ -25,6 +27,13 @@ impl HostAccessibility {
                 log::debug!(target: "cell_host_trace", "native AX publication disabled");
                 None
             },
+        }
+    }
+    pub fn set_enabled(&mut self, enabled: bool) {
+        let _ = enabled;
+        #[cfg(target_os = "macos")]
+        if let Some(adapter) = &mut self.adapter {
+            adapter.set_enabled(enabled);
         }
     }
     #[cfg(target_os = "macos")]

@@ -431,6 +431,12 @@ pub trait EuiApplication: 'static {
         true
     }
 
+    /// Whether native accessibility publication and action dispatch are currently active.
+    /// Evaluated dynamically per frame without restarting the application.
+    fn native_accessibility_active(&self) -> bool {
+        Self::native_accessibility_enabled()
+    }
+
     fn init() -> Self
     where
         Self: Sized;

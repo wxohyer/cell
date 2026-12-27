@@ -34,3 +34,6 @@ accesskit_macos = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11-dl = { workspace = true }
+
+[dev-dependencies]
+accesskit = { workspace = true }

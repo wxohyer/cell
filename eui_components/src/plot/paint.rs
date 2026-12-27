@@ -902,8 +902,11 @@ fn should_emit_area_fill(
             .all(|seg| seg.len() < 2 || morph::is_monotonic_x(seg))
 }
 
-/// 将 x 单调主曲线的所有有效有限点（包括 FunctionSampler 视口外裁剪产生的单点极值）
-/// 合并为连续填充段，仅在异侧渐近线跳变或内部定义域大缺口处断开，避免任何竖向黑条断缝。
+/// 将 x 单调主曲线的所有有效有限点（包括 FunctionSampler 视口外停止加密的稀疏点）
+/// 合并为连续填充段：仅在异侧渐近线跳变或视口内部的大定义域缺口处断开。
+/// 曲线探出视口上/下边界的区间沿边界贴合填充（面积 = 曲线与基线之间的真实区域），
+/// 避免曲线出视口时在交点处留下垂直断崖；仅当数据覆盖终止于视口内部（异步采样过期边界）
+/// 且该端点位于视口外时，才丢弃该端未被数据支撑的越界延伸，杜绝快速平移时的矩形色块。
 fn unified_area_fill_runs(
     segments: &[Vec<PlotPoint>],
     rect: Rect,
@@ -933,8 +936,9 @@ fn unified_area_fill_runs(
             (prev.y <= view.y[0] && p.y >= view.y[1]) || (prev.y >= view.y[1] && p.y <= view.y[0]);
         let same_side_outside =
             (prev.y < view.y[0] && p.y < view.y[0]) || (prev.y > view.y[1] && p.y > view.y[1]);
-        let big_interior_gap = (p.x - prev.x) > max_gap;
-        if opposite_sides || same_side_outside || big_interior_gap {
+        // 同侧越界的稀疏点是采样器判定“不会回到视口”而停止加密的结果，可安全桥接。
+        let big_interior_gap = !same_side_outside && (p.x - prev.x) > max_gap;
+        if opposite_sides || big_interior_gap {
             runs.extend(area_fill_runs(&chunk, rect, view));
             chunk.clear();
         }
@@ -944,55 +948,131 @@ fn unified_area_fill_runs(
     runs
 }
 
-/// 面积填充专用投影：与曲线描边一致地严格裁剪到 `[view.x] × [view.y]` 视口内，
-/// 彻底禁止把 `y` 越界区间 clamp 到顶/底边铺成矩形（避免快速平移时在异步采样边界出现竖直截断色块）。
+/// 面积填充专用投影：x 方向裁剪到视口，y 越界部分在上/下边精确插入交点并沿边界贴合。
 fn area_fill_runs(segment: &[PlotPoint], rect: Rect, view: PlotView) -> Vec<Vec<Vec2>> {
-    let mut runs = Vec::new();
-    let mut current: Vec<Vec2> = Vec::new();
+    #[derive(Clone, Copy)]
+    struct Vertex {
+        p: PlotPoint,
+        inside: bool,
+    }
+    let x_span = view.x[1] - view.x[0];
+    let y_span = view.y[1] - view.y[0];
+    if x_span <= 0. || y_span <= 0. || segment.len() < 2 {
+        return Vec::new();
+    }
+    let in_y = |y: f64| y >= view.y[0] && y <= view.y[1];
     let project = |p: PlotPoint| {
-        Vec2::new(
-            rect.min.x + p.x as f32 * rect.width(),
-            rect.max.y - p.y as f32 * rect.height(),
-        )
+        let sx = rect.min.x + ((p.x - view.x[0]) / x_span) as f32 * rect.width();
+        let sy = rect.max.y
+            - ((p.y.clamp(view.y[0], view.y[1]) - view.y[0]) / y_span) as f32 * rect.height();
+        Vec2::new(sx, sy.clamp(rect.min.y, rect.max.y))
     };
-    for pair in segment.windows(2) {
-        if let Some([a, b]) = clip_plot_line(pair[0], pair[1], view.x, view.y) {
-            let a = project(a);
-            let b = project(b);
-            if (b.x - a.x).abs() <= f32::EPSILON && (b.y - a.y).abs() <= f32::EPSILON {
-                continue;
-            }
-            if current
-                .last()
-                .is_some_and(|p: &Vec2| (*p - a).length_squared() > 0.01)
-            {
-                if current.len() >= 2 {
-                    runs.push(std::mem::take(&mut current));
-                } else {
-                    current.clear();
+    let eps_x = x_span.abs() * 1e-9;
+    let mut out: Vec<Vec<Vec2>> = Vec::new();
+    let mut chain: Vec<Vertex> = Vec::new();
+    let flush = |chain: &mut Vec<Vertex>, out: &mut Vec<Vec<Vec2>>| {
+        let mut v = std::mem::take(chain);
+        if v.len() < 2 {
+            return;
+        }
+        // 数据覆盖未到达视口左/右边缘 => 该端是异步采样的陈旧边界；其越界延伸没有数据支撑。
+        let start_supported = v[0].p.x <= view.x[0] + eps_x;
+        let end_supported = v[v.len() - 1].p.x >= view.x[1] - eps_x;
+        if !start_supported {
+            let first_inside = v.iter().position(|q| q.inside);
+            match first_inside {
+                Some(i) => {
+                    v.drain(..i);
                 }
-            }
-            if current.is_empty() {
-                current.push(a);
-            }
-            if current
-                .last()
-                .is_none_or(|p: &Vec2| (*p - b).length_squared() > 1e-4)
-            {
-                current.push(b);
-            }
-        } else if !current.is_empty() {
-            if current.len() >= 2 {
-                runs.push(std::mem::take(&mut current));
-            } else {
-                current.clear();
+                None => return,
             }
         }
+        if !end_supported {
+            let last_inside = v.iter().rposition(|q| q.inside);
+            match last_inside {
+                Some(i) => v.truncate(i + 1),
+                None => return,
+            }
+        }
+        if v.len() < 2 {
+            return;
+        }
+        let mut run: Vec<Vec2> = Vec::with_capacity(v.len());
+        for q in v {
+            let s = project(q.p);
+            if run
+                .last()
+                .is_none_or(|l: &Vec2| (*l - s).length_squared() > 1e-4)
+            {
+                run.push(s);
+            }
+        }
+        if run.len() >= 2 {
+            out.push(run);
+        }
+    };
+    for pair in segment.windows(2) {
+        let (mut a, mut b) = (pair[0], pair[1]);
+        // x 方向裁剪到视口。
+        if (a.x < view.x[0] && b.x < view.x[0]) || (a.x > view.x[1] && b.x > view.x[1]) {
+            flush(&mut chain, &mut out);
+            continue;
+        }
+        let dx = b.x - a.x;
+        if dx.abs() <= f64::EPSILON {
+            continue;
+        }
+        let (a0, b0) = (a, b);
+        let at0 = |t: f64| PlotPoint::new(a0.x + dx * t, a0.y + (b0.y - a0.y) * t);
+        if a.x < view.x[0] {
+            a = at0((view.x[0] - a0.x) / dx);
+            a.x = view.x[0];
+        } else if a.x > view.x[1] {
+            a = at0((view.x[1] - a0.x) / dx);
+            a.x = view.x[1];
+        }
+        if b.x < view.x[0] {
+            b = at0((view.x[0] - a0.x) / dx);
+            b.x = view.x[0];
+        } else if b.x > view.x[1] {
+            b = at0((view.x[1] - a0.x) / dx);
+            b.x = view.x[1];
+        }
+        // 与上一条边不连续（x 被裁掉了一段）则另起一段。
+        if let Some(last) = chain.last() {
+            if (last.p.x - a.x).abs() > eps_x.max(1e-12) || (last.p.y - a.y).abs() > 1e-9 {
+                flush(&mut chain, &mut out);
+            }
+        }
+        if chain.is_empty() {
+            chain.push(Vertex {
+                p: a,
+                inside: in_y(a.y),
+            });
+        }
+        // 在 y 越过视口上下边时插入精确交点。
+        let dy = b.y - a.y;
+        let mut ts: Vec<f64> = Vec::with_capacity(2);
+        if dy.abs() > f64::EPSILON {
+            for edge in [view.y[0], view.y[1]] {
+                let t = (edge - a.y) / dy;
+                if t > 1e-9 && t < 1.0 - 1e-9 {
+                    ts.push(t);
+                }
+            }
+            ts.sort_by(|u, v| u.total_cmp(v));
+        }
+        for t in ts {
+            let c = PlotPoint::new(a.x + (b.x - a.x) * t, a.y + dy * t);
+            chain.push(Vertex { p: c, inside: true });
+        }
+        chain.push(Vertex {
+            p: b,
+            inside: in_y(b.y),
+        });
     }
-    if current.len() >= 2 {
-        runs.push(current);
-    }
-    runs
+    flush(&mut chain, &mut out);
+    out
 }
 
 /// 把一段采样曲线裁剪投影成连续屏幕折线段（断点处分开）。
@@ -1441,16 +1521,63 @@ fn area_fill_does_not_fill_out_of_view_y_clamped_rectangles() {
         .collect();
     let runs = unified_area_fill_runs(&[seg], rect, view);
     assert!(!runs.is_empty(), "visible arc should still emit area fill");
-    let to_world_x = |sx: f32| view.x[0] + (sx - rect.min.x) as f64 / rect.width() as f64 * (view.x[1] - view.x[0]);
+    let to_world_x = |sx: f32| {
+        view.x[0] + (sx - rect.min.x) as f64 / rect.width() as f64 * (view.x[1] - view.x[0])
+    };
+    // 左侧陈旧数据边界 x=-40 位于视口内部且在视口外：其越界延伸没有数据支撑，不得铺成矩形。
     for run in &runs {
         for pt in run {
             let wx = to_world_x(pt.x);
             assert!(
-                wx.abs() <= 9.5,
-                "area fill leaked outside visible curve arc into clamped rectangle at world x={wx:.2}"
+                wx >= -9.5,
+                "area fill leaked into unsupported stale-boundary rectangle at world x={wx:.2}"
             );
         }
     }
+    // 右侧数据覆盖到视口右边缘：越出上边的曲线下方区域应沿上边贴合填满，不留断崖。
+    let max_x = runs
+        .iter()
+        .flatten()
+        .map(|p| p.x)
+        .fold(f32::MIN, f32::max);
+    assert!(
+        (max_x - rect.max.x).abs() < 1.0,
+        "supported out-of-view extension must reach the right view edge, got {max_x}"
+    );
+}
+
+#[test]
+fn area_fill_continues_along_view_edges_where_curve_leaves_top_and_bottom() {
+    // 回归：f(x)=0.5(x+1)(x-3)，曲线在 x<-4.1 出视口顶部、0<x<2 出视口底部、x>6 出顶部，
+    // 填充不得在这些交点处留下垂直断崖，整个视口宽度都应被连续覆盖。
+    let rect = Rect::from_min_max(Vec2::ZERO, Vec2::new(800., 500.));
+    let view = PlotView::new([-5.77, 8.343], [-1.466, 10.63]).unwrap();
+    let mut seg: Vec<PlotPoint> = Vec::new();
+    let mut x = -8.0_f64;
+    while x <= 10.0 {
+        // 模拟采样器：视口内密采样，越界区间稀疏。
+        let y = 0.5 * (x + 1.0) * (x - 3.0);
+        seg.push(PlotPoint::new(x, y));
+        x += if y >= view.y[0] && y <= view.y[1] { 0.05 } else { 0.9 };
+    }
+    let runs = unified_area_fill_runs(&[seg], rect, view);
+    let mut intervals: Vec<(f32, f32)> = runs
+        .iter()
+        .filter_map(|r| Some((r.first()?.x, r.last()?.x)))
+        .collect();
+    intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut covered = rect.min.x;
+    for (x0, x1) in intervals {
+        assert!(
+            x0 <= covered + 1.5,
+            "vertical cliff: fill gap in screen x [{covered:.1}, {x0:.1}]"
+        );
+        covered = covered.max(x1);
+    }
+    assert!(
+        covered >= rect.max.x - 1.5,
+        "fill must reach the right view edge, covered up to {covered:.1}"
+    );
 }
 
 #[test]

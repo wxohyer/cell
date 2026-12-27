@@ -704,10 +704,23 @@ impl Widget for ScrollView {
                 padded_viewport.y
             },
         );
+        let initial_known = [
+            (!self.allow_hscroll && padded_viewport.x.is_finite()).then_some(padded_viewport.x),
+            (!self.allow_vscroll && padded_viewport.y.is_finite()).then_some(padded_viewport.y),
+        ];
         let mut estimate = self
             .content
             .as_ref()
-            .map(|widget| widget.measure(LayoutConstraints::loose(initial_content_max)))
+            .map(|widget| {
+                if initial_known[0].is_some() || initial_known[1].is_some() {
+                    widget.measure_with(MeasureInput {
+                        constraints: LayoutConstraints::loose(initial_content_max),
+                        known_outer_size: initial_known,
+                    })
+                } else {
+                    widget.measure(LayoutConstraints::loose(initial_content_max))
+                }
+            })
             .unwrap_or(Vec2::ZERO);
 
         let prev_bounds = self.bounds;

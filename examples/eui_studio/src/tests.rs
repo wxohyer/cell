@@ -733,6 +733,36 @@ fn floating_window_and_image_widgets_are_built_and_openable() {
     for _ in 0..2 {
         let _ = studio.runtime_mut().update(size);
     }
+    let grid_id = studio
+        .declarative()
+        .output()
+        .id("overlays-more-grid")
+        .expect("overlays-more-grid must exist");
+    let open_btn_id = studio
+        .declarative()
+        .output()
+        .id("demo-open-window-btn")
+        .expect("demo-open-window-btn must exist");
+    let grid_bounds = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(grid_id, |w| w.bounds())
+        .unwrap();
+    let btn_bounds = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(open_btn_id, |w| w.bounds())
+        .unwrap();
+    assert!(
+        btn_bounds.width() > 60.0 && btn_bounds.height() > 16.0,
+        "demo-open-window-btn must have non-empty bounds: {btn_bounds:?}"
+    );
+    assert!(
+        btn_bounds.max.y <= grid_bounds.max.y + 0.5,
+        "demo-open-window-btn ({btn_bounds:?}) must not be clipped by overlays-more-grid ({grid_bounds:?})"
+    );
     let win_id = studio
         .declarative()
         .output()

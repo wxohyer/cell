@@ -474,6 +474,23 @@ impl LinearPanel {
 
     fn legacy_measure(&self, constraints: LayoutConstraints) -> Vec2 {
         let content_constraints = constraints.deflate(self.padding);
+        let known_cross = match self.orientation {
+            Orientation::Vertical
+                if content_constraints.max.x.is_finite()
+                    && (content_constraints.min.x - content_constraints.max.x).abs()
+                        <= f32::EPSILON =>
+            {
+                [Some(content_constraints.max.x), None]
+            }
+            Orientation::Horizontal
+                if content_constraints.max.y.is_finite()
+                    && (content_constraints.min.y - content_constraints.max.y).abs()
+                        <= f32::EPSILON =>
+            {
+                [None, Some(content_constraints.max.y)]
+            }
+            _ => [None, None],
+        };
         let mut main: f32 = 0.0;
         let mut cross: f32 = 0.0;
         let mut count = 0usize;
@@ -484,7 +501,14 @@ impl LinearPanel {
             {
                 continue;
             }
-            let pref = child.measure(LayoutConstraints::loose(content_constraints.max));
+            let pref = if known_cross[0].is_some() || known_cross[1].is_some() {
+                child.measure_with(MeasureInput {
+                    constraints: LayoutConstraints::loose(content_constraints.max),
+                    known_outer_size: known_cross,
+                })
+            } else {
+                child.measure(LayoutConstraints::loose(content_constraints.max))
+            };
             match self.orientation {
                 Orientation::Vertical => {
                     main += pref.y;
@@ -692,6 +716,14 @@ impl LinearPanel {
                 if main == 1 && (slot.grow == 0.0 || basis[main].is_none()) {
                     item.measure_at_final_width(child.as_ref(), max)?;
                 }
+            } else if let Some(cross_basis) = basis[cross] {
+                let mut known = [None, None];
+                known[cross] = Some(cross_basis);
+                item.size = child.measure_with(MeasureInput {
+                    constraints: LayoutConstraints::loose(max),
+                    known_outer_size: known,
+                });
+                validate_measured(item.size)?;
             } else {
                 item.size = child.measure(LayoutConstraints::loose(max));
                 validate_measured(item.size)?;
@@ -909,8 +941,25 @@ impl LinearPanel {
                 continue;
             }
             // 与 `measure` 使用相同约束：留白不属于子节点可用宽度。
-            // 若此处使用面板全宽，可能低估换行文本高度，随后却将其排入更窄区域。
-            let pref = child.measure(LayoutConstraints::loose(content_max));
+            // 交叉轴将拉伸到 `available_cross`，因此需以已知交叉轴尺寸测量，
+            // 使内部 WrapBox 百分比列宽与自动换行高度在测量阶段即准确收敛。
+            let known_cross = match self.orientation {
+                Orientation::Vertical if available_cross.is_finite() => {
+                    [Some(available_cross), None]
+                }
+                Orientation::Horizontal if available_cross.is_finite() => {
+                    [None, Some(available_cross)]
+                }
+                _ => [None, None],
+            };
+            let pref = if known_cross[0].is_some() || known_cross[1].is_some() {
+                child.measure_with(MeasureInput {
+                    constraints: LayoutConstraints::loose(content_max),
+                    known_outer_size: known_cross,
+                })
+            } else {
+                child.measure(LayoutConstraints::loose(content_max))
+            };
 
             let (child_origin, child_max) = match self.orientation {
                 Orientation::Vertical => (

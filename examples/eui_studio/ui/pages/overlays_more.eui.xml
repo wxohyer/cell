@@ -17,7 +17,7 @@
       </VBox>
 
       <Label class="section-heading" text="交互演示"/>
-      <WrapBox class="demo-grid">
+      <WrapBox id="overlays-more-grid" class="demo-grid">
         <SizeBox class="demo-card-wrap">
           <Frame class="demo-card">
             <VBox class="demo-card-inner">
@@ -157,7 +157,7 @@
               </VBox>
               <VBox class="demo-stage">
                 <HBox class="demo-row">
-                  <Button type="primary" size="small" text="打开浮动 Window" on-click="demo:button:toggle-window"/>
+                  <Button id="demo-open-window-btn" type="primary" size="small" text="打开浮动 Window" on-click="demo:button:toggle-window"/>
                   <Button type="default" size="small" text="打开 ContextMenu" on-click="demo:button:toggle-ctx-menu"/>
                 </HBox>
               </VBox>

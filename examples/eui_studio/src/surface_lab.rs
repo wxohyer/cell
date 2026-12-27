@@ -8,7 +8,7 @@
 //! - 同心圆角嵌套子卡片实时预览（`R_inner = max(R_outer - padding, 0)`）；
 //! - 四角独立/联动圆角、Squircle 超椭圆、方向性渐变描边、1px 顶部发丝线、内外发光、防色带微噪点抖动全参数滑块与 Rust/JSON 导出。
 
-use std::{any::Any, collections::BTreeMap};
+use std::{any::Any, collections::BTreeMap, sync::Arc};
 
 use eui::{
     EventContext, HitTestBehavior, LayoutConstraints, MotionPreset, MotionTheme, PointerButton,
@@ -93,10 +93,10 @@ impl SurfaceLabBackground {
     /// 推荐的环境阴影底色（用于第 3 代 `erf()` 环境色阴影联动）。
     pub fn ambient_shadow_rgb(self) -> [f32; 3] {
         match self {
-            Self::Obsidian => [0.06, 0.12, 0.26],
-            Self::WarmPaper => [0.24, 0.18, 0.12],
-            Self::GridStage => [0.08, 0.14, 0.32],
-            Self::SoftAurora => [0.16, 0.10, 0.34],
+            Self::Obsidian => [0.05, 0.07, 0.14],
+            Self::WarmPaper => [0.22, 0.18, 0.15],
+            Self::GridStage => [0.07, 0.11, 0.22],
+            Self::SoftAurora => [0.06, 0.14, 0.20],
             Self::TransparentCheckerboard => [0.08, 0.12, 0.20],
         }
     }
@@ -120,15 +120,45 @@ pub struct SurfaceLabState {
     pub ambient_tint_enabled: bool,
 }
 
+fn prototype_eui_dark_style() -> SurfaceStyle {
+    let mut st = SurfaceStyle::default();
+    st.radii = SurfaceCornerRadii::all(24.0);
+    st.squircle = 0.45;
+    st.fill_color = [0.102, 0.125, 0.169, 0.94]; // #1a202b
+    st.fill_grad_strength = 0.55;
+    st.glass_frost = 0.12;
+    st.stroke.width = 1.5;
+    st.stroke.align = StrokeAlign::Inside;
+    st.stroke.color = [0.706, 0.796, 0.922, 0.38]; // #b4cbeb
+    st.stroke.gradient_strength = 0.72;
+    st.inner_glow.intensity = 0.58;
+    st.inner_glow.spread_px = 22.0;
+    st.inner_glow.light_angle_deg = 255.0;
+    st.inner_glow.warmth = -0.20;
+    st.inner_glow.hairline_strength = 0.90;
+    st.outer_glow.color = [0.306, 0.553, 1.0]; // #4e8dff
+    st.outer_glow.intensity = 0.24;
+    st.outer_glow.radius_px = 30.0;
+    st.shadow.offset = [0.0, 18.0];
+    st.shadow.blur_radius = 34.0;
+    st.shadow.strength = 0.85;
+    st.shadow.ambient_tint_mix = 0.68;
+    st.shadow.ambient_rgb = [0.05, 0.07, 0.14];
+    st.shadow.is_light_theme = false;
+    st.shadow.legacy_hard_mode = false;
+    st.dither_strength = 0.008;
+    st
+}
+
 impl Default for SurfaceLabState {
     fn default() -> Self {
-        let style = SurfaceStyle::default();
+        let style = prototype_eui_dark_style();
         let mut s = Self {
             background: SurfaceLabBackground::Obsidian,
             saved_shadow_strength: style.shadow.strength,
             style,
             lock_radii: true,
-            padding: 18.0,
+            padding: 16.0,
             concentric_preview: true,
             forced_state: None,
             shadow_enabled: true,
@@ -157,10 +187,11 @@ impl SurfaceLabState {
         match preset {
             "eui_dark" | "obsidian" => {
                 self.background = SurfaceLabBackground::Obsidian;
-                self.style = SurfaceStyle::default();
+                self.style = prototype_eui_dark_style();
                 self.lock_radii = true;
-                self.padding = 18.0;
+                self.padding = 16.0;
                 self.concentric_preview = true;
+                self.forced_state = None;
                 self.shadow_enabled = true;
                 self.saved_shadow_strength = self.style.shadow.strength;
                 self.ambient_tint_enabled = true;
@@ -696,11 +727,126 @@ impl SurfaceLabState {
 }
 
 /// EUI Studio 中栏实时渲染舞台：承载真实 `eui::Surface` 控件与 5 种科学测试背景 + 实时弹簧 HUD。
+struct StageBgTextures {
+    width: u32,
+    height: u32,
+    obsidian: Arc<[u8]>,
+    warm_paper: Arc<[u8]>,
+    grid_stage: Arc<[u8]>,
+    soft_aurora: Arc<[u8]>,
+}
+
+impl StageBgTextures {
+    fn build() -> Self {
+        let width: u32 = 320;
+        let height: u32 = 200;
+        Self {
+            width,
+            height,
+            obsidian: Self::rasterize(width, height, SurfaceLabBackground::Obsidian),
+            warm_paper: Self::rasterize(width, height, SurfaceLabBackground::WarmPaper),
+            grid_stage: Self::rasterize(width, height, SurfaceLabBackground::GridStage),
+            soft_aurora: Self::rasterize(width, height, SurfaceLabBackground::SoftAurora),
+        }
+    }
+
+    #[inline]
+    fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+        let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+
+    #[inline]
+    fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+        [
+            a[0] + (b[0] - a[0]) * t,
+            a[1] + (b[1] - a[1]) * t,
+            a[2] + (b[2] - a[2]) * t,
+        ]
+    }
+
+    #[inline]
+    fn ign(x: f32, y: f32) -> f32 {
+        let dot = x * 0.067_110_56 + y * 0.005_837_15;
+        ((52.982_92 * dot.fract()).fract()) - 0.5
+    }
+
+    fn rasterize(width: u32, height: u32, bg: SurfaceLabBackground) -> Arc<[u8]> {
+        let mut data = vec![0u8; (width * height * 4) as usize];
+        let wf = width as f32;
+        let hf = height as f32;
+        let aspect = wf / hf;
+
+        for y in 0..height {
+            let v = (y as f32 + 0.5) / hf;
+            let cy = v - 0.5;
+            for x in 0..width {
+                let u = (x as f32 + 0.5) / wf;
+                let cx = (u - 0.5) * aspect;
+                let dist = (cx * cx + cy * cy).sqrt();
+
+                let mut col = match bg {
+                    // HTML 原型 evalBackground themeId == 0（深空曜石）
+                    SurfaceLabBackground::Obsidian => {
+                        let t = 1.0 - Self::smoothstep(0.0, 0.92, dist);
+                        Self::mix3([0.043, 0.050, 0.068], [0.078, 0.095, 0.132], t)
+                    }
+                    // HTML 原型 evalBackground themeId == 1（温润浅纸）
+                    SurfaceLabBackground::WarmPaper => {
+                        let t = Self::smoothstep(0.15, 0.95, dist);
+                        Self::mix3([0.965, 0.952, 0.928], [0.905, 0.888, 0.858], t)
+                    }
+                    // HTML 原型 evalBackground themeId == 2（渐变网格舞台）
+                    SurfaceLabBackground::GridStage => {
+                        let mut c = Self::mix3([0.065, 0.088, 0.145], [0.105, 0.075, 0.145], v);
+                        let dx = cx - (-0.18);
+                        let dy = cy - (-0.14);
+                        let spot = (-(dx * dx + dy * dy) * 3.8).exp();
+                        c[0] += 0.09 * spot;
+                        c[1] += 0.15 * spot;
+                        c[2] += 0.28 * spot;
+                        c
+                    }
+                    // HTML 原型 evalBackground themeId == 3（柔和极光底色：三光团高斯漫反射）
+                    SurfaceLabBackground::SoftAurora => {
+                        let mut c = [0.055, 0.072, 0.118];
+                        let (ax, ay) = (-0.28_f32, -0.18_f32);
+                        let (bx, by) = (0.30_f32, 0.16_f32);
+                        let (gx, gy) = (0.04_f32, -0.26_f32);
+                        let e_a = (-((cx - ax).powi(2) + (cy - ay).powi(2)) * 3.1).exp() * 0.65;
+                        let e_b = (-((cx - bx).powi(2) + (cy - by).powi(2)) * 2.9).exp() * 0.62;
+                        let e_c = (-((cx - gx).powi(2) + (cy - gy).powi(2)) * 4.2).exp() * 0.42;
+                        c[0] += 0.10 * e_a + 0.38 * e_b + 0.12 * e_c;
+                        c[1] += 0.42 * e_a + 0.18 * e_b + 0.56 * e_c;
+                        c[2] += 0.62 * e_a + 0.64 * e_b + 0.46 * e_c;
+                        c
+                    }
+                    SurfaceLabBackground::TransparentCheckerboard => [0.9, 0.9, 0.9],
+                };
+
+                // 微量 Interleaved Gradient Noise 防 8-bit 暗部色带
+                let grain = Self::ign(x as f32, y as f32) * 0.004;
+                col[0] = (col[0] + grain).clamp(0.0, 1.0);
+                col[1] = (col[1] + grain).clamp(0.0, 1.0);
+                col[2] = (col[2] + grain).clamp(0.0, 1.0);
+
+                let idx = ((y * width + x) * 4) as usize;
+                data[idx] = (col[0] * 255.0 + 0.5) as u8;
+                data[idx + 1] = (col[1] * 255.0 + 0.5) as u8;
+                data[idx + 2] = (col[2] * 255.0 + 0.5) as u8;
+                data[idx + 3] = 255;
+            }
+        }
+        Arc::from(data)
+    }
+}
+
 pub struct StudioSurfaceStage {
     id: WidgetId,
     state: SurfaceLabState,
     surface: Surface,
     motion_theme: MotionTheme,
+    bg_textures: StageBgTextures,
     bounds: Rect,
     drag_offset: Vec2,
     dragging: bool,
@@ -722,6 +868,7 @@ impl StudioSurfaceStage {
             state,
             surface,
             motion_theme: MotionTheme::default(),
+            bg_textures: StageBgTextures::build(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             drag_offset: Vec2::ZERO,
             dragging: false,
@@ -768,61 +915,78 @@ impl StudioSurfaceStage {
         self.surface.layout(origin, Vec2::new(card_w, card_h));
     }
 
+    fn draw_dot_grid(renderer: &mut Renderer, r: Rect, step: f32, dot_size: f32, col: Color32) {
+        let mut y = r.min.y + step * 0.5;
+        while y < r.max.y {
+            let mut x = r.min.x + step * 0.5;
+            while x < r.max.x {
+                renderer.draw_rect(
+                    Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + dot_size, y + dot_size)),
+                    Some(col),
+                    None,
+                );
+                x += step;
+            }
+            y += step;
+        }
+    }
+
     fn draw_background(&self, renderer: &mut Renderer) {
         let r = self.bounds;
+        let (w, h) = (self.bg_textures.width, self.bg_textures.height);
         match self.state.background {
             SurfaceLabBackground::Obsidian => {
-                renderer.draw_rect(r, Some(Color32::from_rgb(9, 11, 16)), None);
+                renderer.draw_raster(&self.bg_textures.obsidian, w, h, r, Color32::from_rgb(255, 255, 255));
+                Self::draw_dot_grid(
+                    renderer,
+                    r,
+                    28.0,
+                    1.5,
+                    Color32::from_rgba_unmultiplied(148, 178, 224, 34),
+                );
             }
             SurfaceLabBackground::WarmPaper => {
-                renderer.draw_rect(r, Some(Color32::from_rgb(244, 241, 234)), None);
+                renderer.draw_raster(&self.bg_textures.warm_paper, w, h, r, Color32::from_rgb(255, 255, 255));
+                Self::draw_dot_grid(
+                    renderer,
+                    r,
+                    28.0,
+                    1.5,
+                    Color32::from_rgba_unmultiplied(178, 168, 152, 92),
+                );
             }
             SurfaceLabBackground::GridStage => {
-                renderer.draw_rect(r, Some(Color32::from_rgb(13, 17, 28)), None);
-                let step = 28.0_f32;
-                let line_col = Color32::from_rgba_unmultiplied(148, 163, 184, 22);
-                let mut x = (r.min.x / step).ceil() * step;
+                renderer.draw_raster(&self.bg_textures.grid_stage, w, h, r, Color32::from_rgb(255, 255, 255));
+                let minor = 32.0_f32;
+                let minor_col = Color32::from_rgba_unmultiplied(120, 160, 230, 26);
+                let major_col = Color32::from_rgba_unmultiplied(150, 195, 255, 52);
+                let mut i = 0i32;
+                let mut x = r.min.x;
                 while x < r.max.x {
+                    let col = if i % 4 == 0 { major_col } else { minor_col };
                     renderer.draw_rect(
                         Rect::from_min_max(Vec2::new(x, r.min.y), Vec2::new(x + 1.0, r.max.y)),
-                        Some(line_col),
+                        Some(col),
                         None,
                     );
-                    x += step;
+                    x += minor;
+                    i += 1;
                 }
-                let mut y = (r.min.y / step).ceil() * step;
+                let mut j = 0i32;
+                let mut y = r.min.y;
                 while y < r.max.y {
+                    let col = if j % 4 == 0 { major_col } else { minor_col };
                     renderer.draw_rect(
                         Rect::from_min_max(Vec2::new(r.min.x, y), Vec2::new(r.max.x, y + 1.0)),
-                        Some(line_col),
+                        Some(col),
                         None,
                     );
-                    y += step;
+                    y += minor;
+                    j += 1;
                 }
             }
             SurfaceLabBackground::SoftAurora => {
-                renderer.draw_rect(r, Some(Color32::from_rgb(12, 14, 24)), None);
-                let sz = r.size();
-                let blob1 = Rect::from_min_max(
-                    r.min + Vec2::new(sz.x * 0.12, sz.y * 0.10),
-                    r.min + Vec2::new(sz.x * 0.56, sz.y * 0.62),
-                );
-                renderer.draw_rounded_rect(
-                    blob1,
-                    CornerRadii::uniform(sz.y * 0.25),
-                    Some(Color32::from_rgba_unmultiplied(56, 189, 248, 36)),
-                    None,
-                );
-                let blob2 = Rect::from_min_max(
-                    r.min + Vec2::new(sz.x * 0.42, sz.y * 0.36),
-                    r.min + Vec2::new(sz.x * 0.88, sz.y * 0.88),
-                );
-                renderer.draw_rounded_rect(
-                    blob2,
-                    CornerRadii::uniform(sz.y * 0.25),
-                    Some(Color32::from_rgba_unmultiplied(139, 92, 246, 40)),
-                    None,
-                );
+                renderer.draw_raster(&self.bg_textures.soft_aurora, w, h, r, Color32::from_rgb(255, 255, 255));
             }
             SurfaceLabBackground::TransparentCheckerboard => {
                 let tile = 16.0_f32;

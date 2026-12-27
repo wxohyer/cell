@@ -634,6 +634,10 @@ fn indicator_moves_directly_between_endpoint_rectangles_with_antd_timing() {
     }
 }
 
+fn lerp_vec2(a: Vec2, b: Vec2, t: f32) -> Vec2 {
+    a + (b - a) * t
+}
+
 #[test]
 fn indicator_retargets_from_the_current_visible_rectangle_without_a_jump() {
     let mut w = SegmentedControl::new(["A", "Much wider middle", "B"]);

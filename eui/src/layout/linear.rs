@@ -181,6 +181,7 @@ pub(crate) struct LinearPanel {
     bounds: Rect,
     orientation: Orientation,
     dirty: bool,
+    positions_scratch: Vec<(usize, bool, Rect)>,
 }
 
 impl LinearPanel {
@@ -199,6 +200,7 @@ impl LinearPanel {
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             orientation,
             dirty: true,
+            positions_scratch: Vec::new(),
         }
     }
 
@@ -698,26 +700,50 @@ impl LinearPanel {
         }
 
         if let Some(available) = basis[main] {
+            const INLINE_GROW_CAP: usize = 16;
             let mut reserved = gap_total(self.spacing, items.len());
-            let mut growing = Vec::new();
-            let mut limits = Vec::new();
+            let mut growing_inline = [0usize; INLINE_GROW_CAP];
+            let mut limits_inline = [(0.0f32, 0.0f32, None); INLINE_GROW_CAP];
+            let mut inline_len = 0usize;
+            let mut growing_heap = Vec::new();
+            let mut limits_heap = Vec::new();
             for (index, item) in items.iter().enumerate() {
                 reserved += item.margin_total(main);
                 if let Some(slot) = item.slot.filter(|slot| slot.grow > 0.0) {
-                    growing.push(index);
-                    limits.push((
+                    let limit = (
                         slot.grow,
                         slot.item.limits.min[main],
                         slot.item.limits.max[main],
-                    ));
+                    );
+                    if growing_heap.is_empty() && inline_len < INLINE_GROW_CAP {
+                        growing_inline[inline_len] = index;
+                        limits_inline[inline_len] = limit;
+                        inline_len += 1;
+                    } else {
+                        if growing_heap.is_empty() {
+                            growing_heap.extend_from_slice(&growing_inline[..inline_len]);
+                            limits_heap.extend_from_slice(&limits_inline[..inline_len]);
+                        }
+                        growing_heap.push(index);
+                        limits_heap.push(limit);
+                    }
                 } else {
                     reserved += f64::from(item.size[main]);
                 }
             }
-            let sizes = distribute_grow(f64::from(available) - reserved, &limits)?;
-            for (index, size) in growing.into_iter().zip(sizes) {
-                items[index].size[main] = size;
-                items[index].known[main] = Some(size);
+            if growing_heap.is_empty() {
+                let sizes =
+                    distribute_grow(f64::from(available) - reserved, &limits_inline[..inline_len])?;
+                for (&index, size) in growing_inline[..inline_len].iter().zip(sizes) {
+                    items[index].size[main] = size;
+                    items[index].known[main] = Some(size);
+                }
+            } else {
+                let sizes = distribute_grow(f64::from(available) - reserved, &limits_heap)?;
+                for (index, size) in growing_heap.into_iter().zip(sizes) {
+                    items[index].size[main] = size;
+                    items[index].known[main] = Some(size);
+                }
             }
         }
 
@@ -777,40 +803,52 @@ impl LinearPanel {
             } else {
                 0.0
             };
-        let mut positions = Vec::with_capacity(items.len());
-        for item in &items {
-            let mut start = [0.0f64; 2];
-            let mut size = item.size;
-            start[main] = cursor + item.margin_start(main);
-            let available_cross =
-                (f64::from(content.size()[cross]) - item.margin_total(cross)).max(0.0);
-            let align = item.slot.map_or(Align::Start, |slot| slot.cross_align);
-            if item.slot.is_none() {
-                size[cross] = content.size()[cross];
+        let mut positions = std::mem::take(&mut self.positions_scratch);
+        positions.clear();
+        let build_result: Result<(), LayoutError> = (|| {
+            for item in &items {
+                let mut start = [0.0f64; 2];
+                let mut size = item.size;
+                start[main] = cursor + item.margin_start(main);
+                let available_cross =
+                    (f64::from(content.size()[cross]) - item.margin_total(cross)).max(0.0);
+                let align = item.slot.map_or(Align::Start, |slot| slot.cross_align);
+                if item.slot.is_none() {
+                    size[cross] = content.size()[cross];
+                }
+                let factor = match align {
+                    Align::Start | Align::Stretch => 0.0,
+                    Align::Center => 0.5,
+                    Align::End => 1.0,
+                };
+                start[cross] = f64::from(content.min[cross])
+                    + item.margin_start(cross)
+                    + (available_cross - f64::from(size[cross])) * factor;
+                let position = Rect::from_min_max(
+                    Vec2::new(
+                        finite(start[0], "arrange.x")?,
+                        finite(start[1], "arrange.y")?,
+                    ),
+                    Vec2::new(
+                        finite(start[0] + f64::from(size.x), "arrange.right")?,
+                        finite(start[1] + f64::from(size.y), "arrange.bottom")?,
+                    ),
+                );
+                positions.push((item.index, item.slot.is_some(), position));
+                cursor = start[main] + f64::from(size[main]) + item.margin_end(main) + gap;
             }
-            let factor = match align {
-                Align::Start | Align::Stretch => 0.0,
-                Align::Center => 0.5,
-                Align::End => 1.0,
-            };
-            start[cross] = f64::from(content.min[cross])
-                + item.margin_start(cross)
-                + (available_cross - f64::from(size[cross])) * factor;
-            let position = Rect::from_min_max(
-                Vec2::new(
-                    finite(start[0], "arrange.x")?,
-                    finite(start[1], "arrange.y")?,
-                ),
-                Vec2::new(
-                    finite(start[0] + f64::from(size.x), "arrange.right")?,
-                    finite(start[1] + f64::from(size.y), "arrange.bottom")?,
-                ),
-            );
-            positions.push((item.index, item.slot.is_some(), position));
-            cursor = start[main] + f64::from(size[main]) + item.margin_end(main) + gap;
+            Ok(())
+        })();
+        if let Err(err) = build_result {
+            positions.clear();
+            if positions.capacity() > 512 {
+                positions.shrink_to(256);
+            }
+            self.positions_scratch = positions;
+            return Err(err);
         }
         // 整体校验布局计划后再提交几何。
-        for (index, slotted, position) in positions {
+        for &(index, slotted, position) in &positions {
             let child = &mut self.children[index];
             if slotted {
                 child.arrange_in_slot(position);
@@ -818,6 +856,11 @@ impl LinearPanel {
                 child.arrange(position);
             }
         }
+        positions.clear();
+        if positions.capacity() > 512 {
+            positions.shrink_to(256);
+        }
+        self.positions_scratch = positions;
         for child in &mut self.children {
             if child.visibility().participates_in_layout()
                 && child.layout_participation() == LayoutParticipation::Overlay

@@ -392,10 +392,10 @@ impl RetainedUiLayer {
         scope: &UiResourceScope,
         pins: &mut FramePins,
         key: RetainedUiKey,
-        surface_bindings: Vec<SurfaceBinding>,
-        segment_plans: Vec<RetainedSegmentPlan>,
-        steps: Vec<RetainedCompositeStep>,
-    ) -> Result<Option<Vec<RetainedSegmentPlan>>, ResourceBudgetError> {
+        surface_bindings: &[SurfaceBinding],
+        segment_plans: &[RetainedSegmentPlan],
+        steps: &[RetainedCompositeStep],
+    ) -> Result<bool, ResourceBudgetError> {
         self.active_frame = false;
         self.staged_key = None;
 
@@ -410,7 +410,7 @@ impl RetainedUiLayer {
             self.ready_key = None;
             self.last_seen_key = None;
             self.stats.direct_frames = self.stats.direct_frames.saturating_add(1);
-            return Ok(None);
+            return Ok(false);
         }
 
         let static_indices: u64 = segment_plans.iter().map(|s| s.index_count).sum();
@@ -418,17 +418,18 @@ impl RetainedUiLayer {
             self.ready_key = None;
             self.last_seen_key = Some(key);
             self.stats.direct_frames = self.stats.direct_frames.saturating_add(1);
-            return Ok(None);
+            return Ok(false);
         }
 
-        self.surface_bindings = surface_bindings;
+        self.surface_bindings.clear();
+        self.surface_bindings.extend_from_slice(surface_bindings);
         // 1-frame settle rule: on the first frame after UI changes (e.g., resizing/dragging),
         // draw directly to the swapchain without spending an extra offscreen bake pass.
         if self.last_seen_key.as_ref() != Some(&key) {
             self.last_seen_key = Some(key);
             self.ready_key = None;
             self.stats.direct_frames = self.stats.direct_frames.saturating_add(1);
-            return Ok(None);
+            return Ok(false);
         }
 
         // Frame 1 with identical UI state (e.g., 3D scene / pathtracer driving continuous redraws):
@@ -440,7 +441,7 @@ impl RetainedUiLayer {
         if segment_bytes == 0 || segment_bytes > MAX_RETAINED_BYTES_PER_SEGMENT {
             self.ready_key = None;
             self.stats.direct_frames = self.stats.direct_frames.saturating_add(1);
-            return Ok(None);
+            return Ok(false);
         }
 
         self.ensure_segment_targets(
@@ -455,11 +456,12 @@ impl RetainedUiLayer {
             pins.retain_resource(&segment.allocation)?;
         }
         self.staged_key = Some(key);
-        self.steps = steps;
+        self.steps.clear();
+        self.steps.extend_from_slice(steps);
         self.static_index_count = static_indices;
         self.active_frame = true;
         self.stats.bakes = self.stats.bakes.saturating_add(1);
-        Ok(Some(segment_plans))
+        Ok(true)
     }
 
     pub(super) fn finish_frame(&mut self, submitted: bool) {

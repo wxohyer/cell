@@ -298,6 +298,8 @@ impl UiMeshRenderer {
                 _ => ResourceBudgetError::WrongDomain,
             })?,
             retained_layer: RetainedUiLayer::new(device, format),
+            retained_prepare_scratch: RetainedPrepareScratch::default(),
+            compile_scratch: CompiledUiMesh::default(),
             post_process: UiPostProcessStack::new(),
             mesh_content_revision: 0,
             draw_images: Vec::new(),
@@ -945,243 +947,252 @@ impl UiMeshRenderer {
             return Ok(());
         }
 
-        let compiled = match overlay {
-            Some(overlay) => compile_ui_mesh_pair(mesh, overlay),
-            None => compile_ui_mesh(mesh),
-        };
-        let combined_images: std::borrow::Cow<'_, [cell_graphics::paint_image::PaintImage]> =
-            match overlay {
-                Some(overlay) if !overlay.paint_images.is_empty() => {
-                    let mut all =
-                        Vec::with_capacity(mesh.paint_images.len() + overlay.paint_images.len());
-                    all.extend_from_slice(&mesh.paint_images);
-                    all.extend_from_slice(&overlay.paint_images);
-                    std::borrow::Cow::Owned(all)
-                }
-                _ => std::borrow::Cow::Borrowed(&mesh.paint_images),
+        let mut compiled = std::mem::take(&mut self.compile_scratch);
+        match overlay {
+            Some(overlay) => compile_ui_mesh_pair_into(mesh, overlay, &mut compiled),
+            None => compile_ui_mesh_into(mesh, &mut compiled),
+        }
+        let result = (|| -> Result<(), ResourceBudgetError> {
+            let combined_images: std::borrow::Cow<'_, [cell_graphics::paint_image::PaintImage]> =
+                match overlay {
+                    Some(overlay) if !overlay.paint_images.is_empty() => {
+                        let mut all = Vec::with_capacity(
+                            mesh.paint_images.len() + overlay.paint_images.len(),
+                        );
+                        all.extend_from_slice(&mesh.paint_images);
+                        all.extend_from_slice(&overlay.paint_images);
+                        std::borrow::Cow::Owned(all)
+                    }
+                    _ => std::borrow::Cow::Borrowed(&mesh.paint_images),
+                };
+            let vertices = &compiled.vertices;
+            let indices = &compiled.indices;
+            let effect_params = &compiled.effect_params;
+            let filter_layers = &compiled.filter_layers;
+            let backdrop_requests = &compiled.backdrop_requests;
+            let effect_steps = &compiled.effect_steps;
+            // Admit both growth allocations before either old buffer or painter plan is mutated.
+            let vertex_bytes = std::mem::size_of_val(vertices.as_slice()) as u64;
+            let index_bytes = std::mem::size_of_val(indices.as_slice()) as u64;
+            let vertex_allocation = if vertex_bytes > self.vertex_buffer_capacity {
+                Some(
+                    self.scope
+                        .allocate(ResourceClass::Geometry, buffer_capacity(vertex_bytes))?,
+                )
+            } else {
+                None
             };
-        let vertices = compiled.vertices;
-        let indices = compiled.indices;
-        let effect_params = compiled.effect_params;
-        let filter_layers = compiled.filter_layers;
-        let backdrop_requests = compiled.backdrop_requests;
-        let effect_steps = compiled.effect_steps;
-        // Admit both growth allocations before either old buffer or painter plan is mutated.
-        let vertex_bytes = std::mem::size_of_val(vertices.as_slice()) as u64;
-        let index_bytes = std::mem::size_of_val(indices.as_slice()) as u64;
-        let vertex_allocation = if vertex_bytes > self.vertex_buffer_capacity {
-            Some(
-                self.scope
-                    .allocate(ResourceClass::Geometry, buffer_capacity(vertex_bytes))?,
-            )
-        } else {
-            None
-        };
-        let index_allocation = if index_bytes > self.index_buffer_capacity {
-            Some(
-                self.scope
-                    .allocate(ResourceClass::Geometry, buffer_capacity(index_bytes))?,
-            )
-        } else {
-            None
-        };
+            let index_allocation = if index_bytes > self.index_buffer_capacity {
+                Some(
+                    self.scope
+                        .allocate(ResourceClass::Geometry, buffer_capacity(index_bytes))?,
+                )
+            } else {
+                None
+            };
 
-        let old_images = std::mem::take(&mut self.draw_images);
-        let old_ranges = std::mem::take(&mut self.draw_ranges);
-        let old_live_mask = std::mem::take(&mut self.live_draw_mask);
-        self.resource_error = None;
-        self.prepare_image_batches(
-            ctx,
-            combined_images.as_ref(),
-            &vertices,
-            &indices,
-            &compiled.live_index_ranges,
-        );
-        if let Some(error) = self.resource_error {
-            self.draw_images = old_images;
-            self.draw_ranges = old_ranges;
-            self.live_draw_mask = old_live_mask;
-            return Err(error);
-        }
-        let effects_changed = effect_params != self.uploaded_effect_params;
-        let steps_changed = effect_steps != self.effect_steps
-            || filter_layers != self.filter_layers
-            || backdrop_requests != self.backdrop_requests;
-        if vertices == self.uploaded_vertices
-            && indices == self.uploaded_indices
-            && !effects_changed
-            && !steps_changed
-        {
-            // An empty frame disables drawing without discarding resident buffers. Restoring
-            // those same bytes must restore their active counts even though no upload is needed.
-            self.num_vertices = vertices.len() as u32;
-            self.num_indices = indices.len() as u32;
-            // Re-submitting an equivalent projection (e.g. a camera-only update)
-            // must not evict the static UI. Geometry equality alone is insufficient:
-            // identical vertex bytes can refer to different images in the paint list.
-            let same_batches = old_ranges == self.draw_ranges
-                && old_images.len() == self.draw_images.len()
-                && old_images
-                    .iter()
-                    .zip(&self.draw_images)
-                    .all(|(old, new)| old.same_binding(new));
-            if !same_batches {
-                self.mesh_content_revision = self.mesh_content_revision.wrapping_add(1);
-            }
-            self.primitive_ranges = compiled.primitive_ranges;
-            self.paint_range_count = compiled.paint_range_count;
-            self.mesh_upload_bytes = 0;
-            return Ok(());
-        }
-        let domain = self.scope.domain.clone();
-        let transaction = domain.allocation_transaction();
-        let mut pins = match transaction.new_upload_frame() {
-            Ok(pins) => pins,
-            Err(error) => {
+            let old_images = std::mem::take(&mut self.draw_images);
+            let old_ranges = std::mem::take(&mut self.draw_ranges);
+            let old_live_mask = std::mem::take(&mut self.live_draw_mask);
+            self.resource_error = None;
+            self.prepare_image_batches(
+                ctx,
+                combined_images.as_ref(),
+                vertices,
+                indices,
+                &compiled.live_index_ranges,
+            );
+            if let Some(error) = self.resource_error {
                 self.draw_images = old_images;
                 self.draw_ranges = old_ranges;
                 self.live_draw_mask = old_live_mask;
                 return Err(error);
             }
-        };
-        // Invalidate before fallible pin/write/submit steps. A retry can see the
-        // candidate bytes and bindings already installed; that must never make a
-        // previous baked projection look current.
-        self.mesh_content_revision = self.mesh_content_revision.wrapping_add(1);
-        // Pin the complete candidate before writes. Old buffers remain charged until replacement
-        // and any earlier submission have both released them.
-        for allocation in [
-            &self.base_allocation,
-            &self.effect_params_allocation,
-            &self.glyph_allocation,
-            &self.image_allocation,
-        ] {
-            pins.retain_resource(allocation)?;
-        }
-        for allocation in [
-            vertex_allocation
-                .as_ref()
-                .or(self.vertex_allocation.as_ref()),
-            index_allocation.as_ref().or(self.index_allocation.as_ref()),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            pins.retain_resource(allocation)?;
-        }
-        let mut effect_upload_bytes = 0u64;
-        if effects_changed {
-            let (width, height, padded) = pack_effect_params_texture(&effect_params);
-            let tex_bytes = u64::from(width) * u64::from(height) * 16;
-            if width > self.effect_params_size.0 || height > self.effect_params_size.1 {
-                let new_w = width.max(self.effect_params_size.0);
-                let new_h = height.max(self.effect_params_size.1);
-                let new_alloc = self
-                    .scope
-                    .allocate(ResourceClass::Texture, u64::from(new_w) * u64::from(new_h) * 16)?;
-                let new_tex = ctx.device().create_texture(&TextureDescriptor {
-                    label: Some("render.ui.effect_params.texture"),
-                    size: wgpu::Extent3d {
-                        width: new_w,
-                        height: new_h,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: TextureDimension::D2,
-                    format: TextureFormat::Rgba32Float,
-                    usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-                    view_formats: &[],
-                });
-                let new_view = new_tex.create_view(&TextureViewDescriptor::default());
-                let new_bg = ctx.device().create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("render.ui.uniform.bindgroup"),
-                    layout: &self.uniform_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: self.uniform_buffer.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::TextureView(&new_view),
-                        },
-                    ],
-                });
-                pins.retain_resource(&new_alloc)?;
-                self.effect_params_texture = new_tex;
-                self.effect_params_view = new_view;
-                self.uniform_bind_group = new_bg;
-                self.effect_params_size = (new_w, new_h);
-                self.effect_params_allocation = new_alloc;
+            let effects_changed = *effect_params != self.uploaded_effect_params;
+            let steps_changed = *effect_steps != self.effect_steps
+                || *filter_layers != self.filter_layers
+                || *backdrop_requests != self.backdrop_requests;
+            if *vertices == self.uploaded_vertices
+                && *indices == self.uploaded_indices
+                && !effects_changed
+                && !steps_changed
+            {
+                // An empty frame disables drawing without discarding resident buffers. Restoring
+                // those same bytes must restore their active counts even though no upload is needed.
+                self.num_vertices = vertices.len() as u32;
+                self.num_indices = indices.len() as u32;
+                // Re-submitting an equivalent projection (e.g. a camera-only update)
+                // must not evict the static UI. Geometry equality alone is insufficient:
+                // identical vertex bytes can refer to different images in the paint list.
+                let same_batches = old_ranges == self.draw_ranges
+                    && old_images.len() == self.draw_images.len()
+                    && old_images
+                        .iter()
+                        .zip(&self.draw_images)
+                        .all(|(old, new)| old.same_binding(new));
+                if !same_batches {
+                    self.mesh_content_revision = self.mesh_content_revision.wrapping_add(1);
+                }
+                self.primitive_ranges.clone_from(&compiled.primitive_ranges);
+                self.paint_range_count = compiled.paint_range_count;
+                self.mesh_upload_bytes = 0;
+                return Ok(());
             }
-            if !padded.is_empty() {
-                ctx.queue().write_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &self.effect_params_texture,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d::ZERO,
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    bytemuck::cast_slice(&padded),
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(width * 16),
-                        rows_per_image: Some(height),
-                    },
-                    wgpu::Extent3d {
-                        width,
-                        height,
-                        depth_or_array_layers: 1,
-                    },
-                );
-                effect_upload_bytes = tex_bytes;
+            let domain = self.scope.domain.clone();
+            let transaction = domain.allocation_transaction();
+            let mut pins = match transaction.new_upload_frame() {
+                Ok(pins) => pins,
+                Err(error) => {
+                    self.draw_images = old_images;
+                    self.draw_ranges = old_ranges;
+                    self.live_draw_mask = old_live_mask;
+                    return Err(error);
+                }
+            };
+            // Invalidate before fallible pin/write/submit steps. A retry can see the
+            // candidate bytes and bindings already installed; that must never make a
+            // previous baked projection look current.
+            self.mesh_content_revision = self.mesh_content_revision.wrapping_add(1);
+            // Pin the complete candidate before writes. Old buffers remain charged until replacement
+            // and any earlier submission have both released them.
+            for allocation in [
+                &self.base_allocation,
+                &self.effect_params_allocation,
+                &self.glyph_allocation,
+                &self.image_allocation,
+            ] {
+                pins.retain_resource(allocation)?;
             }
-            self.uploaded_effect_params = effect_params;
-        }
-        let vertex_upload_bytes = write_buffer_delta(
-            ctx,
-            &mut self.vertex_buffer,
-            &mut self.vertex_buffer_capacity,
-            &mut self.uploaded_vertices,
-            "render.ui.vertex.buffer",
-            &vertices,
-            wgpu::BufferUsages::VERTEX,
-        );
-        let index_upload_bytes = write_buffer_delta(
-            ctx,
-            &mut self.index_buffer,
-            &mut self.index_buffer_capacity,
-            &mut self.uploaded_indices,
-            "render.ui.index.buffer",
-            &indices,
-            wgpu::BufferUsages::INDEX,
-        );
+            for allocation in [
+                vertex_allocation
+                    .as_ref()
+                    .or(self.vertex_allocation.as_ref()),
+                index_allocation.as_ref().or(self.index_allocation.as_ref()),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                pins.retain_resource(allocation)?;
+            }
+            let mut effect_upload_bytes = 0u64;
+            if effects_changed {
+                let (width, height, padded) = pack_effect_params_texture(effect_params);
+                let tex_bytes = u64::from(width) * u64::from(height) * 16;
+                if width > self.effect_params_size.0 || height > self.effect_params_size.1 {
+                    let new_w = width.max(self.effect_params_size.0);
+                    let new_h = height.max(self.effect_params_size.1);
+                    let new_alloc = self.scope.allocate(
+                        ResourceClass::Texture,
+                        u64::from(new_w) * u64::from(new_h) * 16,
+                    )?;
+                    let new_tex = ctx.device().create_texture(&TextureDescriptor {
+                        label: Some("render.ui.effect_params.texture"),
+                        size: wgpu::Extent3d {
+                            width: new_w,
+                            height: new_h,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: TextureDimension::D2,
+                        format: TextureFormat::Rgba32Float,
+                        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                        view_formats: &[],
+                    });
+                    let new_view = new_tex.create_view(&TextureViewDescriptor::default());
+                    let new_bg = ctx.device().create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("render.ui.uniform.bindgroup"),
+                        layout: &self.uniform_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: self.uniform_buffer.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::TextureView(&new_view),
+                            },
+                        ],
+                    });
+                    pins.retain_resource(&new_alloc)?;
+                    self.effect_params_texture = new_tex;
+                    self.effect_params_view = new_view;
+                    self.uniform_bind_group = new_bg;
+                    self.effect_params_size = (new_w, new_h);
+                    self.effect_params_allocation = new_alloc;
+                }
+                if !padded.is_empty() {
+                    ctx.queue().write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &self.effect_params_texture,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        bytemuck::cast_slice(&padded),
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(width * 16),
+                            rows_per_image: Some(height),
+                        },
+                        wgpu::Extent3d {
+                            width,
+                            height,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                    effect_upload_bytes = tex_bytes;
+                }
+                self.uploaded_effect_params.clear();
+                self.uploaded_effect_params.extend_from_slice(effect_params);
+            }
+            let vertex_upload_bytes = write_buffer_delta(
+                ctx,
+                &mut self.vertex_buffer,
+                &mut self.vertex_buffer_capacity,
+                &mut self.uploaded_vertices,
+                "render.ui.vertex.buffer",
+                vertices,
+                wgpu::BufferUsages::VERTEX,
+            );
+            let index_upload_bytes = write_buffer_delta(
+                ctx,
+                &mut self.index_buffer,
+                &mut self.index_buffer_capacity,
+                &mut self.uploaded_indices,
+                "render.ui.index.buffer",
+                indices,
+                wgpu::BufferUsages::INDEX,
+            );
 
-        if let Some(allocation) = vertex_allocation {
-            self.vertex_allocation = Some(allocation);
-        }
-        if let Some(allocation) = index_allocation {
-            self.index_allocation = Some(allocation);
-        }
-        let encoder = ctx
-            .device()
-            .create_command_encoder(&CommandEncoderDescriptor {
-                label: Some("render.ui.mesh-upload"),
-            });
-        transaction.submit_tracked(encoder.finish(), pins)?;
-        self.primitive_ranges = compiled.primitive_ranges;
-        self.filter_layers = filter_layers;
-        self.backdrop_requests = backdrop_requests;
-        self.effect_steps = effect_steps;
-        self.paint_range_count = compiled.paint_range_count;
-        self.mesh_upload_bytes = vertex_upload_bytes
-            .saturating_add(index_upload_bytes)
-            .saturating_add(effect_upload_bytes);
-        self.num_vertices = vertices.len() as u32;
-        self.num_indices = indices.len() as u32;
-        self.resource_error = None;
-        Ok(())
+            if let Some(allocation) = vertex_allocation {
+                self.vertex_allocation = Some(allocation);
+            }
+            if let Some(allocation) = index_allocation {
+                self.index_allocation = Some(allocation);
+            }
+            let encoder = ctx
+                .device()
+                .create_command_encoder(&CommandEncoderDescriptor {
+                    label: Some("render.ui.mesh-upload"),
+                });
+            transaction.submit_tracked(encoder.finish(), pins)?;
+            self.primitive_ranges.clone_from(&compiled.primitive_ranges);
+            self.filter_layers.clone_from(filter_layers);
+            self.backdrop_requests.clone_from(backdrop_requests);
+            self.effect_steps.clone_from(effect_steps);
+            self.paint_range_count = compiled.paint_range_count;
+            self.mesh_upload_bytes = vertex_upload_bytes
+                .saturating_add(index_upload_bytes)
+                .saturating_add(effect_upload_bytes);
+            self.num_vertices = vertices.len() as u32;
+            self.num_indices = indices.len() as u32;
+            self.resource_error = None;
+            Ok(())
+        })();
+        compiled.shrink_if_oversized();
+        self.compile_scratch = compiled;
+        result
     }
 
     pub fn vector_stats(&self) -> VectorGpuStats {

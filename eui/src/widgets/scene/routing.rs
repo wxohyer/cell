@@ -266,21 +266,38 @@ pub(super) fn dispatch_semantic_input_events(
     scratch: &mut FrameRoutingScratch,
 ) {
     let target = focused.unwrap_or_else(|| root.id());
-    let path = index
-        .active_path(target)
-        .map(<[_]>::to_vec)
-        .unwrap_or_else(|| vec![root.id()]);
-    for kind in semantic_input_events(
+    let mut path = std::mem::take(&mut scratch.semantic_path_scratch);
+    path.clear();
+    if let Some(active) = index.active_path(target) {
+        path.extend_from_slice(active);
+    } else {
+        path.push(root.id());
+    }
+    let mut events = std::mem::take(&mut scratch.semantic_events_scratch);
+    events.clear();
+    fill_semantic_input_events(
         input.activate,
         cancel,
         input.text_edit.as_ref(),
         input.modifiers,
-    ) {
+        &mut events,
+    );
+    for kind in events.drain(..) {
         let event = UiEvent { kind, target };
         dispatch_event_along_path(root, &path, &event, frame, scratch);
     }
+    path.clear();
+    if path.capacity() > 64 {
+        path.shrink_to(32);
+    }
+    if events.capacity() > 64 {
+        events.shrink_to(32);
+    }
+    scratch.semantic_path_scratch = path;
+    scratch.semantic_events_scratch = events;
 }
 
+#[cfg(test)]
 pub(super) fn semantic_input_events(
     activate: bool,
     cancel: bool,
@@ -288,6 +305,17 @@ pub(super) fn semantic_input_events(
     modifiers: UiModifiers,
 ) -> Vec<UiEventKind> {
     let mut events = Vec::new();
+    fill_semantic_input_events(activate, cancel, text_edit, modifiers, &mut events);
+    events
+}
+
+fn fill_semantic_input_events(
+    activate: bool,
+    cancel: bool,
+    text_edit: Option<&TextEditState>,
+    modifiers: UiModifiers,
+    events: &mut Vec<UiEventKind>,
+) {
     let submit = text_edit.is_some_and(|edit| edit.submit);
     if submit {
         events.push(key_event(UiKey::Enter, 1, modifiers));
@@ -310,7 +338,7 @@ pub(super) fn semantic_input_events(
         events.push(key_event(UiKey::Escape, 1, modifiers));
     }
     let Some(edit) = text_edit else {
-        return events;
+        return;
     };
     for (key, repeat_count) in [
         (UiKey::Backspace, edit.backspace as u32),
@@ -345,7 +373,6 @@ pub(super) fn semantic_input_events(
             cursor: edit.preedit_cursor,
         }));
     }
-    events
 }
 
 pub(super) fn key_event(key: UiKey, repeat_count: u32, modifiers: UiModifiers) -> UiEventKind {

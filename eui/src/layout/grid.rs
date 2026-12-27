@@ -78,6 +78,11 @@ pub struct GridPanel {
     spacing: Vec2,
     bounds: Rect,
     dirty: bool,
+    tracks_w_scratch: Vec<f32>,
+    tracks_h_scratch: Vec<f32>,
+    offsets_x_scratch: Vec<f32>,
+    offsets_y_scratch: Vec<f32>,
+    positions_scratch: Vec<Option<(Rect, bool)>>,
 }
 
 impl GridPanel {
@@ -94,6 +99,11 @@ impl GridPanel {
             spacing: Vec2::new(12.0, 12.0),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             dirty: true,
+            tracks_w_scratch: Vec::new(),
+            tracks_h_scratch: Vec::new(),
+            offsets_x_scratch: Vec::new(),
+            offsets_y_scratch: Vec::new(),
+            positions_scratch: Vec::new(),
         }
     }
 
@@ -261,10 +271,17 @@ impl GridPanel {
         })
     }
 
-    fn tracks(&self, max: Vec2) -> Result<(Vec<f32>, Vec<f32>), LayoutError> {
+    fn tracks_into(
+        &self,
+        max: Vec2,
+        widths: &mut Vec<f32>,
+        heights: &mut Vec<f32>,
+    ) -> Result<(), LayoutError> {
         let (rows, columns) = self.row_column_count();
-        let mut widths = vec![self.cell_size.map_or(0.0, |s| s.x); columns];
-        let mut heights = vec![self.cell_size.map_or(0.0, |s| s.y); rows];
+        widths.clear();
+        widths.resize(columns, self.cell_size.map_or(0.0, |s| s.x));
+        heights.clear();
+        heights.resize(rows, self.cell_size.map_or(0.0, |s| s.y));
         for child in &self.children {
             if !child.widget.visibility().participates_in_layout()
                 || child.widget.layout_participation() == LayoutParticipation::Overlay
@@ -283,6 +300,13 @@ impl GridPanel {
             }
         }
 
+        Ok(())
+    }
+
+    fn tracks(&self, max: Vec2) -> Result<(Vec<f32>, Vec<f32>), LayoutError> {
+        let mut widths = Vec::new();
+        let mut heights = Vec::new();
+        self.tracks_into(max, &mut widths, &mut heights)?;
         Ok((widths, heights))
     }
 
@@ -308,7 +332,37 @@ impl GridPanel {
     /// 计算完整单元与子 Slot 几何并校验后提交；固有轨道按可用空间受限排列。
     pub fn arrange_checked(&mut self, rect: Rect) -> Result<(), LayoutError> {
         let content = self.insets().inset_rect(rect)?;
-        let (mut widths, mut heights) = self.tracks(content.size())?;
+        let mut widths = std::mem::take(&mut self.tracks_w_scratch);
+        let mut heights = std::mem::take(&mut self.tracks_h_scratch);
+        let mut column_offsets = std::mem::take(&mut self.offsets_x_scratch);
+        let mut row_offsets = std::mem::take(&mut self.offsets_y_scratch);
+        let mut positions = std::mem::take(&mut self.positions_scratch);
+        let restore_tracks = |this: &mut Self,
+                              mut widths: Vec<f32>,
+                              mut heights: Vec<f32>,
+                              mut column_offsets: Vec<f32>,
+                              mut row_offsets: Vec<f32>,
+                              mut positions: Vec<Option<(Rect, bool)>>| {
+            for v in [&mut widths, &mut heights, &mut column_offsets, &mut row_offsets] {
+                v.clear();
+                if v.capacity() > 512 {
+                    v.shrink_to(256);
+                }
+            }
+            positions.clear();
+            if positions.capacity() > 512 {
+                positions.shrink_to(256);
+            }
+            this.tracks_w_scratch = widths;
+            this.tracks_h_scratch = heights;
+            this.offsets_x_scratch = column_offsets;
+            this.offsets_y_scratch = row_offsets;
+            this.positions_scratch = positions;
+        };
+        if let Err(err) = self.tracks_into(content.size(), &mut widths, &mut heights) {
+            restore_tracks(self, widths, heights, column_offsets, row_offsets, positions);
+            return Err(err);
+        }
         let mut gaps = self.spacing;
         for (axis, tracks) in [(0, &mut widths), (1, &mut heights)] {
             let count = tracks.len().saturating_sub(1) as f32;
@@ -327,44 +381,48 @@ impl GridPanel {
                 }
             }
         }
-        let offsets = |tracks: &[f32], gap: f32| {
+        let fill_offsets = |tracks: &[f32], gap: f32, out: &mut Vec<f32>| {
+            out.clear();
             let mut offset = 0.0;
-            tracks
-                .iter()
-                .map(|extent| {
-                    let current = offset;
-                    offset += extent + gap;
-                    current
-                })
-                .collect::<Vec<_>>()
+            for extent in tracks {
+                out.push(offset);
+                offset += extent + gap;
+            }
         };
-        let column_offsets = offsets(&widths, gaps.x);
-        let row_offsets = offsets(&heights, gaps.y);
-        let mut positions = Vec::with_capacity(self.children.len());
+        fill_offsets(&widths, gaps.x, &mut column_offsets);
+        fill_offsets(&heights, gaps.y, &mut row_offsets);
+        positions.clear();
         let mut arranged_cells = BTreeMap::new();
-        for child in &self.children {
-            if !child.widget.visibility().participates_in_layout() {
-                positions.push(None);
-                continue;
+        let resolve_result: Result<(), LayoutError> = (|| {
+            for child in &self.children {
+                if !child.widget.visibility().participates_in_layout() {
+                    positions.push(None);
+                    continue;
+                }
+                if child.widget.layout_participation() == LayoutParticipation::Overlay {
+                    positions.push(Some((rect, false)));
+                    continue;
+                }
+                let position =
+                    content.min + Vec2::new(column_offsets[child.column], row_offsets[child.row]);
+                let cell = Rect::from_min_max(
+                    position,
+                    position + Vec2::new(widths[child.column], heights[child.row]),
+                );
+                arranged_cells.insert((child.row, child.column), cell);
+                let bounds = match child.slot.as_ref() {
+                    Some(slot) => resolve(child.widget.as_ref(), slot, cell)?,
+                    None => cell,
+                };
+                positions.push(Some((bounds, child.slot.is_some())));
             }
-            if child.widget.layout_participation() == LayoutParticipation::Overlay {
-                positions.push(Some((rect, false)));
-                continue;
-            }
-            let position =
-                content.min + Vec2::new(column_offsets[child.column], row_offsets[child.row]);
-            let cell = Rect::from_min_max(
-                position,
-                position + Vec2::new(widths[child.column], heights[child.row]),
-            );
-            arranged_cells.insert((child.row, child.column), cell);
-            let bounds = match child.slot.as_ref() {
-                Some(slot) => resolve(child.widget.as_ref(), slot, cell)?,
-                None => cell,
-            };
-            positions.push(Some((bounds, child.slot.is_some())));
+            Ok(())
+        })();
+        if let Err(err) = resolve_result {
+            restore_tracks(self, widths, heights, column_offsets, row_offsets, positions);
+            return Err(err);
         }
-        for (child, position) in self.children.iter_mut().zip(positions) {
+        for (child, &position) in self.children.iter_mut().zip(positions.iter()) {
             if let Some((bounds, exact)) = position {
                 if exact {
                     child.widget.arrange_in_slot(bounds);
@@ -373,6 +431,7 @@ impl GridPanel {
                 }
             }
         }
+        restore_tracks(self, widths, heights, column_offsets, row_offsets, positions);
         self.arranged_cells = arranged_cells;
         self.bounds = rect;
         self.dirty = false;
@@ -494,24 +553,47 @@ impl Widget for GridPanel {
         }
         let content = constraints.deflate(self.padding);
 
-        let mut column_widths = vec![0.0_f32; columns];
-        let mut row_heights = vec![0.0_f32; rows];
-
-        for child in &self.children {
-            if !child.widget.visibility().participates_in_layout()
-                || child.widget.layout_participation() == LayoutParticipation::Overlay
-            {
-                continue;
+        const INLINE_TRACK_CAP: usize = 16;
+        let (total_col_w, total_row_h) = if columns <= INLINE_TRACK_CAP && rows <= INLINE_TRACK_CAP {
+            let mut column_widths = [0.0_f32; INLINE_TRACK_CAP];
+            let mut row_heights = [0.0_f32; INLINE_TRACK_CAP];
+            for child in &self.children {
+                if !child.widget.visibility().participates_in_layout()
+                    || child.widget.layout_participation() == LayoutParticipation::Overlay
+                {
+                    continue;
+                }
+                let pref = child.widget.measure(LayoutConstraints::loose(content.max));
+                column_widths[child.column] = column_widths[child.column].max(pref.x);
+                row_heights[child.row] = row_heights[child.row].max(pref.y);
             }
-            let pref = child.widget.measure(LayoutConstraints::loose(content.max));
-            column_widths[child.column] = column_widths[child.column].max(pref.x);
-            row_heights[child.row] = row_heights[child.row].max(pref.y);
-        }
+            (
+                column_widths[..columns].iter().sum::<f32>(),
+                row_heights[..rows].iter().sum::<f32>(),
+            )
+        } else {
+            let mut column_widths = vec![0.0_f32; columns];
+            let mut row_heights = vec![0.0_f32; rows];
+            for child in &self.children {
+                if !child.widget.visibility().participates_in_layout()
+                    || child.widget.layout_participation() == LayoutParticipation::Overlay
+                {
+                    continue;
+                }
+                let pref = child.widget.measure(LayoutConstraints::loose(content.max));
+                column_widths[child.column] = column_widths[child.column].max(pref.x);
+                row_heights[child.row] = row_heights[child.row].max(pref.y);
+            }
+            (
+                column_widths.iter().sum::<f32>(),
+                row_heights.iter().sum::<f32>(),
+            )
+        };
 
-        let width: f32 = column_widths.iter().sum::<f32>()
+        let width: f32 = total_col_w
             + self.spacing.x * (columns.saturating_sub(1) as f32)
             + self.padding.x * 2.0;
-        let height: f32 = row_heights.iter().sum::<f32>()
+        let height: f32 = total_row_h
             + self.spacing.y * (rows.saturating_sub(1) as f32)
             + self.padding.y * 2.0;
         constraints.constrain(Vec2::new(width, height))
@@ -533,8 +615,12 @@ impl Widget for GridPanel {
             (max_size.y - self.padding.y * 2.0).max(0.0),
         );
 
-        let mut column_widths = vec![0.0_f32; columns.max(1)];
-        let mut row_heights = vec![0.0_f32; rows.max(1)];
+        let mut column_widths = std::mem::take(&mut self.tracks_w_scratch);
+        column_widths.clear();
+        column_widths.resize(columns.max(1), 0.0_f32);
+        let mut row_heights = std::mem::take(&mut self.tracks_h_scratch);
+        row_heights.clear();
+        row_heights.resize(rows.max(1), 0.0_f32);
 
         for child in &self.children {
             if !child.widget.visibility().participates_in_layout()
@@ -589,7 +675,8 @@ impl Widget for GridPanel {
             *height *= height_scale;
         }
 
-        let mut column_offsets = Vec::with_capacity(columns);
+        let mut column_offsets = std::mem::take(&mut self.offsets_x_scratch);
+        column_offsets.clear();
         let mut acc = 0.0;
         for (index, width) in column_widths.iter().enumerate() {
             if index > 0 {
@@ -599,7 +686,8 @@ impl Widget for GridPanel {
             acc += *width;
         }
 
-        let mut row_offsets = Vec::with_capacity(rows);
+        let mut row_offsets = std::mem::take(&mut self.offsets_y_scratch);
+        row_offsets.clear();
         let mut acc_y = 0.0;
         for (index, height) in row_heights.iter().enumerate() {
             if index > 0 {
@@ -647,6 +735,21 @@ impl Widget for GridPanel {
         } else {
             (max_y - content_origin.y).max(0.0)
         };
+        for v in [
+            &mut column_widths,
+            &mut row_heights,
+            &mut column_offsets,
+            &mut row_offsets,
+        ] {
+            v.clear();
+            if v.capacity() > 512 {
+                v.shrink_to(256);
+            }
+        }
+        self.tracks_w_scratch = column_widths;
+        self.tracks_h_scratch = row_heights;
+        self.offsets_x_scratch = column_offsets;
+        self.offsets_y_scratch = row_offsets;
         let width = (used_width + self.padding.x * 2.0).clamp(0.0, max_size.x);
         let height = (used_height + self.padding.y * 2.0).clamp(0.0, max_size.y);
         self.bounds = Rect::from_min_max(origin, Vec2::new(origin.x + width, origin.y + height));

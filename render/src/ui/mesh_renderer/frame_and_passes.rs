@@ -273,9 +273,11 @@ impl UiMeshRenderer {
             return Ok(false);
         }
 
-        let mut segment_plans: Vec<RetainedSegmentPlan> = Vec::new();
-        let mut steps: Vec<RetainedCompositeStep> = Vec::new();
-        let mut surface_bindings = Vec::new();
+        let mut scratch = std::mem::take(&mut self.retained_prepare_scratch);
+        scratch.clear();
+        let segment_plans = &mut scratch.segment_plans;
+        let steps = &mut scratch.steps;
+        let surface_bindings = &mut scratch.surface_bindings;
         let mut current_start: Option<usize> = None;
         let mut current_indices: u64 = 0;
 
@@ -325,8 +327,8 @@ impl UiMeshRenderer {
                     &mut current_start,
                     draw_index,
                     &mut current_indices,
-                    &mut segment_plans,
-                    &mut steps,
+                    segment_plans,
+                    steps,
                 );
                 if let Some(RetainedCompositeStep::LiveDrawRange { end, .. }) = steps.last_mut()
                     && *end == draw_index
@@ -350,79 +352,86 @@ impl UiMeshRenderer {
             &mut current_start,
             self.draw_ranges.len(),
             &mut current_indices,
-            &mut segment_plans,
-            &mut steps,
-        );
-
-        if segment_plans.is_empty() || segment_plans.len() > MAX_RETAINED_SEGMENTS {
-            self.retained_layer.clear_frame_activation();
-            return Ok(false);
-        }
-
-        let key = RetainedUiKey::new(
-            self.hash_static_segments(&segment_plans),
-            physical_size,
-            self.logical_size,
-            self.translation,
-            clear_color,
-            self.target_format,
-            self.uploaded_font,
-            self.uploaded_images,
-        );
-
-        if self
-            .retained_layer
-            .try_reuse(pins, &key, &self.surface_targets)?
-        {
-            return Ok(true);
-        }
-
-        let bake_plans = self.retained_layer.begin_prepare(
-            ctx.device(),
-            &self.scope,
-            pins,
-            key,
-            surface_bindings,
             segment_plans,
             steps,
-        )?;
-        if let Some(plans) = bake_plans {
-            let encoded_clear = self.surface_encoded_clear_color(clear_color);
-            let mut baked_draws = 0;
-            for (seg_index, plan) in plans.iter().enumerate() {
-                let target_view = &self
-                    .retained_layer
-                    .segment_target(seg_index)
-                    .expect("allocated retained UI segment")
-                    .view;
-                let load_color = if plan.opaque_clear {
-                    encoded_clear
-                } else {
-                    Color::TRANSPARENT
-                };
-                let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-                    label: Some("render.ui.retained_layer.bake"),
-                    color_attachments: &[Some(RenderPassColorAttachment {
-                        view: target_view,
-                        resolve_target: None,
-                        depth_slice: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(load_color),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: None,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-                baked_draws += self
-                    .draw_main_range(&mut pass, plan.draw_indices.clone())
-                    .repaints;
+        );
+
+        let result = (|| -> Result<bool, ResourceBudgetError> {
+            if scratch.segment_plans.is_empty()
+                || scratch.segment_plans.len() > MAX_RETAINED_SEGMENTS
+            {
+                self.retained_layer.clear_frame_activation();
+                return Ok(false);
             }
-            self.retained_layer.baked_draws = baked_draws;
-        }
-        Ok(self.retained_layer.is_active_for_frame())
+
+            let key = RetainedUiKey::new(
+                self.hash_static_segments(&scratch.segment_plans),
+                physical_size,
+                self.logical_size,
+                self.translation,
+                clear_color,
+                self.target_format,
+                self.uploaded_font,
+                self.uploaded_images,
+            );
+
+            if self
+                .retained_layer
+                .try_reuse(pins, &key, &self.surface_targets)?
+            {
+                return Ok(true);
+            }
+
+            let should_bake = self.retained_layer.begin_prepare(
+                ctx.device(),
+                &self.scope,
+                pins,
+                key,
+                &scratch.surface_bindings,
+                &scratch.segment_plans,
+                &scratch.steps,
+            )?;
+            if should_bake {
+                let encoded_clear = self.surface_encoded_clear_color(clear_color);
+                let mut baked_draws = 0;
+                for (seg_index, plan) in scratch.segment_plans.iter().enumerate() {
+                    let target_view = &self
+                        .retained_layer
+                        .segment_target(seg_index)
+                        .expect("allocated retained UI segment")
+                        .view;
+                    let load_color = if plan.opaque_clear {
+                        encoded_clear
+                    } else {
+                        Color::TRANSPARENT
+                    };
+                    let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                        label: Some("render.ui.retained_layer.bake"),
+                        color_attachments: &[Some(RenderPassColorAttachment {
+                            view: target_view,
+                            resolve_target: None,
+                            depth_slice: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(load_color),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    baked_draws += self
+                        .draw_main_range(&mut pass, plan.draw_indices.clone())
+                        .repaints;
+                }
+                self.retained_layer.baked_draws = baked_draws;
+            }
+            Ok(self.retained_layer.is_active_for_frame())
+        })();
+        scratch.shrink_if_oversized();
+        self.retained_prepare_scratch = scratch;
+        result
     }
 
     /// Resolve whether the encoder carrying any newly baked retained UI layer entered the GPU queue.

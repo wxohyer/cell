@@ -569,6 +569,8 @@ pub struct UiMeshRenderer {
     external_images: ExternalImageRegistry,
     surface_targets: UiTargetPool,
     retained_layer: RetainedUiLayer,
+    retained_prepare_scratch: RetainedPrepareScratch,
+    compile_scratch: CompiledUiMesh,
     post_process: UiPostProcessStack,
     mesh_content_revision: u64,
     vector_errors: Vec<String>,
@@ -646,7 +648,42 @@ mod setup_and_uploads;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use mesh_compile::{CompiledUiMesh, compile_ui_mesh, compile_ui_mesh_pair};
+#[derive(Default)]
+pub(super) struct RetainedPrepareScratch {
+    pub(super) segment_plans: Vec<RetainedSegmentPlan>,
+    pub(super) steps: Vec<RetainedCompositeStep>,
+    pub(super) surface_bindings: Vec<crate::ui::retained_layer::SurfaceBinding>,
+}
+
+impl RetainedPrepareScratch {
+    pub(super) fn clear(&mut self) {
+        self.segment_plans.clear();
+        self.steps.clear();
+        self.surface_bindings.clear();
+    }
+
+    pub(super) fn shrink_if_oversized(&mut self) {
+        if self.segment_plans.capacity() > 256 {
+            self.segment_plans.shrink_to(256);
+        }
+        if self.steps.capacity() > 512 {
+            self.steps.shrink_to(512);
+        }
+        if self.surface_bindings.capacity() > 256 {
+            self.surface_bindings.shrink_to(256);
+        }
+    }
+}
+
+pub(crate) use mesh_compile::{
+    CompiledUiMesh, compile_ui_mesh, compile_ui_mesh_into,
+};
+#[cfg(test)]
+use mesh_compile::compile_ui_mesh_pair;
+#[allow(unused_imports)]
+use mesh_compile::{
+    compile_ui_mesh_pair_into,
+};
 use mesh_compile::{
     UiRenderPlanStats, atlas_region_bytes, buffer_capacity, ui_render_stats, write_buffer_delta,
 };

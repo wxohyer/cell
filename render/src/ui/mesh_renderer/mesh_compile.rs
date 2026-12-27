@@ -16,6 +16,7 @@ pub(super) enum CompiledEffectStep {
     BackdropDraw { start: u32, end: u32 },
 }
 
+#[derive(Default)]
 pub(crate) struct CompiledUiMesh {
     pub(crate) vertices: Vec<GpuVertex>,
     pub(crate) indices: Vec<u32>,
@@ -28,6 +29,63 @@ pub(crate) struct CompiledUiMesh {
     pub(super) paint_range_count: usize,
 }
 
+impl CompiledUiMesh {
+    /// Clears all compiled buffers while keeping heap capacity for steady-state reuse.
+    pub(crate) fn clear(&mut self) {
+        self.vertices.clear();
+        self.indices.clear();
+        self.effect_params.clear();
+        self.filter_layers.clear();
+        self.backdrop_requests.clear();
+        self.effect_steps.clear();
+        self.primitive_ranges.clear();
+        self.live_index_ranges.clear();
+        self.paint_range_count = 0;
+    }
+
+    /// Guards against a single pathological frame pinning huge scratch allocations forever.
+    pub(crate) fn shrink_if_oversized(&mut self) {
+        fn trim<T>(buf: &mut Vec<T>, cap_limit: usize) {
+            if buf.capacity() > cap_limit {
+                buf.shrink_to(cap_limit);
+            }
+        }
+        trim(&mut self.vertices, 1_048_576);
+        trim(&mut self.indices, 2_097_152);
+        trim(&mut self.effect_params, 262_144);
+        trim(&mut self.filter_layers, 4_096);
+        trim(&mut self.backdrop_requests, 4_096);
+        trim(&mut self.effect_steps, 16_384);
+        trim(&mut self.primitive_ranges, 65_536);
+        trim(&mut self.live_index_ranges, 4_096);
+    }
+
+    fn reserve_for(&mut self, vertices: usize, indices: usize, effect_params: usize, filter_layers: usize, backdrop_requests: usize, primitive_ranges: usize) {
+        self.vertices.reserve(vertices);
+        self.indices.reserve(indices);
+        self.effect_params.reserve(effect_params);
+        self.filter_layers.reserve(filter_layers);
+        self.backdrop_requests.reserve(backdrop_requests);
+        self.primitive_ranges.reserve(primitive_ranges);
+    }
+}
+
+/// Converts EUI's retained geometry/glyph storage into one painter-ordered GPU stream,
+/// reusing `out`'s existing heap allocations.
+pub(crate) fn compile_ui_mesh_into(mesh: &UiMesh, out: &mut CompiledUiMesh) {
+    out.clear();
+    out.reserve_for(
+        mesh.vertices.len() + mesh.glyphs.len() * 4,
+        mesh.indices.len() + mesh.glyphs.len() * 6,
+        mesh.effect_params.len() * 4,
+        mesh.filter_layers.len(),
+        mesh.backdrop_requests.len(),
+        mesh.primitive_ranges().len(),
+    );
+    let track_steps = !mesh.filter_layers.is_empty() || !mesh.backdrop_requests.is_empty();
+    append_compiled_ui_mesh(out, mesh, 0, 0, track_steps);
+}
+
 /// Converts EUI's retained geometry/glyph storage into one painter-ordered GPU stream.
 ///
 /// Geometry and glyphs share the same pipeline and bind groups. Their CPU storage is
@@ -35,62 +93,49 @@ pub(crate) struct CompiledUiMesh {
 /// become alternating GPU draw calls. Reordering indices preserves alpha composition
 /// while allowing the normal render path to submit one batch.
 pub(crate) fn compile_ui_mesh(mesh: &UiMesh) -> CompiledUiMesh {
-    let mut out = CompiledUiMesh {
-        vertices: Vec::with_capacity(mesh.vertices.len() + mesh.glyphs.len() * 4),
-        indices: Vec::with_capacity(mesh.indices.len() + mesh.glyphs.len() * 6),
-        effect_params: Vec::with_capacity(mesh.effect_params.len() * 4),
-        filter_layers: Vec::with_capacity(mesh.filter_layers.len()),
-        backdrop_requests: Vec::with_capacity(mesh.backdrop_requests.len()),
-        effect_steps: Vec::new(),
-        primitive_ranges: Vec::with_capacity(mesh.primitive_ranges().len()),
-        live_index_ranges: Vec::new(),
-        paint_range_count: 0,
-    };
-    let track_steps = !mesh.filter_layers.is_empty() || !mesh.backdrop_requests.is_empty();
-    append_compiled_ui_mesh(&mut out, mesh, 0, 0, track_steps);
+    let mut out = CompiledUiMesh::default();
+    compile_ui_mesh_into(mesh, &mut out);
     out
 }
 
-/// Compiles a split `(base, overlay)` mesh pair directly into one painter-ordered
-/// GPU stream without cloning `base` into a combined CPU `UiMesh`.
-pub(crate) fn compile_ui_mesh_pair(base: &UiMesh, overlay: &UiMesh) -> CompiledUiMesh {
-    let mut out = CompiledUiMesh {
-        vertices: Vec::with_capacity(
-            base.vertices.len()
-                + base.glyphs.len() * 4
-                + overlay.vertices.len()
-                + overlay.glyphs.len() * 4,
-        ),
-        indices: Vec::with_capacity(
-            base.indices.len()
-                + base.glyphs.len() * 6
-                + overlay.indices.len()
-                + overlay.glyphs.len() * 6,
-        ),
-        effect_params: Vec::with_capacity((base.effect_params.len() + overlay.effect_params.len()) * 4),
-        filter_layers: Vec::with_capacity(base.filter_layers.len() + overlay.filter_layers.len()),
-        backdrop_requests: Vec::with_capacity(
-            base.backdrop_requests.len() + overlay.backdrop_requests.len(),
-        ),
-        effect_steps: Vec::new(),
-        primitive_ranges: Vec::with_capacity(
-            base.primitive_ranges().len() + overlay.primitive_ranges().len(),
-        ),
-        live_index_ranges: Vec::new(),
-        paint_range_count: 0,
-    };
+/// Compiles a split `(base, overlay)` mesh pair directly into `out`, reusing its
+/// existing heap allocations without cloning `base` into a combined CPU `UiMesh`.
+pub(crate) fn compile_ui_mesh_pair_into(base: &UiMesh, overlay: &UiMesh, out: &mut CompiledUiMesh) {
+    out.clear();
+    out.reserve_for(
+        base.vertices.len()
+            + base.glyphs.len() * 4
+            + overlay.vertices.len()
+            + overlay.glyphs.len() * 4,
+        base.indices.len()
+            + base.glyphs.len() * 6
+            + overlay.indices.len()
+            + overlay.glyphs.len() * 6,
+        (base.effect_params.len() + overlay.effect_params.len()) * 4,
+        base.filter_layers.len() + overlay.filter_layers.len(),
+        base.backdrop_requests.len() + overlay.backdrop_requests.len(),
+        base.primitive_ranges().len() + overlay.primitive_ranges().len(),
+    );
     let track_steps = !base.filter_layers.is_empty()
         || !base.backdrop_requests.is_empty()
         || !overlay.filter_layers.is_empty()
         || !overlay.backdrop_requests.is_empty();
-    append_compiled_ui_mesh(&mut out, base, 0, 0, track_steps);
+    append_compiled_ui_mesh(out, base, 0, 0, track_steps);
     append_compiled_ui_mesh(
-        &mut out,
+        out,
         overlay,
         base.paint_images.len(),
         base.effect_params.len(),
         track_steps,
     );
+}
+
+/// Compiles a split `(base, overlay)` mesh pair directly into one painter-ordered
+/// GPU stream without cloning `base` into a combined CPU `UiMesh`.
+#[cfg(test)]
+pub(crate) fn compile_ui_mesh_pair(base: &UiMesh, overlay: &UiMesh) -> CompiledUiMesh {
+    let mut out = CompiledUiMesh::default();
+    compile_ui_mesh_pair_into(base, overlay, &mut out);
     out
 }
 
@@ -584,5 +629,57 @@ mod live_region_tests {
                 CompiledEffectStep::EndFilter { layer_index: 0 },
             ]
         );
+    }
+
+    #[test]
+    fn compile_ui_mesh_into_reuses_capacity_and_clears_previous_frame_data() {
+        let mut scratch = CompiledUiMesh::default();
+
+        // Large frame
+        let mut large = UiMeshBuilder::new();
+        for i in 0..32 {
+            let x = i as f32 * 4.0;
+            large.add_rect(
+                Rect::from_min_max(Vec2::new(x, 0.0), Vec2::new(x + 2.0, 2.0)),
+                Some(Color32::white()),
+                None,
+            );
+        }
+        large.begin_live_region();
+        large.add_rect(
+            Rect::from_min_max(Vec2::new(0.0, 10.0), Vec2::new(10.0, 20.0)),
+            Some(Color32::from_rgb(10, 20, 30)),
+            None,
+        );
+        large.end_live_region();
+        compile_ui_mesh_into(&large.finish(), &mut scratch);
+        let cap_v = scratch.vertices.capacity();
+        let cap_i = scratch.indices.capacity();
+        assert_eq!(scratch.live_index_ranges.len(), 1);
+        assert!(cap_v >= 33 * 4);
+
+        // Empty frame clears everything without dropping capacity
+        compile_ui_mesh_into(&UiMeshBuilder::new().finish(), &mut scratch);
+        assert!(scratch.vertices.is_empty());
+        assert!(scratch.indices.is_empty());
+        assert!(scratch.live_index_ranges.is_empty());
+        assert!(scratch.effect_steps.is_empty());
+        assert_eq!(scratch.paint_range_count, 0);
+        assert_eq!(scratch.vertices.capacity(), cap_v);
+        assert_eq!(scratch.indices.capacity(), cap_i);
+
+        // Small frame reuses the exact same buffers
+        let mut small = UiMeshBuilder::new();
+        small.add_rect(
+            Rect::from_min_max(Vec2::ZERO, Vec2::new(8.0, 8.0)),
+            Some(Color32::white()),
+            None,
+        );
+        compile_ui_mesh_into(&small.finish(), &mut scratch);
+        assert_eq!(scratch.vertices.len(), 4);
+        assert_eq!(scratch.indices.len(), 6);
+        assert!(scratch.live_index_ranges.is_empty());
+        assert_eq!(scratch.vertices.capacity(), cap_v);
+        assert_eq!(scratch.indices.capacity(), cap_i);
     }
 }

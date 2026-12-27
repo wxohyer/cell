@@ -153,6 +153,7 @@ pub struct UiScene {
     surface_composition_dirty: bool,
     local_paint_deferred: bool,
     cached_portal_owners: HashSet<WidgetId>,
+    portal_owners_scratch: HashSet<WidgetId>,
     surface_hit_revision: u64,
     cached_final_composition: Option<FinalCompositionState>,
     last_mesh_reused: bool,
@@ -269,6 +270,8 @@ pub(super) struct FrameRoutingScratch {
     semantic_activation_target: Option<WidgetId>,
     overlay_keyboard_target: Option<WidgetId>,
     window_focused: Option<bool>,
+    semantic_path_scratch: Vec<WidgetId>,
+    semantic_events_scratch: Vec<UiEventKind>,
 }
 
 impl UiFrame {
@@ -408,6 +411,7 @@ impl UiScene {
             surface_composition_dirty: false,
             local_paint_deferred: false,
             cached_portal_owners: HashSet::new(),
+            portal_owners_scratch: HashSet::new(),
             surface_hit_revision: 1,
             cached_final_composition: None,
             last_mesh_reused: false,

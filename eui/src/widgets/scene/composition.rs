@@ -599,7 +599,9 @@ impl UiScene {
             return Arc::clone(&self.cached_mesh);
         }
 
-        let portal_owners = portal_owners(&self.overlays).collect::<HashSet<_>>();
+        let mut portal_owners = std::mem::take(&mut self.portal_owners_scratch);
+        portal_owners.clear();
+        portal_owners.extend(self::portal_owners(&self.overlays));
         self.publish_embedded_paint_changes(paint_owners, &portal_owners, false);
         // 处理器可显式请求重绘而不保留脏标记。
         // 尊重实际拥有者：Portal 只重绘该层；基础/已退役来源保守地退役基础缓存。
@@ -647,6 +649,8 @@ impl UiScene {
             // 不对共享最终网格执行写时复制/截断，也不重新绘制静态 Portal。
             self.dirty = false;
             self.last_mesh_reused = true;
+            portal_owners.clear();
+            self.portal_owners_scratch = portal_owners;
             return Arc::clone(&self.cached_mesh);
         }
         self.last_mesh_reused = false;
@@ -808,7 +812,9 @@ impl UiScene {
             self.cached_mesh = Arc::clone(&self.cached_base_mesh);
         }
         self.root.mark_clean();
-        self.cached_portal_owners = portal_owners;
+        std::mem::swap(&mut self.cached_portal_owners, &mut portal_owners);
+        portal_owners.clear();
+        self.portal_owners_scratch = portal_owners;
         self.resources.icon.cached_stamp = self.resources.icon.prepared.stamp;
         composition.font = font.texture_version();
         composition.images = images.texture_version();
@@ -918,10 +924,14 @@ impl UiScene {
         if !self.dirty {
             return;
         }
-        let portal_owners = portal_owners(&self.overlays).collect::<HashSet<_>>();
+        let mut portal_owners = std::mem::take(&mut self.portal_owners_scratch);
+        portal_owners.clear();
+        portal_owners.extend(self::portal_owners(&self.overlays));
         self.publish_embedded_paint_changes(paint_owners, &portal_owners, observed_in_overlay_walk);
         self.root.mark_clean();
-        self.cached_portal_owners = portal_owners;
+        std::mem::swap(&mut self.cached_portal_owners, &mut portal_owners);
+        portal_owners.clear();
+        self.portal_owners_scratch = portal_owners;
         self.resources.icon.cached_stamp = self.resources.icon.prepared.stamp;
         self.cached_base_checkpoint = None;
         self.surfaces.begin_frame();

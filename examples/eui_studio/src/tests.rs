@@ -1331,3 +1331,65 @@ fn export_tooltip_visual_snapshots() {
     }
 }
 
+#[test]
+fn wireframe_toggle_button_precedes_inspect_and_toggles_overlay_debug_mode() {
+    use eui_winit::UiDebugMode;
+
+    let mut studio = EuiStudio::new();
+    let _ = studio.runtime_mut().update(Vec2::new(1600.0, 1000.0));
+
+    let wire_id = studio
+        .declarative()
+        .output()
+        .id("wireframe-toggle-btn")
+        .expect("wireframe-toggle-btn must exist");
+    let inspect_id = studio
+        .declarative()
+        .output()
+        .id("inspect-toggle-btn")
+        .expect("inspect-toggle-btn must exist");
+
+    let wire_bounds = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(wire_id, |w| w.bounds())
+        .unwrap();
+    let inspect_bounds = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(inspect_id, |w| w.bounds())
+        .unwrap();
+    assert!(
+        wire_bounds.max.x <= inspect_bounds.min.x + 0.5,
+        "网格渲染按钮应位于检查按钮左侧: wire={wire_bounds:?}, inspect={inspect_bounds:?}"
+    );
+
+    assert_eq!(studio.ui_debug_mode(), UiDebugMode::Normal);
+    assert!(studio.handle_command("debug:wireframe-toggle"));
+    assert_eq!(studio.ui_debug_mode(), UiDebugMode::Overlay);
+
+    let palette = studio.declarative().theme().palette;
+    let active_bg = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(wire_id, |w| {
+            w.as_any().downcast_ref::<eui::Button>().unwrap().style().normal.background
+        })
+        .unwrap();
+    assert_eq!(active_bg, palette.accent);
+
+    assert!(studio.handle_command("debug:wireframe-toggle"));
+    assert_eq!(studio.ui_debug_mode(), UiDebugMode::Normal);
+    let inactive_bg = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(wire_id, |w| {
+            w.as_any().downcast_ref::<eui::Button>().unwrap().style().normal.background
+        })
+        .unwrap();
+    assert_eq!(inactive_bg, [0u8, 0, 0, 0].into());
+}

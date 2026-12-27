@@ -39,6 +39,10 @@
                 </SegmentedControl>
               </HBox></Frame>
 
+              <Tooltip title="叠加绘制 UI 网格线" placement="bottom">
+                <Button id="wireframe-toggle-btn" class="inspect-toggle-btn" type="text" size="small" icon-ref="cell/editor/wireframe" text="网格渲染" on-click="debug:wireframe-toggle"/>
+              </Tooltip>
+
               <Tooltip title="选择界面元素以检查 (⌘⇧C)" placement="bottom">
                 <Button id="inspect-toggle-btn" class="inspect-toggle-btn" type="text" size="small" icon-ref="cell/editor/select" text="检查" on-click="inspect:toggle"/>
               </Tooltip>

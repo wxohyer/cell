@@ -13,7 +13,7 @@ use eui_components::{
     ImageViewport, LogEntry, LogKind, LogView, ProjectBrowser, ProjectBrowserViewMode,
     ViewportGuide, Workbench, WorkbenchRegion,
 };
-use eui_winit::{EuiApplication, FrameOutput};
+use eui_winit::{EuiApplication, FrameOutput, UiDebugMode};
 use input::{InputConfig, InputFrame, UiInputEventKind, UiInputKey};
 use math::Vec2;
 
@@ -126,6 +126,7 @@ pub struct EuiStudio {
     suppress_shortcut_text: bool,
     vp_active_tool: &'static str,
     vp_render_frames: u32,
+    mesh_wireframe: bool,
     inspect_picking: bool,
     inspect_drawer_open: bool,
     inspect_hovered: Option<crate::inspect_tool::WidgetInspectInfo>,
@@ -202,6 +203,7 @@ impl EuiStudio {
             suppress_shortcut_text: false,
             vp_active_tool: "平移 Gizmo (W)",
             vp_render_frames: 0,
+            mesh_wireframe: false,
             inspect_picking: false,
             inspect_drawer_open: false,
             inspect_hovered: None,
@@ -237,6 +239,55 @@ impl EuiStudio {
                     && pos.y <= b.max.y
             })
             .unwrap_or(false)
+    }
+
+    pub fn mesh_wireframe(&self) -> bool {
+        self.mesh_wireframe
+    }
+
+    pub fn set_mesh_wireframe(&mut self, enabled: bool) {
+        if self.mesh_wireframe == enabled {
+            return;
+        }
+        self.mesh_wireframe = enabled;
+        self.sync_wireframe_toggle_button();
+        if enabled {
+            self.push_message("网格渲染已开启：已叠加绘制 UI 网格线", MessageKind::Info);
+        } else {
+            self.push_message("网格渲染已关闭", MessageKind::Info);
+        }
+    }
+
+    fn sync_wireframe_toggle_button(&mut self) {
+        let Some(btn_id) = self.declarative.output().id("wireframe-toggle-btn") else {
+            return;
+        };
+        let enabled = self.mesh_wireframe;
+        let palette = self.declarative.theme().palette;
+        let _ = self
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(btn_id, |w| {
+                if let Some(btn) = w.as_any_mut().downcast_mut::<Button>() {
+                    let style = btn.style_mut();
+                    if enabled {
+                        style.normal.background = palette.accent;
+                        style.normal.text_color = palette.on_accent;
+                        style.normal.border_color = Some(palette.accent);
+                        style.hover.background = palette.accent;
+                        style.hover.text_color = palette.on_accent;
+                        style.hover.border_color = Some(palette.accent);
+                    } else {
+                        style.normal.background = [0, 0, 0, 0].into();
+                        style.normal.text_color = palette.muted;
+                        style.normal.border_color = None;
+                        style.hover.background = palette.field;
+                        style.hover.text_color = palette.text;
+                        style.hover.border_color = None;
+                    }
+                }
+            });
     }
 
     fn set_inspect_picking(&mut self, picking: bool) {
@@ -745,6 +796,7 @@ impl EuiStudio {
                     }
                 });
         }
+        self.sync_wireframe_toggle_button();
     }
 
     fn expand_sidebar_for_route(&mut self, route: &str) {
@@ -1341,6 +1393,10 @@ impl EuiStudio {
     }
 
     pub(crate) fn handle_command(&mut self, command: &str) -> bool {
+        if command == "debug:wireframe-toggle" {
+            self.set_mesh_wireframe(!self.mesh_wireframe);
+            return true;
+        }
         if let Some(insp_cmd) = command.strip_prefix("inspect:") {
             return self.handle_inspect_command(insp_cmd);
         }
@@ -2303,8 +2359,17 @@ impl EuiApplication for EuiStudio {
         );
         self.sync_active_nav_highlight();
         self.configure_demo_viewport();
+        self.sync_top_controls();
         self.declarative.apply_bindings();
         true
+    }
+
+    fn ui_debug_mode(&self) -> UiDebugMode {
+        if self.mesh_wireframe {
+            UiDebugMode::Overlay
+        } else {
+            UiDebugMode::Normal
+        }
     }
 
     fn input_config() -> InputConfig {

@@ -1089,3 +1089,305 @@ Label { font-family: system-ui, sans-serif; }
 .fx-bg-sw-5 { width: 20; height: 20; padding: 0; background: #0F172A; hover-background: #0F172A; border-color: token(color.border); border-width: 1; corner-radius: 10; }
 .fx-bg-sw-6 { width: 20; height: 20; padding: 0; background: #1E1B4B; hover-background: #1E1B4B; border-color: token(color.border); border-width: 1; corner-radius: 10; }
 .fx-bg-sw-7 { width: 20; height: 20; padding: 0; background: #0D99FF; hover-background: #0D99FF; border-color: token(color.border); border-width: 1; corner-radius: 10; }
+
+/* ============================================================================
+ * Surface 表面实验室（两栏紧凑工作台，对齐单 Pass SDF 原型规范）
+ * 右侧检查器卡片外宽 340px，padding 12px + border 1px => 内容净宽 314px
+ *   - 2 列预设按钮: 154 + 6 + 154 = 314px
+ *   - 2 列参数滑块: 151 + 12 + 151 = 314px（单列内 label 97 + 4 + pill 50 = 151px）
+ *   - 1 列参数滑块: label 252 + 6 + pill 56 = 314px，slider 314px
+ * ============================================================================ */
+.sf-topbar {
+  padding: 6 12;
+  spacing: 8;
+  background: token(color.surface);
+  border-color: token(color.border);
+  border-width: 1;
+  corner-radius: 0;
+}
+.sf-topbar-row {
+  padding: 0;
+  spacing: 8;
+  background: none;
+  border-color: none;
+}
+.sf-topbar-item {
+  slot-cross-align: center;
+}
+.sf-brand-logo {
+  padding: 0;
+  background: token(color.accent);
+  border-color: none;
+  border-width: 0;
+  corner-radius: 6;
+  slot-cross-align: center;
+}
+.sf-brand-logo-text {
+  color: #FFFFFF;
+  font-size: 12;
+  font-weight: 700;
+  padding: 4 7;
+}
+.sf-brand-title {
+  color: token(color.text);
+  font-size: 13;
+  font-weight: 600;
+  padding: 0 2;
+  slot-cross-align: center;
+}
+.sf-brand-badge {
+  color: token(color.accent);
+  background: token(color.elevated);
+  border-color: token(color.border);
+  border-width: 1;
+  corner-radius: 99;
+  font-size: 10;
+  font-weight: 600;
+  padding: 2 8;
+  slot-cross-align: center;
+}
+.sf-seg {
+  height: 28;
+  block: true;
+  background: token(color.elevated);
+  border-color: token(color.border);
+  border-width: 1;
+  corner-radius: 6;
+  selection-radius: 4;
+  control-padding: 2 2;
+  segment-padding: 2 7;
+  segment-spacing: 2;
+  divider-width: 0;
+  color: token(color.muted);
+  font-size: 11;
+}
+.sf-btn {
+  height: 28;
+  padding: 4 10;
+  font-size: 11;
+  font-weight: 500;
+  color: token(color.text);
+  background: token(color.elevated);
+  hover-background: token(color.field);
+  hover-color: token(color.text);
+  border-color: token(color.border);
+  hover-border-color: token(color.accent);
+  border-width: 1;
+  corner-radius: 6;
+  slot-cross-align: center;
+}
+.sf-btn-primary {
+  height: 28;
+  padding: 4 10;
+  font-size: 11;
+  font-weight: 600;
+  color: #FFFFFF;
+  background: token(color.accent);
+  hover-background: token(color.accent);
+  hover-color: #FFFFFF;
+  border-color: token(color.accent);
+  border-width: 1;
+  corner-radius: 6;
+  slot-cross-align: center;
+}
+.sf-inspector {
+  padding: 0;
+  spacing: 0;
+  background: token(color.surface);
+  border-color: token(color.border);
+  border-width: 0;
+  corner-radius: 0;
+}
+.sf-inspector-scroll {
+  padding: 0;
+  spacing: 0;
+  horizontal-scroll: false;
+  background: token(color.surface);
+  border-color: none;
+  border-width: 0;
+}
+.sf-inspector-body {
+  padding: 10 12;
+  spacing: 8;
+  background: token(color.surface);
+  border-color: none;
+}
+.sf-section {
+  width: 340;
+  padding: 10 12;
+  spacing: 8;
+  background: token(color.elevated);
+  border-color: token(color.border);
+  border-width: 1;
+  corner-radius: 10;
+}
+.sf-sec-inner {
+  padding: 0;
+  spacing: 8;
+  background: none;
+  border-color: none;
+}
+.sf-sec-head {
+  padding: 0;
+  spacing: 0;
+  background: none;
+  border-color: none;
+}
+.sf-sec-title {
+  width: 224;
+  color: token(color.text);
+  font-size: 11;
+  font-weight: 600;
+  padding: 0;
+}
+.sf-sec-tag {
+  width: 90;
+  color: token(color.muted);
+  font-size: 10;
+  font-family: monospace;
+  text-align: right;
+  padding: 0;
+}
+.sf-preset-row {
+  padding: 0;
+  spacing: 6;
+  background: none;
+  border-color: none;
+}
+.sf-preset-btn {
+  width: 154;
+  height: 30;
+  padding: 4 10;
+  text-align: left;
+  font-size: 11;
+  font-weight: 500;
+  color: token(color.text);
+  background: token(color.surface);
+  hover-background: token(color.field);
+  hover-color: token(color.accent);
+  border-color: token(color.border);
+  hover-border-color: token(color.accent);
+  border-width: 1;
+  corner-radius: 7;
+}
+.sf-grid-2 {
+  padding: 0;
+  spacing: 12;
+  background: none;
+  border-color: none;
+}
+.sf-ctrl-half {
+  width: 151;
+  padding: 0;
+  spacing: 3;
+  background: none;
+  border-color: none;
+}
+.sf-ctrl-full {
+  width: 314;
+  padding: 0;
+  spacing: 3;
+  background: none;
+  border-color: none;
+}
+.sf-lbl-row-half {
+  padding: 0;
+  spacing: 4;
+  background: none;
+  border-color: none;
+}
+.sf-lbl-row-full {
+  padding: 0;
+  spacing: 6;
+  background: none;
+  border-color: none;
+}
+.sf-lbl-half {
+  width: 97;
+  color: token(color.muted);
+  font-size: 11;
+  padding: 1 0;
+  slot-cross-align: center;
+}
+.sf-lbl-full {
+  width: 252;
+  color: token(color.muted);
+  font-size: 11;
+  padding: 1 0;
+  slot-cross-align: center;
+}
+.sf-val-pill-sm {
+  width: 50;
+  color: token(color.text);
+  background: token(color.surface);
+  border-color: token(color.border);
+  border-width: 1;
+  corner-radius: 4;
+  font-family: monospace;
+  font-size: 10;
+  text-align: right;
+  padding: 1 5;
+  slot-cross-align: center;
+}
+.sf-val-pill {
+  width: 56;
+  color: token(color.text);
+  background: token(color.surface);
+  border-color: token(color.border);
+  border-width: 1;
+  corner-radius: 4;
+  font-family: monospace;
+  font-size: 10;
+  text-align: right;
+  padding: 1 6;
+  slot-cross-align: center;
+}
+.sf-slider-half {
+  width: 151;
+}
+.sf-slider-full {
+  width: 314;
+}
+.sf-switch-row {
+  padding: 0;
+  spacing: 8;
+  background: none;
+  border-color: none;
+}
+.sf-switch-lbl {
+  width: 266;
+  color: token(color.muted);
+  font-size: 11;
+  padding: 2 0;
+  slot-cross-align: center;
+}
+.sf-readout-box {
+  width: 314;
+  padding: 6 10;
+  background: token(color.surface);
+  border-color: token(color.border);
+  border-width: 1;
+  corner-radius: 6;
+}
+.sf-readout-row {
+  padding: 0;
+  spacing: 4;
+  background: none;
+  border-color: none;
+}
+.sf-readout-key {
+  width: 132;
+  color: token(color.muted);
+  font-family: monospace;
+  font-size: 10;
+  padding: 0;
+}
+.sf-readout-val {
+  width: 156;
+  color: token(color.accent);
+  font-family: monospace;
+  font-size: 10;
+  font-weight: 600;
+  text-align: right;
+  padding: 0;
+}

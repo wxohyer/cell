@@ -549,6 +549,7 @@ impl EuiStudio {
         );
         let mut vm = default_view_model();
         self.fx_state.sync_view_model(&mut vm);
+        self.surface_state.push_to_view_model(&mut vm);
         vm.insert(
             "stats.icon_count".into(),
             UiValue::Text(format!("{}", self.icon_count)),
@@ -596,6 +597,7 @@ impl EuiStudio {
         }
         let route = self.active_route;
         self.sync_fx_stage();
+        self.sync_surface_stage();
         self.configure_demo_viewport();
         self.seed_demo_logs();
         self.sync_checkbox_group_visual();
@@ -1998,6 +2000,22 @@ impl EuiStudio {
         if let Some(preset) = cmd.strip_prefix("preset:") {
             if !self.surface_state.apply_preset(preset) {
                 return false;
+            }
+            if preset == "reset"
+                && let Some(id) = self.declarative.output().id("studio-surface-stage")
+            {
+                let _ = self
+                    .declarative
+                    .runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(id, |w| {
+                        if let Some(stage) = w
+                            .as_any_mut()
+                            .downcast_mut::<crate::surface_lab::StudioSurfaceStage>()
+                        {
+                            stage.recenter();
+                        }
+                    });
             }
             self.sync_surface_stage();
             self.declarative.apply_bindings();

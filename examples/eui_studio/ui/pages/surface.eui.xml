@@ -1,17 +1,17 @@
 <Tab key="labs/surface" title="Surface 表面实验室">
   <DockPanel class="fx-dock">
-    <!-- 顶部工具栏 -->
-    <Top size="48">
-      <Frame class="fx-topbar">
-        <HBox class="fx-topbar-row">
-          <Frame class="fx-brand-logo">
-            <Label class="fx-brand-logo-text" text="Sf"/>
+    <!-- 顶部紧凑工具栏 -->
+    <Top size="44">
+      <Frame class="sf-topbar">
+        <HBox class="sf-topbar-row">
+          <Frame class="sf-brand-logo">
+            <Label class="sf-brand-logo-text" text="Sf"/>
           </Frame>
-          <Label class="fx-brand-title" text="Surface 表面实验室"/>
-          <Label class="fx-brand-badge" text="1 Pass · 0 RT"/>
+          <Label class="sf-brand-title" text="Surface 表面实验室"/>
+          <Label class="sf-brand-badge" text="1 Pass · 0 RT"/>
 
-          <SizeBox width="360" height="30">
-            <SegmentedControl id="surface-seg-bg" class="fx-seg" size="small" selected="0">
+          <SizeBox class="sf-topbar-item" width="346" height="28">
+            <SegmentedControl id="surface-seg-bg" class="sf-seg" size="small" selected="0">
               <Item key="obsidian" text="深空曜石"/>
               <Item key="warm_paper" text="温润浅纸"/>
               <Item key="grid_stage" text="网格舞台"/>
@@ -20,8 +20,8 @@
             </SegmentedControl>
           </SizeBox>
 
-          <SizeBox width="310" height="30">
-            <SegmentedControl id="surface-seg-state" class="fx-seg" size="small" selected="0">
+          <SizeBox class="sf-topbar-item" width="296" height="28">
+            <SegmentedControl id="surface-seg-state" class="sf-seg" size="small" selected="0">
               <Item key="auto" text="自动"/>
               <Item key="rest" text="Rest"/>
               <Item key="hover" text="Hover"/>
@@ -31,243 +31,293 @@
             </SegmentedControl>
           </SizeBox>
 
-          <Button class="fx-btn" type="default" size="small" text="重置" on-click="demo:surface:preset:reset"/>
-          <Button class="fx-btn" type="default" size="small" text="复制 JSON" on-click="demo:surface:copy-json"/>
-          <Button class="fx-btn-primary" type="primary" size="small" text="复制 Rust" on-click="demo:surface:copy-rust"/>
+          <Button class="sf-btn" type="default" size="small" text="重置" on-click="demo:surface:preset:reset"/>
+          <Button class="sf-btn" type="default" size="small" text="复制 JSON" on-click="demo:surface:copy-json"/>
+          <Button class="sf-btn-primary" type="primary" size="small" text="复制 Rust" on-click="demo:surface:copy-rust"/>
         </HBox>
       </Frame>
     </Top>
 
-    <!-- 三栏 Splitter：左 预设与嵌套 / 中 实时 SDF 舞台 / 右 全参数检查器 -->
+    <!-- 两栏工作台：左 实时单 Pass SDF 舞台 / 右 卡片分组紧凑检查器 -->
     <Center>
       <Splitter id="surface-workspace-splitter" orientation="horizontal" collapse-icons="auto">
-        <!-- 左栏：材质预设 + 同心圆角嵌套控制 -->
-        <SplitterPanel default-size="18%" min="210" collapsible="true">
-          <Frame class="fx-sidebar-left">
-            <ScrollView class="fx-sidebar-scroll">
-              <VBox class="fx-effect-list">
-                <HBox class="fx-section-header">
-                  <Label class="fx-section-label" text="MATERIAL 预设"/>
-                </HBox>
-                <Button class="fx-effect-btn" type="default" size="small" text="深空曜石玻璃 (默认)" on-click="demo:surface:preset:obsidian"/>
-                <Button class="fx-effect-btn" type="default" size="small" text="温润浅纸卡片" on-click="demo:surface:preset:warm_paper"/>
-                <Button class="fx-effect-btn" type="default" size="small" text="极光焦点强光" on-click="demo:surface:preset:neon_focus"/>
-                <Button class="fx-effect-btn" type="default" size="small" text="非对称超椭圆" on-click="demo:surface:preset:asymmetric"/>
-
-                <Divider/>
-
-                <HBox class="fx-section-header">
-                  <Label class="fx-section-label" text="同心嵌套预览"/>
-                </HBox>
-                <HBox class="fx-ctrl-row">
-                  <Label class="fx-ctrl-label" text="显示同心子容器"/>
-                  <Switch id="surface-sw-concentric" bind="demo.surface.concentric" size="small"/>
-                </HBox>
-                <VBox class="fx-ctrl-col">
-                  <HBox class="fx-ctrl-row">
-                    <Label class="fx-ctrl-label" text="内边距 Padding"/>
-                    <Label class="fx-val-pill" bind="demo.surface.padding_val"/>
-                  </HBox>
-                  <Slider class="fx-slider" min="0" max="48" step="1" bind="demo.surface.padding"/>
-                </VBox>
-                <Label class="fx-insp-sub" bind="demo.surface.concentric_readout"/>
-
-                <Divider/>
-
-                <HBox class="fx-section-header">
-                  <Label class="fx-section-label" text="阴影 A/B 对照"/>
-                </HBox>
-                <HBox class="fx-ctrl-row">
-                  <Label class="fx-ctrl-label" text="启用解析阴影"/>
-                  <Switch id="surface-sw-shadow-en" bind="demo.surface.shadow_en" size="small"/>
-                </HBox>
-                <HBox class="fx-ctrl-row">
-                  <Label class="fx-ctrl-label" text="旧版硬黑阴影 (A/B)"/>
-                  <Switch id="surface-sw-shadow-legacy" bind="demo.surface.shadow_legacy" size="small"/>
-                </HBox>
-                <HBox class="fx-ctrl-row">
-                  <Label class="fx-ctrl-label" text="环境底色自动着色"/>
-                  <Switch id="surface-sw-ambient-tint" bind="demo.surface.shadow_ambient_tint" size="small"/>
-                </HBox>
-              </VBox>
-            </ScrollView>
-          </Frame>
-        </SplitterPanel>
-
-        <!-- 中栏：实时单 Pass SDF 舞台 -->
-        <SplitterPanel default-size="56%" min="340">
+        <!-- 左栏：全幅实时 SDF 舞台 -->
+        <SplitterPanel default-size="73%" min="420">
           <Frame class="fx-app">
             <StudioSurfaceStage id="studio-surface-stage"/>
           </Frame>
         </SplitterPanel>
 
-        <!-- 右栏：完整参数检查器 -->
-        <SplitterPanel default-size="26%" min="290" collapsible="true">
-          <Frame class="fx-sidebar-right">
-            <ScrollView class="fx-sidebar-scroll">
-              <VBox class="fx-insp-section">
-                <!-- 1. 圆角与 Squircle -->
-                <HBox class="fx-section-header">
-                  <Label class="fx-section-label" text="四角圆角 &amp; SQUIRCLE"/>
-                </HBox>
-                <HBox class="fx-ctrl-row">
-                  <Label class="fx-ctrl-label" text="四角联动锁定"/>
-                  <Switch id="surface-sw-lock-radii" bind="demo.surface.lock_radii" size="small"/>
-                </HBox>
-                <VBox class="fx-ctrl-col">
-                  <HBox class="fx-ctrl-row">
-                    <Label class="fx-ctrl-label" text="左上 TL"/>
-                    <Label class="fx-val-pill" bind="demo.surface.r_tl_val"/>
-                  </HBox>
-                  <Slider class="fx-slider" min="0" max="96" step="1" bind="demo.surface.r_tl"/>
-                </VBox>
-                <VBox class="fx-ctrl-col">
-                  <HBox class="fx-ctrl-row">
-                    <Label class="fx-ctrl-label" text="右上 TR"/>
-                    <Label class="fx-val-pill" bind="demo.surface.r_tr_val"/>
-                  </HBox>
-                  <Slider class="fx-slider" min="0" max="96" step="1" bind="demo.surface.r_tr"/>
-                </VBox>
-                <VBox class="fx-ctrl-col">
-                  <HBox class="fx-ctrl-row">
-                    <Label class="fx-ctrl-label" text="右下 BR"/>
-                    <Label class="fx-val-pill" bind="demo.surface.r_br_val"/>
-                  </HBox>
-                  <Slider class="fx-slider" min="0" max="96" step="1" bind="demo.surface.r_br"/>
-                </VBox>
-                <VBox class="fx-ctrl-col">
-                  <HBox class="fx-ctrl-row">
-                    <Label class="fx-ctrl-label" text="左下 BL"/>
-                    <Label class="fx-val-pill" bind="demo.surface.r_bl_val"/>
-                  </HBox>
-                  <Slider class="fx-slider" min="0" max="96" step="1" bind="demo.surface.r_bl"/>
-                </VBox>
-                <VBox class="fx-ctrl-col">
-                  <HBox class="fx-ctrl-row">
-                    <Label class="fx-ctrl-label" text="Squircle 超椭圆平滑"/>
-                    <Label class="fx-val-pill" bind="demo.surface.squircle_val"/>
-                  </HBox>
-                  <Slider class="fx-slider" min="0" max="100" step="1" bind="demo.surface.squircle"/>
-                </VBox>
+        <!-- 右栏：卡片式分组参数检查器（两列紧凑网格） -->
+        <SplitterPanel default-size="27%" min="368" collapsible="true">
+          <Frame class="sf-inspector">
+            <ScrollView class="sf-inspector-scroll">
+              <VBox class="sf-inspector-body">
+                <!-- 卡片 1：控件预设（2×2 卡片网格） -->
+                <Frame class="sf-section">
+                  <VBox class="sf-sec-inner">
+                    <HBox class="sf-sec-head">
+                      <Label class="sf-sec-title" text="控件预设"/>
+                      <Label class="sf-sec-tag" text="4 Presets"/>
+                    </HBox>
+                    <HBox class="sf-preset-row">
+                      <Button class="sf-preset-btn" type="default" size="small" text="EUI 标准暗色" on-click="demo:surface:preset:eui_dark"/>
+                      <Button class="sf-preset-btn" type="default" size="small" text="温润浅纸卡片" on-click="demo:surface:preset:warm_paper"/>
+                    </HBox>
+                    <HBox class="sf-preset-row">
+                      <Button class="sf-preset-btn" type="default" size="small" text="高亮选中节点" on-click="demo:surface:preset:node_selected"/>
+                      <Button class="sf-preset-btn" type="default" size="small" text="不对称斜角框" on-click="demo:surface:preset:asym_badge"/>
+                    </HBox>
+                  </VBox>
+                </Frame>
 
-                <Divider/>
+                <!-- 卡片 2：四角圆角 & Squircle -->
+                <Frame class="sf-section">
+                  <VBox class="sf-sec-inner">
+                    <HBox class="sf-sec-head">
+                      <Label class="sf-sec-title" text="四角圆角 &amp; 超椭圆"/>
+                      <Label class="sf-sec-tag" text="0–96 px"/>
+                    </HBox>
+                    <HBox class="sf-switch-row">
+                      <Label class="sf-switch-lbl" text="四角联动锁定"/>
+                      <Switch id="surface-sw-lock-radii" bind="demo.surface.lock_radii" size="small"/>
+                    </HBox>
+                    <HBox class="sf-grid-2">
+                      <VBox class="sf-ctrl-half">
+                        <HBox class="sf-lbl-row-half">
+                          <Label class="sf-lbl-half" text="左上 TL"/>
+                          <Label class="sf-val-pill-sm" bind="demo.surface.r_tl_val"/>
+                        </HBox>
+                        <Slider class="sf-slider-half" min="0" max="96" step="1" bind="demo.surface.r_tl"/>
+                      </VBox>
+                      <VBox class="sf-ctrl-half">
+                        <HBox class="sf-lbl-row-half">
+                          <Label class="sf-lbl-half" text="右上 TR"/>
+                          <Label class="sf-val-pill-sm" bind="demo.surface.r_tr_val"/>
+                        </HBox>
+                        <Slider class="sf-slider-half" min="0" max="96" step="1" bind="demo.surface.r_tr"/>
+                      </VBox>
+                    </HBox>
+                    <HBox class="sf-grid-2">
+                      <VBox class="sf-ctrl-half">
+                        <HBox class="sf-lbl-row-half">
+                          <Label class="sf-lbl-half" text="左下 BL"/>
+                          <Label class="sf-val-pill-sm" bind="demo.surface.r_bl_val"/>
+                        </HBox>
+                        <Slider class="sf-slider-half" min="0" max="96" step="1" bind="demo.surface.r_bl"/>
+                      </VBox>
+                      <VBox class="sf-ctrl-half">
+                        <HBox class="sf-lbl-row-half">
+                          <Label class="sf-lbl-half" text="右下 BR"/>
+                          <Label class="sf-val-pill-sm" bind="demo.surface.r_br_val"/>
+                        </HBox>
+                        <Slider class="sf-slider-half" min="0" max="96" step="1" bind="demo.surface.r_br"/>
+                      </VBox>
+                    </HBox>
+                    <VBox class="sf-ctrl-full">
+                      <HBox class="sf-lbl-row-full">
+                        <Label class="sf-lbl-full" text="Squircle 超椭圆平滑"/>
+                        <Label class="sf-val-pill" bind="demo.surface.squircle_val"/>
+                      </HBox>
+                      <Slider class="sf-slider-full" min="0" max="100" step="1" bind="demo.surface.squircle"/>
+                    </VBox>
+                  </VBox>
+                </Frame>
 
-                <!-- 2. 方向性渐变描边与顶部发丝线 -->
-                <HBox class="fx-section-header">
-                  <Label class="fx-section-label" text="方向性渐变描边 &amp; 发丝线"/>
-                </HBox>
-                <SizeBox width="260" height="30">
-                  <SegmentedControl id="surface-seg-stroke-align" class="fx-seg" size="small" selected="0">
-                    <Item key="inside" text="Inside"/>
-                    <Item key="center" text="Center"/>
-                    <Item key="outside" text="Outside"/>
-                  </SegmentedControl>
-                </SizeBox>
-                <VBox class="fx-ctrl-col">
-                  <HBox class="fx-ctrl-row">
-                    <Label class="fx-ctrl-label" text="描边宽度"/>
-                    <Label class="fx-val-pill" bind="demo.surface.stroke_w_val"/>
-                  </HBox>
-                  <Slider class="fx-slider" min="0" max="16" step="0.5" bind="demo.surface.stroke_w"/>
-                </VBox>
-                <VBox class="fx-ctrl-col">
-                  <HBox class="fx-ctrl-row">
-                    <Label class="fx-ctrl-label" text="迎光方向渐变强度"/>
-                    <Label class="fx-val-pill" bind="demo.surface.stroke_grad_val"/>
-                  </HBox>
-                  <Slider class="fx-slider" min="0" max="100" step="1" bind="demo.surface.stroke_grad"/>
-                </VBox>
-                <VBox class="fx-ctrl-col">
-                  <HBox class="fx-ctrl-row">
-                    <Label class="fx-ctrl-label" text="1px 顶部内高光发丝线"/>
-                    <Label class="fx-val-pill" bind="demo.surface.hairline_val"/>
-                  </HBox>
-                  <Slider class="fx-slider" min="0" max="100" step="1" bind="demo.surface.hairline"/>
-                </VBox>
+                <!-- 卡片 3：同心圆角嵌套 -->
+                <Frame class="sf-section">
+                  <VBox class="sf-sec-inner">
+                    <HBox class="sf-sec-head">
+                      <Label class="sf-sec-title" text="同心圆角嵌套"/>
+                      <Label class="sf-sec-tag" text="Concentric"/>
+                    </HBox>
+                    <HBox class="sf-switch-row">
+                      <Label class="sf-switch-lbl" text="显示同心子容器"/>
+                      <Switch id="surface-sw-concentric" bind="demo.surface.concentric" size="small"/>
+                    </HBox>
+                    <VBox class="sf-ctrl-full">
+                      <HBox class="sf-lbl-row-full">
+                        <Label class="sf-lbl-full" text="内边距 Padding"/>
+                        <Label class="sf-val-pill" bind="demo.surface.padding_val"/>
+                      </HBox>
+                      <Slider class="sf-slider-full" min="0" max="48" step="1" bind="demo.surface.padding"/>
+                    </VBox>
+                    <Frame class="sf-readout-box">
+                      <HBox class="sf-readout-row">
+                        <Label class="sf-readout-key" text="R_in = max(R-pad, 0)"/>
+                        <Label class="sf-readout-val" bind="demo.surface.concentric_readout"/>
+                      </HBox>
+                    </Frame>
+                  </VBox>
+                </Frame>
 
-                <Divider/>
+                <!-- 卡片 4：方向性渐变描边 & 发丝线 -->
+                <Frame class="sf-section">
+                  <VBox class="sf-sec-inner">
+                    <HBox class="sf-sec-head">
+                      <Label class="sf-sec-title" text="方向性渐变描边"/>
+                      <Label class="sf-sec-tag" text="1px Hairline"/>
+                    </HBox>
+                    <SizeBox width="314" height="28">
+                      <SegmentedControl id="surface-seg-stroke-align" class="sf-seg" size="small" selected="0">
+                        <Item key="inside" text="Inside"/>
+                        <Item key="center" text="Center"/>
+                        <Item key="outside" text="Outside"/>
+                      </SegmentedControl>
+                    </SizeBox>
+                    <HBox class="sf-grid-2">
+                      <VBox class="sf-ctrl-half">
+                        <HBox class="sf-lbl-row-half">
+                          <Label class="sf-lbl-half" text="描边宽度"/>
+                          <Label class="sf-val-pill-sm" bind="demo.surface.stroke_w_val"/>
+                        </HBox>
+                        <Slider class="sf-slider-half" min="0" max="16" step="0.5" bind="demo.surface.stroke_w"/>
+                      </VBox>
+                      <VBox class="sf-ctrl-half">
+                        <HBox class="sf-lbl-row-half">
+                          <Label class="sf-lbl-half" text="迎光渐变"/>
+                          <Label class="sf-val-pill-sm" bind="demo.surface.stroke_grad_val"/>
+                        </HBox>
+                        <Slider class="sf-slider-half" min="0" max="100" step="1" bind="demo.surface.stroke_grad"/>
+                      </VBox>
+                    </HBox>
+                    <VBox class="sf-ctrl-full">
+                      <HBox class="sf-lbl-row-full">
+                        <Label class="sf-lbl-full" text="1px 顶部内高光发丝线"/>
+                        <Label class="sf-val-pill" bind="demo.surface.hairline_val"/>
+                      </HBox>
+                      <Slider class="sf-slider-full" min="0" max="100" step="1" bind="demo.surface.hairline"/>
+                    </VBox>
+                  </VBox>
+                </Frame>
 
-                <!-- 3. 内发光 & 外发光 -->
-                <HBox class="fx-section-header">
-                  <Label class="fx-section-label" text="内发光 &amp; 外发光"/>
-                </HBox>
-                <VBox class="fx-ctrl-col">
-                  <HBox class="fx-ctrl-row">
-                    <Label class="fx-ctrl-label" text="内发光强度"/>
-                    <Label class="fx-val-pill" bind="demo.surface.ig_int_val"/>
-                  </HBox>
-                  <Slider class="fx-slider" min="0" max="100" step="1" bind="demo.surface.ig_int"/>
-                </VBox>
-                <VBox class="fx-ctrl-col">
-                  <HBox class="fx-ctrl-row">
-                    <Label class="fx-ctrl-label" text="内发光扩散厚度"/>
-                    <Label class="fx-val-pill" bind="demo.surface.ig_spread_val"/>
-                  </HBox>
-                  <Slider class="fx-slider" min="0" max="64" step="1" bind="demo.surface.ig_spread"/>
-                </VBox>
-                <VBox class="fx-ctrl-col">
-                  <HBox class="fx-ctrl-row">
-                    <Label class="fx-ctrl-label" text="光源角度"/>
-                    <Label class="fx-val-pill" bind="demo.surface.ig_angle_val"/>
-                  </HBox>
-                  <Slider class="fx-slider" min="0" max="360" step="5" bind="demo.surface.ig_angle"/>
-                </VBox>
-                <VBox class="fx-ctrl-col">
-                  <HBox class="fx-ctrl-row">
-                    <Label class="fx-ctrl-label" text="内反光色温 (冷↔暖)"/>
-                    <Label class="fx-val-pill" bind="demo.surface.ig_warmth_val"/>
-                  </HBox>
-                  <Slider class="fx-slider" min="-100" max="100" step="5" bind="demo.surface.ig_warmth"/>
-                </VBox>
-                <VBox class="fx-ctrl-col">
-                  <HBox class="fx-ctrl-row">
-                    <Label class="fx-ctrl-label" text="外发光强度"/>
-                    <Label class="fx-val-pill" bind="demo.surface.og_int_val"/>
-                  </HBox>
-                  <Slider class="fx-slider" min="0" max="100" step="1" bind="demo.surface.og_int"/>
-                </VBox>
-                <VBox class="fx-ctrl-col">
-                  <HBox class="fx-ctrl-row">
-                    <Label class="fx-ctrl-label" text="外发光扩散"/>
-                    <Label class="fx-val-pill" bind="demo.surface.og_spread_val"/>
-                  </HBox>
-                  <Slider class="fx-slider" min="0" max="72" step="1" bind="demo.surface.og_spread"/>
-                </VBox>
+                <!-- 卡片 5：内反光 & 外发光 -->
+                <Frame class="sf-section">
+                  <VBox class="sf-sec-inner">
+                    <HBox class="sf-sec-head">
+                      <Label class="sf-sec-title" text="内反光 &amp; 外发光"/>
+                      <Label class="sf-sec-tag" text="Analytic SDF"/>
+                    </HBox>
+                    <HBox class="sf-grid-2">
+                      <VBox class="sf-ctrl-half">
+                        <HBox class="sf-lbl-row-half">
+                          <Label class="sf-lbl-half" text="内反光强度"/>
+                          <Label class="sf-val-pill-sm" bind="demo.surface.ig_int_val"/>
+                        </HBox>
+                        <Slider class="sf-slider-half" min="0" max="100" step="1" bind="demo.surface.ig_int"/>
+                      </VBox>
+                      <VBox class="sf-ctrl-half">
+                        <HBox class="sf-lbl-row-half">
+                          <Label class="sf-lbl-half" text="扩散厚度"/>
+                          <Label class="sf-val-pill-sm" bind="demo.surface.ig_spread_val"/>
+                        </HBox>
+                        <Slider class="sf-slider-half" min="0" max="64" step="1" bind="demo.surface.ig_spread"/>
+                      </VBox>
+                    </HBox>
+                    <HBox class="sf-grid-2">
+                      <VBox class="sf-ctrl-half">
+                        <HBox class="sf-lbl-row-half">
+                          <Label class="sf-lbl-half" text="光源角度"/>
+                          <Label class="sf-val-pill-sm" bind="demo.surface.ig_angle_val"/>
+                        </HBox>
+                        <Slider class="sf-slider-half" min="0" max="360" step="5" bind="demo.surface.ig_angle"/>
+                      </VBox>
+                      <VBox class="sf-ctrl-half">
+                        <HBox class="sf-lbl-row-half">
+                          <Label class="sf-lbl-half" text="冷暖色温"/>
+                          <Label class="sf-val-pill-sm" bind="demo.surface.ig_warmth_val"/>
+                        </HBox>
+                        <Slider class="sf-slider-half" min="-100" max="100" step="5" bind="demo.surface.ig_warmth"/>
+                      </VBox>
+                    </HBox>
+                    <HBox class="sf-grid-2">
+                      <VBox class="sf-ctrl-half">
+                        <HBox class="sf-lbl-row-half">
+                          <Label class="sf-lbl-half" text="外发光强度"/>
+                          <Label class="sf-val-pill-sm" bind="demo.surface.og_int_val"/>
+                        </HBox>
+                        <Slider class="sf-slider-half" min="0" max="100" step="1" bind="demo.surface.og_int"/>
+                      </VBox>
+                      <VBox class="sf-ctrl-half">
+                        <HBox class="sf-lbl-row-half">
+                          <Label class="sf-lbl-half" text="外发光扩散"/>
+                          <Label class="sf-val-pill-sm" bind="demo.surface.og_spread_val"/>
+                        </HBox>
+                        <Slider class="sf-slider-half" min="0" max="72" step="1" bind="demo.surface.og_spread"/>
+                      </VBox>
+                    </HBox>
+                  </VBox>
+                </Frame>
 
-                <Divider/>
-
-                <!-- 4. 第 3 代解析阴影与防色带抖动 -->
-                <HBox class="fx-section-header">
-                  <Label class="fx-section-label" text="第 3 代 erf() 阴影 &amp; 防色带"/>
-                </HBox>
-                <VBox class="fx-ctrl-col">
-                  <HBox class="fx-ctrl-row">
-                    <Label class="fx-ctrl-label" text="Key 阴影不透明度"/>
-                    <Label class="fx-val-pill" bind="demo.surface.shadow_key_op_val"/>
-                  </HBox>
-                  <Slider class="fx-slider" min="0" max="100" step="1" bind="demo.surface.shadow_key_op"/>
-                </VBox>
-                <VBox class="fx-ctrl-col">
-                  <HBox class="fx-ctrl-row">
-                    <Label class="fx-ctrl-label" text="Key 阴影柔和扩散"/>
-                    <Label class="fx-val-pill" bind="demo.surface.shadow_key_blur_val"/>
-                  </HBox>
-                  <Slider class="fx-slider" min="0" max="80" step="1" bind="demo.surface.shadow_key_blur"/>
-                </VBox>
-                <VBox class="fx-ctrl-col">
-                  <HBox class="fx-ctrl-row">
-                    <Label class="fx-ctrl-label" text="Key 阴影 Y 偏移"/>
-                    <Label class="fx-val-pill" bind="demo.surface.shadow_key_y_val"/>
-                  </HBox>
-                  <Slider class="fx-slider" min="-16" max="44" step="1" bind="demo.surface.shadow_key_y"/>
-                </VBox>
-                <VBox class="fx-ctrl-col">
-                  <HBox class="fx-ctrl-row">
-                    <Label class="fx-ctrl-label" text="防色带微噪点 Dither"/>
-                    <Label class="fx-val-pill" bind="demo.surface.dither_val"/>
-                  </HBox>
-                  <Slider class="fx-slider" min="0" max="40" step="1" bind="demo.surface.dither"/>
-                </VBox>
+                <!-- 卡片 6：第 3 代 erf() 环境色阴影 & 防色带 -->
+                <Frame class="sf-section">
+                  <VBox class="sf-sec-inner">
+                    <HBox class="sf-sec-head">
+                      <Label class="sf-sec-title" text="第 3 代 erf() 阴影 &amp; 防色带"/>
+                      <Label class="sf-sec-tag" text="A/B 对比"/>
+                    </HBox>
+                    <HBox class="sf-switch-row">
+                      <Label class="sf-switch-lbl" text="启用解析阴影"/>
+                      <Switch id="surface-sw-shadow-en" bind="demo.surface.shadow_en" size="small"/>
+                    </HBox>
+                    <HBox class="sf-switch-row">
+                      <Label class="sf-switch-lbl" text="旧版死黑硬影 (A/B)"/>
+                      <Switch id="surface-sw-shadow-legacy" bind="demo.surface.shadow_legacy" size="small"/>
+                    </HBox>
+                    <HBox class="sf-switch-row">
+                      <Label class="sf-switch-lbl" text="环境底色自动着色"/>
+                      <Switch id="surface-sw-ambient-tint" bind="demo.surface.shadow_ambient_tint" size="small"/>
+                    </HBox>
+                    <HBox class="sf-grid-2">
+                      <VBox class="sf-ctrl-half">
+                        <HBox class="sf-lbl-row-half">
+                          <Label class="sf-lbl-half" text="X 偏移"/>
+                          <Label class="sf-val-pill-sm" bind="demo.surface.shadow_key_x_val"/>
+                        </HBox>
+                        <Slider class="sf-slider-half" min="-24" max="24" step="1" bind="demo.surface.shadow_key_x"/>
+                      </VBox>
+                      <VBox class="sf-ctrl-half">
+                        <HBox class="sf-lbl-row-half">
+                          <Label class="sf-lbl-half" text="Y 偏移"/>
+                          <Label class="sf-val-pill-sm" bind="demo.surface.shadow_key_y_val"/>
+                        </HBox>
+                        <Slider class="sf-slider-half" min="-16" max="44" step="1" bind="demo.surface.shadow_key_y"/>
+                      </VBox>
+                    </HBox>
+                    <HBox class="sf-grid-2">
+                      <VBox class="sf-ctrl-half">
+                        <HBox class="sf-lbl-row-half">
+                          <Label class="sf-lbl-half" text="扩散半径"/>
+                          <Label class="sf-val-pill-sm" bind="demo.surface.shadow_key_blur_val"/>
+                        </HBox>
+                        <Slider class="sf-slider-half" min="2" max="80" step="1" bind="demo.surface.shadow_key_blur"/>
+                      </VBox>
+                      <VBox class="sf-ctrl-half">
+                        <HBox class="sf-lbl-row-half">
+                          <Label class="sf-lbl-half" text="阴影强度"/>
+                          <Label class="sf-val-pill-sm" bind="demo.surface.shadow_key_op_val"/>
+                        </HBox>
+                        <Slider class="sf-slider-half" min="0" max="100" step="1" bind="demo.surface.shadow_key_op"/>
+                      </VBox>
+                    </HBox>
+                    <HBox class="sf-grid-2">
+                      <VBox class="sf-ctrl-half">
+                        <HBox class="sf-lbl-row-half">
+                          <Label class="sf-lbl-half" text="环境色混入"/>
+                          <Label class="sf-val-pill-sm" bind="demo.surface.shadow_tint_mix_val"/>
+                        </HBox>
+                        <Slider class="sf-slider-half" min="0" max="100" step="1" bind="demo.surface.shadow_tint_mix"/>
+                      </VBox>
+                      <VBox class="sf-ctrl-half">
+                        <HBox class="sf-lbl-row-half">
+                          <Label class="sf-lbl-half" text="微噪点 Dither"/>
+                          <Label class="sf-val-pill-sm" bind="demo.surface.dither_val"/>
+                        </HBox>
+                        <Slider class="sf-slider-half" min="0" max="40" step="1" bind="demo.surface.dither"/>
+                      </VBox>
+                    </HBox>
+                  </VBox>
+                </Frame>
               </VBox>
             </ScrollView>
           </Frame>

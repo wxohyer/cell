@@ -11,9 +11,10 @@
 use std::{any::Any, collections::BTreeMap};
 
 use eui::{
-    EventContext, HitTestBehavior, LayoutConstraints, MotionPreset, MotionTheme, Renderer,
-    StrokeAlign, Surface, SurfaceCornerRadii, SurfaceInteractionState, SurfaceStyle, Theme,
-    UiEvent, UiEventKind, UiValue, Widget, WidgetId, WidgetInvalidation, WidgetPolicy,
+    EventContext, HitTestBehavior, LayoutConstraints, MotionPreset, MotionTheme, PointerButton,
+    PointerEventKind, Renderer, StrokeAlign, StrokeStyle, Surface, SurfaceCornerRadii, SurfaceInteractionState,
+    SurfaceStyle, Theme, UiEvent, UiEventKind, UiValue, Widget, WidgetId, WidgetInvalidation,
+    WidgetPolicy,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
@@ -154,7 +155,7 @@ impl SurfaceLabState {
 
     pub fn apply_preset(&mut self, preset: &str) -> bool {
         match preset {
-            "obsidian" => {
+            "eui_dark" | "obsidian" => {
                 self.background = SurfaceLabBackground::Obsidian;
                 self.style = SurfaceStyle::default();
                 self.lock_radii = true;
@@ -194,7 +195,7 @@ impl SurfaceLabState {
                 self.ambient_tint_enabled = true;
                 true
             }
-            "neon_focus" => {
+            "node_selected" | "neon_focus" => {
                 self.background = SurfaceLabBackground::SoftAurora;
                 let mut st = SurfaceStyle::default();
                 st.fill_color = [0.09, 0.11, 0.18, 0.92];
@@ -222,7 +223,7 @@ impl SurfaceLabState {
                 self.sync_ambient_color();
                 true
             }
-            "asymmetric" => {
+            "asym_badge" | "asymmetric" => {
                 self.background = SurfaceLabBackground::GridStage;
                 let mut st = SurfaceStyle::default();
                 st.radii = SurfaceCornerRadii::new(40.0, 12.0, 40.0, 12.0);
@@ -316,7 +317,7 @@ impl SurfaceLabState {
         vm.insert(
             "demo.surface.concentric_readout".into(),
             UiValue::Text(format!(
-                "R_in = [{:.0}, {:.0}, {:.0}, {:.0}] px",
+                "[{:.0}, {:.0}, {:.0}, {:.0}] px",
                 inner.tl, inner.tr, inner.br, inner.bl
             )),
         );
@@ -462,12 +463,28 @@ impl SurfaceLabState {
             UiValue::Text(format!("{:.0} px", self.style.shadow.blur_radius)),
         );
         vm.insert(
+            "demo.surface.shadow_key_x".into(),
+            UiValue::Number(self.style.shadow.offset[0] as f64),
+        );
+        vm.insert(
+            "demo.surface.shadow_key_x_val".into(),
+            UiValue::Text(format!("{:.0}px", self.style.shadow.offset[0])),
+        );
+        vm.insert(
             "demo.surface.shadow_key_y".into(),
             UiValue::Number(self.style.shadow.offset[1] as f64),
         );
         vm.insert(
             "demo.surface.shadow_key_y_val".into(),
-            UiValue::Text(format!("{:.0} px", self.style.shadow.offset[1])),
+            UiValue::Text(format!("{:.0}px", self.style.shadow.offset[1])),
+        );
+        vm.insert(
+            "demo.surface.shadow_tint_mix".into(),
+            UiValue::Number((self.style.shadow.ambient_tint_mix * 100.0) as f64),
+        );
+        vm.insert(
+            "demo.surface.shadow_tint_mix_val".into(),
+            UiValue::Text(format!("{:.0}%", self.style.shadow.ambient_tint_mix * 100.0)),
         );
         vm.insert(
             "demo.surface.dither".into(),
@@ -650,8 +667,23 @@ impl SurfaceLabState {
             self.style.shadow.blur_radius = v.clamp(2.0, 80.0);
             dirty = true;
         }
+        if let Some(v) = read_f32("demo.surface.shadow_key_x", self.style.shadow.offset[0]) {
+            self.style.shadow.offset[0] = v.clamp(-24.0, 24.0);
+            dirty = true;
+        }
         if let Some(v) = read_f32("demo.surface.shadow_key_y", self.style.shadow.offset[1]) {
             self.style.shadow.offset[1] = v.clamp(-24.0, 48.0);
+            dirty = true;
+        }
+        if let Some(v) = read_f32(
+            "demo.surface.shadow_tint_mix",
+            self.style.shadow.ambient_tint_mix * 100.0,
+        ) {
+            self.style.shadow.ambient_tint_mix = (v / 100.0).clamp(0.0, 1.0);
+            self.ambient_tint_enabled = self.style.shadow.ambient_tint_mix > 0.01;
+            if self.ambient_tint_enabled {
+                self.style.shadow.ambient_rgb = self.background.ambient_shadow_rgb();
+            }
             dirty = true;
         }
         if let Some(v) = read_f32("demo.surface.dither", self.style.dither_strength * 1000.0) {
@@ -670,6 +702,10 @@ pub struct StudioSurfaceStage {
     surface: Surface,
     motion_theme: MotionTheme,
     bounds: Rect,
+    drag_offset: Vec2,
+    dragging: bool,
+    drag_start_pointer: Vec2,
+    drag_start_offset: Vec2,
     dirty: bool,
 }
 
@@ -678,7 +714,7 @@ impl StudioSurfaceStage {
         let state = SurfaceLabState::default();
         let mut surface = Surface::new()
             .with_style(state.style)
-            .with_preferred_size(Vec2::new(340.0, 220.0))
+            .with_preferred_size(Vec2::new(360.0, 230.0))
             .with_padding(state.padding);
         surface.set_concentric_preview(state.concentric_preview);
         Self {
@@ -687,6 +723,10 @@ impl StudioSurfaceStage {
             surface,
             motion_theme: MotionTheme::default(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            drag_offset: Vec2::ZERO,
+            dragging: false,
+            drag_start_pointer: Vec2::ZERO,
+            drag_start_offset: Vec2::ZERO,
             dirty: true,
         }
     }
@@ -701,17 +741,28 @@ impl StudioSurfaceStage {
         self.dirty = true;
     }
 
+    pub fn recenter(&mut self) {
+        self.drag_offset = Vec2::ZERO;
+        self.dragging = false;
+        self.layout_centered_surface();
+        self.dirty = true;
+    }
+
     pub fn surface(&self) -> &Surface {
         &self.surface
     }
 
     fn layout_centered_surface(&mut self) {
         let size = self.bounds.size();
-        let card_w = (size.x * 0.56).clamp(240.0, 420.0);
-        let card_h = (size.y * 0.44).clamp(160.0, 270.0);
+        let card_w = (size.x * 0.50).clamp(260.0, 420.0);
+        let card_h = (size.y * 0.42).clamp(170.0, 268.0);
+        let max_dx = ((size.x - card_w) * 0.45).max(0.0);
+        let max_dy = ((size.y - card_h) * 0.40).max(0.0);
+        self.drag_offset.x = self.drag_offset.x.clamp(-max_dx, max_dx);
+        self.drag_offset.y = self.drag_offset.y.clamp(-max_dy, max_dy);
         let origin = Vec2::new(
-            self.bounds.min.x + (size.x - card_w) * 0.5,
-            self.bounds.min.y + (size.y - card_h) * 0.5,
+            self.bounds.min.x + (size.x - card_w) * 0.5 + self.drag_offset.x,
+            self.bounds.min.y + (size.y - card_h) * 0.5 + self.drag_offset.y,
         );
         self.surface.set_preferred_size(Vec2::new(card_w, card_h));
         self.surface.layout(origin, Vec2::new(card_w, card_h));
@@ -801,16 +852,27 @@ impl StudioSurfaceStage {
 
     fn draw_hud(&self, renderer: &mut Renderer) {
         let is_light = self.state.background.is_light();
-        let pill_bg = if is_light {
-            Color32::from_rgba_unmultiplied(15, 23, 42, 180)
+        let (pill_bg, pill_border, text_col, sleep_col, active_col) = if is_light {
+            (
+                Color32::from_rgba_unmultiplied(255, 255, 255, 216),
+                Color32::from_rgba_unmultiplied(15, 23, 42, 28),
+                Color32::from_rgba_unmultiplied(30, 41, 59, 230),
+                Color32::from_rgb(5, 150, 105),
+                Color32::from_rgb(217, 119, 6),
+            )
         } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 18)
+            (
+                Color32::from_rgba_unmultiplied(15, 23, 42, 188),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 28),
+                Color32::from_rgba_unmultiplied(226, 232, 240, 232),
+                Color32::from_rgb(52, 211, 153),
+                Color32::from_rgb(251, 191, 36),
+            )
         };
-        let text_col = Color32::from_rgba_unmultiplied(241, 245, 249, 235);
-        let accent_col = if self.surface.motion_state().is_sleeping() {
-            Color32::from_rgb(52, 211, 153)
+        let status_col = if self.surface.motion_state().is_sleeping() {
+            sleep_col
         } else {
-            Color32::from_rgb(251, 191, 36)
+            active_col
         };
 
         let motion_name = match self.motion_theme.preset {
@@ -819,7 +881,7 @@ impl StudioSurfaceStage {
             MotionPreset::Reduced => "减弱 Reduced",
         };
         let state_name = match self.state.forced_state {
-            None => "AUTO (悬停/点击交互)",
+            None => "AUTO",
             Some(SurfaceInteractionState::Rest) => "REST",
             Some(SurfaceInteractionState::Hover) => "HOVER",
             Some(SurfaceInteractionState::Active) => "ACTIVE",
@@ -830,61 +892,71 @@ impl StudioSurfaceStage {
         {
             "阴影关闭"
         } else if self.state.style.shadow.legacy_hard_mode {
-            "A/B: 旧版死黑硬影"
+            "旧版死黑硬影"
         } else {
-            "A/B: 第 3 代 erf() 环境色阴影"
+            "第 3 代 erf() 环境色阴影"
         };
 
+        let avail_w = (self.bounds.width() - 28.0).max(220.0);
+        let top_w = avail_w.min(540.0);
         let top_hud = Rect::from_min_max(
-            self.bounds.min + Vec2::new(16.0, 14.0),
-            Vec2::new(
-                (self.bounds.max.x - 16.0).max(self.bounds.min.x + 260.0),
-                self.bounds.min.y + 44.0,
-            ),
+            self.bounds.min + Vec2::new(14.0, 12.0),
+            self.bounds.min + Vec2::new(14.0 + top_w, 40.0),
         );
-        renderer.draw_rounded_rect(top_hud, CornerRadii::uniform(10.0), Some(pill_bg), None);
+        renderer.draw_rounded_rect(
+            top_hud,
+            CornerRadii::uniform(8.0),
+            Some(pill_bg),
+            Some(StrokeStyle::new(pill_border, 1.0)),
+        );
         let top_text = format!(
-            "背景: {}  ·  状态: {}  ·  动效: {}  ·  {}",
+            "{}  ·  状态: {}  ·  动效: {}  ·  {}",
             self.state.background.label_zh(),
             state_name,
             motion_name,
             shadow_name
         );
         renderer.draw_text(
-            top_hud.min + Vec2::new(12.0, 9.0),
+            top_hud.min + Vec2::new(10.0, 8.0),
             &top_text,
             text_col,
-            12.0,
+            11.0,
             None,
         );
 
         let m = self.surface.motion_state();
         let sleep_label = if m.is_sleeping() {
-            "SLEEPING (0% idle)"
+            "SLEEPING (0%)"
         } else {
             "ACTIVE"
         };
         let inner = self.surface.concentric_inner_radii();
+        let bot_w = avail_w.min(620.0);
         let bottom_hud = Rect::from_min_max(
             Vec2::new(
-                self.bounds.min.x + 16.0,
-                (self.bounds.max.y - 44.0).max(self.bounds.min.y + 60.0),
+                self.bounds.min.x + 14.0,
+                (self.bounds.max.y - 40.0).max(self.bounds.min.y + 54.0),
             ),
             Vec2::new(
-                (self.bounds.max.x - 16.0).max(self.bounds.min.x + 260.0),
-                self.bounds.max.y - 14.0,
+                self.bounds.min.x + 14.0 + bot_w,
+                self.bounds.max.y - 12.0,
             ),
         );
-        renderer.draw_rounded_rect(bottom_hud, CornerRadii::uniform(10.0), Some(pill_bg), None);
+        renderer.draw_rounded_rect(
+            bottom_hud,
+            CornerRadii::uniform(8.0),
+            Some(pill_bg),
+            Some(StrokeStyle::new(pill_border, 1.0)),
+        );
         let bottom_text = format!(
-            "Spring: {}  |  scale={:.3}  lift={:.1}px  |  同心圆角 R_in=[{:.0},{:.0},{:.0},{:.0}]  |  1 Pass · 0 RT",
+            "Spring: {}  ·  scale {:.3} · lift {:.1}px  ·  R_in [{:.0},{:.0},{:.0},{:.0}]  ·  拖动卡片 / 右键复位",
             sleep_label, m.scale.value, m.lift_px.value, inner.tl, inner.tr, inner.br, inner.bl
         );
         renderer.draw_text(
-            bottom_hud.min + Vec2::new(12.0, 9.0),
+            bottom_hud.min + Vec2::new(10.0, 8.0),
             &bottom_text,
-            accent_col,
-            12.0,
+            status_col,
+            11.0,
             None,
         );
     }
@@ -949,8 +1021,38 @@ impl Widget for StudioSurfaceStage {
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
-        if let UiEventKind::Frame { .. } = event.kind {
-            self.motion_theme = ctx.motion_theme();
+        match &event.kind {
+            UiEventKind::Frame { .. } => {
+                self.motion_theme = ctx.motion_theme();
+            }
+            UiEventKind::Pointer(p) => match p.kind {
+                PointerEventKind::Down if p.button == PointerButton::Primary => {
+                    let sb = self.surface.bounds();
+                    if p.position.x >= sb.min.x && p.position.x <= sb.max.x && p.position.y >= sb.min.y && p.position.y <= sb.max.y {
+                        self.dragging = true;
+                        self.drag_start_pointer = p.position;
+                        self.drag_start_offset = self.drag_offset;
+                    }
+                }
+                PointerEventKind::Down if p.button == PointerButton::Secondary => {
+                    if p.position.x >= self.bounds.min.x && p.position.x <= self.bounds.max.x && p.position.y >= self.bounds.min.y && p.position.y <= self.bounds.max.y {
+                        self.recenter();
+                    }
+                }
+                PointerEventKind::Move => {
+                    if self.dragging {
+                        self.drag_offset =
+                            self.drag_start_offset + (p.position - self.drag_start_pointer);
+                        self.layout_centered_surface();
+                        self.dirty = true;
+                    }
+                }
+                PointerEventKind::Up => {
+                    self.dragging = false;
+                }
+                _ => {}
+            },
+            _ => {}
         }
         self.surface.handle_event(ctx, event);
         if self.surface.invalidation().needs_paint() {

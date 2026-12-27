@@ -38,11 +38,11 @@ pub enum MotionPreset {
     Reduced,
 }
 
-/// Expressive 预设下选中指示条（如 SegmentedControl）的弹簧参数（$\zeta \approx 0.78$）。
-pub const EXPRESSIVE_SELECTION_SPRING: SpringSpec = SpringSpec::new(420.0, 32.0, 1.0);
+/// Expressive 预设下选中指示条与开关滑块（如 SegmentedControl / Switch）的弹簧参数（$\zeta \approx 0.58$，约 10.7% 弹性过冲）。
+pub const EXPRESSIVE_SELECTION_SPRING: SpringSpec = SpringSpec::new(360.0, 22.0, 1.0);
 
-/// Expressive 预设下浮层与面板展开（如 Drawer / Collapse）的弹簧参数（$\zeta \approx 0.81$）。
-pub const EXPRESSIVE_OVERLAY_SPRING: SpringSpec = SpringSpec::new(320.0, 29.0, 1.0);
+/// Expressive 预设下浮层与面板展开（如 Drawer / Collapse）的弹簧参数（$\zeta \approx 0.63$，约 7.9% 弹性过冲）。
+pub const EXPRESSIVE_OVERLAY_SPRING: SpringSpec = SpringSpec::new(280.0, 21.0, 1.0);
 
 /// 交互控件共享的主题级动画时间参数。
 #[derive(Clone, Copy, Debug)]
@@ -526,11 +526,28 @@ mod tests {
         assert!(!expressive.reduced_motion);
         assert!(matches!(expressive.selection_spatial, MotionCurve::Spring(_)));
         assert!(matches!(expressive.overlay_spatial, MotionCurve::Spring(_)));
-        // 阻尼比位于 0.75..=0.85 微弹性区间
+        // 阻尼比位于 0.55..=0.68 鲜明弹性区间，单次触发即有肉眼可见回弹
         let sel_zeta = EXPRESSIVE_SELECTION_SPRING.damping_ratio();
         let ovl_zeta = EXPRESSIVE_OVERLAY_SPRING.damping_ratio();
-        assert!((0.75..=0.85).contains(&sel_zeta), "sel_zeta={sel_zeta}");
-        assert!((0.75..=0.85).contains(&ovl_zeta), "ovl_zeta={ovl_zeta}");
+        assert!((0.55..=0.68).contains(&sel_zeta), "sel_zeta={sel_zeta}");
+        assert!((0.55..=0.68).contains(&ovl_zeta), "ovl_zeta={ovl_zeta}");
+
+        // 验证 Expressive 预设确实产生可感知的过冲，而 Tool 预设严格无过冲
+        let mut spring_ch = SelectionPositionMotion::default();
+        let mut max_spring = 0.0_f32;
+        for _ in 0..60 {
+            spring_ch.update(1.0, 1.0 / 60.0, expressive);
+            max_spring = max_spring.max(spring_ch.value());
+        }
+        assert!(max_spring > 1.05, "expected visible overshoot, got {max_spring}");
+
+        let mut tool_ch = SelectionPositionMotion::default();
+        let mut max_tool = 0.0_f32;
+        for _ in 0..60 {
+            tool_ch.update(1.0, 1.0 / 60.0, tool);
+            max_tool = max_tool.max(tool_ch.value());
+        }
+        assert!(max_tool <= 1.0001, "tool preset must not overshoot, got {max_tool}");
 
         let reduced = MotionTheme::from_preset(MotionPreset::Reduced);
         assert_eq!(reduced.preset, MotionPreset::Reduced);

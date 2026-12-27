@@ -100,8 +100,7 @@ fn segmented_theme_uses_shared_track_and_animated_indicator() {
     control.set_selected(target);
     control.advance_motion(0.0, MotionTheme::default());
     control.advance_motion(0.08, MotionTheme::default());
-    assert!(control.selection_motion.value() > 0.0);
-    assert!(control.selection_motion.value() < 1.0);
+    assert!(control.indicator_motion_active());
     assert!(control.needs_frame());
     assert_eq!(control.invalidation(), WidgetInvalidation::Paint);
 
@@ -570,7 +569,7 @@ fn value_changes_only_paint_and_reduced_motion_reaches_target_then_sleeps() {
     assert_eq!(w.invalidation(), WidgetInvalidation::Paint);
     assert_eq!(w.preferred_size(), natural);
     w.advance_motion(1., MotionTheme::disabled());
-    assert_eq!(w.selection_motion.value(), 1.);
+    assert_eq!(w.selection_indicator_bounds(), w.target_indicator_bounds());
     assert!(!w.needs_frame());
     w.mark_clean();
     w.set_shape(SegmentedShape::Round);
@@ -853,4 +852,55 @@ fn actual_font_ink_centers_in_every_horizontal_and_vertical_row_at_one_and_two_d
             }
         }
     }
+}
+
+#[test]
+fn expressive_segmented_spring_overshoots_and_preserves_velocity_on_retarget() {
+    let mut w = SegmentedControl::new(["A", "B", "C", "D"]);
+    w.layout(Vec2::ZERO, Vec2::new(400., 40.));
+    let expressive = MotionTheme::expressive();
+
+    // Jump from A -> C and verify visible overshoot past segment C's min.x
+    let seg_c = w.segments()[2].id;
+    let target_c_x = w.segment_bounds[2].min.x;
+    w.set_selected(seg_c);
+    w.advance_motion(0.0, expressive);
+    let mut max_x = 0.0_f32;
+    for _ in 0..45 {
+        w.advance_motion(1.0 / 60.0, expressive);
+        if let Some(rect) = w.selection_indicator_bounds() {
+            max_x = max_x.max(rect.min.x);
+        }
+    }
+    assert!(
+        max_x > target_c_x + 4.0,
+        "expected visible spring overshoot past {target_c_x}, got {max_x}"
+    );
+
+    // Mid-flight retarget A -> D -> A must preserve positive velocity (no reset to 0)
+    w.set_selected(w.segments()[0].id);
+    w.advance_motion(0.0, MotionTheme::reduced());
+    w.set_selected(w.segments()[3].id);
+    w.advance_motion(0.0, expressive);
+    for _ in 0..4 {
+        w.advance_motion(1.0 / 60.0, expressive);
+    }
+    let vel_before = w.indicator_min_x.velocity();
+    assert!(vel_before > 0.0);
+    w.set_selected(w.segments()[0].id);
+    w.advance_motion(0.0, expressive);
+    assert!(
+        w.indicator_min_x.velocity() > 0.0,
+        "retarget should inherit velocity instead of resetting to 0"
+    );
+
+    // Must settle cleanly and stop requesting frames
+    for _ in 0..180 {
+        if !w.needs_frame() {
+            break;
+        }
+        w.advance_motion(1.0 / 60.0, expressive);
+    }
+    assert!(!w.needs_frame());
+    assert_eq!(w.selection_indicator_bounds(), w.target_indicator_bounds());
 }

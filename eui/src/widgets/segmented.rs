@@ -207,8 +207,10 @@ pub struct SegmentedControl {
     focus_visible: bool,
     enabled: bool,
     interaction_motion: InteractionMotion,
-    selection_motion: SelectionPositionMotion,
-    indicator_from: Option<Rect>,
+    indicator_min_x: SelectionPositionMotion,
+    indicator_min_y: SelectionPositionMotion,
+    indicator_max_x: SelectionPositionMotion,
+    indicator_max_y: SelectionPositionMotion,
     indicator_target: Option<Rect>,
     theme_style: Option<fn(&crate::Theme, &mut SegmentedStyle)>,
     theme_managed: bool,
@@ -254,8 +256,10 @@ impl SegmentedControl {
             focus_visible: false,
             enabled: true,
             interaction_motion: InteractionMotion::default(),
-            selection_motion: SelectionPositionMotion::default(),
-            indicator_from: None,
+            indicator_min_x: SelectionPositionMotion::default(),
+            indicator_min_y: SelectionPositionMotion::default(),
+            indicator_max_x: SelectionPositionMotion::default(),
+            indicator_max_y: SelectionPositionMotion::default(),
             indicator_target: None,
             theme_managed: true,
             theme_style: None,
@@ -297,9 +301,11 @@ impl SegmentedControl {
     /// 退役按压并复位指示器动画后暴露条目切片；立即使 Layout 失效，后续布局会协调重复身份。
     pub fn segments_mut(&mut self) -> &mut [SegmentItem] {
         self.retire_press();
-        self.indicator_from = None;
         self.indicator_target = None;
-        self.selection_motion.snap_to(1.);
+        self.indicator_min_x.snap_to(0.);
+        self.indicator_min_y.snap_to(0.);
+        self.indicator_max_x.snap_to(0.);
+        self.indicator_max_y.snap_to(0.);
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.segments
@@ -327,9 +333,11 @@ impl SegmentedControl {
         }
         self.cursor = self.default_cursor();
         self.hovered = None;
-        self.indicator_from = None;
         self.indicator_target = None;
-        self.selection_motion.snap_to(1.);
+        self.indicator_min_x.snap_to(0.);
+        self.indicator_min_y.snap_to(0.);
+        self.indicator_max_x.snap_to(0.);
+        self.indicator_max_y.snap_to(0.);
         self.dirty = true;
         self.layout_dirty = true;
     }
@@ -679,25 +687,60 @@ impl SegmentedControl {
         }
         false
     }
-    fn selection_indicator_bounds(&self) -> Option<Rect> {
-        self.target_indicator_bounds()?;
-        let (Some(from), Some(to)) = (self.indicator_from, self.indicator_target) else {
-            return self.target_indicator_bounds();
-        };
-        let t = self.selection_motion.value();
-        Some(Rect::from_min_max(
-            lerp_vec2(from.min, to.min, t),
-            lerp_vec2(from.max, to.max, t),
+    fn indicator_motion_active(&self) -> bool {
+        self.indicator_min_x.is_active()
+            || self.indicator_min_y.is_active()
+            || self.indicator_max_x.is_active()
+            || self.indicator_max_y.is_active()
+    }
+    fn normalized_indicator_rect(&self, rect: Rect) -> Option<(f32, f32, f32, f32)> {
+        let width = self.control_bounds.width();
+        let height = self.control_bounds.height();
+        if width <= f32::EPSILON || height <= f32::EPSILON {
+            return None;
+        }
+        Some((
+            (rect.min.x - self.control_bounds.min.x) / width,
+            (rect.min.y - self.control_bounds.min.y) / height,
+            (rect.max.x - self.control_bounds.min.x) / width,
+            (rect.max.y - self.control_bounds.min.y) / height,
         ))
+    }
+    fn selection_indicator_bounds(&self) -> Option<Rect> {
+        let target = self.target_indicator_bounds()?;
+        let Some(_) = self.indicator_target else {
+            return Some(target);
+        };
+        let width = self.control_bounds.width();
+        let height = self.control_bounds.height();
+        if width <= f32::EPSILON || height <= f32::EPSILON {
+            return Some(target);
+        }
+        let min_x = self.control_bounds.min.x + self.indicator_min_x.value() * width;
+        let min_y = self.control_bounds.min.y + self.indicator_min_y.value() * height;
+        let max_x = (self.control_bounds.min.x + self.indicator_max_x.value() * width).max(min_x);
+        let max_y = (self.control_bounds.min.y + self.indicator_max_y.value() * height).max(min_y);
+        Some(Rect::from_min_max(Vec2::new(min_x, min_y), Vec2::new(max_x, max_y)))
     }
     fn target_indicator_bounds(&self) -> Option<Rect> {
         self.segment_bounds.get(self.selected_index()?).copied()
     }
     fn snap_indicator(&mut self) {
         let rect = self.target_indicator_bounds();
-        self.indicator_from = rect;
         self.indicator_target = rect;
-        self.selection_motion.snap_to(1.);
+        if let Some((u_min_x, u_min_y, u_max_x, u_max_y)) =
+            rect.and_then(|r| self.normalized_indicator_rect(r))
+        {
+            self.indicator_min_x.snap_to(u_min_x);
+            self.indicator_min_y.snap_to(u_min_y);
+            self.indicator_max_x.snap_to(u_max_x);
+            self.indicator_max_y.snap_to(u_max_y);
+        } else {
+            self.indicator_min_x.snap_to(0.);
+            self.indicator_min_y.snap_to(0.);
+            self.indicator_max_x.snap_to(0.);
+            self.indicator_max_y.snap_to(0.);
+        }
     }
     fn fit_text(&self, text: &str, width: f32) -> String {
         if width <= 0. {
@@ -861,16 +904,16 @@ impl SegmentedControl {
         if !theme.enabled
             || theme.reduced_motion
             || self.indicator_target.is_none()
-            || before == target
+            || (before == target && !self.indicator_motion_active())
         {
             self.snap_indicator();
-        } else {
+        } else if let Some((u_min_x, u_min_y, u_max_x, u_max_y)) =
+            target.and_then(|r| self.normalized_indicator_rect(r))
+        {
             let retarget = self.indicator_target != target;
             if retarget {
-                // 从当前已绘制矩形重新设定目标，包括过渡中断的情况。
-                self.indicator_from = before;
+                // 直接改设物理目标，完整保留当前速度（Expressive 弹簧下支持中途丝滑折返）。
                 self.indicator_target = target;
-                self.selection_motion.snap_to(0.);
             }
             let timing = MotionTheme {
                 selection: TransitionSpec::new(
@@ -879,9 +922,13 @@ impl SegmentedControl {
                 ),
                 ..theme
             };
-            // 新选择之前经过的时间不能抵扣该选择的动画时长。
-            self.selection_motion
-                .update(1., if retarget { 0. } else { delta_seconds }, timing);
+            let dt = if retarget { 0. } else { delta_seconds };
+            self.indicator_min_x.update(u_min_x, dt, timing);
+            self.indicator_min_y.update(u_min_y, dt, timing);
+            self.indicator_max_x.update(u_max_x, dt, timing);
+            self.indicator_max_y.update(u_max_y, dt, timing);
+        } else {
+            self.snap_indicator();
         }
         let selection = before != self.selection_indicator_bounds();
         if interaction || selection {
@@ -1146,7 +1193,7 @@ impl Widget for SegmentedControl {
                 shadow,
             );
         }
-        let sliding = self.selection_motion.is_active()
+        let sliding = self.indicator_motion_active()
             || self.indicator_target != self.target_indicator_bounds();
         for (i, item) in self.segments.iter().enumerate() {
             let Some(rect) = self.segment_bounds.get(i).copied() else {
@@ -1311,7 +1358,7 @@ impl Widget for SegmentedControl {
             layout_support: crate::layout::LayoutSupport::Slot,
             needs_frame: {
                 self.interaction_motion.is_active()
-                    || self.selection_motion.is_active()
+                    || self.indicator_motion_active()
                     || self.indicator_target != self.target_indicator_bounds()
             },
             ..crate::widgets::widget::WidgetPolicy::DEFAULT

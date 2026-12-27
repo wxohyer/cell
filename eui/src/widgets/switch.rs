@@ -18,7 +18,7 @@ use crate::{
     IconRef,
     font::{FontRequest, FontRole, TextLayoutOptions},
     frame::Shadow,
-    motion::{InteractionMotion, MotionTheme, SelectionMotion},
+    motion::{InteractionMotion, MotionTheme, SelectionPositionMotion},
     renderer::{Renderer, StrokeStyle},
     style::Theme,
 };
@@ -91,7 +91,7 @@ pub struct Switch {
     enter_pressed: bool,
     key_repeat: bool,
     interaction_motion: InteractionMotion,
-    selection_motion: SelectionMotion,
+    selection_motion: SelectionPositionMotion,
     spinner_phase: f32,
     reduced_motion: bool,
     theme_style: Option<fn(&crate::Theme, &mut SwitchStyle)>,
@@ -142,7 +142,7 @@ impl Switch {
             enter_pressed: false,
             key_repeat: false,
             interaction_motion: InteractionMotion::default(),
-            selection_motion: SelectionMotion::default(),
+            selection_motion: SelectionPositionMotion::default(),
             spinner_phase: 0.,
             reduced_motion: false,
             theme_managed,
@@ -212,7 +212,7 @@ impl Switch {
         if self.checked != checked {
             self.cancel_press_preserving_focus();
             self.checked = checked;
-            self.selection_motion.snap_to(checked);
+            self.selection_motion.snap_to(if checked { 1.0 } else { 0.0 });
             self.update_knob_bounds();
             self.dirty = true;
         }
@@ -439,8 +439,9 @@ impl Switch {
             .min((track.width() - 2. * mx).max(0.));
         let off_x = track.min.x + mx;
         let on_x = (track.max.x - diameter - mx).max(off_x);
+        let raw_x = off_x + (on_x - off_x) * self.selection_motion.value();
         let origin = Vec2::new(
-            off_x + (on_x - off_x) * self.selection_motion.value(),
+            raw_x.clamp(track.min.x, (track.max.x - diameter).max(track.min.x)),
             track.min.y + (track.height() - diameter) * 0.5,
         );
         let next = Rect::from_min_max(origin, origin + Vec2::splat(diameter));
@@ -497,7 +498,7 @@ impl Switch {
             self.style.background_on_hover,
             self.interaction_motion.hover(),
         );
-        lerp_color(off, on, self.selection_motion.value())
+        lerp_color(off, on, self.selection_motion.value().clamp(0.0, 1.0))
     }
 
     pub fn update_interaction(&mut self, interaction: EventState) -> SwitchEvent {
@@ -538,9 +539,11 @@ impl Switch {
             delta_seconds,
             theme,
         );
-        let selected = self
-            .selection_motion
-            .update(self.checked, delta_seconds, theme);
+        let selected = self.selection_motion.update(
+            if self.checked { 1.0 } else { 0.0 },
+            delta_seconds,
+            theme,
+        );
         if changed || selected {
             self.update_knob_bounds();
             self.dirty = true;
@@ -858,7 +861,7 @@ impl Widget for Switch {
             lerp_color(
                 self.style.knob_color,
                 self.style.knob_color_on,
-                self.selection_motion.value(),
+                self.selection_motion.value().clamp(0.0, 1.0),
             ),
             alpha,
         );
@@ -955,7 +958,7 @@ impl Widget for Switch {
             layout_support: crate::layout::LayoutSupport::Slot,
             needs_frame: {
                 self.interaction_motion.is_active()
-                    || self.selection_motion.is_active()
+                    || self.selection_motion.needs_update(if self.checked { 1.0 } else { 0.0 })
                     || (self.loading && !self.reduced_motion)
             },
             ..crate::widgets::widget::WidgetPolicy::DEFAULT

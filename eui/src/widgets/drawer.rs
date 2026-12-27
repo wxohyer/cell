@@ -445,7 +445,7 @@ impl Drawer {
     }
 
     fn motion_offset(&self) -> Vec2 {
-        let hidden = 1.0 - self.motion.value().clamp(0.0, 1.0);
+        let hidden = 1.0 - self.motion.value().max(0.0);
         match self.placement {
             DrawerPlacement::Left => Vec2::new(-self.panel_bounds.width() * hidden, 0.0),
             DrawerPlacement::Right => Vec2::new(self.panel_bounds.width() * hidden, 0.0),

@@ -25,7 +25,8 @@ pub use post_process::{
     UiLiquifyBrush, UiLiquifyBulgeBrush, UiLiquifyEffect, UiPostProcessEffect, UiPostProcessStack,
 };
 pub use surface_gpu::{
-    SurfaceDrawCmd, SurfaceDrawEntry, SurfaceGlobals, SurfaceInstance, SurfaceInstanceCompact,
+    BorderBeamInstance, SurfaceDrawCmd, SurfaceDrawEntry, SurfaceGlobals, SurfaceInstance,
+    SurfaceInstanceCompact,
     SurfaceUniforms, f16_to_f32, f32_to_f16, pack_f16x2, pack_rgba8_premul, pack_rgba8_unorm,
     unpack_f16x2,
 };

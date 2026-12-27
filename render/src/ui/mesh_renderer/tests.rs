@@ -126,6 +126,7 @@ fn ui_stats_follow_the_actual_debug_draw_plan() {
             paint_range_count: 9,
             mesh_upload_bytes: 128,
             atlas_upload_bytes: 64,
+            early_z: Default::default(),
         })
     };
     let normal = stats(UiDebugMode::Normal, false);

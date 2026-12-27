@@ -639,6 +639,8 @@ impl UiMeshBuilder {
         let filter_layers = self.mesh.filter_layers.split_off(filter_layer_start);
         let backdrop_requests = self.mesh.backdrop_requests.split_off(backdrop_request_start);
         let surfaces = self.mesh.surfaces.split_off(surface_start);
+        let border_beam_start = self.mesh.border_beams.len();
+        let border_beams = self.mesh.border_beams.split_off(border_beam_start);
         let primitive_split = {
             let index_threshold = index_start as u32;
             self.mesh
@@ -687,11 +689,15 @@ impl UiMeshBuilder {
                         });
                     }
                 }
-                UiDrawKind::Geometry | UiDrawKind::Glyph | UiDrawKind::Surface => {
+                UiDrawKind::Geometry
+                | UiDrawKind::Glyph
+                | UiDrawKind::Surface
+                | UiDrawKind::BorderBeam => {
                     let threshold = match range.kind {
                         UiDrawKind::Geometry => index_start as u32,
                         UiDrawKind::Glyph => glyph_start as u32,
                         UiDrawKind::Surface => surface_start as u32,
+                        UiDrawKind::BorderBeam => border_beam_start as u32,
                         _ => unreachable!(),
                     };
                     let offset = threshold;
@@ -734,6 +740,7 @@ impl UiMeshBuilder {
             filter_layers,
             backdrop_requests,
             surfaces,
+            border_beams,
         };
         self.mesh.compact_paint_images();
         self.mesh.compact_effect_params();

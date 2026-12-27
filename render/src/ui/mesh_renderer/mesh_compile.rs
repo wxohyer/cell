@@ -23,6 +23,7 @@ pub struct EarlyZStats {
     pub opaque_quad_count: u32,
     pub transparent_index_count: u32,
     pub surface_count: u32,
+    pub border_beam_count: u32,
     pub fully_clipped_opaque_quads: u32,
 }
 
@@ -40,6 +41,8 @@ pub(super) enum CompiledPainterStep {
     Geometry { start: u32, end: u32 },
     /// Contiguous instanced `Surface` slice `surface_instances[start..end]`.
     Surface { start: u32, end: u32 },
+    /// Contiguous sparse Class-C `BorderBeam` overlay slice `border_beam_instances[start..end]`.
+    BorderBeam { start: u32, end: u32 },
 }
 
 #[derive(Default)]
@@ -55,6 +58,8 @@ pub(crate) struct CompiledUiMesh {
     pub(super) surface_instances: Vec<cell_graphics::SurfaceInstance>,
     pub(super) surface_clips: Vec<Option<[f32; 4]>>,
     pub(super) surface_depths: Vec<f32>,
+    pub(super) border_beam_instances: Vec<cell_graphics::BorderBeamInstance>,
+    pub(super) border_beam_depths: Vec<f32>,
     pub(super) painter_steps: Vec<CompiledPainterStep>,
     pub(super) paint_range_count: usize,
     pub(crate) opaque_vertices: Vec<GpuVertex>,
@@ -77,6 +82,8 @@ impl CompiledUiMesh {
         self.surface_instances.clear();
         self.surface_clips.clear();
         self.surface_depths.clear();
+        self.border_beam_instances.clear();
+        self.border_beam_depths.clear();
         self.painter_steps.clear();
         self.paint_range_count = 0;
         self.opaque_vertices.clear();
@@ -103,6 +110,8 @@ impl CompiledUiMesh {
         trim(&mut self.surface_instances, 4_096);
         trim(&mut self.surface_clips, 4_096);
         trim(&mut self.surface_depths, 4_096);
+        trim(&mut self.border_beam_instances, 1_024);
+        trim(&mut self.border_beam_depths, 1_024);
         trim(&mut self.painter_steps, 4_096);
         trim(&mut self.opaque_vertices, 262_144);
         trim(&mut self.opaque_indices, 524_288);
@@ -421,6 +430,28 @@ fn append_compiled_ui_mesh(
                 }
                 continue;
             }
+            UiDrawKind::BorderBeam => {
+                let b_start = out.border_beam_instances.len() as u32;
+                let src_start = draw.start as usize;
+                let src_end = (draw.start + draw.count) as usize;
+                if let Some(slice) = mesh.border_beams.get(src_start..src_end) {
+                    out.border_beam_instances.extend_from_slice(slice);
+                }
+                let b_end = out.border_beam_instances.len() as u32;
+                if b_end > b_start {
+                    match out.painter_steps.last_mut() {
+                        Some(CompiledPainterStep::BorderBeam { end, .. }) if *end == b_start => {
+                            *end = b_end;
+                        }
+                        _ => out.painter_steps.push(CompiledPainterStep::BorderBeam {
+                            start: b_start,
+                            end: b_end,
+                        }),
+                    }
+                    out.paint_range_count += 1;
+                }
+                continue;
+            }
         }
         let output_end = out.indices.len() as u32;
         if output_end > output_start {
@@ -501,6 +532,7 @@ pub(super) struct UiRenderPlanStats<'a> {
     pub(super) paint_range_count: usize,
     pub(super) mesh_upload_bytes: u64,
     pub(super) atlas_upload_bytes: u64,
+    pub(super) early_z: EarlyZStats,
 }
 
 pub(super) fn ui_render_stats(plan: UiRenderPlanStats<'_>) -> UiRenderStats {
@@ -553,6 +585,7 @@ pub(super) fn ui_render_stats(plan: UiRenderPlanStats<'_>) -> UiRenderStats {
         submitted_triangles: submitted_indices / 3 + u64::from(plan.includes_grid),
         mesh_upload_bytes: plan.mesh_upload_bytes,
         atlas_upload_bytes: plan.atlas_upload_bytes,
+        early_z: plan.early_z,
     }
 }
 
@@ -736,6 +769,7 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
     let mut opaque_records: Vec<OpaqueQuadRecord> = Vec::new();
     let mut tri_orders: Vec<(u32, u32, u32, u32)> = Vec::new();
     let mut surface_orders: Vec<u32> = vec![0; out.surface_instances.len()];
+    let mut border_beam_orders: Vec<u32> = vec![0; out.border_beam_instances.len()];
     let mut next_order: u32 = 0;
     let mut fully_clipped_opaque: u32 = 0;
 
@@ -784,6 +818,14 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
                     next_order = next_order.saturating_add(1);
                 }
             }
+            CompiledPainterStep::BorderBeam { start, end } => {
+                let b0 = start as usize;
+                let b1 = (end as usize).min(border_beam_orders.len());
+                for slot in &mut border_beam_orders[b0..b1] {
+                    *slot = next_order;
+                    next_order = next_order.saturating_add(1);
+                }
+            }
         }
     }
 
@@ -807,6 +849,12 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
     out.surface_depths.reserve(surface_orders.len());
     for order in surface_orders {
         out.surface_depths.push(order_to_depth(order, total_orders));
+    }
+
+    out.border_beam_depths.clear();
+    out.border_beam_depths.reserve(border_beam_orders.len());
+    for order in border_beam_orders {
+        out.border_beam_depths.push(order_to_depth(order, total_orders));
     }
 
     opaque_records.sort_by(|a, b| b.order.cmp(&a.order));
@@ -847,6 +895,7 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
         opaque_quad_count: opaque_records.len() as u32,
         transparent_index_count: out.transparent_indices.len() as u32,
         surface_count: out.surface_depths.len() as u32,
+        border_beam_count: out.border_beam_depths.len() as u32,
         fully_clipped_opaque_quads: fully_clipped_opaque,
     };
 }
@@ -1094,5 +1143,32 @@ mod live_region_tests {
         assert_eq!(compiled.early_z_stats.fully_clipped_opaque_quads, 1);
         assert_eq!(compiled.opaque_vertices[0].position, [50.0, 40.0]);
         assert_eq!(compiled.opaque_vertices[2].position, [150.0, 120.0]);
+    }
+
+    #[test]
+    fn contiguous_border_beams_coalesce_into_single_painter_step_with_monotonic_depths() {
+        let mut builder = UiMeshBuilder::new();
+        builder.push_surface_instance(cell_graphics::SurfaceInstance::default(), None);
+        for i in 0..4 {
+            let mut beam = cell_graphics::BorderBeamInstance::default();
+            beam.rect = [100.0 + i as f32 * 50.0, 100.0, 40.0, 30.0];
+            builder.push_border_beam(beam);
+        }
+        let compiled = compile_ui_mesh(&builder.finish());
+
+        assert_eq!(compiled.border_beam_instances.len(), 4);
+        assert_eq!(compiled.early_z_stats.border_beam_count, 4);
+        assert_eq!(
+            compiled.painter_steps,
+            vec![
+                CompiledPainterStep::Surface { start: 0, end: 1 },
+                CompiledPainterStep::BorderBeam { start: 0, end: 4 },
+            ]
+        );
+        assert_eq!(compiled.border_beam_depths.len(), 4);
+        assert!(compiled.border_beam_depths[0] < compiled.surface_depths[0]);
+        for pair in compiled.border_beam_depths.windows(2) {
+            assert!(pair[1] < pair[0]);
+        }
     }
 }

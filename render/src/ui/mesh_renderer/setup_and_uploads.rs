@@ -133,6 +133,7 @@ impl UiMeshRenderer {
         let (pipeline_opaque_depth, pipeline_main_depth, pipeline_external_srgb_depth) =
             create_ui_depth_pipelines(device, &shader, &pipeline_layout, format);
         let surface_pipeline = crate::ui::surface::SurfacePipeline::new(device, format);
+        let border_beam_pipeline = crate::ui::surface::BorderBeamPipeline::new(device, format);
 
         let wireframe_supported = ctx
             .caps()
@@ -340,6 +341,9 @@ impl UiMeshRenderer {
             surface_instances: Vec::new(),
             surface_clips: Vec::new(),
             surface_depths: Vec::new(),
+            border_beam_pipeline,
+            border_beam_instances: Vec::new(),
+            border_beam_depths: Vec::new(),
             painter_steps: Vec::new(),
             opaque_vertex_buffer: None,
             opaque_index_buffer: None,
@@ -636,6 +640,13 @@ impl UiMeshRenderer {
             [self.translation.x, self.translation.y],
             false,
         );
+        self.border_beam_pipeline.upload_globals(
+            ctx.queue(),
+            cell_graphics::SurfaceGlobals {
+                viewport: [self.logical_size.x, self.logical_size.y, 1.0, 0.0],
+                flags: [0.0, 0.0, self.translation.x, self.translation.y],
+            },
+        );
         if let Some(debug) = &self.debug_wireframe {
             self.write_wireframe_uniform(ctx, &debug.fill_buffer, WIREFRAME_FILL_COLOR);
             self.write_wireframe_uniform(ctx, &debug.stroke_buffer, WIREFRAME_STROKE_COLOR);
@@ -653,6 +664,26 @@ impl UiMeshRenderer {
             return false;
         }
         true
+    }
+
+    /// Updates elapsed animation time (seconds) for `Surface` & sparse `BorderBeam` GPU shaders.
+    pub fn set_animation_time(&self, queue: &wgpu::Queue, time_sec: f32) {
+        let t = if time_sec.is_finite() { time_sec } else { 0.0 };
+        self.surface_pipeline.write_globals(
+            queue,
+            [self.logical_size.x, self.logical_size.y],
+            1.0,
+            t,
+            [self.translation.x, self.translation.y],
+            false,
+        );
+        self.border_beam_pipeline.upload_globals(
+            queue,
+            cell_graphics::SurfaceGlobals {
+                viewport: [self.logical_size.x, self.logical_size.y, 1.0, t],
+                flags: [0.0, 0.0, self.translation.x, self.translation.y],
+            },
+        );
     }
 
     fn write_wireframe_uniform(&self, ctx: &RenderContext, buffer: &Buffer, color: [f32; 4]) {
@@ -974,6 +1005,8 @@ impl UiMeshRenderer {
             self.surface_instances.clear();
             self.surface_clips.clear();
             self.surface_depths.clear();
+            self.border_beam_instances.clear();
+            self.border_beam_depths.clear();
             self.num_opaque_indices = 0;
             self.num_transparent_indices = 0;
             self.early_z_stats = mesh_compile::EarlyZStats::default();
@@ -1229,6 +1262,12 @@ impl UiMeshRenderer {
             self.surface_clips.extend_from_slice(&compiled.surface_clips);
             self.surface_depths.clear();
             self.surface_depths.extend_from_slice(&compiled.surface_depths);
+            self.border_beam_instances.clear();
+            self.border_beam_instances
+                .extend_from_slice(&compiled.border_beam_instances);
+            self.border_beam_depths.clear();
+            self.border_beam_depths
+                .extend_from_slice(&compiled.border_beam_depths);
             self.painter_steps.clear();
             self.painter_steps.extend_from_slice(&compiled.painter_steps);
             self.early_z_stats = compiled.early_z_stats;
@@ -1238,6 +1277,12 @@ impl UiMeshRenderer {
                 &self.surface_instances,
                 &self.surface_clips,
                 &self.surface_depths,
+            );
+            self.border_beam_pipeline.upload_instances(
+                ctx.device(),
+                ctx.queue(),
+                &self.border_beam_instances,
+                &self.border_beam_depths,
             );
 
             // Upload Pass 1 Opaque & Pass 2 Transparent Early-Z buffers (grow-only, zero per-frame realloc).

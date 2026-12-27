@@ -38,6 +38,7 @@ impl UiMeshRenderer {
             paint_range_count: self.paint_range_count,
             mesh_upload_bytes: self.mesh_upload_bytes,
             atlas_upload_bytes: self.atlas_upload_bytes,
+            early_z: self.early_z_stats,
         });
         stats.vector = self.vector_stats();
         stats
@@ -326,6 +327,7 @@ impl UiMeshRenderer {
         if !self.retained_layer.enabled()
             || self.has_segmented_effects()
             || !self.surface_instances.is_empty()
+            || !self.border_beam_instances.is_empty()
             || self.debug_mode != UiDebugMode::Normal
             || self.num_indices == 0
             || self.vertex_buffer.is_none()
@@ -1071,11 +1073,18 @@ impl UiMeshRenderer {
             work.repaints += 1;
         }
 
+        // Pass 2 (cont.): Sparse Class-C BorderBeam overlays (`LessEqual`, no depth write).
+        if !self.border_beam_instances.is_empty() {
+            self.border_beam_pipeline
+                .draw_range_with_depth(pass, 0..self.border_beam_instances.len() as u32);
+            work.repaints += 1;
+        }
+
         work
     }
 
     fn draw_main<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) -> UiWindowWork {
-        if self.surface_instances.is_empty() {
+        if self.surface_instances.is_empty() && self.border_beam_instances.is_empty() {
             return self.draw_main_range(pass, 0..self.draw_ranges.len());
         }
         let mut work = UiWindowWork::default();
@@ -1089,6 +1098,10 @@ impl UiMeshRenderer {
                 }
                 mesh_compile::CompiledPainterStep::Surface { start, end } => {
                     self.surface_pipeline.draw_range(pass, start..end);
+                    work.repaints += 1;
+                }
+                mesh_compile::CompiledPainterStep::BorderBeam { start, end } => {
+                    self.border_beam_pipeline.draw_range(pass, start..end);
                     work.repaints += 1;
                 }
             }

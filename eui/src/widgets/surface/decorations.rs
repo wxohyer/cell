@@ -665,6 +665,26 @@ fn render_decorated_node(
     // 4) Render sharp child controls / text on top of backdrop & surface.
     render_inner(renderer);
 
+    // 4.5) Class C sparse overlay: BorderBeam drawn above children in its own instanced batch.
+    if let Some(UiEffect::BorderBeam {
+        color_from,
+        color_to,
+        speed_rps,
+        width_px,
+        tail_ratio,
+    }) = cls.border_beam
+    {
+        renderer.draw_border_beam(
+            rect,
+            math_radii,
+            color_from,
+            color_to,
+            width_px,
+            speed_rps,
+            tail_ratio,
+        );
+    }
+
     // 5) Close offscreen FilterLayer if opened.
     if let Some(id) = filter_layer_id {
         renderer.end_filter_layer(id);

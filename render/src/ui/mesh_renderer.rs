@@ -243,6 +243,8 @@ pub struct UiRenderStats {
     pub submitted_triangles: u64,
     pub mesh_upload_bytes: u64,
     pub atlas_upload_bytes: u64,
+    /// Early-Z two-pass bucketing & sparse overlay telemetry for the latest frame.
+    pub early_z: EarlyZStats,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -738,6 +740,9 @@ pub struct UiMeshRenderer {
     surface_instances: Vec<cell_graphics::SurfaceInstance>,
     surface_clips: Vec<Option<[f32; 4]>>,
     surface_depths: Vec<f32>,
+    border_beam_pipeline: crate::ui::surface::BorderBeamPipeline,
+    border_beam_instances: Vec<cell_graphics::BorderBeamInstance>,
+    border_beam_depths: Vec<f32>,
     painter_steps: Vec<mesh_compile::CompiledPainterStep>,
     opaque_vertex_buffer: Option<Buffer>,
     opaque_index_buffer: Option<Buffer>,
@@ -793,6 +798,7 @@ pub struct UiMeshRenderer {
 mod frame_and_passes;
 mod images_and_surfaces;
 mod mesh_compile;
+pub use mesh_compile::EarlyZStats;
 mod setup_and_uploads;
 #[cfg(test)]
 mod tests;

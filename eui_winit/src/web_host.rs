@@ -1088,6 +1088,26 @@ mod web {
             ("data-eui-vertices", stats.ui.vertices.to_string()),
             ("data-eui-indices", stats.ui.indices.to_string()),
             (
+                "data-eui-early-z-opaque-quads",
+                stats.ui.early_z.opaque_quad_count.to_string(),
+            ),
+            (
+                "data-eui-early-z-transparent-indices",
+                stats.ui.early_z.transparent_index_count.to_string(),
+            ),
+            (
+                "data-eui-early-z-clipped-opaque",
+                stats.ui.early_z.fully_clipped_opaque_quads.to_string(),
+            ),
+            (
+                "data-eui-surfaces",
+                stats.ui.early_z.surface_count.to_string(),
+            ),
+            (
+                "data-eui-border-beams",
+                stats.ui.early_z.border_beam_count.to_string(),
+            ),
+            (
                 "data-eui-resource-cpu-prepared",
                 stats.resources.cpu_prepared_bytes.to_string(),
             ),

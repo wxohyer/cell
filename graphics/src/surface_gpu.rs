@@ -371,6 +371,36 @@ pub struct SurfaceDrawEntry {
     pub clip_rect: Option<[f32; 4]>,
 }
 
+/// Sparse Class-C animated border beam GPU instance (`80 bytes`, strictly 16B aligned).
+///
+/// Kept completely separate from `SurfaceInstanceCompact` so non-beam Surfaces pay zero bytes.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, PartialEq, Pod, Zeroable)]
+pub struct BorderBeamInstance {
+    /// `(cx, cy, half_w, half_h)` in logical pixels.
+    pub rect: [f32; 4],
+    /// `(tl, tr, br, bl)` corner radii in logical pixels.
+    pub radii: [f32; 4],
+    /// `(width_px, speed_rps, tail_ratio, phase_offset)`.
+    pub params: [f32; 4],
+    /// Scissor clip `(min_x, min_y, max_x, max_y)` in logical pixels (`max_x < min_x` = unclipped).
+    pub clip_rect: [f32; 4],
+    /// `[color_from_rgba8, color_to_rgba8, 0, 0]`.
+    pub colors: [u32; 4],
+}
+
+impl Default for BorderBeamInstance {
+    fn default() -> Self {
+        Self {
+            rect: [0.0; 4],
+            radii: [0.0; 4],
+            params: [2.0, 0.35, 0.35, 0.0],
+            clip_rect: [0.0, 0.0, -1.0, -1.0],
+            colors: [0xFFFF_A658, 0xFFFF_8CBC, 0, 0],
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,6 +411,8 @@ mod tests {
         assert_eq!(std::mem::size_of::<SurfaceInstance>(), 240);
         assert_eq!(std::mem::size_of::<SurfaceInstanceCompact>(), 96);
         assert_eq!(std::mem::align_of::<SurfaceInstanceCompact>(), 16);
+        assert_eq!(std::mem::size_of::<BorderBeamInstance>(), 80);
+        assert_eq!(std::mem::size_of::<BorderBeamInstance>() % 16, 0);
         assert_eq!(std::mem::size_of::<SurfaceGlobals>() % 16, 0);
         assert_eq!(std::mem::size_of::<SurfaceInstance>() % 16, 0);
         assert_eq!(std::mem::align_of::<SurfaceInstance>() % 4, 0);

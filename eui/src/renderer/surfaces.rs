@@ -888,6 +888,55 @@ impl<'a> Renderer<'a> {
         self.builder.push_surface_instance(instance, clip_rect);
     }
 
+    /// 提交一个稀疏 Class-C `BorderBeam` 流光边框叠加实例，自动继承当前裁剪栈。
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_border_beam(
+        &mut self,
+        rect: Rect,
+        radii: CornerRadii,
+        color_from: Color32,
+        color_to: Color32,
+        width_px: f32,
+        speed_rps: f32,
+        tail_ratio: f32,
+    ) {
+        if rect.width() <= 0.0 || rect.height() <= 0.0 {
+            return;
+        }
+        let clip_rect = self
+            .current_clip()
+            .map(|r| [r.min.x, r.min.y, r.max.x, r.max.y])
+            .unwrap_or([0.0, 0.0, -1.0, -1.0]);
+        let pack_rgba = |c: Color32| -> u32 {
+            u32::from(c.r())
+                | (u32::from(c.g()) << 8)
+                | (u32::from(c.b()) << 16)
+                | (u32::from(c.a()) << 24)
+        };
+        let cx = (rect.min.x + rect.max.x) * 0.5;
+        let cy = (rect.min.y + rect.max.y) * 0.5;
+        let hw = rect.width() * 0.5;
+        let hh = rect.height() * 0.5;
+        self.builder
+            .push_border_beam(cell_graphics::BorderBeamInstance {
+                rect: [cx, cy, hw, hh],
+                radii: [
+                    radii.top_left,
+                    radii.top_right,
+                    radii.bottom_right,
+                    radii.bottom_left,
+                ],
+                params: [
+                    width_px.max(0.5),
+                    speed_rps,
+                    tail_ratio.clamp(0.05, 0.95),
+                    0.0,
+                ],
+                clip_rect,
+                colors: [pack_rgba(color_from), pack_rgba(color_to), 0, 0],
+            });
+    }
+
     /// 查询图片信息，供控件获取 UV 与尺寸。
     pub fn image_info(&self, handle: ImageHandle) -> Option<ImageInfo> {
         self.images.and_then(|atlas| atlas.image_info(handle))

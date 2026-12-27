@@ -232,6 +232,8 @@ pub enum UiDrawKind {
     BackdropSnapshot,
     /// Single-pass instanced `Surface` draws (`start..start+count` in [`UiMesh::surfaces`]).
     Surface,
+    /// Sparse Class-C animated `BorderBeam` overlay batch (`start..start+count` in [`UiMesh::border_beams`]).
+    BorderBeam,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -286,6 +288,8 @@ pub struct UiMesh {
     pub backdrop_requests: Vec<crate::effect::UiBackdropRequest>,
     /// 本帧单 Pass Instanced `Surface` 实例列表（为空时零上传、零额外开销）。
     pub surfaces: Vec<crate::surface_gpu::SurfaceDrawEntry>,
+    /// 本帧稀疏 `BorderBeam` 流光边框叠加实例列表（为空时零上传、零额外开销）。
+    pub border_beams: Vec<crate::surface_gpu::BorderBeamInstance>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -302,6 +306,7 @@ pub struct UiMeshCheckpoint {
     filter_layers: usize,
     backdrop_requests: usize,
     surfaces: usize,
+    border_beams: usize,
 }
 
 impl UiMesh {
@@ -310,6 +315,7 @@ impl UiMesh {
             && self.indices.is_empty()
             && self.glyphs.is_empty()
             && self.surfaces.is_empty()
+            && self.border_beams.is_empty()
     }
 
     /// 返回所有已记录的几何区段。
@@ -336,6 +342,7 @@ impl UiMesh {
             filter_layers: self.filter_layers.len(),
             backdrop_requests: self.backdrop_requests.len(),
             surfaces: self.surfaces.len(),
+            border_beams: self.border_beams.len(),
         }
     }
 
@@ -357,6 +364,7 @@ impl UiMesh {
         self.filter_layers.truncate(checkpoint.filter_layers);
         self.backdrop_requests.truncate(checkpoint.backdrop_requests);
         self.surfaces.truncate(checkpoint.surfaces);
+        self.border_beams.truncate(checkpoint.border_beams);
     }
 
     pub fn append(&mut self, mesh: &UiMesh) {
@@ -413,10 +421,12 @@ impl UiMesh {
         let filter_offset = self.filter_layers.len() as u32;
         let backdrop_offset = self.backdrop_requests.len() as u32;
         let surface_offset = self.surfaces.len() as u32;
+        let border_beam_offset = self.border_beams.len() as u32;
         self.filter_layers.extend_from_slice(&mesh.filter_layers);
         self.backdrop_requests
             .extend_from_slice(&mesh.backdrop_requests);
         self.surfaces.extend_from_slice(&mesh.surfaces);
+        self.border_beams.extend_from_slice(&mesh.border_beams);
         self.indices
             .extend(mesh.indices.iter().map(|index| index + base));
         self.glyphs.extend_from_slice(&mesh.glyphs);
@@ -443,6 +453,12 @@ impl UiMesh {
                 UiDrawKind::Surface,
                 surface_offset as usize,
                 mesh.surfaces.len(),
+                force_live,
+            );
+            self.record_draw_range_with_live(
+                UiDrawKind::BorderBeam,
+                border_beam_offset as usize,
+                mesh.border_beams.len(),
                 force_live,
             );
         } else {
@@ -479,6 +495,12 @@ impl UiMesh {
                     UiDrawKind::Surface => self.record_draw_range_with_live(
                         UiDrawKind::Surface,
                         (range.start + surface_offset) as usize,
+                        range.count as usize,
+                        force_live || range.live,
+                    ),
+                    UiDrawKind::BorderBeam => self.record_draw_range_with_live(
+                        UiDrawKind::BorderBeam,
+                        (range.start + border_beam_offset) as usize,
                         range.count as usize,
                         force_live || range.live,
                     ),
@@ -617,6 +639,18 @@ impl UiMeshBuilder {
             });
         self.mesh.record_draw_range_with_live(
             UiDrawKind::Surface,
+            start,
+            1,
+            self.live_region_depth > 0,
+        );
+    }
+
+    /// 提交一个稀疏 Class-C `BorderBeam` 流光边框实例并按画家顺序登记绘制区间。
+    pub fn push_border_beam(&mut self, instance: crate::surface_gpu::BorderBeamInstance) {
+        let start = self.mesh.border_beams.len();
+        self.mesh.border_beams.push(instance);
+        self.mesh.record_draw_range_with_live(
+            UiDrawKind::BorderBeam,
             start,
             1,
             self.live_region_depth > 0,

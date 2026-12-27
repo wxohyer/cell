@@ -16,6 +16,24 @@ pub(super) enum CompiledEffectStep {
     BackdropDraw { start: u32, end: u32 },
 }
 
+/// Per-frame Early-Z two-pass bucketing statistics.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EarlyZStats {
+    pub total_orders: u32,
+    pub opaque_quad_count: u32,
+    pub transparent_index_count: u32,
+    pub surface_count: u32,
+    pub fully_clipped_opaque_quads: u32,
+}
+
+/// Maps a monotonic pre-order traversal index `order` (`0..total_orders`) to WebGPU NDC depth
+/// in `(0.0, 1.0)` where smaller `z` is closer to the camera (`order_a < order_b => z_b < z_a`).
+#[inline]
+pub fn order_to_depth(order: u32, total_orders: u32) -> f32 {
+    let denom = (total_orders.max(order.saturating_add(1)).max(1) as f64) + 2.0;
+    (1.0 - ((order as f64 + 1.0) / denom)) as f32
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CompiledPainterStep {
     /// Ordinary triangle index slice `indices[start..end]`.
@@ -36,8 +54,13 @@ pub(crate) struct CompiledUiMesh {
     pub(super) live_index_ranges: Vec<Range<u32>>,
     pub(super) surface_instances: Vec<cell_graphics::SurfaceInstance>,
     pub(super) surface_clips: Vec<Option<[f32; 4]>>,
+    pub(super) surface_depths: Vec<f32>,
     pub(super) painter_steps: Vec<CompiledPainterStep>,
     pub(super) paint_range_count: usize,
+    pub(crate) opaque_vertices: Vec<GpuVertex>,
+    pub(crate) opaque_indices: Vec<u32>,
+    pub(crate) transparent_indices: Vec<u32>,
+    pub(super) early_z_stats: EarlyZStats,
 }
 
 impl CompiledUiMesh {
@@ -53,8 +76,13 @@ impl CompiledUiMesh {
         self.live_index_ranges.clear();
         self.surface_instances.clear();
         self.surface_clips.clear();
+        self.surface_depths.clear();
         self.painter_steps.clear();
         self.paint_range_count = 0;
+        self.opaque_vertices.clear();
+        self.opaque_indices.clear();
+        self.transparent_indices.clear();
+        self.early_z_stats = EarlyZStats::default();
     }
 
     /// Guards against a single pathological frame pinning huge scratch allocations forever.
@@ -74,7 +102,11 @@ impl CompiledUiMesh {
         trim(&mut self.live_index_ranges, 4_096);
         trim(&mut self.surface_instances, 4_096);
         trim(&mut self.surface_clips, 4_096);
+        trim(&mut self.surface_depths, 4_096);
         trim(&mut self.painter_steps, 4_096);
+        trim(&mut self.opaque_vertices, 262_144);
+        trim(&mut self.opaque_indices, 524_288);
+        trim(&mut self.transparent_indices, 2_097_152);
     }
 
     fn reserve_for(&mut self, vertices: usize, indices: usize, effect_params: usize, filter_layers: usize, backdrop_requests: usize, primitive_ranges: usize) {
@@ -101,6 +133,7 @@ pub(crate) fn compile_ui_mesh_into(mesh: &UiMesh, out: &mut CompiledUiMesh) {
     );
     let track_steps = !mesh.filter_layers.is_empty() || !mesh.backdrop_requests.is_empty();
     append_compiled_ui_mesh(out, mesh, 0, 0, track_steps);
+    assign_early_z_depths_and_bucket(out);
 }
 
 /// Converts EUI's retained geometry/glyph storage into one painter-ordered GPU stream.
@@ -145,6 +178,7 @@ pub(crate) fn compile_ui_mesh_pair_into(base: &UiMesh, overlay: &UiMesh, out: &m
         base.effect_params.len(),
         track_steps,
     );
+    assign_early_z_depths_and_bucket(out);
 }
 
 /// Compiles a split `(base, overlay)` mesh pair directly into one painter-ordered
@@ -608,6 +642,215 @@ pub(super) fn buffer_capacity(required: u64) -> u64 {
     required.max(256).next_power_of_two()
 }
 
+
+fn try_extract_opaque_solid_quad(
+    vertices: &[GpuVertex],
+    indices: &[u32],
+    start: usize,
+) -> Option<([f32; 2], [f32; 2], [f32; 2], [f32; 2], [f32; 4])> {
+    if start + 6 > indices.len() {
+        return None;
+    }
+    let idx = [
+        indices[start] as usize,
+        indices[start + 1] as usize,
+        indices[start + 2] as usize,
+        indices[start + 3] as usize,
+        indices[start + 4] as usize,
+        indices[start + 5] as usize,
+    ];
+    let mut uniq = [usize::MAX; 4];
+    let mut uniq_len = 0usize;
+    for &vi in &idx {
+        if vi >= vertices.len() {
+            return None;
+        }
+        if !uniq[..uniq_len].contains(&vi) {
+            if uniq_len == 4 {
+                return None;
+            }
+            uniq[uniq_len] = vi;
+            uniq_len += 1;
+        }
+    }
+    if uniq_len != 4 {
+        return None;
+    }
+    let v0 = vertices[uniq[0]];
+    if v0.mode != 0.0 || v0.clip_radius > 0.0 || v0.color[3] < 0.999 {
+        return None;
+    }
+    let mut min_x = v0.position[0];
+    let mut max_x = v0.position[0];
+    let mut min_y = v0.position[1];
+    let mut max_y = v0.position[1];
+    for &vi in &uniq[1..] {
+        let v = vertices[vi];
+        if v.mode != 0.0
+            || v.clip_radius > 0.0
+            || v.color[3] < 0.999
+            || v.color != v0.color
+            || v.clip_min != v0.clip_min
+            || v.clip_max != v0.clip_max
+        {
+            return None;
+        }
+        min_x = min_x.min(v.position[0]);
+        max_x = max_x.max(v.position[0]);
+        min_y = min_y.min(v.position[1]);
+        max_y = max_y.max(v.position[1]);
+    }
+    for &vi in &uniq {
+        let p = vertices[vi].position;
+        let on_x = (p[0] - min_x).abs() <= 1e-3 || (p[0] - max_x).abs() <= 1e-3;
+        let on_y = (p[1] - min_y).abs() <= 1e-3 || (p[1] - max_y).abs() <= 1e-3;
+        if !on_x || !on_y {
+            return None;
+        }
+    }
+    if max_x <= min_x || max_y <= min_y {
+        return None;
+    }
+    Some(([min_x, min_y], [max_x, max_y], v0.clip_min, v0.clip_max, v0.color))
+}
+
+pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
+    struct OpaqueQuadRecord {
+        order: u32,
+        min: [f32; 2],
+        max: [f32; 2],
+        color: [f32; 4],
+    }
+
+    let mut fallback_steps: Vec<CompiledPainterStep> = Vec::new();
+    let steps: &[CompiledPainterStep] = if out.painter_steps.is_empty() && !out.indices.is_empty() {
+        fallback_steps.push(CompiledPainterStep::Geometry {
+            start: 0,
+            end: out.indices.len() as u32,
+        });
+        &fallback_steps
+    } else {
+        &out.painter_steps
+    };
+
+    let mut opaque_records: Vec<OpaqueQuadRecord> = Vec::new();
+    let mut tri_orders: Vec<(u32, u32, u32, u32)> = Vec::new();
+    let mut surface_orders: Vec<u32> = vec![0; out.surface_instances.len()];
+    let mut next_order: u32 = 0;
+    let mut fully_clipped_opaque: u32 = 0;
+
+    for &step in steps {
+        match step {
+            CompiledPainterStep::Geometry { start, end } => {
+                let mut cursor = start as usize;
+                let end_u = (end as usize).min(out.indices.len());
+                while cursor + 3 <= end_u {
+                    if cursor + 6 <= end_u {
+                        if let Some((rmin, rmax, cmin, cmax, color)) =
+                            try_extract_opaque_solid_quad(&out.vertices, &out.indices, cursor)
+                        {
+                            let clipped_min = [rmin[0].max(cmin[0]), rmin[1].max(cmin[1])];
+                            let clipped_max = [rmax[0].min(cmax[0]), rmax[1].min(cmax[1])];
+                            let order = next_order;
+                            next_order = next_order.saturating_add(1);
+                            if clipped_max[0] > clipped_min[0] && clipped_max[1] > clipped_min[1] {
+                                opaque_records.push(OpaqueQuadRecord {
+                                    order,
+                                    min: clipped_min,
+                                    max: clipped_max,
+                                    color,
+                                });
+                            } else {
+                                fully_clipped_opaque = fully_clipped_opaque.saturating_add(1);
+                            }
+                            cursor += 6;
+                            continue;
+                        }
+                    }
+                    let i0 = out.indices[cursor];
+                    let i1 = out.indices[cursor + 1];
+                    let i2 = out.indices[cursor + 2];
+                    let order = next_order;
+                    next_order = next_order.saturating_add(1);
+                    tri_orders.push((i0, i1, i2, order));
+                    cursor += 3;
+                }
+            }
+            CompiledPainterStep::Surface { start, end } => {
+                let s0 = start as usize;
+                let s1 = (end as usize).min(surface_orders.len());
+                for slot in &mut surface_orders[s0..s1] {
+                    *slot = next_order;
+                    next_order = next_order.saturating_add(1);
+                }
+            }
+        }
+    }
+
+    let total_orders = next_order.max(1);
+
+    out.transparent_indices.clear();
+    out.transparent_indices.reserve(tri_orders.len() * 3);
+    for (i0, i1, i2, order) in tri_orders {
+        let z = order_to_depth(order, total_orders);
+        for &vi in &[i0 as usize, i1 as usize, i2 as usize] {
+            if let Some(v) = out.vertices.get_mut(vi) {
+                v.depth = z;
+            }
+        }
+        out.transparent_indices.push(i0);
+        out.transparent_indices.push(i1);
+        out.transparent_indices.push(i2);
+    }
+
+    out.surface_depths.clear();
+    out.surface_depths.reserve(surface_orders.len());
+    for order in surface_orders {
+        out.surface_depths.push(order_to_depth(order, total_orders));
+    }
+
+    opaque_records.sort_by(|a, b| b.order.cmp(&a.order));
+    out.opaque_vertices.clear();
+    out.opaque_indices.clear();
+    out.opaque_vertices.reserve(opaque_records.len() * 4);
+    out.opaque_indices.reserve(opaque_records.len() * 6);
+    for rec in &opaque_records {
+        let z = order_to_depth(rec.order, total_orders);
+        let base = out.opaque_vertices.len() as u32;
+        let mk = |pos: [f32; 2]| GpuVertex {
+            position: pos,
+            color: rec.color,
+            uv: [0.0, 0.0],
+            mode: 0.0,
+            clip_min: [-1.0e30, -1.0e30],
+            clip_max: [1.0e30, 1.0e30],
+            data: [0.0; 4],
+            clip_radius: 0.0,
+            depth: z,
+        };
+        out.opaque_vertices.push(mk([rec.min[0], rec.min[1]]));
+        out.opaque_vertices.push(mk([rec.max[0], rec.min[1]]));
+        out.opaque_vertices.push(mk([rec.max[0], rec.max[1]]));
+        out.opaque_vertices.push(mk([rec.min[0], rec.max[1]]));
+        out.opaque_indices.extend_from_slice(&[
+            base,
+            base + 1,
+            base + 2,
+            base,
+            base + 2,
+            base + 3,
+        ]);
+    }
+
+    out.early_z_stats = EarlyZStats {
+        total_orders: next_order,
+        opaque_quad_count: opaque_records.len() as u32,
+        transparent_index_count: out.transparent_indices.len() as u32,
+        surface_count: out.surface_depths.len() as u32,
+        fully_clipped_opaque_quads: fully_clipped_opaque,
+    };
+}
+
 #[cfg(test)]
 mod live_region_tests {
     use super::*;
@@ -765,5 +1008,91 @@ mod live_region_tests {
             compiled.backdrop_requests.is_empty(),
             "Surface rendering must allocate 0 backdrop RTs"
         );
+    }
+
+    #[test]
+    fn order_to_depth_is_strictly_monotonic_across_nested_ui_hierarchy() {
+        let total = 10_000u32;
+        let mut prev_z = 1.0_f32;
+        for order in 0..total {
+            let z = order_to_depth(order, total);
+            assert!(z > 0.0 && z < 1.0, "depth must stay in (0, 1), got {z}");
+            assert!(
+                z < prev_z,
+                "order {order} depth {z} must be strictly closer (<) than previous {prev_z}"
+            );
+            prev_z = z;
+        }
+        let z_parent = order_to_depth(0, 4);
+        let z_child_a = order_to_depth(1, 4);
+        let z_grandchild = order_to_depth(2, 4);
+        let z_child_b = order_to_depth(3, 4);
+        assert!(z_child_b < z_grandchild && z_grandchild < z_child_a && z_child_a < z_parent);
+    }
+
+    #[test]
+    fn opaque_and_transparent_bucketing_routes_solid_quads_front_to_back_and_keeps_translucent_in_pass2() {
+        let mut builder = UiMeshBuilder::new();
+        builder.add_rect_with_clip(
+            Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(400.0, 300.0)),
+            Some(Color32::from_rgb(20, 24, 30)),
+            None,
+            None,
+        );
+        builder.add_rect_with_clip(
+            Rect::from_min_max(Vec2::new(50.0, 50.0), Vec2::new(250.0, 200.0)),
+            Some(Color32::from_rgba_unmultiplied(40, 80, 160, 128)),
+            None,
+            None,
+        );
+        builder.add_rect_with_clip(
+            Rect::from_min_max(Vec2::new(80.0, 80.0), Vec2::new(280.0, 220.0)),
+            Some(Color32::from_rgb(45, 52, 66)),
+            None,
+            None,
+        );
+        let mesh = builder.finish();
+        let compiled = compile_ui_mesh(&mesh);
+
+        assert_eq!(compiled.early_z_stats.opaque_quad_count, 2);
+        assert_eq!(compiled.opaque_indices.len(), 12);
+        assert_eq!(compiled.transparent_indices.len(), 6);
+        let first_opaque_z = compiled.opaque_vertices[0].depth;
+        let second_opaque_z = compiled.opaque_vertices[4].depth;
+        assert!(
+            first_opaque_z < second_opaque_z,
+            "Pass 1 Opaque must submit top quad (z={first_opaque_z}) before bottom quad (z={second_opaque_z})"
+        );
+    }
+
+    #[test]
+    fn clipped_opaque_quads_are_truncated_on_cpu_and_fully_clipped_quads_never_write_depth() {
+        let mut builder = UiMeshBuilder::new();
+        builder.add_rect_with_clip(
+            Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(200.0, 200.0)),
+            Some(Color32::from_rgb(30, 35, 45)),
+            None,
+            Some(Rect::from_min_max(Vec2::new(50.0, 40.0), Vec2::new(150.0, 120.0))),
+        );
+        builder.add_rect_with_clip(
+            Rect::from_min_max(Vec2::new(300.0, 300.0), Vec2::new(400.0, 400.0)),
+            Some(Color32::from_rgb(90, 95, 105)),
+            None,
+            None,
+        );
+        let mut mesh = builder.finish();
+        // Simulate a solid quad lying completely outside its clip_rect (e.g. scrolled retained mesh).
+        let cmin = Vec2::new(0.0, 0.0);
+        let cmax = Vec2::new(100.0, 100.0);
+        for v in &mut mesh.vertices[4..8] {
+            v.clip_min = cmin;
+            v.clip_max = cmax;
+        }
+        let compiled = compile_ui_mesh(&mesh);
+
+        assert_eq!(compiled.early_z_stats.opaque_quad_count, 1);
+        assert_eq!(compiled.early_z_stats.fully_clipped_opaque_quads, 1);
+        assert_eq!(compiled.opaque_vertices[0].position, [50.0, 40.0]);
+        assert_eq!(compiled.opaque_vertices[2].position, [150.0, 120.0]);
     }
 }

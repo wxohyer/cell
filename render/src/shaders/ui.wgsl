@@ -32,6 +32,7 @@ struct VSIn {
     @location(5) clip_max: vec2<f32>,
     @location(6) data: vec4<f32>,
     @location(7) clip_radius: f32,
+    @location(8) depth: f32,
 };
 
 struct VSOut {
@@ -54,7 +55,7 @@ fn vs_main(input: VSIn) -> VSOut {
         1.0 - (position.y / screen.size.y) * 2.0,
     );
     var out: VSOut;
-    out.position = vec4<f32>(ndc, 0.0, 1.0);
+    out.position = vec4<f32>(ndc, input.depth, 1.0);
     out.color = input.color;
     out.uv = input.uv;
     out.mode = input.mode;
@@ -377,6 +378,14 @@ fn liquify_push(
     }
     let t = 1.0 - u * u;
     return dir * (brush_pressure * t * t);
+}
+
+// Pass 1 Early-Z Opaque fast-path: ZERO discard, ZERO textureSample, ZERO fwidth.
+// Guarantees hardware Early-Z / TBDR HSR on Apple, Adreno, and Mali GPUs.
+// Vertices entering this pipeline are pre-clipped on CPU to their axis-aligned clip rect.
+@fragment
+fn fs_opaque_solid(input: VSOut) -> @location(0) vec4<f32> {
+    return encode_output(vec4<f32>(input.color.rgb, 1.0));
 }
 
 @fragment

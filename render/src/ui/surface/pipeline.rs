@@ -1,9 +1,9 @@
 //! Single-pass instanced GPU pipeline for EUI `Surface` primitives.
 //!
 //! Uses a 96-byte [`SurfaceInstanceCompact`] read-only storage buffer (-60% bandwidth vs 240B)
-//! paired with a shared per-pass `clipRects` storage table (`@binding(2)`), so Surfaces inside
-//! different `ScrollView` / panel clip rects stay in a single `draw(0..6, range)` instanced call
-//! with zero scissor-split draw-call breaks.
+//! paired with a shared per-pass `clipRects` storage table (`@binding(2)`) and per-instance
+//! Early-Z depths (`@binding(3)`), so Surfaces across different `ScrollView` / panel clip rects
+//! stay in a single `draw(0..6, range)` instanced call with zero scissor-split draw-call breaks.
 
 use std::ops::Range;
 
@@ -11,6 +11,7 @@ use cell_graphics::{SurfaceGlobals, SurfaceInstance, SurfaceInstanceCompact};
 use wgpu::TextureFormat;
 
 pub const SURFACE_WGSL_SOURCE: &str = include_str!("surface.wgsl");
+pub const EARLY_Z_DEPTH_FORMAT: TextureFormat = TextureFormat::Depth24Plus;
 
 const INITIAL_INSTANCE_CAPACITY: usize = 64;
 const INITIAL_CLIP_CAPACITY: usize = 32;
@@ -33,7 +34,6 @@ pub fn pack_compact_instances_with_clips(
         let clip_idx = match clips.get(idx).copied().flatten() {
             None => 0u16,
             Some(rect) => {
-                // Fast linear scan for small per-pass unique clip counts (typically <= 16).
                 if let Some(existing) = clip_table_out
                     .iter()
                     .enumerate()
@@ -57,20 +57,25 @@ pub fn pack_compact_instances_with_clips(
 
 /// Single-pass instanced renderer for 96B [`SurfaceInstanceCompact`] batches.
 ///
-/// Renders any number of contiguous `Surface` instances (even across different clip rects) in
-/// 1 Render Pass and 1 instanced draw call (`draw(0..6, range)`) with zero offscreen blur RTs.
+/// Provides both a depthless pipeline (fallback/grid/overlay/segmented passes) and a
+/// `Depth24Plus` Early-Z pipeline (`CompareFunction::LessEqual`, `depth_write_enabled: false`)
+/// so `Surface` participates accurately in the two-pass Early-Z UI render pass.
 pub struct SurfacePipeline {
     pipeline: wgpu::RenderPipeline,
+    pipeline_depth: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
     globals_buffer: wgpu::Buffer,
     instance_buffer: wgpu::Buffer,
     instance_capacity: usize,
     clip_buffer: wgpu::Buffer,
     clip_capacity: usize,
+    depth_buffer: wgpu::Buffer,
+    depth_capacity: usize,
     bind_group: wgpu::BindGroup,
     format_is_srgb: bool,
     compact_scratch: Vec<SurfaceInstanceCompact>,
     clip_table_scratch: Vec<[f32; 4]>,
+    depth_scratch: Vec<f32>,
 }
 
 impl SurfacePipeline {
@@ -94,12 +99,23 @@ impl SurfacePipeline {
         })
     }
 
+    fn create_depth_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+        let byte_size = (capacity.max(1) * std::mem::size_of::<f32>()) as u64;
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("render.ui.surface.depths.storage"),
+            size: byte_size,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
     fn create_bind_group(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
         globals_buffer: &wgpu::Buffer,
         instance_buffer: &wgpu::Buffer,
         clip_buffer: &wgpu::Buffer,
+        depth_buffer: &wgpu::Buffer,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render.ui.surface.bind_group"),
@@ -117,7 +133,54 @@ impl SurfacePipeline {
                     binding: 2,
                     resource: clip_buffer.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: depth_buffer.as_entire_binding(),
+                },
             ],
+        })
+    }
+
+    fn build_pipeline(
+        device: &wgpu::Device,
+        shader: &wgpu::ShaderModule,
+        pipeline_layout: &wgpu::PipelineLayout,
+        format: TextureFormat,
+        depth_stencil: Option<wgpu::DepthStencilState>,
+        label: &'static str,
+    ) -> wgpu::RenderPipeline {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                unclipped_depth: false,
+                polygon_mode: wgpu::PolygonMode::Fill,
+                conservative: false,
+            },
+            depth_stencil,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
         })
     }
 
@@ -167,6 +230,18 @@ impl SurfacePipeline {
                         },
                         count: None,
                     },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(
+                                std::mem::size_of::<f32>() as u64,
+                            ),
+                        },
+                        count: None,
+                    },
                 ],
             });
 
@@ -181,12 +256,15 @@ impl SurfacePipeline {
         let instance_buffer = Self::create_instance_buffer(device, instance_capacity);
         let clip_capacity = INITIAL_CLIP_CAPACITY;
         let clip_buffer = Self::create_clip_buffer(device, clip_capacity);
+        let depth_capacity = INITIAL_INSTANCE_CAPACITY;
+        let depth_buffer = Self::create_depth_buffer(device, depth_capacity);
         let bind_group = Self::create_bind_group(
             device,
             &bind_group_layout,
             &globals_buffer,
             &instance_buffer,
             &clip_buffer,
+            &depth_buffer,
         );
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -195,52 +273,45 @@ impl SurfacePipeline {
             immediate_size: 0,
         });
 
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("render.ui.surface.pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: Default::default(),
+        let pipeline = Self::build_pipeline(
+            device,
+            &shader,
+            &pipeline_layout,
+            format,
+            None,
+            "render.ui.surface.pipeline",
+        );
+        let pipeline_depth = Self::build_pipeline(
+            device,
+            &shader,
+            &pipeline_layout,
+            format,
+            Some(wgpu::DepthStencilState {
+                format: EARLY_Z_DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
             }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: None,
-                unclipped_depth: false,
-                polygon_mode: wgpu::PolygonMode::Fill,
-                conservative: false,
-            },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+            "render.ui.surface.pipeline.depth",
+        );
 
         Self {
             pipeline,
+            pipeline_depth,
             bind_group_layout,
             globals_buffer,
             instance_buffer,
             instance_capacity,
             clip_buffer,
             clip_capacity,
+            depth_buffer,
+            depth_capacity,
             bind_group,
             format_is_srgb: format.is_srgb(),
             compact_scratch: Vec::new(),
             clip_table_scratch: Vec::new(),
+            depth_scratch: Vec::new(),
         }
     }
 
@@ -272,14 +343,15 @@ impl SurfacePipeline {
         queue.write_buffer(&self.globals_buffer, 0, bytemuck::bytes_of(&globals));
     }
 
-    /// Packs `instances` + `clips` into 96B [`SurfaceInstanceCompact`] records and a deduplicated
-    /// GPU clip table, uploading both into persistent storage buffers (-60% bandwidth vs 240B).
+    /// Packs `instances` + `clips` into 96B [`SurfaceInstanceCompact`] records, a deduplicated
+    /// GPU clip table, and per-instance Early-Z depths, uploading all into persistent storage buffers.
     pub fn upload_instances(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         instances: &[SurfaceInstance],
         clips: &[Option<[f32; 4]>],
+        depths: &[f32],
     ) -> u64 {
         if instances.is_empty() {
             return 0;
@@ -290,6 +362,11 @@ impl SurfacePipeline {
             &mut self.compact_scratch,
             &mut self.clip_table_scratch,
         );
+        self.depth_scratch.clear();
+        self.depth_scratch.reserve(instances.len());
+        for i in 0..instances.len() {
+            self.depth_scratch.push(depths.get(i).copied().unwrap_or(0.5));
+        }
 
         let mut rebind = false;
         if self.compact_scratch.len() > self.instance_capacity {
@@ -312,6 +389,16 @@ impl SurfacePipeline {
             self.clip_capacity = next_cap;
             rebind = true;
         }
+        if self.depth_scratch.len() > self.depth_capacity {
+            let next_cap = self
+                .depth_scratch
+                .len()
+                .next_power_of_two()
+                .max(INITIAL_INSTANCE_CAPACITY);
+            self.depth_buffer = Self::create_depth_buffer(device, next_cap);
+            self.depth_capacity = next_cap;
+            rebind = true;
+        }
         if rebind {
             self.bind_group = Self::create_bind_group(
                 device,
@@ -319,22 +406,35 @@ impl SurfacePipeline {
                 &self.globals_buffer,
                 &self.instance_buffer,
                 &self.clip_buffer,
+                &self.depth_buffer,
             );
         }
 
         let inst_bytes = bytemuck::cast_slice(&self.compact_scratch);
         let clip_bytes = bytemuck::cast_slice(&self.clip_table_scratch);
+        let depth_bytes = bytemuck::cast_slice(&self.depth_scratch);
         queue.write_buffer(&self.instance_buffer, 0, inst_bytes);
         queue.write_buffer(&self.clip_buffer, 0, clip_bytes);
-        (inst_bytes.len() + clip_bytes.len()) as u64
+        queue.write_buffer(&self.depth_buffer, 0, depth_bytes);
+        (inst_bytes.len() + clip_bytes.len() + depth_bytes.len()) as u64
     }
 
-    /// Encodes an instanced draw for `range` (`0..6` vertices × `range` instances) inside an existing `RenderPass`.
+    /// Encodes an instanced draw for `range` (`0..6` vertices × `range` instances) inside a depthless `RenderPass`.
     pub fn draw_range<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, range: Range<u32>) {
         if range.is_empty() {
             return;
         }
         pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.draw(0..6, range);
+    }
+
+    /// Encodes an instanced draw inside a `Depth24Plus` Early-Z `RenderPass` (`LessEqual`, `depth_write: false`).
+    pub fn draw_range_with_depth<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, range: Range<u32>) {
+        if range.is_empty() {
+            return;
+        }
+        pass.set_pipeline(&self.pipeline_depth);
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.draw(0..6, range);
     }
@@ -356,8 +456,6 @@ mod tests {
             .validate(&module)
             .expect("surface.wgsl must pass full naga validation");
 
-        // Verify vertex-to-fragment inter-stage variable count stays <= 2
-        // (WebGPU / wgpu default limit is 14 0-based locations).
         let vs = module
             .entry_points
             .iter()
@@ -419,7 +517,6 @@ mod tests {
         pack_compact_instances_with_clips(&instances, &clips, &mut compact, &mut clip_table);
 
         assert_eq!(compact.len(), 50);
-        // Sentinel + clip_a + clip_b = 3 entries total
         assert_eq!(clip_table.len(), 3);
         assert_eq!(compact[0].clip_idx(), 0);
         assert_eq!(compact[1].clip_idx(), 1);

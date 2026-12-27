@@ -23,6 +23,10 @@ var<storage, read> instances: array<SurfaceInstanceCompact>;
 @group(0) @binding(2)
 var<storage, read> clipRects: array<vec4<f32>>;
 
+// Shared monotonic Early-Z depth per instance (`(0.0, 1.0)`, smaller = closer to camera).
+@group(0) @binding(3)
+var<storage, read> instanceDepths: array<f32>;
+
 struct SurfaceVsOutput {
   @builtin(position) clipPos: vec4<f32>,
   @location(0) localPx: vec2<f32>,
@@ -90,7 +94,7 @@ fn vs_main(
   );
 
   var outData: SurfaceVsOutput;
-  outData.clipPos = vec4<f32>(ndc, 0.0, 1.0);
+  outData.clipPos = vec4<f32>(ndc, instanceDepths[instIdx], 1.0);
   outData.localPx = localPos;
   outData.instIdx = instIdx;
   return outData;
@@ -227,6 +231,28 @@ fn fs_main(inp: SurfaceVsOutput) -> @location(0) vec4<f32> {
   let ditherStr = 0.008;
 
   let dist = sdRoundedBox4(p, halfSize, radii, squircle);
+
+  // Opaque Center Fast-Path: skip 4x SDF normal gradients, 3-layer erf() shadows,
+  // outer glow, focus ring, and directional stroke when safely inside pure solid interior.
+  let safeInteriorMargin = max(select(0.0, innerSpread, innerInt > 0.005), strokeW) + 2.0;
+  if (
+    fillCol.a >= 0.999
+    && opacityMul >= 0.999
+    && dist < -safeInteriorMargin
+    && glassFrost <= 0.01
+    && ptrMix <= 0.01
+    && !concOn
+    && softInsetDepth <= 0.005
+    && fillGradStr <= 0.005
+  ) {
+    let grain = interleavedNoise(inp.clipPos.xy) * ditherStr;
+    let fastRgb = clamp(fillCol.rgb + vec3<f32>(grain), vec3<f32>(0.0), vec3<f32>(1.0));
+    if (globals.flags.x > 1.5) {
+      return vec4<f32>(srgbToLinear(fastRgb), 1.0);
+    }
+    return vec4<f32>(fastRgb, 1.0);
+  }
+
   let eps = 0.65;
   let gradX = sdRoundedBox4(p + vec2<f32>(eps, 0.0), halfSize, radii, squircle) - sdRoundedBox4(p - vec2<f32>(eps, 0.0), halfSize, radii, squircle);
   let gradY = sdRoundedBox4(p + vec2<f32>(0.0, eps), halfSize, radii, squircle) - sdRoundedBox4(p - vec2<f32>(0.0, eps), halfSize, radii, squircle);

@@ -161,6 +161,66 @@ impl UiMeshRenderer {
 
     /// 为本帧按需懒初始化 Dual Kawase 模糊与 Backdrop 管线及离屏 RT。
     /// 无分段特效时立即返回 `Ok(false)`，零分配、零额外开销。
+    /// Returns per-frame Early-Z Opaque/Transparent bucketing statistics.
+    pub fn early_z_stats(&self) -> mesh_compile::EarlyZStats {
+        self.early_z_stats
+    }
+
+    /// Lazily prepares or resizes the transient TBDR-friendly `Depth24Plus` attachment
+    /// (`LoadOp::Clear(1.0)` + `StoreOp::Discard`) for two-pass Early-Z UI rendering.
+    pub fn prepare_early_z_depth(
+        &mut self,
+        ctx: &RenderContext,
+        pins: &mut FramePins,
+        physical_size: (u32, u32),
+    ) -> Result<bool, ResourceBudgetError> {
+        if !Arc::ptr_eq(ctx.device_resources(), &self.scope.domain) {
+            return Err(ResourceBudgetError::WrongDomain);
+        }
+        if self.num_opaque_indices == 0
+            || self.debug_mode != UiDebugMode::Normal
+            || self.has_segmented_effects()
+            || self.retained_layer.is_active_for_frame()
+        {
+            return Ok(false);
+        }
+        let w = physical_size.0.max(1);
+        let h = physical_size.1.max(1);
+        let needs_alloc = self
+            .early_z_depth
+            .as_ref()
+            .is_none_or(|t| t.size != (w, h));
+        if needs_alloc {
+            let bytes = u64::from(w).saturating_mul(u64::from(h)).saturating_mul(4);
+            let allocation = self.scope.allocate(ResourceClass::ViewTarget, bytes)?;
+            let texture = ctx.device().create_texture(&TextureDescriptor {
+                label: Some("render.ui.early_z.depth24plus"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: crate::ui::surface::EARLY_Z_DEPTH_FORMAT,
+                usage: TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&TextureViewDescriptor::default());
+            self.early_z_depth = Some(EarlyZDepthTarget {
+                _texture: texture,
+                view,
+                size: (w, h),
+                _allocation: allocation,
+            });
+        }
+        if let Some(depth) = &self.early_z_depth {
+            pins.retain_resource(&depth._allocation)?;
+        }
+        Ok(true)
+    }
+
     pub fn prepare_effects_frame(
         &mut self,
         ctx: &RenderContext,
@@ -170,6 +230,7 @@ impl UiMeshRenderer {
         if !Arc::ptr_eq(ctx.device_resources(), &self.scope.domain) {
             return Err(ResourceBudgetError::WrongDomain);
         }
+        let _ = self.prepare_early_z_depth(ctx, pins, physical_size)?;
         if !self.has_segmented_effects()
             || self.debug_mode != UiDebugMode::Normal
             || self.quality_governor.effective_tier() == EffectiveQualityTier::Minimal
@@ -488,6 +549,29 @@ impl UiMeshRenderer {
             return work;
         }
         {
+            let early_z_view = if self.debug_mode == UiDebugMode::Normal
+                && grid.is_none()
+                && !self.retained_layer.is_active_for_frame()
+                && !self.has_segmented_effects()
+                && self.num_opaque_indices > 0
+                && self.opaque_vertex_buffer.is_some()
+                && self.opaque_index_buffer.is_some()
+                && self.draw_images.iter().all(|img| matches!(img, DrawImage::Atlas))
+            {
+                self.early_z_depth.as_ref().map(|d| &d.view)
+            } else {
+                None
+            };
+            let depth_stencil_attachment = early_z_view.map(|dview| {
+                wgpu::RenderPassDepthStencilAttachment {
+                    view: dview,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }
+            });
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 label: Some("render.ui.pass"),
                 color_attachments: &[Some(RenderPassColorAttachment {
@@ -499,7 +583,7 @@ impl UiMeshRenderer {
                         store: wgpu::StoreOp::Store,
                     },
                 })],
-                depth_stencil_attachment: None,
+                depth_stencil_attachment,
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
@@ -513,6 +597,8 @@ impl UiMeshRenderer {
                 UiDebugMode::Normal => {
                     let mut draws = if grid.is_none() && self.retained_layer.is_active_for_frame() {
                         self.draw_retained_composite(&mut pass)
+                    } else if early_z_view.is_some() {
+                        self.draw_main_early_z(&mut pass)
                     } else {
                         self.draw_main(&mut pass)
                     };
@@ -942,6 +1028,50 @@ impl UiMeshRenderer {
 
     pub fn debug_mode(&self) -> UiDebugMode {
         self.debug_mode
+    }
+
+    /// Two-pass Early-Z UI execution:
+    /// - Pass 1 (Opaque, front-to-back): `blend = None`, `CompareFunction::Less`, `depth_write = true`, zero-`discard` `fs_opaque_solid`.
+    /// - Pass 2 (Transparent + Surface, back-to-front): `ALPHA_BLENDING`, `CompareFunction::LessEqual`, `depth_write = false`.
+    fn draw_main_early_z<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) -> UiWindowWork {
+        let mut work = UiWindowWork::default();
+
+        // Pass 1: Opaque solid quads (front-to-back, hardware Early-Z / TBDR HSR).
+        if self.num_opaque_indices > 0 {
+            if let (Some(ov), Some(oi)) = (&self.opaque_vertex_buffer, &self.opaque_index_buffer) {
+                pass.set_pipeline(&self.pipeline_opaque_depth);
+                pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+                pass.set_bind_group(1, &self.glyph_bind_group, &[]);
+                pass.set_bind_group(2, &self.image_bind_group, &[]);
+                pass.set_vertex_buffer(0, ov.slice(..));
+                pass.set_index_buffer(oi.slice(..), IndexFormat::Uint32);
+                pass.draw_indexed(0..self.num_opaque_indices, 0, 0..1);
+                work.repaints += 1;
+            }
+        }
+
+        // Pass 2: Transparent geometry, glyphs, rounded edges, shadows (back-to-front).
+        if self.num_transparent_indices > 0 {
+            if let (Some(vertex), Some(ti)) = (&self.vertex_buffer, &self.transparent_index_buffer) {
+                pass.set_pipeline(&self.pipeline_main_depth);
+                pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+                pass.set_bind_group(1, &self.glyph_bind_group, &[]);
+                pass.set_bind_group(2, &self.image_bind_group, &[]);
+                pass.set_vertex_buffer(0, vertex.slice(..));
+                pass.set_index_buffer(ti.slice(..), IndexFormat::Uint32);
+                pass.draw_indexed(0..self.num_transparent_indices, 0, 0..1);
+                work.repaints += 1;
+            }
+        }
+
+        // Pass 2 (cont.): Instanced SDF Surfaces with matching `Depth24Plus` (`LessEqual`, no depth write).
+        if !self.surface_instances.is_empty() {
+            self.surface_pipeline
+                .draw_range_with_depth(pass, 0..self.surface_instances.len() as u32);
+            work.repaints += 1;
+        }
+
+        work
     }
 
     fn draw_main<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) -> UiWindowWork {

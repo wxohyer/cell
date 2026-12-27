@@ -130,6 +130,8 @@ impl UiMeshRenderer {
 
         let (pipeline_main, pipeline_external_srgb) =
             create_ui_pipelines(device, &shader, &pipeline_layout, format);
+        let (pipeline_opaque_depth, pipeline_main_depth, pipeline_external_srgb_depth) =
+            create_ui_depth_pipelines(device, &shader, &pipeline_layout, format);
         let surface_pipeline = crate::ui::surface::SurfacePipeline::new(device, format);
 
         let wireframe_supported = ctx
@@ -309,6 +311,10 @@ impl UiMeshRenderer {
             ui_pipeline_layout: pipeline_layout,
             pipeline_main,
             pipeline_external_srgb,
+            pipeline_opaque_depth,
+            pipeline_main_depth,
+            pipeline_external_srgb_depth,
+            early_z_depth: None,
             extra_surface_pipelines: HashMap::new(),
             mipmap_generator: MipmapGenerator::new(device),
             debug_wireframe: None,
@@ -333,7 +339,17 @@ impl UiMeshRenderer {
             surface_pipeline,
             surface_instances: Vec::new(),
             surface_clips: Vec::new(),
+            surface_depths: Vec::new(),
             painter_steps: Vec::new(),
+            opaque_vertex_buffer: None,
+            opaque_index_buffer: None,
+            transparent_index_buffer: None,
+            opaque_vertex_capacity: 0,
+            opaque_index_capacity: 0,
+            transparent_index_capacity: 0,
+            num_opaque_indices: 0,
+            num_transparent_indices: 0,
+            early_z_stats: mesh_compile::EarlyZStats::default(),
             glyph_layout,
             glyph_bind_group,
             glyph_sampler,
@@ -957,6 +973,10 @@ impl UiMeshRenderer {
             self.effect_steps.clear();
             self.surface_instances.clear();
             self.surface_clips.clear();
+            self.surface_depths.clear();
+            self.num_opaque_indices = 0;
+            self.num_transparent_indices = 0;
+            self.early_z_stats = mesh_compile::EarlyZStats::default();
             self.painter_steps.clear();
             self.paint_range_count = 0;
             self.mesh_upload_bytes = 0;
@@ -1207,14 +1227,79 @@ impl UiMeshRenderer {
                 .extend_from_slice(&compiled.surface_instances);
             self.surface_clips.clear();
             self.surface_clips.extend_from_slice(&compiled.surface_clips);
+            self.surface_depths.clear();
+            self.surface_depths.extend_from_slice(&compiled.surface_depths);
             self.painter_steps.clear();
             self.painter_steps.extend_from_slice(&compiled.painter_steps);
+            self.early_z_stats = compiled.early_z_stats;
             let surface_upload_bytes = self.surface_pipeline.upload_instances(
                 ctx.device(),
                 ctx.queue(),
                 &self.surface_instances,
                 &self.surface_clips,
+                &self.surface_depths,
             );
+
+            // Upload Pass 1 Opaque & Pass 2 Transparent Early-Z buffers (grow-only, zero per-frame realloc).
+            let device = ctx.device();
+            let queue = ctx.queue();
+            if !compiled.opaque_vertices.is_empty() && !compiled.opaque_indices.is_empty() {
+                let ov_bytes = bytemuck::cast_slice(&compiled.opaque_vertices);
+                let ov_len = ov_bytes.len() as u64;
+                if ov_len > self.opaque_vertex_capacity || self.opaque_vertex_buffer.is_none() {
+                    let cap = ov_len.next_power_of_two().max(4096);
+                    self.opaque_vertex_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("render.ui.early_z.opaque.vertices"),
+                        size: cap,
+                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    }));
+                    self.opaque_vertex_capacity = cap;
+                }
+                if let Some(buf) = &self.opaque_vertex_buffer {
+                    queue.write_buffer(buf, 0, ov_bytes);
+                }
+
+                let oi_bytes = bytemuck::cast_slice(&compiled.opaque_indices);
+                let oi_len = oi_bytes.len() as u64;
+                if oi_len > self.opaque_index_capacity || self.opaque_index_buffer.is_none() {
+                    let cap = oi_len.next_power_of_two().max(2048);
+                    self.opaque_index_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("render.ui.early_z.opaque.indices"),
+                        size: cap,
+                        usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    }));
+                    self.opaque_index_capacity = cap;
+                }
+                if let Some(buf) = &self.opaque_index_buffer {
+                    queue.write_buffer(buf, 0, oi_bytes);
+                }
+                self.num_opaque_indices = compiled.opaque_indices.len() as u32;
+            } else {
+                self.num_opaque_indices = 0;
+            }
+
+            if !compiled.transparent_indices.is_empty() {
+                let ti_bytes = bytemuck::cast_slice(&compiled.transparent_indices);
+                let ti_len = ti_bytes.len() as u64;
+                if ti_len > self.transparent_index_capacity || self.transparent_index_buffer.is_none() {
+                    let cap = ti_len.next_power_of_two().max(4096);
+                    self.transparent_index_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("render.ui.early_z.transparent.indices"),
+                        size: cap,
+                        usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    }));
+                    self.transparent_index_capacity = cap;
+                }
+                if let Some(buf) = &self.transparent_index_buffer {
+                    queue.write_buffer(buf, 0, ti_bytes);
+                }
+                self.num_transparent_indices = compiled.transparent_indices.len() as u32;
+            } else {
+                self.num_transparent_indices = 0;
+            }
             self.paint_range_count = compiled.paint_range_count;
             self.mesh_upload_bytes = vertex_upload_bytes
                 .saturating_add(index_upload_bytes)

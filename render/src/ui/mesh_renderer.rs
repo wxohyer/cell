@@ -55,6 +55,7 @@ pub(crate) struct GpuVertex {
     clip_max: [f32; 2],
     data: [f32; 4],
     clip_radius: f32,
+    pub(super) depth: f32,
 }
 
 impl GpuVertex {
@@ -103,6 +104,11 @@ impl GpuVertex {
                     shader_location: 7,
                     format: wgpu::VertexFormat::Float32,
                 },
+                wgpu::VertexAttribute {
+                    offset: 72,
+                    shader_location: 8,
+                    format: wgpu::VertexFormat::Float32,
+                },
             ],
         }
     }
@@ -117,6 +123,7 @@ impl GpuVertex {
             clip_max: [vertex.clip_max.x, vertex.clip_max.y],
             data: vertex.data,
             clip_radius: vertex.clip_radius,
+            depth: 0.5,
         }
     }
 
@@ -137,6 +144,7 @@ impl GpuVertex {
             clip_max: [clip_max.x, clip_max.y],
             data: [0.0; 4],
             clip_radius,
+            depth: 0.5,
         }
     }
 }
@@ -563,6 +571,128 @@ fn create_ui_pipelines(
     (pipeline_main, pipeline_external_srgb)
 }
 
+/// TBDR-friendly transient `Depth24Plus` attachment (`LoadOp::Clear(1.0)` + `StoreOp::Discard`).
+pub(super) struct EarlyZDepthTarget {
+    pub(super) _texture: Texture,
+    pub(super) view: TextureView,
+    pub(super) size: (u32, u32),
+    pub(super) _allocation: ResourceLease,
+}
+
+fn create_ui_depth_pipelines(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    pipeline_layout: &wgpu::PipelineLayout,
+    format: TextureFormat,
+) -> (wgpu::RenderPipeline, wgpu::RenderPipeline, wgpu::RenderPipeline) {
+    let depth_format = crate::ui::surface::EARLY_Z_DEPTH_FORMAT;
+
+    // Pass 1: Opaque solid front-to-back (blend = None, CompareFunction::Less, depth_write = true).
+    let pipeline_opaque_depth = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("render.ui.pipeline.opaque-depth"),
+        layout: Some(pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            buffers: &[Some(GpuVertex::desc())],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_opaque_solid"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: depth_format,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Less),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+
+    // Pass 2: Transparent / edges / glyphs back-to-front (ALPHA_BLENDING, LessEqual, depth_write = false).
+    let pipeline_main_depth = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("render.ui.pipeline.main-depth"),
+        layout: Some(pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            buffers: &[Some(GpuVertex::desc())],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_main"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: depth_format,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+
+    let pipeline_external_srgb_depth =
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("render.ui.pipeline.external-srgb-depth"),
+            layout: Some(pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_main"),
+                buffers: &[Some(GpuVertex::desc())],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs_external_srgb"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: depth_format,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
+    (
+        pipeline_opaque_depth,
+        pipeline_main_depth,
+        pipeline_external_srgb_depth,
+    )
+}
+
 pub struct UiMeshRenderer {
     vectors: Option<VectorRenderer>,
     draw_images: Vec<DrawImage>,
@@ -578,6 +708,11 @@ pub struct UiMeshRenderer {
     ui_pipeline_layout: wgpu::PipelineLayout,
     pipeline_main: wgpu::RenderPipeline,
     pipeline_external_srgb: wgpu::RenderPipeline,
+    pipeline_opaque_depth: wgpu::RenderPipeline,
+    pipeline_main_depth: wgpu::RenderPipeline,
+    #[allow(dead_code)]
+    pipeline_external_srgb_depth: wgpu::RenderPipeline,
+    early_z_depth: Option<EarlyZDepthTarget>,
     extra_surface_pipelines: HashMap<TextureFormat, (wgpu::RenderPipeline, wgpu::RenderPipeline)>,
     mipmap_generator: MipmapGenerator,
     debug_wireframe: Option<WireframeResources>,
@@ -602,7 +737,17 @@ pub struct UiMeshRenderer {
     surface_pipeline: crate::ui::surface::SurfacePipeline,
     surface_instances: Vec<cell_graphics::SurfaceInstance>,
     surface_clips: Vec<Option<[f32; 4]>>,
+    surface_depths: Vec<f32>,
     painter_steps: Vec<mesh_compile::CompiledPainterStep>,
+    opaque_vertex_buffer: Option<Buffer>,
+    opaque_index_buffer: Option<Buffer>,
+    transparent_index_buffer: Option<Buffer>,
+    opaque_vertex_capacity: u64,
+    opaque_index_capacity: u64,
+    transparent_index_capacity: u64,
+    num_opaque_indices: u32,
+    num_transparent_indices: u32,
+    early_z_stats: mesh_compile::EarlyZStats,
     glyph_layout: BindGroupLayout,
     glyph_bind_group: BindGroup,
     glyph_sampler: wgpu::Sampler,

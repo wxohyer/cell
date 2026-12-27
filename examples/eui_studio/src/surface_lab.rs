@@ -915,44 +915,26 @@ impl StudioSurfaceStage {
         self.surface.layout(origin, Vec2::new(card_w, card_h));
     }
 
-    fn draw_dot_grid(renderer: &mut Renderer, r: Rect, step: f32, dot_size: f32, col: Color32) {
-        let mut y = r.min.y + step * 0.5;
-        while y < r.max.y {
-            let mut x = r.min.x + step * 0.5;
-            while x < r.max.x {
-                renderer.draw_rect(
-                    Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + dot_size, y + dot_size)),
-                    Some(col),
-                    None,
-                );
-                x += step;
-            }
-            y += step;
-        }
-    }
-
     fn draw_background(&self, renderer: &mut Renderer) {
         let r = self.bounds;
         let (w, h) = (self.bg_textures.width, self.bg_textures.height);
         match self.state.background {
             SurfaceLabBackground::Obsidian => {
-                renderer.draw_raster(&self.bg_textures.obsidian, w, h, r, Color32::from_rgb(255, 255, 255));
-                Self::draw_dot_grid(
-                    renderer,
+                renderer.draw_raster(
+                    &self.bg_textures.obsidian,
+                    w,
+                    h,
                     r,
-                    28.0,
-                    1.5,
-                    Color32::from_rgba_unmultiplied(148, 178, 224, 34),
+                    Color32::from_rgb(255, 255, 255),
                 );
             }
             SurfaceLabBackground::WarmPaper => {
-                renderer.draw_raster(&self.bg_textures.warm_paper, w, h, r, Color32::from_rgb(255, 255, 255));
-                Self::draw_dot_grid(
-                    renderer,
+                renderer.draw_raster(
+                    &self.bg_textures.warm_paper,
+                    w,
+                    h,
                     r,
-                    28.0,
-                    1.5,
-                    Color32::from_rgba_unmultiplied(178, 168, 152, 92),
+                    Color32::from_rgb(255, 255, 255),
                 );
             }
             SurfaceLabBackground::GridStage => {

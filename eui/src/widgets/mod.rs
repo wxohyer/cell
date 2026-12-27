@@ -246,12 +246,13 @@ pub use slider::{
 };
 pub use spinner::{Spinner, SpinnerSize, SpinnerStyle};
 pub use surface::{
-    CornerRadii as SurfaceCornerRadii, DecoratedWidget, EffectClassification, EffectStack,
+    BackdropGroupPlan, CornerRadii as SurfaceCornerRadii, DecoratedWidget, EffectClassification,
+    EffectStack,
     EffectTier, FrameMigrationRoute, NodeDecorations, SpringParams, SpringValue, StrokeAlign,
     Surface, SurfaceEffect, SurfaceFocusRing, SurfaceInnerGlow, SurfaceInteractionState,
     SurfaceMotionPreset, SurfaceMotionState, SurfaceMotionTargets, SurfaceOuterGlow,
     SurfaceShadow, SurfaceStroke, SurfaceStyle, UiEffect, WidgetDecorationsExt, classify_effects,
-    classify_legacy_frame,
+    classify_legacy_frame, coalesce_backdrop_groups,
 };
 pub use switch::{Switch, SwitchEvent, SwitchSize, SwitchStyle};
 pub use tab::{TabBarVisibility, TabEvent, TabId, TabPage, TabStyle, TabView};

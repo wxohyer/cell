@@ -1213,6 +1213,7 @@ impl UiMeshRenderer {
                 ctx.device(),
                 ctx.queue(),
                 &self.surface_instances,
+                &self.surface_clips,
             );
             self.paint_range_count = compiled.paint_range_count;
             self.mesh_upload_bytes = vertex_upload_bytes

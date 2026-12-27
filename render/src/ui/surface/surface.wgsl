@@ -3,35 +3,52 @@ struct SurfaceGlobals {
   flags: vec4<f32>,    // (premultiplied_alpha [0=straight, 1=pma, 2=pma+srgb_target], reduced_motion, tx_px, ty_px)
 };
 
-struct SurfaceInstance {
-  rect: vec4<f32>,
-  cornerRadii: vec4<f32>,
-  shapeCfg: vec4<f32>,
-  fillColor: vec4<f32>,
-  strokeColor: vec4<f32>,
-  innerSpec: vec4<f32>,
-  outerGlow: vec4<f32>,
-  edgeCfg: vec4<f32>,
-  shadowOffset: vec4<f32>,
-  surfaceFx: vec4<f32>,
-  bgAmbient: vec4<f32>,
-  concentricCfg: vec4<f32>,
-  pointerCfg: vec4<f32>,
-  focusRingCfg: vec4<f32>,
-  focusRingGeom: vec4<f32>,
+// 96-byte (6 x 16B) compact GPU instance matching `cell_graphics::SurfaceInstanceCompact`.
+struct SurfaceInstanceCompact {
+  rect: vec4<f32>,                 // @0:  (center_x, center_y, half_w, half_h) in full f32
+  radiiSquircleClip: vec4<u32>,    // @16: [f16x2(tl,tr), f16x2(br,bl), f16x2(squircle,strokeW), clip_idx | (flags << 16)]
+  colorsPacked: vec4<u32>,         // @32: [fill_premul_rgba8, stroke_premul_rgba8, glow_rgba8, focus_rgba8]
+  shadowGlowPacked: vec4<u32>,     // @48: [f16x2(shOffX,shOffY), f16x2(shBlur,shStr), f16x2(glowRad,hairline), f16x2(softHi,insetDepth)]
+  specFxPacked: vec4<u32>,         // @64: [f16x2(innerInt,innerSpread), f16x2(innerAngle,innerWarm), f16x2(fillGrad,glassFrost), f16x2(ambTintMix,opacityMul)]
+  pointerFocusPacked: vec4<u32>,   // @80: [f16x2(ptrX,ptrY), f16x2(ptrMix,hoverBoost), f16x2(focusGap,focusW), rgba8(ambR,ambG,ambB,gradStrokeStr)]
 };
 
 @group(0) @binding(0)
 var<uniform> globals: SurfaceGlobals;
 
 @group(0) @binding(1)
-var<storage, read> instances: array<SurfaceInstance>;
+var<storage, read> instances: array<SurfaceInstanceCompact>;
+
+// Shared per-pass clip-rect table (index 0 = unclipped, indices 1..N = logical-pixel (min_x, min_y, max_x, max_y)).
+@group(0) @binding(2)
+var<storage, read> clipRects: array<vec4<f32>>;
 
 struct SurfaceVsOutput {
   @builtin(position) clipPos: vec4<f32>,
   @location(0) localPx: vec2<f32>,
   @location(1) @interpolate(flat) instIdx: u32,
 };
+
+fn decodeHalf(h: u32) -> f32 {
+  let signBits = (h & 0x8000u) << 16u;
+  let expBits = (h >> 10u) & 0x1Fu;
+  let mantBits = h & 0x03FFu;
+  if (expBits == 0u) {
+    if (mantBits == 0u) {
+      return bitcast<f32>(signBits);
+    }
+    let subVal = f32(mantBits) * 5.960464477539063e-8;
+    return select(subVal, -subVal, signBits != 0u);
+  }
+  if (expBits == 31u) {
+    return bitcast<f32>(signBits | 0x7F800000u | (mantBits << 13u));
+  }
+  return bitcast<f32>(signBits | ((expBits + 112u) << 23u) | (mantBits << 13u));
+}
+
+fn unpackHalf2(packed: u32) -> vec2<f32> {
+  return vec2<f32>(decodeHalf(packed & 0xFFFFu), decodeHalf((packed >> 16u) & 0xFFFFu));
+}
 
 @vertex
 fn vs_main(
@@ -46,10 +63,21 @@ fn vs_main(
   let unit = quad[vIdx];
   let dims = max(globals.viewport.xy, vec2<f32>(1.0, 1.0));
 
-  let shadowPad = length(inst.shadowOffset.xy) + inst.shadowOffset.z * 3.0 + 18.0;
-  let glowPad = select(0.0, inst.edgeCfg.x * 2.6 + 8.0, inst.outerGlow.a > 0.005);
-  let strokeOutPad = select(0.0, inst.shapeCfg.y, inst.shapeCfg.z > 0.5) + 4.0;
-  let focusPad = select(0.0, inst.focusRingGeom.x + inst.focusRingGeom.y + 12.0, inst.focusRingCfg.a > 0.01);
+  let sqStroke = unpackHalf2(inst.radiiSquircleClip.z);
+  let flags = (inst.radiiSquircleClip.w >> 16u) & 0xFFFFu;
+  let strokeAlignBits = flags & 3u;
+
+  let shOff = unpackHalf2(inst.shadowGlowPacked.x);
+  let shBlurStr = unpackHalf2(inst.shadowGlowPacked.y);
+  let glowHair = unpackHalf2(inst.shadowGlowPacked.z);
+  let glowCol = unpack4x8unorm(inst.colorsPacked.z);
+  let focusCol = unpack4x8unorm(inst.colorsPacked.w);
+  let focusGeom = unpackHalf2(inst.pointerFocusPacked.z);
+
+  let shadowPad = length(shOff) + shBlurStr.x * 3.0 + 18.0;
+  let glowPad = select(0.0, glowHair.x * 2.6 + 8.0, glowCol.a > 0.003);
+  let strokeOutPad = select(0.0, sqStroke.y, strokeAlignBits > 0u) + 4.0;
+  let focusPad = select(0.0, focusGeom.x + focusGeom.y + 12.0, focusCol.a > 0.01);
   let margin = max(max(shadowPad, glowPad), max(strokeOutPad, focusPad));
 
   let expandHalf = inst.rect.zw + vec2<f32>(margin, margin);
@@ -122,48 +150,81 @@ fn overPma(dst: vec4<f32>, srcRgb: vec3<f32>, srcA: f32) -> vec4<f32> {
 fn fs_main(inp: SurfaceVsOutput) -> @location(0) vec4<f32> {
   let inst = instances[inp.instIdx];
   let p = inp.localPx;
+
+  // GPU shared clip-rect culling (keeps Surfaces across different ScrollViews in 1 draw call).
+  let clipIdx = inst.radiiSquircleClip.w & 0xFFFFu;
+  if (clipIdx > 0u) {
+    let cRect = clipRects[clipIdx];
+    let screenPx = inst.rect.xy + globals.flags.zw + p;
+    if (screenPx.x < cRect.x || screenPx.y < cRect.y || screenPx.x > cRect.z || screenPx.y > cRect.w) {
+      discard;
+    }
+  }
+
   let halfSize = inst.rect.zw;
-  let radii = inst.cornerRadii;
-  let squircle = inst.shapeCfg.x;
-  let strokeW = inst.shapeCfg.y;
-  let strokeAlign = inst.shapeCfg.z;
-  let legacyShadow = inst.shapeCfg.w > 0.5;
+  let rTop = unpackHalf2(inst.radiiSquircleClip.x);
+  let rBot = unpackHalf2(inst.radiiSquircleClip.y);
+  let radii = vec4<f32>(rTop.x, rTop.y, rBot.x, rBot.y);
 
-  let fillCol = inst.fillColor;
-  let strokeCol = inst.strokeColor;
-  let innerInt = inst.innerSpec.x;
-  let innerSpread = inst.innerSpec.y;
-  let innerAngle = inst.innerSpec.z;
-  let innerWarm = inst.innerSpec.w;
+  let sqStroke = unpackHalf2(inst.radiiSquircleClip.z);
+  let squircle = sqStroke.x;
+  let strokeW = sqStroke.y;
 
-  let glowRgb = inst.outerGlow.rgb;
-  let glowInt = inst.outerGlow.a;
-  let glowRad = inst.edgeCfg.x;
-  let hairlineStr = inst.edgeCfg.y;
-  let gradStrokeStr = inst.edgeCfg.z;
-  let glassFrost = inst.edgeCfg.w;
+  let flags = (inst.radiiSquircleClip.w >> 16u) & 0xFFFFu;
+  let strokeAlign = f32(flags & 3u);
+  let legacyShadow = (flags & 4u) != 0u;
+  let isLight = select(0.0, 1.0, (flags & 8u) != 0u);
+  let concOn = (flags & 16u) != 0u;
 
-  let shOff = inst.shadowOffset.xy;
-  let shBlur = inst.shadowOffset.z;
-  let shStr = inst.shadowOffset.w;
-  let shTintMix = inst.surfaceFx.x;
-  let fillGradStr = inst.surfaceFx.y;
-  let ditherStr = inst.surfaceFx.z;
-  let softHighlight = inst.surfaceFx.w;
-  let ambRgb = inst.bgAmbient.rgb;
-  let isLight = inst.bgAmbient.w;
+  // Unpack premultiplied RGBA8 colors back to straight RGB + alpha for analytic shading.
+  let fillPma = unpack4x8unorm(inst.colorsPacked.x);
+  let fillCol = vec4<f32>(fillPma.rgb / max(fillPma.a, 0.0001), fillPma.a);
+  let strokePma = unpack4x8unorm(inst.colorsPacked.y);
+  let strokeCol = vec4<f32>(strokePma.rgb / max(strokePma.a, 0.0001), strokePma.a);
+  let glowUnorm = unpack4x8unorm(inst.colorsPacked.z);
+  let glowRgb = glowUnorm.rgb;
+  let glowInt = glowUnorm.a * 1.5;
+  let focusUnorm = unpack4x8unorm(inst.colorsPacked.w);
+  let focusRgb = focusUnorm.rgb;
+  let focusAlpha = focusUnorm.a;
 
-  let concOn = inst.concentricCfg.x > 0.5;
-  let concPad = inst.concentricCfg.y;
-  let opacityMul = clamp(inst.concentricCfg.w, 0.0, 1.0);
-  let ptrLocal = inst.pointerCfg.xy;
-  let ptrMix = inst.pointerCfg.z;
-  let hoverBoost = inst.pointerCfg.w;
-  let focusRgb = inst.focusRingCfg.rgb;
-  let focusAlpha = inst.focusRingCfg.a;
-  let focusGap = inst.focusRingGeom.x;
-  let focusW = inst.focusRingGeom.y;
-  let softInsetDepth = inst.focusRingGeom.z;
+  let shOff = unpackHalf2(inst.shadowGlowPacked.x);
+  let shBlurStr = unpackHalf2(inst.shadowGlowPacked.y);
+  let shBlur = shBlurStr.x;
+  let shStr = shBlurStr.y;
+  let glowHair = unpackHalf2(inst.shadowGlowPacked.z);
+  let glowRad = glowHair.x;
+  let hairlineStr = glowHair.y;
+  let softParams = unpackHalf2(inst.shadowGlowPacked.w);
+  let softHighlight = softParams.x;
+  let softInsetDepth = softParams.y;
+
+  let inner0 = unpackHalf2(inst.specFxPacked.x);
+  let innerInt = inner0.x;
+  let innerSpread = inner0.y;
+  let inner1 = unpackHalf2(inst.specFxPacked.y);
+  let innerAngle = inner1.x;
+  let innerWarm = inner1.y;
+  let gradFrost = unpackHalf2(inst.specFxPacked.z);
+  let fillGradStr = gradFrost.x;
+  let glassFrost = gradFrost.y;
+  let tintOpacity = unpackHalf2(inst.specFxPacked.w);
+  let shTintMix = tintOpacity.x;
+  let opacityMul = clamp(tintOpacity.y, 0.0, 1.0);
+
+  let ptrLocal = unpackHalf2(inst.pointerFocusPacked.x);
+  let ptrMixHover = unpackHalf2(inst.pointerFocusPacked.y);
+  let ptrMix = ptrMixHover.x;
+  let hoverBoost = ptrMixHover.y;
+  let focusGeom = unpackHalf2(inst.pointerFocusPacked.z);
+  let focusGap = focusGeom.x;
+  let focusW = focusGeom.y;
+  let ambGrad = unpack4x8unorm(inst.pointerFocusPacked.w);
+  let ambRgb = ambGrad.rgb;
+  let gradStrokeStr = ambGrad.a;
+
+  let concPad = 12.0;
+  let ditherStr = 0.008;
 
   let dist = sdRoundedBox4(p, halfSize, radii, squircle);
   let eps = 0.65;
@@ -178,7 +239,7 @@ fn fs_main(inp: SurfaceVsOutput) -> @location(0) vec4<f32> {
 
   var acc = vec4<f32>(0.0, 0.0, 0.0, 0.0);
 
-  // 1) 阴影阶段（第三代三层解析阴影 ↔ 旧版死黑硬影）
+  // 1) 阴影阶段（第三代三层解析阴影 ↔ 旧版死黑硬影 + Soft UI 左上亮部阴影）
   if (legacyShadow) {
     let dLeg = sdRoundedBox4(p - shOff, halfSize, radii, squircle);
     let covLeg = 1.0 - smoothstep(-1.4, 1.4, dLeg);
@@ -203,7 +264,6 @@ fn fs_main(inp: SurfaceVsOutput) -> @location(0) vec4<f32> {
     let covContact = 0.5 * (1.0 - erf_approx(dContact / (contactSigma * 1.41421356)));
     acc = overPma(acc, mix(neutralDark, ambRgb * 0.22, shTintMix * 0.45), covContact * clamp(shStr * select(0.54, 0.24, isLight > 0.5), 0.0, 0.75));
 
-    // Soft UI (Neumorphism) 左上亮部外阴影（复用 surfaceFx.w，仅在非凹陷且开启时零分支开销）
     if (softHighlight > 0.005 && softInsetDepth <= 0.005) {
       let hiOff = -shOff * 0.85;
       let hiSigma = max(3.0, shBlur * 0.62);
@@ -235,7 +295,7 @@ fn fs_main(inp: SurfaceVsOutput) -> @location(0) vec4<f32> {
     acc = overPma(acc, focusRgb, clamp((ringMask * 0.92 + haloMask) * focusAlpha, 0.0, 1.0));
   }
 
-  // 4) Surface 本体填充 + 光标柔光 + 同心圆角子容器 + 内反光 + 1px 发丝线
+  // 4) Surface 本体填充 + 光标柔光 + 同心圆角子容器 + 内反光 + 1px 发丝线 + Soft UI 凹陷双内影
   let frameMask = 1.0 - smoothstep(-0.75, 0.75, dist);
   if (frameMask > 0.001) {
     let localUv = clamp(p / max(halfSize, vec2<f32>(1.0, 1.0)), vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0));
@@ -285,7 +345,6 @@ fn fs_main(inp: SurfaceVsOutput) -> @location(0) vec4<f32> {
       surfRgb = surfRgb + specTint * hairBand * topBias * (0.48 + 0.52 * ndl) * hairlineStr * (0.62 + hoverBoost * 0.25);
     }
 
-    // Soft UI (Neumorphism) 凹陷双内影（复用 focusRingGeom.z，单 Pass 内完成左上暗内影 + 右下亮内影）
     if (softInsetDepth > 0.005) {
       let insetSpread = max(4.0, shBlur * 0.55);
       let dInDark = sdRoundedBox4(p - vec2<f32>(insetSpread * 0.32, insetSpread * 0.32), halfSize, radii, squircle);
@@ -318,7 +377,7 @@ fn fs_main(inp: SurfaceVsOutput) -> @location(0) vec4<f32> {
   }
 
   // 6) 微噪点抖动防色带（仅作用于可见像素）
-  if (ditherStr > 0.0001 && acc.a > 0.005) {
+  if (acc.a > 0.005) {
     let grain = interleavedNoise(inp.clipPos.xy) * ditherStr * acc.a;
     acc = vec4<f32>(clamp(acc.rgb + vec3<f32>(grain), vec3<f32>(0.0), vec3<f32>(1.0)), acc.a);
   }

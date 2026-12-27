@@ -10,8 +10,8 @@ pub mod style;
 pub mod widget;
 
 pub use decorations::{
-    DecoratedWidget, EffectClassification, EffectStack, EffectTier, NodeDecorations, UiEffect,
-    WidgetDecorationsExt, classify_effects,
+    BackdropGroupPlan, DecoratedWidget, EffectClassification, EffectStack, EffectTier,
+    NodeDecorations, UiEffect, WidgetDecorationsExt, classify_effects, coalesce_backdrop_groups,
 };
 pub use legacy_bridge::{FrameMigrationRoute, classify_legacy_frame};
 pub use motion::{

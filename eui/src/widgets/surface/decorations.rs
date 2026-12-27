@@ -238,6 +238,30 @@ impl NodeDecorations {
         classify_effects(self)
     }
 
+    /// Classifies attached effects with single-leaf `GroupOpacity` zero-RT optimization:
+    /// when `is_single_leaf` is true and no `LayerBlur` / `CustomPostFx` is present,
+    /// `GroupOpacity` folds directly into `SurfaceInstance.opacity_mul` without allocating a `FilterLayer` RT.
+    pub fn classify_for_leaf(&self, is_single_leaf: bool) -> EffectClassification {
+        let mut cls = classify_effects(self);
+        if is_single_leaf
+            && cls.layer_blur_radius.is_none()
+            && cls.custom_post_fx.is_none()
+            && cls.group_opacity.is_some()
+        {
+            cls.needs_filter_layer = false;
+            if cls.highest_tier == Some(EffectTier::ClassC) && cls.border_beam.is_none() {
+                cls.highest_tier = if cls.needs_backdrop_pass {
+                    Some(EffectTier::ClassB)
+                } else if cls.has_class_a {
+                    Some(EffectTier::ClassA)
+                } else {
+                    None
+                };
+            }
+        }
+        cls
+    }
+
     /// Applies all Class A effects directly onto a 240B [`SurfaceInstance`] in-place (zero RT).
     pub fn apply_class_a_to_instance(&self, inst: &mut SurfaceInstance) {
         for fx in self.iter_effects() {
@@ -524,6 +548,173 @@ impl<W: Widget> DecoratedWidget<W> {
     pub fn contains_hit_point(&self, point: Vec2) -> bool {
         point.x >= self.bounds.min.x && point.x <= self.bounds.max.x && point.y >= self.bounds.min.y && point.y <= self.bounds.max.y
     }
+
+    /// Renders this decorated node with explicit shared backdrop snapshot control so sibling
+    /// Class B cards in a coalesced [`BackdropGroupPlan`] can share 1 `O(1)` backdrop capture.
+    pub fn render_with_shared_backdrop(
+        &self,
+        renderer: &mut Renderer,
+        emit_snapshot: bool,
+        group_id: u32,
+    ) {
+        let rect = self.bounds;
+        if rect.width() <= 0.0 || rect.height() <= 0.0 {
+            return;
+        }
+        if self.decorations.is_empty() {
+            self.inner.render(renderer);
+            return;
+        }
+
+        let cls = self.decorations.classify();
+        let mut filter_layer_id = None;
+
+        // 1) Class C: Open offscreen FilterLayer if LayerBlur is requested.
+        if let Some(radius) = cls.layer_blur_radius.filter(|&r| r > 0.0) {
+            filter_layer_id = renderer.begin_filter_layer(rect, BlurEffect::Uniform { radius });
+        }
+
+        // 2) Class B: Draw refracted / blurred backdrop base BEFORE sharp child controls & text.
+        let radii = self
+            .decorations
+            .surface
+            .map(|s| s.radii)
+            .unwrap_or(CornerRadii::ZERO);
+        let math_radii: MathCornerRadii = radii.into();
+        if let Some(backdrop) = cls.backdrop {
+            let mut fx = SurfaceEffects::default();
+            let mut tint_fill = None;
+            match backdrop {
+                UiEffect::BackdropBlur {
+                    radius,
+                    saturation,
+                    tint,
+                } => {
+                    fx.backdrop = Some(BackdropEffect::BackgroundBlur {
+                        blur: BlurEffect::Uniform { radius },
+                        saturation,
+                    });
+                    tint_fill = tint;
+                }
+                UiEffect::GlassRefraction {
+                    blur_radius,
+                    refract_strength,
+                    edge_thickness,
+                    dispersion,
+                    ..
+                } => {
+                    fx.backdrop = Some(BackdropEffect::Glass {
+                        refraction: refract_strength,
+                        depth: edge_thickness,
+                        dispersion,
+                        frost: (blur_radius / 28.0).clamp(0.0, 1.0),
+                        angle_deg: -45.0,
+                    });
+                }
+                _ => {}
+            }
+            renderer.draw_rounded_surface_with_shared_backdrop(
+                rect,
+                math_radii,
+                tint_fill,
+                None,
+                None,
+                Some(fx),
+                emit_snapshot,
+                group_id,
+            );
+        }
+
+        // 3) Class A: Single-pass analytic SDF Surface (zero RT switch).
+        if self.decorations.surface.is_some() || cls.has_class_a {
+            let base_style = self.decorations.surface.unwrap_or_default();
+            let opacity_mul = cls.group_opacity.unwrap_or(1.0);
+            let mut instance = base_style.build_instance(
+                rect,
+                1.0,
+                0.0,
+                Vec2::ZERO,
+                0.0,
+                0.0,
+                0.0,
+                opacity_mul,
+                false,
+                self.decorations.concentric_padding.unwrap_or(0.0),
+            );
+            self.decorations.apply_class_a_to_instance(&mut instance);
+            renderer.draw_surface(instance);
+        }
+
+        // 4) Render sharp child controls / text on top of backdrop & surface.
+        self.inner.render(renderer);
+
+        // 5) Close offscreen FilterLayer if opened.
+        if let Some(id) = filter_layer_id {
+            renderer.end_filter_layer(id);
+        }
+    }
+}
+
+/// Coalesced same-layer Class B backdrop snapshot plan (`O(N)` cards -> `O(1)` shared Dual Kawase pyramid).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BackdropGroupPlan {
+    pub group_id: u32,
+    /// Union bounding box expanded by `max_blur_px` for a single shared backdrop capture.
+    pub union_bounds: Rect,
+    pub max_blur_px: f32,
+    pub need_sharp_src: bool,
+    /// Indices into the input slice belonging to this shared backdrop group.
+    pub member_indices: Vec<usize>,
+}
+
+/// Coalesces sibling same-layer Class B (`BackdropBlur` / `GlassRefraction`) nodes into a single
+/// shared [`BackdropGroupPlan`] so N sibling glass cards emit 1 backdrop snapshot instead of N.
+pub fn coalesce_backdrop_groups(
+    items: &[(Rect, &NodeDecorations)],
+    group_id: u32,
+) -> Option<BackdropGroupPlan> {
+    let mut min_pt = Vec2::new(f32::INFINITY, f32::INFINITY);
+    let mut max_pt = Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY);
+    let mut max_blur = 0.0_f32;
+    let mut need_sharp_src = false;
+    let mut members = Vec::new();
+
+    for (idx, (rect, dec)) in items.iter().enumerate() {
+        let cls = dec.classify();
+        let Some(backdrop) = cls.backdrop else {
+            continue;
+        };
+        let (blur, sharp) = match backdrop {
+            UiEffect::BackdropBlur { radius, .. } => (radius.clamp(1.0, 100.0), false),
+            UiEffect::GlassRefraction {
+                blur_radius,
+                refract_strength,
+                ..
+            } => (
+                (blur_radius.clamp(4.0, 100.0) + refract_strength.clamp(0.0, 1.0) * 44.0).ceil(),
+                true,
+            ),
+            _ => continue,
+        };
+        min_pt = Vec2::new(min_pt.x.min(rect.min.x), min_pt.y.min(rect.min.y));
+        max_pt = Vec2::new(max_pt.x.max(rect.max.x), max_pt.y.max(rect.max.y));
+        max_blur = max_blur.max(blur);
+        need_sharp_src |= sharp;
+        members.push(idx);
+    }
+
+    if members.is_empty() {
+        return None;
+    }
+
+    let pad = Vec2::splat(max_blur);
+    Some(BackdropGroupPlan {
+        group_id,
+        union_bounds: Rect::from_min_max(min_pt - pad, max_pt + pad),
+        max_blur_px: max_blur,
+        need_sharp_src,
+        member_indices: members,
+    })
 }
 
 impl<W: Widget + 'static> Widget for DecoratedWidget<W> {
@@ -595,101 +786,7 @@ impl<W: Widget + 'static> Widget for DecoratedWidget<W> {
     }
 
     fn render(&self, renderer: &mut Renderer) {
-        let rect = self.bounds;
-        if rect.width() <= 0.0 || rect.height() <= 0.0 {
-            return;
-        }
-        if self.decorations.is_empty() {
-            self.inner.render(renderer);
-            return;
-        }
-
-        let cls = self.decorations.classify();
-        let mut filter_layer_id = None;
-
-        // 1) Class C: Open offscreen FilterLayer if LayerBlur is requested.
-        if let Some(radius) = cls.layer_blur_radius.filter(|&r| r > 0.0) {
-            filter_layer_id = renderer.begin_filter_layer(rect, BlurEffect::Uniform { radius });
-        }
-
-        // 2) Class B: Draw refracted / blurred backdrop base BEFORE sharp child controls & text.
-        let radii = self
-            .decorations
-            .surface
-            .map(|s| s.radii)
-            .unwrap_or(CornerRadii::ZERO);
-        let math_radii: MathCornerRadii = radii.into();
-        if let Some(backdrop) = cls.backdrop {
-            let mut fx = SurfaceEffects::default();
-            let mut tint_fill = None;
-            match backdrop {
-                UiEffect::BackdropBlur {
-                    radius,
-                    saturation,
-                    tint,
-                } => {
-                    fx.backdrop = Some(BackdropEffect::BackgroundBlur {
-                        blur: BlurEffect::Uniform { radius },
-                        saturation,
-                    });
-                    tint_fill = tint;
-                }
-                UiEffect::GlassRefraction {
-                    blur_radius,
-                    refract_strength,
-                    edge_thickness,
-                    dispersion,
-                    ..
-                } => {
-                    fx.backdrop = Some(BackdropEffect::Glass {
-                        refraction: refract_strength,
-                        depth: edge_thickness,
-                        dispersion,
-                        frost: (blur_radius / 28.0).clamp(0.0, 1.0),
-                        angle_deg: -45.0,
-                    });
-                }
-                _ => {}
-            }
-            renderer.draw_rounded_surface_with_shared_backdrop(
-                rect,
-                math_radii,
-                tint_fill,
-                None,
-                None,
-                Some(fx),
-                true,
-                self.id.as_u64_pair().0 as u32,
-            );
-        }
-
-        // 3) Class A: Single-pass analytic SDF Surface (zero RT switch).
-        if self.decorations.surface.is_some() || cls.has_class_a {
-            let base_style = self.decorations.surface.unwrap_or_default();
-            let opacity_mul = cls.group_opacity.unwrap_or(1.0);
-            let mut instance = base_style.build_instance(
-                rect,
-                1.0,
-                0.0,
-                Vec2::ZERO,
-                0.0,
-                0.0,
-                0.0,
-                opacity_mul,
-                false,
-                self.decorations.concentric_padding.unwrap_or(0.0),
-            );
-            self.decorations.apply_class_a_to_instance(&mut instance);
-            renderer.draw_surface(instance);
-        }
-
-        // 4) Render sharp child controls / text on top of backdrop & surface.
-        self.inner.render(renderer);
-
-        // 5) Close offscreen FilterLayer if opened.
-        if let Some(id) = filter_layer_id {
-            renderer.end_filter_layer(id);
-        }
+        self.render_with_shared_backdrop(renderer, true, self.id.as_u64_pair().0 as u32);
     }
 }
 
@@ -809,5 +906,49 @@ mod tests {
         assert!(decorated.contains_hit_point((b.min + b.max) * 0.5));
         // Point inside shadow expansion margin (15px below rect) MUST NOT hit-test!
         assert!(!decorated.contains_hit_point(Vec2::new(b.min.x + 4.0, b.max.y + 15.0)));
+    }
+
+    #[test]
+    fn single_leaf_group_opacity_skips_filter_layer_rt() {
+        let dec = NodeDecorations::empty()
+            .with_surface(SurfaceStyle::default())
+            .with_effect(UiEffect::GroupOpacity(0.55));
+        assert!(dec.classify().needs_filter_layer);
+        let leaf_cls = dec.classify_for_leaf(true);
+        assert!(!leaf_cls.needs_filter_layer);
+        assert_eq!(leaf_cls.group_opacity, Some(0.55));
+        assert_eq!(leaf_cls.highest_tier, Some(EffectTier::ClassA));
+    }
+
+    #[test]
+    fn coalesce_backdrop_groups_merges_sibling_glass_cards_into_one_capture() {
+        let blur_card = NodeDecorations::empty()
+            .with_surface(SurfaceStyle::default())
+            .with_effect(UiEffect::BackdropBlur {
+                radius: 16.0,
+                saturation: 1.2,
+                tint: None,
+            });
+        let glass_card = NodeDecorations::empty()
+            .with_surface(SurfaceStyle::default())
+            .with_effect(UiEffect::GlassRefraction {
+                blur_radius: 12.0,
+                refract_strength: 0.5,
+                edge_thickness: 10.0,
+                dispersion: 0.2,
+                specular_intensity: 0.8,
+            });
+        let plain_card = NodeDecorations::empty().with_surface(SurfaceStyle::default());
+
+        let items = [
+            (Rect::from_min_max(Vec2::new(10.0, 20.0), Vec2::new(110.0, 120.0)), &blur_card),
+            (Rect::from_min_max(Vec2::new(130.0, 20.0), Vec2::new(230.0, 120.0)), &plain_card),
+            (Rect::from_min_max(Vec2::new(250.0, 40.0), Vec2::new(350.0, 160.0)), &glass_card),
+        ];
+        let plan = coalesce_backdrop_groups(&items, 77).expect("should coalesce 2 Class B cards");
+        assert_eq!(plan.group_id, 77);
+        assert_eq!(plan.member_indices, vec![0, 2]);
+        assert!(plan.need_sharp_src);
+        assert!(plan.union_bounds.min.x < 10.0 && plan.union_bounds.max.x > 350.0);
     }
 }

@@ -130,6 +130,7 @@ impl UiMeshRenderer {
 
         let (pipeline_main, pipeline_external_srgb) =
             create_ui_pipelines(device, &shader, &pipeline_layout, format);
+        let surface_pipeline = crate::ui::surface::SurfacePipeline::new(device, format);
 
         let wireframe_supported = ctx
             .caps()
@@ -329,6 +330,10 @@ impl UiMeshRenderer {
             blur_pipeline: None,
             backdrop_renderer: None,
             quality_governor: AdaptiveQualityGovernor::default(),
+            surface_pipeline,
+            surface_instances: Vec::new(),
+            surface_clips: Vec::new(),
+            painter_steps: Vec::new(),
             glyph_layout,
             glyph_bind_group,
             glyph_sampler,
@@ -607,6 +612,14 @@ impl UiMeshRenderer {
         };
         ctx.queue()
             .write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniform));
+        self.surface_pipeline.write_globals(
+            ctx.queue(),
+            [self.logical_size.x, self.logical_size.y],
+            1.0,
+            0.0,
+            [self.translation.x, self.translation.y],
+            false,
+        );
         if let Some(debug) = &self.debug_wireframe {
             self.write_wireframe_uniform(ctx, &debug.fill_buffer, WIREFRAME_FILL_COLOR);
             self.write_wireframe_uniform(ctx, &debug.stroke_buffer, WIREFRAME_STROKE_COLOR);
@@ -924,6 +937,7 @@ impl UiMeshRenderer {
         if mesh.vertices.is_empty()
             && mesh.indices.is_empty()
             && mesh.glyphs.is_empty()
+            && mesh.surfaces.is_empty()
             && overlay_empty
         {
             self.post_process.clear_mesh_effects();
@@ -941,6 +955,9 @@ impl UiMeshRenderer {
             self.filter_layers.clear();
             self.backdrop_requests.clear();
             self.effect_steps.clear();
+            self.surface_instances.clear();
+            self.surface_clips.clear();
+            self.painter_steps.clear();
             self.paint_range_count = 0;
             self.mesh_upload_bytes = 0;
             self.resource_error = None;
@@ -1181,10 +1198,23 @@ impl UiMeshRenderer {
             self.filter_layers.clone_from(filter_layers);
             self.backdrop_requests.clone_from(backdrop_requests);
             self.effect_steps.clone_from(effect_steps);
+            self.surface_instances.clear();
+            self.surface_instances
+                .extend_from_slice(&compiled.surface_instances);
+            self.surface_clips.clear();
+            self.surface_clips.extend_from_slice(&compiled.surface_clips);
+            self.painter_steps.clear();
+            self.painter_steps.extend_from_slice(&compiled.painter_steps);
+            let surface_upload_bytes = self.surface_pipeline.upload_instances(
+                ctx.device(),
+                ctx.queue(),
+                &self.surface_instances,
+            );
             self.paint_range_count = compiled.paint_range_count;
             self.mesh_upload_bytes = vertex_upload_bytes
                 .saturating_add(index_upload_bytes)
-                .saturating_add(effect_upload_bytes);
+                .saturating_add(effect_upload_bytes)
+                .saturating_add(surface_upload_bytes);
             self.num_vertices = vertices.len() as u32;
             self.num_indices = indices.len() as u32;
             self.resource_error = None;

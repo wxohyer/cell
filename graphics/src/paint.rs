@@ -230,6 +230,8 @@ pub enum UiDrawKind {
     EndFilterLayer,
     /// Zero-count barrier capturing backdrop pixels (`start` = index into `backdrop_requests`).
     BackdropSnapshot,
+    /// Single-pass instanced `Surface` draws (`start..start+count` in [`UiMesh::surfaces`]).
+    Surface,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -282,6 +284,8 @@ pub struct UiMesh {
     pub filter_layers: Vec<crate::effect::UiFilterLayer>,
     /// 本帧背景快照抓取请求表（Phase 3 `BackgroundBlur` / `Glass`）。
     pub backdrop_requests: Vec<crate::effect::UiBackdropRequest>,
+    /// 本帧单 Pass Instanced `Surface` 实例列表（为空时零上传、零额外开销）。
+    pub surfaces: Vec<crate::surface_gpu::SurfaceDrawEntry>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -297,11 +301,15 @@ pub struct UiMeshCheckpoint {
     effect_params: usize,
     filter_layers: usize,
     backdrop_requests: usize,
+    surfaces: usize,
 }
 
 impl UiMesh {
     pub fn is_empty(&self) -> bool {
-        self.vertices.is_empty() && self.indices.is_empty() && self.glyphs.is_empty()
+        self.vertices.is_empty()
+            && self.indices.is_empty()
+            && self.glyphs.is_empty()
+            && self.surfaces.is_empty()
     }
 
     /// 返回所有已记录的几何区段。
@@ -327,6 +335,7 @@ impl UiMesh {
             effect_params: self.effect_params.len(),
             filter_layers: self.filter_layers.len(),
             backdrop_requests: self.backdrop_requests.len(),
+            surfaces: self.surfaces.len(),
         }
     }
 
@@ -347,6 +356,7 @@ impl UiMesh {
         self.effect_params.truncate(checkpoint.effect_params);
         self.filter_layers.truncate(checkpoint.filter_layers);
         self.backdrop_requests.truncate(checkpoint.backdrop_requests);
+        self.surfaces.truncate(checkpoint.surfaces);
     }
 
     pub fn append(&mut self, mesh: &UiMesh) {
@@ -402,9 +412,11 @@ impl UiMesh {
         let glyph_offset = self.glyphs.len() as u32;
         let filter_offset = self.filter_layers.len() as u32;
         let backdrop_offset = self.backdrop_requests.len() as u32;
+        let surface_offset = self.surfaces.len() as u32;
         self.filter_layers.extend_from_slice(&mesh.filter_layers);
         self.backdrop_requests
             .extend_from_slice(&mesh.backdrop_requests);
+        self.surfaces.extend_from_slice(&mesh.surfaces);
         self.indices
             .extend(mesh.indices.iter().map(|index| index + base));
         self.glyphs.extend_from_slice(&mesh.glyphs);
@@ -425,6 +437,12 @@ impl UiMesh {
                 UiDrawKind::Glyph,
                 glyph_offset as usize,
                 mesh.glyphs.len(),
+                force_live,
+            );
+            self.record_draw_range_with_live(
+                UiDrawKind::Surface,
+                surface_offset as usize,
+                mesh.surfaces.len(),
                 force_live,
             );
         } else {
@@ -458,6 +476,12 @@ impl UiMesh {
                             live: true,
                         });
                     }
+                    UiDrawKind::Surface => self.record_draw_range_with_live(
+                        UiDrawKind::Surface,
+                        (range.start + surface_offset) as usize,
+                        range.count as usize,
+                        force_live || range.live,
+                    ),
                 }
             }
         }
@@ -574,6 +598,29 @@ pub struct UiMeshBuilder {
 impl Default for UiMeshBuilder {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl UiMeshBuilder {
+    /// 提交一个单 Pass Instanced `Surface` 实例并按画家顺序登记绘制区间。
+    pub fn push_surface_instance(
+        &mut self,
+        instance: crate::surface_gpu::SurfaceInstance,
+        clip_rect: Option<[f32; 4]>,
+    ) {
+        let start = self.mesh.surfaces.len();
+        self.mesh
+            .surfaces
+            .push(crate::surface_gpu::SurfaceDrawEntry {
+                instance,
+                clip_rect,
+            });
+        self.mesh.record_draw_range_with_live(
+            UiDrawKind::Surface,
+            start,
+            1,
+            self.live_region_depth > 0,
+        );
     }
 }
 

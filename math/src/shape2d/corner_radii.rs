@@ -29,6 +29,22 @@ impl CornerRadii {
         Self::new(radius, radius, radius, radius)
     }
 
+    /// 构造四角相同的圆角集合（`same` 的语义别名）。
+    pub const fn uniform(radius: f32) -> Self {
+        Self::same(radius)
+    }
+
+    /// 计算嵌套子容器的同心圆角：`R_inner = max(R_outer - padding, 0)`。
+    pub fn concentric_inner(self, padding: f32) -> Self {
+        let inset = padding.max(0.0);
+        Self {
+            top_left: (self.top_left - inset).max(0.0),
+            top_right: (self.top_right - inset).max(0.0),
+            bottom_right: (self.bottom_right - inset).max(0.0),
+            bottom_left: (self.bottom_left - inset).max(0.0),
+        }
+    }
+
     pub fn with_top_left(mut self, radius: f32) -> Self {
         self.top_left = radius;
         self

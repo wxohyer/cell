@@ -178,6 +178,7 @@ pub struct EuiStudio {
     wb_panel_visible: bool,
     log_seq: u64,
     fx_state: crate::frame_effects_lab::FrameEffectsState,
+    surface_state: crate::surface_lab::SurfaceLabState,
     font_atlas: Rc<RefCell<FontAtlas>>,
     suppress_shortcut_text: bool,
     vp_active_tool: &'static str,
@@ -211,6 +212,7 @@ impl EuiStudio {
         let mut vm = default_view_model();
         let initial_fx = crate::frame_effects_lab::FrameEffectsState::default();
         initial_fx.sync_view_model(&mut vm);
+        crate::surface_lab::SurfaceLabState::default().push_to_view_model(&mut vm);
         vm.insert("stats.icon_count".into(), UiValue::Text(format!("{icon_count}")));
         let mut declarative = DeclarativeUi::with_document_and_resources_and_theme(
             document,
@@ -263,6 +265,7 @@ impl EuiStudio {
             wb_panel_visible: true,
             log_seq: 0,
             fx_state: crate::frame_effects_lab::FrameEffectsState::default(),
+            surface_state: crate::surface_lab::SurfaceLabState::default(),
             font_atlas,
             suppress_shortcut_text: false,
             vp_active_tool: "平移 Gizmo (W)",
@@ -276,6 +279,7 @@ impl EuiStudio {
             hot_reload: HotReloadWatcher::from_env(),
         };
         studio.sync_fx_stage();
+        studio.sync_surface_stage();
         studio.configure_demo_viewport();
         studio.seed_demo_logs();
         studio.sync_checkbox_group_visual();
@@ -1936,6 +1940,80 @@ impl EuiStudio {
         if let Some(fx_cmd) = command.strip_prefix("demo:fx:") {
             return self.handle_fx_command(fx_cmd);
         }
+        if let Some(sf_cmd) = command.strip_prefix("demo:surface:") {
+            return self.handle_surface_command(sf_cmd);
+        }
+        false
+    }
+
+    fn sync_surface_stage(&mut self) {
+        let state = self.surface_state.clone();
+        state.push_to_view_model(self.declarative.view_model_mut());
+
+        for (seg_id, idx) in [
+            ("surface-seg-bg", state.background.index()),
+            ("surface-seg-state", state.forced_state_index()),
+            ("surface-seg-stroke-align", state.stroke_align_index()),
+        ] {
+            if let Some(id) = self.declarative.output().id(seg_id) {
+                let _ = self
+                    .declarative
+                    .runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(id, |w| {
+                        if let Some(seg) = w.as_any_mut().downcast_mut::<eui::SegmentedControl>() {
+                            seg.set_selected_index(idx);
+                        }
+                    });
+            }
+        }
+
+        if let Some(id) = self.declarative.output().id("studio-surface-stage") {
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |w| {
+                    if let Some(stage) = w
+                        .as_any_mut()
+                        .downcast_mut::<crate::surface_lab::StudioSurfaceStage>()
+                    {
+                        stage.set_state(state);
+                    }
+                });
+        }
+    }
+
+    fn handle_surface_command(&mut self, cmd: &str) -> bool {
+        if cmd == "copy-rust" {
+            self.clipboard_pending = Some(self.surface_state.to_rust_snippet());
+            self.push_message("已复制 SurfaceStyle Rust 代码片段", MessageKind::Success);
+            return true;
+        }
+        if cmd == "copy-json" {
+            self.clipboard_pending = Some(self.surface_state.to_json_string());
+            self.push_message("已复制 SurfaceStyle JSON 配置", MessageKind::Success);
+            return true;
+        }
+        if let Some(preset) = cmd.strip_prefix("preset:") {
+            if !self.surface_state.apply_preset(preset) {
+                return false;
+            }
+            self.sync_surface_stage();
+            self.declarative.apply_bindings();
+            self.push_message(format!("已应用 Surface 预设「{preset}」"), MessageKind::Success);
+            return true;
+        }
+        if let Some(bg) = cmd.strip_prefix("bg:") {
+            let Some(parsed) = crate::surface_lab::SurfaceLabBackground::from_key(bg) else {
+                return false;
+            };
+            self.surface_state.background = parsed;
+            self.surface_state.sync_ambient_color();
+            self.sync_surface_stage();
+            self.declarative.apply_bindings();
+            return true;
+        }
         false
     }
 
@@ -2617,6 +2695,9 @@ impl EuiApplication for EuiStudio {
         let fx_seg_bb_mode_id = self.declarative.output().id("fx-seg-bb-mode");
         let fx_seg_noise_mode_id = self.declarative.output().id("fx-seg-noise-mode");
         let fx_seg_tex_kind_id = self.declarative.output().id("fx-seg-tex-kind");
+        let surface_seg_bg_id = self.declarative.output().id("surface-seg-bg");
+        let surface_seg_state_id = self.declarative.output().id("surface-seg-state");
+        let surface_seg_stroke_align_id = self.declarative.output().id("surface-seg-stroke-align");
 
         for action in &frame.actions {
             if Some(action.source) == fx_stage_id {
@@ -2657,6 +2738,29 @@ impl EuiApplication for EuiStudio {
             if action.kind == UiActionKind::SelectionChanged
                 && let UiActionValue::Selection { index, .. } = action.value
             {
+                if Some(action.source) == surface_seg_bg_id {
+                    self.surface_state.background =
+                        crate::surface_lab::SurfaceLabBackground::from_index(index);
+                    self.surface_state.sync_ambient_color();
+                    self.sync_surface_stage();
+                    self.declarative.apply_bindings();
+                    changed = true;
+                    continue;
+                }
+                if Some(action.source) == surface_seg_state_id {
+                    self.surface_state.set_forced_state_index(index);
+                    self.sync_surface_stage();
+                    self.declarative.apply_bindings();
+                    changed = true;
+                    continue;
+                }
+                if Some(action.source) == surface_seg_stroke_align_id {
+                    self.surface_state.set_stroke_align_index(index);
+                    self.sync_surface_stage();
+                    self.declarative.apply_bindings();
+                    changed = true;
+                    continue;
+                }
                 if Some(action.source) == fx_seg_view_id {
                     self.fx_state.view = if index == 1 {
                         crate::frame_effects_lab::LabView::Overview
@@ -2947,6 +3051,15 @@ impl EuiApplication for EuiStudio {
                     self.plot_tick_axes,
                     false,
                 );
+            }
+            if self.active_route == "labs/surface" {
+                let sf_dirty = {
+                    let vm = self.declarative.view_model();
+                    self.surface_state.pull_from_view_model(vm)
+                };
+                if sf_dirty {
+                    self.sync_surface_stage();
+                }
             }
             if self.active_route == "labs/frame-effects" {
                 let (fx_dirty, warning) = {

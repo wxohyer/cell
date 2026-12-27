@@ -6,6 +6,7 @@ pub mod pages;
 pub mod registry;
 pub mod shell;
 pub mod studio_widgets;
+pub mod surface_lab;
 
 #[cfg(test)]
 mod tests;

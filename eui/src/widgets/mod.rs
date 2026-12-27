@@ -105,6 +105,7 @@ pub mod segmented;
 pub mod select;
 pub mod slider;
 pub mod spinner;
+pub mod surface;
 pub mod switch;
 pub mod tab;
 pub mod tag;
@@ -244,6 +245,12 @@ pub use slider::{
     SliderTooltipVisibility,
 };
 pub use spinner::{Spinner, SpinnerSize, SpinnerStyle};
+pub use surface::{
+    CornerRadii as SurfaceCornerRadii, SpringParams, SpringValue, StrokeAlign, Surface,
+    SurfaceEffect, SurfaceFocusRing, SurfaceInnerGlow, SurfaceInteractionState,
+    SurfaceMotionPreset, SurfaceMotionState, SurfaceMotionTargets, SurfaceOuterGlow,
+    SurfaceShadow, SurfaceStroke, SurfaceStyle,
+};
 pub use switch::{Switch, SwitchEvent, SwitchSize, SwitchStyle};
 pub use tab::{TabBarVisibility, TabEvent, TabId, TabPage, TabStyle, TabView};
 pub use tag::{Tag, TagStyle, TagTone};

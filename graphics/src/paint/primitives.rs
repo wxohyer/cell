@@ -361,6 +361,10 @@ impl UiMeshBuilder {
         self.mesh.backdrop_requests.len()
     }
 
+    pub fn surface_count(&self) -> usize {
+        self.mesh.surfaces.len()
+    }
+
     /// Translates `filter_layers` and `backdrop_requests` appended after the
     /// supplied checkpoints so `LayerBlur` / `BackgroundBlur` / `Glass` bounds
     /// stay locked to their host widgets during scroll/translate passes.
@@ -602,17 +606,39 @@ impl UiMeshBuilder {
         filter_layer_start: usize,
         backdrop_request_start: usize,
     ) -> UiMesh {
+        let surface_start = self.mesh.surfaces.len();
+        self.split_since_with_effects_and_surfaces(
+            vertex_start,
+            index_start,
+            glyph_start,
+            filter_layer_start,
+            backdrop_request_start,
+            surface_start,
+        )
+    }
+
+    pub fn split_since_with_effects_and_surfaces(
+        &mut self,
+        vertex_start: usize,
+        index_start: usize,
+        glyph_start: usize,
+        filter_layer_start: usize,
+        backdrop_request_start: usize,
+        surface_start: usize,
+    ) -> UiMesh {
         debug_assert!(vertex_start <= self.mesh.vertices.len());
         debug_assert!(index_start <= self.mesh.indices.len());
         debug_assert!(glyph_start <= self.mesh.glyphs.len());
         debug_assert!(filter_layer_start <= self.mesh.filter_layers.len());
         debug_assert!(backdrop_request_start <= self.mesh.backdrop_requests.len());
+        debug_assert!(surface_start <= self.mesh.surfaces.len());
 
         let vertices = self.mesh.vertices.split_off(vertex_start);
         let mut indices = self.mesh.indices.split_off(index_start);
         let glyphs = self.mesh.glyphs.split_off(glyph_start);
         let filter_layers = self.mesh.filter_layers.split_off(filter_layer_start);
         let backdrop_requests = self.mesh.backdrop_requests.split_off(backdrop_request_start);
+        let surfaces = self.mesh.surfaces.split_off(surface_start);
         let primitive_split = {
             let index_threshold = index_start as u32;
             self.mesh
@@ -661,10 +687,11 @@ impl UiMeshBuilder {
                         });
                     }
                 }
-                UiDrawKind::Geometry | UiDrawKind::Glyph => {
+                UiDrawKind::Geometry | UiDrawKind::Glyph | UiDrawKind::Surface => {
                     let threshold = match range.kind {
                         UiDrawKind::Geometry => index_start as u32,
                         UiDrawKind::Glyph => glyph_start as u32,
+                        UiDrawKind::Surface => surface_start as u32,
                         _ => unreachable!(),
                     };
                     let offset = threshold;
@@ -706,6 +733,7 @@ impl UiMeshBuilder {
             effect_params: self.mesh.effect_params.clone(),
             filter_layers,
             backdrop_requests,
+            surfaces,
         };
         self.mesh.compact_paint_images();
         self.mesh.compact_effect_params();

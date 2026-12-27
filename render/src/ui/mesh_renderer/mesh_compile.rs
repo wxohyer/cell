@@ -16,6 +16,14 @@ pub(super) enum CompiledEffectStep {
     BackdropDraw { start: u32, end: u32 },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CompiledPainterStep {
+    /// Ordinary triangle index slice `indices[start..end]`.
+    Geometry { start: u32, end: u32 },
+    /// Contiguous instanced `Surface` slice `surface_instances[start..end]`.
+    Surface { start: u32, end: u32 },
+}
+
 #[derive(Default)]
 pub(crate) struct CompiledUiMesh {
     pub(crate) vertices: Vec<GpuVertex>,
@@ -26,6 +34,9 @@ pub(crate) struct CompiledUiMesh {
     pub(super) effect_steps: Vec<CompiledEffectStep>,
     pub(super) primitive_ranges: Vec<UiPrimitiveRange>,
     pub(super) live_index_ranges: Vec<Range<u32>>,
+    pub(super) surface_instances: Vec<cell_graphics::SurfaceInstance>,
+    pub(super) surface_clips: Vec<Option<[f32; 4]>>,
+    pub(super) painter_steps: Vec<CompiledPainterStep>,
     pub(super) paint_range_count: usize,
 }
 
@@ -40,6 +51,9 @@ impl CompiledUiMesh {
         self.effect_steps.clear();
         self.primitive_ranges.clear();
         self.live_index_ranges.clear();
+        self.surface_instances.clear();
+        self.surface_clips.clear();
+        self.painter_steps.clear();
         self.paint_range_count = 0;
     }
 
@@ -58,6 +72,9 @@ impl CompiledUiMesh {
         trim(&mut self.effect_steps, 16_384);
         trim(&mut self.primitive_ranges, 65_536);
         trim(&mut self.live_index_ranges, 4_096);
+        trim(&mut self.surface_instances, 4_096);
+        trim(&mut self.surface_clips, 4_096);
+        trim(&mut self.painter_steps, 4_096);
     }
 
     fn reserve_for(&mut self, vertices: usize, indices: usize, effect_params: usize, filter_layers: usize, backdrop_requests: usize, primitive_ranges: usize) {
@@ -345,8 +362,44 @@ fn append_compiled_ui_mesh(
                 }
                 continue;
             }
+            UiDrawKind::Surface => {
+                let s_start = out.surface_instances.len() as u32;
+                let src_start = draw.start as usize;
+                let src_end = (draw.start + draw.count) as usize;
+                if let Some(slice) = mesh.surfaces.get(src_start..src_end) {
+                    for entry in slice {
+                        out.surface_instances.push(entry.instance);
+                        out.surface_clips.push(entry.clip_rect);
+                    }
+                }
+                let s_end = out.surface_instances.len() as u32;
+                if s_end > s_start {
+                    match out.painter_steps.last_mut() {
+                        Some(CompiledPainterStep::Surface { end, .. }) if *end == s_start => {
+                            *end = s_end;
+                        }
+                        _ => out.painter_steps.push(CompiledPainterStep::Surface {
+                            start: s_start,
+                            end: s_end,
+                        }),
+                    }
+                    out.paint_range_count += 1;
+                }
+                continue;
+            }
         }
         let output_end = out.indices.len() as u32;
+        if output_end > output_start {
+            match out.painter_steps.last_mut() {
+                Some(CompiledPainterStep::Geometry { end, .. }) if *end == output_start => {
+                    *end = output_end;
+                }
+                _ => out.painter_steps.push(CompiledPainterStep::Geometry {
+                    start: output_start,
+                    end: output_end,
+                }),
+            }
+        }
         if track_steps && output_end > output_start {
             // Split geometry ranges into BackdropDraw vs ordinary Draw per triangle if any backdrop vertex is present.
             if matches!(draw.kind, UiDrawKind::Geometry) {
@@ -681,5 +734,36 @@ mod live_region_tests {
         assert!(scratch.live_index_ranges.is_empty());
         assert_eq!(scratch.vertices.capacity(), cap_v);
         assert_eq!(scratch.indices.capacity(), cap_i);
+    }
+
+    #[test]
+    fn fifty_contiguous_surfaces_batch_into_single_instanced_draw_call() {
+        let mut builder = UiMeshBuilder::new();
+        for i in 0..50 {
+            let mut inst = cell_graphics::SurfaceInstance::default();
+            let x = (i % 10) as f32 * 80.0 + 40.0;
+            let y = (i / 10) as f32 * 80.0 + 40.0;
+            inst.rect = [x, y, 64.0, 64.0];
+            inst.corner_radii = [12.0, 12.0, 12.0, 12.0];
+            inst.fill_color = [0.12, 0.14, 0.18, 1.0];
+            builder.push_surface_instance(inst, None);
+        }
+        let mesh = builder.finish();
+        let compiled = compile_ui_mesh(&mesh);
+
+        assert_eq!(compiled.surface_instances.len(), 50);
+        assert_eq!(
+            compiled.painter_steps,
+            vec![CompiledPainterStep::Surface { start: 0, end: 50 }],
+            "50 contiguous Surface instances must merge into 1 instanced draw call"
+        );
+        assert!(
+            compiled.filter_layers.is_empty(),
+            "Surface rendering must allocate 0 offscreen filter/blur RTs"
+        );
+        assert!(
+            compiled.backdrop_requests.is_empty(),
+            "Surface rendering must allocate 0 backdrop RTs"
+        );
     }
 }

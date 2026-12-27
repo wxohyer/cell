@@ -602,6 +602,29 @@ pub const ENTRIES: &[ComponentEntry] = &[
         ],
         eui_component_exports: &[],
     },
+    ComponentEntry {
+        route: "labs/surface",
+        category: CategoryId::Labs,
+        title_zh: "Surface 表面实验室",
+        title_en: "Surface",
+        status: PageStatus::Ready,
+        tab_index: Some(39),
+        summary: "新一代单 Pass 解析 SDF Surface 控件：四角超椭圆、方向性渐变描边、1px 发丝线、内外发光、第 3 代 erf() 环境色阴影与统一 Motion 弹簧",
+        aliases: &[
+            "surface",
+            "sdf",
+            "squircle",
+            "shadow",
+            "erf",
+            "glow",
+            "concentric",
+            "表面",
+            "超椭圆",
+            "阴影",
+            "同心圆角",
+        ],
+        eui_component_exports: &[],
+    },
 ];
 
 pub fn category_spec(id: CategoryId) -> &'static CategorySpec {

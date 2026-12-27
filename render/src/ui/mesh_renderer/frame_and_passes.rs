@@ -264,6 +264,7 @@ impl UiMeshRenderer {
         }
         if !self.retained_layer.enabled()
             || self.has_segmented_effects()
+            || !self.surface_instances.is_empty()
             || self.debug_mode != UiDebugMode::Normal
             || self.num_indices == 0
             || self.vertex_buffer.is_none()
@@ -944,7 +945,79 @@ impl UiMeshRenderer {
     }
 
     fn draw_main<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) -> UiWindowWork {
-        self.draw_main_range(pass, 0..self.draw_ranges.len())
+        if self.surface_instances.is_empty() {
+            return self.draw_main_range(pass, 0..self.draw_ranges.len());
+        }
+        let mut work = UiWindowWork::default();
+        for &step in &self.painter_steps {
+            match step {
+                mesh_compile::CompiledPainterStep::Geometry { start, end } => {
+                    let part = self.draw_geometry_index_slice(pass, start, end);
+                    work.repaints += part.repaints;
+                    work.composites += part.composites;
+                    work.live_draws += part.live_draws;
+                }
+                mesh_compile::CompiledPainterStep::Surface { start, end } => {
+                    self.surface_pipeline.draw_range(pass, start..end);
+                    work.repaints += 1;
+                }
+            }
+        }
+        work
+    }
+
+    fn draw_geometry_index_slice<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        start: u32,
+        end: u32,
+    ) -> UiWindowWork {
+        let mut work = UiWindowWork::default();
+        if self.num_indices == 0 || end <= start {
+            return work;
+        }
+        if let (Some(vertex), Some(index)) = (&self.vertex_buffer, &self.index_buffer) {
+            pass.set_pipeline(&self.pipeline_main);
+            pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+            pass.set_bind_group(1, &self.glyph_bind_group, &[]);
+            pass.set_bind_group(2, &self.image_bind_group, &[]);
+            pass.set_vertex_buffer(0, vertex.slice(..));
+            pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
+            for (range, image) in self.draw_ranges.iter().zip(&self.draw_images) {
+                let lo = range.start.max(start);
+                let hi = range.end.min(end);
+                if hi <= lo {
+                    continue;
+                }
+                let binding = match image {
+                    DrawImage::Atlas => &self.image_bind_group,
+                    DrawImage::Prepared(image) => &image.bind_group,
+                    DrawImage::External(id) => {
+                        let Some(binding) = self.resolve_image_bind_group(*id) else {
+                            continue;
+                        };
+                        binding
+                    }
+                };
+                let encoded = matches!(image, DrawImage::External(id)
+                    if self.resolve_image_target(*id).is_some_and(|target|
+                        target.encoding() != ExternalImageEncoding::LinearPremultiplied));
+                pass.set_pipeline(if encoded {
+                    &self.pipeline_external_srgb
+                } else {
+                    &self.pipeline_main
+                });
+                pass.set_bind_group(2, binding, &[]);
+                pass.draw_indexed(lo..hi, 0, 0..1);
+                if matches!(image, DrawImage::External(id) if self.surface_targets.get(*id).is_none())
+                {
+                    work.live_draws += 1;
+                } else {
+                    work.repaints += 1;
+                }
+            }
+        }
+        work
     }
 
     fn draw_main_range<'a>(

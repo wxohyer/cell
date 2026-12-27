@@ -68,6 +68,9 @@ pub fn register_studio_factories(registry: &mut WidgetFactoryRegistry) -> Result
     registry.register("StudioFrameEffectsStage", |_, _| {
         Ok(Box::new(crate::frame_effects_lab::StudioFrameEffectsStage::new()))
     })?;
+    registry.register("StudioSurfaceStage", |_, _| {
+        Ok(Box::new(crate::surface_lab::StudioSurfaceStage::new()))
+    })?;
     registry.register("StudioCodeBlock", |element, _| {
         let code = element.attribute("text").unwrap_or("");
         let lang = element

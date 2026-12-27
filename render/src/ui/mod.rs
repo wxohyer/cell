@@ -5,6 +5,7 @@ pub mod grid;
 pub mod mesh_renderer;
 pub mod post_process;
 pub mod retained_layer;
+pub mod surface;
 pub mod surface_cache;
 pub mod target_pool;
 pub mod vector;

@@ -50,9 +50,9 @@ fn registry_has_9_categories_unique_routes_and_30_contiguous_ready_tabs() {
         }
     }
     tabs.sort_unstable();
-    assert_eq!(tabs, (0..39).collect::<Vec<_>>(), "应精确包含 39 个连续 Tab 页");
-    assert_eq!(ready_entries().count(), 39);
-    assert_eq!(ENTRIES.len(), 39);
+    assert_eq!(tabs, (0..40).collect::<Vec<_>>(), "应精确包含 40 个连续 Tab 页");
+    assert_eq!(ready_entries().count(), 40);
+    assert_eq!(ENTRIES.len(), 40);
 
     // 验证首尾 Prev/Next 链接
     let (prev0, next0) = prev_next_ready("overview/components");
@@ -1454,4 +1454,45 @@ fn motion_selector_sits_next_to_theme_hot_switches_and_syncs_system_reduced_moti
     // 显式切到「减弱」立即热生效
     assert!(studio.set_motion_choice(MotionChoice::Reduced));
     assert_eq!(studio.declarative().theme().motion.preset, eui::MotionPreset::Reduced);
+}
+
+#[test]
+fn surface_lab_route_and_controls_work() {
+    use crate::surface_lab::{StudioSurfaceStage, SurfaceLabBackground, SurfaceLabState};
+
+    let mut studio = EuiStudio::new();
+    assert!(
+        studio.navigate_to_route("labs/surface"),
+        "labs/surface must be registered and navigable"
+    );
+
+    let stage_id = studio
+        .declarative()
+        .output()
+        .id("studio-surface-stage")
+        .expect("studio-surface-stage widget must exist");
+    let has_stage = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(stage_id, |w| {
+            w.as_any().downcast_ref::<StudioSurfaceStage>().is_some()
+        })
+        .unwrap_or(false);
+    assert!(has_stage, "studio-surface-stage must downcast to StudioSurfaceStage");
+
+    // Verify all 5 scientific backgrounds and preset/export helpers
+    let mut state = SurfaceLabState::default();
+    assert_eq!(SurfaceLabBackground::ALL.len(), 5);
+    for bg in SurfaceLabBackground::ALL {
+        state.background = bg;
+        state.sync_ambient_color();
+        assert_eq!(state.style.shadow.ambient_rgb, bg.ambient_shadow_rgb());
+    }
+    assert!(state.apply_preset("warm_paper"));
+    assert_eq!(state.background, SurfaceLabBackground::WarmPaper);
+    assert!(state.apply_preset("neon_focus"));
+    assert_eq!(state.background, SurfaceLabBackground::SoftAurora);
+    assert!(state.to_rust_snippet().contains("SurfaceStyle"));
+    assert!(state.to_json_string().contains("\"radii\""));
 }

@@ -49,6 +49,7 @@ const PAGE_INCLUDES: &[(&str, &str)] = &[
     ("pages/form_richtext.eui.xml", include_str!("../ui/pages/form_richtext.eui.xml")),
     ("pages/list_tree.eui.xml", include_str!("../ui/pages/list_tree.eui.xml")),
     ("pages/overlays_more.eui.xml", include_str!("../ui/pages/overlays_more.eui.xml")),
+    ("pages/surface.eui.xml", include_str!("../ui/pages/surface.eui.xml")),
 ];
 
 /// 返回内置图标包中的图标总数（供运行时批量切换预览尺寸等使用）。

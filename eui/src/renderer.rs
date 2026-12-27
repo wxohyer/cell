@@ -174,6 +174,7 @@ pub struct RenderCapture {
     glyph_start: usize,
     filter_layer_start: usize,
     backdrop_request_start: usize,
+    surface_start: usize,
 }
 
 struct SurfaceReplacements {
@@ -199,6 +200,7 @@ impl RenderCapture {
             glyph_start: self.glyph_start - origin.glyph_start,
             filter_layer_start: self.filter_layer_start - origin.filter_layer_start,
             backdrop_request_start: self.backdrop_request_start - origin.backdrop_request_start,
+            surface_start: self.surface_start - origin.surface_start,
         }
     }
 }

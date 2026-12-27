@@ -433,17 +433,19 @@ impl<'a> Renderer<'a> {
             glyph_start: self.builder.glyph_count(),
             filter_layer_start: self.builder.filter_layer_count(),
             backdrop_request_start: self.builder.backdrop_request_count(),
+            surface_start: self.builder.surface_count(),
         }
     }
 
     /// 从本构建器移出捕获起点后的几何，并按当前图集版本完成采样坐标。
     pub fn end_capture(&mut self, capture: RenderCapture) -> UiMesh {
-        let mesh = self.builder.split_since_with_effects(
+        let mesh = self.builder.split_since_with_effects_and_surfaces(
             capture.vertex_start,
             capture.index_start,
             capture.glyph_start,
             capture.filter_layer_start,
             capture.backdrop_request_start,
+            capture.surface_start,
         );
         if self.font_error().is_some() {
             return self.rejected_capture();
@@ -857,10 +859,33 @@ impl<'a> Renderer<'a> {
         for request in &mut translated.backdrop_requests {
             *request = request.translate(delta);
         }
+        for entry in &mut translated.surfaces {
+            entry.instance.translate(delta.x, delta.y);
+            let translated_c = match entry.clip_rect {
+                Some([min_x, min_y, max_x, max_y]) => {
+                    translated_clip(Vec2::new(min_x, min_y), Vec2::new(max_x, max_y))?
+                }
+                None => destination,
+            };
+            entry.clip_rect = Some([
+                translated_c.min.x,
+                translated_c.min.y,
+                translated_c.max.x,
+                translated_c.max.y,
+            ]);
+        }
         rebase_mesh(&mut translated, font, images)?;
         sampling::into_build_coordinates(&mut translated, font);
         self.builder.append_mesh(&translated);
         Ok(())
+    }
+
+    /// 提交一个单 Pass Instanced `Surface` 实例，自动继承当前裁剪栈。
+    pub fn draw_surface(&mut self, instance: cell_graphics::SurfaceInstance) {
+        let clip_rect = self
+            .current_clip()
+            .map(|r| [r.min.x, r.min.y, r.max.x, r.max.y]);
+        self.builder.push_surface_instance(instance, clip_rect);
     }
 
     /// 查询图片信息，供控件获取 UV 与尺寸。

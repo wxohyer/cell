@@ -1597,9 +1597,6 @@ fn contains(rect: Rect, p: Vec2) -> bool {
         && p.y >= rect.min.y
         && p.y <= rect.max.y
 }
-fn lerp_vec2(a: Vec2, b: Vec2, t: f32) -> Vec2 {
-    a + (b - a) * t
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 /// 单个分段在某状态下的视觉参数。

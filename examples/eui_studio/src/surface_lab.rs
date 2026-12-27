@@ -12,7 +12,7 @@ use std::{any::Any, collections::BTreeMap, sync::Arc};
 
 use eui::{
     EventContext, HitTestBehavior, LayoutConstraints, MotionPreset, MotionTheme, PointerButton,
-    PointerEventKind, Renderer, StrokeAlign, StrokeStyle, Surface, SurfaceCornerRadii, SurfaceInteractionState,
+    PointerEvent, PointerEventKind, Renderer, StrokeAlign, StrokeStyle, Surface, SurfaceCornerRadii, SurfaceInteractionState,
     SurfaceStyle, Theme, UiEvent, UiEventKind, UiValue, Widget, WidgetId, WidgetInvalidation,
     WidgetPolicy,
 };
@@ -852,6 +852,8 @@ pub struct StudioSurfaceStage {
     dragging: bool,
     drag_start_pointer: Vec2,
     drag_start_offset: Vec2,
+    surface_hovered: bool,
+    surface_pressed: bool,
     dirty: bool,
 }
 
@@ -874,6 +876,8 @@ impl StudioSurfaceStage {
             dragging: false,
             drag_start_pointer: Vec2::ZERO,
             drag_start_offset: Vec2::ZERO,
+            surface_hovered: false,
+            surface_pressed: false,
             dirty: true,
         }
     }
@@ -1167,42 +1171,116 @@ impl Widget for StudioSurfaceStage {
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        let contains = |r: Rect, pt: Vec2| {
+            pt.x >= r.min.x && pt.x <= r.max.x && pt.y >= r.min.y && pt.y <= r.max.y
+        };
+        let surface_id = self.surface.id();
+        let make_ptr_event = |p: &PointerEvent, kind: PointerEventKind| UiEvent {
+            kind: UiEventKind::Pointer(PointerEvent {
+                kind,
+                button: p.button,
+                position: p.position,
+                pressed: p.pressed,
+                modifiers: p.modifiers,
+            }),
+            target: surface_id,
+        };
+
         match &event.kind {
             UiEventKind::Frame { .. } => {
                 self.motion_theme = ctx.motion_theme();
+                self.surface.handle_event(ctx, event);
             }
-            UiEventKind::Pointer(p) => match p.kind {
-                PointerEventKind::Down if p.button == PointerButton::Primary => {
-                    let sb = self.surface.bounds();
-                    if p.position.x >= sb.min.x && p.position.x <= sb.max.x && p.position.y >= sb.min.y && p.position.y <= sb.max.y {
-                        self.dragging = true;
-                        self.drag_start_pointer = p.position;
-                        self.drag_start_offset = self.drag_offset;
+            UiEventKind::Pointer(p) => {
+                let in_surface = contains(self.surface.bounds(), p.position);
+                match p.kind {
+                    PointerEventKind::Enter => {
+                        if in_surface && !self.surface_hovered {
+                            self.surface_hovered = true;
+                            let enter_ev = make_ptr_event(p, PointerEventKind::Enter);
+                            self.surface.handle_event(ctx, &enter_ev);
+                        }
                     }
-                }
-                PointerEventKind::Down if p.button == PointerButton::Secondary => {
-                    if p.position.x >= self.bounds.min.x && p.position.x <= self.bounds.max.x && p.position.y >= self.bounds.min.y && p.position.y <= self.bounds.max.y {
-                        self.recenter();
-                        ctx.request_paint();
+                    PointerEventKind::Move => {
+                        if self.dragging {
+                            self.drag_offset =
+                                self.drag_start_offset + (p.position - self.drag_start_pointer);
+                            self.layout_centered_surface();
+                            self.dirty = true;
+                            ctx.request_paint();
+                            let move_ev = make_ptr_event(p, PointerEventKind::Move);
+                            self.surface.handle_event(ctx, &move_ev);
+                        } else if in_surface {
+                            if !self.surface_hovered {
+                                self.surface_hovered = true;
+                                let enter_ev = make_ptr_event(p, PointerEventKind::Enter);
+                                self.surface.handle_event(ctx, &enter_ev);
+                            }
+                            let move_ev = make_ptr_event(p, PointerEventKind::Move);
+                            self.surface.handle_event(ctx, &move_ev);
+                        } else if self.surface_hovered {
+                            self.surface_hovered = false;
+                            let leave_ev = make_ptr_event(p, PointerEventKind::Leave);
+                            self.surface.handle_event(ctx, &leave_ev);
+                        }
                     }
-                }
-                PointerEventKind::Move => {
-                    if self.dragging {
-                        self.drag_offset =
-                            self.drag_start_offset + (p.position - self.drag_start_pointer);
-                        self.layout_centered_surface();
-                        self.dirty = true;
-                        ctx.request_paint();
+                    PointerEventKind::Leave => {
+                        if self.surface_hovered {
+                            self.surface_hovered = false;
+                            let leave_ev = make_ptr_event(p, PointerEventKind::Leave);
+                            self.surface.handle_event(ctx, &leave_ev);
+                        }
                     }
+                    PointerEventKind::Down if p.button == PointerButton::Primary => {
+                        if in_surface {
+                            self.dragging = true;
+                            self.surface_pressed = true;
+                            self.drag_start_pointer = p.position;
+                            self.drag_start_offset = self.drag_offset;
+                            if !self.surface_hovered {
+                                self.surface_hovered = true;
+                                let enter_ev = make_ptr_event(p, PointerEventKind::Enter);
+                                self.surface.handle_event(ctx, &enter_ev);
+                            }
+                            let down_ev = make_ptr_event(p, PointerEventKind::Down);
+                            self.surface.handle_event(ctx, &down_ev);
+                        }
+                    }
+                    PointerEventKind::Down if p.button == PointerButton::Secondary => {
+                        if contains(self.bounds, p.position) {
+                            self.recenter();
+                            ctx.request_paint();
+                        }
+                    }
+                    PointerEventKind::Up if p.button == PointerButton::Primary => {
+                        if self.dragging || self.surface_pressed {
+                            self.dragging = false;
+                            self.surface_pressed = false;
+                            let up_ev = make_ptr_event(p, PointerEventKind::Up);
+                            self.surface.handle_event(ctx, &up_ev);
+                            if !in_surface && self.surface_hovered {
+                                self.surface_hovered = false;
+                                let leave_ev = make_ptr_event(p, PointerEventKind::Leave);
+                                self.surface.handle_event(ctx, &leave_ev);
+                            }
+                        }
+                    }
+                    PointerEventKind::Cancel => {
+                        self.dragging = false;
+                        if self.surface_pressed || self.surface_hovered {
+                            self.surface_pressed = false;
+                            self.surface_hovered = false;
+                            let cancel_ev = make_ptr_event(p, PointerEventKind::Cancel);
+                            self.surface.handle_event(ctx, &cancel_ev);
+                        }
+                    }
+                    _ => {}
                 }
-                PointerEventKind::Up => {
-                    self.dragging = false;
-                }
-                _ => {}
-            },
-            _ => {}
+            }
+            _ => {
+                self.surface.handle_event(ctx, event);
+            }
         }
-        self.surface.handle_event(ctx, event);
         if self.surface.invalidation().needs_paint() {
             self.dirty = true;
             ctx.request_paint();

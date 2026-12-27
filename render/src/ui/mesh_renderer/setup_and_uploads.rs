@@ -1029,10 +1029,14 @@ impl UiMeshRenderer {
             let steps_changed = *effect_steps != self.effect_steps
                 || *filter_layers != self.filter_layers
                 || *backdrop_requests != self.backdrop_requests;
+            let surfaces_changed = compiled.surface_instances != self.surface_instances
+                || compiled.surface_clips != self.surface_clips
+                || compiled.painter_steps != self.painter_steps;
             if *vertices == self.uploaded_vertices
                 && *indices == self.uploaded_indices
                 && !effects_changed
                 && !steps_changed
+                && !surfaces_changed
             {
                 // An empty frame disables drawing without discarding resident buffers. Restoring
                 // those same bytes must restore their active counts even though no upload is needed.

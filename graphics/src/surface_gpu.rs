@@ -1,7 +1,11 @@
-//! Single-pass instanced `Surface` GPU data structures.
+//! Single-pass instanced `Surface` GPU data structures & 96B Compact / DrawCmd IR.
 //!
-//! Strictly 16-byte aligned `#[repr(C)]` layouts matching `surface.wgsl`
-//! (`SurfaceGlobals`: 32B, `SurfaceInstance`: 240B = 15 × `[f32; 4]`).
+//! - `SurfaceGlobals`: 32B (`2 × [f32; 4]`) matching `surface.wgsl`.
+//! - `SurfaceInstance`: 240B (`15 × [f32; 4]`) full-precision authoring/live instance.
+//! - `SurfaceInstanceCompact`: 96B (`6 × 16B`, `#[repr(C, align(16))]`) packed GPU stream
+//!   (-60% vertex/storage bandwidth via IEEE-754 `f16x2` + premultiplied `RGBA8` packing).
+//! - `SurfaceDrawCmd`: planner IR separating Class A (`Surface`), Class B (`BackdropCapture`/
+//!   `BackdropComposite`), and Class C (`BeginFilterLayer`/`EndFilterLayer`/`BorderBeamOverlay`).
 
 use bytemuck::{Pod, Zeroable};
 
@@ -18,7 +22,7 @@ pub struct SurfaceGlobals {
 const _: () = assert!(std::mem::size_of::<SurfaceGlobals>() == 32);
 const _: () = assert!(std::mem::size_of::<SurfaceGlobals>() % 16 == 0);
 
-/// One instanced `Surface` primitive submitted via `VertexStepMode::Instance` (240 bytes = 15 × 16B).
+/// One instanced `Surface` primitive submitted via storage buffer (240 bytes = 15 × 16B).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct SurfaceInstance {
@@ -40,7 +44,7 @@ pub struct SurfaceInstance {
     pub edge_cfg: [f32; 4],
     /// `@128`: `(shadow_offset_x, shadow_offset_y, blur_radius, strength)`.
     pub shadow_offset: [f32; 4],
-    /// `@144`: `(ambient_tint_mix, fill_grad_strength, dither_strength, _pad0)`.
+    /// `@144`: `(ambient_tint_mix, fill_grad_strength, dither_strength, soft_ui_highlight_strength)`.
     pub surface_fx: [f32; 4],
     /// `@160`: `(ambient_r, ambient_g, ambient_b, is_light_theme)`.
     pub bg_ambient: [f32; 4],
@@ -50,7 +54,7 @@ pub struct SurfaceInstance {
     pub pointer_cfg: [f32; 4],
     /// `@208`: `(focus_r, focus_g, focus_b, focus_ring_alpha)`.
     pub focus_ring_cfg: [f32; 4],
-    /// `@224`: `(focus_gap_px, focus_width_px, _pad1, _pad2)`.
+    /// `@224`: `(focus_gap_px, focus_width_px, soft_ui_inset_depth, _pad2)`.
     pub focus_ring_geom: [f32; 4],
 }
 
@@ -91,6 +95,271 @@ impl SurfaceInstance {
         self.rect[0] += delta_x;
         self.rect[1] += delta_y;
     }
+
+    /// Packs this 240B instance into a 96B [`SurfaceInstanceCompact`] (-60% bandwidth).
+    pub fn to_compact(&self, clip_idx: u16) -> SurfaceInstanceCompact {
+        SurfaceInstanceCompact::from_instance(self, clip_idx)
+    }
+}
+
+/// Pure-Rust IEEE-754 binary32 -> binary16 conversion (round-to-nearest-even, zero external deps).
+#[inline]
+pub fn f32_to_f16(value: f32) -> u16 {
+    let bits = value.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let exp = ((bits >> 23) & 0xFF) as i32;
+    let mant = bits & 0x007F_FFFF;
+
+    if exp == 0xFF {
+        // Inf or NaN
+        return if mant == 0 {
+            sign | 0x7C00
+        } else {
+            sign | 0x7C00 | ((mant >> 13) as u16).max(1)
+        };
+    }
+
+    let half_exp = exp - 127 + 15;
+    if half_exp >= 31 {
+        // Overflow -> clamp to max finite f16 (65504.0) to avoid NaN/Inf in shaders
+        return sign | 0x7BFF;
+    }
+    if half_exp <= 0 {
+        if half_exp < -10 {
+            return sign;
+        }
+        // Subnormal
+        let full_mant = (mant | 0x0080_0000) >> (1 - half_exp);
+        let rounded = (full_mant + 0x0000_1000) >> 13;
+        return sign | (rounded as u16);
+    }
+
+    let rounded_mant = mant + 0x0000_1000;
+    if (rounded_mant & 0x0080_0000) != 0 {
+        // Mantissa overflowed into exponent
+        let next_exp = half_exp + 1;
+        if next_exp >= 31 {
+            return sign | 0x7BFF;
+        }
+        return sign | ((next_exp as u16) << 10);
+    }
+    sign | ((half_exp as u16) << 10) | ((rounded_mant >> 13) as u16)
+}
+
+/// Pure-Rust IEEE-754 binary16 -> binary32 conversion (for CPU-side decode / roundtrip tests).
+#[inline]
+pub fn f16_to_f32(half: u16) -> f32 {
+    let sign = ((half & 0x8000) as u32) << 16;
+    let exp = ((half >> 10) & 0x1F) as u32;
+    let mant = (half & 0x03FF) as u32;
+
+    let bits = if exp == 0 {
+        if mant == 0 {
+            sign
+        } else {
+            // Subnormal
+            let mut m = mant;
+            let mut e: i32 = -14;
+            while (m & 0x0400) == 0 {
+                m <<= 1;
+                e -= 1;
+            }
+            m &= 0x03FF;
+            sign | (((e + 127) as u32) << 23) | (m << 13)
+        }
+    } else if exp == 31 {
+        sign | 0x7F80_0000 | (mant << 13)
+    } else {
+        sign | ((exp + 112) << 23) | (mant << 13)
+    };
+    f32::from_bits(bits)
+}
+
+/// Packs two `f32` values into WGSL `pack2x16float`-compatible `u32` (`a` in low 16 bits, `b` in high 16 bits).
+#[inline]
+pub fn pack_f16x2(a: f32, b: f32) -> u32 {
+    (f32_to_f16(a) as u32) | ((f32_to_f16(b) as u32) << 16)
+}
+
+/// Unpacks a WGSL `unpack2x16float`-compatible `u32` into `[a, b]`.
+#[inline]
+pub fn unpack_f16x2(packed: u32) -> [f32; 2] {
+    [
+        f16_to_f32((packed & 0xFFFF) as u16),
+        f16_to_f32(((packed >> 16) & 0xFFFF) as u16),
+    ]
+}
+
+/// Packs straight-alpha `[r, g, b, a]` in `0..=1` into premultiplied `RGBA8` (`u32`, little-endian R in low byte).
+#[inline]
+pub fn pack_rgba8_premul(rgba: [f32; 4]) -> u32 {
+    let a = rgba[3].clamp(0.0, 1.0);
+    let r = (rgba[0].clamp(0.0, 1.0) * a * 255.0).round() as u32;
+    let g = (rgba[1].clamp(0.0, 1.0) * a * 255.0).round() as u32;
+    let b = (rgba[2].clamp(0.0, 1.0) * a * 255.0).round() as u32;
+    let au = (a * 255.0).round() as u32;
+    (r & 0xFF) | ((g & 0xFF) << 8) | ((b & 0xFF) << 16) | ((au & 0xFF) << 24)
+}
+
+/// Packs unorm `[x, y, z, w]` in `0..=1` into `RGBA8` without premultiplication.
+#[inline]
+pub fn pack_rgba8_unorm(xyzw: [f32; 4]) -> u32 {
+    let x = (xyzw[0].clamp(0.0, 1.0) * 255.0).round() as u32;
+    let y = (xyzw[1].clamp(0.0, 1.0) * 255.0).round() as u32;
+    let z = (xyzw[2].clamp(0.0, 1.0) * 255.0).round() as u32;
+    let w = (xyzw[3].clamp(0.0, 1.0) * 255.0).round() as u32;
+    (x & 0xFF) | ((y & 0xFF) << 8) | ((z & 0xFF) << 16) | ((w & 0xFF) << 24)
+}
+
+/// Compact 96-byte (`6 × 16B`) GPU instance for high-density `Surface` batching (-60% bandwidth vs 240B).
+///
+/// Layout invariants:
+/// - `rect` stays full `f32` (`@0..16`) so 4K/8K Retina viewports never suffer `f16` sub-pixel jitter.
+/// - `clip_idx` (`u16`) indexes a shared per-pass clip-rect table so Surfaces inside different
+///   scroll containers can remain in a single instanced draw call without scissor-split breaks.
+/// - `flags` bitmask in `radii_squircle_clip[3] >> 16`:
+///   - bit 0..1: `stroke_align` (`0 = Inside`, `1 = Center`, `2 = Outside`)
+///   - bit 2: `legacy_shadow_mode`
+///   - bit 3: `is_light_theme`
+///   - bit 4: `concentric_enabled`
+#[repr(C, align(16))]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct SurfaceInstanceCompact {
+    /// `@0..16`: `(center_x_px, center_y_px, half_w_px, half_h_px)` in full `f32`.
+    pub rect: [f32; 4],
+    /// `@16..32`: `[f16x2(tl, tr), f16x2(br, bl), f16x2(squircle, stroke_w), clip_idx | (flags << 16)]`.
+    pub radii_squircle_clip: [u32; 4],
+    /// `@32..48`: `[fill_rgba8_premul, stroke_rgba8_premul, glow_rgba8_unorm, focus_rgba8_unorm]`.
+    pub colors_packed: [u32; 4],
+    /// `@48..64`: `[f16x2(sh_off_x, sh_off_y), f16x2(sh_blur, sh_str), f16x2(glow_rad, hairline_str), f16x2(soft_highlight, inset_depth)]`.
+    pub shadow_glow_packed: [u32; 4],
+    /// `@64..80`: `[f16x2(inner_int, inner_spread), f16x2(inner_angle, inner_warm), f16x2(fill_grad, glass_frost), f16x2(amb_tint_mix, opacity_mul)]`.
+    pub spec_fx_packed: [u32; 4],
+    /// `@80..96`: `[f16x2(ptr_x, ptr_y), f16x2(ptr_mix, hover_boost), f16x2(focus_gap, focus_w), rgba8(ambient_r, ambient_g, ambient_b, grad_stroke_str)]`.
+    pub pointer_focus_packed: [u32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<SurfaceInstanceCompact>() == 96);
+const _: () = assert!(std::mem::align_of::<SurfaceInstanceCompact>() == 16);
+
+impl SurfaceInstanceCompact {
+    pub const FLAG_LEGACY_SHADOW: u16 = 1 << 2;
+    pub const FLAG_LIGHT_THEME: u16 = 1 << 3;
+    pub const FLAG_CONCENTRIC: u16 = 1 << 4;
+
+    /// Compacts a 240B [`SurfaceInstance`] into 96B with an explicit `clip_idx` (`0` = unclipped).
+    pub fn from_instance(inst: &SurfaceInstance, clip_idx: u16) -> Self {
+        let stroke_align_bits = (inst.shape_cfg[2].round().clamp(0.0, 2.0) as u16) & 0x03;
+        let mut flags = stroke_align_bits;
+        if inst.shape_cfg[3] > 0.5 {
+            flags |= Self::FLAG_LEGACY_SHADOW;
+        }
+        if inst.bg_ambient[3] > 0.5 {
+            flags |= Self::FLAG_LIGHT_THEME;
+        }
+        if inst.concentric_cfg[0] > 0.5 {
+            flags |= Self::FLAG_CONCENTRIC;
+        }
+
+        Self {
+            rect: inst.rect,
+            radii_squircle_clip: [
+                pack_f16x2(inst.corner_radii[0], inst.corner_radii[1]),
+                pack_f16x2(inst.corner_radii[2], inst.corner_radii[3]),
+                pack_f16x2(inst.shape_cfg[0], inst.shape_cfg[1]),
+                (clip_idx as u32) | ((flags as u32) << 16),
+            ],
+            colors_packed: [
+                pack_rgba8_premul(inst.fill_color),
+                pack_rgba8_premul(inst.stroke_color),
+                pack_rgba8_unorm([
+                    inst.outer_glow[0],
+                    inst.outer_glow[1],
+                    inst.outer_glow[2],
+                    (inst.outer_glow[3] / 1.5).clamp(0.0, 1.0),
+                ]),
+                pack_rgba8_unorm(inst.focus_ring_cfg),
+            ],
+            shadow_glow_packed: [
+                pack_f16x2(inst.shadow_offset[0], inst.shadow_offset[1]),
+                pack_f16x2(inst.shadow_offset[2], inst.shadow_offset[3]),
+                pack_f16x2(inst.edge_cfg[0], inst.edge_cfg[1]),
+                pack_f16x2(inst.surface_fx[3], inst.focus_ring_geom[2]),
+            ],
+            spec_fx_packed: [
+                pack_f16x2(inst.inner_spec[0], inst.inner_spec[1]),
+                pack_f16x2(inst.inner_spec[2], inst.inner_spec[3]),
+                pack_f16x2(inst.surface_fx[1], inst.edge_cfg[3]),
+                pack_f16x2(inst.surface_fx[0], inst.concentric_cfg[3]),
+            ],
+            pointer_focus_packed: [
+                pack_f16x2(inst.pointer_cfg[0], inst.pointer_cfg[1]),
+                pack_f16x2(inst.pointer_cfg[2], inst.pointer_cfg[3]),
+                pack_f16x2(inst.focus_ring_geom[0], inst.focus_ring_geom[1]),
+                pack_rgba8_unorm([
+                    inst.bg_ambient[0],
+                    inst.bg_ambient[1],
+                    inst.bg_ambient[2],
+                    inst.edge_cfg[2],
+                ]),
+            ],
+        }
+    }
+
+    #[inline]
+    pub const fn clip_idx(&self) -> u16 {
+        (self.radii_squircle_clip[3] & 0xFFFF) as u16
+    }
+
+    #[inline]
+    pub const fn flags(&self) -> u16 {
+        ((self.radii_squircle_clip[3] >> 16) & 0xFFFF) as u16
+    }
+}
+
+/// Three-tier render planner IR separating zero-RT Class A surfaces from Class B backdrop and Class C post-fx passes.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum SurfaceDrawCmd {
+    /// Class A: Single-pass analytic SDF surface (zero RT switch, instanced batchable).
+    Surface {
+        instance_index: u32,
+        clip_idx: u16,
+    },
+    /// Class B (phase 1): Capture local backdrop region into shared 1/2 -> 1/4 Dual Kawase pyramid.
+    BackdropCapture {
+        group_id: u32,
+        bounds: [f32; 4],
+        max_blur_px: f32,
+        need_sharp_src: bool,
+    },
+    /// Class B (phase 2): Composite backdrop blur or glass refraction base BEFORE sharp children/text.
+    BackdropComposite {
+        group_id: u32,
+        rect: [f32; 4],
+        radii: [f32; 4],
+        is_glass: bool,
+    },
+    /// Class C (open): Begin offscreen `FilterLayer` for subtree `LayerBlur` / `GroupOpacity` / custom post-fx.
+    BeginFilterLayer {
+        layer_id: u32,
+        bounds: [f32; 4],
+        blur_radius: f32,
+        opacity: f32,
+    },
+    /// Class C (close): Composite offscreen `FilterLayer` back to main pass.
+    EndFilterLayer {
+        layer_id: u32,
+    },
+    /// Class C (sparse overlay): Animated border beam rendered in a dedicated sparse overlay batch.
+    BorderBeamOverlay {
+        rect: [f32; 4],
+        radii: [f32; 4],
+        color_from_rgba8: u32,
+        color_to_rgba8: u32,
+        width_px: f32,
+        speed_rps: f32,
+        tail_ratio: f32,
+    },
 }
 
 /// Optional scissor clip rect paired with each [`SurfaceInstance`] in [`crate::UiMesh`]
@@ -110,10 +379,55 @@ mod tests {
     fn surface_gpu_layouts_are_strictly_aligned() {
         assert_eq!(std::mem::size_of::<SurfaceGlobals>(), 32);
         assert_eq!(std::mem::size_of::<SurfaceInstance>(), 240);
+        assert_eq!(std::mem::size_of::<SurfaceInstanceCompact>(), 96);
+        assert_eq!(std::mem::align_of::<SurfaceInstanceCompact>(), 16);
         assert_eq!(std::mem::size_of::<SurfaceGlobals>() % 16, 0);
         assert_eq!(std::mem::size_of::<SurfaceInstance>() % 16, 0);
         assert_eq!(std::mem::align_of::<SurfaceInstance>() % 4, 0);
         assert_eq!(bytemuck::bytes_of(&SurfaceGlobals::zeroed()).len(), 32);
         assert_eq!(bytemuck::bytes_of(&SurfaceInstance::zeroed()).len(), 240);
+        assert_eq!(
+            bytemuck::bytes_of(&SurfaceInstanceCompact::zeroed()).len(),
+            96
+        );
+    }
+
+    #[test]
+    fn f16_pack_unpack_roundtrips_ui_parameter_ranges() {
+        let samples = [0.0_f32, -0.0, 0.5, 1.0, -1.0, 12.5, 24.0, 64.0, 245.0, -32.25];
+        for &v in &samples {
+            let decoded = f16_to_f32(f32_to_f16(v));
+            assert!(
+                (decoded - v).abs() <= 0.15,
+                "f16 roundtrip drift too large for {v}: got {decoded}"
+            );
+        }
+        let packed = pack_f16x2(18.0, 0.45);
+        let [a, b] = unpack_f16x2(packed);
+        assert!((a - 18.0).abs() < 0.01);
+        assert!((b - 0.45).abs() < 0.002);
+    }
+
+    #[test]
+    fn compact_instance_preserves_rect_clip_and_flags() {
+        let mut inst = SurfaceInstance::zeroed();
+        inst.rect = [1234.5, 678.25, 320.0, 180.0];
+        inst.corner_radii = [16.0, 16.0, 8.0, 8.0];
+        inst.shape_cfg = [0.6, 1.5, 2.0, 1.0];
+        inst.bg_ambient = [0.2, 0.3, 0.4, 1.0];
+        inst.concentric_cfg = [1.0, 12.0, 1.0, 0.85];
+        inst.surface_fx = [0.5, 0.4, 0.008, 0.75];
+        inst.focus_ring_geom = [4.5, 2.4, 0.65, 0.0];
+
+        let compact = inst.to_compact(42);
+        assert_eq!(compact.rect, inst.rect);
+        assert_eq!(compact.clip_idx(), 42);
+        assert_eq!(compact.flags() & 0x03, 2);
+        assert_ne!(compact.flags() & SurfaceInstanceCompact::FLAG_LEGACY_SHADOW, 0);
+        assert_ne!(compact.flags() & SurfaceInstanceCompact::FLAG_LIGHT_THEME, 0);
+        assert_ne!(compact.flags() & SurfaceInstanceCompact::FLAG_CONCENTRIC, 0);
+        let [soft_hi, inset_d] = unpack_f16x2(compact.shadow_glow_packed[3]);
+        assert!((soft_hi - 0.75).abs() < 0.01);
+        assert!((inset_d - 0.65).abs() < 0.01);
     }
 }

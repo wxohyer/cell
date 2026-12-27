@@ -1,11 +1,19 @@
 //! Single-pass analytic SDF `Surface` widget module.
 //!
-//! Coexists non-destructively alongside legacy `Frame` and `Button`.
+//! Coexists non-destructively alongside legacy `Frame` and `Button`, with L3 sparse
+//! `NodeDecorations`, three-tier `UiEffect` classification, and `Frame` 3-tier migration bridge.
 
+pub mod decorations;
+pub mod legacy_bridge;
 pub mod motion;
 pub mod style;
 pub mod widget;
 
+pub use decorations::{
+    DecoratedWidget, EffectClassification, EffectStack, EffectTier, NodeDecorations, UiEffect,
+    WidgetDecorationsExt, classify_effects,
+};
+pub use legacy_bridge::{FrameMigrationRoute, classify_legacy_frame};
 pub use motion::{
     SpringParams, SpringValue, SurfaceInteractionState, SurfaceMotionPreset, SurfaceMotionState,
     SurfaceMotionTargets,

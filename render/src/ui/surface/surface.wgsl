@@ -149,6 +149,7 @@ fn fs_main(inp: SurfaceVsOutput) -> @location(0) vec4<f32> {
   let shTintMix = inst.surfaceFx.x;
   let fillGradStr = inst.surfaceFx.y;
   let ditherStr = inst.surfaceFx.z;
+  let softHighlight = inst.surfaceFx.w;
   let ambRgb = inst.bgAmbient.rgb;
   let isLight = inst.bgAmbient.w;
 
@@ -162,6 +163,7 @@ fn fs_main(inp: SurfaceVsOutput) -> @location(0) vec4<f32> {
   let focusAlpha = inst.focusRingCfg.a;
   let focusGap = inst.focusRingGeom.x;
   let focusW = inst.focusRingGeom.y;
+  let softInsetDepth = inst.focusRingGeom.z;
 
   let dist = sdRoundedBox4(p, halfSize, radii, squircle);
   let eps = 0.65;
@@ -200,6 +202,16 @@ fn fs_main(inp: SurfaceVsOutput) -> @location(0) vec4<f32> {
     let dContact = sdRoundedBox4(p - contactOff, max(halfSize - vec2<f32>(1.0, 1.0), vec2<f32>(2.0, 2.0)), max(radii - vec4<f32>(0.5), vec4<f32>(0.0)), squircle);
     let covContact = 0.5 * (1.0 - erf_approx(dContact / (contactSigma * 1.41421356)));
     acc = overPma(acc, mix(neutralDark, ambRgb * 0.22, shTintMix * 0.45), covContact * clamp(shStr * select(0.54, 0.24, isLight > 0.5), 0.0, 0.75));
+
+    // Soft UI (Neumorphism) 左上亮部外阴影（复用 surfaceFx.w，仅在非凹陷且开启时零分支开销）
+    if (softHighlight > 0.005 && softInsetDepth <= 0.005) {
+      let hiOff = -shOff * 0.85;
+      let hiSigma = max(3.0, shBlur * 0.62);
+      let dHi = sdRoundedBox4(p - hiOff, halfSize, radii, squircle);
+      let covHi = 0.5 * (1.0 - erf_approx(dHi / (hiSigma * 1.41421356)));
+      let hiRgb = select(vec3<f32>(0.85, 0.90, 1.0), vec3<f32>(1.0, 1.0, 1.0), isLight > 0.5);
+      acc = overPma(acc, hiRgb, covHi * clamp(softHighlight * select(0.18, 0.68, isLight > 0.5), 0.0, 0.82));
+    }
   }
 
   // 2) 外反光（解析高斯 + erf 柔尾）
@@ -271,6 +283,20 @@ fn fs_main(inp: SurfaceVsOutput) -> @location(0) vec4<f32> {
       let hairBand = (1.0 - smoothstep(0.0, 1.35, innerDepth)) * (1.0 - smoothstep(-0.2, 0.55, dist));
       let topBias = clamp(dot(norm2, vec2<f32>(0.0, -1.0)) * 0.75 + 0.25, 0.0, 1.0);
       surfRgb = surfRgb + specTint * hairBand * topBias * (0.48 + 0.52 * ndl) * hairlineStr * (0.62 + hoverBoost * 0.25);
+    }
+
+    // Soft UI (Neumorphism) 凹陷双内影（复用 focusRingGeom.z，单 Pass 内完成左上暗内影 + 右下亮内影）
+    if (softInsetDepth > 0.005) {
+      let insetSpread = max(4.0, shBlur * 0.55);
+      let dInDark = sdRoundedBox4(p - vec2<f32>(insetSpread * 0.32, insetSpread * 0.32), halfSize, radii, squircle);
+      let inDarkMask = smoothstep(-insetSpread, 0.0, dInDark) * frameMask;
+      let dInHi = sdRoundedBox4(p + vec2<f32>(insetSpread * 0.32, insetSpread * 0.32), halfSize, radii, squircle);
+      let inHiMask = smoothstep(-insetSpread, 0.0, dInHi) * frameMask;
+      let darkCol = select(vec3<f32>(0.02, 0.03, 0.05), vec3<f32>(0.55, 0.58, 0.65), isLight > 0.5);
+      let hiCol = select(vec3<f32>(0.78, 0.85, 0.98), vec3<f32>(1.0, 1.0, 1.0), isLight > 0.5);
+      let depthFactor = clamp(softInsetDepth, 0.0, 1.5);
+      surfRgb = mix(surfRgb, darkCol, clamp(inDarkMask * depthFactor * select(0.42, 0.28, isLight > 0.5), 0.0, 0.65));
+      surfRgb = mix(surfRgb, hiCol, clamp(inHiMask * max(softHighlight, 0.35) * depthFactor * select(0.16, 0.45, isLight > 0.5), 0.0, 0.55));
     }
 
     let surfAlpha = clamp(fillCol.a + glassFrost * 0.16 * (1.0 - fillCol.a), 0.0, 1.0);

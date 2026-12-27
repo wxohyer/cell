@@ -335,7 +335,8 @@ impl WindowSurfaceMotion {
             self.lift_px = SpringValue::new(0.0);
             self.sleeping = true;
         } else {
-            self.scale = SpringValue::new(0.94);
+            // 规范不变量：FloatWindow 外壳锁定 scale = 1.0，开窗仅做透明度与阴影落位弹簧过渡。
+            self.scale = SpringValue::new(1.0);
             self.opacity = SpringValue::new(0.0);
             self.lift_px = SpringValue::new(10.0);
             self.sleeping = false;
@@ -373,15 +374,9 @@ impl WindowSurfaceMotion {
         } else {
             0.0
         };
-        let target_ptr = if maximized {
-            0.0
-        } else if dragging || resizing {
-            if is_light_theme { 0.28 } else { 0.50 }
-        } else if hovered {
-            if is_light_theme { 0.16 } else { 0.32 }
-        } else {
-            0.0
-        };
+        // 规范不变量：FloatWindow 关闭光标跟手反光，避免浮窗内操作控件时背景晃动干扰。
+        let _ = (hovered, is_light_theme);
+        let target_ptr = 0.0;
         let target_hover = if maximized {
             0.0
         } else if dragging {

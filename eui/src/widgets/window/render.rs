@@ -75,10 +75,10 @@ impl Window {
 
         surface.build_instance(
             self.geometry.bounds,
-            if maximized { 1.0 } else { self.surface_motion.scale.value },
+            1.0, // 规范不变量：FloatWindow 外壳始终锁定 scale = 1.0
             if maximized { 0.0 } else { self.surface_motion.lift_px.value },
             self.chrome_interaction.surface_pointer_local,
-            if maximized { 0.0 } else { self.surface_motion.pointer_mix.value },
+            0.0, // 规范不变量：FloatWindow 关闭光标跟手反光
             if maximized { 0.0 } else { self.surface_motion.hover_boost.value },
             0.0,
             self.surface_motion.opacity.value,

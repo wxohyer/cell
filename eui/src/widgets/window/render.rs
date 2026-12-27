@@ -5,11 +5,14 @@
 
 use math::{Color32, CornerRadii, Rect, Vec2};
 
+use cell_graphics::SurfaceInstance;
+
 use super::Window;
 use super::layout::icon_rect;
-use super::state::with_alpha;
+use super::state::{GestureState, with_alpha};
 use super::{MAXIMIZE_ICON, RESTORE_ICON};
 use crate::renderer::{Renderer, StrokeStyle};
+use crate::widgets::surface::CornerRadii as SurfaceCornerRadii;
 
 impl Window {
     pub(super) fn render_window(&self, renderer: &mut Renderer) {
@@ -17,27 +20,9 @@ impl Window {
             return;
         }
 
-        // 最大化贴满宿主：浮起感无意义，去圆角、阴影与边框。
-        let maximized = self.model.maximized;
-        let border = if !maximized && self.style.border_width > f32::EPSILON {
-            Some(StrokeStyle::new(
-                self.style.border_color,
-                self.style.border_width,
-            ))
-        } else {
-            None
-        };
-        renderer.draw_rounded_rect_with_shadow(
-            self.geometry.bounds,
-            if maximized {
-                CornerRadii::ZERO
-            } else {
-                self.style.corner_radii
-            },
-            Some(self.style.background),
-            border,
-            if maximized { None } else { self.style.shadow },
-        );
+        // 单 Pass SDF Surface 作为浮窗底板：提供超椭圆连续圆角、方向性描边、
+        // 1px 顶部高光发丝线、3 层解析 erf() 环境色阴影与拖拽抬升/微光交互反馈。
+        renderer.draw_surface(self.build_surface_instance());
 
         if self.model.title_bar {
             self.render_title_bar(renderer);
@@ -56,7 +41,105 @@ impl Window {
             if use_clip {
                 renderer.pop_clip();
             }
+            if self.model.resizable && !self.model.maximized {
+                self.render_resize_grip(renderer);
+            }
         }
+    }
+
+    /// 构造当前窗口对应的 240B `SurfaceInstance`（随最大化、拖拽抬升与指针位置实时响应）。
+    pub(crate) fn build_surface_instance(&self) -> SurfaceInstance {
+        let maximized = self.model.maximized;
+        let dragging = matches!(self.gesture, GestureState::Dragging { .. });
+        let resizing = self.gesture.is_resizing();
+
+        let mut surface = self.style.surface;
+        if maximized {
+            // 最大化贴满宿主：浮起感无意义，去圆角、阴影、边框与高光。
+            surface.radii = SurfaceCornerRadii::ZERO;
+            surface.squircle = 0.0;
+            surface.stroke.width = 0.0;
+            surface.shadow.strength = 0.0;
+            surface.outer_glow.intensity = 0.0;
+            surface.inner_glow.hairline_strength = 0.0;
+            surface.inner_glow.intensity = 0.0;
+        } else {
+            surface.radii = SurfaceCornerRadii::from(self.style.corner_radii);
+            if self.style.border_width <= f32::EPSILON {
+                surface.stroke.width = 0.0;
+            }
+            if self.style.shadow.is_none() {
+                surface.shadow.strength = 0.0;
+            }
+            if dragging {
+                surface.outer_glow.intensity = (surface.outer_glow.intensity + 0.08).min(0.32);
+            } else if resizing {
+                surface.outer_glow.intensity = (surface.outer_glow.intensity + 0.05).min(0.26);
+            }
+        }
+
+        let lift_px = if maximized {
+            0.0
+        } else if dragging {
+            6.0
+        } else if resizing {
+            2.0
+        } else {
+            0.0
+        };
+        let is_light = surface.shadow.is_light_theme;
+        let pointer_mix = if maximized {
+            0.0
+        } else if dragging || resizing {
+            if is_light { 0.28 } else { 0.50 }
+        } else if self.chrome_interaction.surface_hovered {
+            if is_light { 0.16 } else { 0.32 }
+        } else {
+            0.0
+        };
+        let hover_boost = if maximized {
+            0.0
+        } else if dragging {
+            0.22
+        } else if resizing {
+            0.16
+        } else if self.chrome_interaction.surface_hovered {
+            0.08
+        } else {
+            0.0
+        };
+
+        surface.build_instance(
+            self.geometry.bounds,
+            1.0,
+            lift_px,
+            self.chrome_interaction.surface_pointer_local,
+            pointer_mix,
+            hover_boost,
+            0.0,
+            1.0,
+            false,
+            0.0,
+        )
+    }
+
+    /// 右下角极简 2 条斜线缩放抓手：静息低对比不抢戏，悬停/缩放时微微提亮。
+    fn render_resize_grip(&self, renderer: &mut Renderer) {
+        let active = self.chrome_interaction.resize_hovered || self.gesture.is_resizing();
+        let alpha = if active { 155 } else { 64 };
+        let color = with_alpha(self.style.button_icon_color, alpha);
+        let stroke = StrokeStyle::new(color, 1.25);
+        let br = self.geometry.bounds.max - Vec2::new(4.5, 4.5);
+        renderer.draw_polyline(
+            &[Vec2::new(br.x - 8.0, br.y), Vec2::new(br.x, br.y - 8.0)],
+            stroke,
+            false,
+        );
+        renderer.draw_polyline(
+            &[Vec2::new(br.x - 4.0, br.y), Vec2::new(br.x, br.y - 4.0)],
+            stroke,
+            false,
+        );
     }
 
     fn render_title_bar(&self, renderer: &mut Renderer) {
@@ -67,23 +150,27 @@ impl Window {
         } else {
             self.style.title_bar_corner_radii
         };
-        renderer.draw_rounded_rect(
-            self.geometry.chrome_bounds.title_bar,
-            radii,
-            Some(self.style.title_bar_color),
-            None,
-        );
+        // 默认单表面模式下标题栏与本体同色，直接透出底层 Surface 的超椭圆顶边、
+        // 1px 内高光发丝线与指针微光；仅当显式定制了不同标题栏底色时才叠加绘制。
+        if self.style.title_bar_color != self.style.background {
+            renderer.draw_rounded_rect(
+                self.geometry.chrome_bounds.title_bar,
+                radii,
+                Some(self.style.title_bar_color),
+                None,
+            );
+        }
 
-        // 标题栏下发丝线：单表面下唯一的分层手段，默认绘制。
-        // border_color 默认已是 70% alpha，发丝线再淡一档至约 55%。
+        // 标题栏下发丝线：左右内缩 1px 贴合 Surface 1px 内描边内侧，收口干净。
         if self.style.border_width > 0. && !self.model.collapsed {
+            let inset = if self.model.maximized { 0.0 } else { 1.0 };
             let y = self.geometry.chrome_bounds.title_bar.max.y - self.style.border_width * 0.5;
             let [_, _, _, alpha] = self.style.border_color.to_rgba();
-            let hairline = with_alpha(self.style.border_color, (f32::from(alpha) * 0.79) as u8);
+            let hairline = with_alpha(self.style.border_color, (f32::from(alpha) * 0.72) as u8);
             renderer.draw_polyline(
                 &[
-                    Vec2::new(self.geometry.chrome_bounds.title_bar.min.x, y),
-                    Vec2::new(self.geometry.chrome_bounds.title_bar.max.x, y),
+                    Vec2::new(self.geometry.chrome_bounds.title_bar.min.x + inset, y),
+                    Vec2::new(self.geometry.chrome_bounds.title_bar.max.x - inset, y),
                 ],
                 StrokeStyle::new(hairline, self.style.border_width),
                 false,

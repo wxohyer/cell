@@ -30,6 +30,7 @@ impl Window {
             self.chrome_interaction.close_hovered = false;
             self.chrome_interaction.resize_hovered = false;
             self.chrome_interaction.hover_edges = ResizeEdges::default();
+            self.chrome_interaction.surface_hovered = false;
             return event;
         }
 
@@ -319,6 +320,38 @@ impl Window {
         event: &super::super::widget::UiEvent,
     ) {
         use super::super::widget::{PointerEventKind, UiEventKind, UiEventPhase};
+        // 被动同步指针相对窗口中心的坐标，驱动 Surface 顶部微光随动，
+        // 不拦截、不影响子控件的事件所有权。
+        if self.model.open {
+            if let UiEventKind::Pointer(pointer) = &event.kind {
+                let in_bounds = rect_contains(self.geometry.bounds, pointer.position);
+                match pointer.kind {
+                    PointerEventKind::Enter | PointerEventKind::Move => {
+                        let center = (self.geometry.bounds.min + self.geometry.bounds.max) * 0.5;
+                        let next_local = pointer.position - center;
+                        let next_hovered = in_bounds || self.gesture.is_active();
+                        if self.chrome_interaction.surface_hovered != next_hovered
+                            || (self.chrome_interaction.surface_pointer_local - next_local)
+                                .length_squared()
+                                > 0.25
+                        {
+                            self.chrome_interaction.surface_hovered = next_hovered;
+                            self.chrome_interaction.surface_pointer_local = next_local;
+                            ctx.request_paint();
+                        }
+                    }
+                    PointerEventKind::Leave
+                        if ctx.phase() == UiEventPhase::Target && ctx.target() == self.id =>
+                    {
+                        if !self.gesture.is_active() && self.chrome_interaction.surface_hovered {
+                            self.chrome_interaction.surface_hovered = false;
+                            ctx.request_paint();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
         // 子控件拥有其事件；冒泡不能使窗口装饰进入待操作状态。
         if ctx.phase() != UiEventPhase::Target || ctx.target() != self.id {
             return;

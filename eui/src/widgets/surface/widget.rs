@@ -207,96 +207,18 @@ impl Surface {
 
     /// 构建当前帧对应的 240B `SurfaceInstance`。
     pub fn build_instance(&self) -> SurfaceInstance {
-        let size = self.bounds.size();
-        let center = (self.bounds.min + self.bounds.max) * 0.5;
-        let scale = self.motion.scale.value.max(0.1);
-        let half_w = (size.x * 0.5 * scale).max(1.0);
-        let half_h = (size.y * 0.5 * scale).max(1.0);
-        let lift = self.motion.lift_px.value;
-        let sh_y = self.style.shadow.offset[1] + lift;
-        let sh_blur = (self.style.shadow.blur_radius + lift * 1.15).max(1.0);
-        let angle_rad = self.style.inner_glow.light_angle_deg.to_radians();
-
-        SurfaceInstance {
-            rect: [center.x, center.y, half_w, half_h],
-            corner_radii: self.style.radii.to_array(),
-            shape_cfg: [
-                self.style.squircle.clamp(0.0, 1.0),
-                self.style.stroke.width.max(0.0),
-                self.style.stroke.align.as_f32(),
-                if self.style.shadow.legacy_hard_mode {
-                    1.0
-                } else {
-                    0.0
-                },
-            ],
-            fill_color: self.style.fill_color,
-            stroke_color: self.style.stroke.color,
-            inner_spec: [
-                self.style.inner_glow.intensity.max(0.0),
-                self.style.inner_glow.spread_px.max(1.0),
-                angle_rad,
-                self.style.inner_glow.warmth.clamp(-1.0, 1.0),
-            ],
-            outer_glow: [
-                self.style.outer_glow.color[0],
-                self.style.outer_glow.color[1],
-                self.style.outer_glow.color[2],
-                self.style.outer_glow.intensity.max(0.0),
-            ],
-            edge_cfg: [
-                self.style.outer_glow.radius_px.max(1.0),
-                self.style.inner_glow.hairline_strength.max(0.0),
-                self.style.stroke.gradient_strength.clamp(0.0, 1.0),
-                self.style.glass_frost.clamp(0.0, 1.0),
-            ],
-            shadow_offset: [
-                self.style.shadow.offset[0],
-                sh_y,
-                sh_blur,
-                self.style.shadow.strength.max(0.0),
-            ],
-            surface_fx: [
-                self.style.shadow.ambient_tint_mix.clamp(0.0, 1.0),
-                self.style.fill_grad_strength.clamp(0.0, 1.0),
-                self.style.dither_strength.clamp(0.0, 0.04),
-                0.0,
-            ],
-            bg_ambient: [
-                self.style.shadow.ambient_rgb[0],
-                self.style.shadow.ambient_rgb[1],
-                self.style.shadow.ambient_rgb[2],
-                if self.style.shadow.is_light_theme {
-                    1.0
-                } else {
-                    0.0
-                },
-            ],
-            concentric_cfg: [
-                if self.concentric_preview { 1.0 } else { 0.0 },
-                self.padding.max(0.0),
-                1.0,
-                self.motion.opacity_mul.value.clamp(0.0, 1.0),
-            ],
-            pointer_cfg: [
-                self.pointer_local.x,
-                self.pointer_local.y,
-                self.motion.pointer_mix.value.clamp(0.0, 1.0),
-                self.motion.hover_boost.value.max(0.0),
-            ],
-            focus_ring_cfg: [
-                self.style.focus_ring.color[0],
-                self.style.focus_ring.color[1],
-                self.style.focus_ring.color[2],
-                self.motion.focus_alpha.value.clamp(0.0, 1.0),
-            ],
-            focus_ring_geom: [
-                self.style.focus_ring.gap_px.max(0.0),
-                self.style.focus_ring.width_px.max(0.0),
-                0.0,
-                0.0,
-            ],
-        }
+        self.style.build_instance(
+            self.bounds,
+            self.motion.scale.value,
+            self.motion.lift_px.value,
+            self.pointer_local,
+            self.motion.pointer_mix.value,
+            self.motion.hover_boost.value,
+            self.motion.focus_alpha.value,
+            self.motion.opacity_mul.value,
+            self.concentric_preview,
+            self.padding,
+        )
     }
 }
 

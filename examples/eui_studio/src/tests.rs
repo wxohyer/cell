@@ -769,9 +769,39 @@ fn floating_window_and_image_widgets_are_built_and_openable() {
         .id("demo-floating-window")
         .expect("demo-floating-window must exist");
     assert!(studio.handle_command("demo:button:toggle-window"));
-    for _ in 0..2 {
-        let _ = studio.runtime_mut().update(size);
-    }
+    let _ = studio.runtime_mut().update(size);
+    let frame = studio.runtime_mut().update(size);
+    let overlay_surfaces = frame
+        .overlay_mesh
+        .as_ref()
+        .map(|m| m.surfaces.as_slice())
+        .unwrap_or(&[]);
+    let all_surfaces: Vec<_> = frame
+        .mesh
+        .surfaces
+        .iter()
+        .chain(overlay_surfaces.iter())
+        .collect();
+    assert!(
+        !all_surfaces.is_empty(),
+        "floating Window must emit a single-pass SDF SurfaceInstance"
+    );
+    let win_surface = all_surfaces.last().unwrap().instance;
+    assert!(
+        win_surface.shape_cfg[0] > 0.3,
+        "floating Window Surface should use continuous Squircle corners: {:?}",
+        win_surface.shape_cfg
+    );
+    assert!(
+        win_surface.edge_cfg[1] > 0.5,
+        "floating Window Surface should have a crisp 1px top hairline: {:?}",
+        win_surface.edge_cfg
+    );
+    assert!(
+        win_surface.shadow_offset[3] > 0.5,
+        "floating Window Surface should emit 3rd-gen erf() shadow: {:?}",
+        win_surface.shadow_offset
+    );
     let (open, bounds) = studio
         .declarative()
         .runtime()

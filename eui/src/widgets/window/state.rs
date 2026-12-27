@@ -6,6 +6,7 @@ use super::super::cursor::CursorIcon;
 use crate::frame::Shadow;
 use crate::layout::Panel;
 use crate::style::Theme;
+use crate::widgets::surface::SurfaceStyle;
 
 #[derive(Clone, Debug, Default)]
 pub struct WindowEvent {
@@ -108,6 +109,8 @@ pub(super) struct WindowChromeInteraction {
     pub(super) maximize_pressed: bool,
     pub(super) resize_hovered: bool,
     pub(super) hover_edges: ResizeEdges,
+    pub(super) surface_hovered: bool,
+    pub(super) surface_pointer_local: Vec2,
 }
 
 impl WindowChromeInteraction {
@@ -193,6 +196,8 @@ pub struct WindowStyle {
     pub border_width: f32,
     pub corner_radii: CornerRadii,
     pub shadow: Option<Shadow>,
+    /// 单 Pass SDF `Surface` 浮窗底板材质（默认随主题同步，支持独立覆写）。
+    pub surface: SurfaceStyle,
     pub title_bar_color: Color32,
     pub title_text_color: Color32,
     pub title_font_size: f32,
@@ -245,6 +250,7 @@ impl WindowStyle {
             border_width: 1.0,
             corner_radii: CornerRadii::same(CORNER_RADIUS),
             shadow: Some(theme.shadow(crate::ShadowLevel::Window)),
+            surface: SurfaceStyle::floating_window(theme),
             title_bar_color: palette.surface,
             title_text_color: palette.text,
             title_font_size: 13.0,

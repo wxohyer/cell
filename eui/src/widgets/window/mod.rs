@@ -202,6 +202,18 @@ impl Window {
         self.geometry.chrome_bounds.maximize_button
     }
 
+    /// 返回当前窗口底板使用的 `SurfaceStyle`。
+    pub fn surface_style(&self) -> crate::widgets::surface::SurfaceStyle {
+        self.style.surface
+    }
+
+    /// 显式定制窗口的 `Surface` 底板材质，同时关闭默认主题覆盖。
+    pub fn set_surface_style(&mut self, surface: crate::widgets::surface::SurfaceStyle) {
+        self.style.surface = surface;
+        self.model.theme_managed = false;
+        self.model.dirty = true;
+    }
+
     pub fn style(&self) -> &WindowStyle {
         &self.style
     }

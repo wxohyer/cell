@@ -1,6 +1,7 @@
 //! Semantic styling types for the single-pass SDF `Surface` widget.
 
-use math::{Color32, CornerRadii as MathCornerRadii};
+use cell_graphics::SurfaceInstance;
+use math::{Color32, CornerRadii as MathCornerRadii, Rect, Vec2};
 
 use crate::style::Theme;
 
@@ -304,6 +305,209 @@ impl SurfaceStyle {
             [accent[0] * 0.35, accent[1] * 0.38, accent[2] * 0.55]
         };
         style
+    }
+
+    /// 为浮动工具窗口（`Window`）定制的高质感单 Pass SDF 材质预设（自动区分明暗主题）。
+    pub fn floating_window(theme: &Theme) -> Self {
+        let c = |col: Color32| -> [f32; 4] {
+            [
+                col.r() as f32 / 255.0,
+                col.g() as f32 / 255.0,
+                col.b() as f32 / 255.0,
+                col.a() as f32 / 255.0,
+            ]
+        };
+        let accent = c(theme.palette.accent);
+        let bg = c(theme.palette.surface);
+        let border = c(theme.palette.border);
+        let is_light = (bg[0] * 0.299 + bg[1] * 0.587 + bg[2] * 0.114) > 0.55;
+
+        if is_light {
+            Self {
+                radii: CornerRadii::all(12.0),
+                squircle: 0.45,
+                fill_color: [bg[0], bg[1], bg[2], 0.96],
+                fill_grad_strength: 0.22,
+                glass_frost: 0.08,
+                stroke: SurfaceStroke {
+                    width: 1.0,
+                    align: StrokeAlign::Inside,
+                    color: [border[0], border[1], border[2], 0.48],
+                    gradient_strength: 0.55,
+                },
+                inner_glow: SurfaceInnerGlow {
+                    intensity: 0.26,
+                    spread_px: 18.0,
+                    light_angle_deg: 252.0,
+                    warmth: 0.12,
+                    hairline_strength: 0.88,
+                },
+                outer_glow: SurfaceOuterGlow {
+                    color: [accent[0], accent[1], accent[2]],
+                    intensity: 0.0,
+                    radius_px: 22.0,
+                },
+                shadow: SurfaceShadow {
+                    offset: [0.0, 14.0],
+                    blur_radius: 30.0,
+                    strength: 0.72,
+                    ambient_tint_mix: 0.46,
+                    ambient_rgb: [0.22, 0.25, 0.36],
+                    is_light_theme: true,
+                    legacy_hard_mode: false,
+                },
+                focus_ring: SurfaceFocusRing {
+                    color: [accent[0], accent[1], accent[2]],
+                    gap_px: 3.5,
+                    width_px: 2.0,
+                },
+                dither_strength: 0.008,
+            }
+        } else {
+            Self {
+                radii: CornerRadii::all(12.0),
+                squircle: 0.45,
+                fill_color: [bg[0], bg[1], bg[2], 0.94],
+                fill_grad_strength: 0.46,
+                glass_frost: 0.14,
+                stroke: SurfaceStroke {
+                    width: 1.1,
+                    align: StrokeAlign::Inside,
+                    color: [
+                        (border[0] * 0.55 + 0.45).min(1.0),
+                        (border[1] * 0.55 + 0.48).min(1.0),
+                        (border[2] * 0.50 + 0.55).min(1.0),
+                        0.28,
+                    ],
+                    gradient_strength: 0.72,
+                },
+                inner_glow: SurfaceInnerGlow {
+                    intensity: 0.44,
+                    spread_px: 20.0,
+                    light_angle_deg: 252.0,
+                    warmth: -0.14,
+                    hairline_strength: 0.92,
+                },
+                outer_glow: SurfaceOuterGlow {
+                    color: [accent[0], accent[1], accent[2]],
+                    intensity: 0.10,
+                    radius_px: 26.0,
+                },
+                shadow: SurfaceShadow {
+                    offset: [0.0, 16.0],
+                    blur_radius: 34.0,
+                    strength: 0.92,
+                    ambient_tint_mix: 0.56,
+                    ambient_rgb: [0.04, 0.07, 0.15],
+                    is_light_theme: false,
+                    legacy_hard_mode: false,
+                },
+                focus_ring: SurfaceFocusRing {
+                    color: [accent[0], accent[1], accent[2]],
+                    gap_px: 3.5,
+                    width_px: 2.0,
+                },
+                dither_strength: 0.008,
+            }
+        }
+    }
+
+    /// 按给定几何与交互态打包 240B `SurfaceInstance`，供 `Surface`、`Window` 等控件复用。
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_instance(
+        &self,
+        bounds: Rect,
+        scale: f32,
+        lift_px: f32,
+        pointer_local: Vec2,
+        pointer_mix: f32,
+        hover_boost: f32,
+        focus_alpha: f32,
+        opacity_mul: f32,
+        concentric_preview: bool,
+        padding: f32,
+    ) -> SurfaceInstance {
+        let size = bounds.size();
+        let center = (bounds.min + bounds.max) * 0.5;
+        let scale = scale.max(0.1);
+        let half_w = (size.x * 0.5 * scale).max(1.0);
+        let half_h = (size.y * 0.5 * scale).max(1.0);
+        let sh_y = self.shadow.offset[1] + lift_px;
+        let sh_blur = (self.shadow.blur_radius + lift_px * 1.15).max(1.0);
+        let angle_rad = self.inner_glow.light_angle_deg.to_radians();
+
+        SurfaceInstance {
+            rect: [center.x, center.y, half_w, half_h],
+            corner_radii: self.radii.to_array(),
+            shape_cfg: [
+                self.squircle.clamp(0.0, 1.0),
+                self.stroke.width.max(0.0),
+                self.stroke.align.as_f32(),
+                if self.shadow.legacy_hard_mode { 1.0 } else { 0.0 },
+            ],
+            fill_color: self.fill_color,
+            stroke_color: self.stroke.color,
+            inner_spec: [
+                self.inner_glow.intensity.max(0.0),
+                self.inner_glow.spread_px.max(1.0),
+                angle_rad,
+                self.inner_glow.warmth.clamp(-1.0, 1.0),
+            ],
+            outer_glow: [
+                self.outer_glow.color[0],
+                self.outer_glow.color[1],
+                self.outer_glow.color[2],
+                self.outer_glow.intensity.max(0.0),
+            ],
+            edge_cfg: [
+                self.outer_glow.radius_px.max(1.0),
+                self.inner_glow.hairline_strength.max(0.0),
+                self.stroke.gradient_strength.clamp(0.0, 1.0),
+                self.glass_frost.clamp(0.0, 1.0),
+            ],
+            shadow_offset: [
+                self.shadow.offset[0],
+                sh_y,
+                sh_blur,
+                self.shadow.strength.max(0.0),
+            ],
+            surface_fx: [
+                self.shadow.ambient_tint_mix.clamp(0.0, 1.0),
+                self.fill_grad_strength.clamp(0.0, 1.0),
+                self.dither_strength.clamp(0.0, 0.04),
+                0.0,
+            ],
+            bg_ambient: [
+                self.shadow.ambient_rgb[0],
+                self.shadow.ambient_rgb[1],
+                self.shadow.ambient_rgb[2],
+                if self.shadow.is_light_theme { 1.0 } else { 0.0 },
+            ],
+            concentric_cfg: [
+                if concentric_preview { 1.0 } else { 0.0 },
+                padding.max(0.0),
+                1.0,
+                opacity_mul.clamp(0.0, 1.0),
+            ],
+            pointer_cfg: [
+                pointer_local.x,
+                pointer_local.y,
+                pointer_mix.clamp(0.0, 1.0),
+                hover_boost.max(0.0),
+            ],
+            focus_ring_cfg: [
+                self.focus_ring.color[0],
+                self.focus_ring.color[1],
+                self.focus_ring.color[2],
+                focus_alpha.clamp(0.0, 1.0),
+            ],
+            focus_ring_geom: [
+                self.focus_ring.gap_px.max(0.0),
+                self.focus_ring.width_px.max(0.0),
+                0.0,
+                0.0,
+            ],
+        }
     }
 
     /// 导出可读的 Rust 初始化代码（供 EUI Studio 一键复制）。

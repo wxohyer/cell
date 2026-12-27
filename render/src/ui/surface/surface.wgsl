@@ -156,11 +156,12 @@ fn fs_main(inp: SurfaceVsOutput) -> @location(0) vec4<f32> {
   let p = inp.localPx;
 
   // GPU shared clip-rect culling (keeps Surfaces across different ScrollViews in 1 draw call).
+  // `cRect` and `inst.rect` share the same untranslated logical UI coordinate space.
   let clipIdx = inst.radiiSquircleClip.w & 0xFFFFu;
   if (clipIdx > 0u) {
     let cRect = clipRects[clipIdx];
-    let screenPx = inst.rect.xy + globals.flags.zw + p;
-    if (screenPx.x < cRect.x || screenPx.y < cRect.y || screenPx.x > cRect.z || screenPx.y > cRect.w) {
+    let localScreenPx = inst.rect.xy + p;
+    if (localScreenPx.x < cRect.x || localScreenPx.y < cRect.y || localScreenPx.x > cRect.z || localScreenPx.y > cRect.w) {
       discard;
     }
   }

@@ -333,12 +333,16 @@ impl WindowSurfaceMotion {
             self.scale = SpringValue::new(1.0);
             self.opacity = SpringValue::new(1.0);
             self.lift_px = SpringValue::new(0.0);
+            self.glow_boost = SpringValue::new(0.0);
             self.sleeping = true;
         } else {
-            // 规范不变量：FloatWindow 外壳锁定 scale = 1.0，开窗仅做透明度与阴影落位弹簧过渡。
+            // 规范不变量：FloatWindow 外壳锁定 scale = 1.0 且不将底板透明度单独归零
+            // （避免标题栏/子内容与底板淡入脱节，或在无 Frame tick 的首帧出现「透明空壳」）；
+            // 开窗动效由阴影抬升落位与微光脉冲弹簧承载。
             self.scale = SpringValue::new(1.0);
-            self.opacity = SpringValue::new(0.0);
+            self.opacity = SpringValue::new(1.0);
             self.lift_px = SpringValue::new(10.0);
+            self.glow_boost = SpringValue::new(0.08);
             self.sleeping = false;
         }
     }

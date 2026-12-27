@@ -1664,13 +1664,31 @@ impl EuiStudio {
             }
             if btn_label == "toggle-window" {
                 if let Some(win_id) = self.declarative.output().id("demo-floating-window") {
+                    let viewport = self.last_size;
                     let _ = self
                         .declarative
                         .runtime_mut()
                         .scene_mut()
                         .with_widget_mut(win_id, |w| {
                             if let Some(win) = w.as_any_mut().downcast_mut::<eui::Window>() {
-                                win.set_open(!win.is_open());
+                                let next_open = !win.is_open();
+                                if next_open {
+                                    if let Some(vp) = viewport {
+                                        let size = win.size();
+                                        let pos = win.position();
+                                        let margin = 16.0;
+                                        let max_x = (vp.x - size.x - margin).max(margin);
+                                        let max_y = (vp.y - size.y - margin).max(margin);
+                                        let clamped = Vec2::new(
+                                            pos.x.clamp(margin, max_x),
+                                            pos.y.clamp(margin, max_y),
+                                        );
+                                        if clamped != pos {
+                                            win.set_position(clamped);
+                                        }
+                                    }
+                                }
+                                win.set_open(next_open);
                             }
                         });
                 }

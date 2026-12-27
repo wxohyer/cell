@@ -51,6 +51,27 @@ impl Window {
     pub(crate) fn build_surface_instance(&self) -> SurfaceInstance {
         let maximized = self.model.maximized;
         let mut surface = self.style.surface;
+
+        // 兼容直接覆写 `WindowStyle::background` / `border_color` / `border_width` 的旧调用方：
+        // 若调用方修改了基础配色，自动同步到 `SurfaceStyle` 并按亮度重算阴影明暗极性。
+        let [br, bg, bb, ba] = self.style.background.to_rgba();
+        let bg_rgba = [
+            f32::from(br) / 255.0,
+            f32::from(bg) / 255.0,
+            f32::from(bb) / 255.0,
+            f32::from(ba) / 255.0,
+        ];
+        let bg_rgb_diff = (bg_rgba[0] - surface.fill_color[0])
+            .abs()
+            .max((bg_rgba[1] - surface.fill_color[1]).abs())
+            .max((bg_rgba[2] - surface.fill_color[2]).abs());
+        let background_customized = bg_rgb_diff > 0.005 || bg_rgba[3] < 0.995;
+        if background_customized {
+            surface.fill_color = bg_rgba;
+            let luma = bg_rgba[0] * 0.299 + bg_rgba[1] * 0.587 + bg_rgba[2] * 0.114;
+            surface.shadow.is_light_theme = luma > 0.55;
+        }
+
         if maximized {
             // 最大化贴满宿主：浮起感无意义，去圆角、阴影、边框与高光。
             surface.radii = SurfaceCornerRadii::ZERO;
@@ -64,6 +85,20 @@ impl Window {
             surface.radii = SurfaceCornerRadii::from(self.style.corner_radii);
             if self.style.border_width <= f32::EPSILON {
                 surface.stroke.width = 0.0;
+            } else {
+                let [cr, cg, cb, ca] = self.style.border_color.to_rgba();
+                let border_customized = background_customized
+                    || ca != 179
+                    || (self.style.border_width - 1.0).abs() > 0.01;
+                if border_customized {
+                    surface.stroke.width = self.style.border_width;
+                    surface.stroke.color = [
+                        f32::from(cr) / 255.0,
+                        f32::from(cg) / 255.0,
+                        f32::from(cb) / 255.0,
+                        f32::from(ca) / 255.0,
+                    ];
+                }
             }
             if self.style.shadow.is_none() {
                 surface.shadow.strength = 0.0;

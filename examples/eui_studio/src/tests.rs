@@ -769,7 +769,27 @@ fn floating_window_and_image_widgets_are_built_and_openable() {
         .id("demo-floating-window")
         .expect("demo-floating-window must exist");
     assert!(studio.handle_command("demo:button:toggle-window"));
-    let _ = studio.runtime_mut().update(size);
+    let frame0 = studio.runtime_mut().update(size);
+    let frame0_surfaces = frame0
+        .mesh
+        .surfaces
+        .iter()
+        .chain(
+            frame0
+                .overlay_mesh
+                .as_ref()
+                .map(|m| m.surfaces.as_slice())
+                .unwrap_or(&[])
+                .iter(),
+        )
+        .filter(|e| e.instance.rect[2] > 100.0 && e.instance.rect[3] > 60.0)
+        .collect::<Vec<_>>();
+    assert!(
+        frame0_surfaces
+            .iter()
+            .all(|e| e.instance.concentric_cfg[3] >= 0.99),
+        "floating window surface must be fully opaque on Frame 0 without requiring animation ticks"
+    );
     let frame = studio.runtime_mut().update(size);
     let overlay_surfaces = frame
         .overlay_mesh
@@ -819,6 +839,22 @@ fn floating_window_and_image_widgets_are_built_and_openable() {
     assert!(
         bounds.max.x <= size.x && bounds.max.y <= size.y,
         "floating window must sit inside 1440x900 viewport: {bounds:?}"
+    );
+    // Re-opening on a narrower viewport (1024x700) must clamp demo-floating-window into view.
+    assert!(studio.handle_command("demo:button:toggle-window"));
+    let narrow = Vec2::new(1024.0, 700.0);
+    let _ = studio.update(&Default::default(), narrow);
+    assert!(studio.handle_command("demo:button:toggle-window"));
+    let _ = studio.update(&Default::default(), narrow);
+    let narrow_bounds = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(win_id, |w| w.bounds())
+        .unwrap();
+    assert!(
+        narrow_bounds.max.x <= narrow.x && narrow_bounds.max.y <= narrow.y,
+        "floating window ({narrow_bounds:?}) must clamp inside narrow viewport {narrow:?}"
     );
     let img_id = studio
         .declarative()

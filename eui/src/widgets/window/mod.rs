@@ -943,4 +943,44 @@ mod tests {
         let after = size(&scene, id);
         assert!(after.x > before.x && after.y > before.y);
     }
+
+    #[test]
+    fn opening_window_keeps_surface_opaque_on_frame_zero_and_syncs_custom_style() {
+        let mut win = Window::new("Custom Floating");
+        win.set_open(false);
+        win.set_open(true);
+        let inst = win.build_surface_instance();
+        assert!(
+            inst.concentric_cfg[3] >= 0.99,
+            "Surface opacity_mul must stay >= 0.99 on Frame 0 after set_open(true), got {}",
+            inst.concentric_cfg[3]
+        );
+        assert!(
+            !win.surface_motion.is_sleeping(),
+            "non-reduced open should still wake elevation settle motion"
+        );
+
+        // Mutating style.background / style.border_color directly (legacy callers) must propagate to SurfaceInstance.
+        let custom = win.style_mut();
+        custom.background = math::Color32::from_rgb(24, 30, 38);
+        custom.border_color = math::Color32::from_rgb(73, 91, 110);
+        custom.border_width = 1.5;
+        let dark_inst = win.build_surface_instance();
+        assert!(
+            (dark_inst.fill_color[0] - 24.0 / 255.0).abs() < 0.01
+                && (dark_inst.fill_color[1] - 30.0 / 255.0).abs() < 0.01
+                && (dark_inst.fill_color[2] - 38.0 / 255.0).abs() < 0.01,
+            "customized background must sync to SurfaceInstance fill_color: {:?}",
+            dark_inst.fill_color
+        );
+        assert!(
+            (dark_inst.shape_cfg[1] - 1.5).abs() < 0.01,
+            "customized border_width must sync to SurfaceInstance stroke width: {}",
+            dark_inst.shape_cfg[1]
+        );
+        assert_eq!(
+            dark_inst.bg_ambient[3], 0.0,
+            "dark custom background must flip shadow is_light_theme to 0.0"
+        );
+    }
 }

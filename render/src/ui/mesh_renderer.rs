@@ -716,6 +716,8 @@ pub struct UiMeshRenderer {
     pipeline_external_srgb_depth: wgpu::RenderPipeline,
     early_z_depth: Option<EarlyZDepthTarget>,
     extra_surface_pipelines: HashMap<TextureFormat, (wgpu::RenderPipeline, wgpu::RenderPipeline)>,
+    offscreen_surface_pipelines: HashMap<TextureFormat, crate::ui::surface::SurfacePipeline>,
+    offscreen_border_beam_pipelines: HashMap<TextureFormat, crate::ui::surface::BorderBeamPipeline>,
     mipmap_generator: MipmapGenerator,
     debug_wireframe: Option<WireframeResources>,
     debug_overlay: Option<OverlayResources>,

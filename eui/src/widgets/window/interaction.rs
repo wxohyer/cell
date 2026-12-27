@@ -361,8 +361,8 @@ impl Window {
                             self.chrome_interaction.surface_pointer_local = next_local;
                             if hover_changed {
                                 self.surface_motion.wake();
+                                ctx.request_paint();
                             }
-                            ctx.request_paint();
                         }
                     }
                     PointerEventKind::Leave

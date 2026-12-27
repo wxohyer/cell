@@ -576,11 +576,77 @@ impl UiMeshRenderer {
             self.extra_surface_pipelines
                 .insert(target_format, pipelines);
         }
+        let has_surfaces = !mesh.surface_instances.is_empty();
+        let has_beams = !mesh.border_beam_instances.is_empty();
+        if has_surfaces {
+            let offscreen_surface = self
+                .offscreen_surface_pipelines
+                .entry(target_format)
+                .or_insert_with(|| {
+                    crate::ui::surface::SurfacePipeline::new(ctx.device(), target_format)
+                });
+            offscreen_surface.upload_instances(
+                ctx.device(),
+                ctx.queue(),
+                &mesh.surface_instances,
+                &mesh.surface_clips,
+                &mesh.surface_depths,
+            );
+            offscreen_surface.write_globals(
+                ctx.queue(),
+                [logical_size.x, logical_size.y],
+                scale,
+                0.0,
+                [0.0, 0.0],
+                false,
+            );
+        }
+        if has_beams {
+            let offscreen_beam = self
+                .offscreen_border_beam_pipelines
+                .entry(target_format)
+                .or_insert_with(|| {
+                    crate::ui::surface::BorderBeamPipeline::new(ctx.device(), target_format)
+                });
+            offscreen_beam.upload_instances(
+                ctx.device(),
+                ctx.queue(),
+                &mesh.border_beam_instances,
+                &mesh.border_beam_depths,
+            );
+            offscreen_beam.upload_globals(
+                ctx.queue(),
+                cell_graphics::SurfaceGlobals {
+                    viewport: [
+                        logical_size.x.max(1.0),
+                        logical_size.y.max(1.0),
+                        scale.max(1.0),
+                        0.0,
+                    ],
+                    flags: [
+                        if target_format.is_srgb() { 2.0 } else { 1.0 },
+                        0.0,
+                        0.0,
+                        0.0,
+                    ],
+                },
+            );
+        }
         let (pipeline_main, pipeline_external_srgb) = if target_format == self.target_format {
             (&self.pipeline_main, &self.pipeline_external_srgb)
         } else {
             let (main, ext) = &self.extra_surface_pipelines[&target_format];
             (main, ext)
+        };
+        let offscreen_surface = if has_surfaces {
+            self.offscreen_surface_pipelines.get(&target_format)
+        } else {
+            None
+        };
+        let offscreen_beam = if has_beams {
+            self.offscreen_border_beam_pipelines.get(&target_format)
+        } else {
+            None
         };
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -596,34 +662,73 @@ impl UiMeshRenderer {
                 })],
                 ..Default::default()
             });
-            if let Some((binding, vertices, indices)) = &buffers {
-                pass.set_pipeline(pipeline_main);
-                pass.set_bind_group(0, binding, &[]);
-                pass.set_bind_group(1, &self.glyph_bind_group, &[]);
-                pass.set_bind_group(2, &self.image_bind_group, &[]);
-                pass.set_vertex_buffer(0, vertices.slice(..));
-                pass.set_index_buffer(indices.slice(..), IndexFormat::Uint32);
-                for (range, image) in draw_ranges.iter().zip(&draw_images) {
-                    let (bind_group, encoded) = match image {
-                        DrawImage::Atlas => (&self.image_bind_group, false),
-                        DrawImage::Prepared(prepared) => (&prepared.bind_group, false),
-                        DrawImage::External(id) => {
-                            let Some(bind_group) = self.resolve_image_bind_group(*id) else {
-                                continue;
-                            };
-                            let encoded = self.resolve_image_target(*id).is_some_and(|t| {
-                                t.encoding() != ExternalImageEncoding::LinearPremultiplied
-                            });
-                            (bind_group, encoded)
-                        }
+            let draw_geometry_slice =
+                |pass: &mut wgpu::RenderPass<'_>, slice_start: u32, slice_end: u32| {
+                    let Some((binding, vertices, indices)) = &buffers else {
+                        return;
                     };
-                    pass.set_pipeline(if encoded {
-                        pipeline_external_srgb
-                    } else {
-                        pipeline_main
-                    });
-                    pass.set_bind_group(2, bind_group, &[]);
-                    pass.draw_indexed(range.clone(), 0, 0..1);
+                    if slice_start >= slice_end {
+                        return;
+                    }
+                    pass.set_pipeline(pipeline_main);
+                    pass.set_bind_group(0, binding, &[]);
+                    pass.set_bind_group(1, &self.glyph_bind_group, &[]);
+                    pass.set_bind_group(2, &self.image_bind_group, &[]);
+                    pass.set_vertex_buffer(0, vertices.slice(..));
+                    pass.set_index_buffer(indices.slice(..), IndexFormat::Uint32);
+                    for (range, image) in draw_ranges.iter().zip(&draw_images) {
+                        let lo = range.start.max(slice_start);
+                        let hi = range.end.min(slice_end);
+                        if lo >= hi {
+                            continue;
+                        }
+                        let (bind_group, encoded) = match image {
+                            DrawImage::Atlas => (&self.image_bind_group, false),
+                            DrawImage::Prepared(prepared) => (&prepared.bind_group, false),
+                            DrawImage::External(id) => {
+                                let Some(bind_group) = self.resolve_image_bind_group(*id) else {
+                                    continue;
+                                };
+                                let encoded = self.resolve_image_target(*id).is_some_and(|t| {
+                                    t.encoding() != ExternalImageEncoding::LinearPremultiplied
+                                });
+                                (bind_group, encoded)
+                            }
+                        };
+                        pass.set_pipeline(if encoded {
+                            pipeline_external_srgb
+                        } else {
+                            pipeline_main
+                        });
+                        pass.set_bind_group(2, bind_group, &[]);
+                        pass.draw_indexed(lo..hi, 0, 0..1);
+                    }
+                };
+            if !has_surfaces && !has_beams {
+                if !mesh.indices.is_empty() {
+                    draw_geometry_slice(&mut pass, 0, mesh.indices.len() as u32);
+                }
+            } else {
+                for &step in &mesh.painter_steps {
+                    match step {
+                        super::mesh_compile::CompiledPainterStep::Geometry { start, end } => {
+                            draw_geometry_slice(&mut pass, start, end);
+                        }
+                        super::mesh_compile::CompiledPainterStep::Surface { start, end } => {
+                            if start < end {
+                                if let Some(sp) = offscreen_surface {
+                                    sp.draw_range(&mut pass, start..end);
+                                }
+                            }
+                        }
+                        super::mesh_compile::CompiledPainterStep::BorderBeam { start, end } => {
+                            if start < end {
+                                if let Some(bp) = offscreen_beam {
+                                    bp.draw_range(&mut pass, start..end);
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -317,6 +317,8 @@ impl UiMeshRenderer {
             pipeline_external_srgb_depth,
             early_z_depth: None,
             extra_surface_pipelines: HashMap::new(),
+            offscreen_surface_pipelines: HashMap::new(),
+            offscreen_border_beam_pipelines: HashMap::new(),
             mipmap_generator: MipmapGenerator::new(device),
             debug_wireframe: None,
             debug_overlay: None,
@@ -1088,8 +1090,11 @@ impl UiMeshRenderer {
                 || *backdrop_requests != self.backdrop_requests;
             let surfaces_changed = compiled.surface_instances != self.surface_instances
                 || compiled.surface_clips != self.surface_clips
+                || compiled.surface_depths != self.surface_depths
                 || compiled.border_beam_instances != self.border_beam_instances
-                || compiled.painter_steps != self.painter_steps;
+                || compiled.border_beam_depths != self.border_beam_depths
+                || compiled.painter_steps != self.painter_steps
+                || compiled.transparent_painter_steps != self.transparent_painter_steps;
             if *vertices == self.uploaded_vertices
                 && *indices == self.uploaded_indices
                 && !effects_changed
@@ -1100,6 +1105,8 @@ impl UiMeshRenderer {
                 // those same bytes must restore their active counts even though no upload is needed.
                 self.num_vertices = vertices.len() as u32;
                 self.num_indices = indices.len() as u32;
+                self.num_opaque_indices = compiled.opaque_indices.len() as u32;
+                self.num_transparent_indices = compiled.transparent_indices.len() as u32;
                 // Re-submitting an equivalent projection (e.g. a camera-only update)
                 // must not evict the static UI. Geometry equality alone is insufficient:
                 // identical vertex bytes can refer to different images in the paint list.

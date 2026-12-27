@@ -494,6 +494,10 @@ mod tests {
             !SURFACE_WGSL_SOURCE.contains("var target"),
             "must not use WGSL reserved word `target`"
         );
+        assert!(
+            !SURFACE_WGSL_SOURCE.contains("inst.rect.xy + globals.flags.zw + p"),
+            "clip-rect culling must compare untranslated localScreenPx (inst.rect.xy + p) against cRect"
+        );
     }
 
     #[test]

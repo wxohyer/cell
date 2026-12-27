@@ -419,7 +419,8 @@ impl Widget for Surface {
         if let UiEventKind::Frame { delta_seconds } = event.kind {
             self.motion_theme = ctx.motion_theme();
             let state = self.resolved_state();
-            let pointer_active = self.hovered && self.forced_state.is_none();
+            let pointer_active = self.hovered
+                && !matches!(self.forced_state, Some(SurfaceInteractionState::Disabled));
             if self.motion.step(
                 state,
                 pointer_active,
@@ -427,6 +428,7 @@ impl Widget for Surface {
                 self.motion_theme,
             ) {
                 self.dirty = true;
+                ctx.request_paint();
             }
             return;
         }
@@ -447,30 +449,35 @@ impl Widget for Surface {
                         self.hovered = true;
                         self.motion.wake();
                         self.dirty = true;
+                        ctx.request_paint();
                     }
                     PointerEventKind::Move => {
-                        if self.hovered {
-                            self.motion.wake();
-                            self.dirty = true;
-                        }
+                        self.hovered = true;
+                        self.motion.wake();
+                        self.dirty = true;
+                        ctx.request_paint();
                     }
                     PointerEventKind::Leave => {
                         self.hovered = false;
                         self.pressed = false;
                         self.motion.wake();
                         self.dirty = true;
+                        ctx.request_paint();
                     }
                     PointerEventKind::Down if p.button == PointerButton::Primary => {
+                        self.hovered = true;
                         self.pressed = true;
                         self.motion.wake();
                         self.dirty = true;
                         ctx.capture_pointer();
+                        ctx.request_paint();
                     }
                     PointerEventKind::Up if p.button == PointerButton::Primary => {
                         self.pressed = false;
                         self.motion.wake();
                         self.dirty = true;
                         ctx.release_pointer();
+                        ctx.request_paint();
                     }
                     PointerEventKind::Cancel => {
                         self.pressed = false;
@@ -478,6 +485,7 @@ impl Widget for Surface {
                         self.motion.wake();
                         self.dirty = true;
                         ctx.release_pointer();
+                        ctx.request_paint();
                     }
                     _ => {}
                 }
@@ -487,11 +495,13 @@ impl Widget for Surface {
                     self.focused = true;
                     self.motion.wake();
                     self.dirty = true;
+                    ctx.request_paint();
                 }
                 crate::widgets::UiFocusEventKind::Out => {
                     self.focused = false;
                     self.motion.wake();
                     self.dirty = true;
+                    ctx.request_paint();
                 }
             },
             _ => {}

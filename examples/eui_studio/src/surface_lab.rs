@@ -1183,6 +1183,7 @@ impl Widget for StudioSurfaceStage {
                 PointerEventKind::Down if p.button == PointerButton::Secondary => {
                     if p.position.x >= self.bounds.min.x && p.position.x <= self.bounds.max.x && p.position.y >= self.bounds.min.y && p.position.y <= self.bounds.max.y {
                         self.recenter();
+                        ctx.request_paint();
                     }
                 }
                 PointerEventKind::Move => {
@@ -1191,6 +1192,7 @@ impl Widget for StudioSurfaceStage {
                             self.drag_start_offset + (p.position - self.drag_start_pointer);
                         self.layout_centered_surface();
                         self.dirty = true;
+                        ctx.request_paint();
                     }
                 }
                 PointerEventKind::Up => {
@@ -1203,6 +1205,7 @@ impl Widget for StudioSurfaceStage {
         self.surface.handle_event(ctx, event);
         if self.surface.invalidation().needs_paint() {
             self.dirty = true;
+            ctx.request_paint();
         }
     }
 

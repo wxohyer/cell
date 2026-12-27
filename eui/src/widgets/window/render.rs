@@ -9,7 +9,7 @@ use cell_graphics::SurfaceInstance;
 
 use super::Window;
 use super::layout::icon_rect;
-use super::state::{GestureState, with_alpha};
+use super::state::with_alpha;
 use super::{MAXIMIZE_ICON, RESTORE_ICON};
 use crate::renderer::{Renderer, StrokeStyle};
 use crate::widgets::surface::CornerRadii as SurfaceCornerRadii;
@@ -47,12 +47,9 @@ impl Window {
         }
     }
 
-    /// 构造当前窗口对应的 240B `SurfaceInstance`（随最大化、拖拽抬升与指针位置实时响应）。
+    /// 构造当前窗口对应的 240B `SurfaceInstance`（由 `MotionTheme` 阻尼弹簧实时驱动）。
     pub(crate) fn build_surface_instance(&self) -> SurfaceInstance {
         let maximized = self.model.maximized;
-        let dragging = matches!(self.gesture, GestureState::Dragging { .. });
-        let resizing = self.gesture.is_resizing();
-
         let mut surface = self.style.surface;
         if maximized {
             // 最大化贴满宿主：浮起感无意义，去圆角、阴影、边框与高光。
@@ -71,53 +68,20 @@ impl Window {
             if self.style.shadow.is_none() {
                 surface.shadow.strength = 0.0;
             }
-            if dragging {
-                surface.outer_glow.intensity = (surface.outer_glow.intensity + 0.08).min(0.32);
-            } else if resizing {
-                surface.outer_glow.intensity = (surface.outer_glow.intensity + 0.05).min(0.26);
-            }
+            surface.outer_glow.intensity =
+                (surface.outer_glow.intensity + self.surface_motion.glow_boost.value.max(0.0))
+                    .min(0.32);
         }
-
-        let lift_px = if maximized {
-            0.0
-        } else if dragging {
-            6.0
-        } else if resizing {
-            2.0
-        } else {
-            0.0
-        };
-        let is_light = surface.shadow.is_light_theme;
-        let pointer_mix = if maximized {
-            0.0
-        } else if dragging || resizing {
-            if is_light { 0.28 } else { 0.50 }
-        } else if self.chrome_interaction.surface_hovered {
-            if is_light { 0.16 } else { 0.32 }
-        } else {
-            0.0
-        };
-        let hover_boost = if maximized {
-            0.0
-        } else if dragging {
-            0.22
-        } else if resizing {
-            0.16
-        } else if self.chrome_interaction.surface_hovered {
-            0.08
-        } else {
-            0.0
-        };
 
         surface.build_instance(
             self.geometry.bounds,
-            1.0,
-            lift_px,
+            if maximized { 1.0 } else { self.surface_motion.scale.value },
+            if maximized { 0.0 } else { self.surface_motion.lift_px.value },
             self.chrome_interaction.surface_pointer_local,
-            pointer_mix,
-            hover_boost,
+            if maximized { 0.0 } else { self.surface_motion.pointer_mix.value },
+            if maximized { 0.0 } else { self.surface_motion.hover_boost.value },
             0.0,
-            1.0,
+            self.surface_motion.opacity.value,
             false,
             0.0,
         )

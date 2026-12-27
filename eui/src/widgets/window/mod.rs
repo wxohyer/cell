@@ -6,6 +6,7 @@ use uuid::Uuid;
 use super::widget::{SemanticsRole, Widget, WidgetId, WidgetSemantics, WidgetUpdate};
 use crate::layout::{Panel, PanelStyle};
 use crate::renderer::Renderer;
+use crate::motion::MotionTheme;
 use crate::style::Theme;
 
 mod interaction;
@@ -16,7 +17,7 @@ mod state;
 use layout::{icon_rect, nonnegative_size, rect_contains};
 use state::{
     GestureState, ResizeEdges, WindowChromeBounds, WindowChromeInteraction, WindowGeometry,
-    WindowModel,
+    WindowModel, WindowSurfaceMotion,
 };
 pub use state::{WindowEvent, WindowStyle};
 
@@ -36,6 +37,8 @@ pub struct Window {
     chrome_interaction: WindowChromeInteraction,
     gesture: GestureState,
     pointer_down: bool,
+    motion_theme: MotionTheme,
+    surface_motion: WindowSurfaceMotion,
 }
 
 impl Window {
@@ -104,6 +107,8 @@ impl Window {
             chrome_interaction: WindowChromeInteraction::default(),
             gesture: GestureState::Idle,
             pointer_down: false,
+            motion_theme: MotionTheme::default(),
+            surface_motion: WindowSurfaceMotion::default(),
         };
         window.recalculate_bounds();
         window
@@ -176,6 +181,7 @@ impl Window {
             return;
         }
         self.model.maximized = maximized;
+        self.surface_motion.wake();
         self.gesture = GestureState::Idle;
         self.chrome_interaction.hover_edges = ResizeEdges::default();
         self.chrome_interaction.resize_hovered = false;
@@ -297,6 +303,11 @@ impl Window {
     pub fn set_open(&mut self, open: bool) {
         if self.model.open != open {
             self.model.open = open;
+            if open {
+                self.surface_motion.trigger_open(self.motion_theme);
+            } else {
+                self.surface_motion.reset_closed();
+            }
             self.model.dirty = true;
         }
     }
@@ -483,6 +494,7 @@ impl Widget for Window {
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
+        self.motion_theme = theme.motion;
         if self.model.theme_managed {
             self.style = WindowStyle::from_theme(theme);
             self.model.dirty = true;
@@ -508,6 +520,7 @@ impl Widget for Window {
                 }
             },
             hit_test_visible: self.is_open(),
+            needs_frame: self.model.open && !self.surface_motion.is_sleeping(),
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
     }

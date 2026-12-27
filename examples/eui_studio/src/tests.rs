@@ -834,6 +834,22 @@ fn floating_window_and_image_widgets_are_built_and_openable() {
         })
         .unwrap_or(false);
     assert!(has_img, "demo-image-cover must be an Image widget");
+
+    // MotionTheme 联调：打开后自动唤醒弹簧帧驱动，推进若干帧后平稳收敛并自动休眠（0% 空转）
+    assert!(
+        studio.runtime().needs_frame(),
+        "opening floating Window under Expressive/Tool motion must wake needs_frame"
+    );
+    let mut settled = false;
+    for _ in 0..90 {
+        studio.runtime_mut().advance_time(1.0 / 60.0);
+        let _ = studio.runtime_mut().update(size);
+        if !studio.runtime().needs_frame() {
+            settled = true;
+            break;
+        }
+    }
+    assert!(settled, "floating Window Surface springs must auto-sleep after settling");
 }
 
 #[cfg(not(target_arch = "wasm32"))]

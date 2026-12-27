@@ -6,7 +6,8 @@ use super::super::cursor::CursorIcon;
 use crate::frame::Shadow;
 use crate::layout::Panel;
 use crate::style::Theme;
-use crate::widgets::surface::SurfaceStyle;
+use crate::motion::{MotionPreset, MotionTheme};
+use crate::widgets::surface::{SpringParams, SpringValue, SurfaceMotionPreset, SurfaceStyle};
 
 #[derive(Clone, Debug, Default)]
 pub struct WindowEvent {
@@ -286,4 +287,179 @@ impl WindowStyle {
 pub(super) fn with_alpha(color: Color32, alpha: u8) -> Color32 {
     let [red, green, blue, _] = color.to_rgba();
     Color32::from_rgba_unmultiplied(red, green, blue, alpha)
+}
+
+/// 浮动窗口的 `MotionTheme` 阻尼弹簧通道集合（支持 利落 Tool / 弹簧 Expressive / 减弱 Reduced，
+/// 静止收敛后自动休眠，0% 空转）。
+#[derive(Clone, Copy, Debug)]
+pub(super) struct WindowSurfaceMotion {
+    pub(super) scale: SpringValue,
+    pub(super) opacity: SpringValue,
+    pub(super) lift_px: SpringValue,
+    pub(super) hover_boost: SpringValue,
+    pub(super) pointer_mix: SpringValue,
+    pub(super) glow_boost: SpringValue,
+    sleeping: bool,
+}
+
+impl Default for WindowSurfaceMotion {
+    fn default() -> Self {
+        Self {
+            scale: SpringValue::new(1.0),
+            opacity: SpringValue::new(1.0),
+            lift_px: SpringValue::new(0.0),
+            hover_boost: SpringValue::new(0.0),
+            pointer_mix: SpringValue::new(0.0),
+            glow_boost: SpringValue::new(0.0),
+            sleeping: true,
+        }
+    }
+}
+
+impl WindowSurfaceMotion {
+    pub(super) fn is_sleeping(&self) -> bool {
+        self.sleeping
+    }
+
+    pub(super) fn wake(&mut self) {
+        self.sleeping = false;
+    }
+
+    /// 窗口从关闭切换到打开时触发入场弹簧；减弱动效模式下直接瞬时落位。
+    pub(super) fn trigger_open(&mut self, motion: MotionTheme) {
+        let reduced =
+            !motion.enabled || motion.reduced_motion || motion.preset == MotionPreset::Reduced;
+        if reduced {
+            self.scale = SpringValue::new(1.0);
+            self.opacity = SpringValue::new(1.0);
+            self.lift_px = SpringValue::new(0.0);
+            self.sleeping = true;
+        } else {
+            self.scale = SpringValue::new(0.94);
+            self.opacity = SpringValue::new(0.0);
+            self.lift_px = SpringValue::new(10.0);
+            self.sleeping = false;
+        }
+    }
+
+    pub(super) fn reset_closed(&mut self) {
+        *self = Self::default();
+    }
+
+    /// 推进一帧弹簧积分；返回 `true` 表示本帧参数有变化，需要重绘。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn step(
+        &mut self,
+        maximized: bool,
+        dragging: bool,
+        resizing: bool,
+        hovered: bool,
+        is_light_theme: bool,
+        dt: f32,
+        motion: MotionTheme,
+    ) -> bool {
+        let reduced =
+            !motion.enabled || motion.reduced_motion || motion.preset == MotionPreset::Reduced;
+        let preset = SurfaceMotionPreset::from_motion_preset(motion.preset);
+
+        let target_scale = 1.0;
+        let target_opacity = 1.0;
+        let target_lift = if maximized {
+            0.0
+        } else if dragging {
+            7.5
+        } else if resizing {
+            2.5
+        } else {
+            0.0
+        };
+        let target_ptr = if maximized {
+            0.0
+        } else if dragging || resizing {
+            if is_light_theme { 0.28 } else { 0.50 }
+        } else if hovered {
+            if is_light_theme { 0.16 } else { 0.32 }
+        } else {
+            0.0
+        };
+        let target_hover = if maximized {
+            0.0
+        } else if dragging {
+            0.24
+        } else if resizing {
+            0.16
+        } else if hovered {
+            0.08
+        } else {
+            0.0
+        };
+        let target_glow = if maximized {
+            0.0
+        } else if dragging {
+            0.10
+        } else if resizing {
+            0.06
+        } else {
+            0.0
+        };
+
+        let opacity_params = SpringParams {
+            stiffness: 360.0,
+            damping: 32.0,
+        };
+
+        let mut active = false;
+        active |= self.scale.step(
+            target_scale,
+            preset.scale_spring,
+            dt,
+            reduced,
+            preset.sleep_eps_pos,
+            preset.sleep_eps_vel,
+        );
+        active |= self.opacity.step(
+            target_opacity,
+            opacity_params,
+            dt,
+            reduced,
+            preset.sleep_eps_pos,
+            preset.sleep_eps_vel,
+        );
+        active |= self.lift_px.step(
+            target_lift,
+            preset.lift_spring,
+            dt,
+            reduced,
+            0.01,
+            0.02,
+        );
+        active |= self.hover_boost.step(
+            target_hover,
+            preset.hover_spring,
+            dt,
+            reduced,
+            preset.sleep_eps_pos,
+            preset.sleep_eps_vel,
+        );
+        active |= self.pointer_mix.step(
+            target_ptr,
+            preset.hover_spring,
+            dt,
+            reduced,
+            preset.sleep_eps_pos,
+            preset.sleep_eps_vel,
+        );
+        active |= self.glow_boost.step(
+            target_glow,
+            preset.hover_spring,
+            dt,
+            reduced,
+            preset.sleep_eps_pos,
+            preset.sleep_eps_vel,
+        );
+
+        let was_sleeping = self.sleeping;
+        self.sleeping = !active;
+        active || !was_sleeping
+    }
 }

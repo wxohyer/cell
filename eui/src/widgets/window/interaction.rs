@@ -320,6 +320,27 @@ impl Window {
         event: &super::super::widget::UiEvent,
     ) {
         use super::super::widget::{PointerEventKind, UiEventKind, UiEventPhase};
+        // 统一接入全局 MotionTheme：按当前预设（利落/弹簧/减弱）推进阻尼弹簧，静止后 0% 空转。
+        if let UiEventKind::Frame { delta_seconds } = event.kind {
+            if !self.model.open {
+                return;
+            }
+            self.motion_theme = ctx.motion_theme();
+            let dragging = matches!(self.gesture, GestureState::Dragging { .. });
+            let resizing = self.gesture.is_resizing();
+            if self.surface_motion.step(
+                self.model.maximized,
+                dragging,
+                resizing,
+                self.chrome_interaction.surface_hovered,
+                self.style.surface.shadow.is_light_theme,
+                delta_seconds,
+                self.motion_theme,
+            ) {
+                ctx.request_paint();
+            }
+            return;
+        }
         // 被动同步指针相对窗口中心的坐标，驱动 Surface 顶部微光随动，
         // 不拦截、不影响子控件的事件所有权。
         if self.model.open {
@@ -330,13 +351,17 @@ impl Window {
                         let center = (self.geometry.bounds.min + self.geometry.bounds.max) * 0.5;
                         let next_local = pointer.position - center;
                         let next_hovered = in_bounds || self.gesture.is_active();
-                        if self.chrome_interaction.surface_hovered != next_hovered
+                        let hover_changed = self.chrome_interaction.surface_hovered != next_hovered;
+                        if hover_changed
                             || (self.chrome_interaction.surface_pointer_local - next_local)
                                 .length_squared()
                                 > 0.25
                         {
                             self.chrome_interaction.surface_hovered = next_hovered;
                             self.chrome_interaction.surface_pointer_local = next_local;
+                            if hover_changed {
+                                self.surface_motion.wake();
+                            }
                             ctx.request_paint();
                         }
                     }
@@ -345,8 +370,12 @@ impl Window {
                     {
                         if !self.gesture.is_active() && self.chrome_interaction.surface_hovered {
                             self.chrome_interaction.surface_hovered = false;
+                            self.surface_motion.wake();
                             ctx.request_paint();
                         }
+                    }
+                    PointerEventKind::Down | PointerEventKind::Up | PointerEventKind::Cancel => {
+                        self.surface_motion.wake();
                     }
                     _ => {}
                 }

@@ -117,7 +117,12 @@ impl CellEditor {
             .inspect_err(|error| log::warn!("无法读取编辑器偏好：{error}"))
             .unwrap_or_default();
         crate::i18n::set_locale(&preferences.language);
-        let theme = preferences.appearance.theme();
+        let system_reduced_motion = eui_winit::system_prefers_reduced_motion();
+        let initial_motion_preset = preferences.resolved_motion_preset(
+            system_reduced_motion,
+            crate::runtime_options::frozen().motion_preset_override,
+        );
+        let theme = preferences.appearance.theme_with_motion(initial_motion_preset);
         let shell_layout = if platform.kind == eui_winit::PlatformKind::Web {
             LAYOUT_XML.to_owned()
         } else {
@@ -489,6 +494,8 @@ impl CellEditor {
         });
         app.set_status_fps_visible(preferences.show_status_fps);
         app.apply_global_rendering_preferences(&preferences);
+        app.global_settings
+            .set_system_reduced_motion(system_reduced_motion);
         app.global_settings.record_startup_preferences(&preferences);
         app.install_global_preferences(preferences);
         app.restore_project_panel(restored_browser_state.as_ref());

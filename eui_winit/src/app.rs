@@ -693,6 +693,14 @@ pub trait EuiApplication: 'static {
         false
     }
 
+    /// Notifies the application when the host OS reports its initial or updated
+    /// "Reduce Motion" display accessibility preference (synced on startup and
+    /// when a window regains OS focus). Return `true` when the UI theme changed
+    /// and needs redraw.
+    fn on_system_reduced_motion_changed(&mut self, _reduced_motion: bool) -> bool {
+        false
+    }
+
     /// Returns a one-shot screenshot capture request to fulfill on the next rendered frame.
     #[cfg(not(target_arch = "wasm32"))]
     fn take_screenshot_request(&mut self) -> Option<HostScreenshotRequest> {

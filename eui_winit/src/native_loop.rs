@@ -156,6 +156,10 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
     if let Some(theme) = window.theme() {
         let _ = state.app.on_system_theme_changed(map_winit_theme(theme));
     }
+    let mut last_system_reduced_motion = crate::system_prefers_reduced_motion();
+    let _ = state
+        .app
+        .on_system_reduced_motion_changed(last_system_reduced_motion);
     #[cfg(target_os = "macos")]
     state
         .accessibility
@@ -207,6 +211,15 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                 WindowEvent::ThemeChanged(theme) => {
                     if state.app.on_system_theme_changed(map_winit_theme(theme)) {
                         window.request_redraw();
+                    }
+                }
+                WindowEvent::Focused(true) => {
+                    let reduced_motion = crate::system_prefers_reduced_motion();
+                    if reduced_motion != last_system_reduced_motion {
+                        last_system_reduced_motion = reduced_motion;
+                        if state.app.on_system_reduced_motion_changed(reduced_motion) {
+                            window.request_redraw();
+                        }
                     }
                 }
                 WindowEvent::RedrawRequested => {
@@ -334,6 +347,7 @@ struct DesktopWindowHost<U: MultiWindowEuiApplication> {
     host_id: HostWindowId,
     state: HostState<'static, U>,
     scheduler: FrameScheduler,
+    last_system_reduced_motion: bool,
 }
 
 /// Launches a desktop EUI application with independently rendered auxiliary windows.
@@ -363,6 +377,10 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
     if let Some(theme) = window.theme() {
         let _ = state.app.on_system_theme_changed(map_winit_theme(theme));
     }
+    let initial_system_reduced_motion = crate::system_prefers_reduced_motion();
+    let _ = state
+        .app
+        .on_system_reduced_motion_changed(initial_system_reduced_motion);
     #[cfg(target_os = "macos")]
     state
         .accessibility
@@ -373,6 +391,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
             host_id: HostWindowId::PRIMARY,
             state,
             scheduler: FrameScheduler::default(),
+            last_system_reduced_motion: initial_system_reduced_motion,
         },
     )]);
     #[cfg(target_os = "macos")]
@@ -452,6 +471,19 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                             host.state.window.request_redraw();
                         }
                     }
+                    WindowEvent::Focused(true) => {
+                        let reduced_motion = crate::system_prefers_reduced_motion();
+                        if reduced_motion != host.last_system_reduced_motion {
+                            host.last_system_reduced_motion = reduced_motion;
+                            if host
+                                .state
+                                .app
+                                .on_system_reduced_motion_changed(reduced_motion)
+                            {
+                                host.state.window.request_redraw();
+                            }
+                        }
+                    }
                     WindowEvent::RedrawRequested => {
                         if host.scheduler.is_active() {
                             host.state.begin_native_redraw();
@@ -525,12 +557,17 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                             scheduler.handle_window_event(&WindowEvent::Focused(focused));
                         }
                         window.request_redraw();
+                        let aux_system_reduced_motion = crate::system_prefers_reduced_motion();
+                        let _ = state
+                            .app
+                            .on_system_reduced_motion_changed(aux_system_reduced_motion);
                         windows.insert(
                             window_id,
                             DesktopWindowHost {
                                 host_id,
                                 state,
                                 scheduler,
+                                last_system_reduced_motion: aux_system_reduced_motion,
                             },
                         );
                     }

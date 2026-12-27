@@ -1,5 +1,5 @@
 use super::*;
-use crate::global_preferences::{Appearance, GlobalPreferences, RenderQuality};
+use crate::global_preferences::{Appearance, GlobalPreferences, MotionPreference, RenderQuality};
 use crate::i18n;
 use crate::ui::appearance_card::AppearanceCard;
 use eui::{
@@ -93,6 +93,14 @@ const APPEARANCE_SEARCH_TEXT: &str =
 
 fn appearance_matches_query(query: &str) -> bool {
     let contents = APPEARANCE_SEARCH_TEXT.to_lowercase();
+    query.split_whitespace().all(|part| contents.contains(part))
+}
+
+const MOTION_PRESET_SEARCH_TEXT: &str =
+    "外观 辅助功能 动效 手感 动效手感 动画 弹簧 跟随系统 利落工具 灵动弹簧 减弱动态 减弱动态效果 motion spring reduced tool expressive follow system macos accessibility";
+
+fn motion_preset_matches_query(query: &str) -> bool {
+    let contents = MOTION_PRESET_SEARCH_TEXT.to_lowercase();
     query.split_whitespace().all(|part| contents.contains(part))
 }
 
@@ -397,6 +405,19 @@ struct AppearanceRowIds {
 }
 
 #[derive(Clone, Copy)]
+struct MotionPresetRowIds {
+    row: WidgetId,
+    modified_marker: WidgetId,
+    category_visibility: WidgetId,
+    category: WidgetId,
+    title: WidgetId,
+    description: WidgetId,
+    restore_visibility: WidgetId,
+    restore: WidgetId,
+    control: WidgetId,
+}
+
+#[derive(Clone, Copy)]
 struct RenderQualityRowIds {
     row: WidgetId,
     modified_marker: WidgetId,
@@ -434,6 +455,7 @@ pub(super) struct GlobalSettingsIds {
     close: WidgetId,
     language: LanguageRowIds,
     appearance: AppearanceRowIds,
+    motion_preset: MotionPresetRowIds,
     render_quality: RenderQualityRowIds,
     rows: [RowIds; SETTINGS.len()],
     mcp_info: McpInfoIds,
@@ -521,6 +543,17 @@ impl GlobalSettingsIds {
                     id("appearance-light")?,
                     id("appearance-dark")?,
                 ],
+            },
+            motion_preset: MotionPresetRowIds {
+                row: id("motion-preset-row")?,
+                modified_marker: id("motion-preset-modified-marker")?,
+                category_visibility: id("motion-preset-category-visible")?,
+                category: id("motion-preset-category")?,
+                title: id("motion-preset-title")?,
+                description: id("motion-preset-description")?,
+                restore_visibility: id("motion-preset-restore-visible")?,
+                restore: id("motion-preset-restore")?,
+                control: id("motion-preset")?,
             },
             render_quality: RenderQualityRowIds {
                 row: id("render-quality-row")?,
@@ -633,6 +666,26 @@ impl GlobalSettingsIds {
             )));
         });
 
+        let motion_title = i18n::t("settings.motion_preset.title");
+        label(
+            scene,
+            self.motion_preset.category,
+            &Category::Appearance.title(),
+        );
+        label(scene, self.motion_preset.title, &motion_title);
+        update::<Typography>(scene, self.motion_preset.description, |description| {
+            description.set_text(i18n::t("settings.motion_preset.description"));
+        });
+        update::<Button>(scene, self.motion_preset.restore, |button| {
+            button.set_semantics_label(Some(i18n::t_args(
+                "settings.restore_default_item",
+                &[("item", &motion_title)],
+            )));
+        });
+        update::<SegmentedControl>(scene, self.motion_preset.control, |control| {
+            control.set_semantics_label(Some(motion_title.clone()));
+        });
+
         let quality_title = i18n::t("settings.render_quality.title");
         label(
             scene,
@@ -715,6 +768,7 @@ fn mcp_client_config_json() -> String {
 #[derive(Default)]
 pub(super) struct GlobalSettingsState {
     preferences: GlobalPreferences,
+    system_reduced_motion: bool,
     category: Category,
     modified_only: bool,
     query: String,
@@ -726,6 +780,10 @@ pub(super) struct GlobalSettingsState {
 impl GlobalSettingsState {
     pub(super) fn native_accessibility(&self) -> bool {
         self.preferences.native_accessibility
+    }
+
+    pub(super) fn set_system_reduced_motion(&mut self, reduced_motion: bool) {
+        self.system_reduced_motion = reduced_motion;
     }
 
     pub(super) fn record_startup_preferences(&mut self, preferences: &GlobalPreferences) {
@@ -768,6 +826,14 @@ impl GlobalSettingsState {
     fn shows_appearance(&self, modified: bool) -> bool {
         if self.filtering() {
             (!self.modified_only || modified) && appearance_matches_query(&self.query)
+        } else {
+            self.category.includes(Category::Appearance)
+        }
+    }
+
+    fn shows_motion_preset(&self, modified: bool) -> bool {
+        if self.filtering() {
+            (!self.modified_only || modified) && motion_preset_matches_query(&self.query)
         } else {
             self.category.includes(Category::Appearance)
         }
@@ -863,6 +929,46 @@ impl GlobalSettingsState {
                 card.set_selected(self.preferences.appearance == appearance);
             });
         }
+
+        let motion_preset_modified = self.preferences.motion_preset != defaults.motion_preset;
+        total_modified += usize::from(motion_preset_modified);
+        let motion_preset_shown = self.shows_motion_preset(motion_preset_modified);
+        total_visible += usize::from(motion_preset_shown);
+        visible(scene, ids.motion_preset.row, motion_preset_shown);
+        set_visibility(
+            scene,
+            ids.motion_preset.modified_marker,
+            if motion_preset_modified {
+                eui::WidgetVisibility::Visible
+            } else {
+                eui::WidgetVisibility::Hidden
+            },
+        );
+        visible(
+            scene,
+            ids.motion_preset.category_visibility,
+            self.filtering() || self.category == Category::All,
+        );
+        visible(
+            scene,
+            ids.motion_preset.restore_visibility,
+            motion_preset_modified,
+        );
+        let motion_description = if self.system_reduced_motion {
+            if self.preferences.motion_preset == MotionPreference::FollowSystem {
+                i18n::t("settings.motion_preset.description_system_reduced_follow")
+            } else {
+                i18n::t("settings.motion_preset.description_system_reduced_override")
+            }
+        } else {
+            i18n::t("settings.motion_preset.description")
+        };
+        update::<Typography>(scene, ids.motion_preset.description, |description| {
+            description.set_text(motion_description);
+        });
+        update::<SegmentedControl>(scene, ids.motion_preset.control, |control| {
+            control.set_selected_index(self.preferences.motion_preset.index());
+        });
 
         let render_quality_modified = self.preferences.render_quality != defaults.render_quality;
         total_modified += usize::from(render_quality_modified);
@@ -1144,6 +1250,19 @@ impl CellEditor {
                 return true;
             }
             (id, UiActionKind::SelectionChanged, UiActionValue::Selection { index, key })
+                if id == ids.motion_preset.control =>
+            {
+                let motion_preset = match key {
+                    Some(UiSelectionKey::Text(key)) => MotionPreference::from_key(key),
+                    _ => MotionPreference::from_index(*index),
+                };
+                let Some(motion_preset) = motion_preset else {
+                    return false;
+                };
+                self.change_global_motion_preset(motion_preset, None);
+                return true;
+            }
+            (id, UiActionKind::SelectionChanged, UiActionValue::Selection { index, key })
                 if id == ids.render_quality.control =>
             {
                 let quality = match key {
@@ -1199,6 +1318,13 @@ impl CellEditor {
                         self.change_global_appearance(
                             GlobalPreferences::default().appearance,
                             Some(ids.appearance.cards[0]),
+                        );
+                        return true;
+                    }
+                    if action.source == ids.motion_preset.restore {
+                        self.change_global_motion_preset(
+                            GlobalPreferences::default().motion_preset,
+                            Some(ids.motion_preset.control),
                         );
                         return true;
                     }
@@ -1279,10 +1405,97 @@ impl CellEditor {
         self.render_global_settings();
     }
 
+    fn resolved_motion_preset(&self, preferences: &GlobalPreferences) -> eui::MotionPreset {
+        preferences.resolved_motion_preset(
+            self.global_settings.system_reduced_motion,
+            crate::runtime_options::frozen().motion_preset_override,
+        )
+    }
+
+    fn apply_global_theme_preferences(&mut self, preferences: &GlobalPreferences) {
+        let preset = self.resolved_motion_preset(preferences);
+        let theme = preferences.appearance.theme_with_motion(preset);
+        if let Err(error) = self.set_theme(theme) {
+            log::warn!("切换编辑器主题与动效预设失败：{error}");
+        }
+    }
+
+    #[cfg(test)]
     fn apply_global_appearance_preference(&mut self, appearance: Appearance) {
-        if let Err(error) = self.set_theme(appearance.theme()) {
+        let preset = self.resolved_motion_preset(&self.global_settings.preferences);
+        if let Err(error) = self.set_theme(appearance.theme_with_motion(preset)) {
             log::warn!("切换编辑器外观主题失败：{error}");
         }
+    }
+
+    pub(super) fn sync_system_reduced_motion(&mut self, reduced_motion: bool) -> bool {
+        if self.global_settings.system_reduced_motion == reduced_motion {
+            return false;
+        }
+        self.global_settings.system_reduced_motion = reduced_motion;
+        let preferences = self.global_settings.preferences.clone();
+        let resolved = self.resolved_motion_preset(&preferences);
+        let mut changed = false;
+        if self.declarative.theme().motion.preset != resolved {
+            self.apply_global_theme_preferences(&preferences);
+            changed = true;
+        }
+        let modal_visible = self
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(self.ids.global_settings.modal, |w| w.visibility())
+            == Some(eui::WidgetVisibility::Visible);
+        if modal_visible {
+            self.render_global_settings();
+            changed = true;
+        }
+        changed
+    }
+
+    fn change_global_motion_preset(
+        &mut self,
+        motion_preset: MotionPreference,
+        restored_control: Option<WidgetId>,
+    ) {
+        let result = GlobalPreferences::load().and_then(|mut preferences| {
+            if preferences.motion_preset != motion_preset {
+                preferences.motion_preset = motion_preset;
+                preferences.save()?;
+            }
+            Ok(preferences)
+        });
+        match result {
+            Ok(preferences) => {
+                self.apply_global_theme_preferences(&preferences);
+                self.install_global_preferences(preferences);
+                self.global_settings.notice = if self.global_settings.restart_pending() {
+                    "已保存 · 有更改将在重启后生效"
+                } else if restored_control.is_some() {
+                    "已恢复默认值"
+                } else {
+                    "已自动保存"
+                }
+                .into();
+                let focused_widget = if self.global_settings.modified_only
+                    && GlobalPreferences::default().motion_preset == motion_preset
+                {
+                    Some(self.ids.global_settings.filter)
+                } else {
+                    restored_control
+                };
+                if let Some(focused_widget) = focused_widget {
+                    self.declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .request_focus(focused_widget);
+                }
+            }
+            Err(error) => {
+                self.global_settings.notice = format!("保存失败：{error}");
+            }
+        }
+        self.render_global_settings();
     }
 
     fn change_global_appearance(
@@ -1299,7 +1512,7 @@ impl CellEditor {
         });
         match result {
             Ok(preferences) => {
-                self.apply_global_appearance_preference(preferences.appearance);
+                self.apply_global_theme_preferences(&preferences);
                 self.install_global_preferences(preferences);
                 self.global_settings.notice = if self.global_settings.restart_pending() {
                     "已保存 · 有更改将在重启后生效"
@@ -2013,5 +2226,94 @@ mod tests {
                 Some(eui::WidgetVisibility::Visible)
             );
         }
+    }
+
+    #[test]
+    fn global_settings_motion_preset_filters_hot_switches_and_syncs_system_reduced_motion() {
+        let mut app = CellEditor::new();
+        app.global_settings.set_system_reduced_motion(false);
+        app.present_global_settings(GlobalPreferences::default());
+        let ids = app.ids.global_settings;
+        app.runtime_mut().render(Vec2::new(1440.0, 900.0));
+
+        // 默认跟随系统（index 0），未修改不显示恢复按钮
+        {
+            let scene = app.declarative.runtime().scene();
+            let selected = scene
+                .with_widget(ids.motion_preset.control, |w| {
+                    w.as_any()
+                        .downcast_ref::<SegmentedControl>()
+                        .unwrap()
+                        .selected_index()
+                })
+                .unwrap();
+            assert_eq!(selected, Some(0));
+            assert_eq!(
+                scene.with_widget(ids.motion_preset.restore_visibility, |w| w.visibility()),
+                Some(eui::WidgetVisibility::Collapsed)
+            );
+        }
+
+        // 外观分类与关键词搜索均可命中「动效手感」行
+        assert!(app.handle_global_settings_action(
+            &UiAction::new(ids.navigation, UiActionKind::SelectionChanged).with_value(
+                UiActionValue::Selection {
+                    index: 0,
+                    key: Some(UiSelectionKey::Text("appearance".into())),
+                }
+            )
+        ));
+        assert_eq!(
+            app.declarative
+                .runtime()
+                .scene()
+                .with_widget(ids.motion_preset.row, |w| w.visibility()),
+            Some(eui::WidgetVisibility::Visible)
+        );
+        assert!(
+            app.handle_global_settings_action(
+                &UiAction::new(ids.search, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Text("弹簧".into()))
+            )
+        );
+        assert_eq!(
+            app.declarative
+                .runtime()
+                .scene()
+                .with_widget(ids.motion_preset.row, |w| w.visibility()),
+            Some(eui::WidgetVisibility::Visible)
+        );
+
+        // 跟随系统模式下，系统切换减弱动态效果时即时热切换主题预设并更新说明
+        assert_eq!(app.declarative.theme().motion.preset, eui::MotionPreset::Tool);
+        assert!(app.sync_system_reduced_motion(true));
+        assert_eq!(
+            app.declarative.theme().motion.preset,
+            eui::MotionPreset::Reduced
+        );
+        assert!(app.sync_system_reduced_motion(false));
+        assert_eq!(app.declarative.theme().motion.preset, eui::MotionPreset::Tool);
+
+        // 显式选择「灵动弹簧」后立即热切换，且不受系统减弱动态开关覆盖
+        let expressive_prefs = GlobalPreferences {
+            appearance: Appearance::Dark,
+            motion_preset: MotionPreference::Expressive,
+            ..GlobalPreferences::default()
+        };
+        app.present_global_settings(expressive_prefs.clone());
+        app.apply_global_theme_preferences(&expressive_prefs);
+        assert_eq!(
+            app.declarative.theme().motion.preset,
+            eui::MotionPreset::Expressive
+        );
+        assert_eq!(
+            app.declarative.theme().palette.canvas,
+            Appearance::Dark.theme().palette.canvas
+        );
+        let _ = app.sync_system_reduced_motion(true);
+        assert_eq!(
+            app.declarative.theme().motion.preset,
+            eui::MotionPreset::Expressive
+        );
     }
 }

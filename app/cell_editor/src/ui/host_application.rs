@@ -12,6 +12,10 @@ impl EuiApplication for CellEditor {
             && self.global_settings.native_accessibility()
     }
 
+    fn on_system_reduced_motion_changed(&mut self, reduced_motion: bool) -> bool {
+        self.sync_system_reduced_motion(reduced_motion)
+    }
+
     fn gpu_requirements() -> render::core::device_profile::GpuRequirements {
         #[cfg(feature = "pathtrace")]
         let mut requirements = render::pathtrace::gpu_requirements(false);

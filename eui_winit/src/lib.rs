@@ -32,6 +32,7 @@ mod platform;
 mod startup_visibility;
 mod surface_graph;
 mod surface_settling;
+mod system_motion;
 mod ui_font_preparation;
 mod ui_preparation_retry;
 #[cfg(target_arch = "wasm32")]
@@ -57,6 +58,7 @@ pub use render::core::frame_resources::{
     FrameDemand, FrameResourceBudget, FrameResourceLimits, FrameResourceStats, GpuReadbackSignal,
 };
 pub use control::UiFrameControl;
+pub use system_motion::system_prefers_reduced_motion;
 pub use render::{FramePolicy, UiDebugMode, core::device_profile::GpuRequirements};
 #[cfg(target_arch = "wasm32")]
 pub use web_host::{WebHostHandle, run_app, run_multi_window_app, run_web_app};

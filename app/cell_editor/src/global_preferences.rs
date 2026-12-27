@@ -4,7 +4,7 @@
 use cell_storage::{
     DesktopFsStorage, OperationContext, Storage, StorageError, StorageScheme, VirtualPath,
 };
-use eui::{SrgbColor, Theme, ThemeDefinition, ThemeDensity, ThemeMode, ThemePaletteDefinition};
+use eui::{MotionPreset, SrgbColor, Theme, ThemeDefinition, ThemeDensity, ThemeMode, ThemePaletteDefinition};
 use serde::{Deserialize, Serialize};
 
 /// 编辑器界面外观主题选项。
@@ -97,6 +97,90 @@ impl Appearance {
             .resolve()
             .expect("built-in Cell Editor appearance theme must remain valid")
     }
+
+    pub(crate) fn theme_with_motion(self, preset: MotionPreset) -> Theme {
+        self.theme().with_motion_preset(preset)
+    }
+}
+
+/// 编辑器界面动效手感偏好。
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MotionPreference {
+    /// 跟随系统无障碍「减弱动态效果」偏好（默认）：系统开启时生效 Reduced，否则生效 Tool。
+    #[default]
+    FollowSystem,
+    /// 利落工具风（CubicOut，无过冲）。
+    Tool,
+    /// 灵动弹簧风（空间位移通道启用微弹性阻尼弹簧）。
+    Expressive,
+    /// 减弱动态（瞬切，跳过过渡动画）。
+    Reduced,
+}
+
+impl MotionPreference {
+    #[cfg(test)]
+    pub(crate) const ALL: [Self; 4] = [
+        Self::FollowSystem,
+        Self::Tool,
+        Self::Expressive,
+        Self::Reduced,
+    ];
+
+    pub(crate) fn index(self) -> usize {
+        match self {
+            Self::FollowSystem => 0,
+            Self::Tool => 1,
+            Self::Expressive => 2,
+            Self::Reduced => 3,
+        }
+    }
+
+    pub(crate) fn from_index(index: usize) -> Option<Self> {
+        match index {
+            0 => Some(Self::FollowSystem),
+            1 => Some(Self::Tool),
+            2 => Some(Self::Expressive),
+            3 => Some(Self::Reduced),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::FollowSystem => "follow_system",
+            Self::Tool => "tool",
+            Self::Expressive => "expressive",
+            Self::Reduced => "reduced",
+        }
+    }
+
+    pub(crate) fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "follow_system" | "follow-system" => Some(Self::FollowSystem),
+            "tool" => Some(Self::Tool),
+            "expressive" => Some(Self::Expressive),
+            "reduced" => Some(Self::Reduced),
+            _ => None,
+        }
+    }
+
+    /// 结合系统「减弱动态效果」开关解析最终生效的 EUI 动效预设。
+    pub(crate) fn resolve(self, system_reduced_motion: bool) -> MotionPreset {
+        match self {
+            Self::FollowSystem => {
+                if system_reduced_motion {
+                    MotionPreset::Reduced
+                } else {
+                    MotionPreset::Tool
+                }
+            }
+            Self::Tool => MotionPreset::Tool,
+            Self::Expressive => MotionPreset::Expressive,
+            Self::Reduced => MotionPreset::Reduced,
+        }
+    }
 }
 
 /// 编辑器渲染质量档位。
@@ -166,6 +250,7 @@ impl RenderQuality {
 pub(crate) struct GlobalPreferences {
     pub language: String,
     pub appearance: Appearance,
+    pub motion_preset: MotionPreference,
     pub native_accessibility: bool,
     pub show_status_fps: bool,
     pub blueprint_node_guides: bool,
@@ -185,6 +270,7 @@ impl Default for GlobalPreferences {
         Self {
             language: crate::i18n::DEFAULT_LOCALE.to_owned(),
             appearance: Appearance::Default,
+            motion_preset: MotionPreference::FollowSystem,
             native_accessibility: true,
             show_status_fps: false,
             blueprint_node_guides: true,
@@ -228,6 +314,15 @@ impl GlobalPreferences {
             Some("0") => false,
             _ => self.ui_split_mesh_output,
         }
+    }
+
+    /// 解析最终生效的动效预设；启动环境变量 `CELL_MOTION_PRESET` 优先覆盖持久化偏好。
+    pub(crate) fn resolved_motion_preset(
+        &self,
+        system_reduced_motion: bool,
+        startup_override: Option<MotionPreset>,
+    ) -> MotionPreset {
+        startup_override.unwrap_or_else(|| self.motion_preset.resolve(system_reduced_motion))
     }
 }
 
@@ -571,5 +666,85 @@ mod tests {
             assert_eq!(RenderQuality::from_key(quality.key()), Some(quality));
             assert_eq!(RenderQuality::from_index(quality.index()), Some(quality));
         }
+    }
+
+    #[test]
+    fn motion_preference_resolution_respects_follow_system_and_explicit_overrides() {
+        assert_eq!(
+            MotionPreference::FollowSystem.resolve(true),
+            MotionPreset::Reduced
+        );
+        assert_eq!(
+            MotionPreference::FollowSystem.resolve(false),
+            MotionPreset::Tool
+        );
+
+        for system_reduced in [false, true] {
+            assert_eq!(
+                MotionPreference::Tool.resolve(system_reduced),
+                MotionPreset::Tool
+            );
+            assert_eq!(
+                MotionPreference::Expressive.resolve(system_reduced),
+                MotionPreset::Expressive
+            );
+            assert_eq!(
+                MotionPreference::Reduced.resolve(system_reduced),
+                MotionPreset::Reduced
+            );
+        }
+
+        let prefs = GlobalPreferences {
+            motion_preset: MotionPreference::FollowSystem,
+            ..Default::default()
+        };
+        assert_eq!(
+            prefs.resolved_motion_preset(true, None),
+            MotionPreset::Reduced
+        );
+        assert_eq!(
+            prefs.resolved_motion_preset(false, None),
+            MotionPreset::Tool
+        );
+        assert_eq!(
+            prefs.resolved_motion_preset(true, Some(MotionPreset::Expressive)),
+            MotionPreset::Expressive
+        );
+    }
+
+    #[test]
+    fn legacy_preferences_without_motion_preset_default_to_follow_system_and_round_trip() {
+        let store = cell_storage::MemoryStorage::default();
+        let path = GlobalPreferences::path();
+        let ctx = OperationContext::default();
+        // Legacy JSON missing `motion_preset`
+        store
+            .write_atomic(&path, br#"{"appearance":"light","show_status_fps":true}"#, &ctx)
+            .unwrap();
+        let loaded = GlobalPreferences::read(&store).unwrap();
+        assert_eq!(loaded.motion_preset, MotionPreference::FollowSystem);
+        assert_eq!(loaded.appearance, Appearance::Light);
+        assert!(loaded.show_status_fps);
+
+        assert_eq!(
+            GlobalPreferences::default().encode_overrides().unwrap(),
+            "{}"
+        );
+
+        for motion in MotionPreference::ALL {
+            let prefs = GlobalPreferences {
+                motion_preset: motion,
+                ..Default::default()
+            };
+            prefs.write(&store).unwrap();
+            let saved = GlobalPreferences::read(&store).unwrap();
+            assert_eq!(saved.motion_preset, motion);
+            assert_eq!(MotionPreference::from_key(motion.key()), Some(motion));
+            assert_eq!(MotionPreference::from_index(motion.index()), Some(motion));
+        }
+
+        assert!(
+            serde_json::from_str::<GlobalPreferences>(r#"{"motion_preset":"invalid"}"#).is_err()
+        );
     }
 }

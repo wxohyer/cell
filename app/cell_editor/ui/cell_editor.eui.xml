@@ -342,6 +342,34 @@
                       </HBox>
                     </VBox>
                   </Visibility>
+                  <Visibility id="global-settings-motion-preset-row" slot-cross-align="stretch">
+                    <VBox padding="0" spacing="0">
+                      <Frame class="ce-global-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                      <HBox padding="12 8 12 0" spacing="8" slot-cross-align="stretch">
+                        <Visibility id="global-settings-motion-preset-modified-marker" state="hidden" slot-width="2px" slot-cross-align="stretch">
+                          <Frame class="ce-global-modified-marker"><SizeBox padding="0"/></Frame>
+                        </Visibility>
+                        <VBox padding="0" spacing="4" slot-grow="1">
+                          <HBox padding="0" spacing="8">
+                            <Visibility slot-cross-align="center" id="global-settings-motion-preset-category-visible"><Label id="global-settings-motion-preset-category" class="ce-global-category" text="外观"/></Visibility>
+                            <Label slot-cross-align="center" id="global-settings-motion-preset-title" class="ce-global-row-title" text="动效手感"/>
+                          </HBox>
+                          <Typography id="global-settings-motion-preset-description" class="ce-global-description" variant="paragraph" slot-cross-align="stretch">即时生效，无需重启；跟随系统时自动适配 macOS 减弱动态效果。</Typography>
+                        </VBox>
+                        <HBox padding="0" spacing="7">
+                          <Visibility id="global-settings-motion-preset-restore-visible" state="collapsed" slot-cross-align="center">
+                            <Tooltip title="恢复默认" placement="top"><Button id="global-settings-motion-preset-restore" class="ce-global-restore" icon-ref="cell/actions/reset"/></Tooltip>
+                          </Visibility>
+                          <SegmentedControl slot-cross-align="center" id="global-settings-motion-preset" class="ce-global-segmented" size="small" selected="0" semantics-label="动效手感">
+                            <Item key="follow_system" text="跟随系统"/>
+                            <Item key="tool" text="利落工具"/>
+                            <Item key="expressive" text="灵动弹簧"/>
+                            <Item key="reduced" text="减弱动态"/>
+                          </SegmentedControl>
+                        </HBox>
+                      </HBox>
+                    </VBox>
+                  </Visibility>
                   <Visibility id="global-settings-fps-row" slot-cross-align="stretch">
                     <VBox padding="0" spacing="0">
                       <Frame class="ce-global-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>

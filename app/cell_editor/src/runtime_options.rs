@@ -8,12 +8,15 @@ pub struct RuntimeOptions {
     pub sync_instance_reuse: ReuseMode,
     /// Publish widget semantics to the native accessibility adapter.
     pub native_accessibility: bool,
+    /// Optional startup override for UI motion preset (`CELL_MOTION_PRESET`).
+    pub motion_preset_override: Option<eui::MotionPreset>,
 }
 impl Default for RuntimeOptions {
     fn default() -> Self {
         Self {
             sync_instance_reuse: ReuseMode::Fresh,
             native_accessibility: true,
+            motion_preset_override: None,
         }
     }
 }
@@ -39,6 +42,19 @@ impl RuntimeOptions {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn parse_motion_preset_override(
+        value: Option<&str>,
+    ) -> Result<Option<eui::MotionPreset>, String> {
+        match value {
+            None | Some("") => Ok(None),
+            Some("tool") => Ok(Some(eui::MotionPreset::Tool)),
+            Some("expressive") => Ok(Some(eui::MotionPreset::Expressive)),
+            Some("reduced") => Ok(Some(eui::MotionPreset::Reduced)),
+            Some(_) => Err("CELL_MOTION_PRESET must be tool, expressive, or reduced".into()),
+        }
+    }
+
     pub(crate) fn platform() -> Result<Self, String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -55,9 +71,17 @@ impl RuntimeOptions {
                     std::env::VarError::NotPresent => Ok(None),
                     _ => Err("CELL_NATIVE_ACCESSIBILITY must be UTF-8".to_string()),
                 })?;
+            let motion_preset = std::env::var("CELL_MOTION_PRESET")
+                .map(Some)
+                .or_else(|error| match error {
+                    std::env::VarError::NotPresent => Ok(None),
+                    _ => Err("CELL_MOTION_PRESET must be UTF-8".to_string()),
+                })?;
             let mut options = Self::parse_sync_reuse(value.as_deref())?;
             options.native_accessibility =
                 Self::parse_native_accessibility(accessibility.as_deref())?;
+            options.motion_preset_override =
+                Self::parse_motion_preset_override(motion_preset.as_deref())?;
             Ok(options)
         }
         #[cfg(target_arch = "wasm32")]
@@ -97,6 +121,27 @@ mod tests {
         assert!(RuntimeOptions::parse_native_accessibility(Some("1")).unwrap());
         assert!(!RuntimeOptions::parse_native_accessibility(Some("0")).unwrap());
         assert!(RuntimeOptions::parse_native_accessibility(Some("off")).is_err());
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn motion_preset_override_parses_known_presets_and_rejects_unknown() {
+        assert_eq!(RuntimeOptions::default().motion_preset_override, None);
+        assert_eq!(RuntimeOptions::parse_motion_preset_override(None).unwrap(), None);
+        assert_eq!(RuntimeOptions::parse_motion_preset_override(Some("")).unwrap(), None);
+        assert_eq!(
+            RuntimeOptions::parse_motion_preset_override(Some("tool")).unwrap(),
+            Some(eui::MotionPreset::Tool)
+        );
+        assert_eq!(
+            RuntimeOptions::parse_motion_preset_override(Some("expressive")).unwrap(),
+            Some(eui::MotionPreset::Expressive)
+        );
+        assert_eq!(
+            RuntimeOptions::parse_motion_preset_override(Some("reduced")).unwrap(),
+            Some(eui::MotionPreset::Reduced)
+        );
+        assert!(RuntimeOptions::parse_motion_preset_override(Some("bouncy")).is_err());
     }
 
     #[test]

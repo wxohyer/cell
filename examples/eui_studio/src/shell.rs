@@ -4,7 +4,7 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use eui::{
     Button, Checkbox, Collapse, DeclarativeUi, DeclarativeUiResources, Drawer, FontAtlas,
-    FontWeight, Icon, Inspector, Message, MessageConfig, MessageKind, Popconfirm, Popover,
+    FontWeight, Icon, Inspector, Message, MessageConfig, MessageKind, MotionPreset, Popconfirm, Popover,
     SegmentedControl, SizeBox, SrgbColor, TabView, ThemeDefinition, ThemeDensity, ThemeMetrics,
     ThemeMode, ThemePaletteDefinition, UiActionKind, UiActionValue, UiFrame, UiRuntime,
     UiTextureAtlas, UiValue, UniformGridPanel, Widget, WidgetFactoryRegistry, WidgetId,
@@ -61,6 +61,60 @@ impl ThemeChoice {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MotionChoice {
+    #[default]
+    FollowSystem,
+    Tool,
+    Expressive,
+    Reduced,
+}
+
+impl MotionChoice {
+    pub fn resolved_preset(self, system_reduced_motion: bool) -> MotionPreset {
+        match self {
+            MotionChoice::FollowSystem => {
+                if system_reduced_motion {
+                    MotionPreset::Reduced
+                } else {
+                    MotionPreset::Tool
+                }
+            }
+            MotionChoice::Tool => MotionPreset::Tool,
+            MotionChoice::Expressive => MotionPreset::Expressive,
+            MotionChoice::Reduced => MotionPreset::Reduced,
+        }
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            MotionChoice::FollowSystem => 0,
+            MotionChoice::Tool => 1,
+            MotionChoice::Expressive => 2,
+            MotionChoice::Reduced => 3,
+        }
+    }
+
+    pub fn from_index(index: usize) -> Self {
+        match index {
+            0 => MotionChoice::FollowSystem,
+            1 => MotionChoice::Tool,
+            2 => MotionChoice::Expressive,
+            _ => MotionChoice::Reduced,
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "follow_system" => Some(MotionChoice::FollowSystem),
+            "tool" => Some(MotionChoice::Tool),
+            "expressive" => Some(MotionChoice::Expressive),
+            "reduced" => Some(MotionChoice::Reduced),
+            _ => None,
+        }
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 struct HotReloadWatcher {
     ui_dir: std::path::PathBuf,
@@ -102,6 +156,8 @@ pub struct EuiStudio {
     theme_choice: ThemeChoice,
     system_mode: ThemeMode,
     density: ThemeDensity,
+    motion_choice: MotionChoice,
+    system_reduced_motion: bool,
     last_size: Option<Vec2>,
     last_search_query: String,
     clipboard_pending: Option<String>,
@@ -144,7 +200,13 @@ impl EuiStudio {
         let (factories, resources, font_atlas) = build_factories_and_resources();
         let icon_count = builtin_icon_count();
         let system_mode = ThemeMode::Dark;
-        let theme = resolve_theme(theme_choice.resolved_mode(system_mode), density);
+        let motion_choice = MotionChoice::FollowSystem;
+        let system_reduced_motion = eui_winit::system_prefers_reduced_motion();
+        let theme = resolve_theme(
+            theme_choice.resolved_mode(system_mode),
+            density,
+            motion_choice.resolved_preset(system_reduced_motion),
+        );
         let document = assemble_document();
         let mut vm = default_view_model();
         let initial_fx = crate::frame_effects_lab::FrameEffectsState::default();
@@ -179,6 +241,8 @@ impl EuiStudio {
             theme_choice,
             system_mode,
             density,
+            motion_choice,
+            system_reduced_motion,
             last_size: None,
             last_search_query: String::new(),
             clipboard_pending: None,
@@ -477,6 +541,7 @@ impl EuiStudio {
         let theme = resolve_theme(
             self.theme_choice.resolved_mode(self.system_mode),
             self.density,
+            self.motion_choice.resolved_preset(self.system_reduced_motion),
         );
         let mut vm = default_view_model();
         self.fx_state.sync_view_model(&mut vm);
@@ -634,12 +699,39 @@ impl EuiStudio {
         true
     }
 
+    pub fn motion_choice(&self) -> MotionChoice {
+        self.motion_choice
+    }
+
+    /// 实时热切换动效手感预设，不重建 GPU 管线，保留当前路由与交互状态。
+    pub fn set_motion_choice(&mut self, choice: MotionChoice) -> bool {
+        if self.motion_choice == choice {
+            return false;
+        }
+        self.motion_choice = choice;
+        let theme = resolve_theme(
+            self.theme_choice.resolved_mode(self.system_mode),
+            self.density,
+            self.motion_choice.resolved_preset(self.system_reduced_motion),
+        );
+        self.declarative
+            .set_theme(theme)
+            .expect("EUI Studio motion theme must remain valid");
+        self.sync_top_controls();
+        self.declarative.apply_bindings();
+        true
+    }
+
     /// 切换主题或密度：保留当前页面路由与所有表单交互状态。
     pub fn set_appearance(&mut self, theme_choice: ThemeChoice, density: ThemeDensity) -> bool {
         if self.theme_choice == theme_choice && self.density == density {
             return false;
         }
-        let theme = resolve_theme(theme_choice.resolved_mode(self.system_mode), density);
+        let theme = resolve_theme(
+            theme_choice.resolved_mode(self.system_mode),
+            density,
+            self.motion_choice.resolved_preset(self.system_reduced_motion),
+        );
         self.declarative
             .set_theme(theme)
             .expect("EUI Studio theme tokens must remain valid");
@@ -777,6 +869,20 @@ impl EuiStudio {
                 .with_widget_mut(id, |w| {
                     if let Some(seg) = w.as_any_mut().downcast_mut::<SegmentedControl>()
                         && let Some(item) = seg.segments().get(theme_idx)
+                    {
+                        seg.set_selected(item.id);
+                    }
+                });
+        }
+        let motion_idx = self.motion_choice.index();
+        if let Some(id) = self.declarative.output().id("motion-selector") {
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(id, |w| {
+                    if let Some(seg) = w.as_any_mut().downcast_mut::<SegmentedControl>()
+                        && let Some(item) = seg.segments().get(motion_idx)
                     {
                         seg.set_selected(item.id);
                     }
@@ -2348,7 +2454,11 @@ impl EuiApplication for EuiStudio {
         if self.theme_choice != ThemeChoice::System {
             return false;
         }
-        let theme = resolve_theme(self.theme_choice.resolved_mode(self.system_mode), self.density);
+        let theme = resolve_theme(
+            self.theme_choice.resolved_mode(self.system_mode),
+            self.density,
+            self.motion_choice.resolved_preset(self.system_reduced_motion),
+        );
         self.declarative
             .set_theme(theme)
             .expect("EUI Studio system theme tokens must remain valid");
@@ -2360,6 +2470,26 @@ impl EuiApplication for EuiStudio {
         self.sync_active_nav_highlight();
         self.configure_demo_viewport();
         self.sync_top_controls();
+        self.declarative.apply_bindings();
+        true
+    }
+
+    fn on_system_reduced_motion_changed(&mut self, reduced_motion: bool) -> bool {
+        if self.system_reduced_motion == reduced_motion {
+            return false;
+        }
+        self.system_reduced_motion = reduced_motion;
+        if self.motion_choice != MotionChoice::FollowSystem {
+            return false;
+        }
+        let theme = resolve_theme(
+            self.theme_choice.resolved_mode(self.system_mode),
+            self.density,
+            self.motion_choice.resolved_preset(self.system_reduced_motion),
+        );
+        self.declarative
+            .set_theme(theme)
+            .expect("EUI Studio reduced motion theme must remain valid");
         self.declarative.apply_bindings();
         true
     }
@@ -2464,6 +2594,7 @@ impl EuiApplication for EuiStudio {
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
         let mut changed = self.declarative.capture_bindings(&frame);
         let theme_seg_id = self.declarative.output().id("theme-selector");
+        let motion_seg_id = self.declarative.output().id("motion-selector");
         let density_seg_id = self.declarative.output().id("density-selector");
         let icon_size_seg_id = self.declarative.output().id("icon-size-selector");
         let grid_cols_seg_id = self.declarative.output().id("demo-grid-cols");
@@ -2628,6 +2759,19 @@ impl EuiApplication for EuiStudio {
                     _ => ThemeChoice::System,
                 };
                 changed |= self.set_appearance(choice, self.density);
+            }
+            // 顶部动效手感分段切换
+            if Some(action.source) == motion_seg_id
+                && action.kind == UiActionKind::SelectionChanged
+                && let UiActionValue::Selection { index, key } = &action.value
+            {
+                let choice = match key {
+                    Some(eui::UiSelectionKey::Text(k)) => {
+                        MotionChoice::from_key(k).unwrap_or_else(|| MotionChoice::from_index(*index))
+                    }
+                    _ => MotionChoice::from_index(*index),
+                };
+                changed |= self.set_motion_choice(choice);
             }
             // 顶部密度分段切换
             if Some(action.source) == density_seg_id
@@ -2860,7 +3004,7 @@ fn format_action_selection(value: &UiActionValue, fallback: &str) -> String {
 }
 
 /// 解析对齐 `eui-showcase-prototype.vercel.app` 的 Mica / Fluent 2 Light/Dark 主题令牌。
-fn resolve_theme(mode: ThemeMode, density: ThemeDensity) -> eui::Theme {
+fn resolve_theme(mode: ThemeMode, density: ThemeDensity, motion_preset: MotionPreset) -> eui::Theme {
     let mut def = match mode {
         ThemeMode::Dark => {
             let mut d = ThemeDefinition::dark();
@@ -2919,7 +3063,7 @@ fn resolve_theme(mode: ThemeMode, density: ThemeDensity) -> eui::Theme {
             ..base_metrics
         },
     };
-    def.resolve().expect("resolved theme must remain valid")
+    def.resolve().expect("resolved theme must remain valid").with_motion_preset(motion_preset)
 }
 
 fn density_label(density: ThemeDensity) -> &'static str {

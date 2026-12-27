@@ -1393,3 +1393,65 @@ fn wireframe_toggle_button_precedes_inspect_and_toggles_overlay_debug_mode() {
         .unwrap();
     assert_eq!(inactive_bg, [0u8, 0, 0, 0].into());
 }
+
+#[test]
+fn motion_selector_sits_next_to_theme_hot_switches_and_syncs_system_reduced_motion() {
+    use crate::shell::MotionChoice;
+
+    let mut studio = EuiStudio::new();
+    let _ = studio.runtime_mut().update(Vec2::new(1600.0, 1000.0));
+
+    let theme_id = studio
+        .declarative()
+        .output()
+        .id("theme-selector")
+        .expect("theme-selector must exist");
+    let motion_id = studio
+        .declarative()
+        .output()
+        .id("motion-selector")
+        .expect("motion-selector must exist");
+    let density_id = studio
+        .declarative()
+        .output()
+        .id("density-selector")
+        .expect("density-selector must exist");
+
+    let bounds = |id| {
+        studio
+            .declarative()
+            .runtime()
+            .scene()
+            .with_widget(id, |w| w.bounds())
+            .unwrap()
+    };
+    let theme_b = bounds(theme_id);
+    let motion_b = bounds(motion_id);
+    let density_b = bounds(density_id);
+    assert!(
+        theme_b.max.x <= motion_b.min.x + 1.0 && motion_b.max.x <= density_b.min.x + 1.0,
+        "motion-selector 应位于 theme-selector 与 density-selector 之间: theme={theme_b:?}, motion={motion_b:?}, density={density_b:?}"
+    );
+    assert!(motion_b.width() >= 150.0 && motion_b.height() >= 30.0);
+
+    // 跟随系统模式下响应 macOS 减弱动态效果
+    assert_eq!(studio.motion_choice(), MotionChoice::FollowSystem);
+    let _ = EuiApplication::on_system_reduced_motion_changed(&mut studio, false);
+    assert_eq!(studio.declarative().theme().motion.preset, eui::MotionPreset::Tool);
+    assert!(EuiApplication::on_system_reduced_motion_changed(&mut studio, true));
+    assert_eq!(studio.declarative().theme().motion.preset, eui::MotionPreset::Reduced);
+    assert!(EuiApplication::on_system_reduced_motion_changed(&mut studio, false));
+    assert_eq!(studio.declarative().theme().motion.preset, eui::MotionPreset::Tool);
+
+    // 显式切到「弹簧」立即热生效，且切换主题/密度或系统减弱动态均不覆盖
+    assert!(studio.set_motion_choice(MotionChoice::Expressive));
+    assert_eq!(studio.declarative().theme().motion.preset, eui::MotionPreset::Expressive);
+    assert!(studio.set_appearance(ThemeChoice::Light, ThemeDensity::Compact));
+    assert_eq!(studio.declarative().theme().motion.preset, eui::MotionPreset::Expressive);
+    assert!(!EuiApplication::on_system_reduced_motion_changed(&mut studio, true));
+    assert_eq!(studio.declarative().theme().motion.preset, eui::MotionPreset::Expressive);
+
+    // 显式切到「减弱」立即热生效
+    assert!(studio.set_motion_choice(MotionChoice::Reduced));
+    assert_eq!(studio.declarative().theme().motion.preset, eui::MotionPreset::Reduced);
+}

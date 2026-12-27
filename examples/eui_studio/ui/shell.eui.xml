@@ -33,6 +33,13 @@
                   <Item key="system" icon-ref="cell/editor/theme-auto" semantics-label="跟随系统主题"/>
                 </SegmentedControl>
                 <Divider class="topbar-tools-divider" orientation="vertical"/>
+                <SegmentedControl id="motion-selector" class="motion-segment" size="small" slot-width="168" slot-height="32" selected="0" semantics-label="动效手感">
+                  <Item key="follow_system" text="系统"/>
+                  <Item key="tool" text="利落"/>
+                  <Item key="expressive" text="弹簧"/>
+                  <Item key="reduced" text="减弱"/>
+                </SegmentedControl>
+                <Divider class="topbar-tools-divider" orientation="vertical"/>
                 <SegmentedControl id="density-selector" class="density-segment" size="small" slot-width="102" slot-height="32" selected="0" semantics-label="密度">
                   <Item key="comfortable" text="舒适"/>
                   <Item key="compact" text="紧凑"/>

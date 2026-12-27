@@ -173,6 +173,25 @@ Label { font-family: system-ui, sans-serif; }
   selected-font-weight: semibold;
   font-size: 13;
 }
+.motion-segment {
+  segment-size: 32 40;
+  block: true;
+  background: none;
+  border-color: none;
+  border-width: 0;
+  corner-radius: 7;
+  selection-radius: 7;
+  control-padding: 0 0;
+  segment-padding: 6 6;
+  segment-spacing: 2;
+  divider-width: 0;
+  color: token(color.muted);
+  hover-color: token(color.text);
+  selected-background: token(color.surface);
+  selected-color: token(color.text);
+  selected-font-weight: semibold;
+  font-size: 12;
+}
 .platform-badge {
   color: token(color.muted);
   background: token(color.elevated);

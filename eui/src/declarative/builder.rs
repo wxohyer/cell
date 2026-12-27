@@ -25,7 +25,8 @@ use crate::{
         BadgeRibbonStyle, BadgeStatus, BadgeStyle, Breadcrumb, BreadcrumbItem, BreadcrumbStyle,
         Button, ButtonStyle, Checkbox, Collapse, CollapseIconMode, CollapseItem, CollapseSize,
         CollapseTrigger, ContextMenu, Divider, DividerOrientation, Drawer, DrawerPlacement,
-        Dropdown, DropdownTrigger, FrameClip, FrameContainer, Icon, Image, ImageSource,
+        DecoratedWidget, Dropdown, DropdownTrigger, FrameClip, FrameContainer, Icon, Image,
+        ImageSource,
         InputNumber, Label, LabelStyle, LayoutParticipation, ListView, ListViewStyle, Menu,
         MenuItem as ContextMenuItem, MenuMode, Message, MessageConfig, MessageKind, Modal,
         ModalStyle, Popconfirm, Popover, ProgressBar, RadioButton, RadioGroup, ScrollView,
@@ -75,6 +76,7 @@ mod bindings;
 #[cfg(feature = "border-beam")]
 mod border_beam;
 mod builtins;
+mod decorations;
 mod frame_style;
 mod layout_slots;
 mod progress;
@@ -484,9 +486,15 @@ impl Builder<'_> {
         {
             return Err(DeclarativeError::DuplicateSourceKey(source_key));
         }
-        self.source_widgets.insert(source_key, widget.id());
+        let original = widget.id();
+        self.source_widgets.insert(source_key, original);
+        if let Some(node_decorations) =
+            decorations::parse_node_decorations(element, &style, self.theme)?
+        {
+            widget = Box::new(DecoratedWidget::new_boxed(widget, node_decorations));
+            self.attachment_widgets.insert(original, widget.id());
+        }
         if let Some(transform) = self.transform.as_mut() {
-            let original = widget.id();
             let transformed = transform(element, widget)?;
             let mut retained = 0;
             fn count(widget: &dyn Widget, original: WidgetId, retained: &mut usize) {
@@ -522,8 +530,11 @@ impl Builder<'_> {
             "AnchorPanel"
                 | "Canvas"
                 | "OverlayPanel"
+                | "Stack"
                 | "HBox"
+                | "Row"
                 | "VBox"
+                | "Column"
                 | "GridPanel"
                 | "UniformGridPanel"
                 | "DockPanel"

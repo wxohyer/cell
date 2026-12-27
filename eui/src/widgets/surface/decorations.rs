@@ -27,7 +27,7 @@ use crate::widgets::surface::style::{
 };
 use crate::widgets::{
     EventContext, HitTestBehavior, LayoutConstraints, UiEvent, Widget, WidgetId,
-    WidgetInvalidation, WidgetPolicy,
+    WidgetInvalidation, WidgetPolicy, WidgetRef,
 };
 
 /// Three-tier execution cost & GPU pass tier for [`UiEffect`].
@@ -489,7 +489,7 @@ pub fn classify_effects(decorations: &NodeDecorations) -> EffectClassification {
 ///
 /// Layout is delegated 100% to `inner`; hit-testing stays strictly inside `bounds()` (isolated
 /// from shadow/glow expansion margins).
-pub struct DecoratedWidget<W: Widget> {
+pub struct DecoratedWidget<W> {
     id: WidgetId,
     inner: W,
     decorations: NodeDecorations,
@@ -557,101 +557,165 @@ impl<W: Widget> DecoratedWidget<W> {
         emit_snapshot: bool,
         group_id: u32,
     ) {
-        let rect = self.bounds;
-        if rect.width() <= 0.0 || rect.height() <= 0.0 {
-            return;
-        }
-        if self.decorations.is_empty() {
-            self.inner.render(renderer);
-            return;
-        }
+        render_decorated_node(
+            self.bounds,
+            &self.decorations,
+            renderer,
+            emit_snapshot,
+            group_id,
+            |r| self.inner.render(r),
+        );
+    }
+}
 
-        let cls = self.decorations.classify();
-        let mut filter_layer_id = None;
+fn render_decorated_node(
+    rect: Rect,
+    decorations: &NodeDecorations,
+    renderer: &mut Renderer,
+    emit_snapshot: bool,
+    group_id: u32,
+    render_inner: impl FnOnce(&mut Renderer),
+) {
+    if rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
+    if decorations.is_empty() {
+        render_inner(renderer);
+        return;
+    }
 
-        // 1) Class C: Open offscreen FilterLayer if LayerBlur is requested.
-        if let Some(radius) = cls.layer_blur_radius.filter(|&r| r > 0.0) {
-            filter_layer_id = renderer.begin_filter_layer(rect, BlurEffect::Uniform { radius });
-        }
+    let cls = decorations.classify();
+    let mut filter_layer_id = None;
 
-        // 2) Class B: Draw refracted / blurred backdrop base BEFORE sharp child controls & text.
-        let radii = self
-            .decorations
-            .surface
-            .map(|s| s.radii)
-            .unwrap_or(CornerRadii::ZERO);
-        let math_radii: MathCornerRadii = radii.into();
-        if let Some(backdrop) = cls.backdrop {
-            let mut fx = SurfaceEffects::default();
-            let mut tint_fill = None;
-            match backdrop {
-                UiEffect::BackdropBlur {
-                    radius,
+    // 1) Class C: Open offscreen FilterLayer if LayerBlur is requested.
+    if let Some(radius) = cls.layer_blur_radius.filter(|&r| r > 0.0) {
+        filter_layer_id = renderer.begin_filter_layer(rect, BlurEffect::Uniform { radius });
+    }
+
+    // 2) Class B: Draw refracted / blurred backdrop base BEFORE sharp child controls & text.
+    let radii = decorations
+        .surface
+        .map(|s| s.radii)
+        .unwrap_or(CornerRadii::ZERO);
+    let math_radii: MathCornerRadii = radii.into();
+    if let Some(backdrop) = cls.backdrop {
+        let mut fx = SurfaceEffects::default();
+        let mut tint_fill = None;
+        match backdrop {
+            UiEffect::BackdropBlur {
+                radius,
+                saturation,
+                tint,
+            } => {
+                fx.backdrop = Some(BackdropEffect::BackgroundBlur {
+                    blur: BlurEffect::Uniform { radius },
                     saturation,
-                    tint,
-                } => {
-                    fx.backdrop = Some(BackdropEffect::BackgroundBlur {
-                        blur: BlurEffect::Uniform { radius },
-                        saturation,
-                    });
-                    tint_fill = tint;
-                }
-                UiEffect::GlassRefraction {
-                    blur_radius,
-                    refract_strength,
-                    edge_thickness,
-                    dispersion,
-                    ..
-                } => {
-                    fx.backdrop = Some(BackdropEffect::Glass {
-                        refraction: refract_strength,
-                        depth: edge_thickness,
-                        dispersion,
-                        frost: (blur_radius / 28.0).clamp(0.0, 1.0),
-                        angle_deg: -45.0,
-                    });
-                }
-                _ => {}
+                });
+                tint_fill = tint;
             }
-            renderer.draw_rounded_surface_with_shared_backdrop(
-                rect,
-                math_radii,
-                tint_fill,
-                None,
-                None,
-                Some(fx),
-                emit_snapshot,
-                group_id,
-            );
+            UiEffect::GlassRefraction {
+                blur_radius,
+                refract_strength,
+                edge_thickness,
+                dispersion,
+                ..
+            } => {
+                fx.backdrop = Some(BackdropEffect::Glass {
+                    refraction: refract_strength,
+                    depth: edge_thickness,
+                    dispersion,
+                    frost: (blur_radius / 28.0).clamp(0.0, 1.0),
+                    angle_deg: -45.0,
+                });
+            }
+            _ => {}
         }
+        renderer.draw_rounded_surface_with_shared_backdrop(
+            rect,
+            math_radii,
+            tint_fill,
+            None,
+            None,
+            Some(fx),
+            emit_snapshot,
+            group_id,
+        );
+    }
 
-        // 3) Class A: Single-pass analytic SDF Surface (zero RT switch).
-        if self.decorations.surface.is_some() || cls.has_class_a {
-            let base_style = self.decorations.surface.unwrap_or_default();
-            let opacity_mul = cls.group_opacity.unwrap_or(1.0);
-            let mut instance = base_style.build_instance(
-                rect,
-                1.0,
-                0.0,
-                Vec2::ZERO,
-                0.0,
-                0.0,
-                0.0,
-                opacity_mul,
-                false,
-                self.decorations.concentric_padding.unwrap_or(0.0),
-            );
-            self.decorations.apply_class_a_to_instance(&mut instance);
-            renderer.draw_surface(instance);
+    // 3) Class A: Single-pass analytic SDF Surface (zero RT switch).
+    if decorations.surface.is_some() || cls.has_class_a {
+        let base_style = decorations.surface.unwrap_or_default();
+        let opacity_mul = cls.group_opacity.unwrap_or(1.0);
+        let mut instance = base_style.build_instance(
+            rect,
+            1.0,
+            0.0,
+            Vec2::ZERO,
+            0.0,
+            0.0,
+            0.0,
+            opacity_mul,
+            false,
+            decorations.concentric_padding.unwrap_or(0.0),
+        );
+        decorations.apply_class_a_to_instance(&mut instance);
+        renderer.draw_surface(instance);
+    }
+
+    // 4) Render sharp child controls / text on top of backdrop & surface.
+    render_inner(renderer);
+
+    // 5) Close offscreen FilterLayer if opened.
+    if let Some(id) = filter_layer_id {
+        renderer.end_filter_layer(id);
+    }
+}
+
+impl DecoratedWidget<WidgetRef> {
+    /// Wraps a type-erased [`WidgetRef`] with L3 [`NodeDecorations`] (used by XML/DSL
+    /// declarative `surface="..."` / `effect="..."` expansion).
+    pub fn new_boxed(inner: WidgetRef, decorations: NodeDecorations) -> Self {
+        let bounds = inner.bounds();
+        Self {
+            id: WidgetId::new_v4(),
+            inner,
+            decorations,
+            bounds,
+            dirty: true,
         }
+    }
 
-        // 4) Render sharp child controls / text on top of backdrop & surface.
-        self.inner.render(renderer);
+    pub fn decorations(&self) -> &NodeDecorations {
+        &self.decorations
+    }
 
-        // 5) Close offscreen FilterLayer if opened.
-        if let Some(id) = filter_layer_id {
-            renderer.end_filter_layer(id);
-        }
+    pub fn decorations_mut(&mut self) -> &mut NodeDecorations {
+        self.dirty = true;
+        &mut self.decorations
+    }
+
+    pub fn inner(&self) -> &dyn Widget {
+        self.inner.as_ref()
+    }
+
+    pub fn inner_mut(&mut self) -> &mut dyn Widget {
+        self.inner.as_mut()
+    }
+
+    pub fn render_with_shared_backdrop(
+        &self,
+        renderer: &mut Renderer,
+        emit_snapshot: bool,
+        group_id: u32,
+    ) {
+        render_decorated_node(
+            self.bounds,
+            &self.decorations,
+            renderer,
+            emit_snapshot,
+            group_id,
+            |r| self.inner.render(r),
+        );
     }
 }
 
@@ -774,6 +838,80 @@ impl<W: Widget + 'static> Widget for DecoratedWidget<W> {
 
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         visitor(&mut self.inner);
+    }
+
+    fn apply_theme(&mut self, theme: &Theme) {
+        self.inner.apply_theme(theme);
+        self.dirty = true;
+    }
+
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        self.inner.handle_event(ctx, event);
+    }
+
+
+    fn render(&self, renderer: &mut Renderer) {
+        self.render_with_shared_backdrop(renderer, true, self.id.as_u64_pair().0 as u32);
+    }
+}
+
+impl Widget for DecoratedWidget<WidgetRef> {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        self.inner.preferred_size()
+    }
+
+    fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
+        self.inner.measure(constraints)
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.inner.layout(origin, max_size);
+        self.bounds = self.inner.bounds();
+        self.dirty = true;
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            self.inner.invalidation()
+        }
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.inner.mark_clean();
+    }
+
+    fn widget_policy(&self) -> WidgetPolicy {
+        let mut policy = self.inner.widget_policy();
+        policy.hit_test_behavior = HitTestBehavior::ChildrenOnly;
+        policy
+    }
+
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(self.inner.as_ref());
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(self.inner.as_mut());
     }
 
     fn apply_theme(&mut self, theme: &Theme) {

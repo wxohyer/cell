@@ -55,6 +55,7 @@ impl WidgetFactoryRegistry {
                 let (resolved, style, _) = builder.factory_inputs(element, child_count, entry)?;
                 validate(&builder, &resolved, &style)?;
                 parse_metadata(&resolved, &entry.descriptor, entry.binding)?;
+                decorations::parse_node_decorations(&resolved, &style, &theme)?;
             } else if let Some(build) = &entry.local_build {
                 builder.build_registered(element, child_count, entry, build)?;
             }

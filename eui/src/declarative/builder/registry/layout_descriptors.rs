@@ -7,8 +7,11 @@ pub(super) fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> Widget
         "Visibility"
         | "AnchorPanel"
         | "OverlayPanel"
+        | "Stack"
         | "HBox"
+        | "Row"
         | "VBox"
+        | "Column"
         | "GridPanel"
         | "UniformGridPanel"
         | "DockPanel"
@@ -76,9 +79,9 @@ pub(super) fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> Widget
     };
     let child_slot = match tag {
         "AnchorPanel" => SlotParentKind::Anchor,
-        "OverlayPanel" => SlotParentKind::Overlay,
-        "HBox" => SlotParentKind::HorizontalLinear,
-        "VBox" => SlotParentKind::VerticalLinear,
+        "OverlayPanel" | "Stack" => SlotParentKind::Overlay,
+        "HBox" | "Row" => SlotParentKind::HorizontalLinear,
+        "VBox" | "Column" => SlotParentKind::VerticalLinear,
         "GridPanel" | "UniformGridPanel" => SlotParentKind::Grid,
         "DockPanel" => SlotParentKind::Dock,
         "WrapBox" => SlotParentKind::Wrap,

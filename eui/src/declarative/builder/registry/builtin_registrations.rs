@@ -207,6 +207,36 @@ impl WidgetFactoryRegistry {
             LayoutFields
         );
         branch!(
+            "Column",
+            None,
+            None,
+            build_vbox,
+            flow_properties,
+            &[],
+            Multiple,
+            LayoutFields
+        );
+        branch!(
+            "Row",
+            None,
+            None,
+            build_hbox,
+            flow_properties,
+            &[],
+            Multiple,
+            LayoutFields
+        );
+        branch!(
+            "Stack",
+            None,
+            None,
+            build_overlay_panel,
+            &["padding"],
+            &[],
+            Multiple,
+            LayoutFields
+        );
+        branch!(
             "WrapBox",
             None,
             None,

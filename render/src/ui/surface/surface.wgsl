@@ -3,66 +3,58 @@ struct SurfaceGlobals {
   flags: vec4<f32>,    // (premultiplied_alpha [0=straight, 1=pma, 2=pma+srgb_target], reduced_motion, tx_px, ty_px)
 };
 
+struct SurfaceInstance {
+  rect: vec4<f32>,
+  cornerRadii: vec4<f32>,
+  shapeCfg: vec4<f32>,
+  fillColor: vec4<f32>,
+  strokeColor: vec4<f32>,
+  innerSpec: vec4<f32>,
+  outerGlow: vec4<f32>,
+  edgeCfg: vec4<f32>,
+  shadowOffset: vec4<f32>,
+  surfaceFx: vec4<f32>,
+  bgAmbient: vec4<f32>,
+  concentricCfg: vec4<f32>,
+  pointerCfg: vec4<f32>,
+  focusRingCfg: vec4<f32>,
+  focusRingGeom: vec4<f32>,
+};
+
 @group(0) @binding(0)
 var<uniform> globals: SurfaceGlobals;
 
-struct SurfaceVsInput {
-  @builtin(vertex_index) vIdx: u32,
-  @location(0) rect: vec4<f32>,
-  @location(1) cornerRadii: vec4<f32>,
-  @location(2) shapeCfg: vec4<f32>,
-  @location(3) fillColor: vec4<f32>,
-  @location(4) strokeColor: vec4<f32>,
-  @location(5) innerSpec: vec4<f32>,
-  @location(6) outerGlow: vec4<f32>,
-  @location(7) edgeCfg: vec4<f32>,
-  @location(8) shadowOffset: vec4<f32>,
-  @location(9) surfaceFx: vec4<f32>,
-  @location(10) bgAmbient: vec4<f32>,
-  @location(11) concentricCfg: vec4<f32>,
-  @location(12) pointerCfg: vec4<f32>,
-  @location(13) focusRingCfg: vec4<f32>,
-  @location(14) focusRingGeom: vec4<f32>,
-};
+@group(0) @binding(1)
+var<storage, read> instances: array<SurfaceInstance>;
 
 struct SurfaceVsOutput {
   @builtin(position) clipPos: vec4<f32>,
   @location(0) localPx: vec2<f32>,
-  @location(1) @interpolate(flat) rect: vec4<f32>,
-  @location(2) @interpolate(flat) cornerRadii: vec4<f32>,
-  @location(3) @interpolate(flat) shapeCfg: vec4<f32>,
-  @location(4) @interpolate(flat) fillColor: vec4<f32>,
-  @location(5) @interpolate(flat) strokeColor: vec4<f32>,
-  @location(6) @interpolate(flat) innerSpec: vec4<f32>,
-  @location(7) @interpolate(flat) outerGlow: vec4<f32>,
-  @location(8) @interpolate(flat) edgeCfg: vec4<f32>,
-  @location(9) @interpolate(flat) shadowOffset: vec4<f32>,
-  @location(10) @interpolate(flat) surfaceFx: vec4<f32>,
-  @location(11) @interpolate(flat) bgAmbient: vec4<f32>,
-  @location(12) @interpolate(flat) concentricCfg: vec4<f32>,
-  @location(13) @interpolate(flat) pointerCfg: vec4<f32>,
-  @location(14) @interpolate(flat) focusRingCfg: vec4<f32>,
-  @location(15) @interpolate(flat) focusRingGeom: vec4<f32>,
+  @location(1) @interpolate(flat) instIdx: u32,
 };
 
 @vertex
-fn vs_main(inp: SurfaceVsInput) -> SurfaceVsOutput {
+fn vs_main(
+  @builtin(vertex_index) vIdx: u32,
+  @builtin(instance_index) instIdx: u32,
+) -> SurfaceVsOutput {
   var quad = array<vec2<f32>, 6>(
     vec2<f32>(-1.0, -1.0), vec2<f32>( 1.0, -1.0), vec2<f32>( 1.0,  1.0),
     vec2<f32>(-1.0, -1.0), vec2<f32>( 1.0,  1.0), vec2<f32>(-1.0,  1.0)
   );
-  let unit = quad[inp.vIdx];
+  let inst = instances[instIdx];
+  let unit = quad[vIdx];
   let dims = max(globals.viewport.xy, vec2<f32>(1.0, 1.0));
 
-  let shadowPad = length(inp.shadowOffset.xy) + inp.shadowOffset.z * 3.0 + 18.0;
-  let glowPad = select(0.0, inp.edgeCfg.x * 2.6 + 8.0, inp.outerGlow.a > 0.005);
-  let strokeOutPad = select(0.0, inp.shapeCfg.y, inp.shapeCfg.z > 0.5) + 4.0;
-  let focusPad = select(0.0, inp.focusRingGeom.x + inp.focusRingGeom.y + 12.0, inp.focusRingCfg.a > 0.01);
+  let shadowPad = length(inst.shadowOffset.xy) + inst.shadowOffset.z * 3.0 + 18.0;
+  let glowPad = select(0.0, inst.edgeCfg.x * 2.6 + 8.0, inst.outerGlow.a > 0.005);
+  let strokeOutPad = select(0.0, inst.shapeCfg.y, inst.shapeCfg.z > 0.5) + 4.0;
+  let focusPad = select(0.0, inst.focusRingGeom.x + inst.focusRingGeom.y + 12.0, inst.focusRingCfg.a > 0.01);
   let margin = max(max(shadowPad, glowPad), max(strokeOutPad, focusPad));
 
-  let expandHalf = inp.rect.zw + vec2<f32>(margin, margin);
+  let expandHalf = inst.rect.zw + vec2<f32>(margin, margin);
   let localPos = unit * expandHalf;
-  let screenPx = inp.rect.xy + globals.flags.zw + localPos;
+  let screenPx = inst.rect.xy + globals.flags.zw + localPos;
 
   let ndc = vec2<f32>(
     (screenPx.x / dims.x) * 2.0 - 1.0,
@@ -72,21 +64,7 @@ fn vs_main(inp: SurfaceVsInput) -> SurfaceVsOutput {
   var outData: SurfaceVsOutput;
   outData.clipPos = vec4<f32>(ndc, 0.0, 1.0);
   outData.localPx = localPos;
-  outData.rect = inp.rect;
-  outData.cornerRadii = inp.cornerRadii;
-  outData.shapeCfg = inp.shapeCfg;
-  outData.fillColor = inp.fillColor;
-  outData.strokeColor = inp.strokeColor;
-  outData.innerSpec = inp.innerSpec;
-  outData.outerGlow = inp.outerGlow;
-  outData.edgeCfg = inp.edgeCfg;
-  outData.shadowOffset = inp.shadowOffset;
-  outData.surfaceFx = inp.surfaceFx;
-  outData.bgAmbient = inp.bgAmbient;
-  outData.concentricCfg = inp.concentricCfg;
-  outData.pointerCfg = inp.pointerCfg;
-  outData.focusRingCfg = inp.focusRingCfg;
-  outData.focusRingGeom = inp.focusRingGeom;
+  outData.instIdx = instIdx;
   return outData;
 }
 
@@ -142,47 +120,48 @@ fn overPma(dst: vec4<f32>, srcRgb: vec3<f32>, srcA: f32) -> vec4<f32> {
 
 @fragment
 fn fs_main(inp: SurfaceVsOutput) -> @location(0) vec4<f32> {
+  let inst = instances[inp.instIdx];
   let p = inp.localPx;
-  let halfSize = inp.rect.zw;
-  let radii = inp.cornerRadii;
-  let squircle = inp.shapeCfg.x;
-  let strokeW = inp.shapeCfg.y;
-  let strokeAlign = inp.shapeCfg.z;
-  let legacyShadow = inp.shapeCfg.w > 0.5;
+  let halfSize = inst.rect.zw;
+  let radii = inst.cornerRadii;
+  let squircle = inst.shapeCfg.x;
+  let strokeW = inst.shapeCfg.y;
+  let strokeAlign = inst.shapeCfg.z;
+  let legacyShadow = inst.shapeCfg.w > 0.5;
 
-  let fillCol = inp.fillColor;
-  let strokeCol = inp.strokeColor;
-  let innerInt = inp.innerSpec.x;
-  let innerSpread = inp.innerSpec.y;
-  let innerAngle = inp.innerSpec.z;
-  let innerWarm = inp.innerSpec.w;
+  let fillCol = inst.fillColor;
+  let strokeCol = inst.strokeColor;
+  let innerInt = inst.innerSpec.x;
+  let innerSpread = inst.innerSpec.y;
+  let innerAngle = inst.innerSpec.z;
+  let innerWarm = inst.innerSpec.w;
 
-  let glowRgb = inp.outerGlow.rgb;
-  let glowInt = inp.outerGlow.a;
-  let glowRad = inp.edgeCfg.x;
-  let hairlineStr = inp.edgeCfg.y;
-  let gradStrokeStr = inp.edgeCfg.z;
-  let glassFrost = inp.edgeCfg.w;
+  let glowRgb = inst.outerGlow.rgb;
+  let glowInt = inst.outerGlow.a;
+  let glowRad = inst.edgeCfg.x;
+  let hairlineStr = inst.edgeCfg.y;
+  let gradStrokeStr = inst.edgeCfg.z;
+  let glassFrost = inst.edgeCfg.w;
 
-  let shOff = inp.shadowOffset.xy;
-  let shBlur = inp.shadowOffset.z;
-  let shStr = inp.shadowOffset.w;
-  let shTintMix = inp.surfaceFx.x;
-  let fillGradStr = inp.surfaceFx.y;
-  let ditherStr = inp.surfaceFx.z;
-  let ambRgb = inp.bgAmbient.rgb;
-  let isLight = inp.bgAmbient.w;
+  let shOff = inst.shadowOffset.xy;
+  let shBlur = inst.shadowOffset.z;
+  let shStr = inst.shadowOffset.w;
+  let shTintMix = inst.surfaceFx.x;
+  let fillGradStr = inst.surfaceFx.y;
+  let ditherStr = inst.surfaceFx.z;
+  let ambRgb = inst.bgAmbient.rgb;
+  let isLight = inst.bgAmbient.w;
 
-  let concOn = inp.concentricCfg.x > 0.5;
-  let concPad = inp.concentricCfg.y;
-  let opacityMul = clamp(inp.concentricCfg.w, 0.0, 1.0);
-  let ptrLocal = inp.pointerCfg.xy;
-  let ptrMix = inp.pointerCfg.z;
-  let hoverBoost = inp.pointerCfg.w;
-  let focusRgb = inp.focusRingCfg.rgb;
-  let focusAlpha = inp.focusRingCfg.a;
-  let focusGap = inp.focusRingGeom.x;
-  let focusW = inp.focusRingGeom.y;
+  let concOn = inst.concentricCfg.x > 0.5;
+  let concPad = inst.concentricCfg.y;
+  let opacityMul = clamp(inst.concentricCfg.w, 0.0, 1.0);
+  let ptrLocal = inst.pointerCfg.xy;
+  let ptrMix = inst.pointerCfg.z;
+  let hoverBoost = inst.pointerCfg.w;
+  let focusRgb = inst.focusRingCfg.rgb;
+  let focusAlpha = inst.focusRingCfg.a;
+  let focusGap = inst.focusRingGeom.x;
+  let focusW = inst.focusRingGeom.y;
 
   let dist = sdRoundedBox4(p, halfSize, radii, squircle);
   let eps = 0.65;
@@ -321,13 +300,12 @@ fn fs_main(inp: SurfaceVsOutput) -> @location(0) vec4<f32> {
   let outA = acc.a * opacityMul;
   let outRgb = acc.rgb * opacityMul;
   if (globals.flags.x > 1.5) {
-    // sRGB render target: convert straight sRGB -> linear, then re-premultiply so hardware sRGB write matches prototype.
     let straight = outRgb / max(outA, 0.0001);
     let linearRgb = srgbToLinear(clamp(straight, vec3<f32>(0.0), vec3<f32>(1.0)));
     return vec4<f32>(linearRgb * outA, outA);
   }
   if (globals.flags.x > 0.5) {
-    return vec4<f32>(outRgb, outA); // Premultiplied Alpha
+    return vec4<f32>(outRgb, outA);
   }
-  return vec4<f32>(outRgb / max(outA, 0.0001), outA); // Straight Alpha 兼容路径
+  return vec4<f32>(outRgb / max(outA, 0.0001), outA);
 }

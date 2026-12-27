@@ -1,4 +1,9 @@
 //! Single-pass instanced GPU pipeline for EUI `Surface` primitives.
+//!
+//! Uses a read-only storage buffer for `SurfaceInstance` records so the
+//! vertex-to-fragment interface only consumes 2 inter-stage variables
+//! (`localPx` + flat `instIdx`), staying well within the 14-variable WebGPU
+//! inter-stage limit on all native and browser adapters.
 
 use std::ops::Range;
 
@@ -7,44 +12,53 @@ use wgpu::TextureFormat;
 
 pub const SURFACE_WGSL_SOURCE: &str = include_str!("surface.wgsl");
 
+const INITIAL_INSTANCE_CAPACITY: usize = 64;
+
 /// Single-pass instanced renderer for [`SurfaceInstance`] batches.
 ///
 /// Renders any number of contiguous `Surface` instances in 1 Render Pass and
 /// 1 instanced draw call (`draw(0..6, range)`) with zero offscreen blur RTs.
 pub struct SurfacePipeline {
     pipeline: wgpu::RenderPipeline,
+    bind_group_layout: wgpu::BindGroupLayout,
     globals_buffer: wgpu::Buffer,
-    globals_bind_group: wgpu::BindGroup,
-    instance_buffer: Option<wgpu::Buffer>,
+    instance_buffer: wgpu::Buffer,
     instance_capacity: usize,
+    bind_group: wgpu::BindGroup,
     format_is_srgb: bool,
 }
 
 impl SurfacePipeline {
-    /// Vertex buffer layout for `VertexStepMode::Instance` (15 × `Float32x4` = 240 bytes).
-    pub fn instance_layout() -> wgpu::VertexBufferLayout<'static> {
-        const ATTRS: [wgpu::VertexAttribute; 15] = wgpu::vertex_attr_array![
-            0 => Float32x4,
-            1 => Float32x4,
-            2 => Float32x4,
-            3 => Float32x4,
-            4 => Float32x4,
-            5 => Float32x4,
-            6 => Float32x4,
-            7 => Float32x4,
-            8 => Float32x4,
-            9 => Float32x4,
-            10 => Float32x4,
-            11 => Float32x4,
-            12 => Float32x4,
-            13 => Float32x4,
-            14 => Float32x4,
-        ];
-        wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<SurfaceInstance>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &ATTRS,
-        }
+    fn create_instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+        let byte_size = (capacity.max(1) * std::mem::size_of::<SurfaceInstance>()) as u64;
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("render.ui.surface.instances.storage"),
+            size: byte_size,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    fn create_bind_group(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        globals_buffer: &wgpu::Buffer,
+        instance_buffer: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.ui.surface.bind_group"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: globals_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: instance_buffer.as_entire_binding(),
+                },
+            ],
+        })
     }
 
     pub fn new(device: &wgpu::Device, format: TextureFormat) -> Self {
@@ -53,21 +67,36 @@ impl SurfacePipeline {
             source: wgpu::ShaderSource::Wgsl(SURFACE_WGSL_SOURCE.into()),
         });
 
-        let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("render.ui.surface.globals.layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: wgpu::BufferSize::new(
-                        std::mem::size_of::<SurfaceGlobals>() as u64,
-                    ),
-                },
-                count: None,
-            }],
-        });
+        let bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("render.ui.surface.bind_group.layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(
+                                std::mem::size_of::<SurfaceGlobals>() as u64,
+                            ),
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(
+                                std::mem::size_of::<SurfaceInstance>() as u64,
+                            ),
+                        },
+                        count: None,
+                    },
+                ],
+            });
 
         let globals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("render.ui.surface.globals.buffer"),
@@ -76,18 +105,18 @@ impl SurfacePipeline {
             mapped_at_creation: false,
         });
 
-        let globals_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("render.ui.surface.globals.bind_group"),
-            layout: &globals_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: globals_buffer.as_entire_binding(),
-            }],
-        });
+        let instance_capacity = INITIAL_INSTANCE_CAPACITY;
+        let instance_buffer = Self::create_instance_buffer(device, instance_capacity);
+        let bind_group = Self::create_bind_group(
+            device,
+            &bind_group_layout,
+            &globals_buffer,
+            &instance_buffer,
+        );
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("render.ui.surface.pipeline.layout"),
-            bind_group_layouts: &[Some(&globals_layout)],
+            bind_group_layouts: &[Some(&bind_group_layout)],
             immediate_size: 0,
         });
 
@@ -97,7 +126,7 @@ impl SurfacePipeline {
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[Some(Self::instance_layout())],
+                buffers: &[],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -127,10 +156,11 @@ impl SurfacePipeline {
 
         Self {
             pipeline,
+            bind_group_layout,
             globals_buffer,
-            globals_bind_group,
-            instance_buffer: None,
-            instance_capacity: 0,
+            instance_buffer,
+            instance_capacity,
+            bind_group,
             format_is_srgb: format.is_srgb(),
         }
     }
@@ -163,7 +193,7 @@ impl SurfacePipeline {
         queue.write_buffer(&self.globals_buffer, 0, bytemuck::bytes_of(&globals));
     }
 
-    /// Uploads `instances` into the persistent GPU instance buffer (grows monotonically, zero per-frame realloc).
+    /// Uploads `instances` into the persistent GPU storage buffer (grows monotonically, zero per-frame realloc).
     pub fn upload_instances(
         &mut self,
         device: &wgpu::Device,
@@ -173,21 +203,22 @@ impl SurfacePipeline {
         if instances.is_empty() {
             return 0;
         }
-        if instances.len() > self.instance_capacity || self.instance_buffer.is_none() {
-            let next_cap = instances.len().next_power_of_two().max(64);
-            let byte_size = (next_cap * std::mem::size_of::<SurfaceInstance>()) as u64;
-            self.instance_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("render.ui.surface.instances.buffer"),
-                size: byte_size,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
+        if instances.len() > self.instance_capacity {
+            let next_cap = instances
+                .len()
+                .next_power_of_two()
+                .max(INITIAL_INSTANCE_CAPACITY);
+            self.instance_buffer = Self::create_instance_buffer(device, next_cap);
+            self.bind_group = Self::create_bind_group(
+                device,
+                &self.bind_group_layout,
+                &self.globals_buffer,
+                &self.instance_buffer,
+            );
             self.instance_capacity = next_cap;
         }
         let bytes = bytemuck::cast_slice(instances);
-        if let Some(buffer) = &self.instance_buffer {
-            queue.write_buffer(buffer, 0, bytes);
-        }
+        queue.write_buffer(&self.instance_buffer, 0, bytes);
         bytes.len() as u64
     }
 
@@ -196,12 +227,8 @@ impl SurfacePipeline {
         if range.is_empty() {
             return;
         }
-        let Some(buffer) = &self.instance_buffer else {
-            return;
-        };
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.globals_bind_group, &[]);
-        pass.set_vertex_buffer(0, buffer.slice(..));
+        pass.set_bind_group(0, &self.bind_group, &[]);
         pass.draw(0..6, range);
     }
 }
@@ -221,11 +248,35 @@ mod tests {
         validator
             .validate(&module)
             .expect("surface.wgsl must pass full naga validation");
+
+        // Verify vertex-to-fragment inter-stage variable count stays <= 2
+        // (WebGPU / wgpu default limit is 14 0-based locations).
+        let vs = module
+            .entry_points
+            .iter()
+            .find(|ep| ep.name == "vs_main")
+            .expect("vs_main entry point");
+        let result_ty = vs.function.result.as_ref().expect("vs_main return type").ty;
+        if let wgpu::naga::TypeInner::Struct { members, .. } = &module.types[result_ty].inner {
+            let max_loc = members
+                .iter()
+                .filter_map(|m| match m.binding {
+                    Some(wgpu::naga::Binding::Location { location, .. }) => Some(location),
+                    _ => None,
+                })
+                .max()
+                .unwrap_or(0);
+            assert!(
+                max_loc <= 1,
+                "vs_main inter-stage location {max_loc} must stay well below 14"
+            );
+        } else {
+            panic!("vs_main must return SurfaceVsOutput struct");
+        }
     }
 
     #[test]
     fn surface_wgsl_has_no_reverse_smoothstep_or_unprotected_pow() {
-        // Verify no smoothstep(high, low, x) with numeric literals where high > low
         assert!(
             !SURFACE_WGSL_SOURCE.contains("smoothstep(1.4, -1.4"),
             "reverse smoothstep forbidden"
@@ -234,7 +285,6 @@ mod tests {
             !SURFACE_WGSL_SOURCE.contains("smoothstep(0.75, -0.75"),
             "reverse smoothstep forbidden"
         );
-        // Every pow( call must protect its base with max(
         for (idx, line) in SURFACE_WGSL_SOURCE.lines().enumerate() {
             if let Some(pos) = line.find("pow(") {
                 let after = &line[pos + 4..];
@@ -246,14 +296,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn instance_layout_covers_all_15_vec4_attributes() {
-        let layout = SurfacePipeline::instance_layout();
-        assert_eq!(layout.array_stride, 240);
-        assert_eq!(layout.step_mode, wgpu::VertexStepMode::Instance);
-        assert_eq!(layout.attributes.len(), 15);
-        assert_eq!(layout.attributes[14].offset, 224);
     }
 }

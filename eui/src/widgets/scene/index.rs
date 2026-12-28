@@ -105,7 +105,7 @@ impl WidgetTreeIndex {
         ancestors_enabled: bool,
         ancestors_pointer: bool,
     ) {
-        let mut state = widget.widget_state();
+        let mut state = widget.widget_state_without_semantics();
         if !state.visibility.participates_in_layout() {
             return;
         }

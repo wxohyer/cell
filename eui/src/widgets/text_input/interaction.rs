@@ -621,16 +621,20 @@ impl TextInput {
                 end += 1;
             }
             let slice = &text[start..end];
-            let mut character_positions = Vec::new();
-            let mut character_widths = Vec::new();
-            let boundary_x = |byte: usize| -> f32 {
-                let idx = line
-                    .boundaries
-                    .partition_point(|b| b.byte <= byte)
-                    .saturating_sub(1);
-                line.boundaries
-                    .get(idx)
-                    .map_or(first.x, |b| b.x)
+            let cap = slice.len();
+            let mut character_positions = Vec::with_capacity(cap);
+            let mut character_widths = Vec::with_capacity(cap);
+            let boundaries = line.boundaries.as_slice();
+            let mut b_cursor = 0usize;
+            let mut boundary_x = |byte: usize| -> f32 {
+                while b_cursor + 1 < boundaries.len() && boundaries[b_cursor + 1].byte <= byte {
+                    b_cursor += 1;
+                }
+                if boundaries.first().is_some_and(|b| b.byte <= byte) {
+                    boundaries[b_cursor].x
+                } else {
+                    first.x
+                }
             };
             let advance_end = (line.advance_width - first.x).max(0.0);
             for (rel_byte, ch) in slice.char_indices() {

@@ -317,6 +317,25 @@ pub trait WidgetExt: Widget {
                 .map_or_else(WidgetSemantics::default, BoundedSemanticsWidget::semantics),
         }
     }
+
+    /// Lightweight widget state snapshot skipping `semantics()` construction.
+    /// Safe for hit-testing and tree-index passes that do not read `state.semantics`.
+    fn widget_state_without_semantics(&self) -> WidgetState {
+        let policy = self.widget_policy();
+        WidgetState {
+            id: self.id(),
+            bounds: policy.state_bounds_override.unwrap_or_else(|| self.bounds()),
+            visibility: policy.visibility,
+            layout_participation: policy.layout_participation,
+            enabled: policy.enabled,
+            hit_test_visible: policy.hit_test_visible,
+            invalidation: self.invalidation(),
+            focus_policy: policy.focus_policy,
+            activation_focus_policy: policy.activation_focus_policy,
+            tab_index: policy.tab_index,
+            semantics: WidgetSemantics::default(),
+        }
+    }
 }
 
 impl<T: Widget + ?Sized> WidgetExt for T {}
@@ -372,6 +391,9 @@ impl dyn Widget {
     }
     pub fn widget_state(&self) -> WidgetState {
         WidgetExt::widget_state(self)
+    }
+    pub fn widget_state_without_semantics(&self) -> WidgetState {
+        WidgetExt::widget_state_without_semantics(self)
     }
 
     // --- OverlayWidget ---

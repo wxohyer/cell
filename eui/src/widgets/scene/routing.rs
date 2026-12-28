@@ -970,7 +970,7 @@ fn hit_result_reversed(
     pending_surface: Option<(WidgetId, Rect)>,
     out_path: &mut Vec<WidgetId>,
 ) -> HitOutcome {
-    let state = widget.widget_state();
+    let state = widget.widget_state_without_semantics();
     let local_position = position - translation;
     let behavior = widget.hit_test_behavior();
     if !state.visibility.is_visible()

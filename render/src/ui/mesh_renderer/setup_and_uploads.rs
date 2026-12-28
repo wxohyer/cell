@@ -1260,9 +1260,12 @@ impl UiMeshRenderer {
                 .create_command_encoder(&CommandEncoderDescriptor {
                     label: Some("render.ui.mesh-upload"),
                 });
+            // RAII guard ensures any early return or panic after writing to the belt
+            // still finishes and recalls mapped slices instead of leaking across frames.
+            let mut belt_guard = StagingBeltGuard::new(&mut self.staging_belt);
             let vertex_upload_bytes = write_buffer_delta(
                 ctx,
-                &mut self.staging_belt,
+                belt_guard.belt_mut(),
                 &mut encoder,
                 &mut self.vertex_buffer,
                 &mut self.vertex_buffer_capacity,
@@ -1273,7 +1276,7 @@ impl UiMeshRenderer {
             );
             let index_upload_bytes = write_buffer_delta(
                 ctx,
-                &mut self.staging_belt,
+                belt_guard.belt_mut(),
                 &mut encoder,
                 &mut self.index_buffer,
                 &mut self.index_buffer_capacity,
@@ -1307,7 +1310,7 @@ impl UiMeshRenderer {
             let device = ctx.device();
             let surface_upload_bytes = self.surface_pipeline.upload_instances_staged(
                 device,
-                &mut self.staging_belt,
+                belt_guard.belt_mut(),
                 &mut encoder,
                 &self.surface_instances,
                 &self.surface_clips,
@@ -1315,14 +1318,14 @@ impl UiMeshRenderer {
             );
             let beam_upload_bytes = self.border_beam_pipeline.upload_instances_staged(
                 device,
-                &mut self.staging_belt,
+                belt_guard.belt_mut(),
                 &mut encoder,
                 &self.border_beam_instances,
                 &self.border_beam_depths,
             );
             let glyph_upload_bytes = self.glyph_pipeline.upload_instances_staged(
                 device,
-                &mut self.staging_belt,
+                belt_guard.belt_mut(),
                 &mut encoder,
                 &self.glyph_instances,
                 &self.glyph_clips,
@@ -1344,7 +1347,7 @@ impl UiMeshRenderer {
                     self.opaque_vertex_capacity = cap;
                 }
                 if let Some(buf) = &self.opaque_vertex_buffer {
-                    write_buffer_staged(&mut self.staging_belt, &mut encoder, buf, 0, ov_bytes);
+                    write_buffer_staged(belt_guard.belt_mut(), &mut encoder, buf, 0, ov_bytes);
                 }
 
                 let oi_bytes = bytemuck::cast_slice(&compiled.opaque_indices);
@@ -1360,7 +1363,7 @@ impl UiMeshRenderer {
                     self.opaque_index_capacity = cap;
                 }
                 if let Some(buf) = &self.opaque_index_buffer {
-                    write_buffer_staged(&mut self.staging_belt, &mut encoder, buf, 0, oi_bytes);
+                    write_buffer_staged(belt_guard.belt_mut(), &mut encoder, buf, 0, oi_bytes);
                 }
                 self.num_opaque_indices = compiled.opaque_indices.len() as u32;
             } else {
@@ -1381,7 +1384,7 @@ impl UiMeshRenderer {
                     self.transparent_index_capacity = cap;
                 }
                 if let Some(buf) = &self.transparent_index_buffer {
-                    write_buffer_staged(&mut self.staging_belt, &mut encoder, buf, 0, ti_bytes);
+                    write_buffer_staged(belt_guard.belt_mut(), &mut encoder, buf, 0, ti_bytes);
                 }
                 self.num_transparent_indices = compiled.transparent_indices.len() as u32;
             } else {
@@ -1389,9 +1392,9 @@ impl UiMeshRenderer {
             }
 
             // StagingBelt lifecycle: finish() before submit, recall() immediately after submit.
-            self.staging_belt.finish();
-            let submit_result = transaction.submit_tracked(encoder.finish(), pins);
-            self.staging_belt.recall();
+            let submit_result = belt_guard.finish_and_recall(|| {
+                transaction.submit_tracked(encoder.finish(), pins)
+            });
             submit_result?;
 
             if let Some(allocation) = vertex_allocation {
@@ -1456,4 +1459,124 @@ pub(super) fn pack_effect_params_texture(params: &[[f32; 4]]) -> (u32, u32, Vec<
     let mut padded = vec![[0.0_f32; 4]; (width * rows) as usize];
     padded[..params.len()].copy_from_slice(params);
     (width, rows, padded)
+}
+
+/// RAII guard for [`wgpu::util::StagingBelt`] writes within a single upload frame.
+/// Ensures `finish()` + `recall()` run exactly once on both normal submission and
+/// early-error/panic exits so mapped staging slices are never stranded across frames.
+trait BeltLifecycle {
+    fn finish_belt(&mut self);
+    fn recall_belt(&mut self);
+}
+
+impl BeltLifecycle for wgpu::util::StagingBelt {
+    fn finish_belt(&mut self) {
+        self.finish();
+    }
+
+    fn recall_belt(&mut self) {
+        self.recall();
+    }
+}
+
+struct StagingBeltGuard<'a, B: BeltLifecycle = wgpu::util::StagingBelt> {
+    belt: &'a mut B,
+    dirty: bool,
+    finished: bool,
+}
+
+impl<'a, B: BeltLifecycle> StagingBeltGuard<'a, B> {
+    fn new(belt: &'a mut B) -> Self {
+        Self {
+            belt,
+            dirty: false,
+            finished: false,
+        }
+    }
+
+    fn belt_mut(&mut self) -> &mut B {
+        self.dirty = true;
+        self.belt
+    }
+
+    fn finish_and_recall<R>(mut self, submit: impl FnOnce() -> R) -> R {
+        if self.dirty && !self.finished {
+            self.belt.finish_belt();
+            self.finished = true;
+        }
+        let result = submit();
+        if self.finished {
+            self.belt.recall_belt();
+        }
+        self.dirty = false;
+        result
+    }
+}
+
+impl<B: BeltLifecycle> Drop for StagingBeltGuard<'_, B> {
+    fn drop(&mut self) {
+        if self.dirty && !self.finished {
+            self.belt.finish_belt();
+            self.finished = true;
+            self.belt.recall_belt();
+        }
+    }
+}
+
+#[cfg(test)]
+mod staging_belt_guard_tests {
+    use super::{BeltLifecycle, StagingBeltGuard};
+
+    #[derive(Default)]
+    struct MockBelt {
+        events: Vec<&'static str>,
+    }
+
+    impl BeltLifecycle for MockBelt {
+        fn finish_belt(&mut self) {
+            self.events.push("finish");
+        }
+
+        fn recall_belt(&mut self) {
+            self.events.push("recall");
+        }
+    }
+
+    #[test]
+    fn early_error_return_finishes_and_recalls_dirty_belt_once() {
+        let mut belt = MockBelt::default();
+        let res: Result<(), &'static str> = (|| {
+            let mut guard = StagingBeltGuard::new(&mut belt);
+            let _ = guard.belt_mut();
+            Err("simulated budget error")
+        })();
+        assert_eq!(res, Err("simulated budget error"));
+        assert_eq!(belt.events, vec!["finish", "recall"]);
+    }
+
+    #[test]
+    fn clean_guard_without_writes_is_noop_on_drop() {
+        let mut belt = MockBelt::default();
+        {
+            let _guard = StagingBeltGuard::new(&mut belt);
+        }
+        assert!(belt.events.is_empty());
+    }
+
+    #[test]
+    fn normal_submit_runs_finish_before_submit_and_recall_after_once() {
+        let mut belt = MockBelt::default();
+        let mut submit_saw_finish = false;
+        let out = {
+            let mut guard = StagingBeltGuard::new(&mut belt);
+            let _ = guard.belt_mut();
+            guard.finish_and_recall(|| {
+                submit_saw_finish = true;
+                42
+            })
+        };
+        assert!(submit_saw_finish);
+        assert_eq!(out, 42);
+        assert_eq!(belt.events, vec!["finish", "recall"]);
+    }
 }

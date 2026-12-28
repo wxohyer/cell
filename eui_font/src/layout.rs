@@ -227,6 +227,7 @@ pub(super) fn measure_with_instances(
             "layout options or per-face physical ppem",
         ));
     }
+    super::data::with_checked_system_fonts(|| {
     let line_height = options.font_size * options.line_height;
     if !line_height.is_finite() {
         return Err(BackendError::Invalid("line height product"));
@@ -299,6 +300,7 @@ pub(super) fn measure_with_instances(
     }
     result.geometry = Arc::new(TextGeometry { lines });
     Ok(result)
+    })
 }
 fn paragraph(
     text: &str,

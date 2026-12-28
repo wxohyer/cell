@@ -410,6 +410,7 @@ struct RasterWork {
 }
 /// 字体面互斥锁内的惰性整形数据、样式、有限 hint 实例与统计。
 struct FaceState {
+    validated_metrics: Option<(u16, u16)>,
     shaper: Option<ShaperData>,
     styles: Option<GlyphStyles>,
     hints: Vec<(InstanceKey, HintingInstance)>,
@@ -437,6 +438,7 @@ impl BackendFace {
         let owner = Arc::new(FaceOwner {
             source,
             state: Mutex::new(FaceState {
+                validated_metrics: None,
                 shaper: None,
                 styles: None,
                 hints: Vec::new(),
@@ -560,30 +562,37 @@ impl BackendFace {
                     }
                     let font = FontRef::from_index(bytes, self.0.source.collection_index)
                         .map_err(|_| BackendError::Invalid("font or TTC index"))?;
-                    // Skrifa 度量有意容忍缺表；注册边界须拒绝损坏的必需表，
-                    // 不能将零度量发布为有效文本。
-                    let upem = font
-                        .head()
-                        .map_err(|_| BackendError::Invalid("head table"))?
-                        .units_per_em();
-                    let count = font
-                        .maxp()
-                        .map_err(|_| BackendError::Invalid("maxp table"))?
-                        .num_glyphs();
-                    if upem == 0 || count == 0 {
-                        return Err(BackendError::Invalid("empty font metrics"));
-                    }
-                    font.hhea()
-                        .map_err(|_| BackendError::Invalid("hhea table"))?;
-                    font.hmtx()
-                        .map_err(|_| BackendError::Invalid("hmtx table"))?;
-                    font.cmap()
-                        .map_err(|_| BackendError::Invalid("cmap table"))?;
                     let mut state = self
                         .0
                         .state
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let (upem, count) = match state.validated_metrics {
+                        Some(metrics) => metrics,
+                        None => {
+                            // Skrifa 度量有意容忍缺表；注册边界须拒绝损坏的必需表，
+                            // 不能将零度量发布为有效文本。
+                            let upem = font
+                                .head()
+                                .map_err(|_| BackendError::Invalid("head table"))?
+                                .units_per_em();
+                            let count = font
+                                .maxp()
+                                .map_err(|_| BackendError::Invalid("maxp table"))?
+                                .num_glyphs();
+                            if upem == 0 || count == 0 {
+                                return Err(BackendError::Invalid("empty font metrics"));
+                            }
+                            font.hhea()
+                                .map_err(|_| BackendError::Invalid("hhea table"))?;
+                            font.hmtx()
+                                .map_err(|_| BackendError::Invalid("hmtx table"))?;
+                            font.cmap()
+                                .map_err(|_| BackendError::Invalid("cmap table"))?;
+                            state.validated_metrics = Some((upem, count));
+                            (upem, count)
+                        }
+                    };
                     state.stats.source_accesses += 1;
                     action(
                         &FaceAccess {

@@ -79,17 +79,32 @@ impl FaceData {
                 id,
                 stamp,
             } => {
-                if let Some(stamp) = stamp {
+                let check_stamp = |stamp: &Option<FileStamp>| -> Result<(), FontLoadError> {
+                    let Some(stamp) = stamp else {
+                        return Ok(());
+                    };
+                    if CHECKED_SYSTEM_FONTS.with(|slot| {
+                        slot.borrow()
+                            .as_ref()
+                            .is_some_and(|set| set.contains(&stamp.path))
+                    }) {
+                        return Ok(());
+                    }
                     stamp.check()?;
-                }
+                    CHECKED_SYSTEM_FONTS.with(|slot| {
+                        if let Some(set) = slot.borrow_mut().as_mut() {
+                            set.insert(stamp.path.clone());
+                        }
+                    });
+                    Ok(())
+                };
+                check_stamp(stamp)?;
                 // fontdb 拥有平台文件映射适配器。
                 // 不得为每个字体面复制整个 TTC，也不再将映射字节保存在第二份永久 CPU 缓存中。
                 let result = database
                     .with_face_data(*id, |bytes, _| action(bytes))
                     .ok_or(FontLoadError::Invalid("system font data is unavailable"))?;
-                if let Some(stamp) = stamp {
-                    stamp.check()?;
-                }
+                check_stamp(stamp)?;
                 result
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -387,4 +402,41 @@ pub(super) fn system_data(
     }
     cache.insert(key, Arc::downgrade(&source));
     Ok(source)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+thread_local! {
+    static CHECKED_SYSTEM_FONTS: std::cell::RefCell<Option<std::collections::HashSet<std::path::PathBuf>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// 在单次文本布局作用域内，同一系统字体路径只执行一次 `FileStamp::check`。
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn with_checked_system_fonts<R>(f: impl FnOnce() -> R) -> R {
+    let was_active = CHECKED_SYSTEM_FONTS.with(|slot| {
+        let mut borrow = slot.borrow_mut();
+        if borrow.is_some() {
+            true
+        } else {
+            *borrow = Some(std::collections::HashSet::new());
+            false
+        }
+    });
+    struct Guard(bool);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            if !self.0 {
+                CHECKED_SYSTEM_FONTS.with(|slot| {
+                    *slot.borrow_mut() = None;
+                });
+            }
+        }
+    }
+    let _guard = Guard(was_active);
+    f()
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(super) fn with_checked_system_fonts<R>(f: impl FnOnce() -> R) -> R {
+    f()
 }

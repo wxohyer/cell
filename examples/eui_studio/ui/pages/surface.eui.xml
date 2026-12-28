@@ -3,12 +3,14 @@
     <!-- 顶部紧凑工具栏 -->
     <Top size="44">
       <Frame class="sf-topbar">
-        <HBox class="sf-topbar-row">
+        <HBox class="sf-topbar-row" cross-align="center">
           <Frame class="sf-brand-logo">
             <Label class="sf-brand-logo-text" text="Sf"/>
           </Frame>
           <Label class="sf-brand-title" text="Surface 表面实验室"/>
-          <Label class="sf-brand-badge" bind="demo.surface.tier_badge"/>
+          <Frame class="sf-brand-badge">
+            <Label class="sf-brand-badge-text" bind="demo.surface.tier_badge"/>
+          </Frame>
 
           <SizeBox class="sf-topbar-item" width="166" height="28">
             <SegmentedControl id="surface-seg-mode" class="sf-seg" size="small" selected="0">
@@ -116,7 +118,7 @@
                         <Slider class="sf-slider-half" min="0" max="150" step="5" bind="demo.surface.soft_ui_depth"/>
                       </VBox>
                     </HBox>
-                    <SizeBox width="314" height="28">
+                    <SizeBox class="sf-seg-box" width="314" height="28">
                       <SegmentedControl id="surface-seg-backdrop" class="sf-seg" size="small" selected="0">
                         <Item key="none" text="Class B 关闭"/>
                         <Item key="blur" text="霜雾毛玻璃"/>

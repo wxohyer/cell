@@ -75,7 +75,7 @@
               </VBox>
               <VBox class="demo-stage">
                 <Checkbox id="demo-cb-all" text="全选发布目标平台" bind="demo.checkbox.all"/>
-                <Divider orientation="horizontal"/>
+                <Divider orientation="horizontal" slot-width="100%"/>
                 <HBox class="demo-row">
                   <Checkbox id="demo-cb-macos" text="macOS Metal" bind="demo.checkbox.macos"/>
                   <Checkbox id="demo-cb-web" text="WebGPU" bind="demo.checkbox.web"/>

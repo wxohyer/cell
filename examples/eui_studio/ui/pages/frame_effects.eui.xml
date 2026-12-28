@@ -3,21 +3,23 @@
     <!-- 顶部 Figma 工具栏（48px） -->
     <Top size="48">
       <Frame class="fx-topbar">
-        <HBox class="fx-topbar-row">
+        <HBox class="fx-topbar-row" cross-align="center">
           <Frame class="fx-brand-logo">
             <Label class="fx-brand-logo-text" text="Fx"/>
           </Frame>
           <Label class="fx-brand-title" text="Frame 特效实验室"/>
-          <Label class="fx-brand-badge" text="7 Effects"/>
+          <Frame class="fx-brand-badge">
+            <Label class="fx-brand-badge-text" text="7 Effects"/>
+          </Frame>
 
-          <SizeBox width="186" height="30">
+          <SizeBox class="fx-seg-box" width="186" height="30">
             <SegmentedControl id="fx-seg-view" class="fx-seg" size="small" selected="0">
               <Item key="single" text="单卡调参"/>
               <Item key="overview" text="7 种总览对照"/>
             </SegmentedControl>
           </SizeBox>
 
-          <SizeBox width="212" height="30">
+          <SizeBox class="fx-seg-box" width="212" height="30">
             <SegmentedControl id="fx-seg-shape" class="fx-seg" size="small" selected="0">
               <Item key="card" text="圆角卡片"/>
               <Item key="circle" text="圆形徽标"/>
@@ -183,7 +185,7 @@
                         <Label class="fx-ctrl-label" text="透明区显示阴影 (Show behind)"/>
                         <Switch id="fx-show-behind" bind="demo.fx.show_behind" size="small"/>
                       </HBox>
-                      <SizeBox width="268" height="30">
+                      <SizeBox class="fx-seg-box" width="268" height="30">
                         <SegmentedControl id="fx-seg-ds-color" class="fx-seg" size="small" selected="0">
                           <Item key="black" text="暗影 #000"/>
                           <Item key="white" text="柔光 #FFF"/>
@@ -231,7 +233,7 @@
                         </HBox>
                         <Slider class="fx-slider" min="0" max="100" step="1" bind="demo.fx.is_alpha"/>
                       </VBox>
-                      <SizeBox width="268" height="30">
+                      <SizeBox class="fx-seg-box" width="268" height="30">
                         <SegmentedControl id="fx-seg-is-color" class="fx-seg" size="small" selected="0">
                           <Item key="black" text="内凹暗影 #000"/>
                           <Item key="white" text="高光边 #FFF"/>
@@ -244,7 +246,7 @@
                   <!-- 2: 图层模糊 Layer blur -->
                   <Tab key="lb" title="lb">
                     <VBox class="fx-insp-section">
-                      <SizeBox width="268" height="30">
+                      <SizeBox class="fx-seg-box" width="268" height="30">
                         <SegmentedControl id="fx-seg-lb-mode" class="fx-seg" size="small" selected="0">
                           <Item key="uniform" text="均匀 Uniform"/>
                           <Item key="progressive" text="渐进 Progressive"/>
@@ -287,7 +289,7 @@
                       <Frame class="fx-notice-warn">
                         <Label class="fx-notice-warn-text" text="官方规则：与「玻璃 Glass」互斥，&#10;开启后将自动关闭玻璃特效。"/>
                       </Frame>
-                      <SizeBox width="268" height="30">
+                      <SizeBox class="fx-seg-box" width="268" height="30">
                         <SegmentedControl id="fx-seg-bb-mode" class="fx-seg" size="small" selected="0">
                           <Item key="uniform" text="均匀 Uniform"/>
                           <Item key="progressive" text="渐进 Progressive"/>
@@ -378,7 +380,7 @@
                   <!-- 5: 噪点 Noise -->
                   <Tab key="ns" title="ns">
                     <VBox class="fx-insp-section">
-                      <SizeBox width="268" height="30">
+                      <SizeBox class="fx-seg-box" width="268" height="30">
                         <SegmentedControl id="fx-seg-noise-mode" class="fx-seg" size="small" selected="0">
                           <Item key="mono" text="单色 Mono"/>
                           <Item key="duo" text="双色 Duo"/>

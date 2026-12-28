@@ -797,14 +797,26 @@ Label { font-family: system-ui, sans-serif; }
   padding: 4 0;
 }
 .fx-brand-badge {
-  color: token(color.accent);
   background: token(color.elevated);
   border-color: token(color.border);
   border-width: 1;
-  corner-radius: 99;
+  corner-radius: 10;
+  padding: 2 8;
+}
+.fx-brand-badge-text {
+  color: token(color.accent);
+  background: none;
+  border-color: none;
+  border-width: 0;
   font-size: 10;
   font-weight: 600;
-  padding: 2 8;
+  padding: 0;
+}
+.fx-seg-box {
+  padding: 0;
+  background: none;
+  border-color: none;
+  border-width: 0;
 }
 .fx-spacer {
   background: none;
@@ -1118,7 +1130,17 @@ Label { font-family: system-ui, sans-serif; }
   border-color: none;
 }
 .sf-topbar-item {
+  padding: 0;
+  background: none;
+  border-color: none;
+  border-width: 0;
   slot-cross-align: center;
+}
+.sf-seg-box {
+  padding: 0;
+  background: none;
+  border-color: none;
+  border-width: 0;
 }
 .sf-brand-logo {
   padding: 0;
@@ -1142,15 +1164,21 @@ Label { font-family: system-ui, sans-serif; }
   slot-cross-align: center;
 }
 .sf-brand-badge {
-  color: token(color.accent);
   background: token(color.elevated);
   border-color: token(color.border);
   border-width: 1;
-  corner-radius: 99;
-  font-size: 10;
-  font-weight: 600;
+  corner-radius: 10;
   padding: 2 8;
   slot-cross-align: center;
+}
+.sf-brand-badge-text {
+  color: token(color.accent);
+  background: none;
+  border-color: none;
+  border-width: 0;
+  font-size: 10;
+  font-weight: 600;
+  padding: 0;
 }
 .sf-seg {
   height: 28;

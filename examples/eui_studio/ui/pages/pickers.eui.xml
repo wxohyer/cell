@@ -99,7 +99,7 @@
                 <Label class="demo-card-desc" text="支持 HEX / RGB / HSB 格式切换、透明度滑条、色板预设与色值文本回显。"/>
               </VBox>
               <VBox class="demo-stage">
-                <WrapBox class="demo-wrap">
+                <HBox class="demo-row" cross-align="center">
                   <ColorPicker
                     id="demo-color-picker"
                     bind="demo.picker.color"
@@ -118,6 +118,8 @@
                     size="large"
                     show-text="true"
                   />
+                </HBox>
+                <WrapBox class="demo-wrap">
                   <ColorPicker value="#A855F7" format="rgb" show-text="true" trigger="hover" placement="top-right" arrow="false"/>
                   <ColorPicker value="#3B82F6" format="hsb" disabled-format="true" show-text="true"/>
                   <ColorPicker value="#64748B" disabled="true" show-text="true"/>

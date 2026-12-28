@@ -26,7 +26,7 @@ fn srgb_to_linear(value: vec3<f32>) -> vec3<f32> {
     return output;
 }
 @fragment fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    if input.paint == 0u { return input.color; }
+    if input.paint == 0u { return vec4<f32>(input.color.rgb * input.color.a, input.color.a); }
     let g = paints[input.paint - 1u];
     let source = vec3<f32>(input.source, 1.0);
     let p = vec2<f32>(dot(g.row0.xyz, source), dot(g.row1.xyz, source));
@@ -78,5 +78,6 @@ fn srgb_to_linear(value: vec3<f32>) -> vec3<f32> {
     let b = stops[right];
     let factor = clamp((t - a.value.x) / max(b.value.x - a.value.x, 1e-30), 0.0, 1.0);
     let color = mix(vec4<f32>(a.value.yzw, a.alpha.x), vec4<f32>(b.value.yzw, b.alpha.x), factor);
-    return vec4<f32>(srgb_to_linear(color.rgb), color.a * g.parameters.y);
+    let alpha = color.a * g.parameters.y;
+    return vec4<f32>(srgb_to_linear(color.rgb) * alpha, alpha);
 }

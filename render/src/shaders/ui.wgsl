@@ -99,7 +99,8 @@ fn linear_to_srgb(linear: vec3<f32>) -> vec3<f32> {
 
 fn encode_output(color: vec4<f32>) -> vec4<f32> {
     let encoded = linear_to_srgb(color.rgb);
-    return vec4<f32>(mix(color.rgb, encoded, screen.output_encoding.x), color.a);
+    let rgb = mix(color.rgb, encoded, screen.output_encoding.x);
+    return vec4<f32>(rgb * color.a, color.a);
 }
 
 fn encode_clipped(color: vec4<f32>, clip_coverage: f32) -> vec4<f32> {

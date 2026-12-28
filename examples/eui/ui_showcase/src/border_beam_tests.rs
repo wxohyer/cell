@@ -1,4 +1,5 @@
 //! Showcase 合同回归：正式装饰容器不妨碍内容，配置操作保留同一子树。
+#![allow(deprecated)]
 use super::*;
 use crate::border_beam_demo::SAMPLES;
 use eui::{BorderBeam, BorderBeamConfig, SemanticsAction, SemanticsActionRequest, Widget};

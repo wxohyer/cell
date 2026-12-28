@@ -2382,6 +2382,7 @@ impl EuiStudio {
                     .runtime_mut()
                     .scene_mut()
                     .with_widget_mut_preserving_structure(id, |w| {
+                        #[allow(deprecated)]
                         if let Some(beam) = w.as_any_mut().downcast_mut::<eui::BorderBeam>() {
                             let mut cfg = beam.config().clone();
                             f(&mut cfg);

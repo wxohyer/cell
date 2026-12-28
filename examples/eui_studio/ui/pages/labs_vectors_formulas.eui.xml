@@ -70,22 +70,18 @@
                 <Label class="demo-card-desc" text="支持主题主色、多段 HEX 渐变、多光束数量与 hover-only 悬停激活。"/>
               </VBox>
               <VBox class="demo-stage">
-                <BorderBeam id="demo-beam-gradient" color-gradient="0:#4C91FF,50:#A855F7,100:#46C994" count="2" duration="4.0" line-width="2" border-radius="10">
-                  <Frame class="demo-dock-center">
-                    <VBox class="demo-card-header">
-                      <Label class="demo-card-title" text="双光束渐变流光 (count=2)"/>
-                      <Label class="muted-text" text="color-gradient=&quot;0:#4C91FF,50:#A855F7,100:#46C994&quot;"/>
-                    </VBox>
-                  </Frame>
-                </BorderBeam>
-                <BorderBeam color="theme" count="1" duration="3.0" line-width="1.5" hover-only="true" border-radius="10">
-                  <Frame class="demo-dock-pane">
-                    <VBox class="demo-card-header">
-                      <Label class="demo-card-title" text="悬停触发主题流光 (hover-only=true)"/>
-                      <Label class="muted-text" text="鼠标移入时沿圆角边框流动，自动跟随 Light / Dark 主题色"/>
-                    </VBox>
-                  </Frame>
-                </BorderBeam>
+                <Frame id="demo-beam-gradient" class="demo-dock-center" effect="border-beam(#4C91FF, #46C994, 0.25)">
+                  <VBox class="demo-card-header">
+                    <Label class="demo-card-title" text="稀疏 GPU 流光边框 (UiEffect::BorderBeam)"/>
+                    <Label class="muted-text" text="effect=&quot;border-beam(#4C91FF, #46C994, 0.25)&quot;"/>
+                  </VBox>
+                </Frame>
+                <Frame class="demo-dock-pane" effect="border-beam(#58A6FF, #BC8CFF, 0.35)">
+                  <VBox class="demo-card-header">
+                    <Label class="demo-card-title" text="主题色 GPU 解析流光 (NodeDecorations)"/>
+                    <Label class="muted-text" text="零额外包裹控件，直接通过 NodeDecorations 提交 80B Class-C 稀疏流光"/>
+                  </VBox>
+                </Frame>
               </VBox>
               <HBox class="demo-footer">
                 <Label class="muted-text" text="纯声明式装饰包装器，不改变子控件语义与焦点"/>
@@ -93,7 +89,7 @@
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
                 <CollapseItem key="code-border-beam" label="查看代码" extra="XML">
-                  <StudioCodeBlock lang="xml" text="&lt;BorderBeam color-gradient=&quot;0:#4C91FF,50:#A855F7,100:#46C994&quot;&#10;            count=&quot;2&quot; duration=&quot;4.0&quot; line-width=&quot;2&quot; border-radius=&quot;10&quot;&gt;&#10;  &lt;Frame&gt;...&lt;/Frame&gt;&#10;&lt;/BorderBeam&gt;"/>
+                  <StudioCodeBlock lang="xml" text="&lt;Frame class=&quot;demo-dock-center&quot;&#10;       effect=&quot;border-beam(#4C91FF, #46C994, 0.25)&quot;&gt;&#10;  ...&#10;&lt;/Frame&gt;"/>
                 </CollapseItem>
               </Collapse>
             </VBox>

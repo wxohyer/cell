@@ -1114,7 +1114,7 @@ impl UiMeshRenderer {
 
     /// Two-pass Early-Z UI execution:
     /// - Pass 1 (Opaque, front-to-back): `blend = None`, `CompareFunction::Less`, `depth_write = true`, zero-`discard` `fs_opaque_solid`.
-    /// - Pass 2 (Transparent + Surface, back-to-front): `ALPHA_BLENDING`, `CompareFunction::LessEqual`, `depth_write = false`.
+    /// - Pass 2 (Transparent + Surface, back-to-front): `PREMULTIPLIED_ALPHA_BLENDING`, `CompareFunction::LessEqual`, `depth_write = false`.
     fn draw_main_early_z<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) -> UiWindowWork {
         let mut work = UiWindowWork::default();
 

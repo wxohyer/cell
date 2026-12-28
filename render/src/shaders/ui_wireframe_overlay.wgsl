@@ -74,8 +74,8 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
     let fill_rgb = overlay.fill_color.rgb;
     let fill_alpha = overlay.fill_color.a;
 
-    let rgb = line_rgb * (1.0 - edge_mask) + fill_rgb * edge_mask;
+    let pm_rgb = line_rgb * line_alpha * (1.0 - edge_mask) + fill_rgb * fill_alpha * edge_mask;
     let alpha = line_alpha * (1.0 - edge_mask) + fill_alpha * edge_mask;
 
-    return vec4<f32>(rgb, alpha);
+    return vec4<f32>(pm_rgb, alpha);
 }

@@ -35,5 +35,5 @@ fn vs_main(input: VSIn) -> VSOut {
 
 @fragment
 fn fs_main() -> @location(0) vec4<f32> {
-    return u_wireframe.color;
+    return vec4<f32>(u_wireframe.color.rgb * u_wireframe.color.a, u_wireframe.color.a);
 }

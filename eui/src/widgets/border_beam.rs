@@ -1,5 +1,6 @@
 //! 容器边框上的装饰性流光；内容、输入和语义仍由原有子控件负责。
 
+#![allow(deprecated)]
 mod config;
 mod geometry;
 
@@ -23,6 +24,10 @@ use crate::{
 use super::{FrameContainer, visual::expand_rect};
 
 /// 为一个内容子树添加流光边框，不占额外布局空间，不接管子树输入或作品状态。
+#[deprecated(
+    since = "0.2.0",
+    note = "请迁移至 NodeDecorations + UiEffect::BorderBeam（如 XML `effect=\"border-beam(...)\"`），旧独立 BorderBeam 控件仅作兼容过渡保留"
+)]
 pub struct BorderBeam {
     id: WidgetId,
     content: WidgetRef,

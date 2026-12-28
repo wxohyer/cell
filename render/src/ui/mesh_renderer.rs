@@ -342,7 +342,7 @@ impl WireframeResources {
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
                 compilation_options: Default::default(),
@@ -469,7 +469,7 @@ impl OverlayResources {
                     entry_point: Some("fs_main"),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                     compilation_options: Default::default(),
@@ -532,7 +532,7 @@ fn create_ui_pipelines(
             entry_point: Some("fs_main"),
             targets: &[Some(wgpu::ColorTargetState {
                 format,
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
             compilation_options: Default::default(),
@@ -558,7 +558,7 @@ fn create_ui_pipelines(
             entry_point: Some("fs_external_srgb"),
             targets: &[Some(wgpu::ColorTargetState {
                 format,
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
             compilation_options: Default::default(),
@@ -622,7 +622,7 @@ fn create_ui_depth_pipelines(
         cache: None,
     });
 
-    // Pass 2: Transparent / edges / glyphs back-to-front (ALPHA_BLENDING, LessEqual, depth_write = false).
+    // Pass 2: Transparent / edges / glyphs back-to-front (PREMULTIPLIED_ALPHA_BLENDING, LessEqual, depth_write = false).
     let pipeline_main_depth = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("render.ui.pipeline.main-depth"),
         layout: Some(pipeline_layout),
@@ -637,7 +637,7 @@ fn create_ui_depth_pipelines(
             entry_point: Some("fs_main"),
             targets: &[Some(wgpu::ColorTargetState {
                 format,
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
             compilation_options: Default::default(),
@@ -670,7 +670,7 @@ fn create_ui_depth_pipelines(
                 entry_point: Some("fs_external_srgb"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
                 compilation_options: Default::default(),
@@ -845,3 +845,32 @@ use mesh_compile::{
 use mesh_compile::{
     UiRenderPlanStats, atlas_region_bytes, buffer_capacity, ui_render_stats, write_buffer_delta,
 };
+
+#[cfg(test)]
+mod pma_shader_validation_tests {
+    #[test]
+    fn all_pma_migrated_ui_shaders_validate_with_naga_baseline() {
+        let shaders: &[(&str, &str)] = &[
+            ("ui.wgsl", include_str!("../shaders/ui.wgsl")),
+            ("ui_wireframe.wgsl", include_str!("../shaders/ui_wireframe.wgsl")),
+            (
+                "ui_wireframe_overlay.wgsl",
+                include_str!("../shaders/ui_wireframe_overlay.wgsl"),
+            ),
+            ("vector.wgsl", include_str!("../shaders/vector.wgsl")),
+            ("ui_grid.wgsl", include_str!("../shaders/ui_grid.wgsl")),
+            ("ui_backdrop.wgsl", include_str!("../shaders/ui_backdrop.wgsl")),
+        ];
+        let mut validator = wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::empty(),
+        );
+        for (name, src) in shaders {
+            let module = wgpu::naga::front::wgsl::parse_str(src)
+                .unwrap_or_else(|err| panic!("{name} WGSL parse error: {err}"));
+            validator
+                .validate(&module)
+                .unwrap_or_else(|err| panic!("{name} WGSL validation error: {err}"));
+        }
+    }
+}

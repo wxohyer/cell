@@ -93,6 +93,10 @@ pub async fn initialize_with_optional_features<'a>(
     if adapter_features.contains(wgpu::Features::POLYGON_MODE_LINE) {
         required_features |= wgpu::Features::POLYGON_MODE_LINE;
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if adapter_features.contains(wgpu::Features::PIPELINE_CACHE) {
+        required_features |= wgpu::Features::PIPELINE_CACHE;
+    }
 
     let profile = super::device_profile::for_adapter(&adapter, requirements)
         .map_err(BootstrapError::Requirements)?;
@@ -150,7 +154,8 @@ pub async fn initialize_with_optional_features<'a>(
 
     surface.configure(&device, &config);
 
-    let context = RenderContext::new(instance, device, queue, Some(surface), Some(config.clone()));
+    let mut context = RenderContext::new(instance, device, queue, Some(surface), Some(config.clone()));
+    context.init_pipeline_cache(&adapter_info);
 
     Ok(RenderBootstrap {
         context,

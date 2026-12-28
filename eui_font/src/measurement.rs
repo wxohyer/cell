@@ -692,6 +692,7 @@ impl LogicalMeasurementService {
                 font_size_bits: font_size.to_bits(),
                 max_width_bits: None,
                 line_height_bits: line_height.to_bits(),
+                tabular_nums: options.tabular_nums,
                 chain,
             };
             let scale = f32::from_bits(state.stamp.scale_bits);
@@ -752,6 +753,7 @@ impl LogicalMeasurementService {
                     scale,
                     line_height,
                     max_width,
+                    tabular_nums: options.tabular_nums,
                     ..Default::default()
                 },
                 &[],
@@ -841,6 +843,7 @@ impl LogicalMeasurementService {
                     font_size_bits: lookup.font_size_bits,
                     max_width_bits: lookup.max_width_bits,
                     line_height_bits: lookup.line_height_bits,
+                    tabular_nums: lookup.tabular_nums,
                     chain: chain.into(),
                 });
                 value.cache_locator = Some(MeasurementLocator {
@@ -980,6 +983,7 @@ mod tests {
                 font_size_bits: 19.0f32.to_bits(),
                 max_width_bits: None,
                 line_height_bits: options.line_height.to_bits(),
+                tabular_nums: options.tabular_nums,
                 chain: state.manager.resolve_chain(&request).as_ref().into(),
             };
             let bytes = fallback.conservative_bytes();

@@ -222,7 +222,7 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
         let sat = clamp(p3.x, 0.0, 2.5);
         let lum = dot(sampled.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
         let rgb = max(mix(vec3<f32>(lum), sampled.rgb, sat), vec3<f32>(0.0));
-        return vec4<f32>(rgb, inside);
+        return vec4<f32>(rgb * inside, inside);
     }
 
     // -17: Liquid Glass (SDF bevel normal refraction + RGB dispersion + frost + Fresnel rim)
@@ -268,5 +268,5 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
         glass_rgb = clamp(glass_rgb + vec3<f32>(spec + bounce + razor), vec3<f32>(0.0), vec3<f32>(1.0));
     }
 
-    return vec4<f32>(glass_rgb, inside);
+    return vec4<f32>(glass_rgb * inside, inside);
 }

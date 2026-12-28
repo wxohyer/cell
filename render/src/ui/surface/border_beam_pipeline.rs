@@ -28,10 +28,19 @@ pub struct BorderBeamPipeline {
     bind_group: BindGroup,
     instance_capacity: usize,
     instance_count: u32,
+    fallback_depths: Vec<f32>,
 }
 
 impl BorderBeamPipeline {
     pub fn new(device: &Device, target_format: TextureFormat) -> Self {
+        Self::new_with_cache(device, target_format, None)
+    }
+
+    pub fn new_with_cache(
+        device: &Device,
+        target_format: TextureFormat,
+        cache: Option<&wgpu::PipelineCache>,
+    ) -> Self {
         let shader = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("cell_ui_border_beam_shader"),
             source: ShaderSource::Wgsl(BORDER_BEAM_WGSL.into()),
@@ -103,7 +112,7 @@ impl BorderBeamPipeline {
                 depth_stencil,
                 multisample: MultisampleState::default(),
                 multiview_mask: None,
-                cache: None,
+                cache,
             })
         };
 
@@ -145,6 +154,7 @@ impl BorderBeamPipeline {
             bind_group,
             instance_capacity: INITIAL_INSTANCE_CAPACITY,
             instance_count: 0,
+            fallback_depths: Vec::new(),
         }
     }
 
@@ -199,19 +209,9 @@ impl BorderBeamPipeline {
         queue.write_buffer(&self.globals_buffer, 0, bytemuck::bytes_of(&globals));
     }
 
-    pub fn upload_instances(
-        &mut self,
-        device: &Device,
-        queue: &Queue,
-        instances: &[BorderBeamInstance],
-        depths: &[f32],
-    ) {
-        self.instance_count = instances.len() as u32;
-        if instances.is_empty() {
-            return;
-        }
-        if instances.len() > self.instance_capacity {
-            let new_cap = instances.len().next_power_of_two().max(INITIAL_INSTANCE_CAPACITY);
+    fn ensure_instance_capacity(&mut self, device: &Device, count: usize) {
+        if count > self.instance_capacity {
+            let new_cap = count.next_power_of_two().max(INITIAL_INSTANCE_CAPACITY);
             self.instance_buffer = Self::create_instance_buffer(device, new_cap);
             self.depth_buffer = Self::create_depth_buffer(device, new_cap);
             self.bind_group = Self::create_bind_group(
@@ -223,13 +223,64 @@ impl BorderBeamPipeline {
             );
             self.instance_capacity = new_cap;
         }
+    }
+
+    pub fn upload_instances(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        instances: &[BorderBeamInstance],
+        depths: &[f32],
+    ) {
+        self.instance_count = instances.len() as u32;
+        if instances.is_empty() {
+            return;
+        }
+        self.ensure_instance_capacity(device, instances.len());
         queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(instances));
         if depths.len() == instances.len() {
             queue.write_buffer(&self.depth_buffer, 0, bytemuck::cast_slice(depths));
         } else {
-            let fallback = vec![0.5_f32; instances.len()];
-            queue.write_buffer(&self.depth_buffer, 0, bytemuck::cast_slice(&fallback));
+            self.fallback_depths.clear();
+            self.fallback_depths.resize(instances.len(), 0.5_f32);
+            queue.write_buffer(
+                &self.depth_buffer,
+                0,
+                bytemuck::cast_slice(&self.fallback_depths),
+            );
         }
+    }
+
+    pub fn upload_instances_staged(
+        &mut self,
+        device: &Device,
+        belt: &mut wgpu::util::StagingBelt,
+        encoder: &mut wgpu::CommandEncoder,
+        instances: &[BorderBeamInstance],
+        depths: &[f32],
+    ) -> u64 {
+        self.instance_count = instances.len() as u32;
+        if instances.is_empty() {
+            return 0;
+        }
+        self.ensure_instance_capacity(device, instances.len());
+        let inst_bytes: &[u8] = bytemuck::cast_slice(instances);
+        if let Some(size) = wgpu::BufferSize::new(inst_bytes.len() as u64) {
+            belt.write_buffer(encoder, &self.instance_buffer, 0, size)
+                .copy_from_slice(inst_bytes);
+        }
+        let depth_bytes: &[u8] = if depths.len() == instances.len() {
+            bytemuck::cast_slice(depths)
+        } else {
+            self.fallback_depths.clear();
+            self.fallback_depths.resize(instances.len(), 0.5_f32);
+            bytemuck::cast_slice(&self.fallback_depths)
+        };
+        if let Some(size) = wgpu::BufferSize::new(depth_bytes.len() as u64) {
+            belt.write_buffer(encoder, &self.depth_buffer, 0, size)
+                .copy_from_slice(depth_bytes);
+        }
+        (inst_bytes.len() + depth_bytes.len()) as u64
     }
 
     pub fn draw_range<'a>(&'a self, pass: &mut RenderPass<'a>, range: Range<u32>) {

@@ -335,11 +335,17 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     /// Called only inside the installed desktop event handler, after AX and the
     /// host waker attach. Repeated Resumed events never reactivate the window.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn publish_startup_visibility(&mut self) -> Option<bool> {
+    pub(crate) fn publish_startup_visibility(
+        &mut self,
+        event_loop: &winit::event_loop::ActiveEventLoop,
+    ) -> Option<bool> {
+        let _ = event_loop;
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        self.accessibility.attach(event_loop);
         let window = &self.window;
         let focused = self.startup_visibility.publish(
             || {
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
                 window.set_visible(true);
             },
             || window.has_focus(),

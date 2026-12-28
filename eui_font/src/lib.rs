@@ -165,12 +165,69 @@ impl Default for FontAtlasLimits {
     }
 }
 
-/// 逻辑文本布局的换行宽度与行高参数，不指定像素图集生命周期。
+/// 轻量小字号笔画加浓配置（默认仅作用于 11–14px，并与片元着色器 `pow(cov, 0.72)` 协同标定）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StemDarkeningConfig {
+    /// A/B 开关：关闭时退回原始线性覆盖率。
+    pub enabled: bool,
+    /// 生效的逻辑字号下界（含）。
+    pub min_px: f32,
+    /// 生效的逻辑字号上界（含）。
+    pub max_px: f32,
+    /// 加浓强度系数（建议 0.10–0.22，已针对 `pow(cov, 0.72)` 标定避免过度发粗）。
+    pub strength: f32,
+}
+
+impl Default for StemDarkeningConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            min_px: 11.0,
+            max_px: 14.0,
+            strength: 0.14,
+        }
+    }
+}
+
+impl StemDarkeningConfig {
+    pub const fn disabled() -> Self {
+        Self {
+            enabled: false,
+            min_px: 11.0,
+            max_px: 14.0,
+            strength: 0.0,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn applies_to_logical_px(self, logical_px: f32) -> bool {
+        self.enabled
+            && self.strength > 0.0
+            && logical_px.is_finite()
+            && logical_px >= self.min_px
+            && logical_px <= self.max_px
+    }
+
+    /// 对单个线性灰度覆盖率字节应用轻量笔画加浓；保持 0 与 255 端点不变。
+    #[inline]
+    pub fn darken_coverage(self, alpha: u8, logical_px: f32) -> u8 {
+        if alpha == 0 || alpha == 255 || !self.applies_to_logical_px(logical_px) {
+            return alpha;
+        }
+        let c = f32::from(alpha) / 255.0;
+        let boost = self.strength.clamp(0.0, 0.5) * c * (1.0 - c) * (1.0 + 0.5 * (1.0 - c));
+        ((c + boost).clamp(0.0, 1.0) * 255.0).round() as u8
+    }
+}
+
+/// 逻辑文本布局的换行宽度、行高与 OpenType 排版特性参数，不指定像素图集生命周期。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextLayoutOptions {
     pub max_width: Option<f32>,
     /// 应用于字号的无量纲行高倍率。
     pub line_height: f32,
+    /// 启用 OpenType `tnum` 等宽数字特性，防止检视器与实时数值读数抖动。
+    pub tabular_nums: bool,
 }
 
 impl Default for TextLayoutOptions {
@@ -178,7 +235,15 @@ impl Default for TextLayoutOptions {
         Self {
             max_width: None,
             line_height: 1.15,
+            tabular_nums: false,
         }
+    }
+}
+
+impl TextLayoutOptions {
+    pub const fn with_tabular_nums(mut self, enabled: bool) -> Self {
+        self.tabular_nums = enabled;
+        self
     }
 }
 
@@ -192,12 +257,26 @@ struct GlyphKey {
     instance: InstanceKey,
 }
 
-/// 图集中缓存的字形信息，记录 UV、尺寸以及基线偏移量
+/// 图集中缓存的字形信息，记录 UV、像素槽位、尺寸以及最近使用帧号（LRU）。
 #[derive(Clone, Debug)]
 struct GlyphInfo {
     uv_min: Vec2,
     uv_max: Vec2,
     size: Vec2,
+    slot_x: u32,
+    slot_y: u32,
+    slot_width: u32,
+    slot_height: u32,
+    last_used_frame: u64,
+}
+
+/// 已淘汰但可复用的图集像素槽位，避免覆盖当前帧 in-flight 字形。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct AtlasFreeSlot {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
 }
 
 /// 待准入位图的尺寸，不拥有位图像素。
@@ -207,7 +286,7 @@ struct GlyphBitmapMetrics {
     height: usize,
 }
 
-/// 一次 shelf 分配的候选位置及目标图集尺寸；提交前用于完整检查容量。
+/// 一次 shelf 或 LRU 槽位分配的候选位置及目标图集尺寸；提交前用于完整检查容量。
 #[derive(Clone, Copy)]
 struct GlyphPlacement {
     x: u32,
@@ -219,30 +298,34 @@ struct GlyphPlacement {
     height: u32,
     target_width: u32,
     target_height: u32,
+    /// 为 true 时表示复用历史淘汰槽位，不推进当前 shelf 游标。
+    reused_slot: bool,
 }
 
-/// 逻辑布局缓存 key，保存文本、精确浮点位表示与管理器本地字体链。
+/// 逻辑布局缓存 key，保存文本、精确浮点位表示、OpenType 特性标志与管理器本地字体链。
 #[derive(Clone, Debug)]
 struct TextLayoutKey {
     text: String,
     font_size_bits: u32,
     max_width_bits: Option<u32>,
     line_height_bits: u32,
+    tabular_nums: bool,
     chain: Box<[FontId]>,
 }
 
 trait TextLayoutKeyView {
-    fn key_parts(&self) -> (&str, u32, Option<u32>, u32, &[FontId]);
+    fn key_parts(&self) -> (&str, u32, Option<u32>, u32, bool, &[FontId]);
 }
 
 impl TextLayoutKeyView for TextLayoutKey {
     #[inline]
-    fn key_parts(&self) -> (&str, u32, Option<u32>, u32, &[FontId]) {
+    fn key_parts(&self) -> (&str, u32, Option<u32>, u32, bool, &[FontId]) {
         (
             self.text.as_str(),
             self.font_size_bits,
             self.max_width_bits,
             self.line_height_bits,
+            self.tabular_nums,
             &self.chain,
         )
     }
@@ -329,17 +412,19 @@ struct TextLayoutLookup<'a> {
     font_size_bits: u32,
     max_width_bits: Option<u32>,
     line_height_bits: u32,
+    tabular_nums: bool,
     chain: &'a [FontId],
 }
 
 impl TextLayoutKeyView for TextLayoutLookup<'_> {
     #[inline]
-    fn key_parts(&self) -> (&str, u32, Option<u32>, u32, &[FontId]) {
+    fn key_parts(&self) -> (&str, u32, Option<u32>, u32, bool, &[FontId]) {
         (
             self.text,
             self.font_size_bits,
             self.max_width_bits,
             self.line_height_bits,
+            self.tabular_nums,
             self.chain,
         )
     }
@@ -407,6 +492,14 @@ pub struct FontAtlas {
     limits: FontAtlasLimits,
     glyph_rasterizations: u64,
     raster_journal_peak_bytes: usize,
+    /// 当前帧代次，用于 LRU 淘汰时保护当前帧 in-flight 字形不被覆盖。
+    frame_index: u64,
+    /// 已淘汰槽位的空闲复用池。
+    free_slots: Vec<AtlasFreeSlot>,
+    /// 累计 LRU 淘汰字形次数。
+    lru_evictions: u64,
+    /// 小字号轻量笔画加浓配置（支持运行时 A/B 切换）。
+    stem_darkening: StemDarkeningConfig,
     _projection_owner: measurement::PaintProjectionOwner,
 }
 

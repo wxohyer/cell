@@ -2448,6 +2448,7 @@ impl EuiStudio {
                     .runtime_mut()
                     .scene_mut()
                     .with_widget_mut_preserving_structure(id, |w| {
+                        #[allow(deprecated)]
                         if let Some(beam) = w.as_any_mut().downcast_mut::<eui::BorderBeam>() {
                             let mut cfg = beam.config().clone();
                             f(&mut cfg);
@@ -3793,10 +3794,63 @@ fn build_factories_and_resources() -> (
         );
     }
 
-    let font_atlas = Rc::new(RefCell::new(FontAtlas::default()));
+    let font_atlas = Rc::new(RefCell::new(build_studio_font_atlas()));
     let resources = DeclarativeUiResources::new(Rc::clone(&font_atlas), image_atlas)
         .with_icons(icons);
     (factories, resources, font_atlas)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn build_studio_font_atlas() -> FontAtlas {
+    FontAtlas::default()
+}
+
+/// Web (WASM) 端无法访问宿主系统字体字节流，也尚未接入异步字体清单 fetch；
+/// 内置仓库自带的 Inter / JetBrains Mono / SimSun，确保 eui_studio 在浏览器中可直接渲染中英文与等宽代码。
+#[cfg(target_arch = "wasm32")]
+fn build_studio_font_atlas() -> FontAtlas {
+    use eui::{FontFamily, FontFamilyList, FontManager, FontRole, FontStyle, FontWeight};
+
+    let mut manager = FontManager::platform_default();
+    let _ = manager.register_font_variant(
+        "Inter",
+        include_bytes!("../../../cell_content/runtime/fonts/inter/Inter-Regular.ttf"),
+        FontWeight::REGULAR,
+        FontStyle::Normal,
+    );
+    let _ = manager.register_font_variant(
+        "Inter",
+        include_bytes!("../../../cell_content/runtime/fonts/inter/Inter-SemiBold.ttf"),
+        FontWeight::SEMIBOLD,
+        FontStyle::Normal,
+    );
+    let _ = manager.register_font_variant(
+        "JetBrains Mono",
+        include_bytes!("../../../cell_content/runtime/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"),
+        FontWeight::REGULAR,
+        FontStyle::Normal,
+    );
+    let _ = manager.register_font_variant(
+        "JetBrains Mono",
+        include_bytes!("../../../cell_content/runtime/fonts/jetbrains-mono/JetBrainsMono-SemiBold.ttf"),
+        FontWeight::SEMIBOLD,
+        FontStyle::Normal,
+    );
+    let _ = manager.register_font(
+        "SimSun",
+        include_bytes!("../../../cell_content/runtime/fonts/simsun.ttf"),
+    );
+    let ui_families = FontFamilyList::new([FontFamily::named("Inter"), FontFamily::named("SimSun")]);
+    let mono_families = FontFamilyList::new([
+        FontFamily::named("JetBrains Mono"),
+        FontFamily::named("SimSun"),
+    ]);
+    manager.set_default_family(FontRole::Ui, ui_families.clone());
+    manager.set_default_family(FontRole::Body, ui_families.clone());
+    manager.set_default_family(FontRole::Title, ui_families);
+    manager.set_default_family(FontRole::Code, mono_families.clone());
+    manager.set_default_family(FontRole::Monospace, mono_families);
+    FontAtlas::with_manager(manager)
 }
 
 /// 生成用于 `Image` 控件演示的程序化 RGBA8 风景位图（黄昏渐变、太阳、远近山脉与水面反光）。

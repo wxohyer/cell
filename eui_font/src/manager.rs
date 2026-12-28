@@ -25,9 +25,7 @@ const MONOSPACE_FAMILY: &str = "Cell JetBrains Mono";
 #[cfg(any(test, feature = "math-formula", not(target_arch = "wasm32")))]
 #[doc(hidden)]
 pub const MATH_FAMILY: &str = "Cell Math";
-#[cfg(not(target_arch = "wasm32"))]
 const JETBRAINS_MONO_REGULAR_SHA256: [u8; 32] = [0xe6, 0xfd, 0x0d, 0x7e, 0x91, 0x55, 0x0b, 0x3e, 0xd2, 0xb7, 0x35, 0xd4, 0x31, 0x24, 0x74, 0x36, 0x2c, 0x47, 0x16, 0xed, 0xc4, 0xfc, 0x05, 0x77, 0xa0, 0xf6, 0x1e, 0xd7, 0x82, 0xd5, 0xae, 0xd1];
-#[cfg(not(target_arch = "wasm32"))]
 const JETBRAINS_MONO_SEMIBOLD_SHA256: [u8; 32] = [0x12, 0xd4, 0xb1, 0x8f, 0xe6, 0xe1, 0xaf, 0x52, 0x8e, 0x4b, 0xea, 0x69, 0xcb, 0x09, 0x97, 0xae, 0xff, 0x22, 0xf9, 0xe5, 0x2f, 0xcc, 0xff, 0xcf, 0x66, 0x34, 0x2d, 0xd8, 0x8a, 0xa3, 0x2a, 0xb8];
 
 /// 目录拥有的不可变来源载荷。平台映射/数据库堆不可观测，不报告为零；
@@ -755,14 +753,44 @@ impl FontManager {
                     result.extend(matches.into_iter().map(|(index, _)| FontId(index as u16)));
                 }
                 FontFamily::SystemUi | FontFamily::SansSerif => {
-                    result.extend(self.sorted_faces(&self.system_ui, request));
+                    if !self.system_ui.is_empty() {
+                        result.extend(self.sorted_faces(&self.system_ui, request));
+                    } else {
+                        result.extend(self.resolve_named_role_defaults(FontRole::Ui, request));
+                    }
                 }
                 FontFamily::Monospace => {
-                    result.extend(self.sorted_faces(&self.monospace, request));
+                    if !self.monospace.is_empty() {
+                        result.extend(self.sorted_faces(&self.monospace, request));
+                    } else {
+                        result.extend(self.resolve_named_role_defaults(FontRole::Monospace, request));
+                    }
                 }
             }
         }
         deduplicate(&mut result);
+        result
+    }
+
+    fn resolve_named_role_defaults(&self, role: FontRole, request: &FontRequest) -> Vec<FontId> {
+        let mut result = Vec::new();
+        for family in self.default_family(role).families() {
+            if let FontFamily::Named(name) = family {
+                let mut matches = self
+                    .database
+                    .faces
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, face)| {
+                        face.family_names
+                            .iter()
+                            .any(|candidate| candidate.eq_ignore_ascii_case(name))
+                    })
+                    .collect::<Vec<_>>();
+                matches.sort_by_key(|(_, face)| face_rank(face, request));
+                result.extend(matches.into_iter().map(|(index, _)| FontId(index as u16)));
+            }
+        }
         result
     }
 
@@ -1246,22 +1274,32 @@ fn deduplicate(ids: &mut Vec<FontId>) {
 /// 只在 hint 失败后核实经清单 SHA-256 校验的官方 JetBrains Mono 来源，
 /// 不以外部可指定的字族名或 FontId 授权。
 pub(super) fn is_bundled_monospace(source: &FaceData) -> bool {
+    if source.collection_index != 0 {
+        return false;
+    }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        source.collection_index == 0
-            && matches!(
-                &source.bytes,
-                FaceBytes::ExternalFile {
-                    hint_compat_loopcall: true,
-                    expected_sha256: Some(hash),
-                    ..
-                } if *hash == JETBRAINS_MONO_REGULAR_SHA256 || *hash == JETBRAINS_MONO_SEMIBOLD_SHA256
-            )
+        matches!(
+            &source.bytes,
+            FaceBytes::ExternalFile {
+                hint_compat_loopcall: true,
+                expected_sha256: Some(hash),
+                ..
+            } if *hash == JETBRAINS_MONO_REGULAR_SHA256 || *hash == JETBRAINS_MONO_SEMIBOLD_SHA256
+        )
     }
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = source;
-        false
+        use sha2::{Digest, Sha256};
+        matches!(
+            &source.bytes,
+            FaceBytes::Application(bytes)
+                if {
+                    let hash: [u8; 32] = Sha256::digest(bytes.as_ref()).into();
+                    hash == JETBRAINS_MONO_REGULAR_SHA256
+                        || hash == JETBRAINS_MONO_SEMIBOLD_SHA256
+                }
+        )
     }
 }
 

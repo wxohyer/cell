@@ -81,6 +81,7 @@ pub use crate::widgets::math_formula::{
 };
 
 #[cfg(feature = "border-beam")]
+#[allow(deprecated)]
 pub use crate::widgets::border_beam::{
     BORDER_BEAM_MAX_COUNT, BORDER_BEAM_MAX_GRADIENT_STOPS, BorderBeam, BorderBeamColor,
     BorderBeamConfig, BorderBeamConfigError, BorderBeamGradientStop,

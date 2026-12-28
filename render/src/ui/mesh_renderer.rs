@@ -127,26 +127,6 @@ impl GpuVertex {
         }
     }
 
-    fn textured(
-        pos: Vec2,
-        color: Color32,
-        uv: Vec2,
-        clip_min: Vec2,
-        clip_max: Vec2,
-        clip_radius: f32,
-    ) -> Self {
-        Self {
-            position: [pos.x, pos.y],
-            color: linear_gpu_color(color),
-            uv: [uv.x, uv.y],
-            mode: 1.0,
-            clip_min: [clip_min.x, clip_min.y],
-            clip_max: [clip_max.x, clip_max.y],
-            data: [0.0; 4],
-            clip_radius,
-            depth: 0.5,
-        }
-    }
 }
 
 /// `Color32` is the authored/UI semantic representation and stores sRGB bytes.
@@ -342,7 +322,7 @@ impl WireframeResources {
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
                 compilation_options: Default::default(),
@@ -469,7 +449,7 @@ impl OverlayResources {
                     entry_point: Some("fs_main"),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                     compilation_options: Default::default(),
@@ -517,6 +497,7 @@ fn create_ui_pipelines(
     shader: &wgpu::ShaderModule,
     pipeline_layout: &wgpu::PipelineLayout,
     format: TextureFormat,
+    cache: Option<&wgpu::PipelineCache>,
 ) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
     let pipeline_main = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("render.ui.pipeline"),
@@ -532,7 +513,7 @@ fn create_ui_pipelines(
             entry_point: Some("fs_main"),
             targets: &[Some(wgpu::ColorTargetState {
                 format,
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
             compilation_options: Default::default(),
@@ -541,7 +522,7 @@ fn create_ui_pipelines(
         depth_stencil: None,
         multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,
-        cache: None,
+        cache,
     });
 
     let pipeline_external_srgb = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -558,7 +539,7 @@ fn create_ui_pipelines(
             entry_point: Some("fs_external_srgb"),
             targets: &[Some(wgpu::ColorTargetState {
                 format,
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
             compilation_options: Default::default(),
@@ -567,7 +548,7 @@ fn create_ui_pipelines(
         depth_stencil: None,
         multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,
-        cache: None,
+        cache,
     });
 
     (pipeline_main, pipeline_external_srgb)
@@ -586,6 +567,7 @@ fn create_ui_depth_pipelines(
     shader: &wgpu::ShaderModule,
     pipeline_layout: &wgpu::PipelineLayout,
     format: TextureFormat,
+    cache: Option<&wgpu::PipelineCache>,
 ) -> (wgpu::RenderPipeline, wgpu::RenderPipeline, wgpu::RenderPipeline) {
     let depth_format = crate::ui::surface::EARLY_Z_DEPTH_FORMAT;
 
@@ -619,10 +601,10 @@ fn create_ui_depth_pipelines(
         }),
         multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,
-        cache: None,
+        cache,
     });
 
-    // Pass 2: Transparent / edges / glyphs back-to-front (ALPHA_BLENDING, LessEqual, depth_write = false).
+    // Pass 2: Transparent / edges / glyphs back-to-front (PREMULTIPLIED_ALPHA_BLENDING, LessEqual, depth_write = false).
     let pipeline_main_depth = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("render.ui.pipeline.main-depth"),
         layout: Some(pipeline_layout),
@@ -637,7 +619,7 @@ fn create_ui_depth_pipelines(
             entry_point: Some("fs_main"),
             targets: &[Some(wgpu::ColorTargetState {
                 format,
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
             compilation_options: Default::default(),
@@ -652,7 +634,7 @@ fn create_ui_depth_pipelines(
         }),
         multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,
-        cache: None,
+        cache,
     });
 
     let pipeline_external_srgb_depth =
@@ -670,7 +652,7 @@ fn create_ui_depth_pipelines(
                 entry_point: Some("fs_external_srgb"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
                 compilation_options: Default::default(),
@@ -685,7 +667,7 @@ fn create_ui_depth_pipelines(
             }),
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
-            cache: None,
+            cache,
         });
 
     (
@@ -718,6 +700,7 @@ pub struct UiMeshRenderer {
     extra_surface_pipelines: HashMap<TextureFormat, (wgpu::RenderPipeline, wgpu::RenderPipeline)>,
     offscreen_surface_pipelines: HashMap<TextureFormat, crate::ui::surface::SurfacePipeline>,
     offscreen_border_beam_pipelines: HashMap<TextureFormat, crate::ui::surface::BorderBeamPipeline>,
+    offscreen_glyph_pipelines: HashMap<TextureFormat, crate::ui::glyph_pipeline::GlyphPipeline>,
     mipmap_generator: MipmapGenerator,
     debug_wireframe: Option<WireframeResources>,
     debug_overlay: Option<OverlayResources>,
@@ -745,6 +728,10 @@ pub struct UiMeshRenderer {
     border_beam_pipeline: crate::ui::surface::BorderBeamPipeline,
     border_beam_instances: Vec<cell_graphics::BorderBeamInstance>,
     border_beam_depths: Vec<f32>,
+    glyph_pipeline: crate::ui::glyph_pipeline::GlyphPipeline,
+    glyph_instances: Vec<cell_graphics::GlyphInstanceCompact>,
+    glyph_clips: Vec<cell_graphics::GlyphClipRect>,
+    glyph_depths: Vec<f32>,
     painter_steps: Vec<mesh_compile::CompiledPainterStep>,
     transparent_painter_steps: Vec<mesh_compile::CompiledPainterStep>,
     opaque_vertex_buffer: Option<Buffer>,
@@ -770,6 +757,7 @@ pub struct UiMeshRenderer {
     image_texture: Texture,
     image_view: TextureView,
     image_size: (u32, u32),
+    staging_belt: wgpu::util::StagingBelt,
     vertex_buffer: Option<Buffer>,
     index_buffer: Option<Buffer>,
     vertex_buffer_capacity: u64,
@@ -844,4 +832,34 @@ use mesh_compile::{
 };
 use mesh_compile::{
     UiRenderPlanStats, atlas_region_bytes, buffer_capacity, ui_render_stats, write_buffer_delta,
+    write_buffer_staged,
 };
+
+#[cfg(test)]
+mod pma_shader_validation_tests {
+    #[test]
+    fn all_pma_migrated_ui_shaders_validate_with_naga_baseline() {
+        let shaders: &[(&str, &str)] = &[
+            ("ui.wgsl", include_str!("../shaders/ui.wgsl")),
+            ("ui_wireframe.wgsl", include_str!("../shaders/ui_wireframe.wgsl")),
+            (
+                "ui_wireframe_overlay.wgsl",
+                include_str!("../shaders/ui_wireframe_overlay.wgsl"),
+            ),
+            ("vector.wgsl", include_str!("../shaders/vector.wgsl")),
+            ("ui_grid.wgsl", include_str!("../shaders/ui_grid.wgsl")),
+            ("ui_backdrop.wgsl", include_str!("../shaders/ui_backdrop.wgsl")),
+        ];
+        let mut validator = wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::empty(),
+        );
+        for (name, src) in shaders {
+            let module = wgpu::naga::front::wgsl::parse_str(src)
+                .unwrap_or_else(|err| panic!("{name} WGSL parse error: {err}"));
+            validator
+                .validate(&module)
+                .unwrap_or_else(|err| panic!("{name} WGSL validation error: {err}"));
+        }
+    }
+}

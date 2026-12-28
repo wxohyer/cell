@@ -346,6 +346,7 @@ impl UiMeshRenderer {
             || self.has_segmented_effects()
             || !self.surface_instances.is_empty()
             || !self.border_beam_instances.is_empty()
+            || !self.glyph_instances.is_empty()
             || self.debug_mode != UiDebugMode::Normal
             || self.num_indices == 0
             || self.vertex_buffer.is_none()
@@ -1052,6 +1053,46 @@ impl UiMeshRenderer {
                         work.repaints += 1;
                     }
                 }
+                mesh_compile::CompiledEffectStep::Glyph { start, end } => {
+                    if start < end {
+                        let (target_view, load) = if active_filter.is_some()
+                            && let Some(filter_src) = &blur.filter_src
+                        {
+                            (&filter_src.view, wgpu::LoadOp::Load)
+                        } else {
+                            let load = if cleared {
+                                wgpu::LoadOp::Load
+                            } else {
+                                cleared = true;
+                                wgpu::LoadOp::Clear(encoded_clear)
+                            };
+                            (&main_rt.view, load)
+                        };
+                        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                            label: Some("render.ui.effects.glyph_slice"),
+                            color_attachments: &[Some(RenderPassColorAttachment {
+                                view: target_view,
+                                resolve_target: None,
+                                depth_slice: None,
+                                ops: wgpu::Operations {
+                                    load,
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                            multiview_mask: None,
+                        });
+                        self.glyph_pipeline.draw_range(
+                            &mut pass,
+                            &self.uniform_bind_group,
+                            &self.glyph_bind_group,
+                            start..end,
+                        );
+                        work.repaints += 1;
+                    }
+                }
             }
         }
         blur.encode_blit(device, encoder, &main_rt.view, final_view);
@@ -1114,7 +1155,7 @@ impl UiMeshRenderer {
 
     /// Two-pass Early-Z UI execution:
     /// - Pass 1 (Opaque, front-to-back): `blend = None`, `CompareFunction::Less`, `depth_write = true`, zero-`discard` `fs_opaque_solid`.
-    /// - Pass 2 (Transparent + Surface, back-to-front): `ALPHA_BLENDING`, `CompareFunction::LessEqual`, `depth_write = false`.
+    /// - Pass 2 (Transparent + Surface, back-to-front): `PREMULTIPLIED_ALPHA_BLENDING`, `CompareFunction::LessEqual`, `depth_write = false`.
     fn draw_main_early_z<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) -> UiWindowWork {
         let mut work = UiWindowWork::default();
 
@@ -1166,6 +1207,17 @@ impl UiMeshRenderer {
                         work.repaints += 1;
                     }
                 }
+                mesh_compile::CompiledPainterStep::Glyph { start, end } => {
+                    if start < end {
+                        self.glyph_pipeline.draw_range_with_depth(
+                            pass,
+                            &self.uniform_bind_group,
+                            &self.glyph_bind_group,
+                            start..end,
+                        );
+                        work.repaints += 1;
+                    }
+                }
             }
         }
 
@@ -1173,7 +1225,10 @@ impl UiMeshRenderer {
     }
 
     fn draw_main<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) -> UiWindowWork {
-        if self.surface_instances.is_empty() && self.border_beam_instances.is_empty() {
+        if self.surface_instances.is_empty()
+            && self.border_beam_instances.is_empty()
+            && self.glyph_instances.is_empty()
+        {
             return self.draw_main_range(pass, 0..self.draw_ranges.len());
         }
         let mut work = UiWindowWork::default();
@@ -1191,6 +1246,15 @@ impl UiMeshRenderer {
                 }
                 mesh_compile::CompiledPainterStep::BorderBeam { start, end } => {
                     self.border_beam_pipeline.draw_range(pass, start..end);
+                    work.repaints += 1;
+                }
+                mesh_compile::CompiledPainterStep::Glyph { start, end } => {
+                    self.glyph_pipeline.draw_range(
+                        pass,
+                        &self.uniform_bind_group,
+                        &self.glyph_bind_group,
+                        start..end,
+                    );
                     work.repaints += 1;
                 }
             }

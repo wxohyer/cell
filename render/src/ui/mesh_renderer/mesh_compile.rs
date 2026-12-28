@@ -18,6 +18,8 @@ pub(super) enum CompiledEffectStep {
     Surface { start: u32, end: u32 },
     /// Draw sparse Class-C `BorderBeam` slice (`border_beam_instances[start..end]`) in exact painter order.
     BorderBeam { start: u32, end: u32 },
+    /// Draw instanced 32B `GlyphInstanceCompact` slice (`glyph_instances[start..end]`) in exact painter order.
+    Glyph { start: u32, end: u32 },
 }
 
 /// Per-frame Early-Z two-pass bucketing statistics.
@@ -50,6 +52,8 @@ pub(super) enum CompiledPainterStep {
     Surface { start: u32, end: u32 },
     /// Contiguous sparse Class-C `BorderBeam` overlay slice `border_beam_instances[start..end]`.
     BorderBeam { start: u32, end: u32 },
+    /// Contiguous instanced 32B `GlyphInstanceCompact` slice `glyph_instances[start..end]`.
+    Glyph { start: u32, end: u32 },
 }
 
 #[derive(Default)]
@@ -67,6 +71,9 @@ pub(crate) struct CompiledUiMesh {
     pub(super) surface_depths: Vec<f32>,
     pub(super) border_beam_instances: Vec<cell_graphics::BorderBeamInstance>,
     pub(super) border_beam_depths: Vec<f32>,
+    pub(super) glyph_instances: Vec<cell_graphics::GlyphInstanceCompact>,
+    pub(super) glyph_clips: Vec<cell_graphics::GlyphClipRect>,
+    pub(super) glyph_depths: Vec<f32>,
     pub(super) painter_steps: Vec<CompiledPainterStep>,
     /// Pass 2 (Transparent) painter steps referencing `transparent_indices`, `surface_instances`,
     /// and `border_beam_instances` in exact ascending pre-order so Surfaces never paint over child text.
@@ -94,6 +101,9 @@ impl CompiledUiMesh {
         self.surface_depths.clear();
         self.border_beam_instances.clear();
         self.border_beam_depths.clear();
+        self.glyph_instances.clear();
+        self.glyph_clips.clear();
+        self.glyph_depths.clear();
         self.painter_steps.clear();
         self.transparent_painter_steps.clear();
         self.paint_range_count = 0;
@@ -123,6 +133,9 @@ impl CompiledUiMesh {
         trim(&mut self.surface_depths, 4_096);
         trim(&mut self.border_beam_instances, 1_024);
         trim(&mut self.border_beam_depths, 1_024);
+        trim(&mut self.glyph_instances, 65_536);
+        trim(&mut self.glyph_clips, 4_096);
+        trim(&mut self.glyph_depths, 65_536);
         trim(&mut self.painter_steps, 4_096);
         trim(&mut self.opaque_vertices, 262_144);
         trim(&mut self.opaque_indices, 524_288);
@@ -144,13 +157,14 @@ impl CompiledUiMesh {
 pub(crate) fn compile_ui_mesh_into(mesh: &UiMesh, out: &mut CompiledUiMesh) {
     out.clear();
     out.reserve_for(
-        mesh.vertices.len() + mesh.glyphs.len() * 4,
-        mesh.indices.len() + mesh.glyphs.len() * 6,
+        mesh.vertices.len(),
+        mesh.indices.len(),
         mesh.effect_params.len() * 4,
         mesh.filter_layers.len(),
         mesh.backdrop_requests.len(),
         mesh.primitive_ranges().len(),
     );
+    out.glyph_instances.reserve(mesh.glyphs.len());
     let track_steps = !mesh.filter_layers.is_empty() || !mesh.backdrop_requests.is_empty();
     append_compiled_ui_mesh(out, mesh, 0, 0, track_steps);
     assign_early_z_depths_and_bucket(out);
@@ -173,19 +187,15 @@ pub(crate) fn compile_ui_mesh(mesh: &UiMesh) -> CompiledUiMesh {
 pub(crate) fn compile_ui_mesh_pair_into(base: &UiMesh, overlay: &UiMesh, out: &mut CompiledUiMesh) {
     out.clear();
     out.reserve_for(
-        base.vertices.len()
-            + base.glyphs.len() * 4
-            + overlay.vertices.len()
-            + overlay.glyphs.len() * 4,
-        base.indices.len()
-            + base.glyphs.len() * 6
-            + overlay.indices.len()
-            + overlay.glyphs.len() * 6,
+        base.vertices.len() + overlay.vertices.len(),
+        base.indices.len() + overlay.indices.len(),
         (base.effect_params.len() + overlay.effect_params.len()) * 4,
         base.filter_layers.len() + overlay.filter_layers.len(),
         base.backdrop_requests.len() + overlay.backdrop_requests.len(),
         base.primitive_ranges().len() + overlay.primitive_ranges().len(),
     );
+    out.glyph_instances
+        .reserve(base.glyphs.len() + overlay.glyphs.len());
     let track_steps = !base.filter_layers.is_empty()
         || !base.backdrop_requests.is_empty()
         || !overlay.filter_layers.is_empty()
@@ -267,48 +277,12 @@ fn append_compiled_ui_mesh(
         out.vertices.push(GpuVertex::from_geometry(vertex));
     }
 
-    let glyph_vertex_base = out.vertices.len() as u32;
-    let geometry_index_count = mesh.indices.len() as u32;
-    for glyph in &mesh.glyphs {
-        let min = glyph.min;
-        let max = glyph.max;
-        let color = glyph.color;
-        let clip_min = glyph.clip_min;
-        let clip_max = glyph.clip_max;
-        let clip_radius = glyph.clip_radius;
-        out.vertices.extend_from_slice(&[
-            GpuVertex::textured(min, color, glyph.uv_min, clip_min, clip_max, clip_radius),
-            GpuVertex::textured(
-                Vec2::new(max.x, min.y),
-                color,
-                Vec2::new(glyph.uv_max.x, glyph.uv_min.y),
-                clip_min,
-                clip_max,
-                clip_radius,
-            ),
-            GpuVertex::textured(max, color, glyph.uv_max, clip_min, clip_max, clip_radius),
-            GpuVertex::textured(
-                Vec2::new(min.x, max.y),
-                color,
-                Vec2::new(glyph.uv_min.x, glyph.uv_max.y),
-                clip_min,
-                clip_max,
-                clip_radius,
-            ),
-        ]);
-    }
-
     if mesh.draw_ranges().is_empty() {
         out.indices
             .extend(mesh.indices.iter().map(|index| index + vertex_offset));
-        append_glyph_indices(
-            &mut out.indices,
-            glyph_vertex_base,
-            0,
-            mesh.glyphs.len() as u32,
-        );
+        let geom_end = out.indices.len() as u32;
         if mesh.primitive_ranges().is_empty() {
-            let count = out.indices.len() as u32 - index_offset;
+            let count = geom_end - index_offset;
             if count > 0 {
                 out.primitive_ranges.push(UiPrimitiveRange {
                     kind: UiPrimitiveKind::Fill,
@@ -327,20 +301,51 @@ fn append_compiled_ui_mesh(
                             index_count: range.index_count,
                         }),
                 );
-            let glyph_count = mesh.glyphs.len() as u32 * 6;
-            if glyph_count > 0 {
-                out.primitive_ranges.push(UiPrimitiveRange {
-                    kind: UiPrimitiveKind::Fill,
-                    index_start: index_offset + geometry_index_count,
-                    index_count: glyph_count,
-                });
+        }
+        if geom_end > index_offset {
+            match out.painter_steps.last_mut() {
+                Some(CompiledPainterStep::Geometry { end, .. }) if *end == index_offset => {
+                    *end = geom_end;
+                }
+                _ => out.painter_steps.push(CompiledPainterStep::Geometry {
+                    start: index_offset,
+                    end: geom_end,
+                }),
+            }
+            if track_steps {
+                push_effect_draw_step(&mut out.effect_steps, index_offset, geom_end, false);
+            }
+        }
+        if !mesh.glyphs.is_empty() {
+            let g_start = out.glyph_instances.len() as u32;
+            for quad in &mesh.glyphs {
+                let clip_idx = intern_glyph_clip(&mut out.glyph_clips, quad);
+                out.glyph_instances
+                    .push(cell_graphics::GlyphInstanceCompact::from_quad(quad, clip_idx));
+            }
+            let g_end = out.glyph_instances.len() as u32;
+            match out.painter_steps.last_mut() {
+                Some(CompiledPainterStep::Glyph { end, .. }) if *end == g_start => {
+                    *end = g_end;
+                }
+                _ => out.painter_steps.push(CompiledPainterStep::Glyph {
+                    start: g_start,
+                    end: g_end,
+                }),
+            }
+            if track_steps {
+                match out.effect_steps.last_mut() {
+                    Some(CompiledEffectStep::Glyph { end, .. }) if *end == g_start => {
+                        *end = g_end;
+                    }
+                    _ => out.effect_steps.push(CompiledEffectStep::Glyph {
+                        start: g_start,
+                        end: g_end,
+                    }),
+                }
             }
         }
         out.paint_range_count += 1;
-        if track_steps {
-            let end = out.indices.len() as u32;
-            push_effect_draw_step(&mut out.effect_steps, index_offset, end, false);
-        }
         return;
     }
 
@@ -384,13 +389,40 @@ fn append_compiled_ui_mesh(
                 primitive_cursor = cursor;
             }
             UiDrawKind::Glyph => {
-                let source_count = draw.count * 6;
-                append_glyph_indices(&mut out.indices, glyph_vertex_base, draw.start, draw.count);
-                out.primitive_ranges.push(UiPrimitiveRange {
-                    kind: UiPrimitiveKind::Fill,
-                    index_start: output_start,
-                    index_count: source_count,
-                });
+                let g_start = out.glyph_instances.len() as u32;
+                let src_start = draw.start as usize;
+                let src_end = (draw.start + draw.count) as usize;
+                if let Some(slice) = mesh.glyphs.get(src_start..src_end) {
+                    for quad in slice {
+                        let clip_idx = intern_glyph_clip(&mut out.glyph_clips, quad);
+                        out.glyph_instances
+                            .push(cell_graphics::GlyphInstanceCompact::from_quad(quad, clip_idx));
+                    }
+                }
+                let g_end = out.glyph_instances.len() as u32;
+                if g_end > g_start {
+                    match out.painter_steps.last_mut() {
+                        Some(CompiledPainterStep::Glyph { end, .. }) if *end == g_start => {
+                            *end = g_end;
+                        }
+                        _ => out.painter_steps.push(CompiledPainterStep::Glyph {
+                            start: g_start,
+                            end: g_end,
+                        }),
+                    }
+                    if track_steps {
+                        match out.effect_steps.last_mut() {
+                            Some(CompiledEffectStep::Glyph { end, .. }) if *end == g_start => {
+                                *end = g_end;
+                            }
+                            _ => out.effect_steps.push(CompiledEffectStep::Glyph {
+                                start: g_start,
+                                end: g_end,
+                            }),
+                        }
+                    }
+                }
+                continue;
             }
             UiDrawKind::BeginFilterLayer => {
                 if track_steps {
@@ -540,15 +572,30 @@ fn append_compiled_ui_mesh(
     out.paint_range_count += mesh.draw_ranges().len();
 }
 
-pub(super) fn append_glyph_indices(
-    indices: &mut Vec<u32>,
-    geometry_vertex_count: u32,
-    glyph_start: u32,
-    glyph_count: u32,
-) {
-    for glyph in glyph_start..glyph_start + glyph_count {
-        let base = geometry_vertex_count + glyph * 4;
-        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+#[inline]
+fn intern_glyph_clip(
+    clips: &mut Vec<cell_graphics::GlyphClipRect>,
+    quad: &cell_graphics::GlyphQuad,
+) -> u16 {
+    let rect = cell_graphics::GlyphClipRect::new(
+        [quad.clip_min.x, quad.clip_min.y],
+        [quad.clip_max.x, quad.clip_max.y],
+        quad.clip_radius,
+    );
+    if let Some(last) = clips.last()
+        && last.bit_eq(&rect)
+    {
+        return (clips.len() - 1) as u16;
+    }
+    if let Some(idx) = clips.iter().position(|c| c.bit_eq(&rect)) {
+        return idx as u16;
+    }
+    if clips.len() < u16::MAX as usize {
+        let idx = clips.len() as u16;
+        clips.push(rect);
+        idx
+    } else {
+        (clips.len() - 1) as u16
     }
 }
 
@@ -622,8 +669,26 @@ pub(super) fn ui_render_stats(plan: UiRenderPlanStats<'_>) -> UiRenderStats {
     }
 }
 
+/// Writes a 4-byte-aligned byte slice into `buffer` at `offset` via `StagingBelt`.
+pub(super) fn write_buffer_staged(
+    belt: &mut wgpu::util::StagingBelt,
+    encoder: &mut wgpu::CommandEncoder,
+    buffer: &Buffer,
+    offset: u64,
+    bytes: &[u8],
+) {
+    debug_assert_eq!(offset % wgpu::COPY_BUFFER_ALIGNMENT, 0);
+    debug_assert_eq!((bytes.len() as u64) % wgpu::COPY_BUFFER_ALIGNMENT, 0);
+    if let Some(size) = wgpu::BufferSize::new(bytes.len() as u64) {
+        belt.write_buffer(encoder, buffer, offset, size)
+            .copy_from_slice(bytes);
+    }
+}
+
 pub(super) fn write_buffer_delta<T: Pod + PartialEq + Copy>(
     ctx: &RenderContext,
+    belt: &mut wgpu::util::StagingBelt,
+    encoder: &mut wgpu::CommandEncoder,
     buffer: &mut Option<Buffer>,
     capacity: &mut u64,
     previous: &mut Vec<T>,
@@ -679,7 +744,9 @@ pub(super) fn write_buffer_delta<T: Pod + PartialEq + Copy>(
         return 0;
     }
     let changed = bytemuck::cast_slice(&values[start..end]);
-    ctx.queue().write_buffer(
+    write_buffer_staged(
+        belt,
+        encoder,
         buffer.as_ref().expect("buffer was allocated"),
         (start * element_size) as u64,
         changed,
@@ -810,11 +877,21 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
     }
 
     let mut fallback_steps: Vec<CompiledPainterStep> = Vec::new();
-    let steps: &[CompiledPainterStep] = if out.painter_steps.is_empty() && !out.indices.is_empty() {
-        fallback_steps.push(CompiledPainterStep::Geometry {
-            start: 0,
-            end: out.indices.len() as u32,
-        });
+    let steps: &[CompiledPainterStep] = if out.painter_steps.is_empty()
+        && (!out.indices.is_empty() || !out.glyph_instances.is_empty())
+    {
+        if !out.indices.is_empty() {
+            fallback_steps.push(CompiledPainterStep::Geometry {
+                start: 0,
+                end: out.indices.len() as u32,
+            });
+        }
+        if !out.glyph_instances.is_empty() {
+            fallback_steps.push(CompiledPainterStep::Glyph {
+                start: 0,
+                end: out.glyph_instances.len() as u32,
+            });
+        }
         &fallback_steps
     } else {
         &out.painter_steps
@@ -824,6 +901,7 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
     let mut tri_orders: Vec<(u32, u32, u32, u32)> = Vec::new();
     let mut surface_orders: Vec<u32> = vec![0; out.surface_instances.len()];
     let mut border_beam_orders: Vec<u32> = vec![0; out.border_beam_instances.len()];
+    let mut glyph_orders: Vec<u32> = vec![0; out.glyph_instances.len()];
     let mut transparent_steps: Vec<CompiledPainterStep> = Vec::with_capacity(steps.len());
     let mut next_order: u32 = 0;
     let mut fully_clipped_opaque: u32 = 0;
@@ -922,6 +1000,27 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
                     }
                 }
             }
+            CompiledPainterStep::Glyph { start, end } => {
+                let g0 = start as usize;
+                let g1 = (end as usize).min(glyph_orders.len());
+                for slot in &mut glyph_orders[g0..g1] {
+                    *slot = next_order;
+                    next_order = next_order.saturating_add(1);
+                }
+                if g1 > g0 {
+                    let g_start = g0 as u32;
+                    let g_end = g1 as u32;
+                    match transparent_steps.last_mut() {
+                        Some(CompiledPainterStep::Glyph { end, .. }) if *end == g_start => {
+                            *end = g_end;
+                        }
+                        _ => transparent_steps.push(CompiledPainterStep::Glyph {
+                            start: g_start,
+                            end: g_end,
+                        }),
+                    }
+                }
+            }
         }
     }
     out.transparent_painter_steps = transparent_steps;
@@ -952,6 +1051,12 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
     out.border_beam_depths.reserve(border_beam_orders.len());
     for order in border_beam_orders {
         out.border_beam_depths.push(order_to_depth(order, total_orders));
+    }
+
+    out.glyph_depths.clear();
+    out.glyph_depths.reserve(glyph_orders.len());
+    for order in glyph_orders {
+        out.glyph_depths.push(order_to_depth(order, total_orders));
     }
 
     opaque_records.sort_by(|a, b| b.order.cmp(&a.order));

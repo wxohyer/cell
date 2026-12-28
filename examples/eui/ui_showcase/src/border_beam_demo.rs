@@ -1,4 +1,5 @@
 //! 边框流光演示：只修改正式装饰控件的展示配置，子控件仍使用共享输入与绑定。
+#![allow(deprecated)]
 use eui::{
     BorderBeam, BorderBeamColor, BorderBeamConfig, BorderBeamGradientStop, DeclarativeUi, UiAction,
     UiActionKind, UiActionValue, UiValue,

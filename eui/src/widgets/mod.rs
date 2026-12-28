@@ -141,6 +141,7 @@ pub use badge::{
     BadgeStatus, BadgeStyle,
 };
 #[cfg(feature = "border-beam")]
+#[allow(deprecated)]
 pub use border_beam::{
     BORDER_BEAM_MAX_COUNT, BORDER_BEAM_MAX_GRADIENT_STOPS, BorderBeam, BorderBeamColor,
     BorderBeamConfig, BorderBeamConfigError, BorderBeamGradientStop,

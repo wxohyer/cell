@@ -780,6 +780,11 @@ fn actual_general_output_preserves_zero_nonzero_reserved_and_mixed_tail_coordina
                     sample.pixel_max.y / atlas.height as f32,
                 ),
                 size: sample.pixel_max - sample.pixel_min,
+                slot_x: sample.pixel_min.x as u32,
+                slot_y: sample.pixel_min.y as u32,
+                slot_width: (sample.pixel_max.x - sample.pixel_min.x) as u32,
+                slot_height: (sample.pixel_max.y - sample.pixel_min.y) as u32,
+                last_used_frame: 0,
             };
             let glyph = &private.glyphs[sample.glyph];
             let expected = crate::MeasuredPaintOutput::make::<false>(

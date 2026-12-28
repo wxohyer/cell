@@ -368,7 +368,11 @@ impl UiScene {
 
     /// 使用给定尺寸渲染当前场景，返回独立的基础层与可选浮层网格（无基础层克隆）。
     pub fn render_split(&mut self, size: Vec2) -> (SharedUiMesh, Option<SharedUiMesh>) {
-        let service = self.resources.font.borrow_mut().measurement_service();
+        let service = {
+            let mut font = self.resources.font.borrow_mut();
+            font.begin_frame();
+            font.measurement_service()
+        };
         let base = crate::widgets::widget::with_font_measurement_service_context(service, || {
             self.render_in_font_context(size)
         });

@@ -201,5 +201,5 @@ fn fs_main(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
     if grid.flags.x > 0.5 {
         out_rgb = linear_to_srgb(out_rgb);
     }
-    return vec4<f32>(out_rgb, out_alpha);
+    return vec4<f32>(out_rgb * out_alpha, out_alpha);
 }

@@ -1,5 +1,6 @@
 //! 边框流光的有界声明式合同；构建、纯作者校验和原地换肤复用相同解析。
 
+#![allow(deprecated)]
 use super::*;
 use crate::{
     BORDER_BEAM_MAX_GRADIENT_STOPS, BorderBeam, BorderBeamColor, BorderBeamConfig,

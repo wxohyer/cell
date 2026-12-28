@@ -1,11 +1,18 @@
+//! Cross-platform desktop accessibility adapter backed by `accesskit_winit`.
+//!
+//! Supports macOS (NSAccessibility), Windows (UI Automation), and Linux (AT-SPI)
+//! while preserving lazy activation, dynamic `native_accessibility_active()` gating,
+//! and incremental tree diff publication.
+
 use super::tree::{
     ConversionSnapshot, InitialSnapshot, InitialState, SemanticConversionCache, tree_info,
 };
 use crate::app::HostUserEvent;
 use accesskit::{
-    ActionHandler, ActionRequest, ActivationHandler, Node, NodeId, TreeId, TreeUpdate,
+    ActionHandler, ActionRequest, ActivationHandler, DeactivationHandler, Node, NodeId, TreeId,
+    TreeUpdate,
 };
-use accesskit_macos::SubclassingAdapter;
+use accesskit_winit::Adapter;
 use eui::{SemanticsActionRequest, SemanticsNode};
 use std::{
     collections::HashMap,
@@ -16,8 +23,7 @@ use std::{
 };
 use winit::{
     event::WindowEvent,
-    event_loop::EventLoopProxy,
-    raw_window_handle::{HasWindowHandle, RawWindowHandle},
+    event_loop::{ActiveEventLoop, EventLoopProxy},
     window::Window,
 };
 
@@ -47,6 +53,7 @@ impl HostWake {
 struct Activation {
     enabled: Arc<AtomicBool>,
     requested: Arc<AtomicBool>,
+    deactivated: Arc<AtomicBool>,
     window: Weak<Window>,
     wake: Arc<HostWake>,
     initial_tree: InitialTree,
@@ -56,6 +63,7 @@ impl ActivationHandler for Activation {
         if !self.enabled.load(Ordering::Acquire) {
             return None;
         }
+        self.deactivated.store(false, Ordering::Release);
         self.requested.store(true, Ordering::Release);
         self.wake.request(&self.window);
         let tree = lock_or_recover(&self.initial_tree).tree_for_activation();
@@ -85,10 +93,23 @@ impl ActionHandler for Actions {
     }
 }
 
-pub(super) struct MacAccessibility {
-    adapter: SubclassingAdapter,
+struct Deactivation {
+    deactivated: Arc<AtomicBool>,
+    requested: Arc<AtomicBool>,
+}
+impl DeactivationHandler for Deactivation {
+    fn deactivate_accessibility(&mut self) {
+        self.requested.store(false, Ordering::Release);
+        self.deactivated.store(true, Ordering::Release);
+        log::debug!(target: "cell_host_trace", "AX deactivated by platform");
+    }
+}
+
+pub(super) struct DesktopAccessibility {
+    adapter: Option<Adapter>,
     enabled: Arc<AtomicBool>,
     requested: Arc<AtomicBool>,
+    deactivated: Arc<AtomicBool>,
     actions: ActionQueue,
     wake: Arc<HostWake>,
     active: bool,
@@ -96,50 +117,65 @@ pub(super) struct MacAccessibility {
     previous: HashMap<NodeId, Node>,
     conversion_cache: SemanticConversionCache,
     initial_tree: InitialTree,
-    // The raw NSView passed to AccessKit belongs to this retained window.
     window: Arc<Window>,
 }
 
-impl MacAccessibility {
-    pub fn new(window: &Arc<Window>, initially_enabled: bool) -> anyhow::Result<Self> {
-        let RawWindowHandle::AppKit(handle) = window.window_handle()?.as_raw() else {
-            anyhow::bail!("expected an AppKit window handle");
-        };
-        let enabled = Arc::new(AtomicBool::new(initially_enabled));
-        let requested = Arc::new(AtomicBool::new(false));
-        let actions = ActionQueue::default();
-        let wake = Arc::new(HostWake::default());
-        let initial_tree = InitialTree::default();
-        let activation = Activation {
-            enabled: Arc::clone(&enabled),
-            requested: Arc::clone(&requested),
-            window: Arc::downgrade(window),
-            wake: Arc::clone(&wake),
-            initial_tree: Arc::clone(&initial_tree),
-        };
-        let handler = Actions {
-            enabled: Arc::clone(&enabled),
-            queue: Arc::clone(&actions),
-            window: Arc::downgrade(window),
-            wake: Arc::clone(&wake),
-        };
-        // SAFETY: winit supplies a valid NSView on the main thread. It is still
-        // hidden, and this adapter retains its owning Window for its lifetime.
-        let adapter =
-            unsafe { SubclassingAdapter::new(handle.ns_view.as_ptr(), activation, handler) };
-        Ok(Self {
-            adapter,
-            enabled,
-            requested,
-            actions,
-            wake,
+impl DesktopAccessibility {
+    pub fn new(window: &Arc<Window>, initially_enabled: bool) -> Self {
+        Self {
+            adapter: None,
+            enabled: Arc::new(AtomicBool::new(initially_enabled)),
+            requested: Arc::new(AtomicBool::new(false)),
+            deactivated: Arc::new(AtomicBool::new(false)),
+            actions: ActionQueue::default(),
+            wake: Arc::new(HostWake::default()),
             active: false,
             initialized: false,
             previous: HashMap::new(),
             conversion_cache: Default::default(),
-            initial_tree,
+            initial_tree: InitialTree::default(),
             window: Arc::clone(window),
-        })
+        }
+    }
+
+    /// Attaches the `accesskit_winit::Adapter` to the hidden window before its
+    /// first visibility transition. Idempotent if called more than once.
+    pub fn attach(&mut self, event_loop: &ActiveEventLoop) {
+        if self.adapter.is_some() {
+            return;
+        }
+        if self.window.is_visible() == Some(true) {
+            log::warn!(
+                "skipping accesskit_winit attach because window {:?} is already visible",
+                self.window.id()
+            );
+            return;
+        }
+        let activation = Activation {
+            enabled: Arc::clone(&self.enabled),
+            requested: Arc::clone(&self.requested),
+            deactivated: Arc::clone(&self.deactivated),
+            window: Arc::downgrade(&self.window),
+            wake: Arc::clone(&self.wake),
+            initial_tree: Arc::clone(&self.initial_tree),
+        };
+        let handler = Actions {
+            enabled: Arc::clone(&self.enabled),
+            queue: Arc::clone(&self.actions),
+            window: Arc::downgrade(&self.window),
+            wake: Arc::clone(&self.wake),
+        };
+        let deactivation = Deactivation {
+            deactivated: Arc::clone(&self.deactivated),
+            requested: Arc::clone(&self.requested),
+        };
+        self.adapter = Some(Adapter::with_direct_handlers(
+            event_loop,
+            &self.window,
+            activation,
+            handler,
+            deactivation,
+        ));
     }
 
     pub fn set_event_loop_proxy(&self, proxy: EventLoopProxy<HostUserEvent>) {
@@ -147,7 +183,7 @@ impl MacAccessibility {
     }
 
     /// Dynamically enables or disables native AX publication and action dispatch
-    /// without detaching or re-subclassing the underlying `NSView`.
+    /// without detaching the underlying platform adapter.
     pub fn set_enabled(&mut self, enabled: bool) {
         let was_enabled = self.enabled.swap(enabled, Ordering::AcqRel);
         if was_enabled == enabled {
@@ -171,8 +207,8 @@ impl MacAccessibility {
                     focus,
                 };
                 self.previous = nodes;
-                if let Some(events) = self.adapter.update_if_active(|| update) {
-                    events.raise();
+                if let Some(adapter) = &mut self.adapter {
+                    adapter.update_if_active(|| update);
                 }
             } else {
                 self.previous.clear();
@@ -198,10 +234,8 @@ impl MacAccessibility {
         if !self.enabled.load(Ordering::Acquire) {
             return;
         }
-        if let WindowEvent::Focused(focused) = event
-            && let Some(events) = self.adapter.update_view_focus_state(*focused)
-        {
-            events.raise();
+        if let Some(adapter) = &mut self.adapter {
+            adapter.process_event(&self.window, event);
         }
     }
 
@@ -225,6 +259,11 @@ impl MacAccessibility {
     pub fn publish(&mut self, tree: Option<SemanticsNode>) {
         if !self.enabled.load(Ordering::Acquire) {
             return;
+        }
+        if self.deactivated.swap(false, Ordering::AcqRel) {
+            self.active = false;
+            self.previous.clear();
+            self.conversion_cache.clear();
         }
         let full = self.requested.swap(false, Ordering::AcqRel);
         self.active |= full;
@@ -273,8 +312,8 @@ impl MacAccessibility {
             tree_id: TreeId::ROOT,
             focus,
         };
-        if let Some(events) = self.adapter.update_if_active(|| update) {
-            events.raise();
+        if let Some(adapter) = &mut self.adapter {
+            adapter.update_if_active(|| update);
             log::debug!(
                 target: "cell_host_trace",
                 "AX published full={} nodes={}",
@@ -319,9 +358,12 @@ mod tests {
     fn initial_activation_converts_latest_source_and_reuses_its_native_identity() {
         let id = WidgetId::new_v4();
         let enabled = Arc::new(AtomicBool::new(true));
+        let requested = Arc::new(AtomicBool::new(false));
+        let deactivated = Arc::new(AtomicBool::new(false));
         let mut activation = Activation {
             enabled: Arc::clone(&enabled),
-            requested: Arc::new(AtomicBool::new(false)),
+            requested: Arc::clone(&requested),
+            deactivated: Arc::clone(&deactivated),
             window: Weak::new(),
             wake: Arc::new(HostWake::default()),
             initial_tree: InitialTree::default(),
@@ -339,9 +381,9 @@ mod tests {
 
         // When disabled at runtime, activation returns None and does not set requested.
         enabled.store(false, Ordering::Release);
-        activation.requested.store(false, Ordering::Release);
+        requested.store(false, Ordering::Release);
         assert!(activation.request_initial_tree().is_none());
-        assert!(!activation.requested.load(Ordering::Acquire));
+        assert!(!requested.load(Ordering::Acquire));
 
         enabled.store(true, Ordering::Release);
         let update = activation.request_initial_tree().unwrap();
@@ -351,7 +393,7 @@ mod tests {
                 .iter()
                 .any(|(id, node)| { *id == ROOT && node.label() == Some("Latest classroom") })
         );
-        assert!(activation.requested.load(Ordering::Acquire));
+        assert!(requested.load(Ordering::Acquire));
         let mut initial = activation.initial_tree.lock().unwrap();
         let native_id = initial.mapping.ids[&id];
         assert!(update.nodes.iter().any(|(id, _)| *id == native_id));
@@ -360,5 +402,18 @@ mod tests {
                 .mapping
                 .convert_optional(Some(&source(id)), "Latest classroom", 2.);
         assert!(next_frame.contains_key(&native_id));
+    }
+
+    #[test]
+    fn deactivation_clears_requested_and_marks_deactivated() {
+        let requested = Arc::new(AtomicBool::new(true));
+        let deactivated = Arc::new(AtomicBool::new(false));
+        let mut handler = Deactivation {
+            deactivated: Arc::clone(&deactivated),
+            requested: Arc::clone(&requested),
+        };
+        handler.deactivate_accessibility();
+        assert!(!requested.load(Ordering::Acquire));
+        assert!(deactivated.load(Ordering::Acquire));
     }
 }

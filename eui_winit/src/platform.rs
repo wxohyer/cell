@@ -44,6 +44,8 @@ pub enum AuxiliaryWindowSupport {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AccessibilitySupport {
     MacOsAx,
+    WindowsUia,
+    LinuxAtSpi,
     Unavailable,
 }
 
@@ -80,12 +82,20 @@ impl PlatformCapabilities {
             PlatformKind::Windows => Self {
                 kind,
                 text_clipboard: true,
-                accessibility: AccessibilitySupport::Unavailable,
+                accessibility: AccessibilitySupport::WindowsUia,
                 menus: MenuPresentation::CommandPalette,
                 title_bar: TitleBarPresentation::System,
                 auxiliary_windows: AuxiliaryWindowSupport::Native,
             },
-            PlatformKind::Linux | PlatformKind::OtherDesktop => Self {
+            PlatformKind::Linux => Self {
+                kind,
+                text_clipboard: true,
+                accessibility: AccessibilitySupport::LinuxAtSpi,
+                menus: MenuPresentation::CommandPalette,
+                title_bar: TitleBarPresentation::System,
+                auxiliary_windows: AuxiliaryWindowSupport::Native,
+            },
+            PlatformKind::OtherDesktop => Self {
                 kind,
                 text_clipboard: true,
                 accessibility: AccessibilitySupport::Unavailable,

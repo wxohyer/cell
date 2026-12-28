@@ -261,7 +261,7 @@ impl InputNumber {
             let Ok(text_layout) = renderer.measure_text_with_request(
                 &display_value,
                 self.style.font_size,
-                crate::font::TextLayoutOptions::default(),
+                crate::font::TextLayoutOptions::default().with_tabular_nums(true),
                 &crate::font::FontRequest::default(),
             ) else {
                 self.geometry.text_geometry.borrow_mut().take();

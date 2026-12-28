@@ -18,6 +18,7 @@ pub(super) struct LayoutOptions {
     pub scale: f32,
     pub line_height: f32,
     pub max_width: Option<f32>,
+    pub tabular_nums: bool,
     pub hint: bool,
     pub max_lines: usize,
     pub max_runs: usize,
@@ -30,6 +31,7 @@ impl Default for LayoutOptions {
             scale: 1.0,
             line_height: 1.15,
             max_width: None,
+            tabular_nums: false,
             hint: true,
             max_lines: 4096,
             max_runs: 4096,
@@ -557,12 +559,13 @@ fn shape_units(
         }
         *calls += 1;
         let mut selected = face_index;
-        let mut run = faces[selected].shape(
+        let mut run = faces[selected].shape_with_features(
             &text[bytes.clone()],
             bytes.start,
             &instances[selected],
             unit.script,
             limits,
+            options.tabular_nums,
         )?;
         // cmap 覆盖不证明整形簇可用。
         // 须用后续字体面重试整个受影响段，不能发布度量后只换绘制字体面。
@@ -578,12 +581,13 @@ fn shape_units(
                 return Err(BackendError::Budget("fallback shape calls"));
             }
             *calls += 1;
-            let candidate = faces[selected].shape(
+            let candidate = faces[selected].shape_with_features(
                 &text[bytes.clone()],
                 bytes.start,
                 &instances[selected],
                 unit.script,
                 limits,
+                options.tabular_nums,
             )?;
             if !candidate.glyphs.iter().any(|glyph| glyph.missing) {
                 run = candidate;

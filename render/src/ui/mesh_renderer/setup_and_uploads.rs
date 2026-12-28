@@ -128,12 +128,23 @@ impl UiMeshRenderer {
             immediate_size: 0,
         });
 
+        let pipeline_cache = ctx.pipeline_cache();
         let (pipeline_main, pipeline_external_srgb) =
-            create_ui_pipelines(device, &shader, &pipeline_layout, format);
+            create_ui_pipelines(device, &shader, &pipeline_layout, format, pipeline_cache);
         let (pipeline_opaque_depth, pipeline_main_depth, pipeline_external_srgb_depth) =
-            create_ui_depth_pipelines(device, &shader, &pipeline_layout, format);
-        let surface_pipeline = crate::ui::surface::SurfacePipeline::new(device, format);
-        let border_beam_pipeline = crate::ui::surface::BorderBeamPipeline::new(device, format);
+            create_ui_depth_pipelines(device, &shader, &pipeline_layout, format, pipeline_cache);
+        let surface_pipeline =
+            crate::ui::surface::SurfacePipeline::new_with_cache(device, format, pipeline_cache);
+        let border_beam_pipeline =
+            crate::ui::surface::BorderBeamPipeline::new_with_cache(device, format, pipeline_cache);
+        let glyph_pipeline = crate::ui::glyph_pipeline::GlyphPipeline::new_with_cache(
+            device,
+            format,
+            &uniform_layout,
+            &glyph_layout,
+            pipeline_cache,
+        );
+        let _ = ctx.persist_pipeline_cache();
 
         let wireframe_supported = ctx
             .caps()
@@ -319,6 +330,7 @@ impl UiMeshRenderer {
             extra_surface_pipelines: HashMap::new(),
             offscreen_surface_pipelines: HashMap::new(),
             offscreen_border_beam_pipelines: HashMap::new(),
+            offscreen_glyph_pipelines: HashMap::new(),
             mipmap_generator: MipmapGenerator::new(device),
             debug_wireframe: None,
             debug_overlay: None,
@@ -346,6 +358,10 @@ impl UiMeshRenderer {
             border_beam_pipeline,
             border_beam_instances: Vec::new(),
             border_beam_depths: Vec::new(),
+            glyph_pipeline,
+            glyph_instances: Vec::new(),
+            glyph_clips: Vec::new(),
+            glyph_depths: Vec::new(),
             painter_steps: Vec::new(),
             transparent_painter_steps: Vec::new(),
             opaque_vertex_buffer: None,
@@ -369,6 +385,7 @@ impl UiMeshRenderer {
             image_texture,
             image_view,
             image_size: (1, 1),
+            staging_belt: wgpu::util::StagingBelt::new(device.clone(), 256 * 1024),
             vertex_buffer: None,
             index_buffer: None,
             vertex_buffer_capacity: 0,
@@ -1012,6 +1029,9 @@ impl UiMeshRenderer {
             self.surface_depths.clear();
             self.border_beam_instances.clear();
             self.border_beam_depths.clear();
+            self.glyph_instances.clear();
+            self.glyph_clips.clear();
+            self.glyph_depths.clear();
             self.num_opaque_indices = 0;
             self.num_transparent_indices = 0;
             self.early_z_stats = mesh_compile::EarlyZStats::default();
@@ -1093,6 +1113,9 @@ impl UiMeshRenderer {
                 || compiled.surface_depths != self.surface_depths
                 || compiled.border_beam_instances != self.border_beam_instances
                 || compiled.border_beam_depths != self.border_beam_depths
+                || compiled.glyph_instances != self.glyph_instances
+                || compiled.glyph_clips != self.glyph_clips
+                || compiled.glyph_depths != self.glyph_depths
                 || compiled.painter_steps != self.painter_steps
                 || compiled.transparent_painter_steps != self.transparent_painter_steps;
             if *vertices == self.uploaded_vertices
@@ -1232,8 +1255,15 @@ impl UiMeshRenderer {
                 self.uploaded_effect_params.clear();
                 self.uploaded_effect_params.extend_from_slice(effect_params);
             }
+            let mut encoder = ctx
+                .device()
+                .create_command_encoder(&CommandEncoderDescriptor {
+                    label: Some("render.ui.mesh-upload"),
+                });
             let vertex_upload_bytes = write_buffer_delta(
                 ctx,
+                &mut self.staging_belt,
+                &mut encoder,
                 &mut self.vertex_buffer,
                 &mut self.vertex_buffer_capacity,
                 &mut self.uploaded_vertices,
@@ -1243,6 +1273,8 @@ impl UiMeshRenderer {
             );
             let index_upload_bytes = write_buffer_delta(
                 ctx,
+                &mut self.staging_belt,
+                &mut encoder,
                 &mut self.index_buffer,
                 &mut self.index_buffer_capacity,
                 &mut self.uploaded_indices,
@@ -1251,22 +1283,6 @@ impl UiMeshRenderer {
                 wgpu::BufferUsages::INDEX,
             );
 
-            if let Some(allocation) = vertex_allocation {
-                self.vertex_allocation = Some(allocation);
-            }
-            if let Some(allocation) = index_allocation {
-                self.index_allocation = Some(allocation);
-            }
-            let encoder = ctx
-                .device()
-                .create_command_encoder(&CommandEncoderDescriptor {
-                    label: Some("render.ui.mesh-upload"),
-                });
-            transaction.submit_tracked(encoder.finish(), pins)?;
-            self.primitive_ranges.clone_from(&compiled.primitive_ranges);
-            self.filter_layers.clone_from(filter_layers);
-            self.backdrop_requests.clone_from(backdrop_requests);
-            self.effect_steps.clone_from(effect_steps);
             self.surface_instances.clear();
             self.surface_instances
                 .extend_from_slice(&compiled.surface_instances);
@@ -1280,29 +1296,40 @@ impl UiMeshRenderer {
             self.border_beam_depths.clear();
             self.border_beam_depths
                 .extend_from_slice(&compiled.border_beam_depths);
-            self.painter_steps.clear();
-            self.painter_steps.extend_from_slice(&compiled.painter_steps);
-            self.transparent_painter_steps.clear();
-            self.transparent_painter_steps
-                .extend_from_slice(&compiled.transparent_painter_steps);
-            self.early_z_stats = compiled.early_z_stats;
-            let surface_upload_bytes = self.surface_pipeline.upload_instances(
-                ctx.device(),
-                ctx.queue(),
+            self.glyph_instances.clear();
+            self.glyph_instances
+                .extend_from_slice(&compiled.glyph_instances);
+            self.glyph_clips.clear();
+            self.glyph_clips.extend_from_slice(&compiled.glyph_clips);
+            self.glyph_depths.clear();
+            self.glyph_depths.extend_from_slice(&compiled.glyph_depths);
+
+            let device = ctx.device();
+            let surface_upload_bytes = self.surface_pipeline.upload_instances_staged(
+                device,
+                &mut self.staging_belt,
+                &mut encoder,
                 &self.surface_instances,
                 &self.surface_clips,
                 &self.surface_depths,
             );
-            self.border_beam_pipeline.upload_instances(
-                ctx.device(),
-                ctx.queue(),
+            let beam_upload_bytes = self.border_beam_pipeline.upload_instances_staged(
+                device,
+                &mut self.staging_belt,
+                &mut encoder,
                 &self.border_beam_instances,
                 &self.border_beam_depths,
             );
+            let glyph_upload_bytes = self.glyph_pipeline.upload_instances_staged(
+                device,
+                &mut self.staging_belt,
+                &mut encoder,
+                &self.glyph_instances,
+                &self.glyph_clips,
+                &self.glyph_depths,
+            );
 
-            // Upload Pass 1 Opaque & Pass 2 Transparent Early-Z buffers (grow-only, zero per-frame realloc).
-            let device = ctx.device();
-            let queue = ctx.queue();
+            // Upload Pass 1 Opaque & Pass 2 Transparent Early-Z buffers via shared StagingBelt (grow-only, zero per-frame realloc).
             if !compiled.opaque_vertices.is_empty() && !compiled.opaque_indices.is_empty() {
                 let ov_bytes = bytemuck::cast_slice(&compiled.opaque_vertices);
                 let ov_len = ov_bytes.len() as u64;
@@ -1317,7 +1344,7 @@ impl UiMeshRenderer {
                     self.opaque_vertex_capacity = cap;
                 }
                 if let Some(buf) = &self.opaque_vertex_buffer {
-                    queue.write_buffer(buf, 0, ov_bytes);
+                    write_buffer_staged(&mut self.staging_belt, &mut encoder, buf, 0, ov_bytes);
                 }
 
                 let oi_bytes = bytemuck::cast_slice(&compiled.opaque_indices);
@@ -1333,7 +1360,7 @@ impl UiMeshRenderer {
                     self.opaque_index_capacity = cap;
                 }
                 if let Some(buf) = &self.opaque_index_buffer {
-                    queue.write_buffer(buf, 0, oi_bytes);
+                    write_buffer_staged(&mut self.staging_belt, &mut encoder, buf, 0, oi_bytes);
                 }
                 self.num_opaque_indices = compiled.opaque_indices.len() as u32;
             } else {
@@ -1354,12 +1381,38 @@ impl UiMeshRenderer {
                     self.transparent_index_capacity = cap;
                 }
                 if let Some(buf) = &self.transparent_index_buffer {
-                    queue.write_buffer(buf, 0, ti_bytes);
+                    write_buffer_staged(&mut self.staging_belt, &mut encoder, buf, 0, ti_bytes);
                 }
                 self.num_transparent_indices = compiled.transparent_indices.len() as u32;
             } else {
                 self.num_transparent_indices = 0;
             }
+
+            // StagingBelt lifecycle: finish() before submit, recall() immediately after submit.
+            self.staging_belt.finish();
+            let submit_result = transaction.submit_tracked(encoder.finish(), pins);
+            self.staging_belt.recall();
+            submit_result?;
+
+            if let Some(allocation) = vertex_allocation {
+                self.vertex_allocation = Some(allocation);
+            }
+            if let Some(allocation) = index_allocation {
+                self.index_allocation = Some(allocation);
+            }
+            self.primitive_ranges.clone_from(&compiled.primitive_ranges);
+            self.filter_layers.clone_from(filter_layers);
+            self.backdrop_requests.clone_from(backdrop_requests);
+            self.effect_steps.clone_from(effect_steps);
+            self.painter_steps.clear();
+            self.painter_steps.extend_from_slice(&compiled.painter_steps);
+            self.transparent_painter_steps.clear();
+            self.transparent_painter_steps
+                .extend_from_slice(&compiled.transparent_painter_steps);
+            self.early_z_stats = compiled.early_z_stats;
+            let surface_upload_bytes = surface_upload_bytes
+                .saturating_add(beam_upload_bytes)
+                .saturating_add(glyph_upload_bytes);
             self.paint_range_count = compiled.paint_range_count;
             self.mesh_upload_bytes = vertex_upload_bytes
                 .saturating_add(index_upload_bytes)

@@ -57,6 +57,10 @@ impl FontAtlas {
             limits: FontAtlasLimits::default(),
             glyph_rasterizations: 0,
             raster_journal_peak_bytes: 0,
+            frame_index: 0,
+            free_slots: Vec::new(),
+            lru_evictions: 0,
+            stem_darkening: StemDarkeningConfig::default(),
             _projection_owner: projection_owner,
         }
     }
@@ -105,6 +109,36 @@ impl FontAtlas {
     /// 读取该图集累计完成的字形栅格化次数。
     pub fn glyph_rasterizations(&self) -> u64 {
         self.glyph_rasterizations
+    }
+
+    /// 推进字形图集的帧代次；历史帧槽位可在图集满时按 LRU 安全淘汰，当前帧 in-flight 槽位绝不被覆盖。
+    pub fn begin_frame(&mut self) {
+        self.frame_index = self.frame_index.saturating_add(1);
+    }
+
+    /// 读取当前图集帧代次。
+    pub fn frame_index(&self) -> u64 {
+        self.frame_index
+    }
+
+    /// 读取累计 LRU 淘汰的字形数量。
+    pub fn lru_evictions(&self) -> u64 {
+        self.lru_evictions
+    }
+
+    /// 读取小字号轻量笔画加浓配置。
+    pub fn stem_darkening(&self) -> StemDarkeningConfig {
+        self.stem_darkening
+    }
+
+    /// 运行时切换小字号笔画加浓配置（A/B 开关）；变更时清空字形像素缓存以便立即生效。
+    pub fn set_stem_darkening(&mut self, config: StemDarkeningConfig) -> bool {
+        if self.stem_darkening == config {
+            return false;
+        }
+        self.stem_darkening = config;
+        self.clear_glyph_cache();
+        true
     }
     /// 锁存当前候选的字体错误，供后续绘制和宿主整帧失败路径读取。
     #[doc(hidden)]

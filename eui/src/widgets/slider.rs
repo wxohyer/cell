@@ -1493,12 +1493,13 @@ impl crate::widgets::widget::OverlayWidget for Slider {
         let contour = tooltip_bubble_contour(rect, 4., side, anchor_pos);
         renderer.draw_polygon_aa(&contour, Some(self.style.tooltip_background), None);
         renderer.push_clip(rect);
-        renderer.draw_text(
+        renderer.draw_text_with_request_and_options(
             rect.min + Vec2::new(8., 4.),
             &self.tooltip_text(),
             self.style.tooltip_text_color,
             self.style.tooltip_font_size,
-            None,
+            crate::font::TextLayoutOptions::default().with_tabular_nums(true),
+            &crate::font::FontRequest::default(),
         );
         renderer.pop_clip();
     }

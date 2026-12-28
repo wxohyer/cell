@@ -56,17 +56,11 @@ fn cached_srgb_channels_match_original_conversion_bits_for_every_byte() {
         });
     }
     let compiled = compile_ui_mesh(&mesh);
-    assert_eq!(compiled.vertices.len(), 256 * 5);
+    assert_eq!(compiled.vertices.len(), 256);
+    assert_eq!(compiled.glyph_instances.len(), 256);
     for (index, expected) in expected.into_iter().enumerate() {
         assert_eq!(compiled.vertices[index].color.map(f32::to_bits), expected);
-        for corner in 0..4 {
-            assert_eq!(
-                compiled.vertices[256 + index * 4 + corner]
-                    .color
-                    .map(f32::to_bits),
-                expected
-            );
-        }
+        assert_eq!(compiled.glyph_instances[index].color(), mesh.glyphs[index].color);
     }
 }
 
@@ -173,17 +167,15 @@ fn interleaved_geometry_and_text_compile_to_one_ordered_index_stream() {
 
     let compiled = compile_ui_mesh(&mesh);
     assert_eq!(compiled.paint_range_count, 3);
-    assert_eq!(compiled.indices.len(), mesh.indices.len() + 6);
-    let glyph_vertex_start = mesh.vertices.len() as u32;
-    assert!(
-        compiled.indices[6..12]
-            .iter()
-            .all(|index| *index >= glyph_vertex_start)
-    );
-    assert!(
-        compiled.indices[12..]
-            .iter()
-            .all(|index| *index < glyph_vertex_start)
+    assert_eq!(compiled.indices.len(), mesh.indices.len());
+    assert_eq!(compiled.glyph_instances.len(), 1);
+    assert_eq!(
+        compiled.painter_steps,
+        vec![
+            super::mesh_compile::CompiledPainterStep::Geometry { start: 0, end: 6 },
+            super::mesh_compile::CompiledPainterStep::Glyph { start: 0, end: 1 },
+            super::mesh_compile::CompiledPainterStep::Geometry { start: 6, end: 12 },
+        ]
     );
 }
 
@@ -225,6 +217,9 @@ fn compile_ui_mesh_pair_matches_appended_mesh_compile() {
 
     assert_eq!(paired.vertices.len(), expected.vertices.len());
     assert_eq!(paired.indices.len(), expected.indices.len());
+    assert_eq!(paired.glyph_instances, expected.glyph_instances);
+    assert_eq!(paired.glyph_clips, expected.glyph_clips);
+    assert_eq!(paired.painter_steps, expected.painter_steps);
     assert_eq!(paired.primitive_ranges, expected.primitive_ranges);
     assert_eq!(paired.live_index_ranges, expected.live_index_ranges);
 

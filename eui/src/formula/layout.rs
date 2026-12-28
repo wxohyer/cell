@@ -408,6 +408,7 @@ impl LayoutEngine<'_> {
                 TextLayoutOptions {
                     max_width: None,
                     line_height: 1.0,
+                    tabular_nums: false,
                 },
                 &request,
             )

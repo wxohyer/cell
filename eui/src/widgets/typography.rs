@@ -584,6 +584,7 @@ impl Typography {
         TextLayoutOptions {
             max_width,
             line_height: self.style.line_height,
+            tabular_nums: false,
         }
     }
 

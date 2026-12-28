@@ -102,10 +102,16 @@ impl<O: MeasuredPaintOutput, const EMPTY_COORDINATES: bool> ProjectedUvProducer
     ) -> Self::Output {
         let glyph = &self.measured.glyphs[sample.glyph];
         let rect = glyph.paint_rect.expect("qualified paint glyph");
+        let size = sample.pixel_max - sample.pixel_min;
         let info = GlyphInfo {
             uv_min,
             uv_max,
-            size: sample.pixel_max - sample.pixel_min,
+            size,
+            slot_x: sample.pixel_min.x as u32,
+            slot_y: sample.pixel_min.y as u32,
+            slot_width: size.x as u32,
+            slot_height: size.y as u32,
+            last_used_frame: 0,
         };
         self.output.make::<EMPTY_COORDINATES>(glyph, rect, &info)
     }

@@ -139,7 +139,7 @@ impl RasterBatchTarget for AtlasRasterTarget<'_> {
         {
             return Err(FontLoadError::AtlasDimensions);
         }
-        self.atlas.plan_glyph(width, height)
+        self.atlas.plan_glyph_with_lru(width, height)
     }
     fn commit(
         &mut self,
@@ -265,11 +265,12 @@ impl FontAtlas {
         for request in requested {
             let (key, expected) = request?;
             self.validate_glyph_source(key)?;
-            if let Some(info) = self.glyphs.get(key) {
+            if let Some(info) = self.glyphs.get_mut(key) {
                 if expected.is_some_and(|size| info.size != Vec2::new(size.0 as f32, size.1 as f32))
                 {
                     return Err(FontLoadError::AtlasDimensions);
                 }
+                info.last_used_frame = self.frame_index;
                 continue;
             }
             if let Some(&at) = unique.get(key) {
@@ -409,6 +410,7 @@ impl FontAtlas {
             height,
             target_width: self.width,
             target_height: self.height,
+            reused_slot: false,
         };
         if width == 0 || height == 0 {
             return Ok(placement);
@@ -454,6 +456,167 @@ impl FontAtlas {
         Err(FontLoadError::AtlasCapacity)
     }
 
+    /// 结合 `frame_index` 代次的图集分配：
+    /// 1. 优先走原 shelf / 扩容快路径；
+    /// 2. 满时优先复用已释放空闲槽位或淘汰最久未使用的历史帧槽位（`last_used_frame < frame_index`）；
+    /// 3. 若整张图集均无当前帧 in-flight 字形，则安全重置 shelf 供新帧复用；
+    /// 4. 若当前帧已占满整张图集，绝不覆盖 in-flight 槽位，返回 `AtlasCapacity` 交由上层降级处理。
+    pub(super) fn plan_glyph_with_lru(
+        &mut self,
+        width: usize,
+        height: usize,
+    ) -> Result<GlyphPlacement, FontLoadError> {
+        match self.plan_glyph(width, height) {
+            Ok(placement) => return Ok(placement),
+            Err(FontLoadError::AtlasCapacity) => {}
+            Err(other) => return Err(other),
+        }
+        self.check_glyph_dimensions(width, height)?;
+        let req_w = u32::try_from(width).map_err(|_| FontLoadError::AtlasCapacity)?;
+        let req_h = u32::try_from(height).map_err(|_| FontLoadError::AtlasCapacity)?;
+
+        // 1. 若有已释放的合适空闲槽位且未触及 max_glyphs，直接最佳适配复用。
+        if req_w > 0 && req_h > 0 && self.glyphs.len() < self.limits.max_glyphs {
+            if let Some(slot_idx) = self.find_best_free_slot(req_w, req_h) {
+                let slot = self.free_slots.swap_remove(slot_idx);
+                return Ok(GlyphPlacement {
+                    x: slot.x,
+                    y: slot.y,
+                    row_height: self.row_height,
+                    row_start: self.row_start,
+                    width: req_w,
+                    height: req_h,
+                    target_width: self.width,
+                    target_height: self.height,
+                    reused_slot: true,
+                });
+            }
+        }
+
+        // 2. 统计历史帧可淘汰字形与当前帧 in-flight 字形。
+        let current_frame = self.frame_index;
+        let mut stale_count = 0usize;
+        let mut in_flight_count = 0usize;
+        for info in self.glyphs.values() {
+            if info.last_used_frame < current_frame {
+                stale_count += 1;
+            } else {
+                in_flight_count += 1;
+            }
+        }
+        if stale_count == 0 {
+            // 单帧内整张图集均处于 in-flight，绝不覆盖正在绘制的槽位。
+            return Err(FontLoadError::AtlasCapacity);
+        }
+
+        // 3. 若当前帧尚无任何 in-flight 字形，整体重置 shelf 回收全部历史帧空间。
+        if in_flight_count == 0 {
+            self.lru_evictions = self.lru_evictions.saturating_add(stale_count as u64);
+            self.clear_glyph_cache();
+            return self.plan_glyph(width, height);
+        }
+
+        // 4. 混合场景：优先找最久未使用且尺寸可容纳 req_w x req_h 的历史帧槽位原地复用。
+        if req_w > 0 && req_h > 0 {
+            let victim = self
+                .glyphs
+                .iter()
+                .filter(|(_, info)| {
+                    info.last_used_frame < current_frame
+                        && info.slot_width >= req_w
+                        && info.slot_height >= req_h
+                })
+                .min_by_key(|(_, info)| {
+                    (
+                        info.last_used_frame,
+                        u64::from(info.slot_width) * u64::from(info.slot_height),
+                    )
+                })
+                .map(|(k, _)| k.clone());
+
+            if let Some(victim_key) = victim {
+                if let Some(evicted) = self.evict_glyph_slot(&victim_key) {
+                    return Ok(GlyphPlacement {
+                        x: evicted.x,
+                        y: evicted.y,
+                        row_height: self.row_height,
+                        row_start: self.row_start,
+                        width: req_w,
+                        height: req_h,
+                        target_width: self.width,
+                        target_height: self.height,
+                        reused_slot: true,
+                    });
+                }
+            }
+        }
+
+        // 5. 若是触及 max_glyphs 上限，淘汰最旧的历史帧字形后再重试 shelf 分配。
+        if self.glyphs.len() >= self.limits.max_glyphs {
+            let oldest = self
+                .glyphs
+                .iter()
+                .filter(|(_, info)| info.last_used_frame < current_frame)
+                .min_by_key(|(_, info)| info.last_used_frame)
+                .map(|(k, _)| k.clone());
+            if let Some(oldest_key) = oldest {
+                if let Some(slot) = self.evict_glyph_slot(&oldest_key) {
+                    if slot.width > 0 && slot.height > 0 {
+                        self.free_slots.push(slot);
+                    }
+                    return self.plan_glyph(width, height);
+                }
+            }
+        }
+
+        Err(FontLoadError::AtlasCapacity)
+    }
+
+    fn find_best_free_slot(&self, width: u32, height: u32) -> Option<usize> {
+        self.free_slots
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.width >= width && s.height >= height)
+            .min_by_key(|(_, s)| u64::from(s.width) * u64::from(s.height))
+            .map(|(idx, _)| idx)
+    }
+
+    fn evict_glyph_slot(&mut self, key: &GlyphKey) -> Option<AtlasFreeSlot> {
+        let info = self.glyphs.remove(key)?;
+        self.lru_evictions = self.lru_evictions.saturating_add(1);
+        self.measurement
+            .retire_projections(self.texture_version().identity);
+        if info.slot_width > 0 && info.slot_height > 0 {
+            let right = info
+                .slot_x
+                .saturating_add(info.slot_width)
+                .min(self.width);
+            let bottom = info
+                .slot_y
+                .saturating_add(info.slot_height)
+                .min(self.height);
+            for row in info.slot_y..bottom {
+                let start = (row * self.width + info.slot_x) as usize;
+                let end = (row * self.width + right) as usize;
+                self.atlas[start..end].fill(0);
+            }
+            self.texture_state.write(TextureDirtyRegion {
+                x: info.slot_x,
+                y: info.slot_y,
+                width: right.saturating_sub(info.slot_x),
+                height: bottom.saturating_sub(info.slot_y),
+            });
+        }
+        self.texture_state
+            .invalidate_coordinates(self.width, self.height, true);
+        Some(AtlasFreeSlot {
+            x: info.slot_x,
+            y: info.slot_y,
+            width: info.slot_width,
+            height: info.slot_height,
+        })
+    }
+
     pub(super) fn commit_glyph(
         &mut self,
         key: GlyphKey,
@@ -470,6 +633,7 @@ impl FontAtlas {
             height,
             target_width,
             target_height,
+            reused_slot,
         } = placement;
         if metrics.width != width as usize
             || metrics.height != height as usize
@@ -481,6 +645,7 @@ impl FontAtlas {
         {
             return Err(FontLoadError::AtlasDimensions);
         }
+        let current_frame = self.frame_index;
         if width == 0 || height == 0 {
             self.glyphs.insert(
                 key,
@@ -488,16 +653,31 @@ impl FontAtlas {
                     uv_min: Vec2::ZERO,
                     uv_max: Vec2::ZERO,
                     size: Vec2::ZERO,
+                    slot_x: 0,
+                    slot_y: 0,
+                    slot_width: 0,
+                    slot_height: 0,
+                    last_used_frame: current_frame,
                 },
             );
             return Ok(());
         }
         self.resize_atlas(target_width, target_height)?;
+        let logical_px = key.instance.ppem() / self.scale_factor.max(1e-3);
+        let darken = self.stem_darkening;
+        let apply_darken = darken.applies_to_logical_px(logical_px);
         for row in 0..height {
             let dst = ((y + row) * self.width + x) as usize;
             let src = (row * width) as usize;
-            self.atlas[dst..dst + width as usize]
-                .copy_from_slice(&bitmap[src..src + width as usize]);
+            let dst_slice = &mut self.atlas[dst..dst + width as usize];
+            let src_slice = &bitmap[src..src + width as usize];
+            if apply_darken {
+                for (d, &s) in dst_slice.iter_mut().zip(src_slice.iter()) {
+                    *d = darken.darken_coverage(s, logical_px);
+                }
+            } else {
+                dst_slice.copy_from_slice(src_slice);
+            }
         }
         self.glyphs.insert(
             key,
@@ -508,12 +688,19 @@ impl FontAtlas {
                     (y + height) as f32 / self.height as f32,
                 ),
                 size: Vec2::new(width as f32, height as f32),
+                slot_x: x,
+                slot_y: y,
+                slot_width: width,
+                slot_height: height,
+                last_used_frame: current_frame,
             },
         );
-        self.cursor_x = x + width + 1;
-        self.cursor_y = y;
-        self.row_height = row_height.max(height + 1);
-        self.row_start = row_start;
+        if !reused_slot {
+            self.cursor_x = x + width + 1;
+            self.cursor_y = y;
+            self.row_height = row_height.max(height + 1);
+            self.row_start = row_start;
+        }
         self.texture_state.write(TextureDirtyRegion {
             x,
             y,
@@ -575,6 +762,7 @@ impl FontAtlas {
         self.row_height = 0;
         self.row_start = 0;
         self.glyphs.clear();
+        self.free_slots.clear();
         self.texture_state
             .invalidate_coordinates(self.width, self.height, true);
     }
@@ -586,7 +774,7 @@ impl FontAtlas {
         metrics: &GlyphBitmapMetrics,
         bitmap: &[u8],
     ) -> Result<(), FontLoadError> {
-        let placement = self.plan_glyph(metrics.width, metrics.height)?;
+        let placement = self.plan_glyph_with_lru(metrics.width, metrics.height)?;
         self.commit_glyph(key, metrics, bitmap, placement)
     }
 }

@@ -5,7 +5,8 @@
 use super::data::FaceBytes;
 use super::{FontLoadError, data::FaceData};
 use harfrust::{
-    BufferClusterLevel, BufferFlags, Direction, ShapeOptions, ShaperData, UnicodeBuffer,
+    BufferClusterLevel, BufferFlags, Direction, Feature, ShapeOptions, ShaperData, Tag,
+    UnicodeBuffer,
 };
 use skrifa::{
     FontRef, GlyphId, MetadataProvider,
@@ -651,6 +652,7 @@ impl BackendFace {
     }
     /// 以默认 kern/liga/mark 特性整形完整 LTR 段。
     /// 全部簇使用全局 UTF-8 偏移；调用者须保证段两端都在字素边界。
+    #[cfg(test)]
     pub fn shape(
         &self,
         text: &str,
@@ -658,6 +660,19 @@ impl BackendFace {
         instance: &InstanceKey,
         script: RunScript,
         limits: BackendLimits,
+    ) -> Result<ShapedRun> {
+        self.shape_with_features(text, byte_start, instance, script, limits, false)
+    }
+
+    /// 按可选 OpenType 特性（如 `tnum` 等宽数字）整形完整 LTR 段。
+    pub fn shape_with_features(
+        &self,
+        text: &str,
+        byte_start: usize,
+        instance: &InstanceKey,
+        script: RunScript,
+        limits: BackendLimits,
+        tabular_nums: bool,
     ) -> Result<ShapedRun> {
         byte_start
             .checked_add(text.len())
@@ -711,7 +726,13 @@ impl BackendFace {
             );
             buffer.set_cluster_level(BufferClusterLevel::MonotoneGraphemes);
             buffer.set_flags(BufferFlags::BEGINNING_OF_TEXT | BufferFlags::END_OF_TEXT);
-            let shaped = shaper.shape(buffer, ShapeOptions::default());
+            let tnum = [Feature::new(Tag::new(b"tnum"), 1, ..)];
+            let shape_options = if tabular_nums {
+                ShapeOptions::default().features(&tnum)
+            } else {
+                ShapeOptions::default()
+            };
+            let shaped = shaper.shape(buffer, shape_options);
             if !shaped.successful() {
                 return Err(BackendError::Budget("shaping output or operation budget"));
             }

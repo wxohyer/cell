@@ -767,6 +767,7 @@ fn line_height_participates_in_layout_and_cache_identity() {
         TextLayoutOptions {
             max_width: Some(200.0),
             line_height: 1.2,
+            tabular_nums: false,
         },
         &request,
     );
@@ -777,6 +778,7 @@ fn line_height_participates_in_layout_and_cache_identity() {
         TextLayoutOptions {
             max_width: Some(200.0),
             line_height: 1.8,
+            tabular_nums: false,
         },
         &request,
     );
@@ -1550,4 +1552,98 @@ fn growing_shelves_use_both_axes_without_overwriting_live_texels() {
     atlas.trim_glyph_cache();
     let next = atlas.plan_glyph(10, 10).unwrap();
     assert_eq!((next.x, next.y, next.row_start), (0, 0, 0));
+}
+
+#[test]
+fn stem_darkening_calibrates_11_to_14px_and_supports_ab_toggle() {
+    let cfg = StemDarkeningConfig::default();
+    assert!(cfg.enabled);
+    assert_eq!(cfg.darken_coverage(0, 12.0), 0);
+    assert_eq!(cfg.darken_coverage(255, 12.0), 255);
+    // Mid-coverage pixels in 11..=14px get a gentle calibrated boost.
+    let boosted = cfg.darken_coverage(128, 12.0);
+    assert!(boosted > 128 && boosted < 160, "boosted={boosted}");
+    // Outside 11..=14px range is untouched.
+    assert_eq!(cfg.darken_coverage(128, 10.0), 128);
+    assert_eq!(cfg.darken_coverage(128, 16.0), 128);
+    // Disabled config is a no-op.
+    assert_eq!(StemDarkeningConfig::disabled().darken_coverage(128, 12.0), 128);
+
+    let mut atlas = FontAtlas::default();
+    assert_eq!(atlas.stem_darkening(), StemDarkeningConfig::default());
+    assert!(atlas.set_stem_darkening(StemDarkeningConfig::disabled()));
+    assert!(!atlas.set_stem_darkening(StemDarkeningConfig::disabled()));
+    assert_eq!(atlas.stem_darkening(), StemDarkeningConfig::disabled());
+}
+
+#[test]
+fn tabular_nums_option_shapes_and_separates_layout_cache_keys() {
+    let mut atlas = FontAtlas::default();
+    let prop_opts = TextLayoutOptions::default();
+    let tnum_opts = TextLayoutOptions::default().with_tabular_nums(true);
+    let req = FontRequest::default();
+    let a = atlas.layout_text_with_request_and_options("1111", 13.0, Vec2::ZERO, prop_opts, &req);
+    let b = atlas.layout_text_with_request_and_options("1111", 13.0, Vec2::ZERO, tnum_opts, &req);
+    assert!(a.error().is_none());
+    assert!(b.error().is_none());
+    assert_eq!(a.glyphs.len(), b.glyphs.len());
+    // Cache keys must stay distinct for proportional vs tabular numerals.
+    let key_prop = TextLayoutKey {
+        text: "1234".into(),
+        font_size_bits: 13.0f32.to_bits(),
+        max_width_bits: None,
+        line_height_bits: prop_opts.line_height.to_bits(),
+        tabular_nums: false,
+        chain: vec![FontId(0)].into_boxed_slice(),
+    };
+    let key_tnum = TextLayoutKey {
+        tabular_nums: true,
+        ..key_prop.clone()
+    };
+    assert_ne!(key_prop, key_tnum);
+}
+
+#[test]
+fn atlas_lru_evicts_stale_frame_slots_and_protects_in_flight_glyphs() {
+    let mut atlas = FontAtlas::default();
+    let limits = FontAtlasLimits {
+        max_dimension: 512,
+        max_bytes: 512 * 512,
+        max_glyphs: 2,
+    };
+    atlas.set_limits(limits).unwrap();
+
+    let make_key = |glyph_index: usize| GlyphKey {
+        font_id: 0,
+        source: uuid::Uuid::nil(),
+        collection_index: 0,
+        glyph_index,
+        instance: InstanceKey::new(12.0, &[], true).unwrap(),
+    };
+    let metrics = GlyphBitmapMetrics {
+        width: 8,
+        height: 8,
+    };
+    let bitmap = vec![200u8; 64];
+
+    // Frame 0: fill up to max_glyphs = 2.
+    atlas.insert_glyph(make_key(1), &metrics, &bitmap).unwrap();
+    atlas.insert_glyph(make_key(2), &metrics, &bitmap).unwrap();
+    // Same-frame 3rd glyph MUST fail with AtlasCapacity (never overwrite in-flight slots).
+    assert_eq!(
+        atlas.insert_glyph(make_key(3), &metrics, &bitmap),
+        Err(FontLoadError::AtlasCapacity)
+    );
+    assert_eq!(atlas.lru_evictions(), 0);
+
+    // Advance to Frame 1: touch glyph 2 so it becomes in-flight; glyph 1 stays stale (frame 0).
+    atlas.begin_frame();
+    atlas.glyphs.get_mut(&make_key(2)).unwrap().last_used_frame = atlas.frame_index();
+
+    // Inserting glyph 3 in Frame 1 must evict stale glyph 1 and preserve in-flight glyph 2!
+    atlas.insert_glyph(make_key(3), &metrics, &bitmap).unwrap();
+    assert!(atlas.lru_evictions() >= 1);
+    assert!(!atlas.glyphs.contains_key(&make_key(1)));
+    assert!(atlas.glyphs.contains_key(&make_key(2)));
+    assert!(atlas.glyphs.contains_key(&make_key(3)));
 }

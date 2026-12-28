@@ -12,7 +12,7 @@
           <Label class="page-title-en" text="Design Language"/>
           <Label class="status-pill-ready" text="已就绪"/>
         </HBox>
-        <Label class="page-subtitle" text="采用 Mica / Fluent 2 三层中性表面体系与单一克制主色，所有色板、排版、圆角与控件密度均实时读取自当前生效的 eui::Theme。"/>
+        <Label class="page-subtitle" text="采用 Mica / Fluent 2 四级中性表面体系与单一克制主色，所有色板、排版、圆角与控件密度均实时读取自当前生效的 eui::Theme。"/>
       </VBox>
 
       <Frame class="when-to-use-card">
@@ -57,7 +57,7 @@
             <VBox class="swatch-col">
               <Label class="demo-card-title" text="surface-3 · Overlay"/>
               <Label class="token-mono" text="Modal、Dropdown、Toast 浮层"/>
-              <Label class="token-mono" bind="tokens.color.accent"/>
+              <Label class="token-mono" bind="tokens.color.elevated"/>
             </VBox>
           </Frame>
         </SizeBox>

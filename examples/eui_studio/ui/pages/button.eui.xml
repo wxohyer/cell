@@ -69,13 +69,13 @@
           <Frame class="demo-card">
             <VBox class="demo-card-inner">
               <VBox class="demo-stage">
-                <WrapBox class="demo-wrap">
+                <HBox class="demo-row" cross-align="center">
                   <Button type="primary" size="large" text="大按钮" on-click="demo:button:Large"/>
                   <Button type="primary" size="medium" text="中按钮" on-click="demo:button:Medium"/>
                   <Button type="primary" size="small" text="小按钮" on-click="demo:button:Small"/>
                   <Button type="default" shape="round" icon-ref="cell/menu/sparkles" text="胶囊圆角" on-click="demo:button:Round"/>
                   <Button type="primary" shape="circle" icon-ref="cell/navigation/search" semantics-label="搜索" on-click="demo:button:Circle"/>
-                </WrapBox>
+                </HBox>
               </VBox>
               <Divider orientation="horizontal"/>
               <VBox class="demo-card-info">

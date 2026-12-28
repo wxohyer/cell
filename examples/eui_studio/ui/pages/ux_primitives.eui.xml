@@ -4,7 +4,7 @@
       <Breadcrumb id="bc-ux-primitives">
         <BreadcrumbItem key="nav:overview/components" label="概览"/>
         <BreadcrumbItem key="feedback" label="反馈" enabled="false"/>
-        <BreadcrumbItem key="current" label="提示与状态 Alert / Tag / Empty / Spinner" enabled="false"/>
+        <BreadcrumbItem key="current" label="提示与状态" enabled="false"/>
       </Breadcrumb>
 
       <VBox class="page-header">
@@ -16,7 +16,7 @@
         <Label class="page-subtitle" text="高频基础反馈与状态原语，全部实现 LayoutSupport::Slot、主题自适应与语义树支持。"/>
       </VBox>
 
-      <Label class="section-heading" text="代码演示"/>
+      <Label class="section-heading" text="交互演示"/>
       <WrapBox class="demo-grid">
         <SizeBox class="demo-card-wrap">
           <Frame class="demo-card">

@@ -4,7 +4,7 @@
       <Breadcrumb id="bc-inspector-palette">
         <BreadcrumbItem key="nav:overview/components" label="概览"/>
         <BreadcrumbItem key="editor-components" label="编辑器组件" enabled="false"/>
-        <BreadcrumbItem key="current" label="属性检视与素材板 Inspector &amp; Palette" enabled="false"/>
+        <BreadcrumbItem key="current" label="属性检视与素材板" enabled="false"/>
       </Breadcrumb>
 
       <VBox class="page-header">
@@ -33,7 +33,7 @@
                 <Label class="demo-card-title" text="声明式属性检视器 Inspector"/>
                 <Label class="demo-card-desc" text="支持分类折叠、搜索过滤、收藏星标与锁定只读态。"/>
               </VBox>
-              <SizeBox height="260">
+              <SizeBox height="300" slot-width="100%">
                 <Inspector id="demo-inspector" title="节点属性" subtitle="CameraRig (MainCamera)" show-advanced="true">
                   <InspectorCategory key="transform" label="变换 Transform">
                     <InspectorProperty key="transform.position" label="位置 Position" type="vector2" value="120 80" default="0 0" favorite="true"/>
@@ -76,10 +76,10 @@
                 </AxisTripleField>
                 <Divider orientation="horizontal"/>
                 <Label class="muted-text" text="AlignmentStrip (horizontal / vertical)"/>
-                <HBox class="demo-row">
+                <VBox class="demo-col">
                   <AlignmentStrip id="demo-align-h" axis="horizontal" selected="center"/>
                   <AlignmentStrip id="demo-align-v" axis="vertical" selected="start"/>
-                </HBox>
+                </VBox>
                 <Divider orientation="horizontal"/>
                 <Label class="muted-text" text="AnchorPresetPicker"/>
                 <AnchorPresetPicker id="demo-anchor-picker" value="左上"/>

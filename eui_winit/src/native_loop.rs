@@ -47,8 +47,8 @@ pub(crate) fn desktop_window_attributes(spec: &WindowSpec) -> WindowAttributes {
         .with_window_icon(spec.window_icon.clone())
         .with_inner_size(LogicalSize::new(spec.initial_size.0, spec.initial_size.1))
         .with_min_inner_size(LogicalSize::new(spec.min_size.0, spec.min_size.1));
-    // AccessKit must attach to the NSView before its first visibility/focus.
-    #[cfg(target_os = "macos")]
+    // AccessKit (`accesskit_winit`) must attach to the window before its first visibility/focus.
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     {
         attributes = attributes.with_visible(false);
     }
@@ -160,7 +160,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
     let _ = state
         .app
         .on_system_reduced_motion_changed(last_system_reduced_motion);
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     state
         .accessibility
         .set_event_loop_proxy(accessibility_proxy.clone());
@@ -241,7 +241,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
             scheduler.set_suspended(true);
         }
         Event::Resumed => {
-            if let Some(focused) = state.publish_startup_visibility() {
+            if let Some(focused) = state.publish_startup_visibility(target) {
                 scheduler.handle_window_event(&WindowEvent::Focused(focused));
             }
             #[cfg(target_os = "macos")]
@@ -270,7 +270,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                 window.request_redraw();
             }
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         Event::UserEvent(HostUserEvent::Accessibility(window_id)) => {
             if window_id == window.id() {
                 log::debug!(target: "cell_host_trace", "window={:?} AX user event scheduler={:?}", window.id(), scheduler);
@@ -381,7 +381,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
     let _ = state
         .app
         .on_system_reduced_motion_changed(initial_system_reduced_motion);
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     state
         .accessibility
         .set_event_loop_proxy(accessibility_proxy.clone());
@@ -548,12 +548,12 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                                 .and_then(|primary| primary.state.scrub_cursor.clone());
                         }
                         state.app.set_host_waker(application_waker(accessibility_proxy.clone(), window_id));
-                        #[cfg(target_os = "macos")]
+                        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
                         state
                             .accessibility
                             .set_event_loop_proxy(accessibility_proxy.clone());
                         let mut scheduler = FrameScheduler::default();
-                        if let Some(focused) = state.publish_startup_visibility() {
+                        if let Some(focused) = state.publish_startup_visibility(target) {
                             scheduler.handle_window_event(&WindowEvent::Focused(focused));
                         }
                         window.request_redraw();
@@ -597,7 +597,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                 }
             });
             for host in windows.values_mut() {
-                if let Some(focused) = host.state.publish_startup_visibility() {
+                if let Some(focused) = host.state.publish_startup_visibility(target) {
                     host.scheduler.handle_window_event(&WindowEvent::Focused(focused));
                 }
                 if request_redraw_on_resume(host.scheduler.set_suspended(false), || {
@@ -624,7 +624,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                 primary.state.window.request_redraw();
             }
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         Event::UserEvent(HostUserEvent::Accessibility(window_id)) => {
             if let Some(host) = windows.get_mut(&window_id) {
                 log::debug!(target: "cell_host_trace", "window={:?} AX user event scheduler={:?}", window_id, host.scheduler);

@@ -76,7 +76,7 @@ impl NativeMenuGroup {
 pub(crate) enum HostUserEvent {
     #[cfg(target_os = "macos")]
     NativeMenu(String),
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     Accessibility(winit::window::WindowId),
     ApplicationWork(winit::window::WindowId),
     // Just wake AboutToWait. The host rechecks admission before requesting redraw.

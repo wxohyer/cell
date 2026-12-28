@@ -1,5 +1,5 @@
 use accesskit::{Action, ActionData, ActionRequest, CustomAction, Node, NodeId, Role, TreeId};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use accesskit::{TreeInfo, TreeUpdate};
 use eui::{
     CheckedState, SemanticsAction, SemanticsActionKind, SemanticsActionRequest, SemanticsNode,
@@ -11,20 +11,20 @@ pub(super) const ROOT: NodeId = NodeId(0);
 pub(super) const CUSTOM_ACTION_DISMISS: i32 = 1;
 const MAX_RUN_CHARS: usize = u8::MAX as usize;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(super) enum InitialSnapshot {
     Source(ConversionSnapshot),
     Converted(TreeUpdate),
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 #[derive(Default)]
 pub(super) struct InitialState {
     pub(super) snapshot: Option<InitialSnapshot>,
     pub(super) mapping: NodeMapping,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(super) fn tree_info() -> TreeInfo {
     let mut info = TreeInfo::new(ROOT);
     info.toolkit_name = Some("Cell EUI".into());
@@ -32,7 +32,7 @@ pub(super) fn tree_info() -> TreeInfo {
     info
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 impl InitialState {
     pub(super) fn tree_for_activation(&mut self) -> Option<TreeUpdate> {
         if let Some(InitialSnapshot::Source(source)) = &self.snapshot {
@@ -67,7 +67,7 @@ pub(super) struct SemanticConversionCache {
 }
 
 impl SemanticConversionCache {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     pub(super) fn clear(&mut self) {
         self.previous = None;
     }

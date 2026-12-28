@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="分割线"/>
           <Label class="page-title-en" text="Divider"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="用于区隔不同内容章节或行内操作组的语义分隔线，支持水平与垂直两种方向。"/>
       </VBox>

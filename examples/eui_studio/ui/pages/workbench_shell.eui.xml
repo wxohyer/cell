@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="工作台外壳"/>
           <Label class="page-title-en" text="Workbench &amp; Shell"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="eui_components 提供的 IDE 级工作台组合：Workbench、ActivityBar、SideBarHost 与 WorkbenchViewGrid 多分组多视图停靠网格。"/>
       </VBox>

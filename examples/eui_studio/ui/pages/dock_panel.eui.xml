@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="停靠面板"/>
           <Label class="page-title-en" text="DockPanel"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="五区停靠布局容器（Top / Bottom / Left / Right / Center），支持固定像素或分数比例尺寸与拖拽分隔条。EUI Studio 自身外壳即由 DockPanel 驱动。"/>
       </VBox>

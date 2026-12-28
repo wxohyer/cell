@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="按钮"/>
           <Label class="page-title-en" text="Button"/>
-          <Label class="status-pill-ready" text="核心"/>
+          <Tag tone="accent" text="核心"/>
         </HBox>
         <Label class="page-subtitle" text="触发即时操作。同一视觉区域内最多出现一个主按钮，次要操作降级为默认、虚线或文本按钮。"/>
         <WrapBox class="meta-row">

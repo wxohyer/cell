@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="数学公式"/>
           <Label class="page-title-en" text="MathFormula"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="EUI 原生 LaTeX 数学公式排版控件（参考 ui_showcase），支持 display / text 风格、字号缩放、双向绑定与错误诊断。"/>
       </VBox>

@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="SVG 矢量图"/>
           <Label class="page-title-en" text="SVG Vector"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="复用 ui_showcase 同款 SVG 样本与 cell_graphics 矢量三角化管线，展示孔洞填充、圆弧、渐变与缩放保真。"/>
       </VBox>

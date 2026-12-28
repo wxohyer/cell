@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="输入框"/>
           <Label class="page-title-en" text="TextInput"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="通过键盘输入单行或多行文本，支持四种视觉变体、前后缀图标、一键清除、字数统计、密码可见切换与校验态。"/>
       </VBox>

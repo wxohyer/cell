@@ -30,6 +30,7 @@ pub struct Surface {
     id: WidgetId,
     style: SurfaceStyle,
     content: Option<WidgetRef>,
+    label: Option<String>,
     padding: f32,
     concentric_preview: bool,
     interactive: bool,
@@ -55,6 +56,7 @@ impl Surface {
             id: Uuid::new_v4(),
             style: SurfaceStyle::default(),
             content: None,
+            label: None,
             padding: 16.0,
             concentric_preview: false,
             interactive: true,
@@ -100,6 +102,21 @@ impl Surface {
     pub fn with_padding(mut self, padding: f32) -> Self {
         self.padding = padding.max(0.0);
         self
+    }
+
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn set_label(&mut self, label: Option<String>) {
+        if self.label != label {
+            self.label = label;
+        }
+    }
+
+    pub fn label(&self) -> Option<&str> {
+        self.label.as_deref()
     }
 
     pub fn style(&self) -> &SurfaceStyle {
@@ -444,6 +461,41 @@ impl Widget for Surface {
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+
+    fn as_bounded_semantics(&self) -> Option<&dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+
+    fn as_bounded_semantics_mut(
+        &mut self,
+    ) -> Option<&mut dyn crate::widgets::widget::BoundedSemanticsWidget> {
+        Some(self)
+    }
+}
+
+impl crate::widgets::widget::BoundedSemanticsWidget for Surface {
+    fn semantics(&self) -> crate::WidgetSemantics {
+        crate::WidgetSemantics {
+            role: crate::SemanticsRole::Group,
+            label: self.label.clone(),
+            ..crate::WidgetSemantics::default()
+        }
+    }
+
+    fn bounded_semantics(
+        &self,
+        _budget: &mut crate::SemanticsBudget,
+    ) -> Result<crate::WidgetSemantics, crate::SemanticsSnapshotError> {
+        Ok(self.semantics())
+    }
+
+    fn bounded_semantics_child_count(&self) -> Option<usize> {
+        Some(usize::from(self.content.is_some()))
+    }
+
+    fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
+        (index == 0).then(|| self.content.as_deref()).flatten()
     }
 }
 

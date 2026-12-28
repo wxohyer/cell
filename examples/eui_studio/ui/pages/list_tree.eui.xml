@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="列表与树视图"/>
           <Label class="page-title-en" text="ListView · TreeView · RadioGroup"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="支持 LayoutSupport::Slot 与 O(log N) 二分视口裁剪的高密度列表、层级树与互斥单选控件。"/>
       </VBox>

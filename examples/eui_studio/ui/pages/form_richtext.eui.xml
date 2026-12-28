@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="表单与富文本"/>
           <Label class="page-title-en" text="Form · RichText"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="统一表单对齐校验容器与有界 Markdown + 行内数学公式混排控件，全部实现 LayoutSupport::Slot 与主题自适应。"/>
       </VBox>

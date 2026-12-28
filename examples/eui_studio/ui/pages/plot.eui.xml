@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="函数绘图"/>
           <Label class="page-title-en" text="Plot"/>
-          <Label class="status-pill-ready" text="核心"/>
+          <Tag tone="accent" text="核心"/>
         </HBox>
         <Label class="page-subtitle" text="Desmos 式函数绘图工作台：实时公式 + 参数滑杆 + 虚线基准层 + 关键点标注联动，全部由原生 eui_components::Plot 驱动。"/>
         <WrapBox class="meta-row">

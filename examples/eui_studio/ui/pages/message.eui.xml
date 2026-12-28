@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="全局提示"/>
           <Label class="page-title-en" text="Message"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="从顶部居中轻盈浮现的操作反馈通知，不打断当前页面操作，支持 Info / Success / Warning / Error 四种语义与队列限流。"/>
       </VBox>

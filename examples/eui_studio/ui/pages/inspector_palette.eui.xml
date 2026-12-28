@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="属性检视与素材板"/>
           <Label class="page-title-en" text="Inspector &amp; Palette"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="面向 3D/UI 编辑器的属性检视器、三轴数值行、对齐条与锚点预设选择器，全部支持声明式构建与主题热切换。"/>
       </VBox>

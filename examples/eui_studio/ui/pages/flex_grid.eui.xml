@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="弹性与网格"/>
           <Label class="page-title-en" text="Flex &amp; Grid"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="覆盖 HBox、VBox、WrapBox、GridPanel 与 UniformGridPanel，支持运行时调用 UniformGridPanel::set_columns 动态切列。"/>
       </VBox>

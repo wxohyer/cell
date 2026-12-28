@@ -15,6 +15,7 @@ use eui::{
     NodeDecorations, PointerButton, PointerEvent, PointerEventKind, Renderer, StrokeAlign,
     StrokeStyle, Surface, SurfaceCornerRadii, SurfaceInteractionState, SurfaceStyle, Theme,
     UiEffect, UiEvent, UiEventKind, UiValue, Widget, WidgetId, WidgetInvalidation, WidgetPolicy,
+    WidgetSurface,
     coalesce_backdrop_groups, render_decorated_node, render_decorated_surface,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
@@ -1617,6 +1618,7 @@ pub struct StudioSurfaceStage {
     motion_theme: MotionTheme,
     bg_textures: StageBgTextures,
     gallery_specs: [GalleryCardSpec; 6],
+    gallery_surfaces: [Surface; 6],
     gallery_rects: [Rect; 6],
     hovered_gallery_idx: Option<usize>,
     pending_gallery_preset: Option<&'static str>,
@@ -1627,6 +1629,7 @@ pub struct StudioSurfaceStage {
     surface_hovered: bool,
     surface_pressed: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl StudioSurfaceStage {
@@ -1634,9 +1637,18 @@ impl StudioSurfaceStage {
         let state = SurfaceLabState::default();
         let mut surface = Surface::new()
             .with_style(state.style)
-            .with_padding(state.padding);
+            .with_padding(state.padding)
+            .with_label(state.active_preset_title.clone());
         surface.set_concentric_preview(state.concentric_preview);
         surface.set_forced_state(state.forced_state);
+        let gallery_specs = build_gallery_specs();
+        let gallery_surfaces = std::array::from_fn(|idx| {
+            let spec = &gallery_specs[idx];
+            Surface::new()
+                .with_style(spec.decorations.surface.unwrap_or_default())
+                .with_padding(14.0)
+                .with_label(spec.title)
+        });
         Self {
             id: Uuid::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::new(640.0, 480.0)),
@@ -1644,7 +1656,8 @@ impl StudioSurfaceStage {
             surface,
             motion_theme: MotionTheme::default(),
             bg_textures: StageBgTextures::build(),
-            gallery_specs: build_gallery_specs(),
+            gallery_specs,
+            gallery_surfaces,
             gallery_rects: [Rect::from_min_max(Vec2::ZERO, Vec2::ZERO); 6],
             hovered_gallery_idx: None,
             pending_gallery_preset: None,
@@ -1655,16 +1668,23 @@ impl StudioSurfaceStage {
             surface_hovered: false,
             surface_pressed: false,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
     pub fn set_state(&mut self, state: SurfaceLabState) {
+        let mode_changed = self.state.stage_mode != state.stage_mode;
         self.state = state;
         self.surface.set_style(self.state.style);
         self.surface.set_padding(self.state.padding);
         self.surface
             .set_concentric_preview(self.state.concentric_preview);
         self.surface.set_forced_state(self.state.forced_state);
+        self.surface
+            .set_label(Some(self.state.active_preset_title.clone()));
+        if mode_changed {
+            self.layout_dirty = true;
+        }
         self.dirty = true;
     }
 
@@ -1689,6 +1709,10 @@ impl StudioSurfaceStage {
 
     pub fn surface(&self) -> &Surface {
         &self.surface
+    }
+
+    pub fn gallery_surfaces(&self) -> &[Surface; 6] {
+        &self.gallery_surfaces
     }
 
     fn layout_stage_items(&mut self) {
@@ -1731,6 +1755,9 @@ impl StudioSurfaceStage {
                 let y0 = start_y + row as f32 * (cell_h + gap_y);
                 self.gallery_rects[idx] =
                     Rect::from_min_max(Vec2::new(x0, y0), Vec2::new(x0 + cell_w, y0 + cell_h));
+                let cell_size = Vec2::new(cell_w, cell_h);
+                self.gallery_surfaces[idx].set_preferred_size(cell_size);
+                self.gallery_surfaces[idx].layout(Vec2::new(x0, y0), cell_size);
             }
         }
     }
@@ -2296,6 +2323,7 @@ impl Widget for StudioSurfaceStage {
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         self.bounds = Rect::from_min_max(origin, origin + max_size);
         self.layout_stage_items();
+        self.layout_dirty = false;
         self.dirty = true;
     }
 
@@ -2304,7 +2332,9 @@ impl Widget for StudioSurfaceStage {
     }
 
     fn invalidation(&self) -> WidgetInvalidation {
-        if self.dirty || self.surface.invalidation().needs_paint() {
+        if self.layout_dirty {
+            WidgetInvalidation::Layout
+        } else if self.dirty || self.surface.invalidation().needs_paint() {
             WidgetInvalidation::Paint
         } else {
             WidgetInvalidation::Clean
@@ -2313,7 +2343,33 @@ impl Widget for StudioSurfaceStage {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
         self.surface.mark_clean();
+        for s in &mut self.gallery_surfaces {
+            s.mark_clean();
+        }
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        match self.state.stage_mode {
+            SurfaceStageMode::Hero => visitor(&self.surface),
+            SurfaceStageMode::Gallery => {
+                for s in &self.gallery_surfaces {
+                    visitor(s);
+                }
+            }
+        }
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        match self.state.stage_mode {
+            SurfaceStageMode::Hero => visitor(&mut self.surface),
+            SurfaceStageMode::Gallery => {
+                for s in &mut self.gallery_surfaces {
+                    visitor(s);
+                }
+            }
+        }
     }
 
     fn widget_policy(&self) -> WidgetPolicy {
@@ -2392,7 +2448,6 @@ impl Widget for StudioSurfaceStage {
         match &event.kind {
             UiEventKind::Frame { .. } => {
                 self.motion_theme = ctx.motion_theme();
-                self.surface.handle_event(ctx, event);
             }
             UiEventKind::Pointer(p) => {
                 let in_surface = contains(self.surface.bounds(), p.position);
@@ -2507,5 +2562,33 @@ impl Widget for StudioSurfaceStage {
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+
+    fn as_surface(&self) -> Option<&dyn WidgetSurface> {
+        Some(self)
+    }
+
+    fn as_surface_mut(&mut self) -> Option<&mut dyn WidgetSurface> {
+        Some(self)
+    }
+}
+
+impl WidgetSurface for StudioSurfaceStage {
+    fn captures_pointer_before_children(&self, _position: Vec2) -> bool {
+        true
+    }
+
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(&self.surface);
+        for s in &self.gallery_surfaces {
+            visitor(s);
+        }
+    }
+
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(&mut self.surface);
+        for s in &mut self.gallery_surfaces {
+            visitor(s);
+        }
     }
 }

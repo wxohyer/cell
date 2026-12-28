@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="矢量与公式实验"/>
           <Label class="page-title-en" text="Vectors &amp; Formulas"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="展示 EUI 原生 LaTeX 数学公式排版（MathFormula）、动态流光边框（BorderBeam）以及树/列表数据诊断实验场。"/>
       </VBox>

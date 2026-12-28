@@ -246,6 +246,19 @@ impl Menu {
         &mut self.style
     }
 
+    /// 作为弹出命令菜单（如 Dropdown）使用时，按同心圆角与浮层描边配置外观，
+    /// 同时保留主题跟随能力。
+    pub(crate) fn apply_popup_chrome(&mut self, theme: &Theme) {
+        if !self.theme_managed {
+            return;
+        }
+        let inset = self.style.padding.x.min(self.style.padding.y);
+        self.style.corner_radii = CornerRadii::same(theme.metrics.corner_radius + inset);
+        self.style.border_color = Some(theme.palette.border);
+        self.style.border_width = 1.0;
+        self.dirty = true;
+    }
+
     /// 推进菜单导航与激活状态，区分叶子点击、选中变化和子菜单展开回执。
     pub fn update_interaction(&mut self, interaction: EventState) -> MenuEvent {
         if self.mode == MenuMode::Horizontal {

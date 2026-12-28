@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="选择器"/>
           <Label class="page-title-en" text="Select"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="下拉选择器，用于在有限枚举集合中单选一项，支持可清空、关键字搜索过滤与禁用项。"/>
       </VBox>

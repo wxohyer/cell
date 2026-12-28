@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="日期时间与取色"/>
           <Label class="page-title-en" text="DatePicker / TimePicker / ColorPicker"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="EUI 内置的复合弹出录入控件：全部支持声明式 bind 与 ViewModel 字符串双向同步。"/>
       </VBox>

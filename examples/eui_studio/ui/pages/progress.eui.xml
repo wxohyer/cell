@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="进度条"/>
           <Label class="page-title-en" text="Progress"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="展示操作的当前进度，支持线形（line）、环形（circle）与仪表盘（dashboard）三种形态，以及步骤分段与渐变色。"/>
       </VBox>

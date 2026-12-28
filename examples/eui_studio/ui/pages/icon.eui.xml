@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="图标"/>
           <Label class="page-title-en" text="Icon"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="语义化矢量图标系统，统一由 cell_icons::builtin 提供光学尺寸变体（16 / 20 / 24 / 32px）与按需矢量光栅化缓存。"/>
       </VBox>

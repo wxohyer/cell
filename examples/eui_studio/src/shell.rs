@@ -3396,12 +3396,49 @@ impl EuiApplication for EuiStudio {
                 );
                 changed = true;
             }
-            // AlignmentStrip / AnchorPresetPicker 选择反馈
+            // AlignmentStrip / AnchorPresetPicker 受控回写与选择反馈
             if (Some(action.source) == align_h_id
                 || Some(action.source) == align_v_id
                 || Some(action.source) == anchor_id)
                 && matches!(action.kind, UiActionKind::SelectionChanged | UiActionKind::ValueChanged | UiActionKind::Activated)
             {
+                let selected_text = match &action.value {
+                    UiActionValue::Text(s) => Some(s.as_str()),
+                    UiActionValue::Selection {
+                        key: Some(eui::UiSelectionKey::Text(s)),
+                        ..
+                    } => Some(s.as_str()),
+                    _ => None,
+                };
+                if Some(action.source) == anchor_id
+                    && let Some(preset) = selected_text
+                {
+                    let preset_owned = preset.to_owned();
+                    let _ = self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                        action.source,
+                        |w| {
+                            if let Some(picker) =
+                                w.as_any_mut().downcast_mut::<eui_components::AnchorPresetPickerWidget>()
+                            {
+                                picker.set_value(&preset_owned);
+                            }
+                        },
+                    );
+                } else if (Some(action.source) == align_h_id || Some(action.source) == align_v_id)
+                    && let Some(choice) =
+                        selected_text.and_then(eui_components::AlignmentChoice::parse)
+                {
+                    let _ = self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                        action.source,
+                        |w| {
+                            if let Some(strip) =
+                                w.as_any_mut().downcast_mut::<eui_components::AlignmentStripWidget>()
+                            {
+                                strip.set_selected(Some(choice));
+                            }
+                        },
+                    );
+                }
                 let label = format_action_selection(&action.value, "已更新");
                 self.declarative.view_model_mut().insert(
                     "demo.anchor.readout".into(),

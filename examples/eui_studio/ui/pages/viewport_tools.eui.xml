@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="视口与画布工具"/>
           <Label class="page-title-en" text="Viewport &amp; Canvas"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="ViewportTools 将底层 ImageViewport 与顶层 AnchorPanel 浮动工具条解耦组合，适用于 3D 视口、纹理预览与节点画布。"/>
       </VBox>

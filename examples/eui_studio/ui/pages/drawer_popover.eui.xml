@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="抽屉与气泡"/>
           <Label class="page-title-en" text="Drawer / Popover / Popconfirm"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="侧边滑出抽屉 Drawer 承载详情编辑与配置表单，Popover 与 Popconfirm 提供轻量级浮层提示与二次确认。"/>
       </VBox>

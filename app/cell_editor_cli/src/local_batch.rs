@@ -1158,11 +1158,8 @@ fn compact_aliases_for_minimal(aliases: &Map<String, Value>) -> Map<String, Valu
                 .get("id")
                 .and_then(Value::as_str)
                 .map(|id| {
-                    if id.contains(':') {
-                        id.to_owned()
-                    } else {
-                        format!("uinode:{id}")
-                    }
+                    let tail = id.rsplit('/').next().unwrap_or(id);
+                    tail.strip_prefix("uinode:").unwrap_or(tail).to_owned()
                 })
                 .unwrap_or_else(|| v.to_string());
             (k.clone(), Value::String(bare))
@@ -1408,6 +1405,82 @@ async fn execute_ui_apply_tree(
         )
         .await;
         let step_result = match step_result {
+            Err(err)
+                if item.replace
+                    && request.replace_root
+                    && err.message.contains("replacement requires a content container") =>
+            {
+                // Root is a multi-child container (not Single/OptionalSingle): clear its existing
+                // direct children via ui.widget_delete (tracked in applied_steps for atomic rollback)
+                // then mount the new root subtree via ui.widget_create.
+                let mut child_refs = Vec::new();
+                if let Ok(mut view_kinds) = Some(BTreeSet::new()).ok_or(()) {
+                    view_kinds.insert(semantic_name("ui.widget")?);
+                    let query = ProjectDomainQuery {
+                        schema_version: SEMANTIC_SCHEMA_VERSION,
+                        asset: request.asset,
+                        query: SemanticQuery {
+                            scope: Some(item.parent.clone()),
+                            kinds: view_kinds,
+                            include_descendants: false,
+                            cursor: None,
+                            limit: Some(256),
+                        },
+                    };
+                    if let Ok(view) = session.query_document(baseline, query).await {
+                        for node in view.snapshot.nodes {
+                            if node.reference != item.parent {
+                                child_refs.push(node.reference);
+                            }
+                        }
+                    }
+                }
+                for child_ref in child_refs {
+                    let (del_cmd, del_req) = next_ids();
+                    match run_semantic_step_with_ids(
+                        &session,
+                        request.asset,
+                        baseline,
+                        child_ref,
+                        "ui.widget_delete",
+                        BTreeMap::new(),
+                        del_cmd,
+                        del_req,
+                    )
+                    .await
+                    {
+                        Ok((res, nb)) => {
+                            project_rev = res.revision;
+                            baseline = nb;
+                            ack_step(&session, res).await?;
+                            applied_steps += 1;
+                        }
+                        Err(del_err) => {
+                            let note = rollback_ui_tree(&session, baseline, applied_steps, &mut project_rev).await;
+                            return Err(BridgeError::new(
+                                &del_err.code,
+                                format!(
+                                    "ui.apply_tree replace_root failed clearing existing child at project_revision {}: {}{note}",
+                                    project_rev.value(),
+                                    del_err.message
+                                ),
+                            ));
+                        }
+                    }
+                }
+                let (create_cmd, create_req) = next_ids();
+                run_semantic_step_with_ids(
+                    &session,
+                    request.asset,
+                    baseline,
+                    item.parent.clone(),
+                    "ui.widget_create",
+                    args.clone(),
+                    create_cmd,
+                    create_req,
+                )
+                .await
+            }
             Err(err)
                 if item.replace
                     && request.replace_root
@@ -4728,7 +4801,7 @@ mod v6_followup_tests {
         assert!(compact_bytes * 2 < full_bytes, "expected >2x reduction even on minimal mock: {full_bytes} -> {compact_bytes}");
         assert_eq!(
             compact["node_0"],
-            json!("uinode:00000000-0000-4000-8000-000000000000")
+            json!("00000000-0000-4000-8000-000000000000")
         );
     }
 }

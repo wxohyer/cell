@@ -160,6 +160,29 @@ impl EffectStack {
             .flatten()
             .chain(self.overflow.iter())
     }
+
+    pub fn clear(&mut self) {
+        self.inline = [None, None];
+        self.inline_len = 0;
+        self.overflow.clear();
+    }
+
+    /// Replaces any existing `UiEffect::BorderBeam` entries with `next` (or removes them if `None`).
+    pub fn set_border_beam(&mut self, next: Option<UiEffect>) {
+        let mut kept = Vec::new();
+        for fx in self.iter().copied() {
+            if !matches!(fx, UiEffect::BorderBeam { .. }) {
+                kept.push(fx);
+            }
+        }
+        self.clear();
+        for fx in kept {
+            self.push(fx);
+        }
+        if let Some(beam) = next {
+            self.push(beam);
+        }
+    }
 }
 
 /// Classification summary produced by [`classify_effects`] for the render planner.
@@ -351,6 +374,20 @@ impl NodeDecorations {
 
     pub fn iter_effects(&self) -> impl Iterator<Item = &UiEffect> {
         self.effects.as_deref().into_iter().flat_map(EffectStack::iter)
+    }
+
+    pub fn border_beam(&self) -> Option<UiEffect> {
+        self.iter_effects()
+            .copied()
+            .find(|fx| matches!(fx, UiEffect::BorderBeam { .. }))
+    }
+
+    pub fn set_border_beam(&mut self, next: Option<UiEffect>) {
+        if let Some(stack) = self.effects.as_deref_mut() {
+            stack.set_border_beam(next);
+        } else if let Some(beam) = next {
+            self.push_effect(beam);
+        }
     }
 
     /// Computes concentric inner corner radii for child surfaces: `R_inner = max(R_outer - padding, 0)`.

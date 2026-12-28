@@ -857,13 +857,13 @@
               <WrapBox class="beam-row"><Button id="beam-demo-all-start" class="demo-button" text="全部启动"/><Button id="beam-demo-all-stop" class="demo-button" text="全部停止"/><Button id="beam-demo-default" class="demo-button" text="恢复轻量展示"/><Button id="beam-demo-motion" class="demo-button" text="切换减少动态"/></WrapBox>
               <Label id="beam-demo-state" class="tiny" bind="beam.state"/>
               <WrapBox class="beam-row">
-                <BorderBeam id="beam-demo-main"><Frame class="beam-host"><SizeBox width="318" height="188" padding="0"><VBox class="beam-content">
+                <Frame id="beam-demo-main" class="beam-host" effect="border-beam(#1677ff, #58a6ff, 0.17)"><SizeBox width="318" height="188" padding="0"><VBox class="beam-content">
                   <Label class="card-title">重点推荐面板</Label>
                   <TextInput id="beam-demo-content-input" class="beam-input" bind="beam.note" semantics-label="流光容器内部输入"/>
                   <Button id="beam-demo-content-button" class="demo-button" text="点击内部按钮"/>
                   <Label id="beam-demo-clicks" class="tiny" bind="beam.clicks"/>
-                </VBox></SizeBox></Frame></BorderBeam>
-                <BorderBeam id="beam-demo-hover" hover-only="true" color="#722ed1"><Frame class="beam-host"><SizeBox width="318" height="188" padding="0"><VBox class="beam-content"><Label class="card-title">仅悬停显示</Label><Label class="muted">鼠标进入时开始流动，离开后隐藏。</Label><Label class="muted">边框不会截获内部控件的输入。</Label></VBox></SizeBox></Frame></BorderBeam>
+                </VBox></SizeBox></Frame>
+                <Frame id="beam-demo-hover" class="beam-host" effect="border-beam(#722ed1, #b37feb, 0.17)"><SizeBox width="318" height="188" padding="0"><VBox class="beam-content"><Label class="card-title">仅悬停显示</Label><Label class="muted">鼠标进入时开始流动，离开后隐藏。</Label><Label class="muted">边框不会截获内部控件的输入。</Label></VBox></SizeBox></Frame>
               </WrapBox>
               <WrapBox class="beam-row">
                 <Label class="value">束数</Label><InputNumber id="beam-demo-count" class="number-input" min="1" max="16" step="1" bind="beam.count" semantics-label="主流光束数"/>
@@ -877,31 +877,31 @@
             <Frame class="preview-card"><VBox class="preview-content">
               <Label class="page-title">数量与配色</Label>
               <WrapBox class="beam-row">
-                <BorderBeam id="beam-demo-count-one" count="1" hover-only="true"><Frame class="beam-host-small"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">1 束 · 主题色</Label><Label class="muted">默认 6 秒 / 圈</Label></VBox></SizeBox></Frame></BorderBeam>
-                <BorderBeam id="beam-demo-count-two" count="2" hover-only="true"><Frame class="beam-host-small"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">2 束 · 均匀分布</Label><Label class="muted">相隔半圈</Label></VBox></SizeBox></Frame></BorderBeam>
-                <BorderBeam id="beam-demo-count-three" count="3" hover-only="true"><Frame class="beam-host-small"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">3 束 · 均匀分布</Label><Label class="muted">相隔三分之一圈</Label></VBox></SizeBox></Frame></BorderBeam>
-                <BorderBeam id="beam-demo-ocean" hover-only="true" color-gradient="0:#1677ff,52:#36cfc9,100:#95de64"><Frame class="beam-host-small"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">海洋渐变</Label><Label class="muted">0% 蓝 · 52% 青 · 100% 绿</Label></VBox></SizeBox></Frame></BorderBeam>
-                <BorderBeam id="beam-demo-sunset" hover-only="true" color-gradient="0:#ff4d4f,48:#fa8c16,100:#fadb14"><Frame class="beam-host-small"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">落日渐变</Label><Label class="muted">红 · 橙 · 黄</Label></VBox></SizeBox></Frame></BorderBeam>
+                <Frame id="beam-demo-count-one" class="beam-host-small" effect="border-beam(#1677ff, #58a6ff, 0.17)"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">1 束 · 主题色</Label><Label class="muted">默认 6 秒 / 圈</Label></VBox></SizeBox></Frame>
+                <Frame id="beam-demo-count-two" class="beam-host-small" effect="border-beam(#1677ff, #36cfc9, 0.25)"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">2 束 · 均匀分布</Label><Label class="muted">相隔半圈</Label></VBox></SizeBox></Frame>
+                <Frame id="beam-demo-count-three" class="beam-host-small" effect="border-beam(#1677ff, #bc8cff, 0.35)"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">3 束 · 均匀分布</Label><Label class="muted">相隔三分之一圈</Label></VBox></SizeBox></Frame>
+                <Frame id="beam-demo-ocean" class="beam-host-small" effect="border-beam(#1677ff, #36cfc9, 0.20)"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">海洋渐变</Label><Label class="muted">0% 蓝 · 52% 青 · 100% 绿</Label></VBox></SizeBox></Frame>
+                <Frame id="beam-demo-sunset" class="beam-host-small" effect="border-beam(#ff4d4f, #fadb14, 0.20)"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">落日渐变</Label><Label class="muted">红 · 橙 · 黄</Label></VBox></SizeBox></Frame>
               </WrapBox>
             </VBox></Frame>
             <Frame class="preview-card"><VBox class="preview-content">
               <Label class="page-title">速度、尺寸与线宽</Label>
               <WrapBox class="beam-row">
-                <BorderBeam id="beam-demo-fast" duration="3" hover-only="true"><Frame class="beam-host-small"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">快速 · 3 秒</Label><Label class="muted">周期是完整一圈</Label></VBox></SizeBox></Frame></BorderBeam>
-                <BorderBeam id="beam-demo-slow" duration="12" hover-only="true"><Frame class="beam-host-small"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">舒缓 · 12 秒</Label><Label class="muted">减少长期视觉干扰</Label></VBox></SizeBox></Frame></BorderBeam>
-                <BorderBeam id="beam-demo-compact" size="56" hover-only="true"><Frame class="beam-host-small"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">紧凑 · size 56</Label><Label class="muted">更短的渐变覆盖范围</Label></VBox></SizeBox></Frame></BorderBeam>
-                <BorderBeam id="beam-demo-extended" size="160" hover-only="true"><Frame class="beam-host-small"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">延展 · size 160</Label><Label class="muted">更长的渐变覆盖范围</Label></VBox></SizeBox></Frame></BorderBeam>
-                <BorderBeam id="beam-demo-width-two" line-width="2" hover-only="true"><Frame class="beam-host-small beam-border-two"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">线宽 2</Label><Label class="muted">与容器边框相配</Label></VBox></SizeBox></Frame></BorderBeam>
-                <BorderBeam id="beam-demo-width-four" line-width="4" hover-only="true"><Frame class="beam-host-small beam-border-four"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">线宽 4</Label><Label class="muted">粗边框强调</Label></VBox></SizeBox></Frame></BorderBeam>
+                <Frame id="beam-demo-fast" class="beam-host-small" effect="border-beam(#1677ff, #58a6ff, 0.33)"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">快速 · 3 秒</Label><Label class="muted">周期是完整一圈</Label></VBox></SizeBox></Frame>
+                <Frame id="beam-demo-slow" class="beam-host-small" effect="border-beam(#1677ff, #58a6ff, 0.08)"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">舒缓 · 12 秒</Label><Label class="muted">减少长期视觉干扰</Label></VBox></SizeBox></Frame>
+                <Frame id="beam-demo-compact" class="beam-host-small" effect="border-beam(#1677ff, #58a6ff, 0.17)"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">紧凑 · size 56</Label><Label class="muted">更短的渐变覆盖范围</Label></VBox></SizeBox></Frame>
+                <Frame id="beam-demo-extended" class="beam-host-small" effect="border-beam(#1677ff, #58a6ff, 0.17)"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">延展 · size 160</Label><Label class="muted">更长的渐变覆盖范围</Label></VBox></SizeBox></Frame>
+                <Frame id="beam-demo-width-two" class="beam-host-small beam-border-two" effect="border-beam(#1677ff, #58a6ff, 0.17)"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">线宽 2</Label><Label class="muted">与容器边框相配</Label></VBox></SizeBox></Frame>
+                <Frame id="beam-demo-width-four" class="beam-host-small beam-border-four" effect="border-beam(#1677ff, #58a6ff, 0.17)"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">线宽 4</Label><Label class="muted">粗边框强调</Label></VBox></SizeBox></Frame>
               </WrapBox>
               <Typography variant="paragraph">size 是移动渐变方形的边长，不是边框路径长度。尺寸过大可能同时覆盖相对边，建议小于容器短边的两倍。</Typography>
             </VBox></Frame>
             <Frame class="preview-card"><VBox class="preview-content">
               <Label class="page-title">圆角与裁剪</Label>
               <WrapBox class="beam-row">
-                <BorderBeam id="beam-demo-radius" hover-only="true"><Frame class="beam-host-small beam-rounded"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">继承容器圆角 24</Label><Label class="muted">直接 Frame 子根</Label></VBox></SizeBox></Frame></BorderBeam>
-                <SizeBox width="260" height="116" padding="0"><ScrollView padding="0" horizontal-scroll="false" vertical-scroll="false"><BorderBeam id="beam-demo-clipped" outset="0" hover-only="true"><Frame class="beam-host-small"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">outset 0 · 裁剪容器</Label><Label class="muted">流光保留在容器边缘内</Label></VBox></SizeBox></Frame></BorderBeam></ScrollView></SizeBox>
-                <BorderBeam id="beam-demo-square" border-radius="0" outset="0" hover-only="true" color="#faad14"><Frame class="beam-host-small beam-square"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">直角 · 明确外扩 0</Label><Label class="muted">几何配置独立于内容</Label></VBox></SizeBox></Frame></BorderBeam>
+                <Frame id="beam-demo-radius" class="beam-host-small beam-rounded" effect="border-beam(#1677ff, #58a6ff, 0.17)"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">继承容器圆角 24</Label><Label class="muted">直接 Frame 子根</Label></VBox></SizeBox></Frame>
+                <SizeBox width="260" height="116" padding="0"><ScrollView padding="0" horizontal-scroll="false" vertical-scroll="false"><Frame id="beam-demo-clipped" class="beam-host-small" effect="border-beam(#1677ff, #58a6ff, 0.17)"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">outset 0 · 裁剪容器</Label><Label class="muted">流光保留在容器边缘内</Label></VBox></SizeBox></Frame></ScrollView></SizeBox>
+                <Frame id="beam-demo-square" class="beam-host-small beam-square" effect="border-beam(#faad14, #ffd666, 0.17)"><SizeBox width="258" height="114" padding="0"><VBox class="beam-content"><Label class="card-title">直角 · 明确外扩 0</Label><Label class="muted">几何配置独立于内容</Label></VBox></SizeBox></Frame>
               </WrapBox>
             </VBox></Frame>
           </VBox></ScrollView></Tab>

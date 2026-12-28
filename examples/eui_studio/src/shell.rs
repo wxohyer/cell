@@ -2440,86 +2440,88 @@ impl EuiStudio {
             );
             return true;
         }
-        let update_beam = |ui: &mut DeclarativeUi,
-                           name: &str,
-                           f: &dyn Fn(&mut eui::BorderBeamConfig)| {
-            if let Some(id) = ui.output().id(&format!("studio-beam-{name}")) {
+        let set_beam = |ui: &mut DeclarativeUi, name: &str, effect: Option<eui::UiEffect>| {
+            if let Some(inner_id) = ui.output().id(&format!("studio-beam-{name}")) {
+                let outer_id = ui.output().attachment_widget(inner_id);
                 let _ = ui
                     .runtime_mut()
                     .scene_mut()
-                    .with_widget_mut_preserving_structure(id, |w| {
-                        #[allow(deprecated)]
-                        if let Some(beam) = w.as_any_mut().downcast_mut::<eui::BorderBeam>() {
-                            let mut cfg = beam.config().clone();
-                            f(&mut cfg);
-                            let _ = beam.set_config(cfg);
+                    .with_widget_mut_preserving_structure(outer_id, |w| {
+                        if let Some(dec) = w
+                            .as_any_mut()
+                            .downcast_mut::<eui::DecoratedWidget<eui::WidgetRef>>()
+                        {
+                            dec.decorations_mut().set_border_beam(effect);
                         }
                     });
             }
         };
+        let default_beam = eui::UiEffect::BorderBeam {
+            color_from: math::Color32::from_rgb(0x16, 0x77, 0xff),
+            color_to: math::Color32::from_rgb(0x58, 0xa6, 0xff),
+            speed_rps: 0.17,
+            width_px: 2.0,
+            tail_ratio: 0.35,
+        };
+        let ocean_beam = eui::UiEffect::BorderBeam {
+            color_from: math::Color32::from_rgb(0x16, 0x77, 0xff),
+            color_to: math::Color32::from_rgb(0x95, 0xde, 0x64),
+            speed_rps: 0.25,
+            width_px: 2.0,
+            tail_ratio: 0.35,
+        };
+        let read_main_beam = |ui: &DeclarativeUi| -> Option<eui::UiEffect> {
+            let inner_id = ui.output().id("studio-beam-main")?;
+            let outer_id = ui.output().attachment_widget(inner_id);
+            ui.runtime()
+                .scene()
+                .with_widget(outer_id, |w| {
+                    w.as_any()
+                        .downcast_ref::<eui::DecoratedWidget<eui::WidgetRef>>()
+                        .and_then(|dec| dec.decorations().border_beam())
+                })
+                .flatten()
+        };
         let state = match cmd {
             "all-start" => {
                 for s in SAMPLES {
-                    update_beam(&mut self.declarative, s, &|cfg| {
-                        cfg.enabled = true;
-                        cfg.hover_only = false;
-                    });
+                    set_beam(&mut self.declarative, s, Some(default_beam));
                 }
-                "全部 16 组样本运行中"
+                "全部 16 组样本运行中（稀疏 GPU 流光）"
             }
             "all-stop" => {
                 for s in SAMPLES {
-                    update_beam(&mut self.declarative, s, &|cfg| {
-                        cfg.enabled = false;
-                        cfg.hover_only = false;
-                    });
+                    set_beam(&mut self.declarative, s, None);
                 }
                 "全部样本已停止"
             }
             "default" => {
                 for s in SAMPLES {
-                    update_beam(&mut self.declarative, s, &|cfg| {
-                        cfg.enabled = true;
-                        cfg.hover_only = s != "main";
-                    });
+                    set_beam(&mut self.declarative, s, Some(default_beam));
                 }
-                update_beam(&mut self.declarative, "main", &|cfg| {
-                    cfg.color = eui::BorderBeamColor::Theme;
-                    cfg.count = 1;
-                    cfg.duration = 6.0;
-                    cfg.size = 100.0;
-                    cfg.line_width = 1.5;
-                });
-                "默认状态：主样本运行，其余悬停播放"
+                "默认状态：全部样本运行默认 GPU 流光"
             }
             "color" => {
-                update_beam(&mut self.declarative, "main", &|cfg| {
-                    cfg.color = match cfg.color {
-                        eui::BorderBeamColor::Theme => eui::BorderBeamColor::Gradient(vec![
-                            eui::BorderBeamGradientStop {
-                                percent: 0.0,
-                                color: math::Color32::from_rgb(0x16, 0x77, 0xff),
-                            },
-                            eui::BorderBeamGradientStop {
-                                percent: 52.0,
-                                color: math::Color32::from_rgb(0x36, 0xcf, 0xc9),
-                            },
-                            eui::BorderBeamGradientStop {
-                                percent: 100.0,
-                                color: math::Color32::from_rgb(0x95, 0xde, 0x64),
-                            },
-                        ]),
-                        _ => eui::BorderBeamColor::Theme,
-                    };
-                });
+                let is_ocean = matches!(
+                    read_main_beam(&self.declarative),
+                    Some(eui::UiEffect::BorderBeam { color_to, .. })
+                        if color_to == math::Color32::from_rgb(0x95, 0xde, 0x64)
+                );
+                set_beam(
+                    &mut self.declarative,
+                    "main",
+                    Some(if is_ocean { default_beam } else { ocean_beam }),
+                );
                 "主样本已切换 主题色 / 海洋渐变"
             }
             "hover-toggle" => {
-                update_beam(&mut self.declarative, "main", &|cfg| {
-                    cfg.hover_only = !cfg.hover_only;
-                    cfg.enabled = true;
-                });
-                "主样本已切换 悬停触发模式"
+                let enabled = read_main_beam(&self.declarative).is_some();
+                set_beam(
+                    &mut self.declarative,
+                    "main",
+                    if enabled { None } else { Some(default_beam) },
+                );
+                "主样本已切换 流光开关"
             }
             _ => return false,
         };

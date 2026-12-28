@@ -1,12 +1,11 @@
-//! 边框流光演示：只修改正式装饰控件的展示配置，子控件仍使用共享输入与绑定。
-#![allow(deprecated)]
+//! 边框流光演示：基于新版 `NodeDecorations + UiEffect::BorderBeam` 稀疏 GPU 流光层，子控件仍使用共享输入与绑定。
 use eui::{
-    BorderBeam, BorderBeamColor, BorderBeamConfig, BorderBeamGradientStop, DeclarativeUi, UiAction,
-    UiActionKind, UiActionValue, UiValue,
+    DeclarativeUi, DecoratedWidget, UiAction, UiActionKind, UiActionValue, UiEffect, UiValue,
+    WidgetRef,
 };
 use math::Color32;
 
-/// 页面全部正式样本；用于显式停止动画，避免演示隐藏后台计时器。
+/// 页面全部正式样本；用于显式启停稀疏 GPU 流光叠加层。
 pub(crate) const SAMPLES: [&str; 16] = [
     "main",
     "hover",
@@ -26,20 +25,54 @@ pub(crate) const SAMPLES: [&str; 16] = [
     "square",
 ];
 
-/// 宿主只记业务按钮点击数；流光相位与运动调度均由 BorderBeam 自身维护。
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BeamParams {
+    pub(crate) enabled: bool,
+    pub(crate) color_from: Color32,
+    pub(crate) color_to: Color32,
+    pub(crate) speed_rps: f32,
+    pub(crate) width_px: f32,
+    pub(crate) tail_ratio: f32,
+}
+
+impl Default for BeamParams {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            color_from: Color32::from_rgb(0x16, 0x77, 0xff),
+            color_to: Color32::from_rgb(0x58, 0xa6, 0xff),
+            speed_rps: 0.17,
+            width_px: 2.0,
+            tail_ratio: 0.35,
+        }
+    }
+}
+
+/// 宿主只记业务按钮点击数与主样本流光参数；渲染由 `UiEffect::BorderBeam` 稀疏批次驱动。
 pub(crate) struct BorderBeamDemo {
     pub(crate) clicks: usize,
+    pub(crate) ocean: bool,
+    pub(crate) main_params: BeamParams,
     last_reduced: Option<bool>,
 }
 
-/// 数字输入是应用展示模型，不代表流光控件拥有 Value 或用户修改事件。
+impl Default for BorderBeamDemo {
+    fn default() -> Self {
+        Self {
+            clicks: 0,
+            ocean: false,
+            main_params: BeamParams::default(),
+            last_reduced: None,
+        }
+    }
+}
+
 pub(crate) fn initial_model() -> [(String, UiValue); 7] {
     [
         ("beam.count".into(), UiValue::Number(1.)),
         ("beam.duration".into(), UiValue::Number(6.)),
         ("beam.size".into(), UiValue::Number(100.)),
-        ("beam.width".into(), UiValue::Number(1.)),
+        ("beam.width".into(), UiValue::Number(2.)),
         (
             "beam.note".into(),
             UiValue::Text("输入内容在主题和动画开关后保留".into()),
@@ -50,13 +83,12 @@ pub(crate) fn initial_model() -> [(String, UiValue); 7] {
         ),
         (
             "beam.state".into(),
-            UiValue::Text("主样本运行 · 1 束 · 6 秒 / 圈；其他卡片悬停播放".into()),
+            UiValue::Text("主样本运行 · 6.0 秒 / 圈 · 线宽 2.0 · 稀疏 GPU 流光".into()),
         ),
     ]
 }
 
 impl BorderBeamDemo {
-    /// 宿主控制按钮保留当前文本焦点，不为装饰效果增加新的焦点对象。
     pub(crate) fn configure(ui: &mut DeclarativeUi) {
         for name in [
             "all-start",
@@ -80,27 +112,36 @@ impl BorderBeamDemo {
         }
     }
 
-    /// 在同一保留控件上原子应用有效配置，不替换内容子树。
-    fn update(ui: &mut DeclarativeUi, name: &str, update: impl FnOnce(&mut BorderBeamConfig)) {
-        let id = ui
-            .output()
-            .id(&format!("beam-demo-{name}"))
-            .expect("beam sample");
-        ui.runtime_mut()
+    fn apply_beam(ui: &mut DeclarativeUi, name: &str, effect: Option<UiEffect>) {
+        let Some(inner_id) = ui.output().id(&format!("beam-demo-{name}")) else {
+            return;
+        };
+        let outer_id = ui.output().attachment_widget(inner_id);
+        let _ = ui
+            .runtime_mut()
             .scene_mut()
-            .with_widget_mut_preserving_structure(id, |widget| {
-                let beam = widget
-                    .as_any_mut()
-                    .downcast_mut::<BorderBeam>()
-                    .expect("formal BorderBeam");
-                let mut config = beam.config().clone();
-                update(&mut config);
-                beam.set_config(config)
-                    .expect("bounded showcase BorderBeam config");
+            .with_widget_mut_preserving_structure(outer_id, |widget| {
+                if let Some(dec) = widget.as_any_mut().downcast_mut::<DecoratedWidget<WidgetRef>>()
+                {
+                    dec.decorations_mut().set_border_beam(effect);
+                }
             });
     }
 
-    /// 消费真实标准控件 Action；没有输入时不轮询相位或写入无变化的读数。
+    fn make_effect(params: BeamParams) -> Option<UiEffect> {
+        params.enabled.then_some(UiEffect::BorderBeam {
+            color_from: params.color_from,
+            color_to: params.color_to,
+            speed_rps: params.speed_rps,
+            width_px: params.width_px,
+            tail_ratio: params.tail_ratio,
+        })
+    }
+
+    fn sync_main(&self, ui: &mut DeclarativeUi) {
+        Self::apply_beam(ui, "main", Self::make_effect(self.main_params));
+    }
+
     pub(crate) fn sync(&mut self, ui: &mut DeclarativeUi, actions: &[UiAction]) -> bool {
         let mut changed = self.last_reduced != Some(ui.theme().motion.reduced_motion);
         for action in actions {
@@ -124,13 +165,13 @@ impl BorderBeamDemo {
                     } else {
                         value
                     };
-                    Self::update(ui, "main", |config| match name {
-                        "count" => config.count = value as usize,
-                        "duration" => config.duration = value as f32,
-                        "size" => config.size = value as f32,
-                        "width" => config.line_width = value as f32,
-                        _ => unreachable!(),
-                    });
+                    match name {
+                        "duration" => self.main_params.speed_rps = (1.0 / value as f32).clamp(0.05, 5.0),
+                        "size" => self.main_params.tail_ratio = (value as f32 / 300.0).clamp(0.1, 0.9),
+                        "width" => self.main_params.width_px = value as f32,
+                        _ => {}
+                    }
+                    self.sync_main(ui);
                     ui.view_model_mut()
                         .insert(format!("beam.{name}"), UiValue::Number(value));
                     changed = true;
@@ -147,16 +188,36 @@ impl BorderBeamDemo {
                 );
                 changed = true;
             }
-            for name in ["all-start", "all-stop", "default"] {
-                if ui.output().id(&format!("beam-demo-{name}")) == Some(action.source) {
-                    for sample in SAMPLES {
-                        Self::update(ui, sample, |config| {
-                            config.enabled = name != "all-stop";
-                            config.hover_only = name == "default" && sample != "main";
-                        });
-                    }
-                    changed = true;
+            if ui.output().id("beam-demo-all-start") == Some(action.source) {
+                self.main_params.enabled = true;
+                for sample in SAMPLES {
+                    let p = if sample == "main" {
+                        self.main_params
+                    } else {
+                        BeamParams::default()
+                    };
+                    Self::apply_beam(ui, sample, Self::make_effect(p));
                 }
+                changed = true;
+            }
+            if ui.output().id("beam-demo-all-stop") == Some(action.source) {
+                self.main_params.enabled = false;
+                for sample in SAMPLES {
+                    Self::apply_beam(ui, sample, None);
+                }
+                changed = true;
+            }
+            if ui.output().id("beam-demo-default") == Some(action.source) {
+                self.main_params.enabled = true;
+                for sample in SAMPLES {
+                    let p = if sample == "main" {
+                        self.main_params
+                    } else {
+                        BeamParams::default()
+                    };
+                    Self::apply_beam(ui, sample, Self::make_effect(p));
+                }
+                changed = true;
             }
             if ui.output().id("beam-demo-motion") == Some(action.source) {
                 let theme = ui.theme();
@@ -165,61 +226,43 @@ impl BorderBeamDemo {
                 changed = true;
             }
             if ui.output().id("beam-demo-hover-toggle") == Some(action.source) {
-                Self::update(ui, "main", |config| config.hover_only = !config.hover_only);
+                self.main_params.enabled = !self.main_params.enabled;
+                self.sync_main(ui);
                 changed = true;
             }
             if ui.output().id("beam-demo-color") == Some(action.source) {
-                Self::update(ui, "main", |config| {
-                    config.color = if matches!(config.color, BorderBeamColor::Theme) {
-                        BorderBeamColor::Gradient(vec![
-                            BorderBeamGradientStop {
-                                percent: 0.,
-                                color: Color32::from_rgba_unmultiplied(22, 119, 255, 255),
-                            },
-                            BorderBeamGradientStop {
-                                percent: 52.,
-                                color: Color32::from_rgba_unmultiplied(54, 207, 201, 255),
-                            },
-                            BorderBeamGradientStop {
-                                percent: 100.,
-                                color: Color32::from_rgba_unmultiplied(149, 222, 100, 255),
-                            },
-                        ])
-                    } else {
-                        BorderBeamColor::Theme
-                    };
-                });
+                self.ocean = !self.ocean;
+                if self.ocean {
+                    self.main_params.color_from = Color32::from_rgb(0x16, 0x77, 0xff);
+                    self.main_params.color_to = Color32::from_rgb(0x95, 0xde, 0x64);
+                } else {
+                    self.main_params.color_from = Color32::from_rgb(0x16, 0x77, 0xff);
+                    self.main_params.color_to = Color32::from_rgb(0x58, 0xa6, 0xff);
+                }
+                self.sync_main(ui);
                 changed = true;
             }
         }
         if changed {
-            Self::publish(ui);
+            self.publish(ui);
             self.last_reduced = Some(ui.theme().motion.reduced_motion);
         }
         changed
     }
 
-    /// 仅在控制操作完成后报告当前配置与全局减少动态偏好。
-    fn publish(ui: &mut DeclarativeUi) {
-        let id = ui.output().id("beam-demo-main").expect("main BorderBeam");
-        let config = ui
-            .runtime()
-            .scene()
-            .with_widget(id, |widget| {
-                widget
-                    .as_any()
-                    .downcast_ref::<BorderBeam>()
-                    .expect("main BorderBeam")
-                    .config()
-                    .clone()
-            })
-            .expect("main BorderBeam retained");
+    fn publish(&self, ui: &mut DeclarativeUi) {
         let reduced = ui.theme().motion.reduced_motion;
-        ui.view_model_mut().insert("beam.state".into(), UiValue::Text(format!(
-            "主样本：{} · {} 束 · {:.1} 秒 / 圈 · size {:.0} · 线宽 {:.1} · 悬停模式 {} · 减少动态 {}",
-            if config.enabled { "启用" } else { "停止" }, config.count, config.duration, config.size,
-            config.line_width, if config.hover_only { "开" } else { "关" },
-            if reduced { "开（流光隐藏）" } else { "关" },
-        )));
+        let duration = 1.0 / self.main_params.speed_rps.max(0.05);
+        ui.view_model_mut().insert(
+            "beam.state".into(),
+            UiValue::Text(format!(
+                "主样本：{} · {:.1} 秒 / 圈 · 尾迹 {:.2} · 线宽 {:.1} · 减少动态 {}",
+                if self.main_params.enabled { "启用" } else { "停止" },
+                duration,
+                self.main_params.tail_ratio,
+                self.main_params.width_px,
+                if reduced { "开（流光隐藏）" } else { "关" },
+            )),
+        );
     }
 }

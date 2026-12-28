@@ -342,7 +342,7 @@ pub fn snippet_for_key(key: &str) -> Option<&'static str> {
         "console-log" => "<CommandInput bind=\"console.cmd\" placeholder=\"输入命令...\">\n  <Suggestion command=\"scene.reload\" detail=\"重载当前场景\"/>\n</CommandInput>\n<LogView id=\"demo-log-view\"/>\n<StatOverlay fps=\"true\" drawcalls=\"true\"/>",
         "project-browser" => "<ProjectBrowser id=\"demo-project-browser\"/>\n<ProjectExplorer id=\"demo-project-explorer\"/>",
         "math-formula" => "<MathFormula math-style=\"display\" bind=\"demo.lab.formula\"/>\n<MathFormula math-style=\"text\" text=\"E = mc^2\"/>",
-        "border-beam" => "<BorderBeam color-gradient=\"#4C91FF,#46C994,#F2B04A\" duration=\"4.0\" line-width=\"2.0\">\n  <Frame>...</Frame>\n</BorderBeam>",
+        "border-beam" => "<Frame effect=\"border-beam(#4C91FF, #46C994, 0.25)\">\n  ...\n</Frame>",
         "ux-alert" => "<Alert kind=\"warning\" title=\"存在未保存修改\" description=\"切换前请确认\" closable=\"true\"/>",
         "ux-tag" => "<Tag tone=\"accent\" text=\"GPU\" clickable=\"true\" closable=\"true\"/>",
         "ux-empty" => "<Empty title=\"暂无数据\" description=\"点击创建\">\n  <Button type=\"primary\" text=\"新建\"/>\n</Empty>",

@@ -16,7 +16,7 @@
         <Label class="page-subtitle" text="EUI 内置的复合弹出录入控件：全部支持声明式 bind 与 ViewModel 字符串双向同步。"/>
       </VBox>
 
-      <Label class="section-heading" text="代码演示"/>
+      <Label class="section-heading" text="交互演示"/>
       <WrapBox class="demo-grid">
         <SizeBox class="demo-card-wrap">
           <Frame class="demo-card">

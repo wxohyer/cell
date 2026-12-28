@@ -4,7 +4,7 @@
       <Breadcrumb id="bc-viewport-tools">
         <BreadcrumbItem key="nav:overview/components" label="概览"/>
         <BreadcrumbItem key="editor-components" label="编辑器组件" enabled="false"/>
-        <BreadcrumbItem key="current" label="视口与画布工具 Viewport &amp; Canvas" enabled="false"/>
+        <BreadcrumbItem key="current" label="视口与画布工具" enabled="false"/>
       </Breadcrumb>
 
       <VBox class="page-header">

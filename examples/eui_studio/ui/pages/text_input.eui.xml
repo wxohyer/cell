@@ -23,7 +23,7 @@
         </VBox>
       </Frame>
 
-      <Label class="section-heading" text="代码演示"/>
+      <Label class="section-heading" text="交互演示"/>
       <WrapBox class="demo-grid">
         <!-- Card 1: Variants -->
         <SizeBox class="demo-card-wrap">

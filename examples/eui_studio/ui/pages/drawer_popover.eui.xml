@@ -4,7 +4,7 @@
       <Breadcrumb id="bc-drawer-popover">
         <BreadcrumbItem key="nav:overview/components" label="概览"/>
         <BreadcrumbItem key="feedback" label="反馈" enabled="false"/>
-        <BreadcrumbItem key="current" label="抽屉与气泡 Drawer &amp; Popover" enabled="false"/>
+        <BreadcrumbItem key="current" label="抽屉与气泡" enabled="false"/>
       </Breadcrumb>
 
       <VBox class="page-header">
@@ -16,7 +16,7 @@
         <Label class="page-subtitle" text="侧边滑出抽屉 Drawer 承载详情编辑与配置表单，Popover 与 Popconfirm 提供轻量级浮层提示与二次确认。"/>
       </VBox>
 
-      <Label class="section-heading" text="代码演示"/>
+      <Label class="section-heading" text="交互演示"/>
       <WrapBox class="demo-grid">
         <SizeBox class="demo-card-wrap">
           <Frame class="demo-card">

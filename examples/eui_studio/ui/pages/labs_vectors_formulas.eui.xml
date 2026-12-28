@@ -4,7 +4,7 @@
       <Breadcrumb id="bc-labs-vectors-formulas">
         <BreadcrumbItem key="nav:overview/components" label="概览"/>
         <BreadcrumbItem key="labs" label="实验室" enabled="false"/>
-        <BreadcrumbItem key="current" label="矢量与公式实验 Vectors &amp; Formulas" enabled="false"/>
+        <BreadcrumbItem key="current" label="矢量与公式实验" enabled="false"/>
       </Breadcrumb>
 
       <VBox class="page-header">

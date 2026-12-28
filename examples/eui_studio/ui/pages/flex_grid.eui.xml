@@ -4,7 +4,7 @@
       <Breadcrumb id="bc-flex-grid">
         <BreadcrumbItem key="nav:overview/components" label="概览"/>
         <BreadcrumbItem key="layout" label="布局" enabled="false"/>
-        <BreadcrumbItem key="current" label="弹性与网格 Flex &amp; Grid" enabled="false"/>
+        <BreadcrumbItem key="current" label="弹性与网格" enabled="false"/>
       </Breadcrumb>
 
       <VBox class="page-header">
@@ -16,7 +16,7 @@
         <Label class="page-subtitle" text="覆盖 HBox、VBox、WrapBox、GridPanel 与 UniformGridPanel，支持运行时调用 UniformGridPanel::set_columns 动态切列。"/>
       </VBox>
 
-      <Label class="section-heading" text="代码演示"/>
+      <Label class="section-heading" text="交互演示"/>
       <WrapBox class="demo-grid">
         <SizeBox class="demo-card-wrap">
           <Frame class="demo-card">

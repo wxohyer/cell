@@ -222,7 +222,7 @@ impl TypographyStyle {
                 theme.palette.warning.r(),
                 theme.palette.warning.g(),
                 theme.palette.warning.b(),
-                52,
+                76,
             ),
             code_background: theme.palette.field,
             code_border: theme.palette.border,

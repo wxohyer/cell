@@ -195,6 +195,10 @@ pub fn apply_plot_preset(
         });
 }
 
+fn clean_zero(v: f64) -> f64 {
+    if v.abs() < 0.005 { 0.0 } else { v }
+}
+
 /// Desmos 式二次函数工作台：主曲线（加粗实线）+ 基准 y=x²（虚线）+ 顶点/根标注点。
 pub fn apply_quadratic_plot(
     declarative: &mut DeclarativeUi,
@@ -206,13 +210,16 @@ pub fn apply_quadratic_plot(
     tick_axes: bool,
     reset_view: bool,
 ) {
+    let a = clean_zero(a);
+    let b = clean_zero(b);
+    let c = clean_zero(c);
     let is_linear = a.abs() < 0.005;
     let mut annotations = Vec::new();
     let (opening, vertex_text, disc_text, roots_text) = if is_linear {
         let root_str = if b.abs() < 0.005 {
             "无零点".to_owned()
         } else {
-            let x0 = -c / b;
+            let x0 = clean_zero(-c / b);
             if show_kp {
                 annotations.push(PlotAnnotation::Point {
                     position: PlotPoint::new(x0, 0.0),
@@ -229,9 +236,9 @@ pub fn apply_quadratic_plot(
             root_str,
         )
     } else {
-        let h = -b / (2.0 * a);
-        let k = a * h * h + b * h + c;
-        let disc = b * b - 4.0 * a * c;
+        let h = clean_zero(-b / (2.0 * a));
+        let k = clean_zero(a * h * h + b * h + c);
+        let disc = clean_zero(b * b - 4.0 * a * c);
         let opening = if a > 0.0 {
             "向上 ↑".to_owned()
         } else {
@@ -262,8 +269,8 @@ pub fn apply_quadratic_plot(
             format!("重根 {h:.2}")
         } else {
             let s = disc.sqrt();
-            let r1 = (-b - s) / (2.0 * a);
-            let r2 = (-b + s) / (2.0 * a);
+            let r1 = clean_zero((-b - s) / (2.0 * a));
+            let r2 = clean_zero((-b + s) / (2.0 * a));
             let (lo, hi) = if r1 <= r2 { (r1, r2) } else { (r2, r1) };
             if show_kp {
                 annotations.push(PlotAnnotation::Point {

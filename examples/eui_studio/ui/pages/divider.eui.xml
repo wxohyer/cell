@@ -16,7 +16,7 @@
         <Label class="page-subtitle" text="用于区隔不同内容章节或行内操作组的语义分隔线，支持水平与垂直两种方向。"/>
       </VBox>
 
-      <Label class="section-heading" text="代码演示"/>
+      <Label class="section-heading" text="交互演示"/>
       <WrapBox class="demo-grid">
         <SizeBox class="demo-card-wrap">
           <Frame class="demo-card">

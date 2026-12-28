@@ -4,7 +4,7 @@
       <Breadcrumb id="bc-tabs-segmented">
         <BreadcrumbItem key="nav:overview/components" label="概览"/>
         <BreadcrumbItem key="navigation" label="导航" enabled="false"/>
-        <BreadcrumbItem key="current" label="标签页与分段 Tabs &amp; Segmented" enabled="false"/>
+        <BreadcrumbItem key="current" label="标签页与分段" enabled="false"/>
       </Breadcrumb>
 
       <VBox class="page-header">
@@ -16,7 +16,7 @@
         <Label class="page-subtitle" text="TabView 用于大区块内容视图切换并保留各页状态，SegmentedControl 用于紧凑的 2–5 项单选切换。"/>
       </VBox>
 
-      <Label class="section-heading" text="代码演示"/>
+      <Label class="section-heading" text="交互演示"/>
       <WrapBox class="demo-grid">
         <SizeBox class="demo-card-wrap">
           <Frame class="demo-card">

@@ -4,7 +4,7 @@
       <Breadcrumb id="bc-console-project">
         <BreadcrumbItem key="nav:overview/components" label="概览"/>
         <BreadcrumbItem key="editor-components" label="编辑器组件" enabled="false"/>
-        <BreadcrumbItem key="current" label="控制台与工程浏览 Console &amp; Project" enabled="false"/>
+        <BreadcrumbItem key="current" label="控制台与工程浏览" enabled="false"/>
       </Breadcrumb>
 
       <VBox class="page-header">

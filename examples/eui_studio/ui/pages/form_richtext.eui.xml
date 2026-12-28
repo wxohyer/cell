@@ -4,7 +4,7 @@
       <Breadcrumb id="bc-form-richtext">
         <BreadcrumbItem key="nav:overview/components" label="概览"/>
         <BreadcrumbItem key="data-display" label="数据展示" enabled="false"/>
-        <BreadcrumbItem key="current" label="表单与富文本 Form / RichText" enabled="false"/>
+        <BreadcrumbItem key="current" label="表单与富文本" enabled="false"/>
       </Breadcrumb>
 
       <VBox class="page-header">

@@ -4,7 +4,7 @@
       <Breadcrumb id="bc-labs-svg-vector">
         <BreadcrumbItem key="nav:overview/components" label="概览"/>
         <BreadcrumbItem key="labs" label="实验室" enabled="false"/>
-        <BreadcrumbItem key="current" label="SVG 矢量图 SVG Vector" enabled="false"/>
+        <BreadcrumbItem key="current" label="SVG" enabled="false"/>
       </Breadcrumb>
 
       <VBox class="page-header">

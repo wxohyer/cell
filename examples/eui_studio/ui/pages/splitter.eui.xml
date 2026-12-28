@@ -16,7 +16,7 @@
         <Label class="page-subtitle" text="参考 ui_showcase 完整补齐：水平/垂直方向、嵌套 IDE 分栏、lazy 延迟提交、折叠箭头策略与禁用分隔条。"/>
       </VBox>
 
-      <Label class="section-heading" text="代码演示"/>
+      <Label class="section-heading" text="交互演示"/>
       <WrapBox class="demo-grid">
         <SizeBox class="demo-card-wrap">
           <Frame class="demo-card">

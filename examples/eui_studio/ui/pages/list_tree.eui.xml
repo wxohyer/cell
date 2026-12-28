@@ -4,7 +4,7 @@
       <Breadcrumb id="bc-list-tree">
         <BreadcrumbItem key="nav:overview/components" label="概览"/>
         <BreadcrumbItem key="data-display" label="数据展示" enabled="false"/>
-        <BreadcrumbItem key="current" label="列表与树 ListView / TreeView / Radio" enabled="false"/>
+        <BreadcrumbItem key="current" label="列表与树" enabled="false"/>
       </Breadcrumb>
 
       <VBox class="page-header">
@@ -16,7 +16,7 @@
         <Label class="page-subtitle" text="支持 LayoutSupport::Slot 与 O(log N) 二分视口裁剪的高密度列表、层级树与互斥单选控件。"/>
       </VBox>
 
-      <Label class="section-heading" text="代码演示"/>
+      <Label class="section-heading" text="交互演示"/>
       <WrapBox class="demo-grid">
         <SizeBox class="demo-card-wrap">
           <Frame class="demo-card">

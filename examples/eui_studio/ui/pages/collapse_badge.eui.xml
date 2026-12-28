@@ -4,7 +4,7 @@
       <Breadcrumb id="bc-collapse-badge">
         <BreadcrumbItem key="nav:overview/components" label="概览"/>
         <BreadcrumbItem key="data-display" label="数据展示" enabled="false"/>
-        <BreadcrumbItem key="current" label="折叠面板与徽标 Collapse &amp; Badge" enabled="false"/>
+        <BreadcrumbItem key="current" label="折叠面板与徽标" enabled="false"/>
       </Breadcrumb>
 
       <VBox class="page-header">
@@ -16,7 +16,7 @@
         <Label class="page-subtitle" text="Collapse 用于收纳复杂分组内容（支持手风琴互斥展开），Badge 与 BadgeRibbon 用于呈现计数、状态点与角标丝带。"/>
       </VBox>
 
-      <Label class="section-heading" text="代码演示"/>
+      <Label class="section-heading" text="交互演示"/>
       <WrapBox class="demo-grid">
         <SizeBox class="demo-card-wrap">
           <Frame class="demo-card">

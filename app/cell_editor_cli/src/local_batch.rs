@@ -39,11 +39,13 @@ pub(crate) struct UiApplyTreeRequest {
     pub expected_revision: u64,
     pub parent: Option<Value>,
     pub replace_content: bool,
+    pub replace_root: bool,
     pub stylesheet: Option<String>,
     pub tree: Option<UiTreeNode>,
     pub children: Option<Vec<UiTreeNode>>,
     pub idempotency_key: Option<String>,
     pub return_projection: ReturnProjection,
+    pub response_mode_minimal: bool,
     pub payload_hash: String,
 }
 
@@ -181,9 +183,19 @@ impl UiApplyTreeRequest {
             .and_then(|v| v.as_u64())
             .ok_or_else(|| invalid("`expected_revision` non-negative integer is required"))?;
         let parent = obj.remove("parent").filter(|v| !v.is_null());
-        let replace_content = match obj.remove("replace_content") {
+        let replace_root = match obj.remove("replace_root") {
             None | Some(Value::Null) => false,
             Some(Value::Bool(b)) => b,
+            Some(_) => return Err(invalid("`replace_root` must be a boolean")),
+        };
+        if replace_root && parent.is_some() {
+            return Err(invalid(
+                "`replace_root: true` targets the UI root widget and cannot be combined with `parent`",
+            ));
+        }
+        let replace_content = match obj.remove("replace_content") {
+            None | Some(Value::Null) => replace_root,
+            Some(Value::Bool(b)) => b || replace_root,
             Some(_) => return Err(invalid("`replace_content` must be a boolean")),
         };
         let stylesheet = match obj.remove("stylesheet") {
@@ -207,19 +219,35 @@ impl UiApplyTreeRequest {
             Some(_) => return Err(invalid("`children` must be an array of UI nodes")),
         };
         let idempotency_key = opt_idempotency_key(&mut obj)?;
+        let response_mode_raw = opt_string(&mut obj, "response_mode")?;
+        let response_mode_minimal = match response_mode_raw.as_deref() {
+            None | Some("full") | Some("standard") => false,
+            Some("minimal") => true,
+            Some(other) => {
+                return Err(invalid(format!(
+                    "invalid `response_mode` `{other}`; expected `minimal` or `full`"
+                )));
+            }
+        };
         let projection_raw = opt_string(&mut obj, "return_projection")?;
-        let return_projection = ReturnProjection::parse(projection_raw.as_deref())?;
+        let return_projection = if response_mode_minimal && projection_raw.is_none() {
+            ReturnProjection::Minimal
+        } else {
+            ReturnProjection::parse(projection_raw.as_deref())?
+        };
         reject_extra_fields(obj, "ui.apply_tree")?;
         Ok(Self {
             asset,
             expected_revision,
             parent,
             replace_content,
+            replace_root,
             stylesheet,
             tree,
             children,
             idempotency_key,
             return_projection,
+            response_mode_minimal,
             payload_hash,
         })
     }
@@ -388,6 +416,11 @@ pub(crate) fn ui_apply_tree_input_schema() -> Value {
                 "default": false,
                 "description": "If true, uses ui.widget_replace_content on parent (for single-child containers like Frame/ScrollBox). Requires exactly 1 top-level node."
             },
+            "replace_root": {
+                "type": "boolean",
+                "default": false,
+                "description": "If true, replaces the UI asset root content atomically in-place (sets parent=root and replace_content=true) so iterative redraws leave zero orphan assets."
+            },
             "stylesheet": {
                 "type": "string",
                 "description": "Optional complete local CSS stylesheet applied via ui.stylesheet_set in the same session."
@@ -414,6 +447,11 @@ pub(crate) fn ui_apply_tree_input_schema() -> Value {
                 "enum": ["minimal", "standard", "bounds", null],
                 "default": DEFAULT_RETURN_PROJECTION,
                 "description": "Controls response detail level: minimal (refs + id_map), standard (default, full created/affected/ignored), or bounds (standard + laid-out widget bounds)."
+            },
+            "response_mode": {
+                "type": ["string", "null"],
+                "enum": ["minimal", "full", "standard", null],
+                "description": "When set to \"minimal\", omits verbose created/affected tree echoes and returns only summary, node_count, modified_ids, aliases, revisions, and validation/diagnostics."
             }
         },
         "required": ["asset", "expected_revision"],
@@ -1584,6 +1622,31 @@ async fn execute_ui_apply_tree(
         attach_bounds_to_changes(&mut created_records, &bounds_map);
     }
 
+    let state = session.state()?;
+    if request.response_mode_minimal {
+        let modified_ids: Vec<String> = created_records
+            .iter()
+            .map(|c| c.id.clone())
+            .collect();
+        return Ok(json!({
+            "response_mode": "minimal",
+            "project_revision": project_rev,
+            "document_revision": baseline.document_revision(),
+            "root_ref": root_created_ref.unwrap_or_else(|| parent_ref.clone()),
+            "node_count": created_widgets,
+            "modified_ids": modified_ids,
+            "aliases": aliases,
+            "replace_root": request.replace_root,
+            "stylesheet_applied": stylesheet_applied,
+            "validation": {
+                "ok": ignored.is_empty(),
+                "ignored_count": ignored.len(),
+            },
+            "ignored": ignored,
+            "diagnostics": [],
+            "dirty": state.dirty,
+        }));
+    }
     let created_json: Vec<Value> = created_records
         .iter()
         .map(|c| c.to_created_json(return_projection))
@@ -1594,7 +1657,6 @@ async fn execute_ui_apply_tree(
         "kind": "ui.widget",
         "change": "modified",
     })];
-    let state = session.state()?;
     let id_map = Value::Object(aliases.clone());
     Ok(json!({
         "project": project_id,

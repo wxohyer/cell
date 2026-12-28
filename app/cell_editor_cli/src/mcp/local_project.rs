@@ -460,7 +460,7 @@ impl McpBackend for LocalProjectMcpBackend {
             {
                 let mut interact_tool = tool_spec(
                     "preview.interact",
-                    "Execute headless UI interaction(s) (pointer_drag, pointer_wheel, activate, set_value, set_text, toggle, submit) on a local {\"custom\": \"ui\"} asset, stepping inline Blueprint handlers and returning affected widget states, updated Plot curves, and 4+1 diagnostics in one call.",
+                    "Execute headless UI interaction(s) (pointer_drag, pointer_wheel, activate, set_value, set_text, toggle, submit) on a local {\"custom\": \"ui\"} asset, stepping inline Blueprint handlers and returning affected widget states, updated Plot curves, 4+1 diagnostics, and optional output_path screenshot in one call.",
                     json!({}),
                     &[],
                     true,
@@ -478,7 +478,8 @@ impl McpBackend for LocalProjectMcpBackend {
                             "pointer_capture_released": {"type": "boolean"},
                             "affected": {"type": "array"},
                             "plot_curves": {"type": "array"},
-                            "diagnostics": {"type": "array"}
+                            "diagnostics": {"type": "array"},
+                            "screenshot_path": {"type": "string"}
                         },
                         "required": ["accepted", "affected"]
                     }),

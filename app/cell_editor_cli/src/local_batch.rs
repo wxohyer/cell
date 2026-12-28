@@ -1428,9 +1428,28 @@ async fn execute_ui_apply_tree(
                         },
                     };
                     if let Ok(view) = session.query_document(baseline, query).await {
-                        for node in view.snapshot.nodes {
-                            if node.reference != item.parent {
-                                child_refs.push(node.reference);
+                        if let Some(parent_node) = view
+                            .snapshot
+                            .nodes
+                            .iter()
+                            .find(|n| n.reference == item.parent)
+                            && let Some(prop) = parent_node
+                                .properties
+                                .iter()
+                                .find(|(k, _)| k.as_str() == "ui.children")
+                                .map(|(_, v)| v)
+                            && let SemanticValue::List(items) = &prop.value
+                        {
+                            for child_item in items {
+                                if let SemanticValue::Reference(child_ref) = child_item {
+                                    child_refs.push(child_ref.as_ref().clone());
+                                }
+                            }
+                        } else {
+                            for node in view.snapshot.nodes {
+                                if node.reference != item.parent {
+                                    child_refs.push(node.reference);
+                                }
                             }
                         }
                     }
@@ -1869,6 +1888,45 @@ async fn execute_ui_apply_tree(
     }))
 }
 
+fn pick_ui_root_ref(nodes: &[SemanticNode]) -> Option<SemanticRef> {
+    let widget_nodes: Vec<&SemanticNode> = nodes
+        .iter()
+        .filter(|n| n.reference.kind.as_str() == "ui.widget")
+        .collect();
+    if widget_nodes.is_empty() {
+        return None;
+    }
+    // 1. Exact root witness emitted by `layout_adapter/snapshot_and_validate.rs` only on `document.root`.
+    if let Some(root) = widget_nodes.iter().find(|n| {
+        n.properties
+            .keys()
+            .any(|k| matches!(k.as_str(), "ui.plot_curves" | "ui.public_slots"))
+    }) {
+        return Some(root.reference.clone());
+    }
+    // 2. Topological root: the unique `ui.widget` node not listed in any other node's `ui.children`.
+    let mut children: BTreeSet<&SemanticRef> = BTreeSet::new();
+    for node in &widget_nodes {
+        if let Some(prop) = node
+            .properties
+            .iter()
+            .find(|(k, _)| k.as_str() == "ui.children")
+            .map(|(_, v)| v)
+            && let SemanticValue::List(items) = &prop.value
+        {
+            for item in items {
+                if let SemanticValue::Reference(child_ref) = item {
+                    children.insert(child_ref.as_ref());
+                }
+            }
+        }
+    }
+    widget_nodes
+        .iter()
+        .find(|n| !children.contains(&n.reference))
+        .map(|n| n.reference.clone())
+}
+
 async fn find_ui_root_ref(
     session: &ProjectDocumentProjectHandle,
     baseline: ProjectDocumentBaseline,
@@ -1884,15 +1942,11 @@ async fn find_ui_root_ref(
             kinds,
             include_descendants: true,
             cursor: None,
-            limit: Some(16),
+            limit: None,
         },
     };
     let view = session.query_document(baseline, query).await?;
-    view.snapshot
-        .nodes
-        .into_iter()
-        .find(|n| n.reference.kind.as_str() == "ui.widget")
-        .map(|n| n.reference)
+    pick_ui_root_ref(&view.snapshot.nodes)
         .ok_or_else(|| invalid("UI asset has no root ui.widget node"))
 }
 
@@ -4777,6 +4831,67 @@ mod v6_followup_tests {
         let (k, v) = normalize_ui_tree_property("MathFormula", "attribute.tex", &json!("x^2 + 1")).unwrap();
         assert_eq!(k, "text");
         assert_eq!(v, json!("x^2 + 1"));
+    }
+
+    #[test]
+    fn pick_ui_root_ref_never_selects_leaf_label_before_real_root() {
+        let asset: AssetId = serde_json::from_value(json!("asset:00000000-0000-4000-8000-000000000001")).unwrap();
+        let root_ref = SemanticRef::document_path(
+            semantic_name("ui.widget").unwrap(),
+            asset.into_raw(),
+            SemanticPath::new("ui/widget/uinode:ffffffff-ffff-4fff-8fff-ffffffffffff").unwrap(),
+        );
+        let label_ref = SemanticRef::document_path(
+            semantic_name("ui.widget").unwrap(),
+            asset.into_raw(),
+            SemanticPath::new("ui/widget/uinode:00000000-0000-4000-8000-000000000001").unwrap(),
+        );
+        let mk_node = |reference: SemanticRef, label: &str, children: Vec<SemanticRef>| {
+            let mut properties = BTreeMap::new();
+            properties.insert(
+                semantic_name("ui.children").unwrap(),
+                cell_semantics::SemanticProperty {
+                    value: SemanticValue::List(
+                        children
+                            .into_iter()
+                            .map(|c| SemanticValue::Reference(Box::new(c)))
+                            .collect(),
+                    ),
+                    mutable: false,
+                    sensitive: false,
+                },
+            );
+            SemanticNode {
+                reference,
+                kind: semantic_name("ui.widget").unwrap(),
+                label: label.to_owned(),
+                description: None,
+                state: cell_semantics::SemanticState::default(),
+                properties,
+                relations: Vec::new(),
+                affordances: Vec::new(),
+                origin: None,
+            }
+        };
+        // Simulate second replace_root where leaf `Label` sorts BEFORE the real root container.
+        let nodes = vec![
+            mk_node(label_ref.clone(), "Label", vec![]),
+            mk_node(root_ref.clone(), "Frame", vec![label_ref.clone()]),
+        ];
+        assert_eq!(pick_ui_root_ref(&nodes), Some(root_ref.clone()));
+
+        // Also verify root-witness property (`ui.plot_curves`) wins immediately.
+        let mut root_with_witness = mk_node(root_ref.clone(), "Frame", vec![]);
+        root_with_witness.properties.insert(
+            semantic_name("ui.plot_curves").unwrap(),
+            cell_semantics::SemanticProperty {
+                value: SemanticValue::List(vec![]),
+                mutable: false,
+                sensitive: false,
+            },
+        );
+        let nodes2 = vec![mk_node(label_ref, "Label", vec![]), root_with_witness];
+        assert_eq!(pick_ui_root_ref(&nodes2), Some(root_ref));
     }
 
     #[test]

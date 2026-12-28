@@ -1869,7 +1869,7 @@ impl StudioSurfaceStage {
                 )
             };
 
-        let op = self.state.group_opacity.clamp(0.0, 1.0);
+        let op = (self.state.group_opacity * self.surface.motion_state().opacity_mul.value).clamp(0.0, 1.0);
         let fade = |c: Color32| -> Color32 {
             let [r, g, b, a] = c.to_rgba();
             Color32::from_rgba_unmultiplied(r, g, b, (f32::from(a) * op).round().clamp(0.0, 255.0) as u8)
@@ -1957,71 +1957,73 @@ impl StudioSurfaceStage {
                 );
 
                 // Row 3: Concentric Nested Inner Metric Tiles (R_inner = max(R_outer - pad, 0))
-                let tile_h = 62.0_f32;
-                let tile_y0 = (sb.max.y - pad - tile_h).max(sb.min.y + pad + 84.0);
-                let tile_gap = 10.0_f32;
-                let tile_w = ((content_w - tile_gap) * 0.5).max(80.0);
-                let tile_radii = CornerRadii {
-                    top_left: inner_r.tl.clamp(6.0, 22.0),
-                    top_right: inner_r.tr.clamp(6.0, 22.0),
-                    bottom_right: inner_r.br.clamp(6.0, 22.0),
-                    bottom_left: inner_r.bl.clamp(6.0, 22.0),
-                };
+                if self.state.concentric_preview {
+                    let tile_h = 62.0_f32;
+                    let tile_y0 = (sb.max.y - pad - tile_h).max(sb.min.y + pad + 84.0);
+                    let tile_gap = 10.0_f32;
+                    let tile_w = ((content_w - tile_gap) * 0.5).max(80.0);
+                    let tile_radii = CornerRadii {
+                        top_left: inner_r.tl.clamp(6.0, 22.0),
+                        top_right: inner_r.tr.clamp(6.0, 22.0),
+                        bottom_right: inner_r.br.clamp(6.0, 22.0),
+                        bottom_left: inner_r.bl.clamp(6.0, 22.0),
+                    };
 
-                let left_tile = Rect::from_min_max(
-                    Vec2::new(content_x, tile_y0),
-                    Vec2::new(content_x + tile_w, tile_y0 + tile_h),
-                );
-                let right_tile = Rect::from_min_max(
-                    Vec2::new(content_x + tile_w + tile_gap, tile_y0),
-                    Vec2::new(content_x + content_w, tile_y0 + tile_h),
-                );
+                    let left_tile = Rect::from_min_max(
+                        Vec2::new(content_x, tile_y0),
+                        Vec2::new(content_x + tile_w, tile_y0 + tile_h),
+                    );
+                    let right_tile = Rect::from_min_max(
+                        Vec2::new(content_x + tile_w + tile_gap, tile_y0),
+                        Vec2::new(content_x + content_w, tile_y0 + tile_h),
+                    );
 
-                r.draw_rounded_rect(
-                    left_tile,
-                    tile_radii,
-                    Some(inner_bg),
-                    Some(StrokeStyle::new(inner_border, 1.0)),
-                );
-                r.draw_text(
-                    left_tile.min + Vec2::new(12.0, 10.0),
-                    "CONCENTRIC R_IN",
-                    sub_col,
-                    9.5,
-                    None,
-                );
-                let r_in_str = format!(
-                    "{:.0} px  (Pad {:.0})",
-                    inner_r.tl, self.state.padding
-                );
-                r.draw_text(
-                    left_tile.min + Vec2::new(12.0, 29.0),
-                    &r_in_str,
-                    text_col,
-                    13.0,
-                    None,
-                );
+                    r.draw_rounded_rect(
+                        left_tile,
+                        tile_radii,
+                        Some(inner_bg),
+                        Some(StrokeStyle::new(inner_border, 1.0)),
+                    );
+                    r.draw_text(
+                        left_tile.min + Vec2::new(12.0, 10.0),
+                        "CONCENTRIC R_IN",
+                        sub_col,
+                        9.5,
+                        None,
+                    );
+                    let r_in_str = format!(
+                        "{:.0} px  (Pad {:.0})",
+                        inner_r.tl, self.state.padding
+                    );
+                    r.draw_text(
+                        left_tile.min + Vec2::new(12.0, 29.0),
+                        &r_in_str,
+                        text_col,
+                        13.0,
+                        None,
+                    );
 
-                r.draw_rounded_rect(
-                    right_tile,
-                    tile_radii,
-                    Some(inner_bg),
-                    Some(StrokeStyle::new(inner_border, 1.0)),
-                );
-                r.draw_text(
-                    right_tile.min + Vec2::new(12.0, 10.0),
-                    "ACTIVE PIPELINE",
-                    sub_col,
-                    9.5,
-                    None,
-                );
-                r.draw_text(
-                    right_tile.min + Vec2::new(12.0, 29.0),
-                    self.state.active_pipeline_summary(),
-                    accent_col,
-                    12.5,
-                    None,
-                );
+                    r.draw_rounded_rect(
+                        right_tile,
+                        tile_radii,
+                        Some(inner_bg),
+                        Some(StrokeStyle::new(inner_border, 1.0)),
+                    );
+                    r.draw_text(
+                        right_tile.min + Vec2::new(12.0, 10.0),
+                        "ACTIVE PIPELINE",
+                        sub_col,
+                        9.5,
+                        None,
+                    );
+                    r.draw_text(
+                        right_tile.min + Vec2::new(12.0, 29.0),
+                        self.state.active_pipeline_summary(),
+                        accent_col,
+                        12.5,
+                        None,
+                    );
+                }
             },
         );
     }
@@ -2037,9 +2039,15 @@ impl StudioSurfaceStage {
         // Coalesce Class B sibling cards into 1 shared O(1) Dual Kawase backdrop capture!
         let backdrop_group_id = (self.id.as_u64_pair().0 as u32) ^ 0x5A3C_19F1;
         let group_plan = coalesce_backdrop_groups(&items, backdrop_group_id);
-        let first_backdrop_member = group_plan
-            .as_ref()
-            .and_then(|p| p.member_indices.first().copied());
+        if let Some(plan) = &group_plan {
+            renderer.push_backdrop_snapshot(
+                plan.group_id,
+                plan.union_bounds,
+                plan.max_blur_px,
+                plan.need_sharp_src,
+            );
+        }
+        let stage_is_light = self.state.background.is_light();
 
         for (idx, (rect, spec)) in self
             .gallery_rects
@@ -2050,9 +2058,13 @@ impl StudioSurfaceStage {
             let is_member = group_plan
                 .as_ref()
                 .is_some_and(|p| p.member_indices.contains(&idx));
-            let emit_snapshot = !is_member || first_backdrop_member == Some(idx);
+            let emit_snapshot = !is_member;
             let hovered = self.hovered_gallery_idx == Some(idx);
             let active = self.state.active_preset_key == spec.preset_key;
+            let mut card_decorations = spec.decorations.clone();
+            if let Some(surf) = card_decorations.surface.as_mut() {
+                surf.shadow.is_light_theme = stage_is_light;
+            }
 
             let (text_col, sub_col, pill_bg, accent) = if spec.is_light_card {
                 (
@@ -2072,7 +2084,7 @@ impl StudioSurfaceStage {
 
             render_decorated_node(
                 *rect,
-                &spec.decorations,
+                &card_decorations,
                 renderer,
                 emit_snapshot,
                 backdrop_group_id,

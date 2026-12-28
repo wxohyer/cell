@@ -27,7 +27,7 @@
             </SegmentedControl>
           </SizeBox>
 
-          <SizeBox class="sf-topbar-item" width="276" height="28">
+          <SizeBox class="sf-topbar-item" width="336" height="28">
             <SegmentedControl id="surface-seg-state" class="sf-seg" size="small" selected="0">
               <Item key="auto" text="自动"/>
               <Item key="rest" text="Rest"/>
@@ -66,6 +66,7 @@
                   <VBox class="sf-sec-inner">
                     <HBox class="sf-sec-head">
                       <Label class="sf-sec-title" text="精选材质预设"/>
+                      <SizeBox class="topbar-spacer" slot-grow="1"/>
                       <Label class="sf-sec-tag" text="6 Curated"/>
                     </HBox>
                     <HBox class="sf-preset-row">
@@ -88,6 +89,7 @@
                   <VBox class="sf-sec-inner">
                     <HBox class="sf-sec-head">
                       <Label class="sf-sec-title" text="三层特效管线 (A/B/C)"/>
+                      <SizeBox class="topbar-spacer" slot-grow="1"/>
                       <Label class="sf-sec-tag" text="NodeDecorations"/>
                     </HBox>
                     <HBox class="sf-switch-row">
@@ -172,6 +174,7 @@
                   <VBox class="sf-sec-inner">
                     <HBox class="sf-sec-head">
                       <Label class="sf-sec-title" text="XML 声明式属性糖"/>
+                      <SizeBox class="topbar-spacer" slot-grow="1"/>
                       <Label class="sf-sec-tag" text="Auto-Expand"/>
                     </HBox>
                     <Column id="surface-sugar-card-a" class="sf-sugar-card" surface="card; radius=12" effect="top-hairline(0.65)" concentric-padding="10">
@@ -190,6 +193,7 @@
                   <VBox class="sf-sec-inner">
                     <HBox class="sf-sec-head">
                       <Label class="sf-sec-title" text="Early-Z 深度排序遥测"/>
+                      <SizeBox class="topbar-spacer" slot-grow="1"/>
                       <Label class="sf-sec-tag" text="Depth24Plus"/>
                     </HBox>
                     <Frame class="sf-readout-box">
@@ -216,6 +220,7 @@
                   <VBox class="sf-sec-inner">
                     <HBox class="sf-sec-head">
                       <Label class="sf-sec-title" text="四角圆角 &amp; 超椭圆"/>
+                      <SizeBox class="topbar-spacer" slot-grow="1"/>
                       <Label class="sf-sec-tag" text="0–96 px"/>
                     </HBox>
                     <HBox class="sf-switch-row">
@@ -269,6 +274,7 @@
                   <VBox class="sf-sec-inner">
                     <HBox class="sf-sec-head">
                       <Label class="sf-sec-title" text="同心圆角嵌套"/>
+                      <SizeBox class="topbar-spacer" slot-grow="1"/>
                       <Label class="sf-sec-tag" text="Concentric"/>
                     </HBox>
                     <HBox class="sf-switch-row">
@@ -296,6 +302,7 @@
                   <VBox class="sf-sec-inner">
                     <HBox class="sf-sec-head">
                       <Label class="sf-sec-title" text="方向性渐变描边"/>
+                      <SizeBox class="topbar-spacer" slot-grow="1"/>
                       <Label class="sf-sec-tag" text="1px Hairline"/>
                     </HBox>
                     <SizeBox width="314" height="28">
@@ -336,6 +343,7 @@
                   <VBox class="sf-sec-inner">
                     <HBox class="sf-sec-head">
                       <Label class="sf-sec-title" text="内反光 &amp; 外发光"/>
+                      <SizeBox class="topbar-spacer" slot-grow="1"/>
                       <Label class="sf-sec-tag" text="Analytic SDF"/>
                     </HBox>
                     <HBox class="sf-grid-2">
@@ -394,6 +402,7 @@
                   <VBox class="sf-sec-inner">
                     <HBox class="sf-sec-head">
                       <Label class="sf-sec-title" text="第 3 代 erf() 阴影 &amp; 防色带"/>
+                      <SizeBox class="topbar-spacer" slot-grow="1"/>
                       <Label class="sf-sec-tag" text="A/B 对比"/>
                     </HBox>
                     <HBox class="sf-switch-row">

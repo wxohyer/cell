@@ -701,6 +701,9 @@ impl EuiStudio {
         if entry.route == "labs/frame-effects" {
             self.sync_fx_stage();
         }
+        if entry.route == "labs/surface" {
+            self.sync_surface_stage();
+        }
         self.declarative.apply_bindings();
         true
     }
@@ -2053,7 +2056,12 @@ impl EuiStudio {
             }
             self.sync_surface_stage();
             self.declarative.apply_bindings();
-            self.push_message(format!("已应用 Surface 预设「{preset}」"), MessageKind::Success);
+            let msg = if preset == "reset" {
+                "已重置 Surface 实验室默认参数".to_owned()
+            } else {
+                format!("已应用 Surface 预设「{}」", self.surface_state.active_preset_title)
+            };
+            self.push_message(msg, MessageKind::Success);
             return true;
         }
         if let Some(bg) = cmd.strip_prefix("bg:") {
@@ -2608,6 +2616,7 @@ impl EuiApplication for EuiStudio {
                         }
                     });
             }
+            self.declarative.apply_bindings();
         }
     }
 
@@ -3105,6 +3114,37 @@ impl EuiApplication for EuiStudio {
             }
         }
 
+        let mut surface_gallery_picked = false;
+        if self.active_route == "labs/surface" {
+            let mut gallery_pick = None;
+            if let Some(id) = self.declarative.output().id("studio-surface-stage") {
+                let _ = self
+                    .declarative
+                    .runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(id, |w| {
+                        if let Some(stage) = w
+                            .as_any_mut()
+                            .downcast_mut::<crate::surface_lab::StudioSurfaceStage>()
+                        {
+                            gallery_pick = stage.take_pending_gallery_preset();
+                        }
+                    });
+            }
+            if let Some(preset_key) = gallery_pick
+                && self.surface_state.apply_preset(preset_key)
+            {
+                self.surface_state.stage_mode = crate::surface_lab::SurfaceStageMode::Hero;
+                self.sync_surface_stage();
+                self.push_message(
+                    format!("已从三层矩阵载入「{}」", self.surface_state.active_preset_title),
+                    MessageKind::Success,
+                );
+                surface_gallery_picked = true;
+                changed = true;
+            }
+        }
+
         let (base, mut overlay, mut mesh_changed) = if changed {
             self.sync_search_query(false);
             self.sync_checkbox_group_visual();
@@ -3157,39 +3197,13 @@ impl EuiApplication for EuiStudio {
                     false,
                 );
             }
-            if self.active_route == "labs/surface" {
-                let mut gallery_pick = None;
-                if let Some(id) = self.declarative.output().id("studio-surface-stage") {
-                    let _ = self
-                        .declarative
-                        .runtime_mut()
-                        .scene_mut()
-                        .with_widget_mut_preserving_structure(id, |w| {
-                            if let Some(stage) = w
-                                .as_any_mut()
-                                .downcast_mut::<crate::surface_lab::StudioSurfaceStage>()
-                            {
-                                gallery_pick = stage.take_pending_gallery_preset();
-                            }
-                        });
-                }
-                if let Some(preset_key) = gallery_pick {
-                    if self.surface_state.apply_preset(preset_key) {
-                        self.surface_state.stage_mode = crate::surface_lab::SurfaceStageMode::Hero;
-                        self.sync_surface_stage();
-                        self.push_message(
-                            format!("已从三层矩阵载入「{}」", self.surface_state.active_preset_title),
-                            MessageKind::Success,
-                        );
-                    }
-                } else {
-                    let sf_dirty = {
-                        let vm = self.declarative.view_model();
-                        self.surface_state.pull_from_view_model(vm)
-                    };
-                    if sf_dirty {
-                        self.sync_surface_stage();
-                    }
+            if self.active_route == "labs/surface" && !surface_gallery_picked {
+                let sf_dirty = {
+                    let vm = self.declarative.view_model();
+                    self.surface_state.pull_from_view_model(vm)
+                };
+                if sf_dirty {
+                    self.sync_surface_stage();
                 }
             }
             if self.active_route == "labs/frame-effects" {

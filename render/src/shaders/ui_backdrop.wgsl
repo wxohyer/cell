@@ -121,35 +121,21 @@ fn sd_rounded_box_squircle(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>,
 }
 
 fn rounded_box_normal(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>, squircle: f32) -> vec2<f32> {
-    if (squircle > 0.005) {
-        let eps = 0.75;
-        let gx = sd_rounded_box_squircle(p + vec2<f32>(eps, 0.0), half_size, radii, squircle)
-               - sd_rounded_box_squircle(p - vec2<f32>(eps, 0.0), half_size, radii, squircle);
-        let gy = sd_rounded_box_squircle(p + vec2<f32>(0.0, eps), half_size, radii, squircle)
-               - sd_rounded_box_squircle(p - vec2<f32>(0.0, eps), half_size, radii, squircle);
-        let g = vec2<f32>(gx, gy);
-        let len = length(g);
-        if (len > 0.0001) {
-            return g / len;
-        }
+    let eps = 1.0;
+    let gx = sd_rounded_box_squircle(p + vec2<f32>(eps, 0.0), half_size, radii, squircle)
+           - sd_rounded_box_squircle(p - vec2<f32>(eps, 0.0), half_size, radii, squircle);
+    let gy = sd_rounded_box_squircle(p + vec2<f32>(0.0, eps), half_size, radii, squircle)
+           - sd_rounded_box_squircle(p - vec2<f32>(0.0, eps), half_size, radii, squircle);
+    let g = vec2<f32>(gx, gy);
+    let len = length(g);
+    if (len > 0.0001) {
+        return g / len;
     }
-    let r = select(
-        select(radii.x, radii.w, p.y > 0.0),
-        select(radii.y, radii.z, p.y > 0.0),
-        p.x > 0.0,
-    );
-    let inner = max(half_size - vec2<f32>(r), vec2<f32>(0.0));
-    let q = abs(p) - inner;
-    let sx = select(-1.0, 1.0, p.x >= 0.0);
-    let sy = select(-1.0, 1.0, p.y >= 0.0);
-    if (q.x > 0.0 && q.y > 0.0) {
-        let len = max(length(q), 0.0001);
-        return vec2<f32>((q.x / len) * sx, (q.y / len) * sy);
+    let p_len = length(p);
+    if (p_len > 0.0001) {
+        return p / p_len;
     }
-    if (q.x > q.y) {
-        return vec2<f32>(sx, 0.0);
-    }
-    return vec2<f32>(0.0, sy);
+    return vec2<f32>(0.0, -1.0);
 }
 
 fn sample_pyramid(uv: vec2<f32>, level: f32) -> vec4<f32> {

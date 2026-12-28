@@ -24,9 +24,6 @@ vello_cpu = { workspace = true }
 cell_content = { workspace = true }
 fontdb = { workspace = true }
 
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-sha2 = { workspace = true }
-
 [dev-dependencies]
 sha2 = { workspace = true }
 image = { workspace = true, features = ["png"] }

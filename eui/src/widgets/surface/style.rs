@@ -563,47 +563,31 @@ impl SurfaceStyle {
 
     /// 导出结构化 JSON 文本（供 EUI Studio 一键复制）。
     pub fn to_json_string(&self) -> String {
-        serde_json::json!({
-            "radii": { "tl": self.radii.tl, "tr": self.radii.tr, "br": self.radii.br, "bl": self.radii.bl },
-            "squircle": self.squircle,
-            "fill_color": self.fill_color,
-            "fill_grad_strength": self.fill_grad_strength,
-            "glass_frost": self.glass_frost,
-            "stroke": {
-                "width": self.stroke.width,
-                "align": format!("{:?}", self.stroke.align),
-                "color": self.stroke.color,
-                "gradient_strength": self.stroke.gradient_strength,
-            },
-            "inner_glow": {
-                "intensity": self.inner_glow.intensity,
-                "spread_px": self.inner_glow.spread_px,
-                "light_angle_deg": self.inner_glow.light_angle_deg,
-                "warmth": self.inner_glow.warmth,
-                "hairline_strength": self.inner_glow.hairline_strength,
-            },
-            "outer_glow": {
-                "color": self.outer_glow.color,
-                "intensity": self.outer_glow.intensity,
-                "radius_px": self.outer_glow.radius_px,
-            },
-            "shadow": {
-                "offset": self.shadow.offset,
-                "blur_radius": self.shadow.blur_radius,
-                "strength": self.shadow.strength,
-                "ambient_tint_mix": self.shadow.ambient_tint_mix,
-                "ambient_rgb": self.shadow.ambient_rgb,
-                "is_light_theme": self.shadow.is_light_theme,
-                "legacy_hard_mode": self.shadow.legacy_hard_mode,
-            },
-            "focus_ring": {
-                "color": self.focus_ring.color,
-                "gap_px": self.focus_ring.gap_px,
-                "width_px": self.focus_ring.width_px,
-            },
-            "dither_strength": self.dither_strength,
-        })
-        .to_string()
+        let f = &self.fill_color;
+        let sc = &self.stroke.color;
+        let og = &self.outer_glow.color;
+        let sa = &self.shadow.ambient_rgb;
+        let fr = &self.focus_ring.color;
+        format!(
+            concat!(
+                r#"{{"radii":{{"tl":{},"tr":{},"br":{},"bl":{}}},"#,
+                r#""squircle":{},"fill_color":[{},{},{},{}],"fill_grad_strength":{},"glass_frost":{},"#,
+                r#""stroke":{{"width":{},"align":"{:?}","color":[{},{},{},{}],"gradient_strength":{}}},"#,
+                r#""inner_glow":{{"intensity":{},"spread_px":{},"light_angle_deg":{},"warmth":{},"hairline_strength":{}}},"#,
+                r#""outer_glow":{{"color":[{},{},{}],"intensity":{},"radius_px":{}}},"#,
+                r#""shadow":{{"offset":[{},{}],"blur_radius":{},"strength":{},"ambient_tint_mix":{},"ambient_rgb":[{},{},{}],"is_light_theme":{},"legacy_hard_mode":{}}},"#,
+                r#""focus_ring":{{"color":[{},{},{}],"gap_px":{},"width_px":{}}},"#,
+                r#""dither_strength":{}}}"#
+            ),
+            self.radii.tl, self.radii.tr, self.radii.br, self.radii.bl,
+            self.squircle, f[0], f[1], f[2], f[3], self.fill_grad_strength, self.glass_frost,
+            self.stroke.width, self.stroke.align, sc[0], sc[1], sc[2], sc[3], self.stroke.gradient_strength,
+            self.inner_glow.intensity, self.inner_glow.spread_px, self.inner_glow.light_angle_deg, self.inner_glow.warmth, self.inner_glow.hairline_strength,
+            og[0], og[1], og[2], self.outer_glow.intensity, self.outer_glow.radius_px,
+            self.shadow.offset[0], self.shadow.offset[1], self.shadow.blur_radius, self.shadow.strength, self.shadow.ambient_tint_mix, sa[0], sa[1], sa[2], self.shadow.is_light_theme, self.shadow.legacy_hard_mode,
+            fr[0], fr[1], fr[2], self.focus_ring.gap_px, self.focus_ring.width_px,
+            self.dither_strength,
+        )
     }
 }
 

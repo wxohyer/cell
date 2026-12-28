@@ -25,7 +25,9 @@ const MONOSPACE_FAMILY: &str = "Cell JetBrains Mono";
 #[cfg(any(test, feature = "math-formula", not(target_arch = "wasm32")))]
 #[doc(hidden)]
 pub const MATH_FAMILY: &str = "Cell Math";
+#[cfg(not(target_arch = "wasm32"))]
 const JETBRAINS_MONO_REGULAR_SHA256: [u8; 32] = [0xe6, 0xfd, 0x0d, 0x7e, 0x91, 0x55, 0x0b, 0x3e, 0xd2, 0xb7, 0x35, 0xd4, 0x31, 0x24, 0x74, 0x36, 0x2c, 0x47, 0x16, 0xed, 0xc4, 0xfc, 0x05, 0x77, 0xa0, 0xf6, 0x1e, 0xd7, 0x82, 0xd5, 0xae, 0xd1];
+#[cfg(not(target_arch = "wasm32"))]
 const JETBRAINS_MONO_SEMIBOLD_SHA256: [u8; 32] = [0x12, 0xd4, 0xb1, 0x8f, 0xe6, 0xe1, 0xaf, 0x52, 0x8e, 0x4b, 0xea, 0x69, 0xcb, 0x09, 0x97, 0xae, 0xff, 0x22, 0xf9, 0xe5, 0x2f, 0xcc, 0xff, 0xcf, 0x66, 0x34, 0x2d, 0xd8, 0x8a, 0xa3, 0x2a, 0xb8];
 
 /// 目录拥有的不可变来源载荷。平台映射/数据库堆不可观测，不报告为零；
@@ -1290,15 +1292,18 @@ pub(super) fn is_bundled_monospace(source: &FaceData) -> bool {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        use sha2::{Digest, Sha256};
+        use skrifa::MetadataProvider;
         matches!(
             &source.bytes,
             FaceBytes::Application(bytes)
-                if {
-                    let hash: [u8; 32] = Sha256::digest(bytes.as_ref()).into();
-                    hash == JETBRAINS_MONO_REGULAR_SHA256
-                        || hash == JETBRAINS_MONO_SEMIBOLD_SHA256
-                }
+                if skrifa::FontRef::from_index(bytes.as_ref(), 0)
+                    .ok()
+                    .and_then(|face| {
+                        face.localized_strings(skrifa::string::StringId::FAMILY_NAME)
+                            .english_or_first()
+                            .map(|name| name.to_string())
+                    })
+                    .is_some_and(|family| family == "JetBrains Mono")
         )
     }
 }

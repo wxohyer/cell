@@ -288,19 +288,32 @@ impl Checkbox {
 
     fn measured_size(&self, width: f32) -> Vec2 {
         let natural = self.natural_label();
-        let label_size = self.measure_label(self.label_width(width), natural);
+        let available = self.label_width(width);
+        let fits_natural = natural.is_some_and(|m| available.is_none_or(|w| m.fits(w)));
+        let label_size = self.measure_label(available, natural);
         let spacing = if self.label.is_empty() {
             0.0
         } else {
             self.style.spacing
         };
-        let natural_width =
-            (self.style.padding.x * 2.0 + self.style.box_size.x + spacing + label_size.x)
-                .max(self.style.min_size.x);
+        // 自然单行宽度需严格大于 wrap_threshold，避免按 preferred_size 排列后
+        // 在 render() 中因 ink bbox <= advance_width 而触发虚假二次换行。
+        let effective_label_width = if fits_natural {
+            label_size
+                .x
+                .max(natural.map_or(0.0, |m| m.wrap_threshold.ceil() + 1.0))
+        } else {
+            label_size.x
+        };
+        let natural_width = (self.style.padding.x * 2.0
+            + self.style.box_size.x
+            + spacing
+            + effective_label_width)
+            .max(self.style.min_size.x);
         // 保留换行时使用的宽度；若收缩到最长渲染行的宽度，
         // 最终排列可能再次触发换行。
-        let measured_width = if let Some(available) = self.label_width(width)
-            && self.measure_label(None, natural).x > available
+        let measured_width = if let Some(avail) = available
+            && natural.is_some_and(|m| !m.fits(avail))
         {
             width.max(self.style.min_size.x)
         } else {
@@ -1069,5 +1082,21 @@ mod tests {
         assert!(w.text_origin.x > w.box_rect.max.x);
         assert!(w.text_origin.y >= rect.min.y);
         assert_eq!(w.layout_support(), crate::layout::LayoutSupport::Slot);
+    }
+
+    #[test]
+    fn preferred_width_never_triggers_spurious_label_wrap() {
+        for label in ["macOS Metal", "WebGPU", "Linux Vulkan", "全选发布目标平台"] {
+            let mut cb = Checkbox::new(label);
+            let pref = cb.preferred_size();
+            cb.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, pref));
+            let metrics = cb.natural_label().expect("non-empty label metrics");
+            let label_w = cb.label_width(cb.bounds().width()).expect("finite width");
+            assert!(
+                metrics.fits(label_w),
+                "label '{label}' preferred width {pref:?} gave label_width={label_w} <= wrap_threshold={}",
+                metrics.wrap_threshold
+            );
+        }
     }
 }

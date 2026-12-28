@@ -11,8 +11,8 @@ pub mod widget;
 
 pub use decorations::{
     BackdropGroupPlan, DecoratedWidget, EffectClassification, EffectStack, EffectTier,
-    NodeDecorations, UiEffect, WidgetDecorationsExt, classify_effects, coalesce_backdrop_groups,
-    render_decorated_node, render_decorated_surface,
+    NodeDecorations, SurfacePreset, SurfaceThemeBinding, UiEffect, WidgetDecorationsExt,
+    classify_effects, coalesce_backdrop_groups, render_decorated_node, render_decorated_surface,
 };
 pub use legacy_bridge::{FrameMigrationRoute, classify_legacy_frame};
 pub use motion::{

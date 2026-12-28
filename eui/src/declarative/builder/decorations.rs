@@ -8,7 +8,7 @@ use crate::{
     Theme,
     widgets::{
         NodeDecorations, SurfaceCornerRadii, SurfaceFocusRing, SurfaceInnerGlow, SurfaceOuterGlow,
-        SurfaceStyle, UiEffect,
+        SurfacePreset, SurfaceThemeBinding, UiEffect,
     },
 };
 
@@ -39,8 +39,8 @@ pub(super) fn parse_node_decorations(
     let mut decorations = NodeDecorations::empty();
 
     if let Some(raw) = surface_attr {
-        if let Some(surface_style) = parse_surface_attr(element, raw, theme)? {
-            decorations = decorations.with_surface(surface_style);
+        if let Some(binding) = parse_surface_attr(element, raw)? {
+            decorations = decorations.with_themed_surface(binding, theme);
         }
     }
 
@@ -88,14 +88,13 @@ fn color32_to_rgb(c: Color32) -> [f32; 3] {
 fn parse_surface_attr(
     element: &UiElement,
     raw: &str,
-    theme: &Theme,
-) -> Result<Option<SurfaceStyle>, DeclarativeError> {
+) -> Result<Option<SurfaceThemeBinding>, DeclarativeError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
         return Ok(None);
     }
 
-    let mut style: Option<SurfaceStyle> = None;
+    let mut binding: Option<SurfaceThemeBinding> = None;
 
     for token in trimmed.split([';', ',']) {
         let part = token.trim();
@@ -103,38 +102,38 @@ fn parse_surface_attr(
             continue;
         }
         if let Some((key, val)) = part.split_once('=').or_else(|| part.split_once(':')) {
-            let target = style.get_or_insert_with(|| SurfaceStyle::from_theme(theme));
+            let target = binding.get_or_insert_with(|| SurfaceThemeBinding::new(SurfacePreset::Default));
             let key = key.trim().to_ascii_lowercase();
             let val = val.trim();
             match key.as_str() {
                 "radius" | "corner-radius" => {
                     let r = parse_f32_arg(element, &key, val)?.max(0.0);
-                    target.radii = SurfaceCornerRadii::all(r);
+                    target.radii = Some(SurfaceCornerRadii::all(r));
                 }
                 "fill" | "bg" | "background" => {
                     let c = parse_color(val, element, &key)?.ok_or_else(|| {
                         build_error(element, format!("invalid surface color '{val}'"))
                     })?;
-                    target.fill_color = color32_to_rgba(c);
+                    target.fill_color = Some(color32_to_rgba(c));
                 }
                 "stroke" | "border" => {
                     let c = parse_color(val, element, &key)?.ok_or_else(|| {
                         build_error(element, format!("invalid surface stroke color '{val}'"))
                     })?;
-                    target.stroke.color = color32_to_rgba(c);
+                    target.stroke_color = Some(color32_to_rgba(c));
                 }
                 "stroke-width" | "border-width" => {
-                    target.stroke.width = parse_f32_arg(element, &key, val)?.max(0.0);
+                    target.stroke_width = Some(parse_f32_arg(element, &key, val)?.max(0.0));
                 }
                 "opacity" => {
                     let alpha = parse_f32_arg(element, &key, val)?.clamp(0.0, 1.0);
-                    target.fill_color[3] = alpha;
+                    target.opacity = Some(alpha);
                 }
                 "squircle" => {
-                    target.squircle = parse_f32_arg(element, &key, val)?.clamp(0.0, 1.0);
+                    target.squircle = Some(parse_f32_arg(element, &key, val)?.clamp(0.0, 1.0));
                 }
                 "frost" | "glass-frost" => {
-                    target.glass_frost = parse_f32_arg(element, &key, val)?.clamp(0.0, 1.0);
+                    target.glass_frost = Some(parse_f32_arg(element, &key, val)?.clamp(0.0, 1.0));
                 }
                 other => {
                     return Err(build_error(
@@ -145,43 +144,19 @@ fn parse_surface_attr(
             }
         } else {
             let preset = part.to_ascii_lowercase();
-            style = match preset.as_str() {
+            binding = match preset.as_str() {
                 "none" => None,
-                "default" | "surface" | "panel" => Some(SurfaceStyle::from_theme(theme)),
-                "card" => {
-                    let mut s = SurfaceStyle::from_theme(theme);
-                    s.radii = SurfaceCornerRadii::all(12.0);
-                    s.shadow.blur_radius = 18.0;
-                    s.shadow.offset = [0.0, 8.0];
-                    s.shadow.strength = 0.55;
-                    Some(s)
+                "default" | "surface" | "panel" => {
+                    Some(SurfaceThemeBinding::new(SurfacePreset::Default))
                 }
-                "elevated" => {
-                    let mut s = SurfaceStyle::from_theme(theme);
-                    s.radii = SurfaceCornerRadii::all(20.0);
-                    s.shadow.blur_radius = 28.0;
-                    s.shadow.offset = [0.0, 14.0];
-                    s.shadow.strength = 0.78;
-                    Some(s)
-                }
+                "card" => Some(SurfaceThemeBinding::new(SurfacePreset::Card)),
+                "elevated" => Some(SurfaceThemeBinding::new(SurfacePreset::Elevated)),
                 "floating" | "floating-window" | "floating_window" => {
-                    Some(SurfaceStyle::floating_window(theme))
+                    Some(SurfaceThemeBinding::new(SurfacePreset::FloatingWindow))
                 }
-                "glass" | "frosted" => {
-                    let mut s = SurfaceStyle::from_theme(theme);
-                    s.radii = SurfaceCornerRadii::all(14.0);
-                    s.fill_color[3] = 0.62;
-                    s.glass_frost = 0.45;
-                    s.inner_glow.hairline_strength = 0.9;
-                    Some(s)
-                }
+                "glass" | "frosted" => Some(SurfaceThemeBinding::new(SurfacePreset::Glass)),
                 "soft" | "soft-ui" | "neumorphic" => {
-                    let mut s = SurfaceStyle::from_theme(theme);
-                    s.radii = SurfaceCornerRadii::all(14.0);
-                    s.stroke.width = 0.0;
-                    s.fill_grad_strength = 0.0;
-                    s.glass_frost = 0.0;
-                    Some(s)
+                    Some(SurfaceThemeBinding::new(SurfacePreset::Soft))
                 }
                 other => {
                     return Err(build_error(
@@ -193,7 +168,7 @@ fn parse_surface_attr(
         }
     }
 
-    Ok(style)
+    Ok(binding)
 }
 
 /// Splits top-level comma/semicolon-separated effect expressions without splitting inside `(...)`.
@@ -573,5 +548,47 @@ mod tests {
         let bad_effect = UiDocument::parse(r#"<Column effect="quantum-glow(99)"/>"#).unwrap();
         assert!(bad_effect.build(&styles, &factories).is_err());
         assert!(bad_effect.validate_authoring(&styles, &factories).is_err());
+    }
+
+    #[test]
+    fn declarative_surface_updates_when_theme_switches_from_dark_to_light() {
+        let doc = UiDocument::parse(
+            r#"<Column id="glass_col" surface="glass; radius=12; opacity=0.72" effect="backdrop-blur(14, 1.25)">
+                <Label text="Glass"/>
+            </Column>"#,
+        )
+        .expect("parse XML");
+        let mut built = doc
+            .build(&StyleSheet::default(), &WidgetFactoryRegistry::new())
+            .expect("build document");
+        let root = built.root.as_mut().expect("root");
+        let dark_fill = root
+            .as_any()
+            .downcast_ref::<DecoratedWidget<WidgetRef>>()
+            .expect("decorated")
+            .decorations()
+            .surface
+            .expect("surface")
+            .fill_color;
+        assert!(dark_fill[0] < 0.3, "expected dark surface initially, got {dark_fill:?}");
+
+        root.apply_theme(&Theme::light());
+        let light_surface = root
+            .as_any()
+            .downcast_ref::<DecoratedWidget<WidgetRef>>()
+            .expect("decorated")
+            .decorations()
+            .surface
+            .expect("surface");
+        assert!(
+            light_surface.fill_color[0] > 0.7,
+            "expected light surface fill after apply_theme(Light), got {:?}",
+            light_surface.fill_color
+        );
+        assert!(
+            (light_surface.fill_color[3] - 0.72).abs() < 1e-4,
+            "explicit opacity override must be preserved across theme switches"
+        );
+        assert_eq!(light_surface.radii, SurfaceCornerRadii::all(12.0));
     }
 }

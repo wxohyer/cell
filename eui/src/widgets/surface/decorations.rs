@@ -176,12 +176,124 @@ pub struct EffectClassification {
     pub highest_tier: Option<EffectTier>,
 }
 
+/// Declarative / theme-reactive preset base for [`SurfaceThemeBinding`].
+#[derive(Copy, Clone, Debug, Eq, PartialEq, Hash, Default)]
+pub enum SurfacePreset {
+    #[default]
+    Default,
+    Card,
+    Elevated,
+    FloatingWindow,
+    Glass,
+    Soft,
+}
+
+impl SurfacePreset {
+    /// Resolves this preset against the active [`Theme`].
+    pub fn resolve(self, theme: &Theme) -> SurfaceStyle {
+        match self {
+            Self::Default => SurfaceStyle::from_theme(theme),
+            Self::Card => {
+                let mut s = SurfaceStyle::from_theme(theme);
+                s.radii = CornerRadii::all(12.0);
+                s.shadow.blur_radius = 18.0;
+                s.shadow.offset = [0.0, 8.0];
+                s.shadow.strength = 0.55;
+                s
+            }
+            Self::Elevated => {
+                let mut s = SurfaceStyle::from_theme(theme);
+                s.radii = CornerRadii::all(20.0);
+                s.shadow.blur_radius = 28.0;
+                s.shadow.offset = [0.0, 14.0];
+                s.shadow.strength = 0.78;
+                s
+            }
+            Self::FloatingWindow => SurfaceStyle::floating_window(theme),
+            Self::Glass => {
+                let mut s = SurfaceStyle::from_theme(theme);
+                s.radii = CornerRadii::all(14.0);
+                s.fill_color[3] = 0.62;
+                s.glass_frost = 0.45;
+                s.inner_glow.hairline_strength = 0.9;
+                s
+            }
+            Self::Soft => {
+                let mut s = SurfaceStyle::from_theme(theme);
+                s.radii = CornerRadii::all(14.0);
+                s.stroke.width = 0.0;
+                s.fill_grad_strength = 0.0;
+                s.glass_frost = 0.0;
+                s
+            }
+        }
+    }
+}
+
+/// Theme-reactive [`SurfaceStyle`] recipe storing a base [`SurfacePreset`] plus explicit overrides
+/// so [`DecoratedWidget::apply_theme`] can re-resolve colors cleanly on Dark <-> Light switches.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct SurfaceThemeBinding {
+    pub preset: SurfacePreset,
+    pub radii: Option<CornerRadii>,
+    pub fill_color: Option<[f32; 4]>,
+    pub stroke_color: Option<[f32; 4]>,
+    pub stroke_width: Option<f32>,
+    pub opacity: Option<f32>,
+    pub squircle: Option<f32>,
+    pub glass_frost: Option<f32>,
+}
+
+impl SurfaceThemeBinding {
+    pub const fn new(preset: SurfacePreset) -> Self {
+        Self {
+            preset,
+            radii: None,
+            fill_color: None,
+            stroke_color: None,
+            stroke_width: None,
+            opacity: None,
+            squircle: None,
+            glass_frost: None,
+        }
+    }
+
+    /// Rebuilds the concrete [`SurfaceStyle`] for `theme`, re-applying explicit overrides.
+    pub fn resolve(&self, theme: &Theme) -> SurfaceStyle {
+        let mut s = self.preset.resolve(theme);
+        if let Some(radii) = self.radii {
+            s.radii = radii;
+        }
+        if let Some(fill) = self.fill_color {
+            s.fill_color = fill;
+        }
+        if let Some(stroke) = self.stroke_color {
+            s.stroke.color = stroke;
+        }
+        if let Some(w) = self.stroke_width {
+            s.stroke.width = w;
+        }
+        if let Some(alpha) = self.opacity {
+            s.fill_color[3] = alpha;
+        }
+        if let Some(sq) = self.squircle {
+            s.squircle = sq;
+        }
+        if let Some(frost) = self.glass_frost {
+            s.glass_frost = frost;
+        }
+        s
+    }
+}
+
 /// Sparse L3 visual decoration bundle attachable to any widget or pure layout container.
 ///
 /// When `surface.is_none() && effects.is_none()`, incurs zero heap allocations and zero draw calls.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NodeDecorations {
     pub surface: Option<SurfaceStyle>,
+    /// Optional theme-reactive binding that re-resolves `surface` whenever `apply_theme` runs.
+    pub surface_theme: Option<SurfaceThemeBinding>,
     pub effects: Option<Box<EffectStack>>,
     /// Optional padding hint (px) used to compute concentric inner radii `R_inner = max(R_outer - pad, 0)`.
     pub concentric_padding: Option<f32>,
@@ -191,6 +303,7 @@ impl NodeDecorations {
     pub const fn empty() -> Self {
         Self {
             surface: None,
+            surface_theme: None,
             effects: None,
             concentric_padding: None,
         }
@@ -203,7 +316,21 @@ impl NodeDecorations {
 
     pub fn with_surface(mut self, style: SurfaceStyle) -> Self {
         self.surface = Some(style);
+        self.surface_theme = None;
         self
+    }
+
+    pub fn with_themed_surface(mut self, binding: SurfaceThemeBinding, theme: &Theme) -> Self {
+        self.surface = Some(binding.resolve(theme));
+        self.surface_theme = Some(binding);
+        self
+    }
+
+    /// Re-resolves theme-bound surface decorations when the active theme changes.
+    pub fn apply_theme(&mut self, theme: &Theme) {
+        if let Some(binding) = self.surface_theme {
+            self.surface = Some(binding.resolve(theme));
+        }
     }
 
     pub fn with_effect(mut self, effect: UiEffect) -> Self {
@@ -932,6 +1059,7 @@ impl<W: Widget + 'static> Widget for DecoratedWidget<W> {
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
+        self.decorations.apply_theme(theme);
         self.inner.apply_theme(theme);
         self.dirty = true;
     }
@@ -1009,6 +1137,7 @@ impl Widget for DecoratedWidget<WidgetRef> {
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
+        self.decorations.apply_theme(theme);
         self.inner.apply_theme(theme);
         self.dirty = true;
     }

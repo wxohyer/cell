@@ -59,13 +59,9 @@ impl ColorPicker {
             );
         }
         if self.model.show_text {
-            let origin = Vec2::new(
-                swatch.max.x + self.style.trigger_gap,
-                self.geometry.trigger_bounds.min.y
-                    + (self.geometry.trigger_bounds.height() - self.style.font_size) * 0.5,
-            );
+            let text_x = swatch.max.x + self.style.trigger_gap;
             let width = (self.geometry.trigger_bounds.max.x
-                - origin.x
+                - text_x
                 - if self.model.allow_clear {
                     self.style.action_width
                 } else {
@@ -73,21 +69,33 @@ impl ColorPicker {
                 })
             .max(0.);
             let text = self.trigger_label(width);
-            renderer.push_clip(Rect::from_min_max(
-                origin,
-                Vec2::new(origin.x + width, self.geometry.trigger_bounds.max.y),
-            ));
-            renderer.draw_text(
-                origin,
-                &text,
-                if self.model.enabled {
-                    self.style.text_color
-                } else {
-                    self.style.disabled_text_color
-                },
-                self.style.font_size,
-                None,
+            let origin = Vec2::new(
+                text_x,
+                self.geometry.trigger_bounds.min.y
+                    + (self.geometry.trigger_bounds.height() - self.style.font_size) * 0.5,
             );
+            let color = if self.model.enabled {
+                self.style.text_color
+            } else {
+                self.style.disabled_text_color
+            };
+            renderer.push_clip(Rect::from_min_max(
+                Vec2::new(text_x, self.geometry.trigger_bounds.min.y),
+                Vec2::new(text_x + width, self.geometry.trigger_bounds.max.y),
+            ));
+            let mut layout = renderer.layout_text_with_request(
+                &text,
+                self.style.font_size,
+                origin,
+                None,
+                &crate::FontRequest::role(crate::FontRole::Ui),
+            );
+            if !layout.glyphs.is_empty() {
+                let center_y =
+                    (self.geometry.trigger_bounds.min.y + self.geometry.trigger_bounds.max.y) * 0.5;
+                crate::widgets::text_helpers::center_text_layout_vertically(&mut layout, center_y);
+            }
+            let _ = renderer.draw_text_layout(&layout, color);
             renderer.pop_clip();
         }
         if self.model.allow_clear && self.model.value.is_some() && self.model.enabled {
@@ -372,14 +380,20 @@ fn draw_centered(
     font_size: f32,
 ) {
     let measured = estimate_text_size(text, font_size);
-    renderer.draw_text(
-        Vec2::new(
-            rect.min.x + (rect.width() - measured.x) * 0.5,
-            rect.min.y + (rect.height() - measured.y) * 0.5,
-        ),
-        text,
-        color,
-        font_size,
-        None,
+    let origin = Vec2::new(
+        rect.min.x + (rect.width() - measured.x) * 0.5,
+        rect.min.y + (rect.height() - measured.y) * 0.5,
     );
+    let mut layout = renderer.layout_text_with_request(
+        text,
+        font_size,
+        origin,
+        None,
+        &crate::FontRequest::role(crate::FontRole::Ui),
+    );
+    if !layout.glyphs.is_empty() {
+        let center_y = (rect.min.y + rect.max.y) * 0.5;
+        crate::widgets::text_helpers::center_text_layout_vertically(&mut layout, center_y);
+    }
+    let _ = renderer.draw_text_layout(&layout, color);
 }

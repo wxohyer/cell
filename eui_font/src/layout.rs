@@ -759,12 +759,14 @@ fn publish_line(
             let x = glyph.x / options.scale;
             let y = baseline + glyph.y / options.scale;
             let advance = glyph.advance / options.scale;
+            let paint_x = glyph.x.round() / options.scale;
+            let paint_y = (baseline * options.scale + glyph.y).round() / options.scale;
             let ink = outline
                 .ink
                 .map(|b| b.scaled(1.0 / options.scale).translated(x, y));
             let paint = outline
                 .paint
-                .map(|b| b.scaled(1.0 / options.scale).translated(x, y));
+                .map(|b| b.scaled(1.0 / options.scale).translated(paint_x, paint_y));
             if ![x, y, advance].iter().all(|n| n.is_finite())
                 || ink.is_some_and(|b| !finite_bounds(b))
                 || paint.is_some_and(|b| !finite_bounds(b))

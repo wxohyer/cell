@@ -148,6 +148,16 @@ fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
 
 @fragment
 fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
+    // Evaluate UV derivatives in uniform control flow before any discard.
+    // For native 1:1 UI glyphs, snapping to exact texel centers eliminates both
+    // bilinear blur and unorm16 UV quantization drift while keeping zoomed text smooth.
+    let tex_dims = vec2<f32>(textureDimensions(glyph_texture));
+    let uv_texel = input.uv * tex_dims;
+    let d_texel = fwidth(uv_texel);
+    let is_native_1to1 = abs(d_texel.x - 1.0) < 0.08 && abs(d_texel.y - 1.0) < 0.08;
+    let snapped_uv = (floor(uv_texel) + vec2<f32>(0.5)) / tex_dims;
+    let sample_uv = select(input.uv, snapped_uv, is_native_1to1);
+
     let has_rounded_clip = input.clip_radius > 0.0
         && input.clip_min.x > -1.0e20 && input.clip_max.x < 1.0e20
         && input.clip_min.y > -1.0e20 && input.clip_max.y < 1.0e20;
@@ -174,7 +184,7 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
         clip_coverage = 1.0 - smoothstep(-clip_aa, clip_aa, clip_dist);
     }
 
-    var coverage = clamp(textureSampleLevel(glyph_texture, glyph_sampler, input.uv, 0.0).r, 0.0, 1.0);
+    var coverage = clamp(textureSampleLevel(glyph_texture, glyph_sampler, sample_uv, 0.0).r, 0.0, 1.0);
     let stem = input.glyph_params.y;
     if (stem > 0.0) {
         coverage = clamp(coverage + stem * coverage * (1.0 - coverage), 0.0, 1.0);

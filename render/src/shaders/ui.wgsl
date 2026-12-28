@@ -406,6 +406,9 @@ fn shade_ui(input: VSOut, decode_external_srgb: bool) -> vec4<f32> {
     // avoid paying for rounded-rectangle distance evaluation.
     let uv_footprint = fwidth(input.uv);
     let analytic_aa = max(max(uv_footprint.x, uv_footprint.y), 0.0001);
+    let glyph_tex_dims = vec2<f32>(textureDimensions(glyph_texture));
+    let glyph_uv_texel = input.uv * glyph_tex_dims;
+    let glyph_d_texel = fwidth(glyph_uv_texel);
     // WebGPU requires every derivative to execute in uniform control flow.
     // Evaluate the SDF footprint for all fragments, then consume it only in
     // the SDF modes below.
@@ -610,11 +613,15 @@ fn shade_ui(input: VSOut, decode_external_srgb: bool) -> vec4<f32> {
     }
 
     if (input.mode > 0.5) {
-        // Fontdue stores linear grayscale coverage. A light gamma lift keeps
-        // thin strokes legible on both dark and light panels without changing
-        // layout metrics or artificially expanding glyph geometry.
-        let coverage = textureSampleLevel(glyph_texture, glyph_sampler, input.uv, 0.0).r;
-        let alpha = pow(clamp(coverage, 0.0, 1.0), 0.72);
+        let is_native_1to1 = abs(glyph_d_texel.x - 1.0) < 0.08 && abs(glyph_d_texel.y - 1.0) < 0.08;
+        let snapped_uv = (floor(glyph_uv_texel) + vec2<f32>(0.5)) / glyph_tex_dims;
+        let sample_uv = select(input.uv, snapped_uv, is_native_1to1);
+        let coverage = textureSampleLevel(glyph_texture, glyph_sampler, sample_uv, 0.0).r;
+        let srgb_rgb = linear_to_srgb(input.color.rgb);
+        let luma = dot(srgb_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let t = clamp((luma - 0.20) / 0.60, 0.0, 1.0);
+        let gamma_exp = mix(0.74, 1.18, t * t * (3.0 - 2.0 * t));
+        let alpha = pow(clamp(coverage, 0.0, 1.0), gamma_exp);
         return encode_clipped(vec4<f32>(input.color.rgb, input.color.a * alpha), clip_coverage);
     }
     return encode_clipped(input.color, clip_coverage);

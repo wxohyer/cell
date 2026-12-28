@@ -161,13 +161,33 @@ impl<'a> Renderer<'a> {
         color: Color32,
     ) -> Result<(), StaleMeshError> {
         let (clip_min, clip_max) = clip_bounds(self.current_clip());
+        let snap_scale = if (self.paint_scale - 1.0).abs() <= 1e-4 {
+            let s = self.font.scale_factor();
+            if s.is_finite() && s > 0.0 {
+                Some((s, 1.0 / s))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let builder = &mut self.builder;
         self.font
             .with_layout_pixel_uvs(layout, |view| {
                 view.for_each(|glyph, uv_min, uv_max| {
+                    let (min, max) = if let Some((scale, inv_scale)) = snap_scale {
+                        let size = glyph.rect.max - glyph.rect.min;
+                        let snapped = Vec2::new(
+                            (glyph.rect.min.x * scale).round() * inv_scale,
+                            (glyph.rect.min.y * scale).round() * inv_scale,
+                        );
+                        (snapped, snapped + size)
+                    } else {
+                        (glyph.rect.min, glyph.rect.max)
+                    };
                     builder.add_glyph(GlyphQuad {
-                        min: glyph.rect.min,
-                        max: glyph.rect.max,
+                        min,
+                        max,
                         uv_min,
                         uv_max,
                         color,
@@ -280,18 +300,46 @@ impl<'a> Renderer<'a> {
         origin: Vec2,
         color: Color32,
     ) -> Result<(), StaleMeshError> {
+        let snap_scale = if (self.paint_scale - 1.0).abs() <= 1e-4 {
+            let s = self.font.scale_factor();
+            if s.is_finite() && s > 0.0 {
+                Some((s, 1.0 / s))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let snapped_origin = if let Some((scale, inv_scale)) = snap_scale {
+            Vec2::new(
+                (origin.x * scale).round() * inv_scale,
+                (origin.y * scale).round() * inv_scale,
+            )
+        } else {
+            origin
+        };
         let quads = self
             .font
-            .measured_pixel_quads(measured, origin)
+            .measured_pixel_quads(measured, snapped_origin)
             .map_err(|error| {
                 self.font.record_error(error);
                 StaleMeshError::FontAtlas
             })?;
         let (clip_min, clip_max) = clip_bounds(self.current_clip());
         for (rect, uv_min, uv_max) in quads {
+            let (min, max) = if let Some((scale, inv_scale)) = snap_scale {
+                let size = rect.max - rect.min;
+                let snapped = Vec2::new(
+                    (rect.min.x * scale).round() * inv_scale,
+                    (rect.min.y * scale).round() * inv_scale,
+                );
+                (snapped, snapped + size)
+            } else {
+                (rect.min, rect.max)
+            };
             self.builder.add_glyph(GlyphQuad {
-                min: rect.min,
-                max: rect.max,
+                min,
+                max,
                 uv_min,
                 uv_max,
                 color,

@@ -947,10 +947,20 @@ impl Widget for ScrollView {
                     .min(r.bottom_left)
                     - self.style.border_width)
                     .max(0.0);
+                let scale = renderer.paint_device_scale();
+                let delta = if scale.is_finite() && scale > 0.0 {
+                    let inv_scale = 1.0 / scale;
+                    Vec2::new(
+                        (-self.horizontal.offset * scale).round() * inv_scale,
+                        (-self.vertical.offset * scale).round() * inv_scale,
+                    )
+                } else {
+                    Vec2::new(-self.horizontal.offset, -self.vertical.offset)
+                };
                 renderer.render_translated_clipped_rounded(
                     self.viewport,
                     clip_radius,
-                    Vec2::new(-self.horizontal.offset, -self.vertical.offset),
+                    delta,
                     |renderer| renderer.render_widget(content.as_ref()),
                 );
             } else {

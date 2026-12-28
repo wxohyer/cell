@@ -184,7 +184,7 @@ impl Default for StemDarkeningConfig {
             enabled: true,
             min_px: 11.0,
             max_px: 14.0,
-            strength: 0.14,
+            strength: 0.08,
         }
     }
 }

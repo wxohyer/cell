@@ -159,10 +159,24 @@ pub struct GlyphInstanceCompact {
 const _: () = assert!(core::mem::size_of::<GlyphInstanceCompact>() == 32);
 const _: () = assert!(core::mem::align_of::<GlyphInstanceCompact>() == 4);
 
+/// Computes a polarity-aware coverage gamma exponent from sRGB text color luminance.
+///
+/// Linear-space alpha blending makes dark text on light backgrounds appear thin
+/// (`gamma < 1.0` lifts coverage) while making light text on dark backgrounds appear
+/// thick/bloomed (`gamma > 1.0` tightens AA edges for crisp small-text legibility).
+#[inline]
+pub fn polarity_aware_glyph_gamma(color: Color32) -> f32 {
+    let [r, g, b, _] = color.to_rgba();
+    let luma = (0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b)) / 255.0;
+    let t = ((luma - 0.20) / 0.60).clamp(0.0, 1.0);
+    let smooth = t * t * (3.0 - 2.0 * t);
+    0.74 + (1.18 - 0.74) * smooth
+}
+
 impl GlyphInstanceCompact {
     /// Packs a `GlyphQuad` into a 32-byte `GlyphInstanceCompact` using default R8Unorm mode
     /// (`stem_darkening = 0.0` because CPU rasterization already applies calibrated stem darkening,
-    /// `gamma_exp = 0.72`).
+    /// and polarity-aware `gamma_exp` from text luminance).
     #[inline]
     pub fn from_quad(quad: &GlyphQuad, clip_idx: u16) -> Self {
         Self::from_quad_with_params(
@@ -171,7 +185,7 @@ impl GlyphInstanceCompact {
             GLYPH_MODE_ALPHA8,
             0.0,
             0.0,
-            DEFAULT_GLYPH_GAMMA_EXP,
+            polarity_aware_glyph_gamma(quad.color),
         )
     }
 
@@ -292,5 +306,20 @@ mod tests {
         assert!((px_range - 4.0).abs() < 0.005);
         assert_eq!(inst.clip_idx(), 42);
         assert!((inst.gamma_exp() - 0.72).abs() < 1e-4);
+    }
+
+    #[test]
+    fn polarity_aware_glyph_gamma_calibrates_dark_vs_light_text() {
+        let dark_text = Color32::from_rgb(15, 23, 42);
+        let light_text = Color32::from_rgb(226, 232, 240);
+        let mid_text = Color32::from_rgb(148, 163, 184);
+
+        let g_dark = polarity_aware_glyph_gamma(dark_text);
+        let g_light = polarity_aware_glyph_gamma(light_text);
+        let g_mid = polarity_aware_glyph_gamma(mid_text);
+
+        assert!((g_dark - 0.74).abs() < 1e-4, "dark text gamma={g_dark}");
+        assert!((g_light - 1.18).abs() < 1e-4, "light text gamma={g_light}");
+        assert!(g_mid > g_dark && g_mid < g_light, "mid text gamma={g_mid}");
     }
 }

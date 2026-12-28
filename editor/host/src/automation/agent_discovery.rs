@@ -670,11 +670,230 @@ pub fn is_allowed_ui_widget_property(widget_tag: &str, prop_key: &str) -> bool {
     })
 }
 
-/// Auto-generated catalog of all registered UI author widgets, child policies, and
+fn unsupported_widget_guidance(
+    tag: &str,
+    child_policy: eui::WidgetChildPolicy,
+    has_layout: bool,
+) -> (&'static str, &'static str) {
+    let reason = match tag {
+        "SegmentedControl" | "TabView" | "Collapse" => "keyed_multiple_not_creatable_via_ui_widget",
+        "Drawer" | "Tooltip" | "Badge" | "BadgeRibbon" | "Modal" => {
+            "overlay_or_wrapper_not_creatable_via_ui_widget"
+        }
+        _ if child_policy == eui::WidgetChildPolicy::KeyedMultiple => {
+            "keyed_multiple_not_creatable_via_ui_widget"
+        }
+        _ if !has_layout => "missing_slot_layout_descriptor",
+        _ => "outside_ui_widget_kind_palette_contract",
+    };
+    let alternative = match tag {
+        "SegmentedControl" => "Use `HBox` with `Button` or `ToggleButton` children and bind active state.",
+        "TabView" => "Use `HBox` tab bar (`Button` items) + `VBox`/`Frame` content panels toggled via `visible`.",
+        "Collapse" => "Use `VBox` with header `Button` + collapsible content `Frame`/`VBox` toggled via `visible`.",
+        "Drawer" => "Use `AnchorPanel` or positioned `Frame` with `surface=\"floating_window\"` toggled via `visible`.",
+        "Tooltip" => "Use `Label` hint text or declarative XML `<Tooltip>` wrapper.",
+        "Badge" | "BadgeRibbon" => "Use `Tag` or styled `Label` inside an `HBox`/`AnchorPanel`.",
+        "Modal" => "Use centered `AnchorPanel` / `Frame` overlay toggled via `visible`.",
+        _ => "Use a supported container/leaf (`Frame`, `VBox`, `HBox`, `Button`, `Label`, `Tag`) or declarative XML authoring.",
+    };
+    (reason, alternative)
+}
+
+/// Metadata describing `eui1227` modern visual, motion, and typography capabilities
+/// available via declarative attributes and `ui.apply_tree` / CSS authoring.
+pub fn eui1227_capabilities_metadata() -> Value {
+    json!({
+        "surface": {
+            "kind": "declarative_attribute_and_leaf_primitive",
+            "attribute": "surface",
+            "presets": ["none", "default", "card", "elevated", "floating_window", "glass", "soft"],
+            "properties": ["radius", "fill", "stroke", "stroke-width", "opacity", "squircle", "frost"],
+            "example": r#"<Frame surface="card; radius=12; squircle=0.6; fill=#1e2430" />"#,
+            "notes": "Single-pass analytic SDF material layer rendered on the host node (no extra wrapper RT)."
+        },
+        "node_decorations_border_beam": {
+            "kind": "node_decoration_modifier",
+            "attribute": "effect",
+            "syntax": "border-beam(<color_from>, <color_to>, <speed_rps>)",
+            "example": r#"<Frame surface="card" effect="border-beam(#58a6ff, #bc8cff, 0.35)" />"#,
+            "notes": "Preferred over legacy standalone <BorderBeam> widget; routed through Class C sparse BorderBeamOverlay batch."
+        },
+        "soft_ui_dual_shadow": {
+            "kind": "node_decoration_effect",
+            "attribute": "effect",
+            "variants": ["soft-ui", "soft-ui-convex", "soft-ui-inset", "neumorphic-inset"],
+            "inset_mode": {
+                "convex": "soft-ui-convex / soft-ui (inset_mode = false)",
+                "concave": "soft-ui-inset / neumorphic-inset (inset_mode = true)"
+            },
+            "example": r#"<Row surface="floating_window" effect="soft-ui-inset(0.9)" concentric-padding="8" />"#,
+            "notes": "Maps to UiEffect::SoftUiDualShadow { intensity, inset_mode }."
+        },
+        "motion_spring": {
+            "kind": "engine_motion_system",
+            "types": ["MotionPreset", "MotionTheme", "SurfaceMotionPreset", "SpringParams", "SpringValue", "TransitionSpec"],
+            "presets": ["Tool", "Expressive", "Reduced"],
+            "notes": "Damped spring motion presets drive interactive Surface, Dropdown, and Switch animations while honoring reduced_motion."
+        },
+        "tabular_nums": {
+            "kind": "typography_feature",
+            "feature_tag": "tnum",
+            "api": "TextLayoutOptions::default().with_tabular_nums(true)",
+            "notes": "Used automatically by InputNumber and Slider numeric readouts to prevent horizontal jitter during live updates."
+        }
+    })
+}
+
+fn widget_authoring_note(tag: &str, single_child: bool) -> Option<&'static str> {
+    if tag == "Label" {
+        Some(
+            "For numeric-bound Label widgets, explicitly set `attribute.format` (e.g. \"%.2f\") or provide decimal places in author text (e.g. \"1.00\") so runtime numeric updates preserve expected formatting.",
+        )
+    } else if tag == "MathFormula" {
+        Some(
+            "Set LaTeX formula source via the widget `text` property (and update dynamically via `HostCommand` `ui.set_text`); there is no `attribute.latex`.",
+        )
+    } else if single_child {
+        Some(
+            "Single-child container: use `ui.widget_replace_content` (or `ui.apply_tree` with 1 child) instead of appending multiple children.",
+        )
+    } else {
+        None
+    }
+}
+
+/// Compact index catalog served at `cell://catalog/ui-widgets` to minimize MCP token overhead.
+/// Guarantees 0 false positives against `ui.widget_kind` by marking every widget `supported: true|false`.
+pub fn ui_widgets_catalog_compact_value() -> Value {
+    let registry = cell_ui_eui::author_registry();
+    let creatable: std::collections::BTreeSet<String> =
+        ui_editor::layout_document::author_widget_tags(&registry)
+            .into_iter()
+            .collect();
+    let mut supported_count = 0usize;
+    let mut unsupported_count = 0usize;
+    let widgets: Vec<Value> = registry
+        .descriptors()
+        .into_iter()
+        .map(|descriptor| {
+            let allowed =
+                ui_editor::property_discovery::allowed_properties(&registry, &descriptor.tag);
+            let supported = creatable.contains(&descriptor.tag);
+            if supported {
+                supported_count += 1;
+            } else {
+                unsupported_count += 1;
+            }
+            let single_child = matches!(
+                descriptor.child_policy,
+                eui::WidgetChildPolicy::Single | eui::WidgetChildPolicy::OptionalSingle
+            );
+            let attribute_keys: Vec<String> = allowed["attributes"]
+                .as_array()
+                .map(|attrs| {
+                    attrs
+                        .iter()
+                        .filter_map(|a| a["field"].as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut entry = json!({
+                "widget": descriptor.tag,
+                "supported": supported,
+                "child_policy": format!("{:?}", descriptor.child_policy),
+                "single_child": single_child,
+                "attribute_keys": attribute_keys,
+            });
+            if !supported {
+                let (reason, alternative) = unsupported_widget_guidance(
+                    &descriptor.tag,
+                    descriptor.child_policy,
+                    registry.layout_descriptor(&descriptor.tag).is_some(),
+                );
+                entry["unsupported_reason"] = json!(reason);
+                entry["alternative"] = json!(alternative);
+            }
+            if let Some(note) = widget_authoring_note(&descriptor.tag, single_child) {
+                entry["authoring_note"] = json!(note);
+            }
+            entry
+        })
+        .collect();
+    json!({
+        "schema_version": 2,
+        "mode": "index",
+        "count": widgets.len(),
+        "supported_count": supported_count,
+        "unsupported_count": unsupported_count,
+        "resources": {
+            "index": "cell://catalog/ui-widgets",
+            "full": "cell://catalog/ui-widgets/full",
+            "per_widget": "cell://catalog/ui-widgets/<WidgetTag>"
+        },
+        "capabilities": eui1227_capabilities_metadata(),
+        "widgets": widgets,
+    })
+}
+
+/// Look up the full normalized schema for a single UI author widget by exact or case-insensitive tag.
+pub fn ui_widget_detail_value(tag: &str) -> Option<Value> {
+    let registry = cell_ui_eui::author_registry();
+    let creatable: std::collections::BTreeSet<String> =
+        ui_editor::layout_document::author_widget_tags(&registry)
+            .into_iter()
+            .collect();
+    let descriptor = registry
+        .descriptors()
+        .into_iter()
+        .find(|d| d.tag.eq_ignore_ascii_case(tag))?;
+    let mut allowed =
+        ui_editor::property_discovery::allowed_properties(&registry, &descriptor.tag);
+    normalize_wire_type_fields(&mut allowed);
+    let supported = creatable.contains(&descriptor.tag);
+    let single_child = matches!(
+        descriptor.child_policy,
+        eui::WidgetChildPolicy::Single | eui::WidgetChildPolicy::OptionalSingle
+    );
+    let mut entry = json!({
+        "schema_version": 2,
+        "mode": "detail",
+        "widget": descriptor.tag,
+        "kind": "ui.widget",
+        "builtin": descriptor.builtin,
+        "supported": supported,
+        "child_policy": format!("{:?}", descriptor.child_policy),
+        "single_child": single_child,
+        "author_fields": allowed["author_fields"],
+        "attributes": allowed["attributes"],
+    });
+    if !supported {
+        let (reason, alternative) = unsupported_widget_guidance(
+            &descriptor.tag,
+            descriptor.child_policy,
+            registry.layout_descriptor(&descriptor.tag).is_some(),
+        );
+        entry["unsupported_reason"] = json!(reason);
+        entry["alternative"] = json!(alternative);
+    }
+    if let Some(note) = widget_authoring_note(&descriptor.tag, single_child) {
+        entry["authoring_note"] = json!(note);
+    }
+    Some(entry)
+}
+
+/// Auto-generated full catalog of all registered UI author widgets, child policies, and
 /// `attribute.*` property contracts directly from `cell_ui_eui::author_registry()`
 /// and `ui_editor::property_discovery::allowed_properties` (Single Source of Truth).
+/// Shared `author_fields` are factored out once as `common_author_fields` to cut payload size.
 pub fn ui_widgets_catalog_value() -> Value {
     let registry = cell_ui_eui::author_registry();
+    let creatable: std::collections::BTreeSet<String> =
+        ui_editor::layout_document::author_widget_tags(&registry)
+            .into_iter()
+            .collect();
+    let mut common_author_fields: Option<Value> = None;
+    let mut supported_count = 0usize;
+    let mut unsupported_count = 0usize;
     let widgets: Vec<Value> = registry
         .descriptors()
         .into_iter()
@@ -682,6 +901,12 @@ pub fn ui_widgets_catalog_value() -> Value {
             let mut allowed =
                 ui_editor::property_discovery::allowed_properties(&registry, &descriptor.tag);
             normalize_wire_type_fields(&mut allowed);
+            let supported = creatable.contains(&descriptor.tag);
+            if supported {
+                supported_count += 1;
+            } else {
+                unsupported_count += 1;
+            }
             let child_policy = format!("{:?}", descriptor.child_policy);
             let single_child = matches!(
                 descriptor.child_policy,
@@ -691,30 +916,41 @@ pub fn ui_widgets_catalog_value() -> Value {
                 "widget": descriptor.tag,
                 "kind": "ui.widget",
                 "builtin": descriptor.builtin,
+                "supported": supported,
                 "child_policy": child_policy,
                 "single_child": single_child,
-                "author_fields": allowed["author_fields"],
                 "attributes": allowed["attributes"],
             });
-            if descriptor.tag == "Label" {
-                entry["authoring_note"] = json!(
-                    "For numeric-bound Label widgets, explicitly set `attribute.format` (e.g. \"%.2f\") or provide decimal places in author text (e.g. \"1.00\") so runtime numeric updates preserve expected formatting."
+            if let Some(ref common) = common_author_fields {
+                if &allowed["author_fields"] != common {
+                    entry["author_fields"] = allowed["author_fields"].clone();
+                }
+            } else {
+                common_author_fields = Some(allowed["author_fields"].clone());
+            }
+            if !supported {
+                let (reason, alternative) = unsupported_widget_guidance(
+                    &descriptor.tag,
+                    descriptor.child_policy,
+                    registry.layout_descriptor(&descriptor.tag).is_some(),
                 );
-            } else if descriptor.tag == "MathFormula" {
-                entry["authoring_note"] = json!(
-                    "Set LaTeX formula source via the widget `text` property (and update dynamically via `HostCommand` `ui.set_text`); there is no `attribute.latex`."
-                );
-            } else if single_child {
-                entry["authoring_note"] = json!(
-                    "Single-child container: use `ui.widget_replace_content` (or `ui.apply_tree` with 1 child) instead of appending multiple children."
-                );
+                entry["unsupported_reason"] = json!(reason);
+                entry["alternative"] = json!(alternative);
+            }
+            if let Some(note) = widget_authoring_note(&descriptor.tag, single_child) {
+                entry["authoring_note"] = json!(note);
             }
             entry
         })
         .collect();
     json!({
-        "schema_version": 1,
+        "schema_version": 2,
+        "mode": "full",
         "count": widgets.len(),
+        "supported_count": supported_count,
+        "unsupported_count": unsupported_count,
+        "common_author_fields": common_author_fields.unwrap_or_else(|| json!([])),
+        "capabilities": eui1227_capabilities_metadata(),
         "widgets": widgets,
     })
 }
@@ -796,5 +1032,54 @@ mod tests {
         assert!(static_node_pins_for_template("get_variable", 1).is_none());
         assert!(static_node_pins_for_template("math_expression", 1).is_none());
         assert!(static_node_pins_for_template("nonexistent_template", 1).is_none());
+    }
+
+    #[test]
+    fn ui_widgets_catalog_aligns_with_widget_kind_and_compacts_index() {
+        let index = ui_widgets_catalog_compact_value();
+        let full = ui_widgets_catalog_value();
+        let registry = cell_ui_eui::author_registry();
+        let kind_values: std::collections::BTreeSet<String> =
+            ui_editor::layout_document::author_widget_kind_values(&registry)
+                .into_iter()
+                .collect();
+
+        let index_bytes = serde_json::to_vec(&index).unwrap().len();
+        let full_bytes = serde_json::to_vec(&full).unwrap().len();
+        assert!(
+            index_bytes < full_bytes,
+            "compact index ({index_bytes} B) should be smaller than full ({full_bytes} B)"
+        );
+
+        let widgets = index["widgets"].as_array().expect("widgets array");
+        assert!(!widgets.is_empty());
+        for w in widgets {
+            let tag = w["widget"].as_str().expect("widget tag");
+            let supported = w["supported"].as_bool().expect("supported bool");
+            assert_eq!(
+                supported,
+                kind_values.contains(tag),
+                "catalog supported flag must match ui.widget_kind for {tag}"
+            );
+            if !supported {
+                assert!(w["unsupported_reason"].is_string());
+                assert!(w["alternative"].is_string());
+            }
+        }
+
+        // Verify eui1227 capabilities are documented
+        let caps = &index["capabilities"];
+        assert!(caps["surface"].is_object());
+        assert!(caps["node_decorations_border_beam"].is_object());
+        assert!(caps["soft_ui_dual_shadow"].is_object());
+        assert!(caps["motion_spring"].is_object());
+        assert!(caps["tabular_nums"].is_object());
+
+        // Single-widget lookup returns full detail
+        let label = ui_widget_detail_value("label").expect("case-insensitive lookup");
+        assert_eq!(label["widget"], "Label");
+        assert_eq!(label["supported"], true);
+        assert!(label["attributes"].is_array());
+        assert!(ui_widget_detail_value("NoSuchWidget").is_none());
     }
 }

@@ -7,6 +7,8 @@ pub(super) const RECIPES_RESOURCE_URI: &str = "cell://recipes/quickstart";
 pub(super) const CATALOG_MATH_FUNCTIONS_URI: &str = "cell://catalog/math-functions";
 pub(super) const CATALOG_BLUEPRINT_NODES_URI: &str = "cell://catalog/blueprint-nodes";
 pub(super) const CATALOG_UI_WIDGETS_URI: &str = "cell://catalog/ui-widgets";
+pub(super) const CATALOG_UI_WIDGETS_FULL_URI: &str = "cell://catalog/ui-widgets/full";
+pub(super) const CATALOG_UI_WIDGETS_PREFIX: &str = "cell://catalog/ui-widgets/";
 pub(super) const STATIC_RESOURCE_TTL_MS: u64 = 60_000;
 
 pub(super) fn recipes_resource_spec() -> McpResourceSpec {
@@ -48,9 +50,21 @@ pub(super) fn blueprint_nodes_catalog_resource_spec() -> McpResourceSpec {
 pub(super) fn ui_widgets_catalog_resource_spec() -> McpResourceSpec {
     McpResourceSpec {
         uri: CATALOG_UI_WIDGETS_URI.into(),
-        name: "UI Author Widgets Catalog".into(),
+        name: "UI Author Widgets Catalog (Compact Index)".into(),
         description: Some(
-            "Auto-generated Single Source of Truth catalog of all registered UI author widgets, child policies, and allowed attribute.<key> contracts."
+            "Compact index of all registered UI author widgets aligned with ui.widget_kind (`supported: true|false`), plus eui1227 Surface/BorderBeam/SoftUiDualShadow/Motion/tnum capability metadata. Fetch `cell://catalog/ui-widgets/<WidgetTag>` for one widget's full attribute schema or `cell://catalog/ui-widgets/full` for all."
+                .into(),
+        ),
+        mime_type: Some("application/json".into()),
+    }
+}
+
+pub(super) fn ui_widgets_catalog_full_resource_spec() -> McpResourceSpec {
+    McpResourceSpec {
+        uri: CATALOG_UI_WIDGETS_FULL_URI.into(),
+        name: "UI Author Widgets Catalog (Full)".into(),
+        description: Some(
+            "Full deduplicated catalog of all registered UI author widgets, child policies, allowed attribute.<key> contracts, and eui1227 capability metadata."
                 .into(),
         ),
         mime_type: Some("application/json".into()),
@@ -66,6 +80,10 @@ pub(super) fn blueprint_nodes_catalog_value() -> Value {
 }
 
 pub(super) fn ui_widgets_catalog_value() -> Value {
+    cell_editor_host::automation::agent_discovery::ui_widgets_catalog_compact_value()
+}
+
+pub(super) fn ui_widgets_catalog_full_value() -> Value {
     cell_editor_host::automation::agent_discovery::ui_widgets_catalog_value()
 }
 
@@ -707,7 +725,8 @@ pub(super) fn is_static_resource(uri: &str) -> bool {
             | CATALOG_MATH_FUNCTIONS_URI
             | CATALOG_BLUEPRINT_NODES_URI
             | CATALOG_UI_WIDGETS_URI
-    )
+            | CATALOG_UI_WIDGETS_FULL_URI
+    ) || uri.starts_with(CATALOG_UI_WIDGETS_PREFIX)
 }
 
 pub(super) fn static_resource_specs() -> Vec<McpResourceSpec> {
@@ -716,6 +735,7 @@ pub(super) fn static_resource_specs() -> Vec<McpResourceSpec> {
         math_functions_catalog_resource_spec(),
         blueprint_nodes_catalog_resource_spec(),
         ui_widgets_catalog_resource_spec(),
+        ui_widgets_catalog_full_resource_spec(),
     ]
 }
 
@@ -725,6 +745,10 @@ pub(super) fn read_static_resource(uri: &str) -> Option<Value> {
         CATALOG_MATH_FUNCTIONS_URI => Some(math_functions_catalog_value()),
         CATALOG_BLUEPRINT_NODES_URI => Some(blueprint_nodes_catalog_value()),
         CATALOG_UI_WIDGETS_URI => Some(ui_widgets_catalog_value()),
-        _ => None,
+        CATALOG_UI_WIDGETS_FULL_URI => Some(ui_widgets_catalog_full_value()),
+        _ => uri
+            .strip_prefix(CATALOG_UI_WIDGETS_PREFIX)
+            .filter(|tag| !tag.is_empty())
+            .and_then(cell_editor_host::automation::agent_discovery::ui_widget_detail_value),
     }
 }

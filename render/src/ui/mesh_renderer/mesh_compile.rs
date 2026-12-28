@@ -32,7 +32,7 @@ pub struct EarlyZStats {
     pub border_beam_count: u32,
     pub fully_clipped_opaque_quads: u32,
     /// True when the GPU frame actually executes the 2-pass `Depth24Plus` Early-Z pipeline
-    /// (false when segmented effects, retained-layer blit, grid, or external images take over).
+    /// (false when segmented effects, retained-layer blit, or grid take over).
     pub gpu_early_z_active: bool,
 }
 

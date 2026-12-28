@@ -394,6 +394,8 @@ impl UiMeshRenderer {
             uploaded_indices: Vec::new(),
             primitive_ranges: Vec::new(),
             draw_ranges: Vec::new(),
+            transparent_draw_ranges: Vec::new(),
+            transparent_draw_images: Vec::new(),
             live_draw_mask: Vec::new(),
             paint_range_count: 0,
             mesh_upload_bytes: 0,
@@ -1020,6 +1022,8 @@ impl UiMeshRenderer {
             self.mesh_content_revision = self.mesh_content_revision.wrapping_add(1);
             self.primitive_ranges.clear();
             self.draw_ranges.clear();
+            self.transparent_draw_ranges.clear();
+            self.transparent_draw_images.clear();
             self.live_draw_mask.clear();
             self.filter_layers.clear();
             self.backdrop_requests.clear();
@@ -1089,6 +1093,8 @@ impl UiMeshRenderer {
 
             let old_images = std::mem::take(&mut self.draw_images);
             let old_ranges = std::mem::take(&mut self.draw_ranges);
+            let old_transparent_images = std::mem::take(&mut self.transparent_draw_images);
+            let old_transparent_ranges = std::mem::take(&mut self.transparent_draw_ranges);
             let old_live_mask = std::mem::take(&mut self.live_draw_mask);
             self.resource_error = None;
             self.prepare_image_batches(
@@ -1096,11 +1102,14 @@ impl UiMeshRenderer {
                 combined_images.as_ref(),
                 vertices,
                 indices,
+                &compiled.transparent_indices,
                 &compiled.live_index_ranges,
             );
             if let Some(error) = self.resource_error {
                 self.draw_images = old_images;
                 self.draw_ranges = old_ranges;
+                self.transparent_draw_images = old_transparent_images;
+                self.transparent_draw_ranges = old_transparent_ranges;
                 self.live_draw_mask = old_live_mask;
                 return Err(error);
             }
@@ -1154,6 +1163,8 @@ impl UiMeshRenderer {
                 Err(error) => {
                     self.draw_images = old_images;
                     self.draw_ranges = old_ranges;
+                    self.transparent_draw_images = old_transparent_images;
+                    self.transparent_draw_ranges = old_transparent_ranges;
                     self.live_draw_mask = old_live_mask;
                     return Err(error);
                 }

@@ -656,7 +656,19 @@ pub fn is_allowed_ui_widget_property(widget_tag: &str, prop_key: &str) -> bool {
     if matches!(prop_key, "name" | "text" | "visible") {
         return true;
     }
+    if matches!(
+        prop_key,
+        "attribute.surface"
+            | "attribute.effect"
+            | "attribute.class"
+            | "attribute.concentric-padding"
+    ) {
+        return true;
+    }
     if widget_tag == "Label" && prop_key == "attribute.format" {
+        return true;
+    }
+    if widget_tag == "MathFormula" && prop_key == "attribute.tex" {
         return true;
     }
     if !prop_key.starts_with("attribute.") {

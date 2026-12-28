@@ -271,11 +271,18 @@ impl UiTreeNode {
             Some(Value::Bool(b)) => Some(b),
             Some(_) => return Err(invalid("UI tree node `visible` must be a boolean")),
         };
-        let properties = match obj.remove("properties") {
+        let mut properties = match obj.remove("properties") {
             None | Some(Value::Null) => BTreeMap::new(),
             Some(Value::Object(map)) => map.into_iter().collect(),
             Some(_) => return Err(invalid("UI tree node `properties` must be an object")),
         };
+        for top_key in ["surface", "effect", "concentric-padding", "style.classes", "class", "classes"] {
+            if let Some(val) = obj.remove(top_key)
+                && !val.is_null()
+            {
+                properties.entry(top_key.to_owned()).or_insert(val);
+            }
+        }
         let slot = obj.remove("slot").filter(|v| !v.is_null());
         let bindings = match obj.remove("bindings") {
             None | Some(Value::Null) => Vec::new(),
@@ -1139,6 +1146,75 @@ fn normalize_ui_semantic_command_value(cmd_val: &mut Value) -> Result<(), Bridge
     Ok(())
 }
 
+/// Normalize declarative eui1227 shorthand keys in `ui.apply_tree` properties into
+/// the canonical semantic property keys persisted by `ui.property_set`.
+/// Compress `aliases` from full `SemanticRef` JSON objects into bare `"uinode:<uuid>"`
+/// strings for `response_mode: "minimal"` (typically cuts ~80 KB -> < 6 KB on 100+ nodes).
+fn compact_aliases_for_minimal(aliases: &Map<String, Value>) -> Map<String, Value> {
+    aliases
+        .iter()
+        .map(|(k, v)| {
+            let bare = v
+                .get("id")
+                .and_then(Value::as_str)
+                .map(|id| {
+                    if id.contains(':') {
+                        id.to_owned()
+                    } else {
+                        format!("uinode:{id}")
+                    }
+                })
+                .unwrap_or_else(|| v.to_string());
+            (k.clone(), Value::String(bare))
+        })
+        .collect()
+}
+
+fn normalize_ui_tree_property(
+    widget_tag: &str,
+    raw_key: &str,
+    raw_val: &Value,
+) -> Result<(String, Value), BridgeError> {
+    match raw_key {
+        "surface" | "attribute.surface" => Ok(("attribute.surface".to_owned(), raw_val.clone())),
+        "effect" | "attribute.effect" => Ok(("attribute.effect".to_owned(), raw_val.clone())),
+        "concentric-padding" | "attribute.concentric-padding" => {
+            Ok(("attribute.concentric-padding".to_owned(), raw_val.clone()))
+        }
+        "style.classes" | "class" | "classes" | "attribute.class" | "attribute.classes" => {
+            let class_str = match raw_val {
+                Value::String(s) => s.trim().to_owned(),
+                Value::Array(items) => {
+                    let mut parts = Vec::with_capacity(items.len());
+                    for item in items {
+                        let s = item.as_str().ok_or_else(|| {
+                            invalid(format!(
+                                "`{raw_key}` array items must be strings"
+                            ))
+                        })?;
+                        let trimmed = s.trim();
+                        if !trimmed.is_empty() {
+                            parts.push(trimmed);
+                        }
+                    }
+                    parts.join(" ")
+                }
+                Value::Null => String::new(),
+                _ => {
+                    return Err(invalid(format!(
+                        "`{raw_key}` must be a string or array of strings"
+                    )));
+                }
+            };
+            Ok(("attribute.class".to_owned(), Value::String(class_str)))
+        }
+        "attribute.tex" if widget_tag == "MathFormula" => {
+            Ok(("text".to_owned(), raw_val.clone()))
+        }
+        _ => Ok((raw_key.to_owned(), raw_val.clone())),
+    }
+}
+
 fn property_value_to_semantic(key: &str, value: &Value) -> Result<SemanticValue, BridgeError> {
     if key.trim().is_empty() {
         return Err(invalid("property name must not be empty"));
@@ -1320,18 +1396,49 @@ async fn execute_ui_apply_tree(
         }
 
         let (cmd_id, req_id) = next_ids();
-        let (result, next_baseline) = match run_semantic_step_with_ids(
+        let step_result = run_semantic_step_with_ids(
             &session,
             request.asset,
             baseline,
             item.parent.clone(),
             operation,
-            args,
+            args.clone(),
             cmd_id,
             req_id,
         )
-        .await
-        {
+        .await;
+        let step_result = match step_result {
+            Err(err)
+                if item.replace
+                    && request.replace_root
+                    && err.message.contains("duplicate name") =>
+            {
+                let mut retry_args = args;
+                if let Some(base_name) = author_name.as_deref() {
+                    let disambiguated = format!("{base_name}_r{}", baseline.document_revision());
+                    retry_args.insert(
+                        semantic_name("ui.name")?,
+                        SemanticValue::Text(disambiguated),
+                    );
+                } else {
+                    retry_args.remove(&semantic_name("ui.name")?);
+                }
+                let (retry_cmd_id, retry_req_id) = next_ids();
+                run_semantic_step_with_ids(
+                    &session,
+                    request.asset,
+                    baseline,
+                    item.parent.clone(),
+                    operation,
+                    retry_args,
+                    retry_cmd_id,
+                    retry_req_id,
+                )
+                .await
+            }
+            other => other,
+        };
+        let (result, next_baseline) = match step_result {
             Ok(pair) => pair,
             Err(err) => {
                 let note = rollback_ui_tree(&session, baseline, applied_steps, &mut project_rev).await;
@@ -1400,16 +1507,20 @@ async fn execute_ui_apply_tree(
         } else {
             None
         };
-        for (prop_key, prop_val) in &item.node.properties {
+        for (raw_prop_key, raw_prop_val) in &item.node.properties {
+            let (prop_key_owned, prop_val_owned) =
+                normalize_ui_tree_property(&item.node.widget, raw_prop_key, raw_prop_val)?;
+            let prop_key = prop_key_owned.as_str();
+            let prop_val = &prop_val_owned;
             if !cell_editor_host::automation::agent_discovery::is_allowed_ui_widget_property(
                 &item.node.widget,
                 prop_key,
             ) {
                 ignored.push(IgnoredWriteNotice {
                     step_index,
-                    field: prop_key.clone(),
+                    field: raw_prop_key.clone(),
                     reason: "unknown_field".into(),
-                    requested: Some(prop_val.clone()),
+                    requested: Some(raw_prop_val.clone()),
                     applied: None,
                 });
                 continue;
@@ -1419,20 +1530,20 @@ async fn execute_ui_apply_tree(
             {
                 ignored.push(IgnoredWriteNotice {
                     step_index,
-                    field: prop_key.clone(),
+                    field: prop_key.to_owned(),
                     reason: "clamped_to_range".into(),
                     requested: Some(json!(requested_num)),
                     applied: Some(json!(clamped_num)),
                 });
                 pending_edits.push((
                     created_ref.clone(),
-                    prop_key.clone(),
+                    prop_key.to_owned(),
                     SemanticValue::Text(clamped_num.to_string()),
                 ));
                 continue;
             }
             let sv = property_value_to_semantic(prop_key, prop_val)?;
-            pending_edits.push((created_ref.clone(), prop_key.clone(), sv));
+            pending_edits.push((created_ref.clone(), prop_key.to_owned(), sv));
         }
 
         for binding_val in item.node.bindings {
@@ -1635,7 +1746,7 @@ async fn execute_ui_apply_tree(
             "root_ref": root_created_ref.unwrap_or_else(|| parent_ref.clone()),
             "node_count": created_widgets,
             "modified_ids": modified_ids,
-            "aliases": aliases,
+            "aliases": compact_aliases_for_minimal(&aliases),
             "replace_root": request.replace_root,
             "stylesheet_applied": stylesheet_applied,
             "validation": {
@@ -4570,4 +4681,54 @@ async fn execute_local_history_step(
         });
     }
     Ok(response)
+}
+
+#[cfg(test)]
+mod v6_followup_tests {
+    use super::*;
+
+    #[test]
+    fn normalize_ui_tree_property_maps_eui1227_shorthands() {
+        let (k, v) = normalize_ui_tree_property("Frame", "surface", &json!("card; radius=12")).unwrap();
+        assert_eq!(k, "attribute.surface");
+        assert_eq!(v, json!("card; radius=12"));
+
+        let (k, v) = normalize_ui_tree_property("Frame", "effect", &json!("border-beam(#58a6ff, #bc8cff, 0.35)")).unwrap();
+        assert_eq!(k, "attribute.effect");
+        assert_eq!(v, json!("border-beam(#58a6ff, #bc8cff, 0.35)"));
+
+        let (k, v) = normalize_ui_tree_property("VBox", "style.classes", &json!(["card", "elevated"])).unwrap();
+        assert_eq!(k, "attribute.class");
+        assert_eq!(v, json!("card elevated"));
+
+        let (k, v) = normalize_ui_tree_property("MathFormula", "attribute.tex", &json!("x^2 + 1")).unwrap();
+        assert_eq!(k, "text");
+        assert_eq!(v, json!("x^2 + 1"));
+    }
+
+    #[test]
+    fn compact_aliases_for_minimal_shrinks_semantic_refs() {
+        let mut aliases = Map::new();
+        for i in 0..108 {
+            aliases.insert(
+                format!("node_{i}"),
+                json!({
+                    "schema_version": 1,
+                    "asset": {"id": "asset:11111111-1111-1111-1111-111111111111"},
+                    "kind": "ui.widget",
+                    "id": format!("00000000-0000-4000-8000-{i:012}"),
+                    "domain": "ui"
+                }),
+            );
+        }
+        let full_bytes = serde_json::to_vec(&aliases).unwrap().len();
+        let compact = compact_aliases_for_minimal(&aliases);
+        let compact_bytes = serde_json::to_vec(&compact).unwrap().len();
+        println!("aliases bytes: full={full_bytes} B -> minimal={compact_bytes} B");
+        assert!(compact_bytes * 2 < full_bytes, "expected >2x reduction even on minimal mock: {full_bytes} -> {compact_bytes}");
+        assert_eq!(
+            compact["node_0"],
+            json!("uinode:00000000-0000-4000-8000-000000000000")
+        );
+    }
 }

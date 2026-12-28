@@ -121,6 +121,7 @@ pub(crate) fn desktop_event_loop_builder() -> winit::event_loop::EventLoopBuilde
 /// Launch an EUI application in the shared native winit/wgpu host.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
+    crate::perf_trace::mark_process_start();
     let _ = env_logger::Builder::from_env(env_logger::Env::default())
         .format_timestamp_millis()
         .try_init();
@@ -224,11 +225,21 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                 }
                 WindowEvent::RedrawRequested => {
                     if scheduler.is_active() {
+                        if crate::perf_trace::autoplay_enabled() && state.step_perf_autoplay() {
+                            crate::perf_trace::finish_and_write();
+                            target.exit();
+                            return;
+                        }
                         state.begin_native_redraw();
                         state.advance_frame();
                     }
                     if scheduler.is_active() {
                         render_native_window(&mut state, &mut scheduler);
+                        if crate::perf_trace::autoplay_enabled()
+                            && !crate::perf_trace::autoplay_finished()
+                        {
+                            window.request_redraw();
+                        }
                     } else {
                         state.render_screenshot_offscreen();
                     }
@@ -331,12 +342,15 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
             }
             target.set_control_flow(application_work.preserve_queued_turn(flow));
         }
-        #[cfg(target_os = "macos")]
-        Event::LoopExiting => retire_native_menu(
-            &mut native_menu,
-            &mut native_menu_retired,
-            NativeMenuExitEvent::LoopExiting,
-        ),
+        Event::LoopExiting => {
+            crate::perf_trace::finish_and_write();
+            #[cfg(target_os = "macos")]
+            retire_native_menu(
+                &mut native_menu,
+                &mut native_menu_retired,
+                NativeMenuExitEvent::LoopExiting,
+            );
+        }
         _ => {}
     })?;
     Ok(())

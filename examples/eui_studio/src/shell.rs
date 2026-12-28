@@ -2925,6 +2925,155 @@ impl EuiApplication for EuiStudio {
         self.topbar_interactive_rects()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn perf_autoplay_step(
+        &mut self,
+        scenario: &str,
+        phase: eui_winit::PerfPhase,
+        phase_frame: usize,
+        logical_size: Vec2,
+    ) -> Vec<eui_winit::PerfAutoplayEvent> {
+        let mut events = Vec::new();
+        let center_of = |studio: &Self, id: &str, fallback: Vec2| {
+            studio
+                .widget_screen_bounds(id)
+                .map(|r| Vec2::new((r.min.x + r.max.x) * 0.5, (r.min.y + r.max.y) * 0.5))
+                .unwrap_or(fallback)
+        };
+        let stage_fallback = Vec2::new(logical_size.x * 0.55, logical_size.y * 0.5);
+
+        match scenario {
+            "S1_SurfaceHero" => {
+                if self.active_route != "labs/surface" {
+                    self.navigate_to_route("labs/surface");
+                }
+                if self.surface_state.stage_mode != crate::surface_lab::SurfaceStageMode::Hero {
+                    self.surface_state.stage_mode = crate::surface_lab::SurfaceStageMode::Hero;
+                    self.sync_surface_stage();
+                    self.declarative.apply_bindings();
+                }
+                if phase == eui_winit::PerfPhase::Sample && phase_frame >= 60 {
+                    let t = (phase_frame - 60) as f32 / 60.0;
+                    let c = center_of(self, "studio-surface-stage", stage_fallback);
+                    let pos = Vec2::new(
+                        c.x + (t * std::f32::consts::TAU * 2.0).sin() * 140.0,
+                        c.y + (t * std::f32::consts::TAU).cos() * 60.0,
+                    );
+                    events.push(eui_winit::PerfAutoplayEvent::cursor_move(pos));
+                }
+            }
+            "S2_SurfaceGallery" => {
+                if self.active_route != "labs/surface" {
+                    self.navigate_to_route("labs/surface");
+                }
+                if self.surface_state.stage_mode != crate::surface_lab::SurfaceStageMode::Gallery {
+                    self.surface_state.stage_mode = crate::surface_lab::SurfaceStageMode::Gallery;
+                    self.sync_surface_stage();
+                    self.declarative.apply_bindings();
+                }
+                if phase == eui_winit::PerfPhase::Sample {
+                    let t = phase_frame as f32 / 120.0;
+                    let c = center_of(self, "studio-surface-stage", stage_fallback);
+                    let pos = Vec2::new(
+                        c.x + (t * std::f32::consts::TAU * 2.0).sin() * 240.0,
+                        c.y + (t * std::f32::consts::TAU * 1.5).cos() * 120.0,
+                    );
+                    events.push(eui_winit::PerfAutoplayEvent::cursor_move(pos));
+                    if phase_frame % 30 == 15 {
+                        events.push(eui_winit::PerfAutoplayEvent::scroll(-24.0));
+                    }
+                    if phase_frame == 90 {
+                        events.push(eui_winit::PerfAutoplayEvent::left_down(pos));
+                        events.push(eui_winit::PerfAutoplayEvent::left_up(pos));
+                    }
+                }
+            }
+            "S3_Controls" => {
+                if phase == eui_winit::PerfPhase::Warmup || phase_frame < 60 {
+                    if self.active_route != "data-entry/slider" {
+                        self.navigate_to_route("data-entry/slider");
+                    }
+                    if phase == eui_winit::PerfPhase::Sample {
+                        let base = Vec2::new(logical_size.x * 0.42, 310.0);
+                        let t = phase_frame as f32 / 60.0;
+                        let pos = Vec2::new(base.x + t * 220.0, base.y);
+                        if phase_frame == 0 {
+                            events.push(eui_winit::PerfAutoplayEvent::left_down(base));
+                        }
+                        events.push(eui_winit::PerfAutoplayEvent::cursor_move(pos));
+                        if phase_frame == 59 {
+                            events.push(eui_winit::PerfAutoplayEvent::left_up(pos));
+                        }
+                    }
+                } else if phase_frame < 100 {
+                    if self.active_route != "navigation/dropdown-menu" {
+                        self.navigate_to_route("navigation/dropdown-menu");
+                    }
+                    let dd = center_of(self, "demo-dropdown-click", Vec2::new(420.0, 290.0));
+                    if phase_frame == 61 {
+                        events.push(eui_winit::PerfAutoplayEvent::cursor_move(dd));
+                        events.push(eui_winit::PerfAutoplayEvent::left_down(dd));
+                        events.push(eui_winit::PerfAutoplayEvent::left_up(dd));
+                    } else if phase_frame > 62 {
+                        let step = (phase_frame - 62) as f32;
+                        events.push(eui_winit::PerfAutoplayEvent::cursor_move(Vec2::new(
+                            dd.x + 12.0,
+                            dd.y + 38.0 + (step % 4.0) * 28.0,
+                        )));
+                    }
+                } else {
+                    if self.active_route != "data-entry/switch" {
+                        self.navigate_to_route("data-entry/switch");
+                    }
+                    if phase_frame == 102 || phase_frame == 112 {
+                        let sw = Vec2::new(logical_size.x * 0.36, 355.0);
+                        events.push(eui_winit::PerfAutoplayEvent::cursor_move(sw));
+                        events.push(eui_winit::PerfAutoplayEvent::left_down(sw));
+                        events.push(eui_winit::PerfAutoplayEvent::left_up(sw));
+                    }
+                }
+            }
+            "S4_TextInput" => {
+                if self.active_route != "data-entry/text-input" {
+                    self.navigate_to_route("data-entry/text-input");
+                }
+                if phase == eui_winit::PerfPhase::Warmup && phase_frame == 0 {
+                    let target_len = std::env::var("EUI_PERF_TEXT_LEN")
+                        .ok()
+                        .and_then(|v| v.parse::<usize>().ok())
+                        .unwrap_or(10_000);
+                    let unit = "EUI Studio real-hardware text selection benchmark line.\n";
+                    let mut big = String::with_capacity(target_len + unit.len());
+                    while big.len() < target_len {
+                        big.push_str(unit);
+                    }
+                    big.truncate(target_len);
+                    self.declarative
+                        .view_model_mut()
+                        .insert("demo.input.notes".into(), UiValue::Text(big));
+                    self.declarative.apply_bindings();
+                }
+                if phase == eui_winit::PerfPhase::Sample {
+                    let start = Vec2::new(logical_size.x * 0.34, 420.0);
+                    let t = phase_frame as f32 / 120.0;
+                    let dx = (t * std::f32::consts::TAU * 2.0).sin().abs() * 260.0;
+                    let dy = t * 90.0;
+                    let pos = Vec2::new(start.x + dx, start.y + dy);
+                    if phase_frame == 0 {
+                        events.push(eui_winit::PerfAutoplayEvent::cursor_move(start));
+                        events.push(eui_winit::PerfAutoplayEvent::left_down(start));
+                    }
+                    events.push(eui_winit::PerfAutoplayEvent::cursor_move(pos));
+                    if phase_frame == 119 {
+                        events.push(eui_winit::PerfAutoplayEvent::left_up(pos));
+                    }
+                }
+            }
+            _ => {}
+        }
+        events
+    }
+
     fn process_input(&mut self, input: &InputFrame, _size: Vec2) {
         self.process_ui_input(input.ui());
     }

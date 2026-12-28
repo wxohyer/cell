@@ -163,6 +163,22 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         self.last_frame_seconds = frame_time_seconds();
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn step_perf_autoplay(&mut self) -> bool {
+        let Some((scenario, phase, phase_frame)) = crate::perf_trace::next_autoplay_step() else {
+            return crate::perf_trace::autoplay_finished();
+        };
+        let events =
+            self.app
+                .perf_autoplay_step(scenario, phase, phase_frame, self.logical_size);
+        let scale = self.window.scale_factor();
+        for ev in events {
+            let win_ev = ev.into_window_event(scale);
+            self.collect_input(&win_ev);
+        }
+        false
+    }
+
     pub(crate) fn advance_frame(&mut self) {
         log::debug!(target: "cell_host_trace", "window={:?} advance_frame pending_input={}", self.window.id(), self.input.pending_ui_event_count());
         let now = frame_time_seconds();
@@ -229,7 +245,13 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         for completion in self.clipboard.take_completions() {
             self.app.complete_clipboard(completion);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        let perf_input_t0 = crate::perf_trace::enabled().then(Instant::now);
         self.app.process_input(input, self.logical_size);
+        #[cfg(not(target_arch = "wasm32"))]
+        let perf_input_ms = perf_input_t0
+            .map(|t| t.elapsed().as_secs_f64() * 1000.0)
+            .unwrap_or(0.0);
         if let Some(text) = self.app.take_clipboard_text() {
             let request = self
                 .app
@@ -299,7 +321,13 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         let ime = frame.ime_position;
         let requests = frame.clipboard_requests.clone();
         let animations_active = frame.animations_active;
+        #[cfg(not(target_arch = "wasm32"))]
+        let perf_pf_t0 = crate::perf_trace::enabled().then(Instant::now);
         let output = self.app.process_frame(frame, self.logical_size);
+        #[cfg(not(target_arch = "wasm32"))]
+        let perf_pf_ms = perf_pf_t0
+            .map(|t| t.elapsed().as_secs_f64() * 1000.0)
+            .unwrap_or(0.0);
         if let Some(error) = self.take_font_error(Some(input)) {
             self.reject_font_candidate(error);
             return;
@@ -350,13 +378,31 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             .context
             .device_resources()
             .has_pending_frames();
-        match self.renderer.prepare_frame_with_overlay(
+        #[cfg(not(target_arch = "wasm32"))]
+        let perf_pack_t0 = crate::perf_trace::enabled().then(Instant::now);
+        let prepare_res = self.renderer.prepare_frame_with_overlay(
             &self.bootstrap.context,
             &self.app.runtime().font_atlas(),
             &self.app.runtime().image_atlas(),
             mesh,
             overlay,
-        ) {
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::perf_trace::enabled() {
+            let perf_pack_ms = perf_pack_t0
+                .map(|t| t.elapsed().as_secs_f64() * 1000.0)
+                .unwrap_or(0.0);
+            crate::perf_trace::record_ui_stage(
+                perf_input_ms,
+                ui_timings.layout.as_secs_f64() * 1000.0,
+                ui_timings.interaction.as_secs_f64() * 1000.0,
+                ui_timings.mesh.as_secs_f64() * 1000.0,
+                perf_pf_ms,
+                perf_pack_ms,
+                output.mesh_changed,
+            );
+        }
+        match prepare_res {
             Ok(()) => {
                 self.has_uploaded_mesh = true;
                 if mesh.is_some() {

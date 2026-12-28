@@ -711,6 +711,19 @@ pub trait EuiApplication: 'static {
         self.runtime_mut().update_with_input(size, input)
     }
 
+    /// Optional automated performance scenario hook invoked when `EUI_PERF_AUTOPLAY=1`.
+    /// Returns synthetic pointer/scroll events to feed through the real host input pipeline.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn perf_autoplay_step(
+        &mut self,
+        _scenario: &str,
+        _phase: crate::PerfPhase,
+        _phase_frame: usize,
+        _logical_size: Vec2,
+    ) -> Vec<crate::PerfAutoplayEvent> {
+        Vec::new()
+    }
+
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput;
 }
 

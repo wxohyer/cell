@@ -928,6 +928,21 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             ui: self.renderer.current_frame_stats(false),
             resources: resource_budget.stats(),
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        if window_presented && crate::perf_trace::enabled() {
+            let enc_submit_ms = (after_submit - encode_start).max(0.0) * 1_000.0;
+            let enc_submit_ms = if enc_submit_ms > 0.0 {
+                enc_submit_ms
+            } else {
+                stats.cpu_frame_ms
+            };
+            crate::perf_trace::record_presented_frame(
+                stats.frame_interval_ms,
+                stats.cpu_frame_ms,
+                enc_submit_ms,
+                &stats,
+            );
+        }
         if window_presented && log::log_enabled!(target: "cell_ui_surface", log::Level::Debug) {
             log::debug!(target: "cell_ui_surface",
                 "present mono_ms={:.3} interval_ms={:.3} cpu_ms={:.3} mesh_upload={} atlas_upload={}",

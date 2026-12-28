@@ -131,7 +131,9 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         };
         let optional = U::optional_gpu_features();
         #[cfg(not(target_arch = "wasm32"))]
-        let optional = if std::env::var_os("CELL_GPU_TIMING").is_some() {
+        let optional = if std::env::var_os("CELL_GPU_TIMING").is_some()
+            || crate::perf_trace::enabled()
+        {
             optional | wgpu::Features::TIMESTAMP_QUERY
         } else {
             optional
@@ -174,6 +176,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             .context
             .device()
             .push_error_scope(wgpu::ErrorFilter::Validation);
+        #[cfg(not(target_arch = "wasm32"))]
+        let pso_init_start = crate::perf_trace::enabled().then(std::time::Instant::now);
         let mut renderer = match UiMeshRenderer::try_new_with_format(
             &bootstrap.context,
             bootstrap.config.format,
@@ -181,6 +185,50 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             Ok(renderer) => renderer,
             Err(error) => return Err((error.into(), app)),
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        let pso_init_ms = pso_init_start
+            .map(|s| s.elapsed().as_secs_f64() * 1000.0)
+            .unwrap_or(0.0);
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::perf_trace::enabled() {
+            let info = &bootstrap.adapter_info;
+            let (pipeline_cache_status, pipeline_cache_hit) = bootstrap
+                .context
+                .persistent_pipeline_cache()
+                .map(|c| {
+                    let st = c.load_status();
+                    (
+                        format!("{st:?}"),
+                        matches!(st, render::core::pipeline_cache::CacheLoadStatus::Hit),
+                    )
+                })
+                .unwrap_or_else(|| ("Unavailable".to_owned(), false));
+            let gpu_ts_supported = bootstrap
+                .context
+                .device()
+                .features()
+                .contains(wgpu::Features::TIMESTAMP_QUERY);
+            let refresh_rate_hz = window
+                .current_monitor()
+                .and_then(|m| m.refresh_rate_millihertz())
+                .map(|mh| f64::from(mh) / 1000.0);
+            crate::perf_trace::record_env(crate::perf_trace::PerfEnvInfo {
+                adapter_name: info.name.clone(),
+                backend: format!("{:?}", info.backend),
+                driver: info.driver.clone(),
+                driver_info: info.driver_info.clone(),
+                logical_size: [logical_size.x, logical_size.y],
+                physical_size: [physical_size.width, physical_size.height],
+                scale_factor: scale,
+                refresh_rate_hz,
+                cold_start_ms: 0.0,
+                pso_init_ms,
+                pipeline_cache_status,
+                pipeline_cache_hit,
+                gpu_timestamps_feature_supported: gpu_ts_supported,
+                gpu_timestamps: false,
+            });
+        }
         renderer.update_viewport(
             &bootstrap.context,
             logical_size.x.round() as u32,

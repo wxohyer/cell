@@ -29,6 +29,8 @@ mod native_loop;
 mod native_menu;
 mod platform;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod perf_trace;
+#[cfg(not(target_arch = "wasm32"))]
 mod startup_visibility;
 mod surface_graph;
 mod surface_settling;
@@ -50,6 +52,8 @@ pub use app::{HostScreenshotPixels, HostScreenshotRequest, NativeHostWindow};
 pub use devtools_host::{DevToolsConfig, DevToolsTransport};
 #[cfg(not(target_arch = "wasm32"))]
 pub use native_loop::{run_app, run_multi_window_app};
+#[cfg(not(target_arch = "wasm32"))]
+pub use perf_trace::{PerfAutoplayEvent, PerfPhase};
 pub use platform::{
     AccessibilitySupport, AuxiliaryWindowSupport, MenuPresentation, PlatformCapabilities,
     PlatformKind, TitleBarPresentation,

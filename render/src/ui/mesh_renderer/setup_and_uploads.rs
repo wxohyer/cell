@@ -137,6 +137,13 @@ impl UiMeshRenderer {
             crate::ui::surface::SurfacePipeline::new_with_cache(device, format, pipeline_cache);
         let border_beam_pipeline =
             crate::ui::surface::BorderBeamPipeline::new_with_cache(device, format, pipeline_cache);
+        let glyph_pipeline = crate::ui::glyph_pipeline::GlyphPipeline::new_with_cache(
+            device,
+            format,
+            &uniform_layout,
+            &glyph_layout,
+            pipeline_cache,
+        );
         let _ = ctx.persist_pipeline_cache();
 
         let wireframe_supported = ctx
@@ -323,6 +330,7 @@ impl UiMeshRenderer {
             extra_surface_pipelines: HashMap::new(),
             offscreen_surface_pipelines: HashMap::new(),
             offscreen_border_beam_pipelines: HashMap::new(),
+            offscreen_glyph_pipelines: HashMap::new(),
             mipmap_generator: MipmapGenerator::new(device),
             debug_wireframe: None,
             debug_overlay: None,
@@ -350,6 +358,10 @@ impl UiMeshRenderer {
             border_beam_pipeline,
             border_beam_instances: Vec::new(),
             border_beam_depths: Vec::new(),
+            glyph_pipeline,
+            glyph_instances: Vec::new(),
+            glyph_clips: Vec::new(),
+            glyph_depths: Vec::new(),
             painter_steps: Vec::new(),
             transparent_painter_steps: Vec::new(),
             opaque_vertex_buffer: None,
@@ -1017,6 +1029,9 @@ impl UiMeshRenderer {
             self.surface_depths.clear();
             self.border_beam_instances.clear();
             self.border_beam_depths.clear();
+            self.glyph_instances.clear();
+            self.glyph_clips.clear();
+            self.glyph_depths.clear();
             self.num_opaque_indices = 0;
             self.num_transparent_indices = 0;
             self.early_z_stats = mesh_compile::EarlyZStats::default();
@@ -1098,6 +1113,9 @@ impl UiMeshRenderer {
                 || compiled.surface_depths != self.surface_depths
                 || compiled.border_beam_instances != self.border_beam_instances
                 || compiled.border_beam_depths != self.border_beam_depths
+                || compiled.glyph_instances != self.glyph_instances
+                || compiled.glyph_clips != self.glyph_clips
+                || compiled.glyph_depths != self.glyph_depths
                 || compiled.painter_steps != self.painter_steps
                 || compiled.transparent_painter_steps != self.transparent_painter_steps;
             if *vertices == self.uploaded_vertices
@@ -1278,6 +1296,13 @@ impl UiMeshRenderer {
             self.border_beam_depths.clear();
             self.border_beam_depths
                 .extend_from_slice(&compiled.border_beam_depths);
+            self.glyph_instances.clear();
+            self.glyph_instances
+                .extend_from_slice(&compiled.glyph_instances);
+            self.glyph_clips.clear();
+            self.glyph_clips.extend_from_slice(&compiled.glyph_clips);
+            self.glyph_depths.clear();
+            self.glyph_depths.extend_from_slice(&compiled.glyph_depths);
 
             let device = ctx.device();
             let surface_upload_bytes = self.surface_pipeline.upload_instances_staged(
@@ -1294,6 +1319,14 @@ impl UiMeshRenderer {
                 &mut encoder,
                 &self.border_beam_instances,
                 &self.border_beam_depths,
+            );
+            let glyph_upload_bytes = self.glyph_pipeline.upload_instances_staged(
+                device,
+                &mut self.staging_belt,
+                &mut encoder,
+                &self.glyph_instances,
+                &self.glyph_clips,
+                &self.glyph_depths,
             );
 
             // Upload Pass 1 Opaque & Pass 2 Transparent Early-Z buffers via shared StagingBelt (grow-only, zero per-frame realloc).
@@ -1377,7 +1410,9 @@ impl UiMeshRenderer {
             self.transparent_painter_steps
                 .extend_from_slice(&compiled.transparent_painter_steps);
             self.early_z_stats = compiled.early_z_stats;
-            let surface_upload_bytes = surface_upload_bytes.saturating_add(beam_upload_bytes);
+            let surface_upload_bytes = surface_upload_bytes
+                .saturating_add(beam_upload_bytes)
+                .saturating_add(glyph_upload_bytes);
             self.paint_range_count = compiled.paint_range_count;
             self.mesh_upload_bytes = vertex_upload_bytes
                 .saturating_add(index_upload_bytes)

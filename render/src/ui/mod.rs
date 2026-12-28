@@ -1,6 +1,7 @@
 pub mod backdrop;
 pub mod blur;
 pub mod external_image;
+pub mod glyph_pipeline;
 pub mod grid;
 pub mod mesh_renderer;
 pub mod post_process;

@@ -451,7 +451,8 @@ impl UiMeshRenderer {
                 DrawImage::External(id) => self.pin_image_target(*id, pins)?,
             }
         }
-        let buffers = if mesh.indices.is_empty() {
+        let has_glyphs = !mesh.glyph_instances.is_empty();
+        let buffers = if mesh.indices.is_empty() && !has_glyphs {
             pins.retain_resource(target_lease)?;
             None
         } else {
@@ -466,22 +467,34 @@ impl UiMeshRenderer {
                 ResourceClass::PipelineAuxiliary,
                 std::mem::size_of_val(&viewport) as u64,
             )?;
-            let vertex_lease = self.scope.allocate(
-                ResourceClass::Geometry,
-                std::mem::size_of_val(mesh.vertices.as_slice()) as u64,
-            )?;
-            let index_lease = self.scope.allocate(
-                ResourceClass::Geometry,
-                std::mem::size_of_val(mesh.indices.as_slice()) as u64,
-            )?;
+            let vertex_lease = if !mesh.vertices.is_empty() {
+                Some(self.scope.allocate(
+                    ResourceClass::Geometry,
+                    std::mem::size_of_val(mesh.vertices.as_slice()) as u64,
+                )?)
+            } else {
+                None
+            };
+            let index_lease = if !mesh.indices.is_empty() {
+                Some(self.scope.allocate(
+                    ResourceClass::Geometry,
+                    std::mem::size_of_val(mesh.indices.as_slice()) as u64,
+                )?)
+            } else {
+                None
+            };
             pins.retain_resources(&[
                 target_lease,
                 &self.glyph_allocation,
                 &self.image_allocation,
                 &uniform_lease,
-                &vertex_lease,
-                &index_lease,
             ])?;
+            if let Some(lease) = &vertex_lease {
+                pins.retain_resource(lease)?;
+            }
+            if let Some(lease) = &index_lease {
+                pins.retain_resource(lease)?;
+            }
             let device = ctx.device();
             let owned_effect_view = if mesh.effect_params.is_empty() {
                 None
@@ -551,17 +564,22 @@ impl UiMeshRenderer {
                     },
                 ],
             });
-            let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("render.ui.surface.vertices"),
-                contents: bytemuck::cast_slice(&mesh.vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-            let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("render.ui.surface.indices"),
-                contents: bytemuck::cast_slice(&mesh.indices),
-                usage: wgpu::BufferUsages::INDEX,
-            });
-            Some((binding, vertices, indices))
+            let geom_buffers = if !mesh.indices.is_empty() {
+                let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("render.ui.surface.vertices"),
+                    contents: bytemuck::cast_slice(&mesh.vertices),
+                    usage: wgpu::BufferUsages::VERTEX,
+                });
+                let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("render.ui.surface.indices"),
+                    contents: bytemuck::cast_slice(&mesh.indices),
+                    usage: wgpu::BufferUsages::INDEX,
+                });
+                Some((vertices, indices))
+            } else {
+                None
+            };
+            Some((binding, geom_buffers))
         };
         let target_format = target.format();
         if target_format != self.target_format
@@ -653,8 +671,34 @@ impl UiMeshRenderer {
         } else {
             None
         };
+        if has_glyphs {
+            let offscreen_glyph = self
+                .offscreen_glyph_pipelines
+                .entry(target_format)
+                .or_insert_with(|| {
+                    crate::ui::glyph_pipeline::GlyphPipeline::new_with_cache(
+                        ctx.device(),
+                        target_format,
+                        &self.uniform_layout,
+                        &self.glyph_layout,
+                        ctx.pipeline_cache(),
+                    )
+                });
+            offscreen_glyph.upload_instances(
+                ctx.device(),
+                ctx.queue(),
+                &mesh.glyph_instances,
+                &mesh.glyph_clips,
+                &mesh.glyph_depths,
+            );
+        }
         let offscreen_beam = if has_beams {
             self.offscreen_border_beam_pipelines.get(&target_format)
+        } else {
+            None
+        };
+        let offscreen_glyph = if has_glyphs {
+            self.offscreen_glyph_pipelines.get(&target_format)
         } else {
             None
         };
@@ -674,7 +718,7 @@ impl UiMeshRenderer {
             });
             let draw_geometry_slice =
                 |pass: &mut wgpu::RenderPass<'_>, slice_start: u32, slice_end: u32| {
-                    let Some((binding, vertices, indices)) = &buffers else {
+                    let Some((binding, Some((vertices, indices)))) = &buffers else {
                         return;
                     };
                     if slice_start >= slice_end {
@@ -714,7 +758,7 @@ impl UiMeshRenderer {
                         pass.draw_indexed(lo..hi, 0, 0..1);
                     }
                 };
-            if !has_surfaces && !has_beams {
+            if !has_surfaces && !has_beams && !has_glyphs {
                 if !mesh.indices.is_empty() {
                     draw_geometry_slice(&mut pass, 0, mesh.indices.len() as u32);
                 }
@@ -735,6 +779,20 @@ impl UiMeshRenderer {
                             if start < end {
                                 if let Some(bp) = offscreen_beam {
                                     bp.draw_range(&mut pass, start..end);
+                                }
+                            }
+                        }
+                        super::mesh_compile::CompiledPainterStep::Glyph { start, end } => {
+                            if start < end {
+                                if let (Some(gp), Some((binding, _))) =
+                                    (offscreen_glyph, &buffers)
+                                {
+                                    gp.draw_range(
+                                        &mut pass,
+                                        binding,
+                                        &self.glyph_bind_group,
+                                        start..end,
+                                    );
                                 }
                             }
                         }

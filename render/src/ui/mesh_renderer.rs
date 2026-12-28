@@ -127,26 +127,6 @@ impl GpuVertex {
         }
     }
 
-    fn textured(
-        pos: Vec2,
-        color: Color32,
-        uv: Vec2,
-        clip_min: Vec2,
-        clip_max: Vec2,
-        clip_radius: f32,
-    ) -> Self {
-        Self {
-            position: [pos.x, pos.y],
-            color: linear_gpu_color(color),
-            uv: [uv.x, uv.y],
-            mode: 1.0,
-            clip_min: [clip_min.x, clip_min.y],
-            clip_max: [clip_max.x, clip_max.y],
-            data: [0.0; 4],
-            clip_radius,
-            depth: 0.5,
-        }
-    }
 }
 
 /// `Color32` is the authored/UI semantic representation and stores sRGB bytes.
@@ -720,6 +700,7 @@ pub struct UiMeshRenderer {
     extra_surface_pipelines: HashMap<TextureFormat, (wgpu::RenderPipeline, wgpu::RenderPipeline)>,
     offscreen_surface_pipelines: HashMap<TextureFormat, crate::ui::surface::SurfacePipeline>,
     offscreen_border_beam_pipelines: HashMap<TextureFormat, crate::ui::surface::BorderBeamPipeline>,
+    offscreen_glyph_pipelines: HashMap<TextureFormat, crate::ui::glyph_pipeline::GlyphPipeline>,
     mipmap_generator: MipmapGenerator,
     debug_wireframe: Option<WireframeResources>,
     debug_overlay: Option<OverlayResources>,
@@ -747,6 +728,10 @@ pub struct UiMeshRenderer {
     border_beam_pipeline: crate::ui::surface::BorderBeamPipeline,
     border_beam_instances: Vec<cell_graphics::BorderBeamInstance>,
     border_beam_depths: Vec<f32>,
+    glyph_pipeline: crate::ui::glyph_pipeline::GlyphPipeline,
+    glyph_instances: Vec<cell_graphics::GlyphInstanceCompact>,
+    glyph_clips: Vec<cell_graphics::GlyphClipRect>,
+    glyph_depths: Vec<f32>,
     painter_steps: Vec<mesh_compile::CompiledPainterStep>,
     transparent_painter_steps: Vec<mesh_compile::CompiledPainterStep>,
     opaque_vertex_buffer: Option<Buffer>,

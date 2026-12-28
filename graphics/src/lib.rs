@@ -18,11 +18,19 @@ pub use paint::{
 
 pub mod paint_image;
 pub mod post_process;
+pub mod glyph_gpu;
 pub mod surface_gpu;
 pub mod svg;
 pub mod vector_cache;
 pub use post_process::{
     UiLiquifyBrush, UiLiquifyBulgeBrush, UiLiquifyEffect, UiPostProcessEffect, UiPostProcessStack,
+};
+pub use glyph_gpu::{
+    DEFAULT_GLYPH_GAMMA_EXP, GLYPH_GAMMA_SCALE, GLYPH_MODE_ALPHA8, GLYPH_MODE_MSDF,
+    GLYPH_MODE_SDF, GLYPH_PX_RANGE_SCALE, GlyphClipRect, GlyphInstanceCompact,
+    pack_glyph_clip_and_gamma, pack_glyph_color_rgba8, pack_glyph_sdf_params, pack_unorm16x2,
+    unpack_glyph_clip_and_gamma, unpack_glyph_color_rgba8, unpack_glyph_sdf_params,
+    unpack_unorm16x2,
 };
 pub use surface_gpu::{
     BorderBeamInstance, SurfaceDrawCmd, SurfaceDrawEntry, SurfaceGlobals, SurfaceInstance,

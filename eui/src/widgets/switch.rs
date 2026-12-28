@@ -1118,7 +1118,19 @@ impl SwitchStyle {
                 color: Color32::from_rgba_unmultiplied(0, 35, 11, 51),
             },
             content_font_size: 12.,
-            content_color: Color32::white(),
+            content_color: {
+                let a = palette.accent;
+                let lin = |c: u8| {
+                    let s = c as f32 / 255.0;
+                    if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+                };
+                let lum = 0.2126 * lin(a.r()) + 0.7152 * lin(a.g()) + 0.0722 * lin(a.b());
+                if lum > 0.35 {
+                    Color32::from_rgb(17, 24, 39)
+                } else {
+                    palette.on_accent
+                }
+            },
             content_margin: 9.,
             icon_size: 12.,
             content_gap: 3.,

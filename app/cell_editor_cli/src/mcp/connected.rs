@@ -351,6 +351,22 @@ impl McpBackend for ConnectedMcpBackend {
                 .map_err(|err| McpToolCallError::new("internal", err.to_string()))?;
             return Ok(("application/json".into(), text));
         }
+        if is_static_resource(uri) {
+            let detail = if let Some(tag) = uri.strip_prefix("cell://catalog/ui-widgets/") {
+                if tag.eq_ignore_ascii_case("surface") {
+                    format!(
+                        "UI widget `{tag}` is not a standalone registered widget tag. `surface` is a declarative attribute on containers/leaves (e.g. `Frame`, `Row`, `HBox`, `VBox`). Fetch `cell://catalog/ui-widgets` for valid tags and `capabilities.surface` examples."
+                    )
+                } else {
+                    format!(
+                        "unknown UI widget `{tag}` in catalog; fetch `cell://catalog/ui-widgets` to list valid widget tags and alternatives."
+                    )
+                }
+            } else {
+                format!("unknown static MCP resource `{uri}`")
+            };
+            return Err(McpToolCallError::new("not_found", detail));
+        }
         let instance = self.resolve_instance().map_err(bridge_to_mcp_error)?;
         let request = match uri {
             "cell://capabilities" => Request::Capabilities,

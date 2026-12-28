@@ -766,15 +766,36 @@ fn try_extract_opaque_solid_quad(
         min_y = min_y.min(v.position[1]);
         max_y = max_y.max(v.position[1]);
     }
+    if max_x <= min_x + 1e-4 || max_y <= min_y + 1e-4 {
+        return None;
+    }
+    let mut corner_mask: u8 = 0;
     for &vi in &uniq {
         let p = vertices[vi].position;
-        let on_x = (p[0] - min_x).abs() <= 1e-3 || (p[0] - max_x).abs() <= 1e-3;
-        let on_y = (p[1] - min_y).abs() <= 1e-3 || (p[1] - max_y).abs() <= 1e-3;
-        if !on_x || !on_y {
+        let is_min_x = (p[0] - min_x).abs() <= 1e-3;
+        let is_max_x = (p[0] - max_x).abs() <= 1e-3;
+        let is_min_y = (p[1] - min_y).abs() <= 1e-3;
+        let is_max_y = (p[1] - max_y).abs() <= 1e-3;
+        if !(is_min_x || is_max_x) || !(is_min_y || is_max_y) {
             return None;
         }
+        let bit = (u8::from(is_max_x)) | (u8::from(is_max_y) << 1);
+        corner_mask |= 1u8 << bit;
     }
-    if max_x <= min_x || max_y <= min_y {
+    // Require all 4 distinct rectangle corners to be present (rejects degenerate 0-width
+    // diagonal polyline cores that duplicate endpoints [from, from, to, to]).
+    if corner_mask != 0b1111 {
+        return None;
+    }
+    let tri_area = |ia: usize, ib: usize, ic: usize| -> f32 {
+        let a = vertices[ia].position;
+        let b = vertices[ib].position;
+        let c = vertices[ic].position;
+        0.5 * ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs()
+    };
+    let rect_area = (max_x - min_x) * (max_y - min_y);
+    let covered_area = tri_area(idx[0], idx[1], idx[2]) + tri_area(idx[3], idx[4], idx[5]);
+    if covered_area < rect_area * 0.99 {
         return None;
     }
     Some(([min_x, min_y], [max_x, max_y], v0.clip_min, v0.clip_max, v0.color))
@@ -1322,6 +1343,45 @@ mod live_region_tests {
                 CompiledPainterStep::BorderBeam { start: 0, end: 1 },
             ],
             "Pass 2 must strictly interleave Surface -> child Geometry -> BorderBeam in painter order"
+        );
+    }
+
+    #[test]
+    fn degenerate_diagonal_polyline_core_is_never_extracted_as_opaque_quad() {
+        let mut builder = UiMeshBuilder::new();
+        let stroke = math::Stroke::new(1.8, Color32::from_rgb(148, 163, 184));
+        // FloatingWindow collapse chevron (V)
+        builder.add_polyline_with_clip(
+            &[
+                Vec2::new(15.5, 17.75),
+                Vec2::new(20.0, 22.25),
+                Vec2::new(24.5, 17.75),
+            ],
+            stroke,
+            false,
+            None,
+        );
+        // FloatingWindow close icon (X)
+        builder.add_polyline_with_clip(
+            &[Vec2::new(100.0, 16.0), Vec2::new(108.0, 24.0)],
+            stroke,
+            false,
+            None,
+        );
+        builder.add_polyline_with_clip(
+            &[Vec2::new(108.0, 16.0), Vec2::new(100.0, 24.0)],
+            stroke,
+            false,
+            None,
+        );
+        let compiled = compile_ui_mesh(&builder.finish());
+        assert_eq!(
+            compiled.early_z_stats.opaque_quad_count, 0,
+            "thin opaque polylines must never be turned into solid axis-aligned opaque quads"
+        );
+        assert!(
+            !compiled.transparent_indices.is_empty(),
+            "polyline triangles must stay in transparent Pass 2"
         );
     }
 }

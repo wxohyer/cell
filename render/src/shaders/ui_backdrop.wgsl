@@ -95,17 +95,44 @@ fn load_effect_param(index: u32, slot: u32) -> vec4<f32> {
     return textureLoad(effect_params_texture, coord, 0);
 }
 
-fn sd_rounded_box(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32 {
-    let r = select(
-        select(radii.x, radii.w, p.y > 0.0),
-        select(radii.y, radii.z, p.y > 0.0),
-        p.x > 0.0,
+fn sd_rounded_box_squircle(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>, squircle: f32) -> f32 {
+    let r = clamp(
+        select(
+            select(radii.x, radii.w, p.y > 0.0),
+            select(radii.y, radii.z, p.y > 0.0),
+            p.x > 0.0,
+        ),
+        0.0,
+        min(half_size.x, half_size.y),
     );
     let q = abs(p) - half_size + vec2<f32>(r);
-    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
+    let q_pos = max(q, vec2<f32>(0.0));
+    let inside_dist = min(max(q.x, q.y), 0.0);
+    var corner_dist = length(q_pos);
+    if (squircle > 0.005) {
+        let has_outer = max(q_pos.x, q_pos.y) > 0.0;
+        let exp_n = 2.0 + squircle * 2.8;
+        let px = pow(max(q_pos.x, 0.0001), exp_n);
+        let py = pow(max(q_pos.y, 0.0001), exp_n);
+        let ln_dist = pow(max(px + py, 0.0001), 1.0 / exp_n);
+        corner_dist = select(0.0, ln_dist, has_outer);
+    }
+    return corner_dist + inside_dist - r;
 }
 
-fn rounded_box_normal(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> vec2<f32> {
+fn rounded_box_normal(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>, squircle: f32) -> vec2<f32> {
+    if (squircle > 0.005) {
+        let eps = 0.75;
+        let gx = sd_rounded_box_squircle(p + vec2<f32>(eps, 0.0), half_size, radii, squircle)
+               - sd_rounded_box_squircle(p - vec2<f32>(eps, 0.0), half_size, radii, squircle);
+        let gy = sd_rounded_box_squircle(p + vec2<f32>(0.0, eps), half_size, radii, squircle)
+               - sd_rounded_box_squircle(p - vec2<f32>(0.0, eps), half_size, radii, squircle);
+        let g = vec2<f32>(gx, gy);
+        let len = length(g);
+        if (len > 0.0001) {
+            return g / len;
+        }
+    }
     let r = select(
         select(radii.x, radii.w, p.y > 0.0),
         select(radii.y, radii.z, p.y > 0.0),
@@ -180,8 +207,9 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
     let p3 = load_effect_param(param_index, 3u);
     let half_size = max(p0.xy, vec2<f32>(0.0));
     let radii = p1;
+    let squircle = clamp(p3.y, 0.0, 1.0);
 
-    let sd = sd_rounded_box(input.uv, half_size, radii);
+    let sd = sd_rounded_box_squircle(input.uv, half_size, radii, squircle);
     if (sd > aa) {
         discard;
     }
@@ -224,7 +252,7 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
     let bevel_width = max(6.0, depth * min_dim * 0.42);
     let refract_px = refraction * (10.0 + depth * 34.0) * dpr;
 
-    let edge_normal = rounded_box_normal(input.uv, half_size, radii);
+    let edge_normal = rounded_box_normal(input.uv, half_size, radii, squircle);
     let bevel_u = clamp(1.0 - edge_dist / bevel_width, 0.0, 1.0);
     // Smooth continuous meniscus curve: zero at bevel_width (no hard crease/seam), steep at outer rim.
     let lens_t = bevel_u * bevel_u * (3.0 - 2.0 * bevel_u) * 0.92;

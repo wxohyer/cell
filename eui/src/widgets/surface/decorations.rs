@@ -298,12 +298,22 @@ impl NodeDecorations {
                     inset_mode,
                     depth,
                 } => {
-                    inst.surface_fx[3] = highlight_strength.clamp(0.0, 1.5);
-                    inst.focus_ring_geom[2] = if inset_mode {
-                        depth.clamp(0.0, 1.5)
+                    let hi = highlight_strength.clamp(0.0, 1.5);
+                    let d = depth.clamp(0.0, 1.5);
+                    if inset_mode {
+                        inst.surface_fx[3] = hi;
+                        inst.focus_ring_geom[2] = d;
                     } else {
-                        0.0
-                    };
+                        // Convex Soft UI: modulate top-left highlight and key shadow relief by `depth`
+                        // (normalized so default depth ~0.8 preserves baseline elevation).
+                        let relief = (0.35 + 0.85 * d).clamp(0.2, 1.8);
+                        inst.surface_fx[3] = (hi * relief).clamp(0.0, 1.5);
+                        inst.focus_ring_geom[2] = 0.0;
+                        inst.shadow_offset[0] *= relief;
+                        inst.shadow_offset[1] *= relief;
+                        inst.shadow_offset[2] = (inst.shadow_offset[2] * (0.65 + 0.45 * d)).clamp(2.0, 96.0);
+                        inst.shadow_offset[3] = (inst.shadow_offset[3] * relief).clamp(0.0, 1.5);
+                    }
                 }
                 UiEffect::BackdropBlur { .. }
                 | UiEffect::GlassRefraction { .. }
@@ -638,6 +648,12 @@ pub fn render_decorated_surface(
         } else {
             (rect, radii.into())
         };
+    let effective_squircle = pre_built_instance
+        .as_ref()
+        .map(|inst| inst.shape_cfg[0])
+        .or_else(|| decorations.surface.map(|s| s.squircle))
+        .unwrap_or(0.0)
+        .clamp(0.0, 1.0);
     if let Some(backdrop) = cls.backdrop {
         let mut fx = SurfaceEffects::default();
         let mut tint_fill = None;
@@ -660,9 +676,13 @@ pub fn render_decorated_surface(
                 dispersion,
                 ..
             } => {
+                // `BackdropEffect::Glass::depth` expects a normalized [0.0, 1.0] bevel factor
+                // (not raw pixel thickness), otherwise bevel_width saturates to 42% of the card
+                // and produces a 45-degree diagonal interior crease.
+                let normalized_depth = (edge_thickness / 100.0).clamp(0.06, 0.35);
                 fx.backdrop = Some(BackdropEffect::Glass {
                     refraction: refract_strength,
-                    depth: edge_thickness,
+                    depth: normalized_depth,
                     dispersion,
                     frost: (blur_radius / 28.0).clamp(0.0, 1.0),
                     angle_deg: -45.0,
@@ -670,9 +690,10 @@ pub fn render_decorated_surface(
             }
             _ => {}
         }
-        renderer.draw_rounded_surface_with_shared_backdrop(
+        renderer.draw_rounded_surface_with_shared_backdrop_squircle(
             effective_rect,
             math_radii,
+            effective_squircle,
             tint_fill,
             None,
             None,
@@ -720,9 +741,10 @@ pub fn render_decorated_surface(
         tail_ratio,
     }) = cls.border_beam
     {
-        renderer.draw_border_beam(
+        renderer.draw_border_beam_with_squircle(
             effective_rect,
             math_radii,
+            effective_squircle,
             color_from,
             color_to,
             width_px,
@@ -1184,5 +1206,87 @@ mod tests {
             beam_panel.widget_policy().needs_frame,
             "BorderBeam decorator must report needs_frame = true for continuous animation"
         );
+    }
+
+    #[test]
+    fn render_decorated_surface_propagates_squircle_to_glass_and_border_beam_and_normalizes_depth() {
+        let mut style = SurfaceStyle::default();
+        style.squircle = 0.74;
+        let dec = NodeDecorations::empty()
+            .with_surface(style)
+            .with_effect(UiEffect::GlassRefraction {
+                blur_radius: 12.0,
+                refract_strength: 0.65,
+                edge_thickness: 20.0,
+                dispersion: 0.45,
+                specular_intensity: 0.85,
+            })
+            .with_effect(UiEffect::BorderBeam {
+                color_from: Color32::from_rgb(56, 189, 248),
+                color_to: Color32::from_rgb(168, 85, 247),
+                speed_rps: 0.36,
+                width_px: 2.2,
+                tail_ratio: 0.32,
+            });
+        let rect = Rect::from_min_max(Vec2::new(10.0, 10.0), Vec2::new(310.0, 210.0));
+        let mut font = crate::font::FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        render_decorated_surface(rect, None, &dec, &mut renderer, true, 1, |_| {});
+        let mesh = renderer.into_mesh();
+
+        // 1) Glass effect param normalizes edge_thickness (20.0 -> 0.20) and packs squircle in p3[1]
+        assert_eq!(mesh.effect_params.len(), 1);
+        let glass_p = mesh.effect_params[0];
+        assert!(
+            (glass_p.p2[1] - 0.20).abs() < 1e-4,
+            "Glass depth must be normalized from pixel edge_thickness, got {}",
+            glass_p.p2[1]
+        );
+        assert!(
+            (glass_p.p3[1] - 0.74).abs() < 1e-4,
+            "Glass p3[1] must carry Surface squircle, got {}",
+            glass_p.p3[1]
+        );
+
+        // 2) BorderBeam packs squircle bits in colors[2]
+        assert_eq!(mesh.border_beams.len(), 1);
+        let beam_squircle = f32::from_bits(mesh.border_beams[0].colors[2]);
+        assert!(
+            (beam_squircle - 0.74).abs() < 1e-4,
+            "BorderBeam colors[2] must carry Surface squircle, got {}",
+            beam_squircle
+        );
+    }
+
+    #[test]
+    fn soft_ui_convex_depth_modulates_shadow_and_highlight() {
+        let style = SurfaceStyle::default();
+        let rect = Rect::from_min_max(Vec2::ZERO, Vec2::new(200.0, 120.0));
+        let base_inst = style.build_instance(rect, 1.0, 0.0, Vec2::ZERO, 0.0, 0.0, 0.0, 1.0, false, 0.0);
+
+        let dec_shallow = NodeDecorations::empty()
+            .with_surface(style)
+            .with_effect(UiEffect::SoftUiDualShadow {
+                highlight_strength: 0.8,
+                inset_mode: false,
+                depth: 0.2,
+            });
+        let dec_deep = NodeDecorations::empty()
+            .with_surface(style)
+            .with_effect(UiEffect::SoftUiDualShadow {
+                highlight_strength: 0.8,
+                inset_mode: false,
+                depth: 1.4,
+            });
+
+        let mut inst_shallow = base_inst;
+        let mut inst_deep = base_inst;
+        dec_shallow.apply_class_a_to_instance(&mut inst_shallow);
+        dec_deep.apply_class_a_to_instance(&mut inst_deep);
+
+        assert!(inst_deep.surface_fx[3] > inst_shallow.surface_fx[3]);
+        assert!(inst_deep.shadow_offset[3] > inst_shallow.shadow_offset[3]);
+        assert!(inst_deep.shadow_offset[2] > inst_shallow.shadow_offset[2]);
+        assert_eq!(inst_deep.focus_ring_geom[2], 0.0);
     }
 }

@@ -363,6 +363,22 @@ impl UiMeshBuilder {
         saturation: f32,
         clip: Option<Rect>,
     ) -> &mut Self {
+        self.add_effect_backdrop_blur_with_clip_and_squircle(
+            rect, rounding, blur, saturation, 0.0, clip,
+        )
+    }
+
+    /// 绘制背景模糊采样 quad（支持 Squircle 超椭圆圆角对齐 Surface）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_effect_backdrop_blur_with_clip_and_squircle(
+        &mut self,
+        rect: Rect,
+        rounding: CornerRadii,
+        blur: UiFilterBlur,
+        saturation: f32,
+        squircle: f32,
+        clip: Option<Rect>,
+    ) -> &mut Self {
         if rect.width() <= f32::EPSILON || rect.height() <= f32::EPSILON {
             return self;
         }
@@ -385,7 +401,7 @@ impl UiMeshBuilder {
             ),
         };
         param.p2 = [mode_flag, r0, r1, angle_deg];
-        param.p3 = [saturation.clamp(0.0, 2.5), 0.0, 0.0, 0.0];
+        param.p3 = [saturation.clamp(0.0, 2.5), squircle.clamp(0.0, 1.0), 0.0, 0.0];
         let Some(param_index) = self.push_effect_param(param) else {
             return self;
         };
@@ -415,6 +431,25 @@ impl UiMeshBuilder {
         angle_deg: f32,
         clip: Option<Rect>,
     ) -> &mut Self {
+        self.add_effect_glass_with_clip_and_squircle(
+            rect, rounding, refraction, depth, dispersion, frost, angle_deg, 0.0, clip,
+        )
+    }
+
+    /// 绘制液态玻璃采样 quad（支持 Squircle 超椭圆圆角对齐 Surface）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_effect_glass_with_clip_and_squircle(
+        &mut self,
+        rect: Rect,
+        rounding: CornerRadii,
+        refraction: f32,
+        depth: f32,
+        dispersion: f32,
+        frost: f32,
+        angle_deg: f32,
+        squircle: f32,
+        clip: Option<Rect>,
+    ) -> &mut Self {
         if rect.width() <= f32::EPSILON || rect.height() <= f32::EPSILON {
             return self;
         }
@@ -429,7 +464,7 @@ impl UiMeshBuilder {
             dispersion.clamp(0.0, 1.0),
             frost.clamp(0.0, 1.0),
         ];
-        param.p3 = [angle_deg, 0.0, 0.0, 0.0];
+        param.p3 = [angle_deg, squircle.clamp(0.0, 1.0), 0.0, 0.0];
         let Some(param_index) = self.push_effect_param(param) else {
             return self;
         };

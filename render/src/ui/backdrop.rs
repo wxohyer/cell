@@ -491,4 +491,18 @@ mod tests {
             }
         });
     }
+
+    #[test]
+    fn ui_backdrop_wgsl_parses_and_validates_with_naga() {
+        let src = include_str!("../shaders/ui_backdrop.wgsl");
+        let module = wgpu::naga::front::wgsl::parse_str(src)
+            .expect("ui_backdrop.wgsl must parse cleanly");
+        let mut validator = wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::empty(),
+        );
+        validator
+            .validate(&module)
+            .expect("ui_backdrop.wgsl must validate under baseline WebGPU capabilities");
+    }
 }

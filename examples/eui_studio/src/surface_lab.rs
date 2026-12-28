@@ -1119,40 +1119,65 @@ impl SurfaceLabState {
         };
 
         // Three-Tier Effects
+        let mut soft_ui_en_changed = false;
         if let Some(b) = read_bool("demo.surface.soft_ui_en", self.soft_ui_enabled) {
             self.soft_ui_enabled = b;
+            soft_ui_en_changed = true;
             dirty = true;
         }
         if let Some(b) = read_bool("demo.surface.soft_ui_inset", self.soft_ui_inset) {
             self.soft_ui_inset = b;
+            if b && !soft_ui_en_changed {
+                self.soft_ui_enabled = true;
+            }
             dirty = true;
         }
         if let Some(v) = read_f32("demo.surface.soft_ui_hi", self.soft_ui_highlight * 100.0) {
             self.soft_ui_highlight = (v / 100.0).clamp(0.0, 1.5);
+            if !soft_ui_en_changed && self.soft_ui_highlight > 0.01 {
+                self.soft_ui_enabled = true;
+            }
             dirty = true;
         }
         if let Some(v) = read_f32("demo.surface.soft_ui_depth", self.soft_ui_depth * 100.0) {
             self.soft_ui_depth = (v / 100.0).clamp(0.0, 1.5);
+            if !soft_ui_en_changed && self.soft_ui_depth > 0.01 {
+                self.soft_ui_enabled = true;
+            }
             dirty = true;
         }
         if let Some(v) = read_f32("demo.surface.backdrop_blur", self.backdrop_blur_radius) {
             self.backdrop_blur_radius = v.clamp(2.0, 48.0);
+            if self.backdrop_mode == SurfaceBackdropMode::None {
+                self.backdrop_mode = SurfaceBackdropMode::BackdropBlur;
+            }
             dirty = true;
         }
         if let Some(v) = read_f32("demo.surface.glass_refract", self.glass_refraction * 100.0) {
             self.glass_refraction = (v / 100.0).clamp(0.0, 1.0);
+            if self.glass_refraction > 0.01 && self.backdrop_mode != SurfaceBackdropMode::GlassRefraction {
+                self.backdrop_mode = SurfaceBackdropMode::GlassRefraction;
+            }
             dirty = true;
         }
+        let mut beam_en_changed = false;
         if let Some(b) = read_bool("demo.surface.beam_en", self.border_beam_enabled) {
             self.border_beam_enabled = b;
+            beam_en_changed = true;
             dirty = true;
         }
         if let Some(v) = read_f32("demo.surface.beam_speed", self.border_beam_speed * 100.0) {
             self.border_beam_speed = (v / 100.0).clamp(0.05, 1.5);
+            if !beam_en_changed {
+                self.border_beam_enabled = true;
+            }
             dirty = true;
         }
         if let Some(v) = read_f32("demo.surface.beam_width", self.border_beam_width * 10.0) {
             self.border_beam_width = (v / 10.0).clamp(1.0, 6.0);
+            if !beam_en_changed {
+                self.border_beam_enabled = true;
+            }
             dirty = true;
         }
         if let Some(v) = read_f32("demo.surface.group_opacity", self.group_opacity * 100.0) {
@@ -1160,8 +1185,10 @@ impl SurfaceLabState {
             dirty = true;
         }
 
+        let mut lock_radii_changed = false;
         if let Some(b) = read_bool("demo.surface.lock_radii", self.lock_radii) {
             self.lock_radii = b;
+            lock_radii_changed = true;
             if b {
                 let v = self.style.radii.tl;
                 self.style.radii = SurfaceCornerRadii::all(v);
@@ -1177,32 +1204,34 @@ impl SurfaceLabState {
             dirty = true;
         }
 
-        let prev_r = self.style.radii;
-        let new_tl = read_f32("demo.surface.r_tl", prev_r.tl);
-        let new_tr = read_f32("demo.surface.r_tr", prev_r.tr);
-        let new_br = read_f32("demo.surface.r_br", prev_r.br);
-        let new_bl = read_f32("demo.surface.r_bl", prev_r.bl);
-        if self.lock_radii {
-            if let Some(v) = new_tl.or(new_tr).or(new_br).or(new_bl) {
-                self.style.radii = SurfaceCornerRadii::all(v.clamp(0.0, 96.0));
-                dirty = true;
-            }
-        } else {
-            if let Some(v) = new_tl {
-                self.style.radii.tl = v.clamp(0.0, 96.0);
-                dirty = true;
-            }
-            if let Some(v) = new_tr {
-                self.style.radii.tr = v.clamp(0.0, 96.0);
-                dirty = true;
-            }
-            if let Some(v) = new_br {
-                self.style.radii.br = v.clamp(0.0, 96.0);
-                dirty = true;
-            }
-            if let Some(v) = new_bl {
-                self.style.radii.bl = v.clamp(0.0, 96.0);
-                dirty = true;
+        if !lock_radii_changed {
+            let prev_r = self.style.radii;
+            let new_tl = read_f32("demo.surface.r_tl", prev_r.tl);
+            let new_tr = read_f32("demo.surface.r_tr", prev_r.tr);
+            let new_br = read_f32("demo.surface.r_br", prev_r.br);
+            let new_bl = read_f32("demo.surface.r_bl", prev_r.bl);
+            if self.lock_radii {
+                if let Some(v) = new_tl.or(new_tr).or(new_br).or(new_bl) {
+                    self.style.radii = SurfaceCornerRadii::all(v.clamp(0.0, 96.0));
+                    dirty = true;
+                }
+            } else {
+                if let Some(v) = new_tl {
+                    self.style.radii.tl = v.clamp(0.0, 96.0);
+                    dirty = true;
+                }
+                if let Some(v) = new_tr {
+                    self.style.radii.tr = v.clamp(0.0, 96.0);
+                    dirty = true;
+                }
+                if let Some(v) = new_br {
+                    self.style.radii.br = v.clamp(0.0, 96.0);
+                    dirty = true;
+                }
+                if let Some(v) = new_bl {
+                    self.style.radii.bl = v.clamp(0.0, 96.0);
+                    dirty = true;
+                }
             }
         }
 
@@ -1211,7 +1240,7 @@ impl SurfaceLabState {
             dirty = true;
         }
         if let Some(v) = read_f32("demo.surface.stroke_w", self.style.stroke.width) {
-            self.style.stroke.width = v.clamp(0.0, 8.0);
+            self.style.stroke.width = v.clamp(0.0, 16.0);
             dirty = true;
         }
         if let Some(v) = read_f32(
@@ -1265,8 +1294,10 @@ impl SurfaceLabState {
             dirty = true;
         }
 
+        let mut shadow_en_changed = false;
         if let Some(b) = read_bool("demo.surface.shadow_en", self.shadow_enabled) {
             self.shadow_enabled = b;
+            shadow_en_changed = true;
             if b {
                 self.style.shadow.strength = self.saved_shadow_strength.max(0.25);
             } else {
@@ -1284,22 +1315,28 @@ impl SurfaceLabState {
             self.style.shadow.legacy_hard_mode = b;
             dirty = true;
         }
+        let mut ambient_tint_changed = false;
         if let Some(b) = read_bool(
             "demo.surface.shadow_ambient_tint",
             self.ambient_tint_enabled,
         ) {
             self.ambient_tint_enabled = b;
+            ambient_tint_changed = true;
             self.sync_ambient_color();
             dirty = true;
         }
-        if let Some(v) = read_f32(
-            "demo.surface.shadow_key_op",
-            self.style.shadow.strength * 100.0,
-        ) {
+        if !shadow_en_changed
+            && let Some(v) = read_f32(
+                "demo.surface.shadow_key_op",
+                self.style.shadow.strength * 100.0,
+            )
+        {
             self.style.shadow.strength = (v / 100.0).clamp(0.0, 1.5);
             if self.style.shadow.strength > 0.01 {
                 self.saved_shadow_strength = self.style.shadow.strength;
                 self.shadow_enabled = true;
+            } else {
+                self.shadow_enabled = false;
             }
             dirty = true;
         }
@@ -1318,10 +1355,12 @@ impl SurfaceLabState {
             self.style.shadow.offset[1] = v.clamp(-24.0, 48.0);
             dirty = true;
         }
-        if let Some(v) = read_f32(
-            "demo.surface.shadow_tint_mix",
-            self.style.shadow.ambient_tint_mix * 100.0,
-        ) {
+        if !ambient_tint_changed
+            && let Some(v) = read_f32(
+                "demo.surface.shadow_tint_mix",
+                self.style.shadow.ambient_tint_mix * 100.0,
+            )
+        {
             self.style.shadow.ambient_tint_mix = (v / 100.0).clamp(0.0, 1.0);
             self.ambient_tint_enabled = self.style.shadow.ambient_tint_mix > 0.01;
             if self.ambient_tint_enabled {
@@ -1830,11 +1869,25 @@ impl StudioSurfaceStage {
                 )
             };
 
-        let sleep_dot = if self.surface.motion_state().is_sleeping() {
+        let op = self.state.group_opacity.clamp(0.0, 1.0);
+        let fade = |c: Color32| -> Color32 {
+            let [r, g, b, a] = c.to_rgba();
+            Color32::from_rgba_unmultiplied(r, g, b, (f32::from(a) * op).round().clamp(0.0, 255.0) as u8)
+        };
+        let (text_col, sub_col, pill_bg, pill_border, inner_bg, inner_border, accent_col) = (
+            fade(text_col),
+            fade(sub_col),
+            fade(pill_bg),
+            fade(pill_border),
+            fade(inner_bg),
+            fade(inner_border),
+            fade(accent_col),
+        );
+        let sleep_dot = fade(if self.surface.motion_state().is_sleeping() {
             Color32::from_rgb(52, 211, 153)
         } else {
             Color32::from_rgb(251, 191, 36)
-        };
+        });
 
         render_decorated_surface(
             self.surface.bounds(),

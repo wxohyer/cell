@@ -11,7 +11,7 @@ struct BorderBeamInstance {
     radii: vec4<f32>,     // (tl, tr, br, bl)
     params: vec4<f32>,    // (width_px, speed_rps, tail_ratio, phase_offset)
     clip_rect: vec4<f32>, // (min_x, min_y, max_x, max_y); max_x < min_x = unclipped
-    colors: vec4<u32>,    // (color_from_rgba8, color_to_rgba8, 0, 0)
+    colors: vec4<u32>,    // (color_from_rgba8, color_to_rgba8, squircle_f32_bits, 0)
 };
 
 @group(0) @binding(0) var<uniform> globals: SurfaceGlobals;
@@ -25,11 +25,22 @@ struct VertexOut {
     @location(2) @interpolate(flat) inst_idx: u32,
 };
 
-fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: vec4<f32>) -> f32 {
+fn sd_rounded_box_squircle(p: vec2<f32>, b: vec2<f32>, r: vec4<f32>, squircle: f32) -> f32 {
     let rx = select(r.xw, r.yz, p.x > 0.0);
-    let rad = select(rx.x, rx.y, p.y > 0.0);
+    let rad = clamp(select(rx.x, rx.y, p.y > 0.0), 0.0, min(b.x, b.y));
     let q = abs(p) - b + vec2<f32>(rad, rad);
-    return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0, 0.0))) - rad;
+    let q_pos = max(q, vec2<f32>(0.0, 0.0));
+    let inside_dist = min(max(q.x, q.y), 0.0);
+    var corner_dist = length(q_pos);
+    if squircle > 0.005 {
+        let has_outer = max(q_pos.x, q_pos.y) > 0.0;
+        let exp_n = 2.0 + squircle * 2.8;
+        let px = pow(max(q_pos.x, 0.0001), exp_n);
+        let py = pow(max(q_pos.y, 0.0001), exp_n);
+        let ln_dist = pow(max(px + py, 0.0001), 1.0 / exp_n);
+        corner_dist = select(0.0, ln_dist, has_outer);
+    }
+    return corner_dist + inside_dist - rad;
 }
 
 @vertex
@@ -79,7 +90,8 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let half_size = max(inst.rect.zw, vec2<f32>(1.0, 1.0));
     let max_r = min(half_size.x, half_size.y);
     let radii = clamp(inst.radii, vec4<f32>(0.0), vec4<f32>(max_r));
-    let d = sd_rounded_box(in.local_pos, half_size, radii);
+    let squircle = clamp(bitcast<f32>(inst.colors.z), 0.0, 1.0);
+    let d = sd_rounded_box_squircle(in.local_pos, half_size, radii, squircle);
 
     let width_px = max(inst.params.x, 0.5);
     let half_w = width_px * 0.5;
@@ -108,8 +120,11 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 
     let c_from = unpack4x8unorm(inst.colors.x);
     let c_to = unpack4x8unorm(inst.colors.y);
-    let beam_rgb = mix(c_to.rgb, c_from.rgb, tail_t);
-    let beam_a = mix(c_to.a, c_from.a, tail_t);
+    // Keep the soft head cap (behind near 1.0) in the leading color c_from so there is
+    // no hard tail-color diagonal seam right ahead of the beam head.
+    let color_t = select(tail_t, 1.0, behind > 0.5);
+    let beam_rgb = mix(c_to.rgb, c_from.rgb, color_t);
+    let beam_a = mix(c_to.a, c_from.a, color_t);
 
     let alpha = clamp((ring_alpha + halo_alpha) * beam_intensity * beam_a, 0.0, 1.0);
     if alpha <= 0.001 {

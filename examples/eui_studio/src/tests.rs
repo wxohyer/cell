@@ -1746,3 +1746,65 @@ fn surface_lab_three_tier_showcase_gallery_xml_sugar_and_telemetry_work() {
         .unwrap();
     assert!(stage_ok);
 }
+
+#[test]
+fn surface_lab_switches_do_not_bounce_back_and_dependent_sliders_activate_tiers() {
+    use crate::surface_lab::{SurfaceBackdropMode, SurfaceLabState};
+    use std::collections::BTreeMap;
+
+    let mut state = SurfaceLabState::default();
+    let mut vm: BTreeMap<String, eui::UiValue> = BTreeMap::new();
+    state.push_to_view_model(&mut vm);
+
+    // 1) Turning shadow_en off must stay off even while stale shadow_key_op is still 85.0 in vm.
+    assert!(state.shadow_enabled);
+    assert!(state.style.shadow.strength > 0.5);
+    vm.insert("demo.surface.shadow_en".into(), eui::UiValue::Bool(false));
+    assert!(state.pull_from_view_model(&vm));
+    assert!(!state.shadow_enabled, "shadow_en must remain false after toggling off");
+    assert_eq!(state.style.shadow.strength, 0.0);
+
+    // 2) Turning shadow_ambient_tint off must stay off even while stale shadow_tint_mix > 0 in vm.
+    state.push_to_view_model(&mut vm);
+    assert!(state.ambient_tint_enabled);
+    vm.insert(
+        "demo.surface.shadow_ambient_tint".into(),
+        eui::UiValue::Bool(false),
+    );
+    assert!(state.pull_from_view_model(&vm));
+    assert!(
+        !state.ambient_tint_enabled,
+        "shadow_ambient_tint must remain false after toggling off"
+    );
+    assert_eq!(state.style.shadow.ambient_tint_mix, 0.0);
+
+    // 3) Turning lock_radii on from asymmetric radii must lock all 4 corners to r_tl without bouncing.
+    state.apply_preset("asymmetric");
+    assert!(!state.lock_radii);
+    assert_ne!(state.style.radii.tl, state.style.radii.tr);
+    let expected_tl = state.style.radii.tl;
+    state.push_to_view_model(&mut vm);
+    vm.insert("demo.surface.lock_radii".into(), eui::UiValue::Bool(true));
+    assert!(state.pull_from_view_model(&vm));
+    assert!(state.lock_radii);
+    assert_eq!(state.style.radii.tl, expected_tl);
+    assert_eq!(state.style.radii.tr, expected_tl);
+    assert_eq!(state.style.radii.br, expected_tl);
+    assert_eq!(state.style.radii.bl, expected_tl);
+
+    // 4) Dragging dependent sliders activates their tier and stroke_w supports up to 16px.
+    state = SurfaceLabState::default();
+    state.push_to_view_model(&mut vm);
+    vm.insert("demo.surface.soft_ui_depth".into(), eui::UiValue::Number(110.0));
+    vm.insert("demo.surface.glass_refract".into(), eui::UiValue::Number(74.0));
+    vm.insert("demo.surface.beam_speed".into(), eui::UiValue::Number(60.0));
+    vm.insert("demo.surface.stroke_w".into(), eui::UiValue::Number(12.5));
+    assert!(state.pull_from_view_model(&vm));
+    assert!(state.soft_ui_enabled);
+    assert!((state.soft_ui_depth - 1.10).abs() < 1e-4);
+    assert_eq!(state.backdrop_mode, SurfaceBackdropMode::GlassRefraction);
+    assert!((state.glass_refraction - 0.74).abs() < 1e-4);
+    assert!(state.border_beam_enabled);
+    assert!((state.border_beam_speed - 0.60).abs() < 1e-4);
+    assert!((state.style.stroke.width - 12.5).abs() < 1e-4);
+}

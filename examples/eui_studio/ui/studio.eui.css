@@ -1229,19 +1229,19 @@ Label { font-family: system-ui, sans-serif; }
 }
 .sf-sec-head {
   padding: 0;
-  spacing: 0;
+  spacing: 6;
   background: none;
   border-color: none;
 }
 .sf-sec-title {
-  width: 224;
+  width: 202;
   color: token(color.text);
   font-size: 11;
   font-weight: 600;
   padding: 0;
 }
 .sf-sec-tag {
-  width: 90;
+  width: 106;
   color: token(color.muted);
   font-size: 10;
   font-family: monospace;

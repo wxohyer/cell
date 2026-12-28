@@ -323,7 +323,7 @@ impl<'a> Renderer<'a> {
 
         // 2. 背景模糊或液态玻璃（互斥）
         if let Some(backdrop) = effects.backdrop {
-            self.emit_backdrop_quad(rect, rounding, backdrop, true, 0, clip);
+            self.emit_backdrop_quad(rect, rounding, 0.0, backdrop, true, 0, clip);
         }
 
         // 3. 填充（4 角独立圆角解析 SDF）
@@ -434,6 +434,24 @@ impl<'a> Renderer<'a> {
         emit_snapshot: bool,
         group_id: u32,
     ) {
+        self.draw_rounded_surface_with_shared_backdrop_squircle(
+            rect, rounding, 0.0, fill, stroke, shadow, effects, emit_snapshot, group_id,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_rounded_surface_with_shared_backdrop_squircle(
+        &mut self,
+        rect: Rect,
+        rounding: impl Into<CornerRadii>,
+        squircle: f32,
+        fill: Option<Color32>,
+        stroke: Option<StrokeStyle>,
+        shadow: Option<Shadow>,
+        effects: Option<crate::SurfaceEffects>,
+        emit_snapshot: bool,
+        group_id: u32,
+    ) {
         let rounding = rounding.into();
         let Some(effects) = effects.filter(|e| !e.is_empty()) else {
             self.draw_rounded_rect_with_shadow(rect, rounding, fill, stroke, shadow);
@@ -459,7 +477,7 @@ impl<'a> Renderer<'a> {
             );
         }
         if let Some(backdrop) = effects.backdrop {
-            self.emit_backdrop_quad(rect, rounding, backdrop, emit_snapshot, group_id, clip);
+            self.emit_backdrop_quad(rect, rounding, squircle, backdrop, emit_snapshot, group_id, clip);
         }
         if fill.is_some_and(|c| c.a() > 0) {
             self.builder
@@ -509,10 +527,12 @@ impl<'a> Renderer<'a> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn emit_backdrop_quad(
         &mut self,
         rect: Rect,
         rounding: CornerRadii,
+        squircle: f32,
         backdrop: crate::BackdropEffect,
         emit_snapshot: bool,
         group_id: u32,
@@ -544,11 +564,12 @@ impl<'a> Renderer<'a> {
                         cell_graphics::UiBackdropRequest::new(group_id, expanded, max_blur, false),
                     );
                 }
-                self.builder.add_effect_backdrop_blur_with_clip(
+                self.builder.add_effect_backdrop_blur_with_clip_and_squircle(
                     rect,
                     rounding,
                     gpu_blur,
                     saturation,
+                    squircle,
                     clip,
                 );
             }
@@ -570,7 +591,7 @@ impl<'a> Renderer<'a> {
                         cell_graphics::UiBackdropRequest::new(group_id, expanded, max_blur, true),
                     );
                 }
-                self.builder.add_effect_glass_with_clip(
+                self.builder.add_effect_glass_with_clip_and_squircle(
                     rect,
                     rounding,
                     refraction,
@@ -578,6 +599,7 @@ impl<'a> Renderer<'a> {
                     dispersion,
                     frost,
                     angle_deg,
+                    squircle,
                     clip,
                 );
             }

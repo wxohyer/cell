@@ -900,6 +900,24 @@ impl<'a> Renderer<'a> {
         speed_rps: f32,
         tail_ratio: f32,
     ) {
+        self.draw_border_beam_with_squircle(
+            rect, radii, 0.0, color_from, color_to, width_px, speed_rps, tail_ratio,
+        );
+    }
+
+    /// 提交一个稀疏 Class-C `BorderBeam` 流光边框叠加实例，支持 Squircle 超椭圆圆角精确贴合。
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_border_beam_with_squircle(
+        &mut self,
+        rect: Rect,
+        radii: CornerRadii,
+        squircle: f32,
+        color_from: Color32,
+        color_to: Color32,
+        width_px: f32,
+        speed_rps: f32,
+        tail_ratio: f32,
+    ) {
         if rect.width() <= 0.0 || rect.height() <= 0.0 {
             return;
         }
@@ -917,6 +935,7 @@ impl<'a> Renderer<'a> {
         let cy = (rect.min.y + rect.max.y) * 0.5;
         let hw = rect.width() * 0.5;
         let hh = rect.height() * 0.5;
+        let squircle_bits = squircle.clamp(0.0, 1.0).to_bits();
         self.builder
             .push_border_beam(cell_graphics::BorderBeamInstance {
                 rect: [cx, cy, hw, hh],
@@ -933,7 +952,7 @@ impl<'a> Renderer<'a> {
                     0.0,
                 ],
                 clip_rect,
-                colors: [pack_rgba(color_from), pack_rgba(color_to), 0, 0],
+                colors: [pack_rgba(color_from), pack_rgba(color_to), squircle_bits, 0],
             });
     }
 

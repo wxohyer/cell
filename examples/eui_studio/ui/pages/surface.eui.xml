@@ -87,7 +87,7 @@
                 <Frame class="sf-section">
                   <VBox class="sf-sec-inner">
                     <HBox class="sf-sec-head">
-                      <Label class="sf-sec-title" text="三层特效管线 (Class A/B/C)"/>
+                      <Label class="sf-sec-title" text="三层特效管线 (A/B/C)"/>
                       <Label class="sf-sec-tag" text="NodeDecorations"/>
                     </HBox>
                     <HBox class="sf-switch-row">
@@ -171,7 +171,7 @@
                 <Frame class="sf-section">
                   <VBox class="sf-sec-inner">
                     <HBox class="sf-sec-head">
-                      <Label class="sf-sec-title" text="XML 声明式属性糖 (Live)"/>
+                      <Label class="sf-sec-title" text="XML 声明式属性糖"/>
                       <Label class="sf-sec-tag" text="Auto-Expand"/>
                     </HBox>
                     <Column id="surface-sugar-card-a" class="sf-sugar-card" surface="card; radius=12" effect="top-hairline(0.65)" concentric-padding="10">

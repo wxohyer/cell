@@ -129,6 +129,7 @@ impl Dropdown {
     fn themed(label: String, style: DropdownStyle, theme_managed: bool) -> Self {
         let mut menu = Menu::new();
         menu.set_selectable(false);
+        menu.apply_popup_chrome(&Theme::default());
         Self {
             id: Uuid::new_v4(),
             label,
@@ -509,12 +510,17 @@ impl Dropdown {
 
 impl Widget for Dropdown {
     fn invalidation(&self) -> crate::WidgetInvalidation {
-        if self.layout_dirty {
+        let own = if self.layout_dirty {
             crate::WidgetInvalidation::Layout
         } else if self.dirty {
             crate::WidgetInvalidation::Paint
         } else {
             crate::WidgetInvalidation::Clean
+        };
+        if self.open {
+            own.max(self.menu.invalidation())
+        } else {
+            own
         }
     }
 
@@ -527,6 +533,13 @@ impl Widget for Dropdown {
         ctx: &mut super::widget::EventContext<'_>,
         event: &super::widget::UiEvent,
     ) {
+        if let super::widget::UiEventKind::Frame { delta_seconds } = event.kind {
+            if self.open && self.menu.advance_motion(delta_seconds, ctx.motion_theme()) {
+                self.dirty = true;
+                ctx.request_paint();
+            }
+            return;
+        }
         if ctx.phase() == super::widget::UiEventPhase::Target
             && let Some(interaction) =
                 EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
@@ -614,6 +627,7 @@ impl Widget for Dropdown {
             self.apply_resolved_style(DropdownStyle::from_theme(theme));
         }
         self.menu.apply_theme(theme);
+        self.menu.apply_popup_chrome(theme);
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -632,6 +646,7 @@ impl Widget for Dropdown {
                 crate::widgets::widget::FocusPolicy::None
             },
             enabled: !self.disabled,
+            needs_frame: self.open && self.menu.widget_policy().needs_frame,
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
     }
@@ -808,10 +823,13 @@ impl Dropdown {
     fn apply_event_state_impl(
         &mut self,
         interaction: EventState,
-        _delta_seconds: f32,
-        _motion_theme: MotionTheme,
+        delta_seconds: f32,
+        motion_theme: MotionTheme,
     ) -> WidgetUpdate {
         let event = Dropdown::update_interaction(self, interaction);
+        if self.open && self.menu.advance_motion(delta_seconds, motion_theme) {
+            self.dirty = true;
+        }
         let mut output = WidgetUpdate::default();
         if let Some((open, source)) = event.open_changed {
             output.actions.push(

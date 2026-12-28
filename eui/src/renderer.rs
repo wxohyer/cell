@@ -175,6 +175,7 @@ pub struct RenderCapture {
     filter_layer_start: usize,
     backdrop_request_start: usize,
     surface_start: usize,
+    border_beam_start: usize,
 }
 
 struct SurfaceReplacements {
@@ -201,6 +202,7 @@ impl RenderCapture {
             filter_layer_start: self.filter_layer_start - origin.filter_layer_start,
             backdrop_request_start: self.backdrop_request_start - origin.backdrop_request_start,
             surface_start: self.surface_start - origin.surface_start,
+            border_beam_start: self.border_beam_start - origin.border_beam_start,
         }
     }
 }
@@ -212,20 +214,24 @@ impl SurfaceReplacements {
         let mut tail = Vec::with_capacity(self.samples.len());
         for sample in self.samples.into_iter().rev() {
             let to = sample.to.relative_to(self.origin);
-            let suffix = prefix.split_since_with_effects(
+            let suffix = prefix.split_since_with_effects_surfaces_and_beams(
                 to.vertex_start,
                 to.index_start,
                 to.glyph_start,
                 to.filter_layer_start,
                 to.backdrop_request_start,
+                to.surface_start,
+                to.border_beam_start,
             );
             let from = sample.from.relative_to(self.origin);
-            prefix.split_since_with_effects(
+            prefix.split_since_with_effects_surfaces_and_beams(
                 from.vertex_start,
                 from.index_start,
                 from.glyph_start,
                 from.filter_layer_start,
                 from.backdrop_request_start,
+                from.surface_start,
+                from.border_beam_start,
             );
             tail.push((sample, suffix));
         }

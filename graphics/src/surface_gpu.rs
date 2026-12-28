@@ -96,6 +96,25 @@ impl SurfaceInstance {
         self.rect[1] += delta_y;
     }
 
+    /// Scales and translates the instance geometry in logical pixels.
+    pub fn scale_xy_translate(&mut self, delta_x: f32, delta_y: f32, scale_x: f32, scale_y: f32) {
+        self.rect[0] = self.rect[0] * scale_x + delta_x;
+        self.rect[1] = self.rect[1] * scale_y + delta_y;
+        self.rect[2] *= scale_x;
+        self.rect[3] *= scale_y;
+        let avg_scale = (scale_x + scale_y) * 0.5;
+        for r in &mut self.corner_radii {
+            *r *= avg_scale;
+        }
+        self.shape_cfg[1] *= avg_scale;
+        self.shadow_offset[0] *= scale_x;
+        self.shadow_offset[1] *= scale_y;
+        self.shadow_offset[2] *= avg_scale;
+        self.edge_cfg[0] *= avg_scale;
+        self.focus_ring_geom[0] *= avg_scale;
+        self.focus_ring_geom[1] *= avg_scale;
+    }
+
     /// Packs this 240B instance into a 96B [`SurfaceInstanceCompact`] (-60% bandwidth).
     pub fn to_compact(&self, clip_idx: u16) -> SurfaceInstanceCompact {
         SurfaceInstanceCompact::from_instance(self, clip_idx)
@@ -414,6 +433,27 @@ pub struct BorderBeamInstance {
     pub clip_rect: [f32; 4],
     /// `[color_from_rgba8, color_to_rgba8, 0, 0]`.
     pub colors: [u32; 4],
+}
+
+impl BorderBeamInstance {
+    /// Translates the beam center in logical pixels (used by ScrollView / retained translation).
+    pub fn translate(&mut self, delta_x: f32, delta_y: f32) {
+        self.rect[0] += delta_x;
+        self.rect[1] += delta_y;
+    }
+
+    /// Scales and translates the beam geometry in logical pixels.
+    pub fn scale_xy_translate(&mut self, delta_x: f32, delta_y: f32, scale_x: f32, scale_y: f32) {
+        self.rect[0] = self.rect[0] * scale_x + delta_x;
+        self.rect[1] = self.rect[1] * scale_y + delta_y;
+        self.rect[2] *= scale_x;
+        self.rect[3] *= scale_y;
+        let avg_scale = (scale_x + scale_y) * 0.5;
+        for r in &mut self.radii {
+            *r *= avg_scale;
+        }
+        self.params[0] *= avg_scale;
+    }
 }
 
 impl Default for BorderBeamInstance {

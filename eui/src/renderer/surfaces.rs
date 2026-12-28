@@ -265,12 +265,14 @@ impl<'a> Renderer<'a> {
             .take()
             .expect("active surface paint");
         self.surface_replacements = parent_replacements;
-        let direct = self.builder.split_since_with_effects(
+        let direct = self.builder.split_since_with_effects_surfaces_and_beams(
             start.vertex_start,
             start.index_start,
             start.glyph_start,
             start.filter_layer_start,
             start.backdrop_request_start,
+            start.surface_start,
+            start.border_beam_start,
         );
         let overlay = if registration.exported
             && self.imported_surfaces.is_none()
@@ -434,18 +436,20 @@ impl<'a> Renderer<'a> {
             filter_layer_start: self.builder.filter_layer_count(),
             backdrop_request_start: self.builder.backdrop_request_count(),
             surface_start: self.builder.surface_count(),
+            border_beam_start: self.builder.border_beam_count(),
         }
     }
 
     /// 从本构建器移出捕获起点后的几何，并按当前图集版本完成采样坐标。
     pub fn end_capture(&mut self, capture: RenderCapture) -> UiMesh {
-        let mesh = self.builder.split_since_with_effects_and_surfaces(
+        let mesh = self.builder.split_since_with_effects_surfaces_and_beams(
             capture.vertex_start,
             capture.index_start,
             capture.glyph_start,
             capture.filter_layer_start,
             capture.backdrop_request_start,
             capture.surface_start,
+            capture.border_beam_start,
         );
         if self.font_error().is_some() {
             return self.rejected_capture();
@@ -509,6 +513,12 @@ impl<'a> Renderer<'a> {
             capture.filter_layer_start,
             capture.backdrop_request_start,
             delta,
+        );
+        self.builder.translate_surfaces_and_beams_since(
+            capture.surface_start,
+            capture.border_beam_start,
+            delta,
+            Some(destination_clip),
         );
         self.transform_replacements(replacements, delta, 1.0, destination_clip);
         self.clip_stack.pop();
@@ -632,6 +642,13 @@ impl<'a> Renderer<'a> {
             delta,
             Vec2::splat(scale),
         );
+        self.builder.scale_xy_translate_surfaces_and_beams_since(
+            capture.surface_start,
+            capture.border_beam_start,
+            delta,
+            Vec2::splat(scale),
+            Some(destination_clip),
+        );
         self.transform_replacements(replacements, delta, scale, destination_clip);
         Ok(())
     }
@@ -721,6 +738,13 @@ impl<'a> Renderer<'a> {
             capture.backdrop_request_start,
             delta,
             scale,
+        );
+        self.builder.scale_xy_translate_surfaces_and_beams_since(
+            capture.surface_start,
+            capture.border_beam_start,
+            delta,
+            scale,
+            Some(destination_clip),
         );
         self.transform_replacements_xy(replacements, delta, scale, destination_clip);
         Ok(())
@@ -873,6 +897,25 @@ impl<'a> Renderer<'a> {
                 translated_c.max.x,
                 translated_c.max.y,
             ]);
+        }
+        for beam in &mut translated.border_beams {
+            beam.translate(delta.x, delta.y);
+            let has_clip = beam.clip_rect[2] >= beam.clip_rect[0]
+                && beam.clip_rect[3] >= beam.clip_rect[1];
+            let translated_c = if has_clip {
+                translated_clip(
+                    Vec2::new(beam.clip_rect[0], beam.clip_rect[1]),
+                    Vec2::new(beam.clip_rect[2], beam.clip_rect[3]),
+                )?
+            } else {
+                destination
+            };
+            beam.clip_rect = [
+                translated_c.min.x,
+                translated_c.min.y,
+                translated_c.max.x,
+                translated_c.max.y,
+            ];
         }
         rebase_mesh(&mut translated, font, images)?;
         sampling::into_build_coordinates(&mut translated, font);

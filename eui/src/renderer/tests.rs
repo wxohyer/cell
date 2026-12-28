@@ -1030,3 +1030,69 @@ fn render_clipped_rounded_and_translated_clip_apply_radius_to_matching_geometry_
             .all(|g| g.clip_radius == 20.0)
     );
 }
+
+#[test]
+fn translated_and_captured_passes_transform_and_clip_surfaces_and_border_beams() {
+    let mut font = FontAtlas::default();
+    let mut renderer = Renderer::new(&mut font, None);
+    let viewport = Rect::from_min_max(Vec2::new(20.0, 40.0), Vec2::new(320.0, 240.0));
+    let delta = Vec2::new(0.0, -75.0);
+    let card_rect = Rect::from_min_max(Vec2::new(40.0, 140.0), Vec2::new(240.0, 220.0));
+
+    renderer.render_translated_clipped(viewport, delta, |r| {
+        let mut surface = cell_graphics::SurfaceInstance::default();
+        surface.rect = [140.0, 180.0, 100.0, 40.0];
+        r.draw_surface(surface);
+        r.draw_border_beam(
+            card_rect,
+            CornerRadii::uniform(12.0),
+            Color32::from_rgb(76, 145, 255),
+            Color32::from_rgb(70, 201, 148),
+            2.0,
+            0.25,
+            0.35,
+        );
+    });
+
+    let mesh = renderer.into_mesh();
+    assert_eq!(mesh.surfaces.len(), 1);
+    assert_eq!(mesh.border_beams.len(), 1);
+    assert_eq!(mesh.surfaces[0].instance.rect[0], 140.0);
+    assert_eq!(mesh.surfaces[0].instance.rect[1], 105.0);
+    assert_eq!(
+        mesh.surfaces[0].clip_rect,
+        Some([20.0, 40.0, 320.0, 240.0])
+    );
+    assert_eq!(mesh.border_beams[0].rect[0], 140.0);
+    assert_eq!(mesh.border_beams[0].rect[1], 105.0);
+    assert_eq!(
+        mesh.border_beams[0].clip_rect,
+        [20.0, 40.0, 320.0, 240.0]
+    );
+
+    // Retained capture + draw_mesh_translated_clipped must also preserve and translate border_beams.
+    let mut renderer = Renderer::new(&mut font, None);
+    let cap = renderer.begin_capture();
+    renderer.draw_border_beam(
+        card_rect,
+        CornerRadii::uniform(12.0),
+        Color32::from_rgb(76, 145, 255),
+        Color32::from_rgb(70, 201, 148),
+        2.0,
+        0.25,
+        0.35,
+    );
+    let captured = renderer.end_capture(cap);
+    assert_eq!(captured.border_beams.len(), 1);
+
+    renderer
+        .draw_mesh_translated_clipped(&captured, viewport, delta)
+        .unwrap();
+    let replayed = renderer.into_mesh();
+    assert_eq!(replayed.border_beams.len(), 1);
+    assert_eq!(replayed.border_beams[0].rect[1], 105.0);
+    assert_eq!(
+        replayed.border_beams[0].clip_rect,
+        [20.0, 40.0, 320.0, 240.0]
+    );
+}

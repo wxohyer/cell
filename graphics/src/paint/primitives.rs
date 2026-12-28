@@ -365,6 +365,127 @@ impl UiMeshBuilder {
         self.mesh.surfaces.len()
     }
 
+    pub fn border_beam_count(&self) -> usize {
+        self.mesh.border_beams.len()
+    }
+
+    /// Translates and clips `surfaces` and `border_beams` appended after the
+    /// supplied checkpoints so instanced Surface cards and BorderBeam overlays
+    /// stay aligned with their host widgets during ScrollView / translated passes.
+    pub fn translate_surfaces_and_beams_since(
+        &mut self,
+        surface_start: usize,
+        border_beam_start: usize,
+        delta: Vec2,
+        destination_clip: Option<Rect>,
+    ) {
+        if delta.length_squared() <= f32::EPSILON && destination_clip.is_none() {
+            return;
+        }
+        let unbounded = (
+            Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY),
+            Vec2::new(f32::INFINITY, f32::INFINITY),
+        );
+        if surface_start < self.mesh.surfaces.len() {
+            for entry in &mut self.mesh.surfaces[surface_start..] {
+                entry.instance.translate(delta.x, delta.y);
+                let (src_min, src_max) = match entry.clip_rect {
+                    Some([x0, y0, x1, y1]) => (Vec2::new(x0, y0), Vec2::new(x1, y1)),
+                    None => unbounded,
+                };
+                let (clip_min, clip_max) =
+                    translate_subtree_clip(src_min, src_max, delta, destination_clip);
+                if clip_min.x.is_finite()
+                    && clip_min.y.is_finite()
+                    && clip_max.x.is_finite()
+                    && clip_max.y.is_finite()
+                {
+                    entry.clip_rect = Some([clip_min.x, clip_min.y, clip_max.x, clip_max.y]);
+                } else {
+                    entry.clip_rect = None;
+                }
+            }
+        }
+        if border_beam_start < self.mesh.border_beams.len() {
+            for beam in &mut self.mesh.border_beams[border_beam_start..] {
+                beam.translate(delta.x, delta.y);
+                let (src_min, src_max) =
+                    if beam.clip_rect[2] >= beam.clip_rect[0] && beam.clip_rect[3] >= beam.clip_rect[1] {
+                        (
+                            Vec2::new(beam.clip_rect[0], beam.clip_rect[1]),
+                            Vec2::new(beam.clip_rect[2], beam.clip_rect[3]),
+                        )
+                    } else {
+                        unbounded
+                    };
+                let (clip_min, clip_max) =
+                    translate_subtree_clip(src_min, src_max, delta, destination_clip);
+                if clip_min.x.is_finite()
+                    && clip_min.y.is_finite()
+                    && clip_max.x.is_finite()
+                    && clip_max.y.is_finite()
+                {
+                    beam.clip_rect = [clip_min.x, clip_min.y, clip_max.x, clip_max.y];
+                } else {
+                    beam.clip_rect = [0.0, 0.0, -1.0, -1.0];
+                }
+            }
+        }
+    }
+
+    /// Scales, translates, and clips `surfaces` and `border_beams` appended
+    /// after the supplied checkpoints to match transformed vertex geometry.
+    pub fn scale_xy_translate_surfaces_and_beams_since(
+        &mut self,
+        surface_start: usize,
+        border_beam_start: usize,
+        delta: Vec2,
+        scale: Vec2,
+        destination_clip: Option<Rect>,
+    ) {
+        let transform_clip = |src: Option<[f32; 4]>| -> Option<[f32; 4]> {
+            let scaled = src.map(|[x0, y0, x1, y1]| {
+                let min = Vec2::new(x0 * scale.x + delta.x, y0 * scale.y + delta.y);
+                let max = Vec2::new(x1 * scale.x + delta.x, y1 * scale.y + delta.y);
+                (min, max)
+            });
+            match (scaled, destination_clip) {
+                (Some((smin, smax)), Some(dest)) => {
+                    let cmin = Vec2::new(smin.x.max(dest.min.x), smin.y.max(dest.min.y));
+                    let cmax = Vec2::new(
+                        smax.x.min(dest.max.x).max(cmin.x),
+                        smax.y.min(dest.max.y).max(cmin.y),
+                    );
+                    Some([cmin.x, cmin.y, cmax.x, cmax.y])
+                }
+                (Some((smin, smax)), None) => Some([smin.x, smin.y, smax.x, smax.y]),
+                (None, Some(dest)) => Some([dest.min.x, dest.min.y, dest.max.x, dest.max.y]),
+                (None, None) => None,
+            }
+        };
+        if surface_start < self.mesh.surfaces.len() {
+            for entry in &mut self.mesh.surfaces[surface_start..] {
+                entry
+                    .instance
+                    .scale_xy_translate(delta.x, delta.y, scale.x, scale.y);
+                entry.clip_rect = transform_clip(entry.clip_rect);
+            }
+        }
+        if border_beam_start < self.mesh.border_beams.len() {
+            for beam in &mut self.mesh.border_beams[border_beam_start..] {
+                beam.scale_xy_translate(delta.x, delta.y, scale.x, scale.y);
+                let src_clip = if beam.clip_rect[2] >= beam.clip_rect[0]
+                    && beam.clip_rect[3] >= beam.clip_rect[1]
+                {
+                    Some(beam.clip_rect)
+                } else {
+                    None
+                };
+                beam.clip_rect = transform_clip(src_clip).unwrap_or([0.0, 0.0, -1.0, -1.0]);
+            }
+        }
+    }
+
     /// Translates `filter_layers` and `backdrop_requests` appended after the
     /// supplied checkpoints so `LayerBlur` / `BackgroundBlur` / `Glass` bounds
     /// stay locked to their host widgets during scroll/translate passes.
@@ -626,12 +747,36 @@ impl UiMeshBuilder {
         backdrop_request_start: usize,
         surface_start: usize,
     ) -> UiMesh {
+        let border_beam_start = self.mesh.border_beams.len();
+        self.split_since_with_effects_surfaces_and_beams(
+            vertex_start,
+            index_start,
+            glyph_start,
+            filter_layer_start,
+            backdrop_request_start,
+            surface_start,
+            border_beam_start,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn split_since_with_effects_surfaces_and_beams(
+        &mut self,
+        vertex_start: usize,
+        index_start: usize,
+        glyph_start: usize,
+        filter_layer_start: usize,
+        backdrop_request_start: usize,
+        surface_start: usize,
+        border_beam_start: usize,
+    ) -> UiMesh {
         debug_assert!(vertex_start <= self.mesh.vertices.len());
         debug_assert!(index_start <= self.mesh.indices.len());
         debug_assert!(glyph_start <= self.mesh.glyphs.len());
         debug_assert!(filter_layer_start <= self.mesh.filter_layers.len());
         debug_assert!(backdrop_request_start <= self.mesh.backdrop_requests.len());
         debug_assert!(surface_start <= self.mesh.surfaces.len());
+        debug_assert!(border_beam_start <= self.mesh.border_beams.len());
 
         let vertices = self.mesh.vertices.split_off(vertex_start);
         let mut indices = self.mesh.indices.split_off(index_start);
@@ -639,7 +784,6 @@ impl UiMeshBuilder {
         let filter_layers = self.mesh.filter_layers.split_off(filter_layer_start);
         let backdrop_requests = self.mesh.backdrop_requests.split_off(backdrop_request_start);
         let surfaces = self.mesh.surfaces.split_off(surface_start);
-        let border_beam_start = self.mesh.border_beams.len();
         let border_beams = self.mesh.border_beams.split_off(border_beam_start);
         let primitive_split = {
             let index_threshold = index_start as u32;

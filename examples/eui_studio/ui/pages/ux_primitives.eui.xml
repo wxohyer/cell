@@ -28,12 +28,15 @@
               <VBox class="demo-stage">
                 <Alert kind="info" title="渲染管线提示" description="当前场景已启用分析型 SDF 圆角与阴影合成。" slot-width="100%"/>
                 <Alert kind="success" title="构建完成" description="eui / eui_components / wasm32 全部通过验证。" slot-width="100%"/>
-                <Alert kind="warning" title="存在未保存修改" description="切换工作区前请先确认保存当前草稿。" closable="true" slot-width="100%"/>
-                <Alert kind="error" title="着色器编译失败" description="第 42 行存在未定义符号，请检查 WGSL 输出。" closable="true" slot-width="100%"/>
+                <Alert id="demo-alert-warn" kind="warning" title="存在未保存修改" description="切换工作区前请先确认保存当前草稿。" closable="true" slot-width="100%"/>
+                <Alert id="demo-alert-err" kind="error" title="着色器编译失败" description="第 42 行存在未定义符号，请检查 WGSL 输出。" closable="true" slot-width="100%"/>
               </VBox>
               <HBox class="demo-footer">
                 <Label class="muted-text" text="关闭发出 UiActionKind::Dismissed 并折叠"/>
-                <Button type="text" size="small" text="复制 XML" on-click="copy:ux-alert"/>
+                <HBox class="demo-row">
+                  <Button type="text" size="small" text="恢复提示" on-click="demo:ux:restore-alerts"/>
+                  <Button type="text" size="small" text="复制 XML" on-click="copy:ux-alert"/>
+                </HBox>
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
                 <CollapseItem key="code-ux-alert" label="查看代码" extra="XML">
@@ -60,15 +63,18 @@
                   <Tag tone="danger" text="Blocked"/>
                 </HBox>
                 <HBox class="demo-row">
-                  <Tag tone="accent" text="已选中" clickable="true" selected="true"/>
-                  <Tag tone="success" text="可点击" clickable="true"/>
-                  <Tag tone="warning" text="可关闭" closable="true"/>
+                  <Tag id="demo-tag-selected" tone="accent" text="已选中" clickable="true" selected="true"/>
+                  <Tag id="demo-tag-clickable" tone="success" text="可点击" clickable="true"/>
+                  <Tag id="demo-tag-closable" tone="warning" text="可关闭" closable="true"/>
                   <Tag tone="danger" text="无边框" bordered="false"/>
                 </HBox>
               </VBox>
               <HBox class="demo-footer">
-                <Label class="muted-text" text="自动随 Light / Dark 主题调整对比色"/>
-                <Button type="text" size="small" text="复制 XML" on-click="copy:ux-tag"/>
+                <Label class="muted-text" text="点击可切换选中态，自动适配主题对比色"/>
+                <HBox class="demo-row">
+                  <Button type="text" size="small" text="恢复标签" on-click="demo:ux:restore-tags"/>
+                  <Button type="text" size="small" text="复制 XML" on-click="copy:ux-tag"/>
+                </HBox>
               </HBox>
               <Collapse class="code-collapse" accordion="false" bordered="false">
                 <CollapseItem key="code-ux-tag" label="查看代码" extra="XML">

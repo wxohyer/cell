@@ -57,8 +57,8 @@
                 <Collapse id="demo-multi-collapse" accordion="false" ghost="true" bordered="false" size="small" active-keys="m1,m2">
                   <CollapseItem key="m1" label="分组 A · 交互按钮子项" extra="2">
                     <VBox class="demo-col">
-                      <Button type="default" text="默认操作按钮" text-align="left"/>
-                      <Button type="primary" text="主要操作按钮" text-align="left"/>
+                      <Button type="default" text="默认操作按钮" text-align="left" on-click="demo:collapse:default"/>
+                      <Button type="primary" text="主要操作按钮" text-align="left" on-click="demo:collapse:primary"/>
                     </VBox>
                   </CollapseItem>
                   <CollapseItem key="m2" label="分组 B · 仅箭头触发" extra="icon" collapsible="icon">
@@ -90,10 +90,10 @@
                     <Button type="default" text="通知收件箱" on-click="demo:badge:inc"/>
                   </Badge>
                   <Badge count="42">
-                    <Button type="default" text="静态 42"/>
+                    <Button type="default" text="静态 42" on-click="demo:badge:static42"/>
                   </Badge>
                   <Badge count="120" overflow-count="99">
-                    <Button type="default" text="上限 99+"/>
+                    <Button type="default" text="上限 99+" on-click="demo:badge:overflow99"/>
                   </Badge>
                   <Button type="text" size="small" text="+1" on-click="demo:badge:inc"/>
                   <Button type="text" size="small" text="-1" on-click="demo:badge:dec"/>

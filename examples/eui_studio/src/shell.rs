@@ -1724,6 +1724,13 @@ impl EuiStudio {
                 }
                 return true;
             }
+            match btn_label {
+                "DividerEdit" => self.push_message("已触发行内操作：编辑", MessageKind::Info),
+                "DividerCopy" => self.push_message("已触发行内操作：复制", MessageKind::Success),
+                "DividerDelete" => self.push_message("已触发行内操作：删除", MessageKind::Warning),
+                "EmptyCreate" => self.push_message("已触发空状态操作：新建资源", MessageKind::Success),
+                _ => {}
+            }
             self.declarative.view_model_mut().insert(
                 "demo.button.state".into(),
                 UiValue::Text(format!("最近点击：{btn_label}")),
@@ -1868,7 +1875,66 @@ impl EuiStudio {
             );
             return true;
         }
+        if let Some(collapse_cmd) = command.strip_prefix("demo:collapse:") {
+            match collapse_cmd {
+                "default" => self.push_message("已触发折叠面板内「默认操作按钮」", MessageKind::Info),
+                "primary" => self.push_message("已触发折叠面板内「主要操作按钮」", MessageKind::Success),
+                _ => return false,
+            }
+            return true;
+        }
+        if let Some(ux_cmd) = command.strip_prefix("demo:ux:") {
+            match ux_cmd {
+                "restore-alerts" => {
+                    for id_name in ["demo-alert-warn", "demo-alert-err"] {
+                        if let Some(id) = self.declarative.output().id(id_name) {
+                            let _ = self.declarative.runtime_mut().scene_mut().with_widget_mut(id, |w| {
+                                if let Some(alert) = w.as_any_mut().downcast_mut::<eui::Alert>() {
+                                    alert.set_open(true);
+                                }
+                            });
+                        }
+                    }
+                    self.push_message("已恢复可关闭提示横幅", MessageKind::Info);
+                    return true;
+                }
+                "restore-tags" => {
+                    if let Some(id) = self.declarative.output().id("demo-tag-closable") {
+                        let _ = self.declarative.runtime_mut().scene_mut().with_widget_mut(id, |w| {
+                            if let Some(tag) = w.as_any_mut().downcast_mut::<eui::Tag>() {
+                                tag.set_open(true);
+                            }
+                        });
+                    }
+                    if let Some(id) = self.declarative.output().id("demo-tag-selected") {
+                        let _ = self.declarative.runtime_mut().scene_mut().with_widget_mut(id, |w| {
+                            if let Some(tag) = w.as_any_mut().downcast_mut::<eui::Tag>() {
+                                tag.set_selected(true);
+                            }
+                        });
+                    }
+                    if let Some(id) = self.declarative.output().id("demo-tag-clickable") {
+                        let _ = self.declarative.runtime_mut().scene_mut().with_widget_mut(id, |w| {
+                            if let Some(tag) = w.as_any_mut().downcast_mut::<eui::Tag>() {
+                                tag.set_selected(false);
+                            }
+                        });
+                    }
+                    self.push_message("已恢复标签默认状态", MessageKind::Info);
+                    return true;
+                }
+                _ => return false,
+            }
+        }
         if let Some(badge_cmd) = command.strip_prefix("demo:badge:") {
+            if badge_cmd == "static42" {
+                self.push_message("静态计数徽标：固定显示 42 条", MessageKind::Info);
+                return true;
+            }
+            if badge_cmd == "overflow99" {
+                self.push_message("上限封顶徽标：实际 120 条，overflow-count=99 显示为 99+", MessageKind::Info);
+                return true;
+            }
             let current = match self.declarative.view_model().get("demo.badge.count") {
                 Some(UiValue::Number(v)) => *v,
                 _ => 5.0,
@@ -2596,16 +2662,18 @@ impl EuiStudio {
         let mods = ui_input.modifiers();
         let search_id = self.declarative.output().id("global-search");
 
-        // ⌘K / Ctrl+K 聚焦顶部搜索框，并消费本帧按键防止把字母 k 写入输入框
-        let cmd_k = (mods.command || mods.control) && ui_input.events().iter().any(|ev| {
-            matches!(
-                ev.kind,
-                UiInputEventKind::Key {
-                    key: UiInputKey::Character(ref c),
-                    pressed: true,
-                    ..
-                } if c.eq_ignore_ascii_case("k")
-            )
+        // ⌘K / Ctrl+K 聚焦顶部搜索框，兼容事件级修饰键与帧级修饰键，防止快速松键漏触发
+        let cmd_k = ui_input.events().iter().any(|ev| {
+            let has_cmd = ev.modifiers.command || ev.modifiers.control || mods.command || mods.control;
+            has_cmd
+                && matches!(
+                    ev.kind,
+                    UiInputEventKind::Key {
+                        key: UiInputKey::Character(ref c),
+                        pressed: true,
+                        ..
+                    } if c.eq_ignore_ascii_case("k")
+                )
         });
         if cmd_k {
             self.suppress_shortcut_text = true;
@@ -2615,10 +2683,12 @@ impl EuiStudio {
         }
 
         // ⌘⇧C / Ctrl+Shift+C 切换 DevTools Inspect It 元素拾取模式
-        let cmd_shift_c = (mods.command || mods.control)
-            && mods.shift
-            && ui_input.events().iter().any(|ev| {
-                matches!(
+        let cmd_shift_c = ui_input.events().iter().any(|ev| {
+            let has_cmd = ev.modifiers.command || ev.modifiers.control || mods.command || mods.control;
+            let has_shift = ev.modifiers.shift || mods.shift;
+            has_cmd
+                && has_shift
+                && matches!(
                     ev.kind,
                     UiInputEventKind::Key {
                         key: UiInputKey::Character(ref c),
@@ -2626,7 +2696,7 @@ impl EuiStudio {
                         ..
                     } if c.eq_ignore_ascii_case("c")
                 )
-            });
+        });
         if cmd_shift_c {
             self.suppress_shortcut_text = true;
             self.set_inspect_picking(!self.inspect_picking);
@@ -2902,7 +2972,22 @@ impl EuiApplication for EuiStudio {
         let grid_cols_seg_id = self.declarative.output().id("demo-grid-cols");
         let dd_click_id = self.declarative.output().id("demo-dropdown-click");
         let dd_hover_id = self.declarative.output().id("demo-dropdown-hover");
+        let horiz_menu_id = self.declarative.output().id("demo-horizontal-menu");
         let inline_menu_id = self.declarative.output().id("demo-inline-menu");
+        let ctx_menu_id = self.declarative.output().id("demo-standalone-ctx-menu");
+        let tag_selected_id = self.declarative.output().id("demo-tag-selected");
+        let tag_clickable_id = self.declarative.output().id("demo-tag-clickable");
+        let listview_main_id = self.declarative.output().id("demo-listview-main");
+        let treeview_main_id = self.declarative.output().id("demo-treeview-main");
+        let radio_default_id = self.declarative.output().id("demo-radio-default");
+        let radio_button_id = self.declarative.output().id("demo-radio-button");
+        let radio_single_a_id = self.declarative.output().id("demo-radio-single-a");
+        let radio_single_b_id = self.declarative.output().id("demo-radio-single-b");
+        let lab_tree_id = self.declarative.output().id("demo-lab-tree");
+        let lab_list_id = self.declarative.output().id("demo-lab-list");
+        let axis_x_id = self.declarative.output().id("demo-axis-x");
+        let axis_y_id = self.declarative.output().id("demo-axis-y");
+        let axis_z_id = self.declarative.output().id("demo-axis-z");
         let popover_id = self.declarative.output().id("demo-popover");
         let popconfirm_id = self.declarative.output().id("demo-popconfirm");
         let search_id = self.declarative.output().id("global-search");
@@ -3225,6 +3310,91 @@ impl EuiApplication for EuiStudio {
                     .view_model_mut()
                     .insert("demo.console.command".into(), UiValue::Text(String::new()));
             }
+            // 水平导航菜单反馈
+            if Some(action.source) == horiz_menu_id
+                && matches!(action.kind, UiActionKind::SelectionChanged | UiActionKind::Activated)
+            {
+                let selected = format_action_selection(&action.value, "menu-item");
+                self.declarative.view_model_mut().insert(
+                    "demo.menu.readout".into(),
+                    UiValue::Text(format!("已触发水平菜单命令：{selected}")),
+                );
+                self.push_message(format!("水平菜单命令：{selected}"), MessageKind::Info);
+                changed = true;
+            }
+            // 独立右键菜单 ContextMenu 反馈
+            if Some(action.source) == ctx_menu_id
+                && matches!(action.kind, UiActionKind::Activated | UiActionKind::SelectionChanged)
+            {
+                let selected = format_action_selection(&action.value, "action");
+                self.push_message(format!("右键菜单已执行：{selected}"), MessageKind::Success);
+                changed = true;
+            }
+            // 可点击 Tag 切换选中态
+            if (Some(action.source) == tag_selected_id || Some(action.source) == tag_clickable_id)
+                && action.kind == UiActionKind::Activated
+            {
+                let mut toggled = None;
+                let _ = self.declarative.runtime_mut().scene_mut().with_widget_mut(action.source, |w| {
+                    if let Some(tag) = w.as_any_mut().downcast_mut::<eui::Tag>() {
+                        let next = !tag.is_selected();
+                        tag.set_selected(next);
+                        toggled = Some((tag.text().to_owned(), next));
+                    }
+                });
+                if let Some((label, next)) = toggled {
+                    self.push_message(
+                        format!("标签「{label}」已{}", if next { "选中" } else { "取消选中" }),
+                        MessageKind::Info,
+                    );
+                    changed = true;
+                }
+            }
+            // 列表 / 树 / 单选 / 实验室树与列表选择反馈
+            if (Some(action.source) == listview_main_id
+                || Some(action.source) == treeview_main_id
+                || Some(action.source) == lab_tree_id
+                || Some(action.source) == lab_list_id)
+                && matches!(action.kind, UiActionKind::SelectionChanged | UiActionKind::Activated)
+            {
+                let selected = format_action_selection(&action.value, "item");
+                self.push_message(format!("已选择条目：{selected}"), MessageKind::Info);
+                changed = true;
+            }
+            if (Some(action.source) == radio_default_id
+                || Some(action.source) == radio_button_id
+                || Some(action.source) == radio_single_a_id
+                || Some(action.source) == radio_single_b_id)
+                && matches!(action.kind, UiActionKind::SelectionChanged | UiActionKind::ValueChanged | UiActionKind::Activated)
+            {
+                let selected = format_action_selection(&action.value, "已切换");
+                self.push_message(format!("单选项已切换：{selected}"), MessageKind::Info);
+                changed = true;
+            }
+            // Inspector 坐标轴 InputNumber 反馈
+            if (Some(action.source) == axis_x_id
+                || Some(action.source) == axis_y_id
+                || Some(action.source) == axis_z_id)
+                && matches!(action.kind, UiActionKind::ValueChanged | UiActionKind::Submitted)
+            {
+                let axis = if Some(action.source) == axis_x_id {
+                    "X"
+                } else if Some(action.source) == axis_y_id {
+                    "Y"
+                } else {
+                    "Z"
+                };
+                let val = match &action.value {
+                    UiActionValue::Number(v) => format!("{v:.2}"),
+                    UiActionValue::Text(s) => s.clone(),
+                    _ => "已更新".to_owned(),
+                };
+                self.declarative.view_model_mut().insert(
+                    "demo.anchor.readout".into(),
+                    UiValue::Text(format!("已调整坐标轴 {axis} = {val}")),
+                );
+                changed = true;
+            }
             // AlignmentStrip / AnchorPresetPicker 选择反馈
             if (Some(action.source) == align_h_id
                 || Some(action.source) == align_v_id
@@ -3238,12 +3408,22 @@ impl EuiApplication for EuiStudio {
                 );
                 changed = true;
             }
-            // 面包屑点击导航或演练反馈
-            if action.kind == UiActionKind::Activated
-                && let UiActionValue::Text(key) = &action.value
-                && (key.starts_with("nav:") || key.starts_with("demo:bc:"))
-            {
-                changed |= self.handle_command(key);
+            // 面包屑点击导航或演练反馈（兼容 Text 与 Selection.key 两种载荷）
+            if action.kind == UiActionKind::Activated {
+                let bc_key = match &action.value {
+                    UiActionValue::Text(key) => Some(key.as_str()),
+                    UiActionValue::Selection {
+                        key: Some(eui::UiSelectionKey::Text(key)),
+                        ..
+                    } => Some(key.as_str()),
+                    _ => None,
+                };
+                if let Some(key) = bc_key
+                    && (key.starts_with("nav:") || key.starts_with("demo:bc:"))
+                {
+                    let key_owned = key.to_owned();
+                    changed |= self.handle_command(&key_owned);
+                }
             }
             // 按钮命令
             if action.kind == UiActionKind::Activated

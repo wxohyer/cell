@@ -964,3 +964,65 @@ fn subtree_anisotropic_stretch_scales_axes_independently_and_preserves_analytic_
     assert!((verts[0].data[1] - 20.0).abs() < 1e-4);
     assert!((verts[0].data[2] - 6.0).abs() < 1e-4);
 }
+
+#[test]
+fn concave_tooltip_bubble_polygon_triangulates_without_exterior_bleed() {
+    // Reproduces a Tooltip with a left-pointing arrow on its left edge (concave at both arrow bases).
+    let contour = vec![
+        Vec2::new(100.0, 20.0),  // top-left corner start
+        Vec2::new(106.0, 14.0),  // top-left corner end
+        Vec2::new(300.0, 14.0),  // top-right
+        Vec2::new(306.0, 20.0),
+        Vec2::new(306.0, 80.0),  // bottom-right
+        Vec2::new(300.0, 86.0),
+        Vec2::new(106.0, 86.0),  // bottom-left
+        Vec2::new(100.0, 80.0),
+        Vec2::new(100.0, 56.0),  // arrow lower base (reflex)
+        Vec2::new(94.0, 50.0),   // arrow tip
+        Vec2::new(100.0, 44.0),  // arrow upper base (reflex)
+    ];
+
+    // Exact signed polygon area
+    let mut twice_poly_area = 0.0_f32;
+    for i in 0..contour.len() {
+        let a = contour[i];
+        let b = contour[(i + 1) % contour.len()];
+        twice_poly_area += a.x * b.y - b.x * a.y;
+    }
+    let expected_area = twice_poly_area.abs() * 0.5;
+
+    let mut builder = UiMeshBuilder::new();
+    builder.add_polygon_with_clip(&contour, Some(Color32::white()), None, None);
+    let mesh = builder.finish();
+
+    assert_eq!(mesh.indices.len() % 3, 0);
+    assert!(!mesh.indices.is_empty());
+
+    // Exterior point between the top-left corner and the upper arrow edge (where a fan from pts[0] bled).
+    let exterior_probe = Vec2::new(98.5, 35.0);
+    let mut total_tri_area = 0.0_f32;
+    for tri in mesh.indices.chunks_exact(3) {
+        let a = Vec2::from(mesh.vertices[tri[0] as usize].pos);
+        let b = Vec2::from(mesh.vertices[tri[1] as usize].pos);
+        let c = Vec2::from(mesh.vertices[tri[2] as usize].pos);
+        let area = 0.5 * ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)).abs();
+        total_tri_area += area;
+
+        // Verify the exterior probe does NOT lie inside any emitted triangle.
+        let sign = |p1: Vec2, p2: Vec2, p3: Vec2| (p1.x - p3.x) * (p2.y - p3.y) - (p2.x - p3.x) * (p1.y - p3.y);
+        let d1 = sign(exterior_probe, a, b);
+        let d2 = sign(exterior_probe, b, c);
+        let d3 = sign(exterior_probe, c, a);
+        let has_neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
+        let has_pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
+        assert!(
+            has_neg && has_pos,
+            "emitted triangle ({a:?}, {b:?}, {c:?}) bled into exterior point {exterior_probe:?}"
+        );
+    }
+
+    assert!(
+        (total_tri_area - expected_area).abs() < 1e-2,
+        "triangulated area {total_tri_area} must match exact concave polygon area {expected_area}"
+    );
+}

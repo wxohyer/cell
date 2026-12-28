@@ -20,10 +20,14 @@ impl UiMeshBuilder {
                 .push(Vertex::new(pos, color).with_clip(clip));
         }
         let start = self.mesh.indices.len();
-        for i in 1..(unique_points.len() - 1) {
-            self.mesh
-                .indices
-                .extend_from_slice(&[base, base + i as u32, base + i as u32 + 1]);
+        if is_polygon_convex(&unique_points) {
+            for i in 1..(unique_points.len() - 1) {
+                self.mesh
+                    .indices
+                    .extend_from_slice(&[base, base + i as u32, base + i as u32 + 1]);
+            }
+        } else {
+            triangulate_simple_polygon_ear_clip(&unique_points, base, &mut self.mesh.indices);
         }
         self.record_range(UiPrimitiveKind::Fill, start);
     }
@@ -784,4 +788,147 @@ pub(super) fn polyline_join_miter(previous: Vec2, current: Vec2, next: Vec2) -> 
     }
     let scale = (1.0 / miter.dot(previous_normal).abs().max(1.0e-3)).min(4.0);
     miter * scale
+}
+
+fn polygon_signed_twice_area(points: &[Vec2]) -> f32 {
+    let n = points.len();
+    if n < 3 {
+        return 0.0;
+    }
+    let mut sum = 0.0;
+    for i in 0..n {
+        let a = points[i];
+        let b = points[(i + 1) % n];
+        sum += a.x * b.y - b.x * a.y;
+    }
+    sum
+}
+
+fn cross_2d(a: Vec2, b: Vec2, c: Vec2) -> f32 {
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+fn is_polygon_convex(points: &[Vec2]) -> bool {
+    let n = points.len();
+    if n <= 3 {
+        return true;
+    }
+    let twice_area = polygon_signed_twice_area(points);
+    if twice_area.abs() <= 1e-6 {
+        return true;
+    }
+    let orientation = if twice_area > 0.0 { 1.0 } else { -1.0 };
+    for i in 0..n {
+        let a = points[(i + n - 1) % n];
+        let b = points[i];
+        let c = points[(i + 1) % n];
+        if cross_2d(a, b, c) * orientation < -1e-4 {
+            return false;
+        }
+    }
+    true
+}
+
+fn point_in_oriented_triangle(p: Vec2, a: Vec2, b: Vec2, c: Vec2, orientation: f32) -> bool {
+    let c1 = cross_2d(a, b, p) * orientation;
+    let c2 = cross_2d(b, c, p) * orientation;
+    let c3 = cross_2d(c, a, p) * orientation;
+    c1 >= -1e-5 && c2 >= -1e-5 && c3 >= -1e-5
+}
+
+/// Ear-clipping triangulation for simple (including concave) polygons such as
+/// Tooltip / Popover speech-bubble contours with protruding arrows.
+fn triangulate_simple_polygon_ear_clip(points: &[Vec2], base: u32, indices: &mut Vec<u32>) {
+    let n = points.len();
+    if n < 3 {
+        return;
+    }
+    let twice_area = polygon_signed_twice_area(points);
+    if twice_area.abs() <= 1e-6 {
+        return;
+    }
+    let orientation = if twice_area > 0.0 { 1.0 } else { -1.0 };
+    let mut remaining: Vec<usize> = (0..n).collect();
+
+    let mut guard = n * n;
+    while remaining.len() > 3 && guard > 0 {
+        guard -= 1;
+        let len = remaining.len();
+        let mut clipped = false;
+
+        // Pass 1: find a strictly convex ear containing no other polygon vertex.
+        for i in 0..len {
+            let prev = remaining[(i + len - 1) % len];
+            let curr = remaining[i];
+            let next = remaining[(i + 1) % len];
+            let a = points[prev];
+            let b = points[curr];
+            let c = points[next];
+
+            if cross_2d(a, b, c) * orientation <= 1e-6 {
+                continue;
+            }
+            let mut has_interior = false;
+            for &other in &remaining {
+                if other == prev || other == curr || other == next {
+                    continue;
+                }
+                let p = points[other];
+                if (p - a).length_squared() <= 1e-8
+                    || (p - b).length_squared() <= 1e-8
+                    || (p - c).length_squared() <= 1e-8
+                {
+                    continue;
+                }
+                if point_in_oriented_triangle(p, a, b, c, orientation) {
+                    has_interior = true;
+                    break;
+                }
+            }
+            if !has_interior {
+                indices.extend_from_slice(&[
+                    base + prev as u32,
+                    base + curr as u32,
+                    base + next as u32,
+                ]);
+                remaining.remove(i);
+                clipped = true;
+                break;
+            }
+        }
+
+        if clipped {
+            continue;
+        }
+
+        // Pass 2: drop collinear / near-degenerate vertex if no strict ear was found.
+        let mut dropped = false;
+        for i in 0..len {
+            let prev = remaining[(i + len - 1) % len];
+            let curr = remaining[i];
+            let next = remaining[(i + 1) % len];
+            if cross_2d(points[prev], points[curr], points[next]).abs() <= 1e-5 {
+                remaining.remove(i);
+                dropped = true;
+                break;
+            }
+        }
+        if !dropped {
+            // Fallback for pathological self-intersecting input: emit one triangle and advance.
+            indices.extend_from_slice(&[
+                base + remaining[0] as u32,
+                base + remaining[1] as u32,
+                base + remaining[2] as u32,
+            ]);
+            remaining.remove(1);
+        }
+    }
+
+    if remaining.len() == 3 {
+        indices.extend_from_slice(&[
+            base + remaining[0] as u32,
+            base + remaining[1] as u32,
+            base + remaining[2] as u32,
+        ]);
+    }
 }

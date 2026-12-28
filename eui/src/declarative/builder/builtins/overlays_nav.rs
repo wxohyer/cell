@@ -21,7 +21,7 @@ impl Builder<'_> {
         if let Some(value) = number(element, style, "top")? {
             message.set_top(value.max(0.0));
         }
-        {
+        if has_any_property(element, style, styles::supported_fields("Message")) {
             styles::apply_message_style(element, style, message.style_mut())?;
         }
 
@@ -400,7 +400,7 @@ impl Builder<'_> {
             }
         });
 
-        {
+        if has_any_property(element, style, styles::supported_fields("Collapse")) {
             styles::apply_collapse_style(element, style, collapse.style_mut())?;
         }
 
@@ -584,7 +584,7 @@ impl Builder<'_> {
             menu.set_selectable(selectable);
         }
 
-        {
+        if has_any_property(element, style, styles::supported_fields("Menu")) {
             styles::apply_menu_style(element, style, menu.style_mut())?;
         }
 

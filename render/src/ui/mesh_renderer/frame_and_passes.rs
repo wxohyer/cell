@@ -173,6 +173,12 @@ impl UiMeshRenderer {
         }
     }
 
+    /// Returns true when the frame can execute the 2-pass `Depth24Plus` Early-Z pipeline.
+    ///
+    /// External and prepared images are supported per-step in Pass 2 by switching between
+    /// `pipeline_main_depth` and `pipeline_external_srgb_depth` with the matching image bind group.
+    /// Segmented effects (`BackdropBlur` / `LayerBlur`) intentionally stay on the segmented
+    /// offscreen-capture path so backdrop blur snapshots always sample the exact pre-blur color.
     fn can_use_early_z_gpu(&self, includes_grid: bool) -> bool {
         self.debug_mode == UiDebugMode::Normal
             && !includes_grid
@@ -182,7 +188,6 @@ impl UiMeshRenderer {
             && self.opaque_vertex_buffer.is_some()
             && self.opaque_index_buffer.is_some()
             && self.early_z_depth.is_some()
-            && self.draw_images.iter().all(|img| matches!(img, DrawImage::Atlas))
     }
 
     /// Lazily prepares or resizes the transient TBDR-friendly `Depth24Plus` attachment
@@ -1183,14 +1188,48 @@ impl UiMeshRenderer {
                         if let (Some(vertex), Some(ti)) =
                             (&self.vertex_buffer, &self.transparent_index_buffer)
                         {
-                            pass.set_pipeline(&self.pipeline_main_depth);
                             pass.set_bind_group(0, &self.uniform_bind_group, &[]);
                             pass.set_bind_group(1, &self.glyph_bind_group, &[]);
-                            pass.set_bind_group(2, &self.image_bind_group, &[]);
                             pass.set_vertex_buffer(0, vertex.slice(..));
                             pass.set_index_buffer(ti.slice(..), IndexFormat::Uint32);
-                            pass.draw_indexed(start..end, 0, 0..1);
-                            work.repaints += 1;
+                            for (range, image) in self
+                                .transparent_draw_ranges
+                                .iter()
+                                .zip(&self.transparent_draw_images)
+                            {
+                                let lo = range.start.max(start);
+                                let hi = range.end.min(end);
+                                if hi <= lo {
+                                    continue;
+                                }
+                                let binding = match image {
+                                    DrawImage::Atlas => &self.image_bind_group,
+                                    DrawImage::Prepared(image) => &image.bind_group,
+                                    DrawImage::External(id) => {
+                                        let Some(binding) = self.resolve_image_bind_group(*id)
+                                        else {
+                                            continue;
+                                        };
+                                        binding
+                                    }
+                                };
+                                let encoded = matches!(image, DrawImage::External(id)
+                                    if self.resolve_image_target(*id).is_some_and(|target|
+                                        target.encoding() != ExternalImageEncoding::LinearPremultiplied));
+                                pass.set_pipeline(if encoded {
+                                    &self.pipeline_external_srgb_depth
+                                } else {
+                                    &self.pipeline_main_depth
+                                });
+                                pass.set_bind_group(2, binding, &[]);
+                                pass.draw_indexed(lo..hi, 0, 0..1);
+                                if matches!(image, DrawImage::External(id) if self.surface_targets.get(*id).is_none())
+                                {
+                                    work.live_draws += 1;
+                                } else {
+                                    work.repaints += 1;
+                                }
+                            }
                         }
                     }
                 }

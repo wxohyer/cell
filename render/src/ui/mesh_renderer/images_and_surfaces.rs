@@ -9,16 +9,24 @@ impl UiMeshRenderer {
         paint_images: &[cell_graphics::paint_image::PaintImage],
         vertices: &[GpuVertex],
         indices: &[u32],
+        transparent_indices: &[u32],
         live_index_ranges: &[Range<u32>],
     ) {
         self.draw_images.clear();
         self.draw_ranges.clear();
+        self.transparent_draw_images.clear();
+        self.transparent_draw_ranges.clear();
         self.live_draw_mask.clear();
         self.vector_errors.clear();
         if paint_images.is_empty() {
             if !indices.is_empty() {
                 self.draw_ranges.push(0..indices.len() as u32);
                 self.draw_images.push(DrawImage::Atlas);
+            }
+            if !transparent_indices.is_empty() {
+                self.transparent_draw_ranges
+                    .push(0..transparent_indices.len() as u32);
+                self.transparent_draw_images.push(DrawImage::Atlas);
             }
             if let Some(vectors) = &mut self.vectors {
                 vectors.clear_unused();
@@ -44,6 +52,23 @@ impl UiMeshRenderer {
         );
         self.draw_ranges = draw_ranges;
         self.draw_images = draw_images;
+        if !transparent_indices.is_empty() {
+            let mut t_ranges = std::mem::take(&mut self.transparent_draw_ranges);
+            let mut t_images = std::mem::take(&mut self.transparent_draw_images);
+            let _ = self.collect_draw_image_batches(
+                ctx,
+                vertices,
+                transparent_indices,
+                paint_images,
+                scale,
+                "render.ui.raster-batch",
+                false,
+                &mut t_ranges,
+                &mut t_images,
+            );
+            self.transparent_draw_ranges = t_ranges;
+            self.transparent_draw_images = t_images;
+        }
         self.apply_live_index_splits(live_index_ranges);
         for error in &self.vector_errors {
             log::warn!("vector preparation: {error}");

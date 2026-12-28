@@ -448,6 +448,29 @@ impl Widget for FrameContainer {
                 );
             }
         } else {
+            let migration_route = crate::widgets::surface::classify_legacy_frame(&self.frame);
+            let rounding = self.frame.rounding();
+            let is_square = rounding.top_left <= f32::EPSILON
+                && rounding.top_right <= f32::EPSILON
+                && rounding.bottom_right <= f32::EPSILON
+                && rounding.bottom_left <= f32::EPSILON;
+            if migration_route == crate::widgets::surface::FrameMigrationRoute::ZeroDraw {
+                // Layout-only invisible frame: zero draw calls.
+            } else if migration_route
+                == crate::widgets::surface::FrameMigrationRoute::FlatRectFastPath
+                && is_square
+            {
+                // Pure axis-aligned flat solid rect (`mode == 0.0`) so opaque frames enter
+                // Pass 1 Early-Z directly without analytic rounded-rect SDF tessellation.
+                if let FrameBrush::Solid(fill) = self.frame.brush() {
+                    if fill.a() > 0 {
+                        renderer.draw_rect(fill_rect, Some(fill), None);
+                    }
+                }
+                if stroke.is_some() {
+                    renderer.draw_rect(fill_rect, None, stroke);
+                }
+            } else {
             if shadow.is_some() {
                 renderer.draw_rounded_rect_with_shadow(
                     fill_rect,
@@ -523,6 +546,7 @@ impl Widget for FrameContainer {
                     stroke,
                     None,
                 );
+            }
             }
         }
 
@@ -1062,5 +1086,50 @@ impl crate::widgets::widget::WidgetSurface for MeasureProbe {
             "backdrop bounds must translate with card on scroll: {:?}",
             mesh.backdrop_requests[0].bounds
         );
+    }
+
+    #[test]
+    fn flat_unrounded_solid_frame_uses_flat_rect_fast_path_mode_zero() {
+        let mut font = crate::FontAtlas::default();
+
+        let mut flat = FrameContainer::new(
+            Frame::none().with_fill(Color32::from_rgb(24, 28, 36)),
+            Box::new(Label::new("")),
+        );
+        flat.layout(Vec2::ZERO, Vec2::new(200.0, 120.0));
+        let mut renderer = Renderer::new(&mut font, None);
+        flat.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+
+        assert_eq!(mesh.vertices.len(), 4);
+        assert_eq!(mesh.indices.len(), 6);
+        assert!(
+            mesh.vertices.iter().all(|v| v.mode == 0.0),
+            "flat unrounded solid Frame must emit mode == 0.0 for Pass 1 Early-Z fast path"
+        );
+
+        // Rounded Frame must continue emitting analytic rounded-rect fill (mode == -1.0)
+        let mut rounded = FrameContainer::new(
+            Frame::none()
+                .with_fill(Color32::from_rgb(24, 28, 36))
+                .with_rounding(12.0),
+            Box::new(Label::new("")),
+        );
+        rounded.layout(Vec2::ZERO, Vec2::new(200.0, 120.0));
+        let mut renderer2 = Renderer::new(&mut font, None);
+        rounded.render(&mut renderer2);
+        let mesh2 = renderer2.into_mesh();
+        assert!(
+            mesh2.vertices.iter().all(|v| v.mode == -1.0),
+            "rounded Frame must preserve analytic rounded-rect mode == -1.0"
+        );
+
+        // ZeroDraw Frame must emit zero vertices
+        let mut empty = FrameContainer::new(Frame::none(), Box::new(Label::new("")));
+        empty.layout(Vec2::ZERO, Vec2::new(200.0, 120.0));
+        let mut renderer3 = Renderer::new(&mut font, None);
+        empty.render(&mut renderer3);
+        let mesh3 = renderer3.into_mesh();
+        assert!(mesh3.vertices.is_empty());
     }
 }

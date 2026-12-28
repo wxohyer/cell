@@ -766,6 +766,8 @@ pub struct UiMeshRenderer {
     uploaded_indices: Vec<u32>,
     primitive_ranges: Vec<UiPrimitiveRange>,
     draw_ranges: Vec<Range<u32>>,
+    transparent_draw_ranges: Vec<Range<u32>>,
+    transparent_draw_images: Vec<DrawImage>,
     live_draw_mask: Vec<bool>,
     paint_range_count: usize,
     mesh_upload_bytes: u64,

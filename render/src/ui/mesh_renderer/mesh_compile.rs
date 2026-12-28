@@ -32,7 +32,7 @@ pub struct EarlyZStats {
     pub border_beam_count: u32,
     pub fully_clipped_opaque_quads: u32,
     /// True when the GPU frame actually executes the 2-pass `Depth24Plus` Early-Z pipeline
-    /// (false when segmented effects, retained-layer blit, grid, or external images take over).
+    /// (false when segmented effects, retained-layer blit, or grid take over).
     pub gpu_early_z_active: bool,
 }
 
@@ -868,6 +868,230 @@ fn try_extract_opaque_solid_quad(
     Some(([min_x, min_y], [max_x, max_y], v0.clip_min, v0.clip_max, v0.color))
 }
 
+/// Minimum inscribed solid rectangle side length (in logical pixels) for extracting
+/// an Early-Z Pass 1 depth-writing core from a `Surface` or rounded `Frame`.
+/// Avoids extra Pass 1 vertex/index overhead on tiny chips, tags, or icons.
+const EARLY_Z_INSCRIBED_MIN_SIDE_PX: f32 = 24.0;
+
+#[inline]
+fn srgb_f32_to_linear(c: f32) -> f32 {
+    let c = c.clamp(0.0, 1.0);
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Extracts an inscribed axis-aligned opaque solid rectangle from an analytic rounded-rect fill
+/// (`mode == -1.0`, uniform radius) or a 4-corner effect rounded-rect fill
+/// (`mode == EFFECT_ROUNDED_FILL_MODE`).
+///
+/// The original rounded-rect quad remains in Pass 2 at the same depth order (`LessEqual`) so
+/// its rounded corners and anti-aliased fringe render cleanly without self-occlusion or seams.
+fn try_extract_opaque_rounded_inscribed_quad(
+    vertices: &[GpuVertex],
+    indices: &[u32],
+    effect_params: &[[f32; 4]],
+    start: usize,
+) -> Option<([f32; 2], [f32; 2], [f32; 4])> {
+    if start + 6 > indices.len() {
+        return None;
+    }
+    let idx = [
+        indices[start] as usize,
+        indices[start + 1] as usize,
+        indices[start + 2] as usize,
+        indices[start + 3] as usize,
+        indices[start + 4] as usize,
+        indices[start + 5] as usize,
+    ];
+    let mut uniq = [usize::MAX; 4];
+    let mut uniq_len = 0usize;
+    for &vi in &idx {
+        if vi >= vertices.len() {
+            return None;
+        }
+        if !uniq[..uniq_len].contains(&vi) {
+            if uniq_len == 4 {
+                return None;
+            }
+            uniq[uniq_len] = vi;
+            uniq_len += 1;
+        }
+    }
+    if uniq_len != 4 {
+        return None;
+    }
+    let v0 = vertices[uniq[0]];
+    let is_uniform_analytic = v0.mode == -1.0;
+    let is_effect_rounded = v0.mode == cell_graphics::EFFECT_ROUNDED_FILL_MODE;
+    if (!is_uniform_analytic && !is_effect_rounded)
+        || v0.clip_radius > 0.0
+        || v0.color[3] < 0.999
+    {
+        return None;
+    }
+    if is_uniform_analytic && v0.data[3].abs() > 1e-4 {
+        return None;
+    }
+
+    let center = [v0.position[0] - v0.uv[0], v0.position[1] - v0.uv[1]];
+    let mut min_x = v0.position[0];
+    let mut max_x = v0.position[0];
+    let mut min_y = v0.position[1];
+    let mut max_y = v0.position[1];
+    for &vi in &uniq[1..] {
+        let v = vertices[vi];
+        if v.mode != v0.mode
+            || v.clip_radius > 0.0
+            || v.color[3] < 0.999
+            || v.color != v0.color
+            || v.clip_min != v0.clip_min
+            || v.clip_max != v0.clip_max
+            || v.data != v0.data
+        {
+            return None;
+        }
+        let vc = [v.position[0] - v.uv[0], v.position[1] - v.uv[1]];
+        if (vc[0] - center[0]).abs() > 1e-2 || (vc[1] - center[1]).abs() > 1e-2 {
+            return None;
+        }
+        min_x = min_x.min(v.position[0]);
+        max_x = max_x.max(v.position[0]);
+        min_y = min_y.min(v.position[1]);
+        max_y = max_y.max(v.position[1]);
+    }
+
+    let (half_w, half_h, max_radius) = if is_uniform_analytic {
+        (v0.data[0], v0.data[1], v0.data[2].max(0.0))
+    } else {
+        let param_idx = v0.data[0].round();
+        if !param_idx.is_finite() || param_idx < 0.0 {
+            return None;
+        }
+        let base = (param_idx as usize).checked_mul(4)?;
+        let p0 = *effect_params.get(base)?;
+        let p1 = *effect_params.get(base + 1)?;
+        let max_r = p1.iter().copied().fold(0.0_f32, f32::max).max(0.0);
+        (p0[0], p0[1], max_r)
+    };
+    if half_w <= 0.0 || half_h <= 0.0 {
+        return None;
+    }
+
+    let outer_half_x = (max_x - min_x) * 0.5;
+    let outer_half_y = (max_y - min_y) * 0.5;
+    let aa_margin = (outer_half_x - half_w)
+        .max(outer_half_y - half_h)
+        .max(0.0)
+        + 1.0;
+    let clamped_r = max_radius.min(half_w.min(half_h));
+    // At distance `max(clamped_r, aa_margin)` inward on all 4 sides, corners lie at or inside
+    // the quarter-circle arc centers and straight edges clear the AA fringe completely.
+    let inset = clamped_r.max(aa_margin);
+
+    let in_min = [
+        (center[0] - half_w + inset).max(v0.clip_min[0]),
+        (center[1] - half_h + inset).max(v0.clip_min[1]),
+    ];
+    let in_max = [
+        (center[0] + half_w - inset).min(v0.clip_max[0]),
+        (center[1] + half_h - inset).min(v0.clip_max[1]),
+    ];
+    if in_max[0] - in_min[0] < EARLY_Z_INSCRIBED_MIN_SIDE_PX
+        || in_max[1] - in_min[1] < EARLY_Z_INSCRIBED_MIN_SIDE_PX
+    {
+        return None;
+    }
+    Some((in_min, in_max, v0.color))
+}
+
+/// Extracts an inscribed axis-aligned opaque solid rectangle from an opaque `SurfaceInstance`.
+///
+/// Admission matches `surface.wgsl`'s Opaque Center Fast-Path:
+/// - `fill_color.a >= 0.999` and accumulated `opacity_mul >= 0.999`
+/// - No `glass_frost`, `fill_grad_strength`, `pointer_mix`, concentric inner ring, or soft-UI inset
+/// - Outer shadow, outer glow, and focus ring sit outside the rect and do not disqualify Early-Z
+/// - Inscribed rect clears `max_corner_radius + max(stroke_inward, inner_spec_spread, 2.0) + 1.0`,
+///   strictly clipped to `clip_rect`, and meets `EARLY_Z_INSCRIBED_MIN_SIDE_PX`.
+fn try_extract_opaque_surface_inscribed_quad(
+    inst: &cell_graphics::SurfaceInstance,
+    clip: Option<[f32; 4]>,
+) -> Option<([f32; 2], [f32; 2], [f32; 4])> {
+    let half_w = inst.rect[2];
+    let half_h = inst.rect[3];
+    if half_w <= 0.0 || half_h <= 0.0 {
+        return None;
+    }
+    if inst.fill_color[3] < 0.999 || inst.concentric_cfg[3] < 0.999 {
+        return None;
+    }
+    // Reject translucent/optical/gradient/dynamic interior overlays.
+    if inst.edge_cfg[3] > 0.001 // glass_frost
+        || inst.surface_fx[1] > 0.001 // fill_grad_strength
+        || inst.pointer_cfg[2] > 0.001 // pointer_mix
+        || inst.concentric_cfg[0] > 0.5 // concentric inner ring
+        || inst.focus_ring_geom[2] > 0.001 // soft_ui_inset_depth
+    {
+        return None;
+    }
+
+    let stroke_w = inst.shape_cfg[1].max(0.0);
+    let stroke_align = inst.shape_cfg[2].round() as i32;
+    let stroke_inward = match stroke_align {
+        0 => stroke_w,        // Inside
+        1 => stroke_w * 0.5,  // Center
+        _ => 0.0,             // Outside
+    };
+    let hairline_inward = if inst.edge_cfg[1] > 0.001 { 1.5 } else { 0.0 };
+    let inner_spec_inward = if inst.inner_spec[0] > 0.005 {
+        inst.inner_spec[1].max(0.0)
+    } else {
+        0.0
+    };
+    let edge_margin = stroke_inward
+        .max(hairline_inward)
+        .max(inner_spec_inward)
+        .max(2.0)
+        + 1.0;
+    let max_r = inst
+        .corner_radii
+        .iter()
+        .copied()
+        .fold(0.0_f32, f32::max)
+        .max(0.0)
+        .min(half_w.min(half_h));
+    // `max_r + edge_margin` guarantees `sdRoundedBox4(p) <= -edge_margin` even for squircle > 0.
+    let inset = max_r + edge_margin;
+
+    let mut min_x = inst.rect[0] - half_w + inset;
+    let mut min_y = inst.rect[1] - half_h + inset;
+    let mut max_x = inst.rect[0] + half_w - inset;
+    let mut max_y = inst.rect[1] + half_h - inset;
+    if let Some([cx0, cy0, cx1, cy1]) = clip {
+        min_x = min_x.max(cx0);
+        min_y = min_y.max(cy0);
+        max_x = max_x.min(cx1);
+        max_y = max_y.min(cy1);
+    }
+    if max_x - min_x < EARLY_Z_INSCRIBED_MIN_SIDE_PX
+        || max_y - min_y < EARLY_Z_INSCRIBED_MIN_SIDE_PX
+    {
+        return None;
+    }
+
+    // `SurfaceInstance::fill_color` is authored in sRGB [0..1]; `pipeline_opaque_depth` (`ui.wgsl`)
+    // consumes linear vertex colors.
+    let linear_color = [
+        srgb_f32_to_linear(inst.fill_color[0]),
+        srgb_f32_to_linear(inst.fill_color[1]),
+        srgb_f32_to_linear(inst.fill_color[2]),
+        1.0,
+    ];
+    Some(([min_x, min_y], [max_x, max_y], linear_color))
+}
+
 pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
     struct OpaqueQuadRecord {
         order: u32,
@@ -934,6 +1158,40 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
                             cursor += 6;
                             continue;
                         }
+                        if let Some((in_min, in_max, color)) =
+                            try_extract_opaque_rounded_inscribed_quad(
+                                &out.vertices,
+                                &out.indices,
+                                &out.effect_params,
+                                cursor,
+                            )
+                        {
+                            let order = next_order;
+                            next_order = next_order.saturating_add(1);
+                            opaque_records.push(OpaqueQuadRecord {
+                                order,
+                                min: in_min,
+                                max: in_max,
+                                color,
+                            });
+                            // Keep both triangles of the rounded quad in Pass 2 at the same
+                            // `order` (`CompareFunction::LessEqual`) so SDF corners & AA fringe
+                            // render seamlessly without self-occlusion.
+                            tri_orders.push((
+                                out.indices[cursor],
+                                out.indices[cursor + 1],
+                                out.indices[cursor + 2],
+                                order,
+                            ));
+                            tri_orders.push((
+                                out.indices[cursor + 3],
+                                out.indices[cursor + 4],
+                                out.indices[cursor + 5],
+                                order,
+                            ));
+                            cursor += 6;
+                            continue;
+                        }
                     }
                     let i0 = out.indices[cursor];
                     let i1 = out.indices[cursor + 1];
@@ -961,9 +1219,21 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
             CompiledPainterStep::Surface { start, end } => {
                 let s0 = start as usize;
                 let s1 = (end as usize).min(surface_orders.len());
-                for slot in &mut surface_orders[s0..s1] {
-                    *slot = next_order;
+                for idx in s0..s1 {
+                    let order = next_order;
                     next_order = next_order.saturating_add(1);
+                    surface_orders[idx] = order;
+                    let clip = out.surface_clips.get(idx).copied().flatten();
+                    if let Some((in_min, in_max, color)) =
+                        try_extract_opaque_surface_inscribed_quad(&out.surface_instances[idx], clip)
+                    {
+                        opaque_records.push(OpaqueQuadRecord {
+                            order,
+                            min: in_min,
+                            max: in_max,
+                            color,
+                        });
+                    }
                 }
                 if s1 > s0 {
                     let s_start = s0 as u32;
@@ -1488,5 +1758,177 @@ mod live_region_tests {
             !compiled.transparent_indices.is_empty(),
             "polyline triangles must stay in transparent Pass 2"
         );
+    }
+
+    fn make_opaque_surface(cx: f32, cy: f32, half_w: f32, half_h: f32, radius: f32) -> cell_graphics::SurfaceInstance {
+        let mut inst = cell_graphics::SurfaceInstance::default();
+        inst.rect = [cx, cy, half_w, half_h];
+        inst.corner_radii = [radius; 4];
+        inst.fill_color = [0.12, 0.15, 0.22, 1.0];
+        inst.concentric_cfg = [0.0, 0.0, 0.0, 1.0]; // opacity_mul = 1.0
+        inst
+    }
+
+    #[test]
+    fn opaque_surface_and_rounded_frame_emit_inscribed_pass1_quads() {
+        let mut builder = UiMeshBuilder::new();
+
+        // 1. Opaque Surface with outer shadow + outer glow + squircle (all outside interior)
+        let mut surf = make_opaque_surface(200.0, 150.0, 150.0, 100.0, 16.0);
+        surf.shape_cfg = [0.6, 1.0, 0.0, 0.0]; // squircle=0.6, 1px Inside stroke
+        surf.shadow_offset = [0.0, 8.0, 24.0, 0.45];
+        surf.outer_glow = [0.3, 0.6, 1.0, 0.5];
+        surf.edge_cfg = [12.0, 0.0, 0.0, 0.0]; // glow_radius=12, glass_frost=0
+        builder.push_surface_instance(surf, None);
+
+        // Child semi-transparent overlay drawn AFTER Surface
+        builder.add_rect(
+            Rect::from_min_max(Vec2::new(100.0, 100.0), Vec2::new(260.0, 140.0)),
+            Some(Color32::from_rgba_unmultiplied(255, 255, 255, 180)),
+            None,
+        );
+
+        // 2. Opaque uniform analytic rounded Frame (radius = 12)
+        builder.add_analytic_rounded_rect_with_clip(
+            Rect::from_min_max(Vec2::new(400.0, 50.0), Vec2::new(640.0, 210.0)),
+            12.0,
+            1.0,
+            Some(Color32::from_rgb(30, 36, 48)),
+            None,
+            None,
+        );
+
+        // 3. Opaque 4-corner effect rounded Frame (radii = [16, 12, 8, 4])
+        builder.add_effect_rounded_rect_with_clip(
+            Rect::from_min_max(Vec2::new(400.0, 240.0), Vec2::new(640.0, 400.0)),
+            math::CornerRadii {
+                top_left: 16.0,
+                top_right: 12.0,
+                bottom_right: 8.0,
+                bottom_left: 4.0,
+            },
+            1.0,
+            Some(Color32::from_rgb(40, 46, 60)),
+            None,
+            None,
+        );
+
+        let compiled = compile_ui_mesh(&builder.finish());
+        assert_eq!(
+            compiled.early_z_stats.opaque_quad_count, 3,
+            "opaque Surface, uniform analytic rounded Frame, and 4-corner effect rounded Frame must all emit Pass 1 inscribed quads"
+        );
+        assert_eq!(compiled.opaque_vertices.len(), 12);
+        assert_eq!(compiled.opaque_indices.len(), 18);
+
+        // Pass 1 is sorted front-to-back: quad 0 = 4-corner Frame, quad 1 = uniform Frame, quad 2 = Surface.
+        let surf_q = &compiled.opaque_vertices[8..12];
+        // Surface rect is [50..350, 50..250], radius=16, edge_margin=3.0 => inset=19.0 => [69..331, 69..231]
+        assert!((surf_q[0].position[0] - 69.0).abs() < 1e-3);
+        assert!((surf_q[0].position[1] - 69.0).abs() < 1e-3);
+        assert!((surf_q[2].position[0] - 331.0).abs() < 1e-3);
+        assert!((surf_q[2].position[1] - 231.0).abs() < 1e-3);
+        // Surface Pass 1 quad shares exact depth with Surface Pass 2 (LessEqual => zero self-occlusion)
+        assert_eq!(surf_q[0].depth, compiled.surface_depths[0]);
+
+        // Uniform rounded Frame rect is [400..640, 50..210], radius=12 => inset=12 => [412..628, 62..198]
+        let frame_q = &compiled.opaque_vertices[4..8];
+        assert!((frame_q[0].position[0] - 412.0).abs() < 1e-3);
+        assert!((frame_q[0].position[1] - 62.0).abs() < 1e-3);
+        assert!((frame_q[2].position[0] - 628.0).abs() < 1e-3);
+        assert!((frame_q[2].position[1] - 198.0).abs() < 1e-3);
+
+        // Child semi-transparent overlay (first transparent geometry) has strictly smaller depth than Surface
+        let child_first_vert = compiled.vertices[compiled.transparent_indices[0] as usize];
+        assert!(
+            child_first_vert.depth < compiled.surface_depths[0],
+            "child widget drawn after Surface must have smaller depth so Pass 1 never occludes it"
+        );
+        // Both rounded Frames remain in transparent Pass 2 so their SDF corners & AA edges still render
+        assert!(
+            compiled.transparent_indices.len() >= 18,
+            "rounded Frames must remain in Pass 2 alongside child geometry"
+        );
+    }
+
+    #[test]
+    fn translucent_optical_and_small_panels_never_write_pass1_depth() {
+        let mut builder = UiMeshBuilder::new();
+
+        // Translucent fill Surface
+        let mut s_alpha = make_opaque_surface(200.0, 150.0, 150.0, 100.0, 12.0);
+        s_alpha.fill_color[3] = 0.85;
+        builder.push_surface_instance(s_alpha, None);
+
+        // Reduced node opacity Surface
+        let mut s_op = make_opaque_surface(200.0, 150.0, 150.0, 100.0, 12.0);
+        s_op.concentric_cfg[3] = 0.9;
+        builder.push_surface_instance(s_op, None);
+
+        // Glass frost Surface
+        let mut s_glass = make_opaque_surface(200.0, 150.0, 150.0, 100.0, 12.0);
+        s_glass.edge_cfg[3] = 0.35;
+        builder.push_surface_instance(s_glass, None);
+
+        // Gradient fill Surface
+        let mut s_grad = make_opaque_surface(200.0, 150.0, 150.0, 100.0, 12.0);
+        s_grad.surface_fx[1] = 0.25;
+        builder.push_surface_instance(s_grad, None);
+
+        // Pointer highlight Surface
+        let mut s_ptr = make_opaque_surface(200.0, 150.0, 150.0, 100.0, 12.0);
+        s_ptr.pointer_cfg[2] = 0.4;
+        builder.push_surface_instance(s_ptr, None);
+
+        // Soft-UI inset Surface
+        let mut s_inset = make_opaque_surface(200.0, 150.0, 150.0, 100.0, 12.0);
+        s_inset.focus_ring_geom[2] = 0.5;
+        builder.push_surface_instance(s_inset, None);
+
+        // Tiny pill Surface (inscribed width < 24px)
+        let s_tiny = make_opaque_surface(50.0, 50.0, 20.0, 12.0, 8.0);
+        builder.push_surface_instance(s_tiny, None);
+
+        // Translucent rounded Frame
+        builder.add_analytic_rounded_rect_with_clip(
+            Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(200.0, 150.0)),
+            12.0,
+            1.0,
+            Some(Color32::from_rgba_unmultiplied(30, 36, 48, 220)),
+            None,
+            None,
+        );
+
+        // Tiny rounded Frame (inscribed height < 24px)
+        builder.add_analytic_rounded_rect_with_clip(
+            Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(80.0, 30.0)),
+            8.0,
+            1.0,
+            Some(Color32::from_rgb(30, 36, 48)),
+            None,
+            None,
+        );
+
+        let compiled = compile_ui_mesh(&builder.finish());
+        assert_eq!(
+            compiled.early_z_stats.opaque_quad_count, 0,
+            "translucent, frosted, gradient, pointer-lit, soft-inset, and tiny panels must never write Pass 1 depth"
+        );
+    }
+
+    #[test]
+    fn inscribed_quad_strictly_respects_clip_rect() {
+        let mut builder = UiMeshBuilder::new();
+        let surf = make_opaque_surface(200.0, 150.0, 200.0, 150.0, 10.0);
+        // Clipped to [50..150, 60..140] (100x80 >= 24x24) -> accepted and clamped
+        builder.push_surface_instance(surf, Some([50.0, 60.0, 150.0, 140.0]));
+        // Clipped to thin strip [50..62, 60..140] (12x80 < 24px wide) -> rejected
+        builder.push_surface_instance(surf, Some([50.0, 60.0, 62.0, 140.0]));
+
+        let compiled = compile_ui_mesh(&builder.finish());
+        assert_eq!(compiled.early_z_stats.opaque_quad_count, 1);
+        let q = &compiled.opaque_vertices[0..4];
+        assert_eq!(q[0].position, [50.0, 60.0]);
+        assert_eq!(q[2].position, [150.0, 140.0]);
     }
 }

@@ -724,8 +724,13 @@ impl Widget for Button {
                         self.motion.press() * 0.15,
                     )
                 } else {
+                    let base = if self.theme.mode == crate::ThemeMode::Dark {
+                        Color32::white()
+                    } else {
+                        self.theme.palette.text
+                    };
                     lerp_color(
-                        Color32::white(),
+                        base,
                         self.theme.palette.accent,
                         self.motion
                             .hover()
@@ -738,8 +743,8 @@ impl Widget for Button {
             }
         }
         if self.loading {
-            visual.text_color = lerp_color(visual.text_color, visual.background, 0.35);
-            visual.background = lerp_color(visual.background, self.theme.palette.surface, 0.35);
+            visual.text_color = lerp_color(visual.text_color, visual.background, 0.12);
+            visual.background = lerp_color(visual.background, self.theme.palette.surface, 0.22);
         }
         let radii = if self.shape == ButtonShape::Default {
             self.style.corner_radii

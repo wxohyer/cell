@@ -243,15 +243,15 @@ impl Tag {
         if !self.open {
             return Vec2::ZERO;
         }
-        let text_w: f32 = self
-            .text
-            .chars()
-            .map(|ch| if ch.is_ascii() { 0.62 } else { 1.05 })
-            .sum::<f32>()
-            * self.style.font_size;
+        let text_size = crate::widgets::widget::estimate_text_size_with_options(
+            &self.text,
+            self.style.font_size,
+            &crate::FontRequest::default(),
+            crate::TextLayoutOptions::default(),
+        );
         let close_w = if self.closable { 20.0 } else { 0.0 };
-        let w = (text_w + close_w + self.style.padding.x * 2.0).max(32.0);
-        let h = (self.style.font_size * 1.35 + self.style.padding.y * 2.0).ceil();
+        let w = (text_size.x + close_w + self.style.padding.x * 2.0).max(32.0);
+        let h = (text_size.y.max(self.style.font_size * 1.35) + self.style.padding.y * 2.0).ceil();
         Vec2::new(w.ceil(), h)
     }
 }
@@ -299,11 +299,22 @@ impl Widget for Tag {
             Some(bg),
             stroke,
         );
+        let text_size = crate::widgets::widget::estimate_text_size_with_options(
+            &self.text,
+            self.style.font_size,
+            &crate::FontRequest::default(),
+            crate::TextLayoutOptions::default(),
+        );
+        let close_w = if self.closable { 18.0 } else { 0.0 };
+        let avail_w = (self.bounds.width() - close_w).max(0.0);
+        let text_x = if self.closable {
+            self.bounds.min.x + self.style.padding.x
+        } else {
+            self.bounds.min.x + ((avail_w - text_size.x) * 0.5).max(self.style.padding.x * 0.5)
+        };
+        let text_y = (self.bounds.min.y + self.bounds.max.y - text_size.y) * 0.5;
         renderer.draw_text(
-            Vec2::new(
-                self.bounds.min.x + self.style.padding.x,
-                (self.bounds.min.y + self.bounds.max.y) * 0.5 - self.style.font_size * 0.65,
-            ),
+            Vec2::new(text_x, text_y),
             &self.text,
             self.style.text_color,
             self.style.font_size,

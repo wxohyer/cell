@@ -65,7 +65,7 @@ impl CellEditor {
     }
 
     pub(super) fn recovery_prompt_needs_frame(&self) -> bool {
-        { false }
+        false
     }
 
     pub(super) fn poll_recovery_prompt(&mut self) {}

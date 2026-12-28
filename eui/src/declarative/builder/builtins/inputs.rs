@@ -310,12 +310,33 @@ pub(in crate::declarative::builder) fn switch_parameters(
             .transpose()
             .map(|value| value.unwrap_or(false))
     };
+    let fallback_text = {
+        let attr_text = property(element, style, "text").unwrap_or("");
+        if !attr_text.is_empty() {
+            attr_text.to_owned()
+        } else {
+            element_text(element)
+        }
+    };
+    if fallback_text.len() > 1024 {
+        return Err(build_error(element, "text exceeds 1024 UTF-8 bytes"));
+    }
+    let checked_text = if property(element, style, "checked-text").is_some() {
+        text("checked-text")?
+    } else {
+        fallback_text.clone()
+    };
+    let unchecked_text = if property(element, style, "unchecked-text").is_some() {
+        text("unchecked-text")?
+    } else {
+        fallback_text
+    };
     Ok(SwitchParameters {
         size,
         loading: boolean("loading")?,
         read_only: boolean("read-only")?,
-        checked_text: text("checked-text")?,
-        unchecked_text: text("unchecked-text")?,
+        checked_text,
+        unchecked_text,
         checked_icon: icon("checked-icon")?,
         unchecked_icon: icon("unchecked-icon")?,
         semantics_label: property(element, style, "semantics-label")

@@ -332,7 +332,89 @@ pub fn collect_ui_diagnostics(
         });
     }
 
+    // Check 6: `light_theme_hardcoded_dark_color`
+    let root_is_light = document.nodes.get(&document.root).is_some_and(|root| {
+        ["background", "fill", "bg", "surface-color"].iter().any(|k| {
+            root.attributes
+                .get(*k)
+                .and_then(|v| parse_hex_relative_luminance(v))
+                .is_some_and(|lum| lum >= 0.65)
+        }) || { let css = document.stylesheet.as_str();
+            css.contains("theme: light") || css.contains("color-scheme: light") }
+    });
+    if root_is_light {
+        for (node_id, prep_node) in &prepared.nodes {
+            if !prep_node.visible || *node_id == document.root {
+                continue;
+            }
+            let Some(layout_node) = document.nodes.get(node_id) else {
+                continue;
+            };
+            let author_name = (!layout_node.name.is_empty()).then(|| layout_node.name.clone());
+            for key in ["background", "fill", "bg", "border-color", "surface"] {
+                let Some(raw) = layout_node.attributes.get(key) else {
+                    continue;
+                };
+                if let Some((hex, lum)) = find_hardcoded_dark_hex(raw) {
+                    diagnostics.push(AutomationDiagnostic {
+                        severity: DiagnosticSeverity::Warning,
+                        code: "light_theme_hardcoded_dark_color".into(),
+                        target_ref: node_id.to_string(),
+                        author_name: author_name.clone(),
+                        metrics: json!({
+                            "attribute": key,
+                            "value": hex,
+                            "relative_luminance": (lum * 1000.0).round() / 1000.0,
+                        }),
+                        fix_hint: "Avoid hardcoding dark hex colors inside a light-theme UI; use semantic theme tokens (e.g. `token(color.surface)` / `surface=\"card\"`) instead.".into(),
+                    });
+                }
+            }
+        }
+    }
+
     diagnostics
+}
+
+fn parse_hex_relative_luminance(raw: &str) -> Option<f32> {
+    let hex = raw.trim().strip_prefix('#')?;
+    let (r, g, b) = match hex.len() {
+        3 | 4 => {
+            let mut chars = hex.chars();
+            let r = u8::from_str_radix(&chars.next()?.to_string().repeat(2), 16).ok()?;
+            let g = u8::from_str_radix(&chars.next()?.to_string().repeat(2), 16).ok()?;
+            let b = u8::from_str_radix(&chars.next()?.to_string().repeat(2), 16).ok()?;
+            (r, g, b)
+        }
+        6 | 8 => {
+            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+            (r, g, b)
+        }
+        _ => return None,
+    };
+    let lin = |c: u8| {
+        let s = c as f32 / 255.0;
+        if s <= 0.04045 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    Some(0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b))
+}
+
+fn find_hardcoded_dark_hex(raw: &str) -> Option<(String, f32)> {
+    for token in raw.split(|c: char| !(c.is_ascii_alphanumeric() || c == '#')) {
+        if token.starts_with('#')
+            && let Some(lum) = parse_hex_relative_luminance(token)
+            && lum < 0.08
+        {
+            return Some((token.to_owned(), lum));
+        }
+    }
+    None
 }
 
 pub fn summarize_diagnostic_counts(diagnostics: &[AutomationDiagnostic]) -> Value {
@@ -352,4 +434,18 @@ pub fn summarize_diagnostic_counts(diagnostics: &[AutomationDiagnostic]) -> Valu
         "warning": warning,
         "info": info,
     })
+}
+
+#[cfg(test)]
+mod lint_tests {
+    use super::*;
+
+    #[test]
+    fn hex_luminance_detects_dark_and_light_colors() {
+        assert!(parse_hex_relative_luminance("#ffffff").unwrap() > 0.99);
+        assert!(parse_hex_relative_luminance("#0f172a").unwrap() < 0.02);
+        assert!(find_hardcoded_dark_hex("card; fill=#111827").is_some());
+        assert!(find_hardcoded_dark_hex("card; fill=#f8fafc").is_none());
+        assert!(find_hardcoded_dark_hex("token(color.surface)").is_none());
+    }
 }

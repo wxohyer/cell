@@ -1133,7 +1133,19 @@ impl ButtonStyle {
                     &mut style.pressed,
                 ] {
                     state.background = theme.palette.accent;
-                    state.text_color = theme.palette.on_accent;
+                    state.text_color = {
+                        let a = theme.palette.accent;
+                        let lin = |c: u8| {
+                            let s = c as f32 / 255.0;
+                            if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+                        };
+                        let lum = 0.2126 * lin(a.r()) + 0.7152 * lin(a.g()) + 0.0722 * lin(a.b());
+                        if lum > 0.35 {
+                            Color32::from_rgb(17, 24, 39)
+                        } else {
+                            theme.palette.on_accent
+                        }
+                    };
                     state.border_color = Some(theme.palette.accent);
                 }
                 style.hover.background = lerp_color(theme.palette.accent, Color32::white(), 0.12);

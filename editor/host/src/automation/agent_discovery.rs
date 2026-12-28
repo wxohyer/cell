@@ -842,6 +842,10 @@ pub fn ui_widgets_catalog_compact_value() -> Value {
             "full": "cell://catalog/ui-widgets/full",
             "per_widget": "cell://catalog/ui-widgets/<WidgetTag>"
         },
+        "stylesheet_limits": {
+            "disallowed_layout_properties": ["width", "min-width", "max-width", "height", "min-height", "max-height", "position", "left", "top", "right", "bottom"],
+            "alternative": "Set layout sizes/constraints via `ui.layout_set` (`slot` / `stretch`) or widget attributes rather than CSS `stylesheet` rules."
+        },
         "capabilities": eui1227_capabilities_metadata(),
         "widgets": widgets,
     })
@@ -962,6 +966,10 @@ pub fn ui_widgets_catalog_value() -> Value {
         "supported_count": supported_count,
         "unsupported_count": unsupported_count,
         "common_author_fields": common_author_fields.unwrap_or_else(|| json!([])),
+        "stylesheet_limits": {
+            "disallowed_layout_properties": ["width", "min-width", "max-width", "height", "min-height", "max-height", "position", "left", "top", "right", "bottom"],
+            "alternative": "Set layout sizes/constraints via `ui.layout_set` (`slot` / `stretch`) or widget attributes rather than CSS `stylesheet` rules."
+        },
         "capabilities": eui1227_capabilities_metadata(),
         "widgets": widgets,
     })

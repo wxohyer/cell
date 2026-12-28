@@ -446,7 +446,60 @@ pub fn collect_ui_diagnostics_for_theme(
         }
     }
 
+    // Check 7: `low_contrast_light_theme` — catch white/near-white text on white/near-white
+    // background inside CSS stylesheet blocks (e.g. `.btn_tab_active { background: #fff; color: #fff; }`).
+    for (selector, bg_hex, fg_hex) in find_same_pole_stylesheet_contrast_pairs(&document.stylesheet) {
+        diagnostics.push(AutomationDiagnostic {
+            severity: DiagnosticSeverity::Warning,
+            code: "low_contrast_light_theme".into(),
+            target_ref: document.root.to_string(),
+            author_name: Some(selector),
+            metrics: json!({
+                "background": bg_hex,
+                "color": fg_hex,
+            }),
+            fix_hint: "Text and background have near-identical luminance (invisible text); use contrasting semantic tokens (e.g. `token(color.accent)` with `token(color.on_accent)` or dark text `#111827` on light surfaces).".into(),
+        });
+    }
+
     diagnostics
+}
+
+fn find_same_pole_stylesheet_contrast_pairs(css: &str) -> Vec<(String, String, String)> {
+    let mut findings = Vec::new();
+    for block in css.split('}') {
+        let Some((sel_raw, body)) = block.split_once('{') else {
+            continue;
+        };
+        let selector = sel_raw.trim().to_owned();
+        if selector.is_empty() {
+            continue;
+        }
+        let mut bg: Option<(String, f32)> = None;
+        let mut fg: Option<(String, f32)> = None;
+        for decl in body.split(';') {
+            let Some((k_raw, v_raw)) = decl.split_once(':') else {
+                continue;
+            };
+            let k = k_raw.trim().to_ascii_lowercase();
+            let v = v_raw.trim();
+            if matches!(k.as_str(), "background" | "background-color")
+                && let Some(lum) = parse_hex_relative_luminance(v)
+            {
+                bg = Some((v.to_owned(), lum));
+            } else if k == "color"
+                && let Some(lum) = parse_hex_relative_luminance(v)
+            {
+                fg = Some((v.to_owned(), lum));
+            }
+        }
+        if let (Some((bg_hex, bg_lum)), Some((fg_hex, fg_lum))) = (bg, fg)
+            && ((bg_lum > 0.8 && fg_lum > 0.8) || (bg_lum < 0.06 && fg_lum < 0.06))
+        {
+            findings.push((selector, bg_hex, fg_hex));
+        }
+    }
+    findings
 }
 
 fn parse_hex_relative_luminance(raw: &str) -> Option<f32> {
@@ -520,5 +573,10 @@ mod lint_tests {
         assert!(find_hardcoded_dark_hex("card; fill=#111827").is_some());
         assert!(find_hardcoded_dark_hex("card; fill=#f8fafc").is_none());
         assert!(find_hardcoded_dark_hex("token(color.surface)").is_none());
+        let pairs = find_same_pole_stylesheet_contrast_pairs(
+            ".btn_tab_active { background: #ffffff; color: #f8fafc; }",
+        );
+        assert_eq!(pairs.len(), 1);
+        assert_eq!(pairs[0].0, ".btn_tab_active");
     }
 }

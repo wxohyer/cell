@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="标签页与分段"/>
           <Label class="page-title-en" text="TabView &amp; SegmentedControl"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="TabView 用于大区块内容视图切换并保留各页状态，SegmentedControl 用于紧凑的 2–5 项单选切换。"/>
       </VBox>

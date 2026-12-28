@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="对话框"/>
           <Label class="page-title-en" text="Modal"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="模态对话框浮层，打开时阻断背景指针交互并建立独立焦点域，支持背景点击与 Escape 快捷键关闭策略。"/>
       </VBox>

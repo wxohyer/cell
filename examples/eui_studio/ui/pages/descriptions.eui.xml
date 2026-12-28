@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="描述列表"/>
           <Label class="page-title-en" text="Descriptions"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="成组展示只读键值元数据，支持多列网格、带边框表格风格、垂直布局、跨列 span 以及直接 bind 动态字段。"/>
       </VBox>

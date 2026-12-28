@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="多选框"/>
           <Label class="page-title-en" text="Checkbox"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="在一组可选项中进行多项选择，或表示单个布尔配置项的勾选、未勾选与半选（Indeterminate）状态。"/>
       </VBox>

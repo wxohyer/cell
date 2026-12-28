@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="排版"/>
           <Label class="page-title-en" text="Typography"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="原生 Typography 控件提供 H1–H5 标题阶梯、语义着色、标记/代码/键盘装饰、可复制、可编辑与多行省略展开。"/>
       </VBox>

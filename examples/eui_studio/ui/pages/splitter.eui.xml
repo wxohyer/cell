@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="可拖分栏"/>
           <Label class="page-title-en" text="Splitter"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="参考 ui_showcase 完整补齐：水平/垂直方向、嵌套 IDE 分栏、lazy 延迟提交、折叠箭头策略与禁用分隔条。"/>
       </VBox>

@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="控制台与工程浏览"/>
           <Label class="page-title-en" text="Console &amp; Project"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="集成命令补全输入（CommandInput）、日志流视图（LogView）、控制台抽屉（ConsoleDrawer）、性能统计（StatOverlay）与项目浏览器（ProjectBrowser / ProjectExplorer）。"/>
       </VBox>

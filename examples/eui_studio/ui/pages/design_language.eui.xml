@@ -10,7 +10,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="设计语言"/>
           <Label class="page-title-en" text="Design Language"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="采用 Mica / Fluent 2 四级中性表面体系与单一克制主色，所有色板、排版、圆角与控件密度均实时读取自当前生效的 eui::Theme。"/>
       </VBox>

@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="流光边框"/>
           <Label class="page-title-en" text="BorderBeam"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="完整移植自 ui_showcase：交互控制台 + 主样本与悬停样本 + 全部 14 组光束/渐变/速度/尺寸/线宽/圆角/裁剪对照。"/>
       </VBox>

@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="下拉与菜单"/>
           <Label class="page-title-en" text="Dropdown &amp; Menu"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="Dropdown 收纳下拉命令浮层，Menu 提供水平/垂直/内联多级导航菜单与危险操作条目。"/>
       </VBox>

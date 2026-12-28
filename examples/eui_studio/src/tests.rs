@@ -1919,3 +1919,233 @@ fn inspect_tool_picks_surface_in_hero_and_gallery_modes() {
     assert_eq!(gallery_hit.bounds, card_bounds);
     assert_eq!(gallery_hit.role.as_deref(), Some("Group"));
 }
+
+#[test]
+fn anchor_picker_and_alignment_strip_sync_controlled_value_and_slider_input_fits_card() {
+    use eui_components::{
+        AlignmentChoice, AlignmentStripWidget, AnchorPresetPicker, AnchorPresetPickerWidget,
+    };
+    use eui_winit::EuiApplication;
+
+    let mut studio = EuiStudio::new();
+    let size = Vec2::new(1440.0, 900.0);
+    let viewport = math::Rect::from_min_max(Vec2::ZERO, size);
+    let mut input_state = input::UiInputCollector::default();
+    let mut click = |studio: &mut EuiStudio, pt: Vec2| {
+        input_state.pointer_moved(pt);
+        input_state.primary_pressed();
+        let down = input_state.next_frame_with_delta(Some(pt), 0.0);
+        let frame = EuiApplication::update(studio, &down, size);
+        let _ = EuiApplication::process_frame(studio, frame, size);
+        input_state.primary_released();
+        let up = input_state.next_frame_with_delta(Some(pt), 0.0);
+        let frame = EuiApplication::update(studio, &up, size);
+        let _ = EuiApplication::process_frame(studio, frame, size);
+    };
+
+    // 1) AnchorPresetPicker & AlignmentStrip controlled selection sync
+    assert!(studio.navigate_to_route("editor-components/inspector-palette"));
+    for _ in 0..2 {
+        let _ = EuiApplication::update(&mut studio, &eui::UiInputFrame::default(), size);
+    }
+
+    let anchor_id = studio
+        .declarative()
+        .output()
+        .id("demo-anchor-picker")
+        .expect("demo-anchor-picker must exist");
+    let anchor_bounds = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(anchor_id, |w| eui::Widget::bounds(w))
+        .unwrap();
+    let anchor_center = Vec2::new(
+        (anchor_bounds.min.x + anchor_bounds.max.x) * 0.5,
+        (anchor_bounds.min.y + anchor_bounds.max.y) * 0.5,
+    );
+    click(&mut studio, anchor_center);
+    let _ = EuiApplication::update(&mut studio, &eui::UiInputFrame::default(), size);
+
+    // Use the widget's real overlay popup bounds and locate the "居中" cell
+    let _ = viewport;
+    let popup = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(anchor_id, |w| {
+            w.as_overlay()
+                .and_then(|o| o.overlay_descriptor())
+                .map(|d| d.bounds)
+        })
+        .flatten()
+        .expect("AnchorPresetPicker overlay popup must be open");
+    let mut center_pt = None;
+    for r in 0..4 {
+        for c in 0..3 {
+            let pt = Vec2::new(
+                popup.min.x + popup.width() * ((c as f32 + 0.5) / 3.0),
+                popup.min.y + popup.height() * ((r as f32 + 0.5) / 4.0),
+            );
+            if AnchorPresetPicker::hit(popup, pt) == Some("居中") {
+                center_pt = Some(pt);
+            }
+        }
+    }
+    let cell_pt = center_pt.expect("popup must contain 居中 cell");
+    click(&mut studio, cell_pt);
+
+    let synced_val = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(anchor_id, |w| {
+            w.as_any()
+                .downcast_ref::<AnchorPresetPickerWidget>()
+                .unwrap()
+                .value()
+                .to_owned()
+        })
+        .unwrap();
+    assert_eq!(
+        synced_val, "居中",
+        "AnchorPresetPicker must sync its displayed value"
+    );
+    assert_eq!(
+        studio.declarative().view_model().get("demo.anchor.readout"),
+        Some(&eui::UiValue::Text("当前对齐/锚点选择：居中".into()))
+    );
+
+    // Also verify AlignmentStrip horizontal controlled sync (click "End" segment)
+    let align_h_id = studio
+        .declarative()
+        .output()
+        .id("demo-align-h")
+        .expect("demo-align-h must exist");
+    let align_bounds = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(align_h_id, |w| eui::Widget::bounds(w))
+        .unwrap();
+    let end_pt = Vec2::new(
+        align_bounds.min.x + align_bounds.width() * 0.625,
+        (align_bounds.min.y + align_bounds.max.y) * 0.5,
+    );
+    click(&mut studio, end_pt);
+
+    let synced_align = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(align_h_id, |w| {
+            w.as_any()
+                .downcast_ref::<AlignmentStripWidget>()
+                .unwrap()
+                .selected()
+        })
+        .unwrap();
+    assert_eq!(
+        synced_align,
+        Some(AlignmentChoice::End),
+        "AlignmentStrip must sync its controlled selection"
+    );
+
+    // 2) Slider page InputNumber must stay compact and never overflow its card
+    assert!(studio.navigate_to_route("data-entry/slider"));
+    for _ in 0..2 {
+        let _ = EuiApplication::update(&mut studio, &eui::UiInputFrame::default(), size);
+    }
+    let input_id = studio
+        .declarative()
+        .output()
+        .id("demo-slider-input")
+        .expect("demo-slider-input must exist");
+    let input_bounds = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(input_id, |w| eui::Widget::bounds(w))
+        .unwrap();
+    assert!(
+        input_bounds.width() <= 96.0 && input_bounds.width() >= 60.0,
+        "Slider synced InputNumber should be compact (~92px), got {input_bounds:?}"
+    );
+}
+
+#[test]
+fn dropdown_menu_item_hover_advances_highlight_motion_and_repaints() {
+    use eui_winit::EuiApplication;
+
+    let mut studio = EuiStudio::new();
+    let size = Vec2::new(1440.0, 900.0);
+    assert!(studio.navigate_to_route("navigation/dropdown-menu"));
+    for _ in 0..2 {
+        let _ = EuiApplication::update(&mut studio, &eui::UiInputFrame::default(), size);
+    }
+
+    let dd_id = studio
+        .declarative()
+        .output()
+        .id("demo-dropdown-click")
+        .expect("demo-dropdown-click must exist");
+    let trigger_bounds = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(dd_id, |w| w.bounds())
+        .unwrap();
+    let trigger_center = Vec2::new(
+        (trigger_bounds.min.x + trigger_bounds.max.x) * 0.5,
+        (trigger_bounds.min.y + trigger_bounds.max.y) * 0.5,
+    );
+
+    let mut collector = input::UiInputCollector::default();
+    collector.pointer_moved(trigger_center);
+    collector.primary_pressed();
+    let _ = EuiApplication::update(&mut studio, &collector.next_frame_with_delta(Some(trigger_center), 0.0), size);
+    collector.primary_released();
+    let _ = EuiApplication::update(&mut studio, &collector.next_frame_with_delta(Some(trigger_center), 0.0), size);
+    let _ = EuiApplication::update(&mut studio, &eui::UiInputFrame::default(), size);
+
+    let popup = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(dd_id, |w| {
+            w.as_overlay()
+                .and_then(|o| o.overlay_descriptor())
+                .map(|d| d.bounds)
+        })
+        .flatten()
+        .expect("Dropdown popup must be open");
+    let first_item_pt = Vec2::new(popup.min.x + popup.width() * 0.5, popup.min.y + 22.0);
+    collector.pointer_moved(first_item_pt);
+    let _ = EuiApplication::update(
+        &mut studio,
+        &collector.next_frame_with_delta(Some(first_item_pt), 0.016),
+        size,
+    );
+    let needs_frame = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(dd_id, |w| w.widget_policy().needs_frame)
+        .unwrap();
+    assert!(
+        needs_frame,
+        "Dropdown must request animation frames while menu item hover highlight transitions"
+    );
+
+    // Advance frames so hover motion reaches full highlight and settles
+    let mut moved_mesh = false;
+    for _ in 0..20 {
+        let out = EuiApplication::update(
+            &mut studio,
+            &collector.next_frame_with_delta(Some(first_item_pt), 0.02),
+            size,
+        );
+        moved_mesh |= out.mesh_changed;
+    }
+    assert!(moved_mesh, "Dropdown hover highlight animation must repaint mesh");
+}

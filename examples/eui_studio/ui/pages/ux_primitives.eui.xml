@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="提示与状态"/>
           <Label class="page-title-en" text="Alert · Tag · Empty · Spinner"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="高频基础反馈与状态原语，全部实现 LayoutSupport::Slot、主题自适应与语义树支持。"/>
       </VBox>

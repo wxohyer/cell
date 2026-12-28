@@ -11,7 +11,7 @@
         <HBox class="title-row">
           <Label class="page-title-zh" text="图片、气泡与基础原语"/>
           <Label class="page-title-en" text="Image · Tooltip · Window · Canvas · Visibility"/>
-          <Label class="status-pill-ready" text="已就绪"/>
+          <Tag tone="success" text="已就绪"/>
         </HBox>
         <Label class="page-subtitle" text="补齐 Image 图片绘制、Tooltip、ContextMenu、Window 浮窗、Visibility、Canvas、Panel 与 Text 等此前缺失展示的控件。"/>
       </VBox>

@@ -366,7 +366,19 @@ pub fn apply_quadratic_plot(
 }
 
 /// 刷新数据录入演示页的实时状态读数文案。
-pub fn sync_demo_readouts(declarative: &mut DeclarativeUi) {
+fn set_text_if_changed(
+    vm: &mut std::collections::BTreeMap<String, UiValue>,
+    key: &str,
+    value: String,
+) -> bool {
+    if matches!(vm.get(key), Some(UiValue::Text(existing)) if existing == &value) {
+        return false;
+    }
+    vm.insert(key.into(), UiValue::Text(value));
+    true
+}
+
+pub fn sync_demo_readouts(declarative: &mut DeclarativeUi) -> bool {
     let vm = declarative.view_model();
     let input_basic = match vm.get("demo.input.basic") {
         Some(UiValue::Text(s)) if !s.is_empty() => format!("当前输入：\"{s}\""),
@@ -445,27 +457,23 @@ pub fn sync_demo_readouts(declarative: &mut DeclarativeUi) {
     };
 
     let vm_mut = declarative.view_model_mut();
-    vm_mut.insert("demo.input.basic_readout".into(), UiValue::Text(input_basic));
-    vm_mut.insert(
-        "demo.select.backend_readout".into(),
-        UiValue::Text(select_backend),
-    );
-    vm_mut.insert(
-        "demo.select.preset_readout".into(),
-        UiValue::Text(select_preset),
-    );
-    vm_mut.insert("demo.checkbox.basic_readout".into(), UiValue::Text(cb_basic));
-    vm_mut.insert("demo.switch.readout".into(), UiValue::Text(sw_readout));
-    vm_mut.insert("demo.slider.single_readout".into(), UiValue::Text(sl_single));
-    vm_mut.insert("demo.slider.single_num".into(), UiValue::Text(sl_single_num));
-    vm_mut.insert("demo.slider.roughness_num".into(), UiValue::Text(sl_rough_num));
-    vm_mut.insert("demo.slider.metallic_num".into(), UiValue::Text(sl_metal_num));
-    vm_mut.insert("demo.slider.range_readout".into(), UiValue::Text(sl_range));
-    vm_mut.insert("demo.progress.readout".into(), UiValue::Text(prog_val));
-    vm_mut.insert("demo.typography.readout".into(), UiValue::Text(typo_edit));
-    vm_mut.insert("demo.segmented.readout".into(), UiValue::Text(seg_view));
-    vm_mut.insert("demo.picker.date_readout".into(), UiValue::Text(picker_date));
-    vm_mut.insert("demo.picker.time_readout".into(), UiValue::Text(picker_time));
-    vm_mut.insert("demo.picker.color_readout".into(), UiValue::Text(picker_color));
-    vm_mut.insert("demo.badge.readout".into(), UiValue::Text(badge_count));
+    let mut dirty = false;
+    dirty |= set_text_if_changed(vm_mut, "demo.input.basic_readout", input_basic);
+    dirty |= set_text_if_changed(vm_mut, "demo.select.backend_readout", select_backend);
+    dirty |= set_text_if_changed(vm_mut, "demo.select.preset_readout", select_preset);
+    dirty |= set_text_if_changed(vm_mut, "demo.checkbox.basic_readout", cb_basic);
+    dirty |= set_text_if_changed(vm_mut, "demo.switch.readout", sw_readout);
+    dirty |= set_text_if_changed(vm_mut, "demo.slider.single_readout", sl_single);
+    dirty |= set_text_if_changed(vm_mut, "demo.slider.single_num", sl_single_num);
+    dirty |= set_text_if_changed(vm_mut, "demo.slider.roughness_num", sl_rough_num);
+    dirty |= set_text_if_changed(vm_mut, "demo.slider.metallic_num", sl_metal_num);
+    dirty |= set_text_if_changed(vm_mut, "demo.slider.range_readout", sl_range);
+    dirty |= set_text_if_changed(vm_mut, "demo.progress.readout", prog_val);
+    dirty |= set_text_if_changed(vm_mut, "demo.typography.readout", typo_edit);
+    dirty |= set_text_if_changed(vm_mut, "demo.segmented.readout", seg_view);
+    dirty |= set_text_if_changed(vm_mut, "demo.picker.date_readout", picker_date);
+    dirty |= set_text_if_changed(vm_mut, "demo.picker.time_readout", picker_time);
+    dirty |= set_text_if_changed(vm_mut, "demo.picker.color_readout", picker_color);
+    dirty |= set_text_if_changed(vm_mut, "demo.badge.readout", badge_count);
+    dirty
 }

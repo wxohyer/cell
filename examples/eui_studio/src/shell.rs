@@ -1467,12 +1467,13 @@ impl EuiStudio {
         updated
     }
 
-    fn sync_checkbox_group_visual(&mut self) {
+    fn sync_checkbox_group_visual(&mut self) -> bool {
         let vm = self.declarative.view_model();
         let all_now = matches!(vm.get("demo.checkbox.all"), Some(UiValue::Bool(true)));
         let mut macos = matches!(vm.get("demo.checkbox.macos"), Some(UiValue::Bool(true)));
         let mut web = matches!(vm.get("demo.checkbox.web"), Some(UiValue::Bool(true)));
         let mut linux = matches!(vm.get("demo.checkbox.linux"), Some(UiValue::Bool(true)));
+        let mut dirty = false;
 
         if all_now != self.cb_all_prev {
             macos = all_now;
@@ -1482,6 +1483,7 @@ impl EuiStudio {
             vm_mut.insert("demo.checkbox.macos".into(), UiValue::Bool(macos));
             vm_mut.insert("demo.checkbox.web".into(), UiValue::Bool(web));
             vm_mut.insert("demo.checkbox.linux".into(), UiValue::Bool(linux));
+            dirty = true;
         }
 
         let count = usize::from(macos) + usize::from(web) + usize::from(linux);
@@ -1489,25 +1491,45 @@ impl EuiStudio {
         let indeterminate = count > 0 && count < 3;
         self.cb_all_prev = checked;
 
+        let readout = format!("已选平台：{count} / 3");
         let vm_mut = self.declarative.view_model_mut();
-        vm_mut.insert("demo.checkbox.all".into(), UiValue::Bool(checked));
-        vm_mut.insert(
-            "demo.checkbox.group_readout".into(),
-            UiValue::Text(format!("已选平台：{count} / 3")),
-        );
+        if !matches!(vm_mut.get("demo.checkbox.all"), Some(UiValue::Bool(v)) if *v == checked) {
+            vm_mut.insert("demo.checkbox.all".into(), UiValue::Bool(checked));
+            dirty = true;
+        }
+        if !matches!(vm_mut.get("demo.checkbox.group_readout"), Some(UiValue::Text(v)) if v == &readout)
+        {
+            vm_mut.insert("demo.checkbox.group_readout".into(), UiValue::Text(readout));
+            dirty = true;
+        }
 
         if let Some(cb_id) = self.declarative.output().id("demo-cb-all") {
-            let _ = self
+            let current = self
                 .declarative
-                .runtime_mut()
-                .scene_mut()
-                .with_widget_mut(cb_id, |w| {
-                    if let Some(cb) = w.as_any_mut().downcast_mut::<Checkbox>() {
-                        cb.set_checked(checked);
-                        cb.set_indeterminate(indeterminate);
-                    }
+                .runtime()
+                .scene()
+                .with_widget_as::<Checkbox, _>(cb_id, |cb| {
+                    (cb.is_checked(), cb.is_indeterminate())
                 });
+            if let Some((cur_checked, cur_indet)) = current
+                && (cur_checked != checked || cur_indet != indeterminate)
+            {
+                let _ = self
+                    .declarative
+                    .runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure_as::<Checkbox, _>(cb_id, |cb| {
+                        if cur_checked != checked {
+                            cb.set_checked(checked);
+                        }
+                        if cur_indet != indeterminate {
+                            cb.set_indeterminate(indeterminate);
+                        }
+                    });
+                dirty = true;
+            }
         }
+        dirty
     }
 
     pub(crate) fn handle_command(&mut self, command: &str) -> bool {
@@ -2593,21 +2615,30 @@ impl EuiStudio {
         self.last_search_query.clone_from(&query);
         let trimmed = query.trim();
         if trimmed.is_empty() {
+            let mut vis_changed = false;
             for entry in ENTRIES {
                 let vis_id_name = format!("nav-vis-{}", route_slug(entry.route));
                 if let Some(id) = self.declarative.output().id(&vis_id_name) {
-                    let _ = self
+                    let current = self
                         .declarative
-                        .runtime_mut()
-                        .scene_mut()
-                        .with_widget_mut(id, |w| {
-                            if let Some(vis) = w.as_any_mut().downcast_mut::<Visibility>() {
-                                vis.set_visibility(WidgetVisibility::Visible);
-                            }
-                        });
+                        .runtime()
+                        .scene()
+                        .with_widget(id, |w| w.visibility());
+                    if current != Some(WidgetVisibility::Visible) {
+                        let _ = self
+                            .declarative
+                            .runtime_mut()
+                            .scene_mut()
+                            .with_widget_mut(id, |w| {
+                                if let Some(vis) = w.as_any_mut().downcast_mut::<Visibility>() {
+                                    vis.set_visibility(WidgetVisibility::Visible);
+                                }
+                            });
+                        vis_changed = true;
+                    }
                 }
             }
-            return true;
+            return vis_changed;
         }
         let matches = search_entries(trimmed);
         let mut matched_cats: Vec<&'static str> = Vec::new();
@@ -2626,15 +2657,22 @@ impl EuiStudio {
                 } else {
                     WidgetVisibility::Collapsed
                 };
-                let _ = self
+                let current = self
                     .declarative
-                    .runtime_mut()
-                    .scene_mut()
-                    .with_widget_mut(id, |w| {
-                        if let Some(vis) = w.as_any_mut().downcast_mut::<Visibility>() {
-                            vis.set_visibility(state);
-                        }
-                    });
+                    .runtime()
+                    .scene()
+                    .with_widget(id, |w| w.visibility());
+                if current != Some(state) {
+                    let _ = self
+                        .declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut(id, |w| {
+                            if let Some(vis) = w.as_any_mut().downcast_mut::<Visibility>() {
+                                vis.set_visibility(state);
+                            }
+                        });
+                }
             }
         }
         if !matched_cats.is_empty()
@@ -3505,8 +3543,9 @@ impl EuiApplication for EuiStudio {
         }
 
         let (base, mut overlay, mut mesh_changed) = if changed {
-            self.sync_search_query(false);
-            self.sync_checkbox_group_visual();
+            let mut ui_dirty = false;
+            ui_dirty |= self.sync_search_query(false);
+            ui_dirty |= self.sync_checkbox_group_visual();
             // 检查 Plot 二次函数参数滑块与图层开关是否变化
             let a = match self.declarative.view_model().get("demo.plot.a") {
                 Some(UiValue::Number(v)) => *v,
@@ -3555,6 +3594,7 @@ impl EuiApplication for EuiStudio {
                     self.plot_tick_axes,
                     false,
                 );
+                ui_dirty = true;
             }
             if self.active_route == "labs/surface" && !surface_gallery_picked {
                 let sf_dirty = {
@@ -3563,6 +3603,7 @@ impl EuiApplication for EuiStudio {
                 };
                 if sf_dirty {
                     self.sync_surface_stage();
+                    ui_dirty = true;
                 }
             }
             if self.active_route == "labs/frame-effects" {
@@ -3575,12 +3616,17 @@ impl EuiApplication for EuiStudio {
                 }
                 if fx_dirty {
                     self.sync_fx_stage();
+                    ui_dirty = true;
                 }
             }
-            sync_demo_readouts(&mut self.declarative);
-            self.declarative.apply_bindings();
-            let (base, overlay) = self.declarative.runtime_mut().render_split(size);
-            (base, overlay, true)
+            ui_dirty |= sync_demo_readouts(&mut self.declarative);
+            let bindings_changed = self.declarative.apply_bindings();
+            if ui_dirty || bindings_changed {
+                let (base, overlay) = self.declarative.runtime_mut().render_split(size);
+                (base, overlay, true)
+            } else {
+                (frame.mesh, frame.overlay_mesh, frame.mesh_changed)
+            }
         } else {
             (frame.mesh, frame.overlay_mesh, frame.mesh_changed)
         };

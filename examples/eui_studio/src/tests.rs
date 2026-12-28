@@ -1808,3 +1808,114 @@ fn surface_lab_switches_do_not_bounce_back_and_dependent_sliders_activate_tiers(
     assert!((state.border_beam_speed - 0.60).abs() < 1e-4);
     assert!((state.style.stroke.width - 12.5).abs() < 1e-4);
 }
+
+#[test]
+fn inspect_tool_picks_surface_in_hero_and_gallery_modes() {
+    use crate::surface_lab::{StudioSurfaceStage, SurfaceLabState, SurfaceStageMode};
+    use eui::Widget;
+
+    let mut studio = EuiStudio::new();
+    let size = Vec2::new(1440.0, 900.0);
+    assert!(studio.navigate_to_route("labs/surface"));
+    let _ = studio.runtime_mut().update(size);
+    let _ = studio.runtime_mut().update(size);
+
+    let stage_id = studio
+        .declarative()
+        .output()
+        .id("studio-surface-stage")
+        .expect("studio-surface-stage must exist");
+
+    // 1) Hero mode: picking the center of the Hero card hits `Surface` (not `StudioSurfaceStage`)
+    let (stage_bounds, hero_bounds, hero_id) = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(stage_id, |w| {
+            let stage = w
+                .as_any()
+                .downcast_ref::<StudioSurfaceStage>()
+                .expect("must downcast to StudioSurfaceStage");
+            (w.bounds(), stage.surface().bounds(), stage.surface().id())
+        })
+        .unwrap();
+    let hero_center = Vec2::new(
+        (hero_bounds.min.x + hero_bounds.max.x) * 0.5,
+        (hero_bounds.min.y + hero_bounds.max.y) * 0.5,
+    );
+    let hit = crate::inspect_tool::inspect_widget_at(
+        studio.declarative().runtime().scene(),
+        hero_center,
+        &[],
+    )
+    .expect("inspect_widget_at must hit Hero Surface");
+    assert_eq!(hit.id, hero_id);
+    assert_eq!(hit.type_name, "Surface");
+    assert_eq!(hit.bounds, hero_bounds);
+    assert_eq!(hit.role.as_deref(), Some("Group"));
+    assert!(
+        hit.label
+            .as_deref()
+            .is_some_and(|l| l.contains("Obsidian Precision")),
+        "Hero Surface label must reflect active preset, got {:?}",
+        hit.label
+    );
+    assert_eq!(
+        hit.ancestors.last().map(String::as_str),
+        Some("StudioSurfaceStage#studio-surface-stage")
+    );
+
+    // 2) Stage empty background outside Hero card still hits `StudioSurfaceStage`
+    let bg_point = Vec2::new(stage_bounds.min.x + 12.0, stage_bounds.min.y + 12.0);
+    let bg_hit = crate::inspect_tool::inspect_widget_at(
+        studio.declarative().runtime().scene(),
+        bg_point,
+        &[],
+    )
+    .expect("inspect_widget_at must hit stage background");
+    assert_eq!(bg_hit.id, stage_id);
+    assert_eq!(bg_hit.type_name, "StudioSurfaceStage");
+
+    // 3) Gallery mode: picking a gallery card hits that card's `Surface`
+    let mut gallery_state = SurfaceLabState::default();
+    gallery_state.stage_mode = SurfaceStageMode::Gallery;
+    studio
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(stage_id, |w| {
+            let stage = w
+                .as_any_mut()
+                .downcast_mut::<StudioSurfaceStage>()
+                .expect("must downcast mut to StudioSurfaceStage");
+            stage.set_state(gallery_state);
+        });
+    let _ = studio.runtime_mut().update(size);
+
+    let (card_bounds, card_id) = studio
+        .declarative()
+        .runtime()
+        .scene()
+        .with_widget(stage_id, |w| {
+            let stage = w
+                .as_any()
+                .downcast_ref::<StudioSurfaceStage>()
+                .expect("must downcast to StudioSurfaceStage");
+            let card = &stage.gallery_surfaces()[0];
+            (card.bounds(), card.id())
+        })
+        .unwrap();
+    let card_center = Vec2::new(
+        (card_bounds.min.x + card_bounds.max.x) * 0.5,
+        (card_bounds.min.y + card_bounds.max.y) * 0.5,
+    );
+    let gallery_hit = crate::inspect_tool::inspect_widget_at(
+        studio.declarative().runtime().scene(),
+        card_center,
+        &[],
+    )
+    .expect("inspect_widget_at must hit Gallery Surface card");
+    assert_eq!(gallery_hit.id, card_id);
+    assert_eq!(gallery_hit.type_name, "Surface");
+    assert_eq!(gallery_hit.bounds, card_bounds);
+    assert_eq!(gallery_hit.role.as_deref(), Some("Group"));
+}

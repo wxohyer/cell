@@ -37,6 +37,7 @@ pub struct Panel {
     in_layout: bool,
     theme_managed: bool,
     declarative_managed: bool,
+    measure_cache: std::cell::RefCell<[Option<(LayoutConstraints, Vec2)>; 2]>,
 }
 
 impl Default for Panel {
@@ -74,6 +75,7 @@ impl Panel {
             in_layout: false,
             theme_managed: false,
             declarative_managed: false,
+            measure_cache: std::cell::RefCell::new([None, None]),
         }
     }
 
@@ -591,6 +593,20 @@ impl Widget for Panel {
             return constraints.constrain(Vec2::splat(self.padding * 2.0));
         }
 
+        let can_cache = !self.layout_dirty
+            && !self
+                .children
+                .iter()
+                .any(|child| crate::widgets::widget::tree_invalidation(child.as_ref()).needs_layout());
+        if can_cache {
+            let cache = self.measure_cache.borrow();
+            for entry in cache.iter().flatten() {
+                if entry.0 == constraints {
+                    return entry.1;
+                }
+            }
+        }
+
         let mut total_height = self.padding * 2.0;
         let mut max_width: f32 = 0.0;
         let mut non_modal_count = 0;
@@ -611,13 +627,32 @@ impl Widget for Panel {
             non_modal_count += 1;
         }
 
-        constraints.constrain(Vec2::new(max_width + self.padding * 2.0, total_height))
+        let result = constraints.constrain(Vec2::new(max_width + self.padding * 2.0, total_height));
+        if can_cache {
+            let mut cache = self.measure_cache.borrow_mut();
+            cache[1] = cache[0];
+            cache[0] = Some((constraints, result));
+        } else {
+            *self.measure_cache.borrow_mut() = [None, None];
+        }
+        result
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         let max_size = metrics::size(max_size);
         // 先根据内容首选尺寸判断是否需要滚动条，再扣除滚动条占用的空间。
         if self.in_layout {
+            return;
+        }
+        if !self.layout_dirty
+            && self.bounds.min == origin
+            && self.bounds.size() == max_size
+            && (max_size.x > 0.0 || max_size.y > 0.0)
+            && !self
+                .children
+                .iter()
+                .any(|child| crate::widgets::widget::tree_invalidation(child.as_ref()).needs_layout())
+        {
             return;
         }
         self.in_layout = true;

@@ -182,6 +182,7 @@ pub(crate) struct LinearPanel {
     orientation: Orientation,
     dirty: bool,
     positions_scratch: Vec<(usize, bool, Rect)>,
+    measure_cache: RefCell<[Option<(MeasureInput, Vec2)>; 2]>,
 }
 
 impl LinearPanel {
@@ -201,6 +202,7 @@ impl LinearPanel {
             orientation,
             dirty: true,
             positions_scratch: Vec::new(),
+            measure_cache: RefCell::new([None, None]),
         }
     }
 
@@ -543,7 +545,30 @@ impl LinearPanel {
 
     /// 按已知轴和测量限制规划线性项；仅已解析父内容尺寸可解百分比。
     pub(crate) fn measure_with(&self, input: MeasureInput) -> Vec2 {
-        self.measure_checked(input).unwrap_or(Vec2::ZERO)
+        let can_cache = !self.dirty
+            && !self.membership_dirty
+            && self.last_error.is_none()
+            && !self
+                .children
+                .iter()
+                .any(|child| crate::widgets::widget::tree_invalidation(child.as_ref()).needs_layout());
+        if can_cache {
+            let cache = self.measure_cache.borrow();
+            for entry in cache.iter().flatten() {
+                if entry.0 == input {
+                    return entry.1;
+                }
+            }
+        }
+        let result = self.measure_checked(input).unwrap_or(Vec2::ZERO);
+        if can_cache {
+            let mut cache = self.measure_cache.borrow_mut();
+            cache[1] = cache[0];
+            cache[0] = Some((input, result));
+        } else {
+            *self.measure_cache.borrow_mut() = [None, None];
+        }
+        result
     }
 
     fn measure_checked(&self, input: MeasureInput) -> Result<Vec2, LayoutError> {
@@ -801,6 +826,18 @@ impl LinearPanel {
 
     /// 先规划并完整校验全部子几何，再提交排列；无效计划不部分改写子节点。
     pub(crate) fn arrange_checked(&mut self, rect: Rect) -> Result<(), LayoutError> {
+        if !self.dirty
+            && !self.membership_dirty
+            && self.last_error.is_none()
+            && self.bounds == rect
+            && (rect.width() > 0.0 || rect.height() > 0.0)
+            && !self
+                .children
+                .iter()
+                .any(|child| crate::widgets::widget::tree_invalidation(child.as_ref()).needs_layout())
+        {
+            return Ok(());
+        }
         self.sync_slots();
         let content = self.padding_insets().inset_rect(rect)?;
         if !self.uses_slots() {
@@ -1459,12 +1496,20 @@ impl crate::widgets::widget::WidgetSurface for Probe {
             panel.arrange_checked(rect(120., 200.)).unwrap();
             assert_eq!(measurements.borrow().len(), 1);
             assert_eq!(panel.children()[0].bounds().size(), Vec2::new(20., 12.));
+            // Clean same-rect arrange skips redundant layout work completely.
+            panel.arrange_checked(rect(120., 200.)).unwrap();
+            assert_eq!(measurements.borrow().len(), 1);
+            // When dirty again without a new measure plan, arrange must re-measure.
+            panel.set_spacing(0.0);
             panel.arrange_checked(rect(120., 200.)).unwrap();
             assert_eq!(measurements.borrow().len(), 2);
         });
 
         with_linear_layout_plans(|| {
+            // Prior set_spacing invalidated cache, so measure rebuilds once;
+            // a mismatched rect then rebuilds again instead of reusing the 120x200 plan.
             panel.measure(LayoutConstraints::loose(Vec2::new(120., 200.)));
+            assert_eq!(measurements.borrow().len(), 3);
             panel.arrange_checked(rect(110., 200.)).unwrap();
             assert_eq!(measurements.borrow().len(), 4);
         });

@@ -2903,6 +2903,7 @@ impl EuiApplication for EuiStudio {
         let dd_click_id = self.declarative.output().id("demo-dropdown-click");
         let dd_hover_id = self.declarative.output().id("demo-dropdown-hover");
         let inline_menu_id = self.declarative.output().id("demo-inline-menu");
+        let popover_id = self.declarative.output().id("demo-popover");
         let popconfirm_id = self.declarative.output().id("demo-popconfirm");
         let search_id = self.declarative.output().id("global-search");
         let cmd_input_id = self.declarative.output().id("demo-command-input");
@@ -3153,7 +3154,7 @@ impl EuiApplication for EuiStudio {
             }
             // Dropdown 菜单选择反馈
             if (Some(action.source) == dd_click_id || Some(action.source) == dd_hover_id)
-                && action.kind == UiActionKind::SelectionChanged
+                && matches!(action.kind, UiActionKind::Activated | UiActionKind::SelectionChanged)
             {
                 let selected = format_action_selection(&action.value, "item");
                 self.declarative.view_model_mut().insert(
@@ -3170,6 +3171,16 @@ impl EuiApplication for EuiStudio {
                 self.declarative.view_model_mut().insert(
                     "demo.menu.readout".into(),
                     UiValue::Text(format!("当前选中菜单项：{selected}")),
+                );
+                changed = true;
+            }
+            // Popover 点击外部或 Esc 自动收起时同步状态文案
+            if Some(action.source) == popover_id
+                && matches!(action.kind, UiActionKind::Closed | UiActionKind::Dismissed)
+            {
+                self.declarative.view_model_mut().insert(
+                    "demo.popover.readout".into(),
+                    UiValue::Text("Popover 气泡已收起".into()),
                 );
                 changed = true;
             }

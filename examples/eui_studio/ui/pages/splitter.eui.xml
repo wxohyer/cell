@@ -25,7 +25,7 @@
                 <Label class="demo-card-title" text="水平三栏与可折叠侧板"/>
                 <Label class="demo-card-desc" text="collapsible=&quot;true&quot; 与 collapse-icons=&quot;always&quot; 支持一键收起与恢复。"/>
               </VBox>
-              <SizeBox height="220">
+              <SizeBox slot-width="100%" height="220">
                 <Splitter id="demo-splitter-h" orientation="horizontal" collapse-icons="always">
                   <SplitterPanel default-size="30%" min="80" collapsible="true">
                     <Frame class="demo-dock-pane">
@@ -68,7 +68,7 @@
                 <Label class="demo-card-title" text="垂直分栏与延迟拖拽 (lazy)"/>
                 <Label class="demo-card-desc" text="lazy=&quot;true&quot; 拖拽时只显示候选预览线，松手提交重排。"/>
               </VBox>
-              <SizeBox height="220">
+              <SizeBox slot-width="100%" height="220">
                 <Splitter id="demo-splitter-v" orientation="vertical" lazy="true">
                   <SplitterPanel default-size="55%" min="64">
                     <Frame class="demo-dock-center">
@@ -103,7 +103,7 @@
                 <Label class="demo-card-title" text="嵌套 IDE 分栏与固定不可调面板"/>
                 <Label class="demo-card-desc" text="左栏固定不可调宽（resizable=&quot;false&quot;），右侧嵌入垂直 Splitter 形成完整工作区。"/>
               </VBox>
-              <SizeBox height="260">
+              <SizeBox slot-width="100%" height="260">
                 <Splitter id="demo-splitter-nested" orientation="horizontal" collapse-icons="auto">
                   <SplitterPanel default-size="22%" min="100" resizable="false">
                     <Frame class="demo-dock-pane">

@@ -98,6 +98,8 @@ pub(super) fn menu_icon_bounds(row: &MenuRow, style: &MenuStyle) -> Rect {
     Rect::from_min_max(origin, origin + Vec2::splat(MENU_ICON_SIZE))
 }
 
+pub(super) const MENU_DIVIDER_HEIGHT: f32 = 9.0;
+
 pub(super) fn append_vertical_rows(
     entries: &[MenuEntry],
     depth: usize,
@@ -149,12 +151,14 @@ pub(super) fn append_vertical_rows(
                 false,
             ),
         };
+        let row_height = if kind == RowKind::Divider {
+            MENU_DIVIDER_HEIGHT
+        } else {
+            style.item_height
+        };
         let row_bounds = Rect::from_min_max(
             Vec2::new(bounds.min.x + style.padding.x, *cursor_y),
-            Vec2::new(
-                bounds.max.x - style.padding.x,
-                *cursor_y + style.item_height,
-            ),
+            Vec2::new(bounds.max.x - style.padding.x, *cursor_y + row_height),
         );
         rows.push(MenuRow {
             kind,
@@ -187,10 +191,16 @@ pub(super) fn measure_entries(
     depth: usize,
     style: &MenuStyle,
     count: &mut usize,
+    total_height: &mut f32,
     width: &mut f32,
 ) {
     for entry in entries {
         *count += 1;
+        *total_height += if matches!(entry, MenuEntry::Divider) {
+            MENU_DIVIDER_HEIGHT
+        } else {
+            style.item_height
+        };
         let label = match entry {
             MenuEntry::Item(item) => &item.label,
             MenuEntry::SubMenu(menu) => &menu.label,
@@ -212,9 +222,11 @@ pub(super) fn measure_entries(
         );
         match entry {
             MenuEntry::SubMenu(menu) if menu.open => {
-                measure_entries(&menu.children, depth + 1, style, count, width)
+                measure_entries(&menu.children, depth + 1, style, count, total_height, width)
             }
-            MenuEntry::Group(group) => measure_entries(&group.children, depth, style, count, width),
+            MenuEntry::Group(group) => {
+                measure_entries(&group.children, depth, style, count, total_height, width)
+            }
             _ => {}
         }
     }

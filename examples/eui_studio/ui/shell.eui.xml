@@ -65,7 +65,7 @@
 
       <Center>
         <Splitter id="studio-main-splitter" orientation="horizontal" collapse-icons="auto">
-          <SplitterPanel default-size="248" min="200" max="360" collapsible="true">
+          <SplitterPanel default-size="248" min="200" max="360" collapsible="false">
             <Frame class="sidebar-frame">
               <ScrollView id="sidebar-scroll" class="sidebar-scroll">
                 <VBox class="sidebar">
@@ -164,8 +164,8 @@
 
   <!-- 浮动工具窗口与右键菜单演示浮层。
        注意 position/size 为声明式 vector 的「纵 横」顺序：
-       position="380 960" 即 x=960、y=380；size="220 360" 即宽 360、高 220。 -->
-  <Window id="demo-floating-window" title="浮动窗口" subtitle="Window" position="380 960" size="220 360" open="false" closable="true" maximizable="true" collapsible="true" resizable="true">
+       position="200 420" 即 x=420、y=200；size="280 420" 即宽 420、高 280。 -->
+  <Window id="demo-floating-window" title="浮动窗口" subtitle="Window" position="200 420" size="280 420" open="false" closable="true" maximizable="true" collapsible="true" resizable="true">
     <VBox class="window-body">
       <HBox class="window-row">
         <Label class="window-label" text="模糊半径"/>

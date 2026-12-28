@@ -537,14 +537,12 @@ impl Widget for Dropdown {
     }
 
     fn preferred_size(&self) -> Vec2 {
-        self.style.size
+        self.effective_trigger_size()
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-        let size = Vec2::new(
-            self.style.size.x.min(max_size.x),
-            self.style.size.y.min(max_size.y),
-        );
+        let pref = self.effective_trigger_size();
+        let size = Vec2::new(pref.x.min(max_size.x), pref.y.min(max_size.y));
         let bounds = Rect::from_min_max(origin, origin + size);
         if self.trigger_bounds != bounds {
             self.trigger_bounds = bounds;
@@ -659,9 +657,22 @@ impl Widget for Dropdown {
     }
 }
 
+impl Dropdown {
+    fn effective_trigger_size(&self) -> Vec2 {
+        let label_width = if self.label.is_empty() {
+            0.0
+        } else {
+            crate::widgets::widget::estimate_text_size(&self.label, self.style.font_size).x
+        };
+        let content_width =
+            label_width + self.style.padding.x * 2.0 + self.style.chevron_size + 14.0;
+        Vec2::new(self.style.size.x.max(content_width), self.style.size.y)
+    }
+}
+
 impl crate::widgets::widget::WidgetSurface for Dropdown {
     fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
-        let pref = self.style.size;
+        let pref = self.effective_trigger_size();
         Vec2::new(
             if input.constraints.max.x.is_finite() {
                 pref.x.min(input.constraints.max.x.max(0.0))
@@ -690,6 +701,12 @@ impl crate::widgets::widget::WidgetSurface for Dropdown {
             self.dirty = true;
         }
         self.layout_dirty = false;
+    }
+
+    fn collect_icon_requests(&self, collector: &mut crate::IconRequestCollector) {
+        if self.open {
+            self.menu.collect_icon_requests(collector);
+        }
     }
 }
 

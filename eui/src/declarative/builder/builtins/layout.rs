@@ -587,21 +587,44 @@ impl Builder<'_> {
             };
             box_layout.set_distribution(distribution);
         }
+        let default_cross_align = property(element, style, "cross-align")
+            .map(|value| match value {
+                "start" => Ok(crate::Align::Start),
+                "center" => Ok(crate::Align::Center),
+                "end" => Ok(crate::Align::End),
+                "stretch" => Ok(crate::Align::Stretch),
+                _ => Err(build_error(
+                    element,
+                    "cross-align must be start, center, end or stretch",
+                )),
+            })
+            .transpose()?;
         for source_child in children {
             let child = self.resolve_layout_attributes(source_child)?;
             let widget = self.build_element(source_child)?;
-            if child
+            let has_slot_attrs = child
                 .attributes
                 .keys()
-                .any(|name| name.starts_with("slot-"))
-            {
-                let slot = layout_slots::parse_linear_slot(&child)?;
-                self.register_slot_style(
-                    source_child,
-                    box_layout.id(),
-                    widget.as_ref(),
-                    SlotParentKind::VerticalLinear,
-                )?;
+                .any(|name| name.starts_with("slot-"));
+            if has_slot_attrs || default_cross_align.is_some() {
+                let mut slot = if has_slot_attrs {
+                    layout_slots::parse_linear_slot(&child)?
+                } else {
+                    crate::LinearSlot::default()
+                };
+                if !child.attributes.contains_key("slot-cross-align")
+                    && let Some(align) = default_cross_align
+                {
+                    slot.cross_align = align;
+                }
+                if has_slot_attrs {
+                    self.register_slot_style(
+                        source_child,
+                        box_layout.id(),
+                        widget.as_ref(),
+                        SlotParentKind::VerticalLinear,
+                    )?;
+                }
                 box_layout
                     .add_child_with_slot(widget, slot)
                     .map_err(|error| build_error(&child, error.to_string()))?;
@@ -659,21 +682,44 @@ impl Builder<'_> {
             };
             box_layout.set_distribution(distribution);
         }
+        let default_cross_align = property(element, style, "cross-align")
+            .map(|value| match value {
+                "start" => Ok(crate::Align::Start),
+                "center" => Ok(crate::Align::Center),
+                "end" => Ok(crate::Align::End),
+                "stretch" => Ok(crate::Align::Stretch),
+                _ => Err(build_error(
+                    element,
+                    "cross-align must be start, center, end or stretch",
+                )),
+            })
+            .transpose()?;
         for source_child in children {
             let child = self.resolve_layout_attributes(source_child)?;
             let widget = self.build_element(source_child)?;
-            if child
+            let has_slot_attrs = child
                 .attributes
                 .keys()
-                .any(|name| name.starts_with("slot-"))
-            {
-                let slot = layout_slots::parse_linear_slot(&child)?;
-                self.register_slot_style(
-                    source_child,
-                    box_layout.id(),
-                    widget.as_ref(),
-                    SlotParentKind::HorizontalLinear,
-                )?;
+                .any(|name| name.starts_with("slot-"));
+            if has_slot_attrs || default_cross_align.is_some() {
+                let mut slot = if has_slot_attrs {
+                    layout_slots::parse_linear_slot(&child)?
+                } else {
+                    crate::LinearSlot::default()
+                };
+                if !child.attributes.contains_key("slot-cross-align")
+                    && let Some(align) = default_cross_align
+                {
+                    slot.cross_align = align;
+                }
+                if has_slot_attrs {
+                    self.register_slot_style(
+                        source_child,
+                        box_layout.id(),
+                        widget.as_ref(),
+                        SlotParentKind::HorizontalLinear,
+                    )?;
+                }
                 box_layout
                     .add_child_with_slot(widget, slot)
                     .map_err(|error| build_error(&child, error.to_string()))?;

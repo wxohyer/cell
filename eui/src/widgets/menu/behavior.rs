@@ -414,18 +414,20 @@ impl Menu {
         }
 
         let mut row_count = 0usize;
+        let mut total_height = 0.0f32;
         let mut max_width = self.style.min_width;
         measure_entries(
             &self.entries,
             0,
             &self.style,
             &mut row_count,
+            &mut total_height,
             &mut max_width,
         );
         Vec2::new(
             max_width + self.style.padding.x * 2.0,
             self.style.padding.y * 2.0
-                + row_count as f32 * self.style.item_height
+                + total_height
                 + row_count.saturating_sub(1) as f32 * self.style.item_spacing,
         )
     }

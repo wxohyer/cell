@@ -5,6 +5,7 @@
         <Frame class="topbar-frame">
           <HBox class="topbar" cross-align="center">
             <HBox id="topbar-left" class="topbar-left" cross-align="center" slot-grow="1">
+              <SizeBox id="macos-traffic-light-spacer" class="topbar-spacer" width="0" height="1"/>
               <HBox class="brand-group">
                 <Frame class="brand-mark" slot-cross-align="end">
                   <Icon class="brand-icon" icon-ref="cell/menu/sparkles" size="16"/>
@@ -26,25 +27,29 @@
 
             <HBox id="topbar-right" class="topbar-right" cross-align="center" slot-grow="1">
               <SizeBox class="topbar-spacer" slot-grow="1"/>
-              <Frame class="topbar-tools-frame"><HBox class="topbar-tools" cross-align="center">
-                <SegmentedControl id="theme-selector" class="theme-segment" size="small" slot-width="118" slot-height="32" selected="1" semantics-label="主题">
-                  <Item key="light" icon-ref="cell/editor/theme-sun" semantics-label="浅色主题"/>
-                  <Item key="dark" icon-ref="cell/editor/theme-moon" semantics-label="深色主题"/>
-                  <Item key="system" icon-ref="cell/editor/theme-auto" semantics-label="跟随系统主题"/>
-                </SegmentedControl>
-                <Divider class="topbar-tools-divider" orientation="vertical"/>
-                <SegmentedControl id="motion-selector" class="motion-segment" size="small" slot-width="168" slot-height="32" selected="0" semantics-label="动效手感">
-                  <Item key="follow_system" text="系统"/>
-                  <Item key="tool" text="利落"/>
-                  <Item key="expressive" text="弹簧"/>
-                  <Item key="reduced" text="减弱"/>
-                </SegmentedControl>
-                <Divider class="topbar-tools-divider" orientation="vertical"/>
-                <SegmentedControl id="density-selector" class="density-segment" size="small" slot-width="102" slot-height="32" selected="0" semantics-label="密度">
-                  <Item key="comfortable" text="舒适"/>
-                  <Item key="compact" text="紧凑"/>
-                </SegmentedControl>
-              </HBox></Frame>
+              <HBox class="topbar-tools-group" cross-align="center">
+                <Frame class="topbar-tools-frame" slot-width="124" slot-height="38">
+                  <SegmentedControl id="theme-selector" class="theme-segment" size="small" selected="1" semantics-label="主题">
+                    <Item key="light" icon-ref="cell/editor/theme-sun" semantics-label="浅色主题"/>
+                    <Item key="dark" icon-ref="cell/editor/theme-moon" semantics-label="深色主题"/>
+                    <Item key="system" icon-ref="cell/editor/theme-auto" semantics-label="跟随系统主题"/>
+                  </SegmentedControl>
+                </Frame>
+                <Frame class="topbar-tools-frame" slot-width="174" slot-height="38">
+                  <SegmentedControl id="motion-selector" class="motion-segment" size="small" selected="0" semantics-label="动效手感">
+                    <Item key="follow_system" text="系统"/>
+                    <Item key="tool" text="利落"/>
+                    <Item key="expressive" text="弹簧"/>
+                    <Item key="reduced" text="减弱"/>
+                  </SegmentedControl>
+                </Frame>
+                <Frame class="topbar-tools-frame" slot-width="108" slot-height="38">
+                  <SegmentedControl id="density-selector" class="density-segment" size="small" selected="0" semantics-label="密度">
+                    <Item key="comfortable" text="舒适"/>
+                    <Item key="compact" text="紧凑"/>
+                  </SegmentedControl>
+                </Frame>
+              </HBox>
 
               <Tooltip title="叠加绘制 UI 网格线" placement="bottom">
                 <Button id="wireframe-toggle-btn" class="inspect-toggle-btn" type="text" size="small" icon-ref="cell/editor/wireframe" text="网格渲染" on-click="debug:wireframe-toggle"/>

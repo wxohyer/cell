@@ -5,15 +5,16 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 use eui::{
     Button, Checkbox, Collapse, DeclarativeUi, DeclarativeUiResources, Drawer, FontAtlas,
     FontWeight, Icon, Inspector, Message, MessageConfig, MessageKind, MotionPreset, Popconfirm, Popover,
-    SegmentedControl, SizeBox, SrgbColor, TabView, ThemeDefinition, ThemeDensity, ThemeMetrics,
+    SegmentedControl, SizeBox, SrgbColor, TabView, TextInput, ThemeDefinition, ThemeDensity, ThemeMetrics,
     ThemeMode, ThemePaletteDefinition, UiActionKind, UiActionValue, UiFrame, UiRuntime,
-    UiTextureAtlas, UiValue, UniformGridPanel, Widget, WidgetFactoryRegistry, WidgetId,
+    UiTextureAtlas, UiValue, UniformGridPanel, Visibility, Widget, WidgetFactoryRegistry, WidgetId,
+    WidgetVisibility,
 };
 use eui_components::{
     ImageViewport, LogEntry, LogKind, LogView, ProjectBrowser, ProjectBrowserViewMode,
     ViewportGuide, Workbench, WorkbenchRegion,
 };
-use eui_winit::{EuiApplication, FrameOutput, UiDebugMode};
+use eui_winit::{EuiApplication, FrameOutput, UiDebugMode, WindowChromeHitTest};
 use input::{InputConfig, InputFrame, UiInputEventKind, UiInputKey};
 use math::Vec2;
 
@@ -285,6 +286,7 @@ impl EuiStudio {
         studio.sync_checkbox_group_visual();
         studio.expand_sidebar_for_route("overview/components");
         studio.sync_active_nav_highlight();
+        studio.sync_macos_titlebar_spacer();
         studio.sync_top_controls();
         studio.declarative.apply_bindings();
         studio
@@ -602,6 +604,7 @@ impl EuiStudio {
         self.seed_demo_logs();
         self.sync_checkbox_group_visual();
         self.navigate_to_route(route);
+        self.sync_macos_titlebar_spacer();
         self.sync_top_controls();
         self.declarative.apply_bindings();
         Ok(())
@@ -2459,6 +2462,56 @@ impl EuiStudio {
         true
     }
 
+    fn sync_macos_titlebar_spacer(&mut self) {
+        #[cfg(target_os = "macos")]
+        if let Some(id) = self.declarative.output().id("macos-traffic-light-spacer") {
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |w| {
+                    if let Some(sb) = w.as_any_mut().downcast_mut::<SizeBox>() {
+                        sb.set_width(Some(72.0));
+                    }
+                });
+        }
+    }
+
+    fn topbar_interactive_rects(&self) -> Vec<math::Rect> {
+        const IDS: [&str; 6] = [
+            "global-search",
+            "theme-selector",
+            "motion-selector",
+            "density-selector",
+            "wireframe-toggle-btn",
+            "inspect-toggle-btn",
+        ];
+        IDS.iter()
+            .filter_map(|dom_id| self.widget_screen_bounds(dom_id))
+            .collect()
+    }
+
+    fn sync_search_suffix(&mut self) {
+        let Some(search_id) = self.declarative.output().id("global-search") else {
+            return;
+        };
+        let is_focused = self.declarative.runtime().scene().focused_widget() == Some(search_id);
+        let has_text = matches!(
+            self.declarative.view_model().get("search.query"),
+            Some(UiValue::Text(q)) if !q.is_empty()
+        );
+        let target_suffix = if is_focused || has_text { "" } else { "⌘K" };
+        let _ = self
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(search_id, |w| {
+                if let Some(input) = w.as_any_mut().downcast_mut::<TextInput>() {
+                    input.set_suffix(target_suffix);
+                }
+            });
+    }
+
     fn sync_search_query(&mut self, jump_on_match: bool) -> bool {
         let current = match self.declarative.view_model().get("search.query") {
             Some(UiValue::Text(q)) => q.as_str(),
@@ -2471,9 +2524,63 @@ impl EuiStudio {
         self.last_search_query.clone_from(&query);
         let trimmed = query.trim();
         if trimmed.is_empty() {
+            for entry in ENTRIES {
+                let vis_id_name = format!("nav-vis-{}", route_slug(entry.route));
+                if let Some(id) = self.declarative.output().id(&vis_id_name) {
+                    let _ = self
+                        .declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut(id, |w| {
+                            if let Some(vis) = w.as_any_mut().downcast_mut::<Visibility>() {
+                                vis.set_visibility(WidgetVisibility::Visible);
+                            }
+                        });
+                }
+            }
             return true;
         }
         let matches = search_entries(trimmed);
+        let mut matched_cats: Vec<&'static str> = Vec::new();
+        for entry in ENTRIES {
+            let is_match = matches.iter().any(|m| m.route == entry.route);
+            if is_match {
+                let cat_key = category_spec(entry.category).key;
+                if !matched_cats.contains(&cat_key) {
+                    matched_cats.push(cat_key);
+                }
+            }
+            let vis_id_name = format!("nav-vis-{}", route_slug(entry.route));
+            if let Some(id) = self.declarative.output().id(&vis_id_name) {
+                let state = if is_match {
+                    WidgetVisibility::Visible
+                } else {
+                    WidgetVisibility::Collapsed
+                };
+                let _ = self
+                    .declarative
+                    .runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut(id, |w| {
+                        if let Some(vis) = w.as_any_mut().downcast_mut::<Visibility>() {
+                            vis.set_visibility(state);
+                        }
+                    });
+            }
+        }
+        if !matched_cats.is_empty()
+            && let Some(nav_id) = self.declarative.output().id("sidebar-navigation")
+        {
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(nav_id, |w| {
+                    if let Some(collapse) = w.as_any_mut().downcast_mut::<Collapse>() {
+                        collapse.set_active_keys(matched_cats.iter().copied());
+                    }
+                });
+        }
         if let Some(ready) = matches
             .iter()
             .copied()
@@ -2687,6 +2794,26 @@ impl EuiApplication for EuiStudio {
         .expect("eui studio input config")
     }
 
+    fn window_chrome_hit_test(&self, position: Vec2, _window_size: Vec2) -> WindowChromeHitTest {
+        let topbar_height = 52.0;
+        if position.y > topbar_height {
+            return WindowChromeHitTest::Client;
+        }
+        if self.topbar_interactive_rects().iter().any(|r| {
+            position.x >= r.min.x
+                && position.x <= r.max.x
+                && position.y >= r.min.y
+                && position.y <= r.max.y
+        }) {
+            return WindowChromeHitTest::InteractiveTitleBar;
+        }
+        WindowChromeHitTest::DragRegion
+    }
+
+    fn window_chrome_interactive_regions(&self, _window_size: Vec2) -> Vec<math::Rect> {
+        self.topbar_interactive_rects()
+    }
+
     fn process_input(&mut self, input: &InputFrame, _size: Vec2) {
         self.process_ui_input(input.ui());
     }
@@ -2694,6 +2821,7 @@ impl EuiApplication for EuiStudio {
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
         #[cfg(not(target_arch = "wasm32"))]
         self.poll_hot_reload();
+        self.sync_search_suffix();
         if self.last_size != Some(size) {
             self.last_size = Some(size);
             if let Some(root_id) = self.declarative.output().id("studio-root") {
@@ -3317,7 +3445,7 @@ fn resolve_theme(mode: ThemeMode, density: ThemeDensity, motion_preset: MotionPr
             control_height: 36.0,
             corner_radius: 8.0,
             overlay_corner_radius: 12.0,
-            spacing: 10.0,
+            spacing: 12.0,
             ..base_metrics
         },
     };

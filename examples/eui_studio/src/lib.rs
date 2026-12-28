@@ -16,6 +16,8 @@ use shell::EuiStudio;
 
 pub fn run() -> anyhow::Result<()> {
     run_app::<EuiStudio>(
-        WindowSpec::new("EUI Studio — 声明式组件库与演练场", (1600, 1000)).with_min_size(960, 680),
+        WindowSpec::new("EUI Studio — 声明式组件库与演练场", (1600, 1000))
+            .with_min_size(960, 680)
+            .with_title_bar_overlay(),
     )
 }

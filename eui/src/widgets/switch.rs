@@ -48,15 +48,17 @@ impl SwitchSize {
     }
 
     fn apply(self, style: &mut SwitchStyle) {
-        let (width, height, knob, margin) = match self {
-            Self::Medium => (44., 22., 18., 9.),
-            Self::Small => (28., 16., 12., 6.),
+        let (width, height, knob, margin, font_size, icon_size) = match self {
+            Self::Medium => (44., 22., 18., 9., 12., 12.),
+            Self::Small => (28., 16., 12., 6., 10., 10.),
         };
         style.size = Vec2::new(width, height);
         style.corner_radii = CornerRadii::same(height * 0.5);
         style.knob_size = knob;
         style.knob_margin = 2.;
         style.content_margin = margin;
+        style.content_font_size = font_size;
+        style.icon_size = icon_size;
     }
 }
 

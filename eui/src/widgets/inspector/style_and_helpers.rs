@@ -74,7 +74,7 @@ impl InspectorStyle {
             label_color: palette.muted,
             value_color: palette.text,
             muted_color: palette.muted,
-            accent_color: palette.accent,
+            accent_color: theme.accent_ink(),
             title_offset: Vec2::new(12.0, 8.0),
             subtitle_offset: Vec2::new(12.0, 31.0),
             title_font_size: 15.0,

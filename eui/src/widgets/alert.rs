@@ -57,9 +57,18 @@ impl AlertStyle {
             AlertKind::Warning => p.warning,
             AlertKind::Error => p.danger,
         };
+        let border_ink = match kind {
+            AlertKind::Info => theme.accent_ink(),
+            _ => accent,
+        };
+        let bg_mix = if theme.mode == crate::style::ThemeMode::Dark {
+            0.16
+        } else {
+            0.12
+        };
         Self {
-            background: lerp_color(p.surface, accent, 0.12),
-            border_color: multiply_alpha(accent, 0.45),
+            background: lerp_color(p.surface, accent, bg_mix),
+            border_color: multiply_alpha(border_ink, 0.48),
             accent_color: accent,
             title_color: p.text,
             description_color: p.muted,

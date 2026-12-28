@@ -25,7 +25,7 @@
                 <Label class="demo-card-title" text="IDE 五区停靠沙盒（可拖拽左右与底部边界）"/>
                 <Label class="demo-card-desc" text="Left / Right / Bottom 均设置 resizable=&quot;true&quot; 与 min-size / max-size，可直接拖动分隔线体验实时重排。"/>
               </VBox>
-              <SizeBox height="340">
+              <SizeBox height="340" slot-width="100%">
                 <DockPanel class="demo-dock-sandbox">
                   <Top size="40">
                     <Frame class="demo-dock-bar">
@@ -35,19 +35,19 @@
                       </HBox>
                     </Frame>
                   </Top>
-                  <Left size="180" min-size="120" max-size="280" resizable="true">
+                  <Left size="150" min-size="110" max-size="240" resizable="true">
                     <Frame class="demo-dock-pane">
                       <VBox class="demo-card-header">
                         <Label class="demo-card-title" text="Left · 导航树"/>
-                        <Label class="muted-text" text="180px · 可拖拽 120–280"/>
+                        <Label class="muted-text" text="150px · 可拖拽"/>
                       </VBox>
                     </Frame>
                   </Left>
-                  <Right size="200" min-size="140" max-size="300" resizable="true">
+                  <Right size="160" min-size="120" max-size="260" resizable="true">
                     <Frame class="demo-dock-pane">
                       <VBox class="demo-card-header">
                         <Label class="demo-card-title" text="Right · 属性面板"/>
-                        <Label class="muted-text" text="200px · 可拖拽 140–300"/>
+                        <Label class="muted-text" text="160px · 可拖拽"/>
                       </VBox>
                     </Frame>
                   </Right>

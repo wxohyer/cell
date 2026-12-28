@@ -1119,7 +1119,7 @@ impl Widget for Typography {
             renderer.pop_clip();
         }
         if self.decorations.underline {
-            let y = (layout.bounds.max.y - 1.0).max(layout.bounds.min.y);
+            let y = (layout.bounds.max.y + 1.0).max(layout.bounds.min.y);
             renderer.draw_polyline(
                 &[
                     Vec2::new(layout.bounds.min.x, y),
@@ -1189,7 +1189,7 @@ impl Widget for Typography {
                             bounds.min + Vec2::new(8.0, 3.0),
                             bounds.min + Vec2::new(16.0, 11.0),
                         );
-                        let stroke = Some(StrokeStyle::new(self.theme.palette.accent, 1.0));
+                        let stroke = Some(StrokeStyle::new(self.theme.accent_ink(), 1.0));
                         renderer.draw_rect(first, None, stroke);
                         renderer.draw_rect(second, None, stroke);
                     }
@@ -1199,7 +1199,7 @@ impl Widget for Typography {
                         bounds.min + Vec2::new(5.0, 15.0),
                         bounds.min + Vec2::new(14.0, 6.0),
                     ],
-                    StrokeStyle::new(self.theme.palette.accent, 2.0),
+                    StrokeStyle::new(self.theme.accent_ink(), 2.0),
                     false,
                 ),
                 TypographyAction::Expand => {
@@ -1216,7 +1216,7 @@ impl Widget for Typography {
                     renderer.draw_text_with_request_and_options(
                         bounds.min + Vec2::new(2.0, 1.0),
                         label,
-                        self.theme.palette.accent,
+                        self.theme.accent_ink(),
                         12.0,
                         TextLayoutOptions::default(),
                         &FontRequest::role(self.theme.typography.ui),

@@ -326,11 +326,11 @@ impl TabStyle {
             close_icon_thickness: 2.0,
             close_icon_color: palette.muted,
             close_icon_hover_color: palette.text,
-            close_icon_pressed_color: palette.accent,
+            close_icon_pressed_color: theme.accent_ink(),
             close_hover_background: palette.elevated,
             close_pressed_background: palette.field,
             close_corner_radius: 3.0,
-            pinned_indicator_color: palette.accent,
+            pinned_indicator_color: theme.accent_ink(),
             preview_indicator_color: palette.muted,
             content_padding: Vec2::new(12.0, 12.0),
         }

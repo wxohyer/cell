@@ -713,10 +713,11 @@ impl Widget for Button {
         if self.enabled && self.ghost {
             visual.background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
             if !self.danger {
+                let accent_ink = self.theme.accent_ink();
                 let color = if self.style.kind == ButtonKind::Primary {
                     lerp_color(
                         lerp_color(
-                            self.theme.palette.accent,
+                            accent_ink,
                             Color32::white(),
                             self.motion.hover() * 0.15,
                         ),
@@ -731,7 +732,7 @@ impl Widget for Button {
                     };
                     lerp_color(
                         base,
-                        self.theme.palette.accent,
+                        accent_ink,
                         self.motion
                             .hover()
                             .max(self.motion.press())
@@ -1153,6 +1154,7 @@ impl ButtonStyle {
                 style.disabled.background = style.normal.background;
                 style.normal.text_color = theme.palette.text;
                 if kind == ButtonKind::Link {
+                    let accent_ink = theme.accent_ink();
                     for state in [
                         &mut style.normal,
                         &mut style.hover,
@@ -1160,12 +1162,12 @@ impl ButtonStyle {
                         &mut style.pressed,
                     ] {
                         state.background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
-                        state.text_color = theme.palette.accent;
+                        state.text_color = accent_ink;
                     }
                     style.hover.text_color =
-                        lerp_color(theme.palette.accent, Color32::white(), 0.15);
+                        lerp_color(accent_ink, Color32::white(), 0.15);
                     style.pressed.text_color =
-                        lerp_color(theme.palette.accent, Color32::black(), 0.15);
+                        lerp_color(accent_ink, Color32::black(), 0.15);
                 }
             }
         }
@@ -1175,6 +1177,7 @@ impl ButtonStyle {
     /// 从主题解析按钮的默认视觉参数，不修改控件状态。
     pub fn from_theme(theme: &Theme) -> Self {
         let palette = theme.palette;
+        let accent_ink = theme.accent_ink();
 
         Self {
             normal: ButtonVisual::new(palette.surface, palette.text, Some(palette.border)),
@@ -1184,11 +1187,11 @@ impl ButtonStyle {
                 } else {
                     palette.surface
                 },
-                palette.accent,
-                Some(palette.accent),
+                accent_ink,
+                Some(accent_ink),
             ),
-            focus: ButtonVisual::new(palette.surface, palette.accent, Some(palette.accent)),
-            pressed: ButtonVisual::new(palette.field, palette.accent, Some(palette.accent)),
+            focus: ButtonVisual::new(palette.surface, accent_ink, Some(accent_ink)),
+            pressed: ButtonVisual::new(palette.field, accent_ink, Some(accent_ink)),
             disabled: ButtonVisual::new(palette.surface, palette.muted, Some(palette.border)),
             border_width: 1.0,
             padding: Vec2::new(15.0, 4.0),

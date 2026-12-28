@@ -46,12 +46,17 @@ pub struct TagStyle {
 impl TagStyle {
     pub fn from_theme(theme: &Theme, tone: TagTone, selected: bool) -> Self {
         let p = theme.palette;
+        let accent_ink = theme.accent_ink();
         let accent = match tone {
             TagTone::Neutral => p.muted,
             TagTone::Accent => p.accent,
             TagTone::Success => p.success,
             TagTone::Warning => p.warning,
             TagTone::Danger => p.danger,
+        };
+        let text_ink = match tone {
+            TagTone::Accent => accent_ink,
+            _ => accent,
         };
         let (bg, border, text) = if selected {
             (accent, accent, p.on_accent)
@@ -62,10 +67,21 @@ impl TagStyle {
                 p.text,
             )
         } else {
+            let is_dark = theme.mode == crate::ThemeMode::Dark;
             (
-                multiply_alpha(accent, 0.16),
-                multiply_alpha(accent, 0.48),
-                accent,
+                Color32::from_rgba_unmultiplied(
+                    accent.r(),
+                    accent.g(),
+                    accent.b(),
+                    if is_dark { 28 } else { 24 },
+                ),
+                Color32::from_rgba_unmultiplied(
+                    text_ink.r(),
+                    text_ink.g(),
+                    text_ink.b(),
+                    if is_dark { 72 } else { 88 },
+                ),
+                text_ink,
             )
         };
         Self {
@@ -73,9 +89,9 @@ impl TagStyle {
             border_color: border,
             text_color: text,
             border_width: 1.0,
-            corner_radius: 11.0,
-            padding: Vec2::new(10.0, 4.0),
-            font_size: 11.5,
+            corner_radius: 10.0,
+            padding: Vec2::new(8.0, 2.0),
+            font_size: 11.0,
         }
     }
 }
@@ -465,8 +481,16 @@ impl WidgetSurface for Tag {
     }
 
     fn arrange(&mut self, rect: Rect) {
-        if self.bounds != rect {
-            self.bounds = rect;
+        let intrinsic = self.intrinsic_size();
+        let h = if intrinsic.y > 0.0 && rect.height() > intrinsic.y {
+            intrinsic.y
+        } else {
+            rect.height()
+        };
+        let y = rect.min.y + (rect.height() - h).max(0.0) * 0.5;
+        let target = Rect::from_min_max(Vec2::new(rect.min.x, y), Vec2::new(rect.max.x, y + h));
+        if self.bounds != target {
+            self.bounds = target;
             self.dirty = true;
         }
     }

@@ -88,13 +88,13 @@
               <VBox class="demo-stage">
                 <Label class="muted-text" text="刻度 + 单位格式化（{}°C）"/>
                 <SizeBox class="slider-marks-box" height="56">
-                  <Slider min="0" max="100" value="26" step="1" marks="0:0°C;26:26°C;37:37°C;100:100°C" tooltip-format="{}°C"/>
+                  <Slider min="0" max="100" value="25" step="1" marks="0:0°C;25:25°C;55:55°C;100:100°C" tooltip-format="{}°C"/>
                 </SizeBox>
                 <Label class="muted-text" text="步进圆点（step=10, dots=true）"/>
                 <Slider class="slider-demo" min="0" max="100" value="30" step="10" dots="true"/>
                 <Label class="muted-text" text="仅刻度吸附（step=null, included=false）"/>
                 <SizeBox class="slider-marks-box" height="56">
-                  <Slider min="0" max="100" value="26" step="null" included="false" marks="0:0°C;26:26°C;37:37°C;100:100°C" tooltip-format="{}°C"/>
+                  <Slider min="0" max="100" value="25" step="null" included="false" marks="0:0°C;25:25°C;55:55°C;100:100°C" tooltip-format="{}°C"/>
                 </SizeBox>
               </VBox>
             </VBox>

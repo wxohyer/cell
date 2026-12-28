@@ -426,6 +426,19 @@ impl Theme {
         self
     }
 
+    /// 返回在当前深浅色背景表面（surface / elevated）上具备足够可读性的强调色文字墨色。
+    /// 当主题的 `accent` 在暗底上对比度不足 4.5:1（例如自定义深蓝 `#2563EB`）时，自动向白色提亮，
+    /// 同时不影响实心主按钮的 `palette.accent` 填充色与 `palette.on_accent` 文字色。
+    pub fn accent_ink(&self) -> Color32 {
+        if self.mode == ThemeMode::Dark
+            && contrast_ratio(self.palette.accent, self.palette.surface) < 4.5
+        {
+            ThemePalette::blend(self.palette.accent, Color32::from_rgb(255, 255, 255), 0.42)
+        } else {
+            self.palette.accent
+        }
+    }
+
     /// 从当前语义调色板按需派生 Frame 预设，
     /// 避免公开配色被修改后留下失效的第二份颜色副本。
     pub fn frame(&self) -> FrameTheme {

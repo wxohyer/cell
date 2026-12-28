@@ -352,10 +352,17 @@ impl Checkbox {
     }
 
     fn update_control_geometry(&mut self) {
-        let box_min = Vec2::new(
-            self.bounds.min.x + self.style.padding.x,
-            self.bounds.min.y + (self.bounds.height() - self.style.box_size.y).max(0.0) * 0.5,
-        );
+        let label_size =
+            self.measure_label(self.label_width(self.bounds.width()), self.natural_label());
+        let first_line_h = (self.style.font_size * 1.25).max(self.style.box_size.y);
+        let box_y = if label_size.y > self.style.font_size * 1.5 {
+            self.bounds.min.y
+                + self.style.padding.y
+                + (first_line_h - self.style.box_size.y).max(0.0) * 0.5
+        } else {
+            self.bounds.min.y + (self.bounds.height() - self.style.box_size.y).max(0.0) * 0.5
+        };
+        let box_min = Vec2::new(self.bounds.min.x + self.style.padding.x, box_y);
         let new_box = Rect::from_min_max(
             box_min,
             Vec2::new(
@@ -367,9 +374,6 @@ impl Checkbox {
             self.box_rect = new_box;
             self.dirty = true;
         }
-
-        let label_size =
-            self.measure_label(self.label_width(self.bounds.width()), self.natural_label());
         let text_x = self.box_rect.max.x
             + if label_size.x > 0.0 {
                 self.style.spacing
@@ -569,13 +573,18 @@ impl Widget for Checkbox {
         };
 
         let selection = self.selection_motion.value();
-        if self.enabled && !self.indeterminate {
+        let active_fill = if self.indeterminate {
+            self.mixed_motion.value().max(1.0)
+        } else {
+            selection
+        };
+        if self.enabled && active_fill > 0.0 {
             let selected = CheckboxVisual::lerp(
                 self.style.selected,
                 self.style.selected_hover,
                 self.interaction_motion.hover(),
             );
-            visual = CheckboxVisual::lerp(visual, selected, selection);
+            visual = CheckboxVisual::lerp(visual, selected, active_fill);
         }
         let focus = self.interaction_motion.focus();
         if self.enabled && focus > 0.0 {
@@ -603,15 +612,22 @@ impl Widget for Checkbox {
         );
 
         if self.indeterminate {
-            let inset = Vec2::new(self.box_rect.width() * 0.25, self.box_rect.height() * 0.25);
+            let w = self.box_rect.width();
+            let h = self.box_rect.height();
+            let bar_h = (h * 0.14).max(2.0);
+            let inset_x = w * 0.22;
+            let cy = (self.box_rect.min.y + self.box_rect.max.y) * 0.5;
             let color = if self.enabled {
-                self.style.normal.check_color
+                visual.check_color
             } else {
                 self.style.disabled.check_color
             };
             renderer.draw_rounded_rect_aa(
-                Rect::from_min_max(self.box_rect.min + inset, self.box_rect.max - inset),
-                CornerRadii::same(1.0),
+                Rect::from_min_max(
+                    Vec2::new(self.box_rect.min.x + inset_x, cy - bar_h * 0.5),
+                    Vec2::new(self.box_rect.max.x - inset_x, cy + bar_h * 0.5),
+                ),
+                CornerRadii::same(bar_h * 0.5),
                 Some(color),
                 None,
             );

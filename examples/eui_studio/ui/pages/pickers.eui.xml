@@ -62,7 +62,7 @@
                 <Label class="demo-card-desc" text="支持时分秒步进、此刻按钮与 24/12 小时制。"/>
               </VBox>
               <VBox class="demo-stage">
-                <WrapBox class="demo-wrap">
+                <HBox class="demo-row" cross-align="center">
                   <TimePicker
                     id="demo-time-picker"
                     class="input-demo"
@@ -74,9 +74,11 @@
                     placeholder="请选择时间"
                   />
                   <TimePicker format="HH:mm" use-12-hours="true" need-confirm="false" hour-step="2" value="14:30"/>
+                </HBox>
+                <HBox class="demo-row" cross-align="center">
                   <TimePicker size="small" variant="filled" status="warning" input-read-only="true" value="09:15:00"/>
                   <TimePicker size="large" variant="underlined" status="error" disabled="true" value="18:00:00"/>
-                </WrapBox>
+                </HBox>
               </VBox>
               <HBox class="demo-footer">
                 <Label class="demo-state-readout" bind="demo.picker.time_readout"/>

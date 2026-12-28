@@ -188,8 +188,30 @@ impl Widget for Divider {
 impl crate::widgets::widget::WidgetSurface for Divider {
     fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
         let mut size = self.preferred_size();
-        size.x = input.known_outer_size[0].unwrap_or(size.x);
-        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        match self.orientation {
+            DividerOrientation::Horizontal => {
+                size.x = input.known_outer_size[0].unwrap_or_else(|| {
+                    if input.constraints.max.x.is_finite() {
+                        input.constraints.max.x
+                    } else {
+                        size.x
+                    }
+                });
+                size.y = input.known_outer_size[1].unwrap_or(size.y);
+            }
+            DividerOrientation::Vertical => {
+                size.x = input.known_outer_size[0].unwrap_or(size.x);
+                size.y = input.known_outer_size[1].unwrap_or_else(|| {
+                    if (self.theme_managed || self.declarative_managed)
+                        && (self.style.length - 120.0).abs() < f32::EPSILON
+                    {
+                        16.0
+                    } else {
+                        size.y
+                    }
+                });
+            }
+        }
         input.constraints.constrain(size)
     }
     fn arrange_in_slot(&mut self, rect: Rect) {

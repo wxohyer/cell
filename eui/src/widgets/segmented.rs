@@ -1679,6 +1679,7 @@ impl SegmentedStyle {
         let normal = SegmentVisual::new(transparent, palette.muted, None);
         let hovered = SegmentVisual::new(multiply_alpha(palette.text, 0.08), palette.text, None);
         let pressed = SegmentVisual::new(multiply_alpha(palette.accent, 0.16), palette.text, None);
+        let accent_ink = theme.accent_ink();
         let selected = SegmentVisual::new(
             if theme.mode == crate::ThemeMode::Light {
                 palette.surface
@@ -1686,7 +1687,7 @@ impl SegmentedStyle {
                 palette.selection_surface()
             },
             if theme.mode == crate::ThemeMode::Dark {
-                palette.accent
+                accent_ink
             } else {
                 palette.text
             },
@@ -1723,7 +1724,7 @@ impl SegmentedStyle {
                 blur: 3.,
                 color: Color32::from_rgba_unmultiplied(0, 0, 0, 20),
             }),
-            focus_ring_color: palette.accent,
+            focus_ring_color: accent_ink,
             focus_ring_width: theme.metrics.focus_ring_width,
             focus_ring_gap: theme.metrics.focus_ring_gap,
             visuals: SegmentVisualSet {

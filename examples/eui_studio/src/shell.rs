@@ -3636,7 +3636,7 @@ fn resolve_theme(mode: ThemeMode, density: ThemeDensity, motion_preset: MotionPr
                 on_accent: SrgbColor::rgb(0xff, 0xff, 0xff),
                 success: SrgbColor::rgb(0x4a, 0xde, 0x80),
                 warning: SrgbColor::rgb(0xfb, 0xbf, 0x24),
-                danger: SrgbColor::rgb(0xf8, 0x71, 0x71),
+                danger: SrgbColor::rgb(0xdc, 0x26, 0x26),
             };
             d
         }

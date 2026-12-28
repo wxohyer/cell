@@ -57,7 +57,7 @@
             <VBox class="swatch-col">
               <Label class="demo-card-title" text="surface-3 · Overlay"/>
               <Label class="token-mono" text="Modal、Dropdown、Toast 浮层"/>
-              <Label class="token-mono" bind="tokens.color.elevated"/>
+              <Label class="token-mono" text="Window Shadow · Overlay"/>
             </VBox>
           </Frame>
         </SizeBox>

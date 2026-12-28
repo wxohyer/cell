@@ -120,8 +120,15 @@ impl TreeGridStyle {
             muted: palette.muted,
             border: palette.border,
             hover: palette.elevated,
-            selection: multiply_alpha(palette.accent, 0.20),
-            focus: palette.accent,
+            selection: multiply_alpha(
+                palette.accent,
+                if theme.mode == crate::style::ThemeMode::Dark {
+                    0.28
+                } else {
+                    0.20
+                },
+            ),
+            focus: theme.accent_ink(),
             scrollbar: multiply_alpha(palette.muted, 0.6),
         }
     }

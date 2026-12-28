@@ -1784,30 +1784,38 @@ impl SliderStyle {
         } else {
             Color32::from_rgb(255, 255, 255)
         };
-        let pale = lerp_color(p.field, p.accent, 0.45);
         Self {
             preferred_size: Vec2::new(200., theme.metrics.control_height_compact),
             padding: Vec2::new(7., 6.),
             track_height: 4.,
-            track_color: multiply_alpha(ink, 0.04),
-            rail_hover_color: multiply_alpha(ink, 0.06),
+            track_color: multiply_alpha(ink, if light { 0.12 } else { 0.18 }),
+            rail_hover_color: multiply_alpha(ink, if light { 0.18 } else { 0.25 }),
             track_corner_radii: CornerRadii::same(2.),
             track_shadow: None,
             track_border_color: None,
             track_border_width: 0.,
-            fill_color: pale,
-            fill_hover_color: lerp_color(p.field, p.accent, 0.65),
+            fill_color: p.accent,
+            fill_hover_color: lerp_color(p.accent, Color32::white(), 0.15),
             fill_corner_radii: CornerRadii::same(2.),
             handle_shape: SliderHandleShape::Circle { radius: 5. },
-            handle_color: p.elevated,
-            handle_hover_color: p.elevated,
-            handle_drag_color: p.elevated,
-            handle_border_color: Some(pale),
-            handle_border_width: 2.,
-            handle_shadow: None,
+            handle_color: Color32::white(),
+            handle_hover_color: Color32::white(),
+            handle_drag_color: Color32::white(),
+            handle_border_color: Some(if light {
+                Color32::from_rgba_unmultiplied(0, 0, 0, 42)
+            } else {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 64)
+            }),
+            handle_border_width: 1.,
+            handle_shadow: Some(Shadow {
+                offset: Vec2::new(0., 1.),
+                spread: 0.,
+                blur: 3.,
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, if light { 56 } else { 110 }),
+            }),
             handle_active_border_color: p.accent,
             handle_hover_scale: 1.2,
-            handle_hover_border_width: 2.5,
+            handle_hover_border_width: 1.5,
             handle_hit_size: 24.,
             disabled_track_color: multiply_alpha(ink, 0.04),
             disabled_fill_color: multiply_alpha(ink, 0.04),
@@ -2049,15 +2057,8 @@ mod tests {
     fn managed_slider_follows_runtime_theme() {
         let mut slider = Slider::new(0.0, 1.0);
         slider.apply_theme(&Theme::light());
-        assert_eq!(
-            slider.style().fill_color,
-            lerp_color(
-                Theme::light().palette.field,
-                Theme::light().palette.accent,
-                0.45
-            )
-        );
-        assert_eq!(slider.style().handle_color, Theme::light().palette.elevated);
+        assert_eq!(slider.style().fill_color, Theme::light().palette.accent);
+        assert_eq!(slider.style().handle_color, Color32::white());
     }
 
     #[test]

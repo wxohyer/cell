@@ -25,36 +25,36 @@ Label { font-family: system-ui, sans-serif; }
   corner-radius: 0;
 }
 .topbar {
-  padding: 7 16;
-  spacing: 16;
+  padding: 6 12;
+  spacing: 10;
   background: token(color.shell);
   border-color: none;
 }
 .topbar-left {
   padding: 0;
-  spacing: 16;
+  spacing: 8;
   background: token(color.shell);
   border-color: none;
 }
 .topbar-right {
   padding: 0;
-  spacing: 12;
+  spacing: 6;
   background: token(color.shell);
   border-color: none;
 }
 .topbar-spacer { padding: 0; background: none; border-color: none; border-width: 0; }
 .brand-group {
   padding: 0;
-  spacing: 8;
+  spacing: 7;
   background: token(color.shell);
   border-color: none;
 }
 .brand-mark {
-  padding: 6 6;
+  padding: 5 5;
   background: token(color.accent);
   border-color: none;
   border-width: 0;
-  corner-radius: 8;
+  corner-radius: 7;
 }
 .brand-icon {
   size: 16;
@@ -65,14 +65,14 @@ Label { font-family: system-ui, sans-serif; }
 }
 .brand-title {
   color: token(color.text);
-  font-size: 15;
+  font-size: 14;
   font-weight: 600;
-  padding: 13 0;
+  padding: 0;
   min-width: 40;
 }
 .brand-version-wrap { padding: 0; spacing: 0; background: none; border-color: none; border-width: 0; }
 .brand-version-btn {
-  padding: 2 4;
+  padding: 2 5;
   font-size: 11;
   font-weight: 400;
   color: token(color.muted);
@@ -84,9 +84,9 @@ Label { font-family: system-ui, sans-serif; }
   corner-radius: 6;
 }
 .global-search {
-  width: 360;
-  height: 34;
-  padding: 6 12;
+  width: 250;
+  height: 32;
+  padding: 5 10;
   background: token(color.surface);
   background-hover: token(color.surface);
   background-focus: token(color.surface);
@@ -109,7 +109,7 @@ Label { font-family: system-ui, sans-serif; }
 }
 .topbar-tools-group {
   padding: 0;
-  spacing: 8;
+  spacing: 5;
   background: none;
   border-color: none;
 }
@@ -128,8 +128,9 @@ Label { font-family: system-ui, sans-serif; }
   border-color: none;
 }
 .inspect-toggle-btn {
-  height: 32;
-  padding: 0 10;
+  height: 30;
+  padding: 0 7;
+  font-size: 12;
   color: token(color.muted);
   background: none;
   hover-background: token(color.field);
@@ -138,9 +139,9 @@ Label { font-family: system-ui, sans-serif; }
   border-width: 0;
   corner-radius: 8;
 }
-/* 主题图标段：每段 38×32、图标 18，不再压扁；与密度段共用同一套分段视觉 */
+/* 主题图标段：紧凑比例，留足右侧工具条空间 */
 .theme-segment {
-  segment-size: 32 38;
+  segment-size: 30 32;
   block: true;
   background: none;
   border-color: none;
@@ -148,7 +149,7 @@ Label { font-family: system-ui, sans-serif; }
   corner-radius: 7;
   selection-radius: 7;
   control-padding: 0 0;
-  segment-padding: 6 8;
+  segment-padding: 5 6;
   segment-spacing: 2;
   divider-width: 0;
   color: token(color.muted);
@@ -156,12 +157,12 @@ Label { font-family: system-ui, sans-serif; }
   selected-background: token(color.surface);
   selected-color: token(color.text);
   selected-font-weight: semibold;
-  font-size: 13;
-  icon-size: 18;
+  font-size: 12;
+  icon-size: 16;
 }
-/* 舒适/紧凑与原型一致：段高 32、内边距 6/12、13px，选中白药丸 semibold，未选中 muted */
+/* 舒适/紧凑：紧凑内边距避免顶栏右侧裁切 */
 .density-segment {
-  segment-size: 32 50;
+  segment-size: 30 40;
   block: true;
   background: none;
   border-color: none;
@@ -169,7 +170,7 @@ Label { font-family: system-ui, sans-serif; }
   corner-radius: 7;
   selection-radius: 7;
   control-padding: 0 0;
-  segment-padding: 6 12;
+  segment-padding: 5 8;
   segment-spacing: 2;
   divider-width: 0;
   color: token(color.muted);
@@ -177,10 +178,10 @@ Label { font-family: system-ui, sans-serif; }
   selected-background: token(color.surface);
   selected-color: token(color.text);
   selected-font-weight: semibold;
-  font-size: 13;
+  font-size: 12;
 }
 .motion-segment {
-  segment-size: 32 40;
+  segment-size: 30 36;
   block: true;
   background: none;
   border-color: none;
@@ -188,7 +189,7 @@ Label { font-family: system-ui, sans-serif; }
   corner-radius: 7;
   selection-radius: 7;
   control-padding: 0 0;
-  segment-padding: 6 6;
+  segment-padding: 5 4;
   segment-spacing: 2;
   divider-width: 0;
   color: token(color.muted);
@@ -230,7 +231,7 @@ Label { font-family: system-ui, sans-serif; }
   corner-radius: 0;
 }
 .sidebar {
-  padding: 12 8;
+  padding: 12 6;
   spacing: 2;
   background: token(color.shell);
   border-color: none;
@@ -240,7 +241,7 @@ Label { font-family: system-ui, sans-serif; }
 .sidebar-collapse {
   min-width: 176;
   header-height: 28;
-  header-padding: 5 8;
+  header-padding: 5 6;
   body-padding: 3 0;
   background: token(color.shell);
   header-background: token(color.shell);
@@ -438,13 +439,13 @@ Label { font-family: system-ui, sans-serif; }
 .overview-card-title { color: token(color.text); font-size: 15; font-weight: 600; padding: 0; }
 .principle-box { width: 252; }
 .principle-icon-box {
-  padding: 0;
+  padding: 9;
   background: token(color.elevated);
   border-color: token(color.border);
   border-width: 1;
   corner-radius: 8;
 }
-.principle-icon { size: 36; color: token(color.accent); background: none; border-color: none; border-width: 0; }
+.principle-icon { size: 18; color: token(color.accent); background: none; border-color: none; border-width: 0; }
 
 /* ── DemoCard (flush stage on top, crisp info footer below — NO nested box!) ─ */
 .demo-grid { padding: 0; spacing: 20 20; }
@@ -590,7 +591,7 @@ Label { font-family: system-ui, sans-serif; }
 .elevation-0 { padding: 18 16; spacing: 6; background: token(color.canvas); border-color: token(color.border); border-width: 1; corner-radius: 14; }
 .elevation-1 { padding: 18 16; spacing: 6; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 14; shadow-color: token(shadow.card-color); shadow-offset: token(shadow.card-offset); shadow-blur: token(shadow.card-blur); shadow-spread: 0; }
 .elevation-2 { padding: 18 16; spacing: 6; background: token(color.elevated); border-color: token(color.border); border-width: 1; corner-radius: 14; shadow-color: token(shadow.popup-color); shadow-offset: token(shadow.popup-offset); shadow-blur: token(shadow.popup-blur); shadow-spread: 0; }
-.elevation-3 { padding: 18 16; spacing: 6; background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 14; shadow-color: token(shadow.window-color); shadow-offset: token(shadow.window-offset); shadow-blur: token(shadow.window-blur); shadow-spread: 0; }
+.elevation-3 { padding: 18 16; spacing: 6; background: token(color.surface); border-color: token(color.accent); border-width: 1; corner-radius: 14; shadow-color: token(shadow.window-color); shadow-offset: token(shadow.window-offset); shadow-blur: token(shadow.window-blur); shadow-spread: 0; }
 .token-mono { color: token(color.muted); font-size: 11; font-family: monospace; padding: 0; }
 
 /* ── Icon Gallery ────────────────────────────────────────────────────────── */
@@ -1420,13 +1421,13 @@ Label { font-family: system-ui, sans-serif; }
 
 .sf-sugar-card {
   width: 314;
-  padding: 10 12;
+  padding: 8 10;
   spacing: 3;
 }
 .sf-sugar-title {
   color: token(color.text);
   font-family: monospace;
-  font-size: 10;
+  font-size: 8.5;
   font-weight: 600;
   padding: 0;
 }

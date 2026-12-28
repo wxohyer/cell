@@ -6,12 +6,12 @@
           <HBox class="topbar" cross-align="center">
             <HBox id="topbar-left" class="topbar-left" cross-align="center" slot-grow="1">
               <SizeBox id="macos-traffic-light-spacer" class="topbar-spacer" width="0" height="1"/>
-              <HBox class="brand-group">
-                <Frame class="brand-mark" slot-cross-align="end">
-                  <Icon class="brand-icon" icon-ref="cell/menu/sparkles" size="16"/>
+              <HBox class="brand-group" cross-align="center">
+                <Frame class="brand-mark">
+                  <Icon class="brand-icon" icon-ref="cell/menu/sparkles" size="15"/>
                 </Frame>
-                <Label class="brand-title" slot-cross-align="end" text="EUI Studio"/>
-                <VBox class="brand-version-wrap" slot-cross-align="end" slot-height="48"><SizeBox slot-height="26"/><Button id="brand-home-btn" class="brand-version-btn" type="text" size="small" text="v0.1" on-click="nav:overview/components"/></VBox>
+                <Label class="brand-title" text="EUI Studio"/>
+                <Button id="brand-home-btn" class="brand-version-btn" type="text" size="small" text="v0.1" on-click="nav:overview/components"/>
               </HBox>
             </HBox>
 
@@ -28,14 +28,14 @@
             <HBox id="topbar-right" class="topbar-right" cross-align="center" slot-grow="1">
               <SizeBox class="topbar-spacer" slot-grow="1"/>
               <HBox class="topbar-tools-group" cross-align="center">
-                <Frame class="topbar-tools-frame" slot-width="124" slot-height="38">
+                <Frame class="topbar-tools-frame" slot-width="102" slot-height="36">
                   <SegmentedControl id="theme-selector" class="theme-segment" size="small" selected="1" semantics-label="主题">
                     <Item key="light" icon-ref="cell/editor/theme-sun" semantics-label="浅色主题"/>
                     <Item key="dark" icon-ref="cell/editor/theme-moon" semantics-label="深色主题"/>
                     <Item key="system" icon-ref="cell/editor/theme-auto" semantics-label="跟随系统主题"/>
                   </SegmentedControl>
                 </Frame>
-                <Frame class="topbar-tools-frame" slot-width="174" slot-height="38">
+                <Frame class="topbar-tools-frame" slot-width="158" slot-height="36">
                   <SegmentedControl id="motion-selector" class="motion-segment" size="small" selected="0" semantics-label="动效手感">
                     <Item key="follow_system" text="系统"/>
                     <Item key="tool" text="利落"/>
@@ -43,7 +43,7 @@
                     <Item key="reduced" text="减弱"/>
                   </SegmentedControl>
                 </Frame>
-                <Frame class="topbar-tools-frame" slot-width="108" slot-height="38">
+                <Frame class="topbar-tools-frame" slot-width="88" slot-height="36">
                   <SegmentedControl id="density-selector" class="density-segment" size="small" selected="0" semantics-label="密度">
                     <Item key="comfortable" text="舒适"/>
                     <Item key="compact" text="紧凑"/>
@@ -227,12 +227,13 @@
       <VBox class="modal-body">
         <HBox class="modal-header" distribution="space-between" cross-align="center">
           <Label id="demo-modal-basic-title" class="modal-title" text="基础对话框 · Modal"/>
-          <Button id="demo-modal-basic-close" class="modal-close-btn" type="text" size="small" text="关闭" on-click="modal:close:basic"/>
+          <Button id="demo-modal-basic-close" class="modal-close-btn" type="text" size="small" text="✕" on-click="modal:close:basic"/>
         </HBox>
         <Divider orientation="horizontal"/>
         <Label class="body-text" text="这是一个完全由声明式 XML 定义的阻塞式模态对话框。打开后会自动建立焦点域并阻断背景交互，支持点击遮罩或按 Escape 关闭并自动回写 ViewModel。"/>
         <Label class="muted-text" text="提示：切换顶部 Light / Dark 主题或紧凑密度时，对话框会自动继承当前 Theme Token。"/>
         <HBox class="modal-footer">
+          <SizeBox class="topbar-spacer" slot-grow="1"/>
           <Button type="default" text="取消" on-click="modal:close:basic"/>
           <Button type="primary" text="确认" on-click="modal:confirm:basic"/>
         </HBox>
@@ -248,10 +249,11 @@
             <Icon class="modal-warn-icon" icon-ref="cell/status/warning" size="20"/>
             <Label class="modal-title" text="确认删除当前演练快照？"/>
           </HBox>
-          <Button id="demo-modal-confirm-close" class="modal-close-btn" type="text" size="small" text="关闭" on-click="modal:close:confirm"/>
+          <Button id="demo-modal-confirm-close" class="modal-close-btn" type="text" size="small" text="✕" on-click="modal:close:confirm"/>
         </HBox>
         <Label class="body-text" text="此操作用于演示危险确认对话框模式：危险主按钮搭配安全取消按钮，确认后会通过全局 Message 反馈执行结果。"/>
         <HBox class="modal-footer">
+          <SizeBox class="topbar-spacer" slot-grow="1"/>
           <Button type="default" text="保留快照" on-click="modal:close:confirm"/>
           <Button type="primary" danger="true" text="确认删除" on-click="modal:confirm:confirm"/>
         </HBox>

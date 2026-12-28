@@ -74,10 +74,10 @@ impl BreadcrumbStyle {
             corner_radius: 6.0,
             text: theme.palette.text,
             muted: theme.palette.muted,
-            accent: theme.palette.accent,
+            accent: theme.accent_ink(),
             hover: theme.palette.elevated,
             pressed: theme.palette.field,
-            focus: theme.palette.accent,
+            focus: theme.accent_ink(),
         }
     }
     fn same_layout(&self, other: &Self) -> bool {
@@ -407,9 +407,12 @@ impl Widget for Breadcrumb {
             );
             let display_label = ellipsize(&item.label);
             let is_current = index + 1 == self.items.len();
-            let color = if is_current {
+            let color = if !enabled {
+                let c = self.style.muted;
+                Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (c.a() as f32 * 0.48).round() as u8)
+            } else if is_current {
                 self.style.text
-            } else if enabled && self.hovered == Some(index) {
+            } else if self.hovered == Some(index) {
                 self.style.accent
             } else {
                 self.style.muted

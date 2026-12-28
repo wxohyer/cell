@@ -72,14 +72,16 @@
                 <Label class="demo-card-desc" text="circle 与 dashboard 适合摘要卡片，steps 支持离散步骤进度。"/>
               </VBox>
               <VBox class="demo-stage">
-                <WrapBox class="demo-wrap">
+                <HBox class="demo-row" cross-align="center">
                   <ProgressBar type="circle" bind="demo.progress.value"/>
                   <ProgressBar type="circle" value="100" status="success" size="small"/>
                   <ProgressBar type="circle" value="65" status="exception" size="small"/>
                   <ProgressBar type="circle" value="75" steps="8" size="small"/>
+                </HBox>
+                <HBox class="demo-row" cross-align="center">
                   <ProgressBar type="dashboard" gap-degree="90" gap-placement="bottom" bind="demo.progress.value"/>
                   <ProgressBar type="dashboard" gap-degree="90" gap-placement="top" value="68" size="small"/>
-                </WrapBox>
+                </HBox>
                 <ProgressBar class="progress-line-demo" type="line" steps="6" step-gap="4" bind="demo.progress.value"/>
                 <ProgressBar class="progress-line-demo" type="line" value="78" stroke-gradient="0|0:#4C91FF,1:#46C994" info-placement="inner"/>
                 <ProgressBar class="progress-line-demo" type="line" value="70" success-percent="35" show-info="false"/>

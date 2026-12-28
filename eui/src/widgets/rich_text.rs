@@ -67,13 +67,14 @@ pub struct RichTextStyle {
 impl RichTextStyle {
     pub fn from_theme(theme: &Theme) -> Self {
         let p = theme.palette;
+        let accent_ink = theme.accent_ink();
         Self {
             text_color: p.text,
             heading_color: p.text,
             muted_color: p.muted,
-            accent_color: p.accent,
+            accent_color: accent_ink,
             code_background: multiply_alpha(p.elevated, 0.9),
-            code_text_color: p.accent,
+            code_text_color: accent_ink,
             quote_background: multiply_alpha(p.accent, 0.08),
             rule_color: p.border,
             body_font_size: 13.5,
@@ -526,7 +527,9 @@ impl RichText {
                         fstyle.font_size = font_size;
                         let _ = formula.set_style(fstyle);
                         let pref = formula.preferred_size();
-                        formula.layout(Vec2::new(x, y - 2.0), pref);
+                        let line_h = font_size * 1.25;
+                        let my = y + (line_h - pref.y) * 0.5;
+                        formula.layout(Vec2::new(x, my), pref);
                         formula.render(renderer);
                         x += pref.x + 4.0;
                     }

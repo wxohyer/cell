@@ -572,7 +572,9 @@ impl UiMeshRenderer {
                 &self.ui_shader,
                 &self.ui_pipeline_layout,
                 target_format,
+                ctx.pipeline_cache(),
             );
+            let _ = ctx.persist_pipeline_cache();
             self.extra_surface_pipelines
                 .insert(target_format, pipelines);
         }
@@ -583,7 +585,11 @@ impl UiMeshRenderer {
                 .offscreen_surface_pipelines
                 .entry(target_format)
                 .or_insert_with(|| {
-                    crate::ui::surface::SurfacePipeline::new(ctx.device(), target_format)
+                    crate::ui::surface::SurfacePipeline::new_with_cache(
+                        ctx.device(),
+                        target_format,
+                        ctx.pipeline_cache(),
+                    )
                 });
             offscreen_surface.upload_instances(
                 ctx.device(),
@@ -606,7 +612,11 @@ impl UiMeshRenderer {
                 .offscreen_border_beam_pipelines
                 .entry(target_format)
                 .or_insert_with(|| {
-                    crate::ui::surface::BorderBeamPipeline::new(ctx.device(), target_format)
+                    crate::ui::surface::BorderBeamPipeline::new_with_cache(
+                        ctx.device(),
+                        target_format,
+                        ctx.pipeline_cache(),
+                    )
                 });
             offscreen_beam.upload_instances(
                 ctx.device(),

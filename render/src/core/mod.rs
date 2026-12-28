@@ -5,6 +5,7 @@ pub mod device_profile;
 pub mod gpu_work;
 
 pub mod device_resources;
+pub mod pipeline_cache;
 pub mod resource_budget;
 
 pub mod shared_gpu_pool;

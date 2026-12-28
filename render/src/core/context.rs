@@ -2,7 +2,10 @@ use std::sync::Arc;
 
 use wgpu::{Device, Instance, Queue, Surface, SurfaceConfiguration};
 
-use super::{device_caps::DeviceCaps, device_resources::DeviceResources};
+use super::{
+    device_caps::DeviceCaps, device_resources::DeviceResources,
+    pipeline_cache::PersistentPipelineCache,
+};
 
 /// Centralized access to wgpu objects used by the renderer.
 #[derive(Debug)]
@@ -11,6 +14,7 @@ pub struct RenderContext<'a> {
     surface: Option<Surface<'a>>,
     config: Option<SurfaceConfiguration>,
     caps: DeviceCaps,
+    pipeline_cache: Option<Arc<PersistentPipelineCache>>,
 }
 
 impl<'a> RenderContext<'a> {
@@ -40,8 +44,35 @@ impl<'a> RenderContext<'a> {
             surface,
             config,
             caps,
+            pipeline_cache: None,
         }
     }
+
+    /// 初始化桌面端磁盘持久化 `wgpu::PipelineCache`；
+    /// 在 `wasm32`、WebGPU/GL 或不支持 `Features::PIPELINE_CACHE` 时静默保持为 `None`。
+    pub fn init_pipeline_cache(&mut self, adapter_info: &wgpu::AdapterInfo) {
+        self.pipeline_cache =
+            PersistentPipelineCache::try_new(self.resources.device(), adapter_info, None)
+                .map(Arc::new);
+    }
+
+    /// 返回当前设备可用的 `wgpu::PipelineCache` 引用（不支持时返回 `None`）。
+    pub fn pipeline_cache(&self) -> Option<&wgpu::PipelineCache> {
+        self.pipeline_cache.as_deref().map(PersistentPipelineCache::wgpu_cache)
+    }
+
+    /// 返回完整的持久化管线缓存管理器句柄（用于状态诊断）。
+    pub fn persistent_pipeline_cache(&self) -> Option<&PersistentPipelineCache> {
+        self.pipeline_cache.as_deref()
+    }
+
+    /// 若管线缓存数据有变化，将其原子写回磁盘；不支持或未变化时返回 `false`。
+    pub fn persist_pipeline_cache(&self) -> bool {
+        self.pipeline_cache
+            .as_deref()
+            .is_some_and(PersistentPipelineCache::persist)
+    }
+
     pub fn device_resources(&self) -> &Arc<DeviceResources> {
         &self.resources
     }

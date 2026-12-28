@@ -148,6 +148,7 @@ impl SurfacePipeline {
         format: TextureFormat,
         depth_stencil: Option<wgpu::DepthStencilState>,
         label: &'static str,
+        cache: Option<&wgpu::PipelineCache>,
     ) -> wgpu::RenderPipeline {
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label),
@@ -180,11 +181,19 @@ impl SurfacePipeline {
             depth_stencil,
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
-            cache: None,
+            cache,
         })
     }
 
     pub fn new(device: &wgpu::Device, format: TextureFormat) -> Self {
+        Self::new_with_cache(device, format, None)
+    }
+
+    pub fn new_with_cache(
+        device: &wgpu::Device,
+        format: TextureFormat,
+        cache: Option<&wgpu::PipelineCache>,
+    ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("render.ui.surface.shader"),
             source: wgpu::ShaderSource::Wgsl(SURFACE_WGSL_SOURCE.into()),
@@ -280,6 +289,7 @@ impl SurfacePipeline {
             format,
             None,
             "render.ui.surface.pipeline",
+            cache,
         );
         let pipeline_depth = Self::build_pipeline(
             device,
@@ -294,6 +304,7 @@ impl SurfacePipeline {
                 bias: wgpu::DepthBiasState::default(),
             }),
             "render.ui.surface.pipeline.depth",
+            cache,
         );
 
         Self {
@@ -343,18 +354,15 @@ impl SurfacePipeline {
         queue.write_buffer(&self.globals_buffer, 0, bytemuck::bytes_of(&globals));
     }
 
-    /// Packs `instances` + `clips` into 96B [`SurfaceInstanceCompact`] records, a deduplicated
-    /// GPU clip table, and per-instance Early-Z depths, uploading all into persistent storage buffers.
-    pub fn upload_instances(
+    fn prepare_instance_buffers(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
         instances: &[SurfaceInstance],
         clips: &[Option<[f32; 4]>],
         depths: &[f32],
-    ) -> u64 {
+    ) -> bool {
         if instances.is_empty() {
-            return 0;
+            return false;
         }
         pack_compact_instances_with_clips(
             instances,
@@ -409,13 +417,60 @@ impl SurfacePipeline {
                 &self.depth_buffer,
             );
         }
+        true
+    }
 
+    /// Packs `instances` + `clips` into 96B [`SurfaceInstanceCompact`] records, a deduplicated
+    /// GPU clip table, and per-instance Early-Z depths, uploading all into persistent storage buffers.
+    pub fn upload_instances(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        instances: &[SurfaceInstance],
+        clips: &[Option<[f32; 4]>],
+        depths: &[f32],
+    ) -> u64 {
+        if !self.prepare_instance_buffers(device, instances, clips, depths) {
+            return 0;
+        }
         let inst_bytes = bytemuck::cast_slice(&self.compact_scratch);
         let clip_bytes = bytemuck::cast_slice(&self.clip_table_scratch);
         let depth_bytes = bytemuck::cast_slice(&self.depth_scratch);
         queue.write_buffer(&self.instance_buffer, 0, inst_bytes);
         queue.write_buffer(&self.clip_buffer, 0, clip_bytes);
         queue.write_buffer(&self.depth_buffer, 0, depth_bytes);
+        (inst_bytes.len() + clip_bytes.len() + depth_bytes.len()) as u64
+    }
+
+    /// Same as [`Self::upload_instances`], but stages all three storage buffers through a shared
+    /// [`wgpu::util::StagingBelt`] + [`wgpu::CommandEncoder`] for zero-extra-staging hot-path uploads.
+    pub fn upload_instances_staged(
+        &mut self,
+        device: &wgpu::Device,
+        belt: &mut wgpu::util::StagingBelt,
+        encoder: &mut wgpu::CommandEncoder,
+        instances: &[SurfaceInstance],
+        clips: &[Option<[f32; 4]>],
+        depths: &[f32],
+    ) -> u64 {
+        if !self.prepare_instance_buffers(device, instances, clips, depths) {
+            return 0;
+        }
+        let inst_bytes: &[u8] = bytemuck::cast_slice(&self.compact_scratch);
+        let clip_bytes: &[u8] = bytemuck::cast_slice(&self.clip_table_scratch);
+        let depth_bytes: &[u8] = bytemuck::cast_slice(&self.depth_scratch);
+        if let Some(size) = wgpu::BufferSize::new(inst_bytes.len() as u64) {
+            belt.write_buffer(encoder, &self.instance_buffer, 0, size)
+                .copy_from_slice(inst_bytes);
+        }
+        if let Some(size) = wgpu::BufferSize::new(clip_bytes.len() as u64) {
+            belt.write_buffer(encoder, &self.clip_buffer, 0, size)
+                .copy_from_slice(clip_bytes);
+        }
+        if let Some(size) = wgpu::BufferSize::new(depth_bytes.len() as u64) {
+            belt.write_buffer(encoder, &self.depth_buffer, 0, size)
+                .copy_from_slice(depth_bytes);
+        }
         (inst_bytes.len() + clip_bytes.len() + depth_bytes.len()) as u64
     }
 

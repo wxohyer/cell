@@ -622,8 +622,26 @@ pub(super) fn ui_render_stats(plan: UiRenderPlanStats<'_>) -> UiRenderStats {
     }
 }
 
+/// Writes a 4-byte-aligned byte slice into `buffer` at `offset` via `StagingBelt`.
+pub(super) fn write_buffer_staged(
+    belt: &mut wgpu::util::StagingBelt,
+    encoder: &mut wgpu::CommandEncoder,
+    buffer: &Buffer,
+    offset: u64,
+    bytes: &[u8],
+) {
+    debug_assert_eq!(offset % wgpu::COPY_BUFFER_ALIGNMENT, 0);
+    debug_assert_eq!((bytes.len() as u64) % wgpu::COPY_BUFFER_ALIGNMENT, 0);
+    if let Some(size) = wgpu::BufferSize::new(bytes.len() as u64) {
+        belt.write_buffer(encoder, buffer, offset, size)
+            .copy_from_slice(bytes);
+    }
+}
+
 pub(super) fn write_buffer_delta<T: Pod + PartialEq + Copy>(
     ctx: &RenderContext,
+    belt: &mut wgpu::util::StagingBelt,
+    encoder: &mut wgpu::CommandEncoder,
     buffer: &mut Option<Buffer>,
     capacity: &mut u64,
     previous: &mut Vec<T>,
@@ -679,7 +697,9 @@ pub(super) fn write_buffer_delta<T: Pod + PartialEq + Copy>(
         return 0;
     }
     let changed = bytemuck::cast_slice(&values[start..end]);
-    ctx.queue().write_buffer(
+    write_buffer_staged(
+        belt,
+        encoder,
         buffer.as_ref().expect("buffer was allocated"),
         (start * element_size) as u64,
         changed,

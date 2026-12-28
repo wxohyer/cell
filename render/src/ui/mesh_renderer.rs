@@ -517,6 +517,7 @@ fn create_ui_pipelines(
     shader: &wgpu::ShaderModule,
     pipeline_layout: &wgpu::PipelineLayout,
     format: TextureFormat,
+    cache: Option<&wgpu::PipelineCache>,
 ) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
     let pipeline_main = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("render.ui.pipeline"),
@@ -541,7 +542,7 @@ fn create_ui_pipelines(
         depth_stencil: None,
         multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,
-        cache: None,
+        cache,
     });
 
     let pipeline_external_srgb = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -567,7 +568,7 @@ fn create_ui_pipelines(
         depth_stencil: None,
         multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,
-        cache: None,
+        cache,
     });
 
     (pipeline_main, pipeline_external_srgb)
@@ -586,6 +587,7 @@ fn create_ui_depth_pipelines(
     shader: &wgpu::ShaderModule,
     pipeline_layout: &wgpu::PipelineLayout,
     format: TextureFormat,
+    cache: Option<&wgpu::PipelineCache>,
 ) -> (wgpu::RenderPipeline, wgpu::RenderPipeline, wgpu::RenderPipeline) {
     let depth_format = crate::ui::surface::EARLY_Z_DEPTH_FORMAT;
 
@@ -619,7 +621,7 @@ fn create_ui_depth_pipelines(
         }),
         multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,
-        cache: None,
+        cache,
     });
 
     // Pass 2: Transparent / edges / glyphs back-to-front (PREMULTIPLIED_ALPHA_BLENDING, LessEqual, depth_write = false).
@@ -652,7 +654,7 @@ fn create_ui_depth_pipelines(
         }),
         multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,
-        cache: None,
+        cache,
     });
 
     let pipeline_external_srgb_depth =
@@ -685,7 +687,7 @@ fn create_ui_depth_pipelines(
             }),
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
-            cache: None,
+            cache,
         });
 
     (
@@ -770,6 +772,7 @@ pub struct UiMeshRenderer {
     image_texture: Texture,
     image_view: TextureView,
     image_size: (u32, u32),
+    staging_belt: wgpu::util::StagingBelt,
     vertex_buffer: Option<Buffer>,
     index_buffer: Option<Buffer>,
     vertex_buffer_capacity: u64,
@@ -844,6 +847,7 @@ use mesh_compile::{
 };
 use mesh_compile::{
     UiRenderPlanStats, atlas_region_bytes, buffer_capacity, ui_render_stats, write_buffer_delta,
+    write_buffer_staged,
 };
 
 #[cfg(test)]

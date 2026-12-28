@@ -556,10 +556,17 @@ fn shade_ui(input: VSOut, decode_external_srgb: bool) -> vec4<f32> {
     if (input.mode > 8.5) {
         var sampled = textureSampleLevel(image_texture, image_sampler, input.uv, 0.0);
         if (input.mode > 9.5 && input.mode < 10.5) { sampled = raster_sample(input.uv); }
+        if (!decode_external_srgb && screen.output_encoding.x < 0.5) {
+            // Non-sRGB source on an sRGB output (no transfer curve decode/encode):
+            // `sampled` is already premultiplied in target space, so skip the
+            // unpremultiply -> re-premultiply round-trip to avoid low-alpha banding.
+            let alpha_mul = input.color.a * clip_coverage;
+            return vec4<f32>(sampled.rgb * input.color.rgb * alpha_mul, sampled.a * alpha_mul);
+        }
+        // Display-space sRGB decode or non-sRGB output encoding requires straight RGB
+        // before applying the nonlinear transfer curve and tinting.
         var rgb = sampled.rgb / max(sampled.a, 0.000001);
         if (decode_external_srgb) {
-            // Explicit display-space sources are premultiplied in that space.
-            // Recover the straight value before converting and tinting.
             rgb = srgb_to_linear(rgb);
         }
         return encode_clipped(vec4<f32>(rgb * input.color.rgb, sampled.a * input.color.a), clip_coverage);

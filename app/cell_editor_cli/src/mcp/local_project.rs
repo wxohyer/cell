@@ -1124,10 +1124,20 @@ impl McpBackend for LocalProjectMcpBackend {
             other => match read_static_resource(other) {
                 Some(value) => value,
                 None => {
-                    return Err(McpToolCallError::new(
-                        "not_found",
-                        format!("unknown MCP resource `{uri}`"),
-                    ));
+                    let detail = if let Some(tag) = uri.strip_prefix("cell://catalog/ui-widgets/") {
+                        if tag.eq_ignore_ascii_case("surface") {
+                            format!(
+                                "not_found: UI widget `{tag}` is not a standalone registered widget tag. alternative: use declarative attribute `surface=\"card\"` on `Frame`, `Row`, `HBox`, or `VBox` (see `cell://catalog/ui-widgets` -> `capabilities.surface`)."
+                            )
+                        } else {
+                            format!(
+                                "not_found: unknown UI widget `{tag}` in catalog. alternative: fetch `cell://catalog/ui-widgets` to list valid widget tags and alternatives."
+                            )
+                        }
+                    } else {
+                        format!("not_found: unknown MCP resource `{uri}`")
+                    };
+                    return Err(McpToolCallError::new("not_found", detail));
                 }
             },
         };

@@ -15,6 +15,7 @@ lru = { workspace = true }
 math = { path = "../math" }
 skrifa = { workspace = true }
 thiserror = { workspace = true }
+unicode-linebreak = { workspace = true }
 unicode-segmentation = { workspace = true }
 uuid = { workspace = true, features = ["v4", "v5", "js"] }
 vello_cpu = { workspace = true }

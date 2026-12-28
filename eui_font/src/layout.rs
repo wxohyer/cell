@@ -7,9 +7,7 @@ use super::{TextBoundary, TextGeometry, TextLine};
 use std::{collections::HashMap, ops::Range, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 
-#[path = "linebreak/mod.rs"]
-mod linebreak;
-use linebreak::{Linebreaker, Opportunity};
+use unicode_linebreak::linebreaks;
 
 /// 一次 LTR 测量的字号、物理倍率、换行参数与行/段/重整形预算。
 #[derive(Clone, Copy, Debug)]
@@ -315,17 +313,22 @@ fn paragraph(
     ink_cache: &mut HashMap<(usize, u32), GlyphBounds>,
 ) -> Result<()> {
     let mut units = Vec::<Unit>::new();
-    let mut breaker = Linebreaker::new();
+    let paragraph = &text[bytes.clone()];
+    let mut breaks = linebreaks(paragraph).peekable();
     let mut previous_script = RunScript::Latin;
-    for (relative, grapheme) in text[bytes.clone()].grapheme_indices(true) {
+    for (relative, grapheme) in paragraph.grapheme_indices(true) {
         if units.len() >= limits.glyphs {
             return Err(BackendError::Budget("graphemes"));
         }
-        let mut opportunity = Opportunity::None;
-        for (scalar_index, ch) in grapheme.chars().enumerate() {
-            let current = breaker.next(ch);
-            if scalar_index == 0 {
-                opportunity = current;
+        let mut soft = false;
+        while let Some(&(offset, _)) = breaks.peek() {
+            if offset < relative {
+                breaks.next();
+            } else if offset == relative {
+                soft = true;
+                breaks.next();
+            } else {
+                break;
             }
         }
         let script = classify(grapheme)?.unwrap_or(previous_script);
@@ -344,7 +347,7 @@ fn paragraph(
             bytes: (bytes.start + relative)..(bytes.start + relative + grapheme.len()),
             face: None,
             script,
-            soft: opportunity != Opportunity::None,
+            soft,
         });
     }
     // 批量解析覆盖：每字体面只映射一次系统来源，不逐标量映射。
@@ -922,4 +925,42 @@ fn classify(grapheme: &str) -> Result<Option<RunScript>> {
         }
     }
     Ok(script)
+}
+
+#[cfg(test)]
+mod linebreak_tests {
+    use unicode_linebreak::{BreakOpportunity, linebreaks};
+
+    fn break_starts(text: &str) -> Vec<(usize, char, BreakOpportunity)> {
+        linebreaks(text)
+            .filter_map(|(offset, kind)| {
+                text[offset..].chars().next().map(|ch| (offset, ch, kind))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn english_words_break_after_space_not_mid_word() {
+        let breaks = break_starts("hello world");
+        assert!(breaks.iter().any(|(_, ch, kind)| *ch == 'w' && *kind == BreakOpportunity::Allowed));
+        assert!(!breaks.iter().any(|(_, ch, _)| *ch == 'e' || *ch == 'l' || *ch == 'r'));
+    }
+
+    #[test]
+    fn cjk_respects_closing_punctuation_kinsoku() {
+        let text = "你好，世界。";
+        let breaks = break_starts(text);
+        assert!(!breaks.iter().any(|(_, ch, _)| *ch == '，' || *ch == '。'));
+        assert!(breaks.iter().any(|(_, ch, _)| *ch == '好'));
+        assert!(breaks.iter().any(|(_, ch, _)| *ch == '世'));
+    }
+
+    #[test]
+    fn mixed_cjk_latin_soft_hyphen_and_mandatory_newline() {
+        let text = "Hi\u{00AD}there 世界\nnext";
+        let breaks = break_starts(text);
+        assert!(breaks.iter().any(|(_, ch, kind)| *ch == 't' && *kind == BreakOpportunity::Allowed));
+        assert!(breaks.iter().any(|(_, ch, kind)| *ch == '世' && *kind == BreakOpportunity::Allowed));
+        assert!(breaks.iter().any(|(_, ch, kind)| *ch == 'n' && *kind == BreakOpportunity::Mandatory));
+    }
 }

@@ -12,7 +12,7 @@
 //!   updated Plot curves, and unified 4+1 diagnostics in a single round-trip.
 
 use super::diagnostics::{
-    PlotCurveDiagnosticInput, collect_ui_diagnostics, summarize_diagnostic_counts,
+    PlotCurveDiagnosticInput, collect_ui_diagnostics_for_theme, summarize_diagnostic_counts,
 };
 use super::protocol::BridgeError;
 use super::screenshot_protocol::{ScreenshotRegion, ScreenshotRequest, encode_screenshot_png};
@@ -2489,13 +2489,14 @@ pub fn render_ui_document_preview(
     }
 
     if request.effective_include_diagnostics() {
-        let mut diagnostics = collect_ui_diagnostics(
+        let mut diagnostics = collect_ui_diagnostics_for_theme(
             &document,
             &prepared,
             &built,
             viewport,
             &dynamically_numeric_labels,
             &plot_curve_errors,
+            theme_name == "light",
         );
         for err_msg in &initial_eval_errors {
             diagnostics.push(super::diagnostics::AutomationDiagnostic {
@@ -3109,13 +3110,14 @@ pub fn interact_ui_document_preview(
     }
 
     if request.include_diagnostics.unwrap_or(true) {
-        let mut diagnostics = collect_ui_diagnostics(
+        let mut diagnostics = collect_ui_diagnostics_for_theme(
             &document,
             &prepared,
             &eval_scene,
             viewport,
             &dynamically_numeric_labels,
             &plot_curve_errors,
+            theme_name == "light",
         );
         if let Some(ref compile_err) = behavior_compile_error {
             diagnostics.push(super::diagnostics::AutomationDiagnostic {

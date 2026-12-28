@@ -138,6 +138,28 @@ pub fn collect_ui_diagnostics(
     dynamically_numeric_labels: &BTreeSet<UiNodeId>,
     plot_curve_errors: &[PlotCurveDiagnosticInput],
 ) -> Vec<AutomationDiagnostic> {
+    collect_ui_diagnostics_for_theme(
+        document,
+        prepared,
+        built,
+        viewport,
+        dynamically_numeric_labels,
+        plot_curve_errors,
+        false,
+    )
+}
+
+/// Same as `collect_ui_diagnostics`, plus an explicit `force_light_theme` flag passed
+/// when rendering `preview.screenshot(theme="light")` / `preview.interact(theme="light")`.
+pub fn collect_ui_diagnostics_for_theme(
+    document: &LayoutDocument,
+    prepared: &PreparedUiDocument<cell_project::ProjectDomainAssetReference>,
+    built: &PreparedUiScene,
+    viewport: Vec2,
+    dynamically_numeric_labels: &BTreeSet<UiNodeId>,
+    plot_curve_errors: &[PlotCurveDiagnosticInput],
+    force_light_theme: bool,
+) -> Vec<AutomationDiagnostic> {
     let mut diagnostics = Vec::new();
 
     // Precompute bounds by UiNodeId.
@@ -333,25 +355,49 @@ pub fn collect_ui_diagnostics(
     }
 
     // Check 6: `light_theme_hardcoded_dark_color`
-    let root_is_light = document.nodes.get(&document.root).is_some_and(|root| {
-        ["background", "fill", "bg", "surface-color"].iter().any(|k| {
-            root.attributes
-                .get(*k)
-                .and_then(|v| parse_hex_relative_luminance(v))
-                .is_some_and(|lum| lum >= 0.65)
-        }) || { let css = document.stylesheet.as_str();
-            css.contains("theme: light") || css.contains("color-scheme: light") }
-    });
+    let root_is_light = force_light_theme
+        || document.nodes.get(&document.root).is_some_and(|root| {
+            [
+                "background",
+                "fill",
+                "bg",
+                "surface-color",
+                "attribute.background",
+                "attribute.fill",
+                "attribute.bg",
+            ]
+            .iter()
+            .any(|k| {
+                root.attributes
+                    .get(*k)
+                    .and_then(|v| parse_hex_relative_luminance(v))
+                    .is_some_and(|lum| lum >= 0.65)
+            }) || {
+                let css = document.stylesheet.as_str();
+                css.contains("theme: light") || css.contains("color-scheme: light")
+            }
+        });
     if root_is_light {
         for (node_id, prep_node) in &prepared.nodes {
-            if !prep_node.visible || *node_id == document.root {
+            if !prep_node.visible {
                 continue;
             }
             let Some(layout_node) = document.nodes.get(node_id) else {
                 continue;
             };
             let author_name = (!layout_node.name.is_empty()).then(|| layout_node.name.clone());
-            for key in ["background", "fill", "bg", "border-color", "surface"] {
+            for key in [
+                "background",
+                "fill",
+                "bg",
+                "border-color",
+                "surface",
+                "attribute.background",
+                "attribute.fill",
+                "attribute.bg",
+                "attribute.border-color",
+                "attribute.surface",
+            ] {
                 let Some(raw) = layout_node.attributes.get(key) else {
                     continue;
                 };
@@ -369,6 +415,33 @@ pub fn collect_ui_diagnostics(
                         fix_hint: "Avoid hardcoding dark hex colors inside a light-theme UI; use semantic theme tokens (e.g. `token(color.surface)` / `surface=\"card\"`) instead.".into(),
                     });
                 }
+            }
+        }
+        // Also scan stylesheet declarations for hardcoded dark backgrounds/fills in light theme.
+        for (line_idx, line) in document.stylesheet.lines().enumerate() {
+            let trimmed = line.trim();
+            let lower = trimmed.to_ascii_lowercase();
+            let is_bg_decl = lower.starts_with("background:")
+                || lower.starts_with("background-color:")
+                || lower.starts_with("fill:");
+            if is_bg_decl
+                && let Some((_, val)) = trimmed.split_once(':')
+                && let Some((hex, lum)) = find_hardcoded_dark_hex(val)
+            {
+                diagnostics.push(AutomationDiagnostic {
+                    severity: DiagnosticSeverity::Warning,
+                    code: "light_theme_hardcoded_dark_color".into(),
+                    target_ref: document.root.to_string(),
+                    author_name: Some("stylesheet".into()),
+                    metrics: json!({
+                        "source": "stylesheet",
+                        "line": line_idx + 1,
+                        "declaration": trimmed,
+                        "value": hex,
+                        "relative_luminance": (lum * 1000.0).round() / 1000.0,
+                    }),
+                    fix_hint: "Replace hardcoded dark stylesheet background hex with a semantic token such as `token(color.surface)` or `token(color.background)` so light theme stays legible.".into(),
+                });
             }
         }
     }

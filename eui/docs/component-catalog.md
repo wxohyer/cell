@@ -38,7 +38,6 @@ DetailsPanel 是 Inspector 的 Rust 类型别名；Retainer 是 RetainerPanel �
 | 功能与边界 | 核心 Rust 类型／源码 | XML 标签；绑定 | 相关文档 |
 | --- | --- | --- | --- |
 | 基础文字绘制 | [Text](../src/widgets/text.rs) | `Text`；Text | [字体](fonts.md) |
-| 单内容的装饰性流光边框；不表达业务状态、不接管内容输入 | [BorderBeam](../src/widgets/border_beam.rs)、BorderBeamConfig | `BorderBeam`；— | [BorderBeam](border-beam.md) |
 | 带样式的标签文字 | [Label](../src/widgets/label.rs) | `Label`；Text | [用法参考](components.md) |
 | 正文、段落、标题；复制、编辑和省略配置 | [Typography](../src/widgets/typography.rs) | `Typography`；Text | [Typography](components.md#typography) |
 | 只读、有预算的 LaTeX 数学子集；无段落行内混排 | [MathFormula](../src/widgets/math_formula.rs) | `MathFormula`；Text | [用法](components.md#mathformula)、[设计与范围](math-formula-design.md) |

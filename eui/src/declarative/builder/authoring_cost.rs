@@ -128,8 +128,6 @@ pub(super) enum ParserAllocation {
     LayoutFields,
     TextFields,
     NumberFormat,
-    #[cfg(feature = "border-beam")]
-    Beam,
     #[cfg(feature = "time-picker")]
     Time,
     #[cfg(feature = "color-picker")]
@@ -197,15 +195,6 @@ impl ParserAllocation {
                     )?)?;
                 }
                 Some(result)
-            }
-            #[cfg(feature = "border-beam")]
-            Self::Beam => {
-                let stops = inputs
-                    .gradient
-                    .min(crate::BORDER_BEAM_MAX_GRADIENT_STOPS as u64);
-                vector.checked_add(
-                    (stops + 4) * (4 * size_of::<crate::BorderBeamGradientStop>() as u64 + 32),
-                )
             }
             #[cfg(feature = "time-picker")]
             Self::Time => {
@@ -387,7 +376,6 @@ impl WidgetFactoryRegistry {
                     | "SegmentedControl"
                     | "Splitter"
                     | "ProgressBar"
-                    | "BorderBeam"
                     | "Descriptions"
             ) {
                 // The extra property parser uses only the raw author's fields.

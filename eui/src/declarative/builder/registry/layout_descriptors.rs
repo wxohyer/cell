@@ -20,7 +20,6 @@ pub(super) fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> Widget
         | "SizeBox"
         | "Frame"
         | "FrameContainer"
-        | "BorderBeam"
         | "ScrollView"
         | "Canvas"
         | "ApplicationLayerHost"
@@ -292,7 +291,6 @@ pub(super) fn builtin_descriptor(
                 | "ColorPicker"
                 | "Splitter"
                 | "ProgressBar"
-                | "BorderBeam"
                 | "Descriptions"
         ) {
             styles::supported_fields(tag)

@@ -1,8 +1,6 @@
 /// 已支持的样式字段；XML 属性与 CSS 使用相同解析路径。
 pub(in crate::declarative::builder) fn supported_fields(tag: &str) -> &'static [&'static str] {
     match tag {
-        #[cfg(feature = "border-beam")]
-        "BorderBeam" => super::super::border_beam::FIELDS,
         "Breadcrumb" => &[
             "font-size",
             "height",

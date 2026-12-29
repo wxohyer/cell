@@ -272,7 +272,6 @@ impl WidgetFactoryRegistry {
     /// 集中维护标签、功能和本次编译状态，别名与调用方共享同一张映射。
     fn optional_feature_state(tag: &str) -> Option<(&'static str, bool)> {
         match tag {
-            "BorderBeam" => Some(("border-beam", cfg!(feature = "border-beam"))),
             "Descriptions" => Some(("descriptions", cfg!(feature = "descriptions"))),
             "ColorPicker" => Some(("color-picker", cfg!(feature = "color-picker"))),
             "DatePicker" => Some(("date-picker", cfg!(feature = "date-picker"))),
@@ -344,7 +343,7 @@ impl WidgetFactoryRegistry {
     }
 
     pub(in crate::declarative::builder) fn default_author_style_check(tag: &str) -> bool {
-        matches!(tag, "ContextMenu" | "ProgressBar" | "BorderBeam")
+        matches!(tag, "ContextMenu" | "ProgressBar")
     }
 
     pub(in crate::declarative::builder) fn clones_author_style(tag: &str) -> bool {
@@ -360,7 +359,6 @@ impl WidgetFactoryRegistry {
                 | "SegmentedControl"
                 | "Splitter"
                 | "ProgressBar"
-                | "BorderBeam"
                 | "Descriptions"
         )
     }
@@ -447,9 +445,6 @@ impl WidgetFactoryRegistry {
             if element.tag == "ContextMenu" {
                 let mut target = crate::ContextMenuStyle::from_theme(&theme);
                 styles::apply_context_menu_style(&element, &resolved, &mut target)?;
-            } else if element.tag == "BorderBeam" {
-                #[cfg(feature = "border-beam")]
-                border_beam::validate(&element, &resolved)?;
             } else if element.tag == "ProgressBar" {
                 progress::validate(&element, &resolved)?;
             } else if element.tag == "Splitter" {
@@ -861,14 +856,6 @@ impl WidgetFactoryRegistry {
                         let _mount = builder.frame_fields(element, style)?;
                         if element.tag == "Frame" && !style.sources().is_empty() {
                             frame_style::initial_style_fields(style)?;
-                        }
-                        Ok(())
-                    }),
-                    #[cfg(feature = "border-beam")]
-                    "BorderBeam" => Some(|_, element, style| {
-                        border_beam::validate(element, style)?;
-                        if !style.sources().is_empty() {
-                            border_beam::style_fields(style)?;
                         }
                         Ok(())
                     }),

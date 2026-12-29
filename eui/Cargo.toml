@@ -7,7 +7,6 @@ edition = "2024"
 # 基础输入、布局、主题与场景默认保留；低频复杂控件按需编译。
 default = []
 all-widgets = [
-    "border-beam",
     "descriptions",
     "color-picker",
     "date-picker",
@@ -17,7 +16,6 @@ all-widgets = [
     "floating-window",
     "retainer",
 ]
-border-beam = []
 descriptions = []
 color-picker = []
 date-picker = ["dep:chrono"]

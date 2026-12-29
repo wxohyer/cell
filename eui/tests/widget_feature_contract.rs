@@ -7,11 +7,6 @@ fn optional_widget_tags_follow_the_actual_cargo_feature_set() {
     let stylesheet = StyleSheet::parse("").unwrap();
     for (feature, enabled, xml) in [
         (
-            "border-beam",
-            cfg!(feature = "border-beam"),
-            "<BorderBeam><Label text=\"child\"/></BorderBeam>",
-        ),
-        (
             "color-picker",
             cfg!(feature = "color-picker"),
             "<ColorPicker/>",

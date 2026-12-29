@@ -80,13 +80,6 @@ pub use crate::widgets::math_formula::{
     MathFormula, MathFormulaAlign, MathFormulaStatus, MathFormulaStyle,
 };
 
-#[cfg(feature = "border-beam")]
-#[allow(deprecated)]
-pub use crate::widgets::border_beam::{
-    BORDER_BEAM_MAX_COUNT, BORDER_BEAM_MAX_GRADIENT_STOPS, BorderBeam, BorderBeamColor,
-    BorderBeamConfig, BorderBeamConfigError, BorderBeamGradientStop,
-};
-
 #[cfg(feature = "color-picker")]
 pub use crate::widgets::color_picker::{
     ColorFormat, ColorPicker, ColorPickerEvent, ColorPickerMode, ColorPickerPart,

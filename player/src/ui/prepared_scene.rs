@@ -37,7 +37,6 @@ pub struct PreparedUiDocument<R> {
 /// 标签归属复用注册表的唯一映射，这里只声明当前 Player 二进制实际编译的功能。
 fn compiled_widget_feature(feature: &str) -> bool {
     match feature {
-        "border-beam" => cfg!(feature = "border-beam"),
         "color-picker" => cfg!(feature = "color-picker"),
         "date-picker" => cfg!(feature = "date-picker"),
         "time-picker" => cfg!(feature = "time-picker"),
@@ -764,78 +763,4 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "border-beam")]
-    #[test]
-    fn runtime_ui_instance_with_border_beam_updates_and_renders_without_crash() {
-        use cell_ui::{ChildLink, StoredAlign, StoredItemLayout, StoredLength};
-        use math::Vec2;
-
-        let mut root: UiLayoutNode<()> = UiLayoutNode::new("OverlayPanel");
-        let mut beam: UiLayoutNode<()> = UiLayoutNode::new("BorderBeam");
-        let content: UiLayoutNode<()> = UiLayoutNode::new("AnchorPanel");
-        let (root_id, beam_id, content_id) = (root.id, beam.id, content.id);
-        beam.children.push(ChildLink {
-            child: content_id,
-            slot: StoredSlot::Content {},
-            public_slot: None,
-        });
-        root.children.push(ChildLink {
-            child: beam_id,
-            slot: StoredSlot::Overlay {
-                item: StoredItemLayout {
-                    width: StoredLength::Pixels(200.0),
-                    height: StoredLength::Pixels(100.0),
-                    ..Default::default()
-                },
-                horizontal: StoredAlign::Start,
-                vertical: StoredAlign::Start,
-            },
-            public_slot: None,
-        });
-        let data = cell_ui::runtime::UiRuntimeData {
-            root: root_id,
-            nodes: BTreeMap::from([
-                (root_id, root),
-                (beam_id, beam),
-                (content_id, content),
-            ]),
-            stylesheet: String::new(),
-            public_slots: BTreeMap::new(),
-            plot_curves: Vec::new(),
-            property_bindings: Vec::new(),
-        };
-        let registry = cell_ui_eui::author_registry();
-        let prepared = PreparedUiDocument::from_runtime_data(
-            &data,
-            1,
-            None,
-            &registry,
-            LayoutBudget::default(),
-        )
-        .unwrap();
-        let mut instance = super::super::runtime_instance::RuntimeUiInstance::build(
-            &prepared,
-            &registry,
-            eui::FontAtlas::default_shared(),
-            eui::UiTextureAtlas::default_shared(),
-            Theme::default(),
-        )
-        .unwrap();
-        instance
-            .arrange_view(root_id, Vec2::new(640., 480.))
-            .unwrap();
-        for _ in 0..5 {
-            let _ = instance
-                .update(
-                    Vec2::new(640., 480.),
-                    eui::UiInput {
-                        delta_seconds: 1.0 / 60.0,
-                        ..Default::default()
-                    },
-                )
-                .unwrap();
-            let mesh = instance.cached_mesh();
-            assert!(!mesh.vertices.is_empty() || !mesh.primitives.is_empty());
-        }
-    }
 }

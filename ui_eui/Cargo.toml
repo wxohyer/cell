@@ -6,8 +6,7 @@ description = "Shared EUI adapter for neutral Cell UI values"
 
 [features]
 default = []
-all-widgets = ["border-beam", "color-picker", "date-picker", "time-picker", "math-formula", "inspector", "floating-window", "retainer", "descriptions"]
-border-beam = ["eui/border-beam"]
+all-widgets = ["color-picker", "date-picker", "time-picker", "math-formula", "inspector", "floating-window", "retainer", "descriptions"]
 color-picker = ["eui/color-picker"]
 date-picker = ["eui/date-picker"]
 time-picker = ["eui/time-picker"]

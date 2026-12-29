@@ -73,8 +73,6 @@ pub use author_validation::AuthoringParentLayout;
 use authoring_cost::ParserAllocation;
 pub use authoring_cost::{AuthoringInputShape, AuthoringValidationUpper};
 mod bindings;
-#[cfg(feature = "border-beam")]
-mod border_beam;
 mod builtins;
 mod decorations;
 mod frame_style;

@@ -158,11 +158,6 @@ fn registry_owns_builtin_and_custom_widget_descriptors() {
 fn optional_feature_mapping_remains_available_when_widgets_are_enabled_or_disabled() {
     for (tags, feature, enabled) in [
         (
-            &["BorderBeam"][..],
-            "border-beam",
-            cfg!(feature = "border-beam"),
-        ),
-        (
             &["ColorPicker"][..],
             "color-picker",
             cfg!(feature = "color-picker"),
@@ -299,7 +294,6 @@ fn registry_exposes_complete_deterministic_builtin_schema() {
     let registry = WidgetFactoryRegistry::new();
     let descriptors = registry.descriptors();
     let optional_counts = [
-        (cfg!(feature = "border-beam"), 1),
         (cfg!(feature = "color-picker"), 1),
         (cfg!(feature = "date-picker"), 1),
         (cfg!(feature = "time-picker"), 1),
@@ -315,14 +309,6 @@ fn registry_exposes_complete_deterministic_builtin_schema() {
         .map(|(_, count)| count)
         .sum();
     assert_eq!(descriptors.len(), 60 + enabled_optional);
-    #[cfg(feature = "border-beam")]
-    {
-        let beam = registry.descriptor("BorderBeam").unwrap();
-        assert_eq!(beam.default_binding, None);
-        assert!(beam.binding_properties.is_empty());
-        assert!(beam.actions.is_empty());
-        assert_eq!(beam.child_policy, WidgetChildPolicy::Single);
-    }
     let splitter = registry.descriptor("Splitter").unwrap();
     assert_eq!(splitter.default_binding, None);
     assert!(splitter.binding_properties.is_empty());

@@ -121,7 +121,6 @@ fn is_boolean_property(tag: &str, key: &str) -> bool {
             | "shadow-show-behind"
             | "glass-enabled"
     ) || (tag == "ProgressBar" && matches!(key, "show-info" | "show-value" | "animate"))
-        || (tag == "BorderBeam" && matches!(key, "enabled" | "hover-only"))
 }
 
 fn property_default(tag: &str, key: &str) -> &'static str {
@@ -149,13 +148,6 @@ fn property_default(tag: &str, key: &str) -> &'static str {
         ("TimePicker", "allow-clear" | "show-now" | "need-confirm") => "true",
         ("TimePicker", "format") => "HH:mm:ss",
         ("TimePicker", "hour-step" | "minute-step" | "second-step") => "1",
-        ("BorderBeam", "enabled") => "true",
-        ("BorderBeam", "hover-only") => "false",
-        ("BorderBeam", "count") => "1",
-        ("BorderBeam", "duration") => "6",
-        ("BorderBeam", "size") => "100",
-        ("BorderBeam", "line-width") => "2",
-        ("BorderBeam", "outset" | "border-radius") => "inherit",
         ("ProgressBar", "type") => "line",
         ("ProgressBar", "status") => "auto",
         ("ProgressBar", "size") => "default",
@@ -196,7 +188,6 @@ fn is_literal_text_property(tag: &str, key: &str) -> bool {
                     | "disabled-seconds"
                     | "prefix"
             )
-            | ("BorderBeam", "color-gradient")
             | ("ProgressBar", "info-text")
     )
 }
@@ -349,10 +340,6 @@ fn contract(tag: &str, key: &str, style: bool) -> Value {
     if tag == "ProgressBar" {
         progress_contract(key, &mut v);
     }
-    #[cfg(feature = "border-beam")]
-    if tag == "BorderBeam" {
-        border_beam_contract(key, &mut v);
-    }
     v
 }
 
@@ -418,65 +405,6 @@ pub fn property_is_allowed(registry: &WidgetFactoryRegistry, tag: &str, key: &st
         }
     });
     found
-}
-
-/// 流光属性只是装饰参数；仍通过既有属性 Command 提交，不新增作者数据或业务事件。
-#[cfg(feature = "border-beam")]
-fn border_beam_contract(key: &str, value: &mut Value) {
-    match key {
-        "enabled" | "hover-only" => {
-            value["literal_type"] = json!("Boolean");
-            value["allowed"] = json!(["true", "false"]);
-            value["token_allowed"] = json!(false);
-        }
-        "count" => {
-            value["literal_type"] = json!("Integer");
-            value["minimum"] = json!(1);
-            value["maximum"] = json!(eui::BORDER_BEAM_MAX_COUNT);
-            value["syntax"] = json!("digits only; 1..16 equally spaced beams");
-        }
-        "duration" => {
-            value["literal_type"] = json!("FiniteNumber");
-            value["minimum"] = json!(0.1);
-            value["maximum"] = json!(3600);
-            value["unit"] = json!("seconds");
-        }
-        "size" | "line-width" => {
-            value["literal_type"] = json!("FiniteLength");
-            value["minimum"] = json!(0);
-            value["maximum"] = json!(if key == "line-width" { 256 } else { 4096 });
-            value["unit"] = json!("logical_pixels");
-            value["syntax"] = json!(if key == "size" {
-                "finite number, optionally px; moving gradient square side, not container size or path length"
-            } else {
-                "finite number, optionally px; zero hides the beam stroke"
-            });
-        }
-        "outset" | "border-radius" => {
-            value["literal_type"] = json!("FiniteLengthOrInherit");
-            value["minimum"] = json!(if key == "outset" { -4096 } else { 0 });
-            value["maximum"] = json!(4096);
-            value["unit"] = json!("logical_pixels");
-            value["syntax"] = json!(
-                "finite number, optionally px; inherit reads the immediate Frame content decoration"
-            );
-        }
-        "color" => {
-            value["literal_type"] = json!("ColorOrTheme");
-            value["syntax"] = json!(
-                "#RRGGBB/#RRGGBBAA or color token; theme follows accent; mutually exclusive with color-gradient"
-            );
-        }
-        "color-gradient" => {
-            value["literal_type"] = json!("Gradient");
-            value["maximum_items"] = json!(eui::BORDER_BEAM_MAX_GRADIENT_STOPS);
-            value["token_allowed"] = json!(false);
-            value["syntax"] = json!(
-                "percent:#color,...; 1..16 nondecreasing percentages in 0..100; explicit hexadecimal colors; mutually exclusive with color"
-            );
-        }
-        _ => {}
-    }
 }
 
 /// Progress 的属性提示复用正式解析语法和预算，不引入新的作者值类型或执行入口。
@@ -620,7 +548,7 @@ pub(crate) fn allowed_projection_upper(
             "UI property discovery shape overflow",
         )
     };
-    // contract/progress_contract/border_beam_contract emit at most 20 keys
+    // contract/progress_contract emit at most 20 keys
     // per registered field, including up to six enum choices. The longest
     // fixed syntax literal is under 256 bytes. The entire fixed leaf text
     // (names, explanation, examples, choices, units) fits in 1536 bytes.

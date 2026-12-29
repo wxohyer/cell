@@ -68,17 +68,6 @@ impl WidgetFactoryRegistry {
         ];
         let frame_properties = &["padding", "outer-margin", "frame-role", "clip-content"];
         let badge_properties = &["count", "status", "text"];
-        #[cfg(feature = "border-beam")]
-        branch!(
-            "BorderBeam",
-            None,
-            None,
-            build_border_beam,
-            border_beam::FIELDS,
-            &[],
-            Single,
-            Beam
-        );
         #[cfg(feature = "date-picker")]
         let date_picker_properties = &[
             "value",

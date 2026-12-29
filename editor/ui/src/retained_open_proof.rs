@@ -54,7 +54,6 @@ pub(super) fn current_rules(adapter: &UiProjectAdapter) -> Option<RuleKey> {
             body_limit_for_test: _,
     } = adapter;
     let features = [
-        cfg!(feature = "border-beam"),
         cfg!(feature = "color-picker"),
         cfg!(feature = "date-picker"),
         cfg!(feature = "time-picker"),

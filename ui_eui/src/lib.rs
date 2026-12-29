@@ -188,8 +188,6 @@ mod catalog_tests {
             ("Frame", "sdf-stroke-width", "garbage"),
             ("FrameContainer", "clip-content", "neither"),
             ("Frame", "bind", "no-default"),
-            #[cfg(feature = "border-beam")]
-            ("BorderBeam", "color-gradient", "50:#fff,10:#000"),
         ] {
             let doc = eui::UiDocument::parse(&format!("<{tag} {field}='{value}'><Label/></{tag}>"))
                 .unwrap();

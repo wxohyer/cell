@@ -24,8 +24,6 @@ fn element(tag: &str) -> UiElement {
 /// 下层 apply_* 解析函数可逐字段改写候选，错误不负责回滚；准备器必须先用独立候选解析成功再应用。
 pub(in crate::declarative::builder) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
     match tag {
-        #[cfg(feature = "border-beam")]
-        "BorderBeam" => Some(super::super::border_beam::adapter()),
         "Breadcrumb" => Some(WidgetStyleAdapter::typed_with_setter(
             Breadcrumb::style,
             Breadcrumb::set_declarative_style,

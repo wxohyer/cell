@@ -7,8 +7,7 @@ readme = "README.md"
 
 [features]
 default = []
-all-widgets = ["border-beam", "color-picker", "date-picker", "time-picker", "math-formula", "inspector", "floating-window", "retainer", "descriptions"]
-border-beam = ["ui_editor/border-beam", "cell_ui_eui/border-beam"]
+all-widgets = ["color-picker", "date-picker", "time-picker", "math-formula", "inspector", "floating-window", "retainer", "descriptions"]
 color-picker = ["ui_editor/color-picker", "cell_ui_eui/color-picker"]
 date-picker = ["ui_editor/date-picker", "cell_ui_eui/date-picker"]
 time-picker = ["ui_editor/time-picker", "cell_ui_eui/time-picker"]

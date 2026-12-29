@@ -615,7 +615,7 @@ pub fn layout_bypass(key: &str) -> bool {
 fn control_size_field(tag: &str, key: &str) -> bool {
     (matches!(
         tag,
-        "TextInput" | "TimePicker" | "Switch" | "ProgressBar" | "BorderBeam"
+        "TextInput" | "TimePicker" | "Switch" | "ProgressBar"
     ) && key == "size")
         || (tag == "SizeBox"
             && matches!(
@@ -624,7 +624,7 @@ fn control_size_field(tag: &str, key: &str) -> bool {
             ))
 }
 
-/// 控件档位与 BorderBeam 渐变方块边长由所属解析器消费，不作为外部布局尺寸剥离。
+/// 控件档位由所属解析器消费，不作为外部布局尺寸剥离。
 /// 非法枚举、长度或预算在作者候选应用前由同一注册表拒绝。
 pub fn bypass_attribute_for(tag: &str, key: &str) -> bool {
     bypass_attribute(key) && !control_size_field(tag, key)

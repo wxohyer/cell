@@ -548,6 +548,7 @@ impl LinearPanel {
         let can_cache = !self.dirty
             && !self.membership_dirty
             && self.last_error.is_none()
+            && !crate::layout::layout_request_affects_subtree(self.id)
             && !self
                 .children
                 .iter()
@@ -829,6 +830,7 @@ impl LinearPanel {
         if !self.dirty
             && !self.membership_dirty
             && self.last_error.is_none()
+            && !crate::layout::layout_request_affects_subtree(self.id)
             && self.bounds == rect
             && (rect.width() > 0.0 || rect.height() > 0.0)
             && !self

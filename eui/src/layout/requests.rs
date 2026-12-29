@@ -44,3 +44,15 @@ pub fn layout_request_affects_region(
         })
     })
 }
+
+/// Whether an explicit layout request targets `widget_id` or any of its descendants
+/// (or has an empty/unknown path that must conservatively invalidate subtrees).
+pub(crate) fn layout_request_affects_subtree(widget_id: WidgetId) -> bool {
+    ACTIVE.with(|active| {
+        active.borrow().as_ref().is_some_and(|requests| {
+            requests
+                .iter()
+                .any(|path| path.is_empty() || path.contains(&widget_id))
+        })
+    })
+}

@@ -371,6 +371,7 @@ impl Widget for TabView {
             page.content
                 .arrange(Rect::from_min_max(content_min, content_min + content_size));
         }
+        self.layout_dirty = false;
 
         // 布局可以更新子内容，但仅在几何变化时标脏。
     }
@@ -389,8 +390,18 @@ impl Widget for TabView {
         if self.tab_bar_visibility == TabBarVisibility::Visible {
             renderer.push_clip(self.tab_bar_bounds);
         }
+        let cull_tabs = self.tab_bar_visibility == TabBarVisibility::Visible
+            && !renderer.is_recording_widgets();
         for (index, page) in self.pages.iter().enumerate().take(self.layouts.len()) {
             let layout = &self.layouts[index];
+            if cull_tabs {
+                if layout.bounds.max.x < self.tab_bar_bounds.min.x {
+                    continue;
+                }
+                if layout.bounds.min.x > self.tab_bar_bounds.max.x {
+                    break;
+                }
+            }
             let mut color = self.style.inactive_tab_color;
             let mut text_color = self.style.inactive_text_color;
             if self.active == Some(index) {
@@ -561,7 +572,7 @@ impl Widget for TabView {
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.layout_dirty = false;
-        for page in &mut self.pages {
+        if let Some(page) = self.active_page_mut() {
             page.content_mut().mark_clean();
         }
     }

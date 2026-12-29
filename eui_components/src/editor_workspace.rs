@@ -561,10 +561,12 @@ impl Widget for EditorWorkspaceShell {
         let center_right = origin.x + max_size.x - right_width;
         let center_width = (center_right - center_left).max(320.0);
 
-        self.left.content_mut().layout(
-            Vec2::new(left_origin_x, left_pane_top),
-            Vec2::new(left_width, (content_bottom - left_pane_top).max(0.0)),
-        );
+        if left_width > 0.0 {
+            self.left.content_mut().layout(
+                Vec2::new(left_origin_x, left_pane_top),
+                Vec2::new(left_width, (content_bottom - left_pane_top).max(0.0)),
+            );
+        }
         if let Some(activity_bar) = &mut self.activity_bar {
             activity_bar.layout(
                 Vec2::new(origin.x, content_top),
@@ -586,10 +588,12 @@ impl Widget for EditorWorkspaceShell {
             Vec2::new(center_left, pane_top),
             Vec2::new(center_width, (content_bottom - pane_top).max(0.0)),
         );
-        self.right.content_mut().layout(
-            Vec2::new(center_right, pane_top),
-            Vec2::new(right_width, (content_bottom - pane_top).max(0.0)),
-        );
+        if right_width > 0.0 {
+            self.right.content_mut().layout(
+                Vec2::new(center_right, pane_top),
+                Vec2::new(right_width, (content_bottom - pane_top).max(0.0)),
+            );
+        }
         if let Some(action) = &mut self.header_action {
             action.layout(
                 Vec2::new(origin.x + max_size.x - 90.0, origin.y + 31.0),

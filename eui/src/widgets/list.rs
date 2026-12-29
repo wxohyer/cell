@@ -597,11 +597,14 @@ impl Widget for ListView {
         let width = max_size.x.max(self.preferred_width());
         let height = self.preferred_height();
         let new_bounds = Rect::from_min_max(origin, Vec2::new(origin.x + width, origin.y + height));
-        if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
+        let bounds_changed = self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max;
+        if bounds_changed {
             self.bounds = new_bounds;
             self.dirty = true;
         }
-        self.recompute_item_geometry();
+        if bounds_changed || self.layout_dirty || self.item_bounds.len() != self.items.len() {
+            self.recompute_item_geometry();
+        }
         self.layout_dirty = false;
     }
 
@@ -882,11 +885,14 @@ impl crate::widgets::widget::WidgetSurface for ListView {
     }
 
     fn arrange(&mut self, rect: Rect) {
-        if self.bounds != rect {
+        let bounds_changed = self.bounds != rect;
+        if bounds_changed {
             self.bounds = rect;
             self.dirty = true;
         }
-        self.recompute_item_geometry();
+        if bounds_changed || self.layout_dirty || self.item_bounds.len() != self.items.len() {
+            self.recompute_item_geometry();
+        }
         self.layout_dirty = false;
     }
 }

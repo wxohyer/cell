@@ -524,7 +524,12 @@ impl Widget for Drawer {
         self.viewport_bounds = self
             .viewport_insets
             .shrink_rect_clamped(Rect::from_min_max(origin, origin + extent));
+        if !self.visible_for_layout() {
+            self.layout_dirty = false;
+            return;
+        }
         self.update_geometry();
+        self.layout_dirty = false;
     }
 
     fn bounds(&self) -> Rect {
@@ -540,7 +545,11 @@ impl Widget for Drawer {
     }
 
     fn invalidation(&self) -> super::widget::WidgetInvalidation {
-        let content_invalidation = self.content.invalidation();
+        let content_invalidation = if self.visible_for_layout() {
+            self.content.invalidation()
+        } else {
+            super::widget::WidgetInvalidation::Clean
+        };
         if self.layout_dirty || content_invalidation.needs_layout() {
             super::widget::WidgetInvalidation::Layout
         } else if self.dirty || self.motion.is_active() || content_invalidation.needs_paint() {
@@ -553,7 +562,9 @@ impl Widget for Drawer {
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.layout_dirty = false;
-        self.content.mark_clean();
+        if self.visible_for_layout() {
+            self.content.mark_clean();
+        }
     }
 
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
@@ -994,7 +1005,6 @@ mod tests {
         let mut drawer = Drawer::new(Box::new(Button::new("Content")));
         drawer.layout(Vec2::ZERO, Vec2::new(1000.0, 700.0));
         drawer.mark_clean();
-        let settled_content = drawer.content().bounds();
 
         assert!(drawer.set_open(true).is_some());
         assert!(drawer.needs_frame());
@@ -1005,6 +1015,7 @@ mod tests {
 
         drawer.layout(Vec2::ZERO, Vec2::new(1000.0, 700.0));
         drawer.mark_clean();
+        let settled_content = drawer.content().bounds();
         let start = drawer.panel_bounds().min.x;
         let first = drawer.update_frame(1.0 / 60.0, MotionTheme::default());
         let entered = drawer.panel_bounds().min.x;

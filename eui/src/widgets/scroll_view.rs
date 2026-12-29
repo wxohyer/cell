@@ -837,10 +837,13 @@ impl Widget for ScrollView {
                 break;
             }
 
-            if ((actual_size.x - estimate.x).abs() > f32::EPSILON
-                || (actual_size.y - estimate.y).abs() > f32::EPSILON)
-                && iteration < 2
-            {
+            let prev_needs_v = self.allow_vscroll && estimate.y > viewport_height + f32::EPSILON;
+            let prev_needs_h = self.allow_hscroll && estimate.x > viewport_width + f32::EPSILON;
+            let next_needs_v = self.allow_vscroll && actual_size.y > viewport_height + f32::EPSILON;
+            let next_needs_h = self.allow_hscroll && actual_size.x > viewport_width + f32::EPSILON;
+            let scrollbar_reservation_changed = reserved_scrollbar_space > f32::EPSILON
+                && (prev_needs_v != next_needs_v || prev_needs_h != next_needs_h);
+            if scrollbar_reservation_changed && iteration < 2 {
                 estimate = actual_size;
                 continue;
             }
@@ -916,6 +919,7 @@ impl Widget for ScrollView {
         let final_rect = Rect::from_min_max(viewport_min, viewport_min + final_size);
         if arranged_rect != Some(final_rect)
             && let Some(content) = &mut self.content
+            && content.bounds() != final_rect
         {
             content.arrange(final_rect);
         }

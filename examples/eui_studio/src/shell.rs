@@ -189,6 +189,8 @@ pub struct EuiStudio {
     inspect_drawer_open: bool,
     inspect_hovered: Option<crate::inspect_tool::WidgetInspectInfo>,
     inspect_selected: Option<crate::inspect_tool::WidgetInspectInfo>,
+    inspect_overlay_key: Option<(WidgetId, math::Rect, bool, Vec2)>,
+    inspect_overlay_mesh: Option<eui::SharedUiMesh>,
     #[cfg(not(target_arch = "wasm32"))]
     hot_reload: Option<HotReloadWatcher>,
 }
@@ -276,6 +278,8 @@ impl EuiStudio {
             inspect_drawer_open: false,
             inspect_hovered: None,
             inspect_selected: None,
+            inspect_overlay_key: None,
+            inspect_overlay_mesh: None,
             #[cfg(not(target_arch = "wasm32"))]
             hot_reload: HotReloadWatcher::from_env(),
         };
@@ -3836,13 +3840,24 @@ impl EuiApplication for EuiStudio {
             None
         };
         if let Some((target, is_picking)) = highlight_target {
-            overlay = Some(crate::inspect_tool::compose_inspect_overlay(
-                overlay,
-                &self.font_atlas,
-                size,
-                target,
-                is_picking,
-            ));
+            let key = Some((target.id, target.bounds, is_picking, size));
+            if mesh_changed || self.inspect_overlay_key != key || self.inspect_overlay_mesh.is_none() {
+                let composed = crate::inspect_tool::compose_inspect_overlay(
+                    overlay,
+                    &self.font_atlas,
+                    size,
+                    target,
+                    is_picking,
+                );
+                self.inspect_overlay_key = key;
+                self.inspect_overlay_mesh = Some(composed.clone());
+                overlay = Some(composed);
+                mesh_changed = true;
+            } else {
+                overlay = self.inspect_overlay_mesh.clone();
+            }
+        } else if self.inspect_overlay_key.take().is_some() {
+            self.inspect_overlay_mesh = None;
             mesh_changed = true;
         }
         FrameOutput::with_overlay(base, overlay, mesh_changed)

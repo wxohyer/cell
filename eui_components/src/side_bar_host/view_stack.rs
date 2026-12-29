@@ -364,7 +364,9 @@ impl Widget for SideBarViewStack {
                 } else {
                     Rect::from_min_max(header.max, header.max)
                 };
-                view.content.layout(content.min, content.size());
+                if view.expanded {
+                    view.content.layout(content.min, content.size());
+                }
                 x += width;
                 let splitter_visual =
                     if index + 1 < view_count && view.expanded && expanded[index + 1] {
@@ -438,7 +440,9 @@ impl Widget for SideBarViewStack {
                 Vec2::new(origin.x, y),
                 Vec2::new(origin.x + max_size.x, y + body_height),
             );
-            view.content.layout(content.min, content.size());
+            if view.expanded {
+                view.content.layout(content.min, content.size());
+            }
             y += body_height;
             let splitter_visual = if index + 1 < view_count && view.expanded && expanded[index + 1]
             {

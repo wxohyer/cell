@@ -56,6 +56,34 @@ pub(super) enum CompiledPainterStep {
     Glyph { start: u32, end: u32 },
 }
 
+pub(super) struct OpaqueQuadRecord {
+    order: u32,
+    min: [f32; 2],
+    max: [f32; 2],
+    color: [f32; 4],
+}
+
+#[derive(Default)]
+pub(super) struct EarlyZCompileScratch {
+    fallback_steps: Vec<CompiledPainterStep>,
+    opaque_records: Vec<OpaqueQuadRecord>,
+    tri_orders: Vec<(u32, u32, u32, u32)>,
+    surface_orders: Vec<u32>,
+    border_beam_orders: Vec<u32>,
+    glyph_orders: Vec<u32>,
+}
+
+impl EarlyZCompileScratch {
+    fn clear(&mut self) {
+        self.fallback_steps.clear();
+        self.opaque_records.clear();
+        self.tri_orders.clear();
+        self.surface_orders.clear();
+        self.border_beam_orders.clear();
+        self.glyph_orders.clear();
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct CompiledUiMesh {
     pub(crate) vertices: Vec<GpuVertex>,
@@ -83,6 +111,7 @@ pub(crate) struct CompiledUiMesh {
     pub(crate) opaque_indices: Vec<u32>,
     pub(crate) transparent_indices: Vec<u32>,
     pub(super) early_z_stats: EarlyZStats,
+    pub(super) early_z_scratch: EarlyZCompileScratch,
 }
 
 impl CompiledUiMesh {
@@ -111,6 +140,7 @@ impl CompiledUiMesh {
         self.opaque_indices.clear();
         self.transparent_indices.clear();
         self.early_z_stats = EarlyZStats::default();
+        self.early_z_scratch.clear();
     }
 
     /// Guards against a single pathological frame pinning huge scratch allocations forever.
@@ -140,6 +170,12 @@ impl CompiledUiMesh {
         trim(&mut self.opaque_vertices, 262_144);
         trim(&mut self.opaque_indices, 524_288);
         trim(&mut self.transparent_indices, 2_097_152);
+        trim(&mut self.early_z_scratch.fallback_steps, 16);
+        trim(&mut self.early_z_scratch.opaque_records, 65_536);
+        trim(&mut self.early_z_scratch.tri_orders, 524_288);
+        trim(&mut self.early_z_scratch.surface_orders, 65_536);
+        trim(&mut self.early_z_scratch.border_beam_orders, 16_384);
+        trim(&mut self.early_z_scratch.glyph_orders, 262_144);
     }
 
     fn reserve_for(&mut self, vertices: usize, indices: usize, effect_params: usize, filter_layers: usize, backdrop_requests: usize, primitive_ranges: usize) {
@@ -1093,40 +1129,41 @@ fn try_extract_opaque_surface_inscribed_quad(
 }
 
 pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
-    struct OpaqueQuadRecord {
-        order: u32,
-        min: [f32; 2],
-        max: [f32; 2],
-        color: [f32; 4],
-    }
+    let mut scratch = std::mem::take(&mut out.early_z_scratch);
+    scratch.clear();
 
-    let mut fallback_steps: Vec<CompiledPainterStep> = Vec::new();
     let steps: &[CompiledPainterStep] = if out.painter_steps.is_empty()
         && (!out.indices.is_empty() || !out.glyph_instances.is_empty())
     {
         if !out.indices.is_empty() {
-            fallback_steps.push(CompiledPainterStep::Geometry {
+            scratch.fallback_steps.push(CompiledPainterStep::Geometry {
                 start: 0,
                 end: out.indices.len() as u32,
             });
         }
         if !out.glyph_instances.is_empty() {
-            fallback_steps.push(CompiledPainterStep::Glyph {
+            scratch.fallback_steps.push(CompiledPainterStep::Glyph {
                 start: 0,
                 end: out.glyph_instances.len() as u32,
             });
         }
-        &fallback_steps
+        &scratch.fallback_steps
     } else {
         &out.painter_steps
     };
 
-    let mut opaque_records: Vec<OpaqueQuadRecord> = Vec::new();
-    let mut tri_orders: Vec<(u32, u32, u32, u32)> = Vec::new();
-    let mut surface_orders: Vec<u32> = vec![0; out.surface_instances.len()];
-    let mut border_beam_orders: Vec<u32> = vec![0; out.border_beam_instances.len()];
-    let mut glyph_orders: Vec<u32> = vec![0; out.glyph_instances.len()];
-    let mut transparent_steps: Vec<CompiledPainterStep> = Vec::with_capacity(steps.len());
+    let opaque_records = &mut scratch.opaque_records;
+    let tri_orders = &mut scratch.tri_orders;
+    let surface_orders = &mut scratch.surface_orders;
+    surface_orders.resize(out.surface_instances.len(), 0);
+    let border_beam_orders = &mut scratch.border_beam_orders;
+    border_beam_orders.resize(out.border_beam_instances.len(), 0);
+    let glyph_orders = &mut scratch.glyph_orders;
+    glyph_orders.resize(out.glyph_instances.len(), 0);
+
+    let mut transparent_steps = std::mem::take(&mut out.transparent_painter_steps);
+    transparent_steps.clear();
+    transparent_steps.reserve(steps.len());
     let mut next_order: u32 = 0;
     let mut fully_clipped_opaque: u32 = 0;
 
@@ -1299,7 +1336,7 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
 
     out.transparent_indices.clear();
     out.transparent_indices.reserve(tri_orders.len() * 3);
-    for (i0, i1, i2, order) in tri_orders {
+    for &(i0, i1, i2, order) in tri_orders.iter() {
         let z = order_to_depth(order, total_orders);
         for &vi in &[i0 as usize, i1 as usize, i2 as usize] {
             if let Some(v) = out.vertices.get_mut(vi) {
@@ -1313,28 +1350,29 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
 
     out.surface_depths.clear();
     out.surface_depths.reserve(surface_orders.len());
-    for order in surface_orders {
+    for &order in surface_orders.iter() {
         out.surface_depths.push(order_to_depth(order, total_orders));
     }
 
     out.border_beam_depths.clear();
     out.border_beam_depths.reserve(border_beam_orders.len());
-    for order in border_beam_orders {
+    for &order in border_beam_orders.iter() {
         out.border_beam_depths.push(order_to_depth(order, total_orders));
     }
 
     out.glyph_depths.clear();
     out.glyph_depths.reserve(glyph_orders.len());
-    for order in glyph_orders {
+    for &order in glyph_orders.iter() {
         out.glyph_depths.push(order_to_depth(order, total_orders));
     }
 
-    opaque_records.sort_by(|a, b| b.order.cmp(&a.order));
+    // `opaque_records` is pushed in strictly monotonic ascending `order`, so iterating in
+    // reverse yields exact front-to-back order in O(K) without an O(K log K) sort.
     out.opaque_vertices.clear();
     out.opaque_indices.clear();
     out.opaque_vertices.reserve(opaque_records.len() * 4);
     out.opaque_indices.reserve(opaque_records.len() * 6);
-    for rec in &opaque_records {
+    for rec in opaque_records.iter().rev() {
         let z = order_to_depth(rec.order, total_orders);
         let base = out.opaque_vertices.len() as u32;
         let mk = |pos: [f32; 2]| GpuVertex {
@@ -1371,6 +1409,7 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
         fully_clipped_opaque_quads: fully_clipped_opaque,
         gpu_early_z_active: false,
     };
+    out.early_z_scratch = scratch;
 }
 
 #[cfg(test)]

@@ -13,7 +13,7 @@ pub use effect::{
 pub use legacy::svg_icon::{SvgIcon, SvgIconError};
 pub use paint::{
     GlyphQuad, SvgIconOptions, TextureMapping, UiDrawKind, UiDrawRange, UiMesh, UiMeshBuilder,
-    UiMeshCheckpoint, UiPrimitiveKind, UiPrimitiveRange, Vertex,
+    UiMeshCheckpoint, UiPrimitiveKind, UiPrimitiveRange, UiTransformSlot, Vertex,
 };
 
 pub mod paint_image;

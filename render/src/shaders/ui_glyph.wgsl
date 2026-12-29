@@ -19,17 +19,28 @@ struct GlyphInstanceCompact {
     clip_and_gamma: u32,
 };
 
+struct UiTransformSlot {
+    offset: vec2<f32>,
+    scale: vec2<f32>,
+    origin: vec2<f32>,
+    flags: u32,
+    _pad: u32,
+};
+
 struct GlyphClipRect {
     min_pos: vec2<f32>,
     max_pos: vec2<f32>,
     radius: f32,
-    _pad0: f32,
-    _pad1: f32,
-    _pad2: f32,
+    transform_id: u32,
+    _pad1: u32,
+    _pad2: u32,
 };
 
 @group(0) @binding(0)
 var<uniform> screen: ScreenUniform;
+
+@group(0) @binding(2)
+var<storage, read> transforms: array<UiTransformSlot>;
 
 @group(1) @binding(0)
 var glyph_texture: texture_2d<f32>;
@@ -117,7 +128,14 @@ fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
     let uv0 = unpack2x16unorm(inst.uv_min);
     let uv1 = unpack2x16unorm(inst.uv_max);
 
-    let pos = vec2<f32>(inst.pos_x, inst.pos_y) + corner * size + screen.translation;
+    let clip_idx = inst.clip_and_gamma & 0xFFFFu;
+    let gamma_exp = f32((inst.clip_and_gamma >> 16u) & 0xFFFFu) / 16384.0;
+    let clip = clips[clip_idx];
+    let xform = transforms[clip.transform_id];
+
+    let raw_pos = vec2<f32>(inst.pos_x, inst.pos_y) + corner * size;
+    let local_pos = (raw_pos - xform.origin) * xform.scale + xform.origin + xform.offset;
+    let pos = local_pos + screen.translation;
     let ndc = vec2<f32>(
         (pos.x / screen.size.x) * 2.0 - 1.0,
         1.0 - (pos.y / screen.size.y) * 2.0,
@@ -130,17 +148,25 @@ fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
     let stem_darkening = f32((inst.sdf_params >> 8u) & 0xFFu) / 255.0;
     let px_range = f32((inst.sdf_params >> 16u) & 0xFFFFu) / 256.0;
 
-    let clip_idx = inst.clip_and_gamma & 0xFFFFu;
-    let gamma_exp = f32((inst.clip_and_gamma >> 16u) & 0xFFFFu) / 16384.0;
-    let clip = clips[clip_idx];
+    let transform_clip = (xform.flags & 1u) != 0u;
+    let cmin = select(
+        clip.min_pos,
+        (clip.min_pos - xform.origin) * xform.scale + xform.origin + xform.offset,
+        transform_clip,
+    );
+    let cmax = select(
+        clip.max_pos,
+        (clip.max_pos - xform.origin) * xform.scale + xform.origin + xform.offset,
+        transform_clip,
+    );
 
     var out: VSOut;
     out.position = vec4<f32>(ndc, depths[iid], 1.0);
     out.color = vec4<f32>(linear_rgb, srgb_rgba.a);
     out.uv = mix(uv0, uv1, corner);
     out.screen_pos = pos;
-    out.clip_min = clip.min_pos + screen.translation;
-    out.clip_max = clip.max_pos + screen.translation;
+    out.clip_min = cmin + screen.translation;
+    out.clip_max = cmax + screen.translation;
     out.clip_radius = clip.radius;
     out.glyph_params = vec4<f32>(mode, stem_darkening, px_range, gamma_exp);
     return out;

@@ -7,7 +7,8 @@
 
 use std::ops::Range;
 
-use cell_graphics::{SurfaceGlobals, SurfaceInstance, SurfaceInstanceCompact};
+use cell_graphics::{SurfaceGlobals, SurfaceInstance, SurfaceInstanceCompact, UiTransformSlot};
+use wgpu::util::DeviceExt;
 use wgpu::TextureFormat;
 
 pub const SURFACE_WGSL_SOURCE: &str = include_str!("surface.wgsl");
@@ -71,11 +72,15 @@ pub struct SurfacePipeline {
     clip_capacity: usize,
     depth_buffer: wgpu::Buffer,
     depth_capacity: usize,
+    transform_buffer: wgpu::Buffer,
+    transform_id_buffer: wgpu::Buffer,
+    transform_id_capacity: usize,
     bind_group: wgpu::BindGroup,
     format_is_srgb: bool,
     compact_scratch: Vec<SurfaceInstanceCompact>,
     clip_table_scratch: Vec<[f32; 4]>,
     depth_scratch: Vec<f32>,
+    transform_id_scratch: Vec<u32>,
 }
 
 impl SurfacePipeline {
@@ -109,6 +114,24 @@ impl SurfacePipeline {
         })
     }
 
+    fn create_transform_id_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+        let byte_size = (capacity.max(1) * std::mem::size_of::<u32>()) as u64;
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("render.ui.surface.transform_ids.storage"),
+            size: byte_size,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    fn create_default_transform_buffer(device: &wgpu::Device) -> wgpu::Buffer {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render.ui.surface.transforms.default"),
+            contents: bytemuck::bytes_of(&UiTransformSlot::IDENTITY),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        })
+    }
+
     fn create_bind_group(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
@@ -116,6 +139,8 @@ impl SurfacePipeline {
         instance_buffer: &wgpu::Buffer,
         clip_buffer: &wgpu::Buffer,
         depth_buffer: &wgpu::Buffer,
+        transform_buffer: &wgpu::Buffer,
+        transform_id_buffer: &wgpu::Buffer,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render.ui.surface.bind_group"),
@@ -136,6 +161,14 @@ impl SurfacePipeline {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: depth_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: transform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: transform_id_buffer.as_entire_binding(),
                 },
             ],
         })
@@ -251,6 +284,30 @@ impl SurfacePipeline {
                         },
                         count: None,
                     },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(
+                                std::mem::size_of::<UiTransformSlot>() as u64,
+                            ),
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 5,
+                        visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(
+                                std::mem::size_of::<u32>() as u64,
+                            ),
+                        },
+                        count: None,
+                    },
                 ],
             });
 
@@ -267,6 +324,9 @@ impl SurfacePipeline {
         let clip_buffer = Self::create_clip_buffer(device, clip_capacity);
         let depth_capacity = INITIAL_INSTANCE_CAPACITY;
         let depth_buffer = Self::create_depth_buffer(device, depth_capacity);
+        let transform_buffer = Self::create_default_transform_buffer(device);
+        let transform_id_capacity = INITIAL_INSTANCE_CAPACITY;
+        let transform_id_buffer = Self::create_transform_id_buffer(device, transform_id_capacity);
         let bind_group = Self::create_bind_group(
             device,
             &bind_group_layout,
@@ -274,6 +334,8 @@ impl SurfacePipeline {
             &instance_buffer,
             &clip_buffer,
             &depth_buffer,
+            &transform_buffer,
+            &transform_id_buffer,
         );
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -318,12 +380,31 @@ impl SurfacePipeline {
             clip_capacity,
             depth_buffer,
             depth_capacity,
+            transform_buffer,
+            transform_id_buffer,
+            transform_id_capacity,
             bind_group,
             format_is_srgb: format.is_srgb(),
             compact_scratch: Vec::new(),
             clip_table_scratch: Vec::new(),
             depth_scratch: Vec::new(),
+            transform_id_scratch: Vec::new(),
         }
+    }
+
+    /// Rebinds the shared GPU [`UiTransformSlot`] storage buffer owned by `UiMeshRenderer`.
+    pub fn rebind_transform_buffer(&mut self, device: &wgpu::Device, transform_buffer: &wgpu::Buffer) {
+        self.transform_buffer = transform_buffer.clone();
+        self.bind_group = Self::create_bind_group(
+            device,
+            &self.bind_group_layout,
+            &self.globals_buffer,
+            &self.instance_buffer,
+            &self.clip_buffer,
+            &self.depth_buffer,
+            &self.transform_buffer,
+            &self.transform_id_buffer,
+        );
     }
 
     /// Updates global uniform parameters (32 bytes).
@@ -360,6 +441,7 @@ impl SurfacePipeline {
         instances: &[SurfaceInstance],
         clips: &[Option<[f32; 4]>],
         depths: &[f32],
+        transform_ids: &[u32],
     ) -> bool {
         if instances.is_empty() {
             return false;
@@ -397,6 +479,12 @@ impl SurfacePipeline {
             self.clip_capacity = next_cap;
             rebind = true;
         }
+        self.transform_id_scratch.clear();
+        self.transform_id_scratch.reserve(instances.len());
+        for i in 0..instances.len() {
+            self.transform_id_scratch
+                .push(transform_ids.get(i).copied().unwrap_or(0));
+        }
         if self.depth_scratch.len() > self.depth_capacity {
             let next_cap = self
                 .depth_scratch
@@ -407,6 +495,16 @@ impl SurfacePipeline {
             self.depth_capacity = next_cap;
             rebind = true;
         }
+        if self.transform_id_scratch.len() > self.transform_id_capacity {
+            let next_cap = self
+                .transform_id_scratch
+                .len()
+                .next_power_of_two()
+                .max(INITIAL_INSTANCE_CAPACITY);
+            self.transform_id_buffer = Self::create_transform_id_buffer(device, next_cap);
+            self.transform_id_capacity = next_cap;
+            rebind = true;
+        }
         if rebind {
             self.bind_group = Self::create_bind_group(
                 device,
@@ -415,6 +513,8 @@ impl SurfacePipeline {
                 &self.instance_buffer,
                 &self.clip_buffer,
                 &self.depth_buffer,
+                &self.transform_buffer,
+                &self.transform_id_buffer,
             );
         }
         true
@@ -430,19 +530,33 @@ impl SurfacePipeline {
         clips: &[Option<[f32; 4]>],
         depths: &[f32],
     ) -> u64 {
-        if !self.prepare_instance_buffers(device, instances, clips, depths) {
+        self.upload_instances_with_transforms(device, queue, instances, clips, depths, &[])
+    }
+
+    pub fn upload_instances_with_transforms(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        instances: &[SurfaceInstance],
+        clips: &[Option<[f32; 4]>],
+        depths: &[f32],
+        transform_ids: &[u32],
+    ) -> u64 {
+        if !self.prepare_instance_buffers(device, instances, clips, depths, transform_ids) {
             return 0;
         }
         let inst_bytes = bytemuck::cast_slice(&self.compact_scratch);
         let clip_bytes = bytemuck::cast_slice(&self.clip_table_scratch);
         let depth_bytes = bytemuck::cast_slice(&self.depth_scratch);
+        let xform_id_bytes = bytemuck::cast_slice(&self.transform_id_scratch);
         queue.write_buffer(&self.instance_buffer, 0, inst_bytes);
         queue.write_buffer(&self.clip_buffer, 0, clip_bytes);
         queue.write_buffer(&self.depth_buffer, 0, depth_bytes);
-        (inst_bytes.len() + clip_bytes.len() + depth_bytes.len()) as u64
+        queue.write_buffer(&self.transform_id_buffer, 0, xform_id_bytes);
+        (inst_bytes.len() + clip_bytes.len() + depth_bytes.len() + xform_id_bytes.len()) as u64
     }
 
-    /// Same as [`Self::upload_instances`], but stages all three storage buffers through a shared
+    /// Same as [`Self::upload_instances`], but stages all storage buffers through a shared
     /// [`wgpu::util::StagingBelt`] + [`wgpu::CommandEncoder`] for zero-extra-staging hot-path uploads.
     pub fn upload_instances_staged(
         &mut self,
@@ -452,13 +566,15 @@ impl SurfacePipeline {
         instances: &[SurfaceInstance],
         clips: &[Option<[f32; 4]>],
         depths: &[f32],
+        transform_ids: &[u32],
     ) -> u64 {
-        if !self.prepare_instance_buffers(device, instances, clips, depths) {
+        if !self.prepare_instance_buffers(device, instances, clips, depths, transform_ids) {
             return 0;
         }
         let inst_bytes: &[u8] = bytemuck::cast_slice(&self.compact_scratch);
         let clip_bytes: &[u8] = bytemuck::cast_slice(&self.clip_table_scratch);
         let depth_bytes: &[u8] = bytemuck::cast_slice(&self.depth_scratch);
+        let xform_id_bytes: &[u8] = bytemuck::cast_slice(&self.transform_id_scratch);
         if let Some(size) = wgpu::BufferSize::new(inst_bytes.len() as u64) {
             belt.write_buffer(encoder, &self.instance_buffer, 0, size)
                 .copy_from_slice(inst_bytes);
@@ -471,7 +587,11 @@ impl SurfacePipeline {
             belt.write_buffer(encoder, &self.depth_buffer, 0, size)
                 .copy_from_slice(depth_bytes);
         }
-        (inst_bytes.len() + clip_bytes.len() + depth_bytes.len()) as u64
+        if let Some(size) = wgpu::BufferSize::new(xform_id_bytes.len() as u64) {
+            belt.write_buffer(encoder, &self.transform_id_buffer, 0, size)
+                .copy_from_slice(xform_id_bytes);
+        }
+        (inst_bytes.len() + clip_bytes.len() + depth_bytes.len() + xform_id_bytes.len()) as u64
     }
 
     /// Encodes an instanced draw for `range` (`0..6` vertices × `range` instances) inside a depthless `RenderPass`.

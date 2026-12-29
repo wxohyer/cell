@@ -56,6 +56,7 @@ pub(crate) struct GpuVertex {
     data: [f32; 4],
     clip_radius: f32,
     pub(super) depth: f32,
+    pub(super) transform_id: u32,
 }
 
 impl GpuVertex {
@@ -109,11 +110,21 @@ impl GpuVertex {
                     shader_location: 8,
                     format: wgpu::VertexFormat::Float32,
                 },
+                wgpu::VertexAttribute {
+                    offset: 76,
+                    shader_location: 9,
+                    format: wgpu::VertexFormat::Uint32,
+                },
             ],
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     fn from_geometry(vertex: Vertex) -> Self {
+        Self::from_geometry_with_transform(vertex, 0)
+    }
+
+    fn from_geometry_with_transform(vertex: Vertex, transform_id: u32) -> Self {
         Self {
             position: [vertex.pos.x, vertex.pos.y],
             color: linear_gpu_color(vertex.color),
@@ -124,6 +135,7 @@ impl GpuVertex {
             data: vertex.data,
             clip_radius: vertex.clip_radius,
             depth: 0.5,
+            transform_id,
         }
     }
 
@@ -730,6 +742,9 @@ pub struct UiMeshRenderer {
     #[cfg(test)]
     debug_creations: (u64, u64),
     uniform_buffer: Buffer,
+    transform_buffer: Buffer,
+    transform_slot_capacity: usize,
+    transform_slots_cpu: Vec<cell_graphics::UiTransformSlot>,
     uniform_bind_group: BindGroup,
     uniform_layout: BindGroupLayout,
     effect_params_texture: Texture,
@@ -747,6 +762,7 @@ pub struct UiMeshRenderer {
     surface_instances: Vec<cell_graphics::SurfaceInstance>,
     surface_clips: Vec<Option<[f32; 4]>>,
     surface_depths: Vec<f32>,
+    surface_transform_ids: Vec<u32>,
     border_beam_pipeline: crate::ui::surface::BorderBeamPipeline,
     border_beam_instances: Vec<cell_graphics::BorderBeamInstance>,
     border_beam_depths: Vec<f32>,

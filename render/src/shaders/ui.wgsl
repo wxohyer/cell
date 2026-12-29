@@ -5,11 +5,22 @@ struct ScreenUniform {
     _padding: vec2<f32>,
 };
 
+struct UiTransformSlot {
+    offset: vec2<f32>,
+    scale: vec2<f32>,
+    origin: vec2<f32>,
+    flags: u32,
+    _pad: u32,
+};
+
 @group(0) @binding(0)
 var<uniform> screen: ScreenUniform;
 
 @group(0) @binding(1)
 var effect_params_texture: texture_2d<f32>;
+
+@group(0) @binding(2)
+var<storage, read> transforms: array<UiTransformSlot>;
 
 @group(1) @binding(0)
 var glyph_texture: texture_2d<f32>;
@@ -33,6 +44,7 @@ struct VSIn {
     @location(6) data: vec4<f32>,
     @location(7) clip_radius: f32,
     @location(8) depth: f32,
+    @location(9) transform_id: u32,
 };
 
 struct VSOut {
@@ -49,18 +61,31 @@ struct VSOut {
 
 @vertex
 fn vs_main(input: VSIn) -> VSOut {
-    let position = input.position + screen.translation;
+    let xform = transforms[input.transform_id];
+    let local_pos = (input.position - xform.origin) * xform.scale + xform.origin + xform.offset;
+    let position = local_pos + screen.translation;
     let ndc = vec2<f32>(
         (position.x / screen.size.x) * 2.0 - 1.0,
         1.0 - (position.y / screen.size.y) * 2.0,
+    );
+    let transform_clip = (xform.flags & 1u) != 0u;
+    let cmin = select(
+        input.clip_min,
+        (input.clip_min - xform.origin) * xform.scale + xform.origin + xform.offset,
+        transform_clip,
+    );
+    let cmax = select(
+        input.clip_max,
+        (input.clip_max - xform.origin) * xform.scale + xform.origin + xform.offset,
+        transform_clip,
     );
     var out: VSOut;
     out.position = vec4<f32>(ndc, input.depth, 1.0);
     out.color = input.color;
     out.uv = input.uv;
     out.mode = input.mode;
-    out.clip_min = input.clip_min + screen.translation;
-    out.clip_max = input.clip_max + screen.translation;
+    out.clip_min = cmin + screen.translation;
+    out.clip_max = cmax + screen.translation;
     out.data = input.data;
     out.screen_pos = position;
     out.clip_radius = input.clip_radius;

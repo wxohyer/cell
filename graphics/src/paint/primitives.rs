@@ -885,6 +885,22 @@ impl UiMeshBuilder {
             backdrop_requests,
             surfaces,
             border_beams,
+            transform_slots: self.mesh.transform_slots.clone(),
+            vertex_transform_ids: if self.mesh.vertex_transform_ids.len() > vertex_start {
+                self.mesh.vertex_transform_ids.split_off(vertex_start)
+            } else {
+                Vec::new()
+            },
+            glyph_transform_ids: if self.mesh.glyph_transform_ids.len() > glyph_start {
+                self.mesh.glyph_transform_ids.split_off(glyph_start)
+            } else {
+                Vec::new()
+            },
+            surface_transform_ids: if self.mesh.surface_transform_ids.len() > surface_start {
+                self.mesh.surface_transform_ids.split_off(surface_start)
+            } else {
+                Vec::new()
+            },
         };
         self.mesh.compact_paint_images();
         self.mesh.compact_effect_params();

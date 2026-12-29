@@ -97,6 +97,8 @@ pub(crate) struct CompiledUiMesh {
     pub(super) surface_instances: Vec<cell_graphics::SurfaceInstance>,
     pub(super) surface_clips: Vec<Option<[f32; 4]>>,
     pub(super) surface_depths: Vec<f32>,
+    pub(super) surface_transform_ids: Vec<u32>,
+    pub(super) transform_slots: Vec<cell_graphics::UiTransformSlot>,
     pub(super) border_beam_instances: Vec<cell_graphics::BorderBeamInstance>,
     pub(super) border_beam_depths: Vec<f32>,
     pub(super) glyph_instances: Vec<cell_graphics::GlyphInstanceCompact>,
@@ -128,6 +130,8 @@ impl CompiledUiMesh {
         self.surface_instances.clear();
         self.surface_clips.clear();
         self.surface_depths.clear();
+        self.surface_transform_ids.clear();
+        self.transform_slots.clear();
         self.border_beam_instances.clear();
         self.border_beam_depths.clear();
         self.glyph_instances.clear();
@@ -300,17 +304,41 @@ fn append_compiled_ui_mesh(
         out.effect_params.push(param.p2);
         out.effect_params.push(param.p3);
     }
+    let transform_offset = if mesh.transform_slots.len() > 1 {
+        if out.transform_slots.is_empty() {
+            out.transform_slots.push(cell_graphics::UiTransformSlot::IDENTITY);
+        }
+        let offset = (out.transform_slots.len() as u32).saturating_sub(1);
+        out.transform_slots.extend_from_slice(&mesh.transform_slots[1..]);
+        offset
+    } else {
+        0
+    };
+    let remap_transform = |raw: u32| -> u32 {
+        if raw == 0 {
+            0
+        } else {
+            let mapped = raw.saturating_add(transform_offset);
+            if (mapped as usize) < out.transform_slots.len() {
+                mapped
+            } else {
+                0
+            }
+        }
+    };
     let vertex_offset = out.vertices.len() as u32;
     let index_offset = out.indices.len() as u32;
     let shift_images = image_base > 0 && !mesh.paint_images.is_empty();
     let shift_effects = effect_base > 0 && !mesh.effect_params.is_empty();
-    for mut vertex in mesh.vertices.iter().copied() {
+    for (vi, mut vertex) in mesh.vertices.iter().copied().enumerate() {
         if shift_images && cell_graphics::paint_image::prepared_image_mode(vertex.mode) {
             vertex.data[0] += image_base as f32;
         } else if shift_effects && cell_graphics::is_effect_param_mode(vertex.mode) {
             vertex.data[0] += effect_base as f32;
         }
-        out.vertices.push(GpuVertex::from_geometry(vertex));
+        let tid = remap_transform(mesh.vertex_transform_ids.get(vi).copied().unwrap_or(0));
+        out.vertices
+            .push(GpuVertex::from_geometry_with_transform(vertex, tid));
     }
 
     if mesh.draw_ranges().is_empty() {
@@ -354,8 +382,9 @@ fn append_compiled_ui_mesh(
         }
         if !mesh.glyphs.is_empty() {
             let g_start = out.glyph_instances.len() as u32;
-            for quad in &mesh.glyphs {
-                let clip_idx = intern_glyph_clip(&mut out.glyph_clips, quad);
+            for (gi, quad) in mesh.glyphs.iter().enumerate() {
+                let tid = remap_transform(mesh.glyph_transform_ids.get(gi).copied().unwrap_or(0));
+                let clip_idx = intern_glyph_clip(&mut out.glyph_clips, quad, tid);
                 out.glyph_instances
                     .push(cell_graphics::GlyphInstanceCompact::from_quad(quad, clip_idx));
             }
@@ -429,8 +458,14 @@ fn append_compiled_ui_mesh(
                 let src_start = draw.start as usize;
                 let src_end = (draw.start + draw.count) as usize;
                 if let Some(slice) = mesh.glyphs.get(src_start..src_end) {
-                    for quad in slice {
-                        let clip_idx = intern_glyph_clip(&mut out.glyph_clips, quad);
+                    for (local_i, quad) in slice.iter().enumerate() {
+                        let tid = remap_transform(
+                            mesh.glyph_transform_ids
+                                .get(src_start + local_i)
+                                .copied()
+                                .unwrap_or(0),
+                        );
+                        let clip_idx = intern_glyph_clip(&mut out.glyph_clips, quad, tid);
                         out.glyph_instances
                             .push(cell_graphics::GlyphInstanceCompact::from_quad(quad, clip_idx));
                     }
@@ -489,9 +524,16 @@ fn append_compiled_ui_mesh(
                 let src_start = draw.start as usize;
                 let src_end = (draw.start + draw.count) as usize;
                 if let Some(slice) = mesh.surfaces.get(src_start..src_end) {
-                    for entry in slice {
+                    for (local_i, entry) in slice.iter().enumerate() {
+                        let tid = remap_transform(
+                            mesh.surface_transform_ids
+                                .get(src_start + local_i)
+                                .copied()
+                                .unwrap_or(0),
+                        );
                         out.surface_instances.push(entry.instance);
                         out.surface_clips.push(entry.clip_rect);
+                        out.surface_transform_ids.push(tid);
                     }
                 }
                 let s_end = out.surface_instances.len() as u32;
@@ -612,11 +654,13 @@ fn append_compiled_ui_mesh(
 fn intern_glyph_clip(
     clips: &mut Vec<cell_graphics::GlyphClipRect>,
     quad: &cell_graphics::GlyphQuad,
+    transform_id: u32,
 ) -> u16 {
-    let rect = cell_graphics::GlyphClipRect::new(
+    let rect = cell_graphics::GlyphClipRect::with_transform(
         [quad.clip_min.x, quad.clip_min.y],
         [quad.clip_max.x, quad.clip_max.y],
         quad.clip_radius,
+        transform_id,
     );
     if let Some(last) = clips.last()
         && last.bit_eq(&rect)
@@ -831,7 +875,7 @@ fn try_extract_opaque_solid_quad(
     let mut uniq = [usize::MAX; 4];
     let mut uniq_len = 0usize;
     for &vi in &idx {
-        if vi >= vertices.len() {
+        if vi >= vertices.len() || vertices[vi].transform_id != 0 {
             return None;
         }
         if !uniq[..uniq_len].contains(&vi) {
@@ -1385,6 +1429,7 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
             data: [0.0; 4],
             clip_radius: 0.0,
             depth: z,
+            transform_id: 0,
         };
         out.opaque_vertices.push(mk([rec.min[0], rec.min[1]]));
         out.opaque_vertices.push(mk([rec.max[0], rec.min[1]]));

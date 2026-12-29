@@ -261,3 +261,67 @@ fn render_bundle_key_distinguishes_version_format_and_early_z() {
         }
     );
 }
+
+#[test]
+fn transform_slots_compile_remap_across_overlay_and_skip_early_z_opaque_bucket() {
+    use cell_graphics::{GlyphQuad, UiMesh, UiMeshBuilder, UiTransformSlot};
+    use math::{Color32, Rect, Vec2};
+
+    let mut base = UiMeshBuilder::new();
+    base.add_rect(
+        Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(200.0, 200.0)),
+        Some(Color32::from_rgb(255, 255, 255)),
+        None,
+    );
+    let mut base_mesh = base.finish();
+    let v_start = base_mesh.vertices.len();
+    let mut scrolled = UiMeshBuilder::new();
+    scrolled.add_rect(
+        Rect::from_min_max(Vec2::new(10.0, 10.0), Vec2::new(130.0, 90.0)),
+        Some(Color32::from_rgb(255, 0, 0)),
+        None,
+    );
+    let scrolled_mesh = scrolled.finish();
+    base_mesh.append(&scrolled_mesh);
+    let slot_a = base_mesh.alloc_transform_slot(UiTransformSlot::translation(0.0, -42.0));
+    assert_eq!(slot_a, 1);
+    base_mesh.tag_transform_range(slot_a, v_start, 0, 0);
+
+    let glyph = GlyphQuad {
+        min: Vec2::new(20.0, 20.0),
+        max: Vec2::new(32.0, 34.0),
+        uv_min: Vec2::ZERO,
+        uv_max: Vec2::new(1.0, 1.0),
+        color: Color32::from_rgb(255, 255, 255),
+        clip_min: Vec2::ZERO,
+        clip_max: Vec2::new(400.0, 400.0),
+        clip_radius: 0.0,
+    };
+    let mut overlay_builder = UiMeshBuilder::new();
+    overlay_builder.add_glyph(glyph);
+    overlay_builder.add_glyph(glyph);
+    let mut overlay: UiMesh = overlay_builder.finish();
+    let slot_b = overlay.alloc_transform_slot(UiTransformSlot::floating_translation(24.0, 12.0));
+    assert_eq!(slot_b, 1);
+    overlay.tag_transform_range(slot_b, 0, 1, 0);
+
+    let compiled = compile_ui_mesh_pair(&base_mesh, &overlay);
+    // Slot 0 = identity, slot 1 = base scroll, slot 2 = remapped overlay floating panel
+    assert_eq!(compiled.transform_slots.len(), 3);
+    assert_eq!(compiled.transform_slots[0], UiTransformSlot::IDENTITY);
+    assert_eq!(compiled.transform_slots[1], UiTransformSlot::translation(0.0, -42.0));
+    assert_eq!(
+        compiled.transform_slots[2],
+        UiTransformSlot::floating_translation(24.0, 12.0)
+    );
+
+    // Static base quad keeps transform_id 0 and enters Early-Z Pass 1; scrolled quad has transform_id 1 and stays out of Pass 1
+    assert!(compiled.vertices[..v_start].iter().all(|v| v.transform_id == 0));
+    assert!(compiled.vertices[v_start..].iter().all(|v| v.transform_id == 1));
+    assert_eq!(compiled.opaque_indices.len(), 6);
+
+    // Two identical glyph clip rects with transform_id 0 vs 2 must intern to distinct GlyphClipRect entries
+    assert_eq!(compiled.glyph_clips.len(), 2);
+    assert_eq!(compiled.glyph_clips[0].transform_id, 0);
+    assert_eq!(compiled.glyph_clips[1].transform_id, 2);
+}

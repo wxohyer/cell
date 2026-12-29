@@ -259,6 +259,103 @@ pub struct TextureMapping {
     pub dimensions: (u32, u32),
 }
 
+/// 32-byte GPU transform slot for zero-recompile scroll, drag, and animation updates.
+///
+/// Slot `0` is always [`UiTransformSlot::IDENTITY`]. Non-zero slots can be updated in place on the
+/// GPU via `UiMeshRenderer::update_transform_slot` without recompiling vertices, re-uploading
+/// instances, or invalidating cached `wgpu::RenderBundle`s.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct UiTransformSlot {
+    /// Translation offset `(dx, dy)` in logical pixels.
+    pub offset: [f32; 2],
+    /// Scale factor `(sx, sy)` around `origin`. Identity is `[1.0, 1.0]`.
+    pub scale: [f32; 2],
+    /// Scale pivot `(ox, oy)` in logical pixels.
+    pub origin: [f32; 2],
+    /// Bit 0 ([`Self::FLAG_TRANSFORM_CLIP`]): also transform `clip_min`/`clip_max` (floating drag).
+    /// `0`: keep clip rect fixed in viewport space (scroll container content).
+    pub flags: u32,
+    pub _pad: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<UiTransformSlot>() == 32);
+const _: () = assert!(core::mem::align_of::<UiTransformSlot>() == 4);
+
+impl Default for UiTransformSlot {
+    #[inline]
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
+impl UiTransformSlot {
+    pub const FLAG_TRANSFORM_CLIP: u32 = 1;
+
+    pub const IDENTITY: Self = Self {
+        offset: [0.0, 0.0],
+        scale: [1.0, 1.0],
+        origin: [0.0, 0.0],
+        flags: 0,
+        _pad: 0,
+    };
+
+    /// Scroll-content translation: moves geometry/glyphs/surfaces while keeping viewport clip fixed.
+    #[inline]
+    pub const fn translation(dx: f32, dy: f32) -> Self {
+        Self {
+            offset: [dx, dy],
+            scale: [1.0, 1.0],
+            origin: [0.0, 0.0],
+            flags: 0,
+            _pad: 0,
+        }
+    }
+
+    /// Floating-panel translation: moves both geometry and its clip rect together.
+    #[inline]
+    pub const fn floating_translation(dx: f32, dy: f32) -> Self {
+        Self {
+            offset: [dx, dy],
+            scale: [1.0, 1.0],
+            origin: [0.0, 0.0],
+            flags: Self::FLAG_TRANSFORM_CLIP,
+            _pad: 0,
+        }
+    }
+
+    /// Scale around `origin` followed by `offset`, optionally transforming the clip rect.
+    #[inline]
+    pub const fn scale_about(
+        scale: [f32; 2],
+        origin: [f32; 2],
+        offset: [f32; 2],
+        transform_clip: bool,
+    ) -> Self {
+        Self {
+            offset,
+            scale,
+            origin,
+            flags: if transform_clip {
+                Self::FLAG_TRANSFORM_CLIP
+            } else {
+                0
+            },
+            _pad: 0,
+        }
+    }
+
+    #[inline]
+    pub fn is_valid(&self) -> bool {
+        self.offset[0].is_finite()
+            && self.offset[1].is_finite()
+            && self.scale[0].is_finite()
+            && self.scale[1].is_finite()
+            && self.origin[0].is_finite()
+            && self.origin[1].is_finite()
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 /// UI 组合出来的网格数据集合。
 pub struct UiMesh {
@@ -290,6 +387,14 @@ pub struct UiMesh {
     pub surfaces: Vec<crate::surface_gpu::SurfaceDrawEntry>,
     /// 本帧稀疏 `BorderBeam` 流光边框叠加实例列表（为空时零上传、零额外开销）。
     pub border_beams: Vec<crate::surface_gpu::BorderBeamInstance>,
+    /// GPU Transform-Only 矩阵槽位表（槽位 0 恒为单位变换；为空时零上传、零额外开销）。
+    pub transform_slots: Vec<UiTransformSlot>,
+    /// 可选逐顶点变换槽位索引（为空时所有顶点使用槽位 0）。
+    pub vertex_transform_ids: Vec<u32>,
+    /// 可选逐字形变换槽位索引（为空时所有字形使用槽位 0）。
+    pub glyph_transform_ids: Vec<u32>,
+    /// 可选逐 Surface 变换槽位索引（为空时所有 Surface 使用槽位 0）。
+    pub surface_transform_ids: Vec<u32>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -307,6 +412,10 @@ pub struct UiMeshCheckpoint {
     backdrop_requests: usize,
     surfaces: usize,
     border_beams: usize,
+    transform_slots: usize,
+    vertex_transform_ids: usize,
+    glyph_transform_ids: usize,
+    surface_transform_ids: usize,
 }
 
 impl UiMesh {
@@ -343,6 +452,10 @@ impl UiMesh {
             backdrop_requests: self.backdrop_requests.len(),
             surfaces: self.surfaces.len(),
             border_beams: self.border_beams.len(),
+            transform_slots: self.transform_slots.len(),
+            vertex_transform_ids: self.vertex_transform_ids.len(),
+            glyph_transform_ids: self.glyph_transform_ids.len(),
+            surface_transform_ids: self.surface_transform_ids.len(),
         }
     }
 
@@ -365,6 +478,61 @@ impl UiMesh {
         self.backdrop_requests.truncate(checkpoint.backdrop_requests);
         self.surfaces.truncate(checkpoint.surfaces);
         self.border_beams.truncate(checkpoint.border_beams);
+        self.transform_slots.truncate(checkpoint.transform_slots);
+        self.vertex_transform_ids
+            .truncate(checkpoint.vertex_transform_ids);
+        self.glyph_transform_ids
+            .truncate(checkpoint.glyph_transform_ids);
+        self.surface_transform_ids
+            .truncate(checkpoint.surface_transform_ids);
+    }
+
+    /// Allocates a new GPU transform slot (`>= 1`, reserving slot `0` for [`UiTransformSlot::IDENTITY`]).
+    pub fn alloc_transform_slot(&mut self, slot: UiTransformSlot) -> u32 {
+        if self.transform_slots.is_empty() {
+            self.transform_slots.push(UiTransformSlot::IDENTITY);
+        }
+        let id = self.transform_slots.len() as u32;
+        self.transform_slots.push(slot);
+        id
+    }
+
+    /// Tags all vertices, glyphs, and surfaces emitted since `(vertex_start, glyph_start, surface_start)`
+    /// with `slot_id`. No-op when `slot_id == 0`.
+    pub fn tag_transform_range(
+        &mut self,
+        slot_id: u32,
+        vertex_start: usize,
+        glyph_start: usize,
+        surface_start: usize,
+    ) {
+        if slot_id == 0 {
+            return;
+        }
+        if self.vertices.len() > vertex_start {
+            self.vertex_transform_ids.resize(self.vertices.len(), 0);
+            for id in &mut self.vertex_transform_ids[vertex_start..] {
+                if *id == 0 {
+                    *id = slot_id;
+                }
+            }
+        }
+        if self.glyphs.len() > glyph_start {
+            self.glyph_transform_ids.resize(self.glyphs.len(), 0);
+            for id in &mut self.glyph_transform_ids[glyph_start..] {
+                if *id == 0 {
+                    *id = slot_id;
+                }
+            }
+        }
+        if self.surfaces.len() > surface_start {
+            self.surface_transform_ids.resize(self.surfaces.len(), 0);
+            for id in &mut self.surface_transform_ids[surface_start..] {
+                if *id == 0 {
+                    *id = slot_id;
+                }
+            }
+        }
     }
 
     pub fn append(&mut self, mesh: &UiMesh) {
@@ -422,6 +590,53 @@ impl UiMesh {
         let backdrop_offset = self.backdrop_requests.len() as u32;
         let surface_offset = self.surfaces.len() as u32;
         let border_beam_offset = self.border_beams.len() as u32;
+        let transform_offset = if mesh.transform_slots.len() > 1 {
+            if self.transform_slots.is_empty() {
+                self.transform_slots.push(UiTransformSlot::IDENTITY);
+            }
+            // Remap source slots `1..N` right after existing slots (source slot `0` stays `0`).
+            let offset = (self.transform_slots.len() as u32).saturating_sub(1);
+            self.transform_slots
+                .extend_from_slice(&mesh.transform_slots[1..]);
+            offset
+        } else {
+            0
+        };
+        let append_ids = |dst: &mut Vec<u32>,
+                          prev_len: usize,
+                          src: &[u32],
+                          added_len: usize,
+                          offset: u32| {
+            if src.is_empty() && dst.is_empty() {
+                return;
+            }
+            dst.resize(prev_len, 0);
+            for i in 0..added_len {
+                let raw = src.get(i).copied().unwrap_or(0);
+                dst.push(if raw == 0 { 0 } else { raw + offset });
+            }
+        };
+        append_ids(
+            &mut self.vertex_transform_ids,
+            base as usize,
+            &mesh.vertex_transform_ids,
+            mesh.vertices.len(),
+            transform_offset,
+        );
+        append_ids(
+            &mut self.glyph_transform_ids,
+            glyph_offset as usize,
+            &mesh.glyph_transform_ids,
+            mesh.glyphs.len(),
+            transform_offset,
+        );
+        append_ids(
+            &mut self.surface_transform_ids,
+            surface_offset as usize,
+            &mesh.surface_transform_ids,
+            mesh.surfaces.len(),
+            transform_offset,
+        );
         self.filter_layers.extend_from_slice(&mesh.filter_layers);
         self.backdrop_requests
             .extend_from_slice(&mesh.backdrop_requests);

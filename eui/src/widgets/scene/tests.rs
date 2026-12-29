@@ -3279,3 +3279,37 @@ fn noop_pointer_move_inside_same_widget_does_not_dirty_widget_index() {
     );
     assert!(!scene.widget_index_dirty);
 }
+
+#[test]
+fn window_blur_dispatches_leave_and_clears_hover_path() {
+    let mut scene = UiScene::new(crate::widgets::Button::new("Hover me"));
+    let size = Vec2::new(160.0, 48.0);
+    // Frame 1: pointer hovers over the button.
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: Vec2::new(40.0, 24.0),
+                pressed: false,
+                released: false,
+            }),
+            window_focused: Some(true),
+            ..UiInput::default()
+        },
+    );
+    assert!(!scene.pointer_router.hover_path.is_empty());
+
+    // Frame 2: window loses focus (pointer leaves / blur).
+    scene.update(
+        size,
+        UiInput {
+            pointer: None,
+            window_focused: Some(false),
+            ..UiInput::default()
+        },
+    );
+    assert!(
+        scene.pointer_router.hover_path.is_empty(),
+        "hover_path must be cleared on window blur"
+    );
+}

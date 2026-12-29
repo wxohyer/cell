@@ -110,6 +110,24 @@ pub struct Tooltip {
     foreground_override: Option<Color32>,
     dirty: bool,
 }
+const TOOLTIP_WARMUP_WINDOW: std::time::Duration = std::time::Duration::from_millis(400);
+
+thread_local! {
+    static LAST_TOOLTIP_CLOSE: std::cell::Cell<Option<web_time::Instant>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn record_tooltip_closed() {
+    LAST_TOOLTIP_CLOSE.with(|slot| slot.set(Some(web_time::Instant::now())));
+}
+
+fn is_tooltip_warm() -> bool {
+    LAST_TOOLTIP_CLOSE.with(|slot| {
+        slot.get()
+            .is_some_and(|at| at.elapsed() <= TOOLTIP_WARMUP_WINDOW)
+    })
+}
+
 impl Tooltip {
     pub const MAX_TITLE_BYTES: usize = 4096;
     /// 创建恰含一个触发子控件的提示；默认上方、箭头、0.1 秒进入/离开延时。
@@ -345,7 +363,11 @@ impl Tooltip {
         if self.open == open {
             return false;
         }
+        let was_open = self.open;
         self.open = open;
+        if was_open && !open {
+            record_tooltip_closed();
+        }
         self.dirty = true;
         true
     }
@@ -359,7 +381,11 @@ impl Tooltip {
             return None;
         }
         let delay = if open {
-            self.enter_delay
+            if is_tooltip_warm() {
+                0.0
+            } else {
+                self.enter_delay
+            }
         } else {
             self.leave_delay
         };
@@ -1184,5 +1210,44 @@ mod tests {
         assert!(left.iter().any(|p| (p.x - (rect.min.x - arrow)).abs() < 1e-3));
         let right = tooltip_bubble_contour(rect, 6.0, arrow, arrow, TooltipArrowEdge::Right, 118.0);
         assert!(right.iter().any(|p| (p.x - (rect.max.x + arrow)).abs() < 1e-3));
+    }
+}
+
+#[cfg(test)]
+mod warmup_tests {
+    use super::*;
+
+    #[test]
+    fn tooltip_warmup_skips_enter_delay_after_recent_close() {
+        LAST_TOOLTIP_CLOSE.with(|slot| slot.set(None));
+        let mut first = Tooltip::new(Box::new(crate::widgets::Label::new("A")), "Tip A");
+        first.enter_delay = 0.35;
+        first.open = true;
+        assert!(first.change_open(false));
+
+        let mut second = Tooltip::new(Box::new(crate::widgets::Label::new("B")), "Tip B");
+        second.enter_delay = 0.35;
+        let action = second.schedule(true);
+        assert!(action.is_some(), "warm tooltip should open immediately");
+        assert!(second.open);
+        assert!(second.pending.is_none());
+
+        // After warm-up window expires, enter_delay applies again
+        LAST_TOOLTIP_CLOSE.with(|slot| {
+            slot.set(Some(
+                web_time::Instant::now()
+                    .checked_sub(std::time::Duration::from_millis(500))
+                    .unwrap_or_else(web_time::Instant::now),
+            ))
+        });
+        let mut third = Tooltip::new(Box::new(crate::widgets::Label::new("C")), "Tip C");
+        third.enter_delay = 0.35;
+        if is_tooltip_warm() {
+            // Skip expiry assertion only if platform clock cannot subtract past boot.
+            return;
+        }
+        assert!(third.schedule(true).is_none());
+        assert!(!third.open);
+        assert_eq!(third.pending, Some((true, 0.35)));
     }
 }

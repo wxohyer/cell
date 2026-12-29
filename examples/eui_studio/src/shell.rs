@@ -4053,45 +4053,47 @@ fn build_studio_font_atlas() -> FontAtlas {
     FontAtlas::default()
 }
 
-/// Web (WASM) 端无法访问宿主系统字体字节流，也尚未接入异步字体清单 fetch；
-/// 内置仓库自带的 Inter / JetBrains Mono / SimSun，确保 eui_studio 在浏览器中可直接渲染中英文与等宽代码。
+/// Web (WASM) 端在启动阶段通过 HTTP 并行 fetch 静态字体资源（不内嵌进 `.wasm`），
+/// 注册 Inter / JetBrains Mono / Noto Sans SC（无衬线现代黑体）。
 #[cfg(target_arch = "wasm32")]
 fn build_studio_font_atlas() -> FontAtlas {
     use eui::{FontFamily, FontFamilyList, FontManager, FontRole, FontStyle, FontWeight};
 
     let mut manager = FontManager::platform_default();
-    let _ = manager.register_font_variant(
-        "Inter",
-        include_bytes!("../../../cell_content/runtime/fonts/inter/Inter-Regular.ttf"),
-        FontWeight::REGULAR,
-        FontStyle::Normal,
-    );
-    let _ = manager.register_font_variant(
-        "Inter",
-        include_bytes!("../../../cell_content/runtime/fonts/inter/Inter-SemiBold.ttf"),
-        FontWeight::SEMIBOLD,
-        FontStyle::Normal,
-    );
-    let _ = manager.register_font_variant(
-        "JetBrains Mono",
-        include_bytes!("../../../cell_content/runtime/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"),
-        FontWeight::REGULAR,
-        FontStyle::Normal,
-    );
-    let _ = manager.register_font_variant(
-        "JetBrains Mono",
-        include_bytes!("../../../cell_content/runtime/fonts/jetbrains-mono/JetBrainsMono-SemiBold.ttf"),
-        FontWeight::SEMIBOLD,
-        FontStyle::Normal,
-    );
-    let _ = manager.register_font(
-        "SimSun",
-        include_bytes!("../../../cell_content/runtime/fonts/simsun.ttf"),
-    );
-    let ui_families = FontFamilyList::new([FontFamily::named("Inter"), FontFamily::named("SimSun")]);
+    if let Some(fonts) = crate::take_web_bundled_fonts() {
+        let _ = manager.register_font_variant(
+            "Inter",
+            &fonts.inter_regular,
+            FontWeight::REGULAR,
+            FontStyle::Normal,
+        );
+        let _ = manager.register_font_variant(
+            "Inter",
+            &fonts.inter_semibold,
+            FontWeight::SEMIBOLD,
+            FontStyle::Normal,
+        );
+        let _ = manager.register_font_variant(
+            "JetBrains Mono",
+            &fonts.jb_mono_regular,
+            FontWeight::REGULAR,
+            FontStyle::Normal,
+        );
+        let _ = manager.register_font_variant(
+            "JetBrains Mono",
+            &fonts.jb_mono_semibold,
+            FontWeight::SEMIBOLD,
+            FontStyle::Normal,
+        );
+        let _ = manager.register_font("Noto Sans SC", &fonts.noto_sans_sc_regular);
+    }
+    let ui_families = FontFamilyList::new([
+        FontFamily::named("Inter"),
+        FontFamily::named("Noto Sans SC"),
+    ]);
     let mono_families = FontFamilyList::new([
         FontFamily::named("JetBrains Mono"),
-        FontFamily::named("SimSun"),
+        FontFamily::named("Noto Sans SC"),
     ]);
     manager.set_default_family(FontRole::Ui, ui_families.clone());
     manager.set_default_family(FontRole::Body, ui_families.clone());

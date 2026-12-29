@@ -7,17 +7,18 @@
   <title>EUI Studio — Web 验收</title>
   <link data-trunk rel="rust" data-bin="eui_studio" data-wasm-opt="0">
   <style>
-    html, body, canvas { width: 100%; height: 100%; margin: 0; display: block; overflow: hidden; background: #101d29; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #101d29; }
+    /* winit writes inline canvas sizes; CSS owns the responsive viewport extent. */
+    canvas { position: fixed; inset: 0; display: block; width: 100% !important; height: 100% !important; outline: none; }
     #workbench-startup-status { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; color: #e7e3de; font: 16px system-ui; pointer-events: none; gap: 8px; }
     #workbench-startup-status[data-stage="ready"] { display: none; }
-    #workbench-startup-error { color: #ffada4; font-size: 13px; max-width: 720px; white-space: pre-wrap; }
+    #workbench-startup-error { color: #ffada4; font-size: 13px; max-width: 720px; white-space: pre-wrap; margin: 0; }
   </style>
 </head>
 <body>
   <div id="workbench-startup-status" role="status">
     <strong>EUI Studio</strong>
     <span id="workbench-startup-status-text">正在初始化 WebGPU / WebGL2…</span>
-    <span id="workbench-startup-error"></span>
   </div>
 </body>
 </html>

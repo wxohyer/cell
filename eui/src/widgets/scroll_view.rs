@@ -1250,13 +1250,19 @@ impl crate::widgets::widget::WidgetSurface for ScrollView {
             bounds = union_paint_bounds(bounds, self.viewport);
         }
         let style = &self.style.scrollbar;
-        for state in [&self.vertical_scrollbar, &self.horizontal_scrollbar] {
+        for (axis, state) in [
+            (ScrollAxis::Vertical, &self.vertical_scrollbar),
+            (ScrollAxis::Horizontal, &self.horizontal_scrollbar),
+        ] {
             if !state.is_rendered() {
                 continue;
             }
             for (rect, rounding) in [
                 (state.track, style.track_corner_radii),
-                (state.thumb, style.thumb_corner_radii),
+                (
+                    state.thumb.map(|rect| state.widened_rect(axis, rect)),
+                    style.thumb_corner_radii,
+                ),
             ] {
                 if let Some(rect) = rect {
                     bounds = union_paint_bounds(

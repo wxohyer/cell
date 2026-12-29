@@ -61,6 +61,7 @@ pub enum ScrollbarPress {
 /// Panel 和 ScrollView 复用它；取消仅清理手势，不丢弃布局几何。
 #[derive(Clone, Copy, Debug)]
 pub struct ScrollbarState {
+    pub axis: ScrollAxis,
     pub track: Option<Rect>,
     pub thumb: Option<Rect>,
     /// 指针是否位于所属滚动容器内。
@@ -84,6 +85,7 @@ impl Default for ScrollbarState {
 impl ScrollbarState {
     pub fn new() -> Self {
         Self {
+            axis: ScrollAxis::Vertical,
             track: None,
             thumb: None,
             container_hovered: false,
@@ -146,7 +148,8 @@ impl ScrollbarState {
         };
         let thumb_start = axis.start(track) + thumb_range * fraction.clamp(0.0, 1.0);
         let thumb = axis.thumb_rect(track, thumb_start, thumb_extent);
-        let changed = self.track != Some(track) || self.thumb != Some(thumb);
+        let changed = self.axis != axis || self.track != Some(track) || self.thumb != Some(thumb);
+        self.axis = axis;
         self.track = Some(track);
         self.thumb = Some(thumb);
         changed
@@ -166,9 +169,14 @@ impl ScrollbarState {
     }
 
     /// 按已排列轨道和滑块更新悬停，返回视觉状态是否变化。
+    /// 返回包含悬停加宽后的当前滑块矩形，用于一致的绘制裁剪与指针命中。
+    pub fn effective_thumb(&self) -> Option<Rect> {
+        self.thumb.map(|thumb| self.widened_rect(self.axis, thumb))
+    }
+
     pub fn update_hover(&mut self, position: Vec2) -> bool {
         let hovered = self
-            .thumb
+            .effective_thumb()
             .map(|thumb| rect_contains(thumb, position))
             .unwrap_or(false);
         let changed = hovered != self.thumb_hovered;
@@ -261,16 +269,21 @@ impl ScrollbarState {
     /// 可见滚动条外观是否应优先于其下方绘制的可滚动后代命中。
     pub fn captures_pointer_at(&self, position: Vec2) -> bool {
         self.is_visible()
-            && self
+            && (self
                 .track
                 .map(|track| rect_contains(track, position))
                 .unwrap_or(false)
+                || self
+                    .effective_thumb()
+                    .map(|thumb| rect_contains(thumb, position))
+                    .unwrap_or(false))
     }
 
     /// 开始滑块拖动，或返回点击轨道对应的归一化目标位置。
     pub fn pointer_down(&mut self, axis: ScrollAxis, position: Vec2) -> Option<ScrollbarPress> {
         let (track, thumb) = (self.track?, self.thumb?);
-        if rect_contains(thumb, position) {
+        let hit_thumb = self.widened_rect(axis, thumb);
+        if rect_contains(hit_thumb, position) {
             self.thumb_pressed = true;
             self.thumb_hovered = true;
             self.thumb_drag_anchor = axis.coordinate(position) - axis.start(thumb);
@@ -381,6 +394,7 @@ mod tests {
         let track = Rect::from_min_max(math::Vec2::ZERO, math::Vec2::new(10.0, 100.0));
         let thumb = Rect::from_min_max(math::Vec2::ZERO, math::Vec2::new(10.0, 20.0));
         let mut state = ScrollbarState {
+            axis: ScrollAxis::Vertical,
             track: Some(track),
             thumb: Some(thumb),
             container_hovered: false,
@@ -571,6 +585,12 @@ mod tests {
         let widened = state.widened_rect(ScrollAxis::Vertical, state.thumb.unwrap());
         assert!(widened.width() > state.thumb.unwrap().width());
         assert_eq!(widened.max.x, state.thumb.unwrap().max.x);
+        // Widened inner edge stays hovered and captures pointer without flicker
+        let widened_edge = Vec2::new(widened.min.x + 0.5, 10.0);
+        assert!(!rect_contains(state.thumb.unwrap(), widened_edge));
+        assert!(state.captures_pointer_at(widened_edge));
+        assert!(!state.update_hover(widened_edge));
+        assert!(state.thumb_hovered);
 
         // Leave container -> fades out to exact 0.0 and stops requesting frames
         state.update_hover(Vec2::new(10.0, 10.0));

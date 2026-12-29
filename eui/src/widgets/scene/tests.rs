@@ -3313,3 +3313,39 @@ fn window_blur_dispatches_leave_and_clears_hover_path() {
         "hover_path must be cleared on window blur"
     );
 }
+
+#[test]
+fn window_blur_cancels_active_pointer_capture() {
+    let mut slider = crate::widgets::Slider::new(0.0, 100.0);
+    slider.set_default_value(Some(50.0));
+    let mut scene = UiScene::new(slider);
+    let size = Vec2::new(200.0, 48.0);
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: Vec2::new(100.0, 24.0),
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            window_focused: Some(true),
+            ..UiInput::default()
+        },
+    );
+    assert!(scene.pointer_router.capture.is_some());
+
+    // Losing window focus must cancel active pointer capture so non-focusable drags never stick.
+    scene.update(
+        size,
+        UiInput {
+            pointer: None,
+            window_focused: Some(false),
+            ..UiInput::default()
+        },
+    );
+    assert!(
+        scene.pointer_router.capture.is_none(),
+        "pointer capture must be cancelled on window blur"
+    );
+}

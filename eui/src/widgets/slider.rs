@@ -1436,6 +1436,7 @@ impl Widget for Slider {
                     } else {
                         0
                     };
+                    self.last_click_at = None;
                     self.active_handle = handle;
                     let mut output = WidgetUpdate::default();
                     if self.accept_handle_value(handle, default_val) {

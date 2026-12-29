@@ -782,19 +782,33 @@ impl UiScene {
                 scratch,
             );
             if !window_focused {
+                let blur_pointer = PointerState {
+                    position: self.pointer_router.last_position.unwrap_or(Vec2::ZERO),
+                    pressed: false,
+                    released: false,
+                };
+                if let Some(capture_path) = self.pointer_router.capture.take() {
+                    let button = self.pointer_router.capture_button;
+                    dispatch_pointer_event_on_path(
+                        self.root.as_mut(),
+                        blur_pointer,
+                        button,
+                        PointerEventKind::Cancel,
+                        &capture_path,
+                        input.modifiers,
+                        frame,
+                        scratch,
+                    );
+                    scratch.pointer_capture_request = None;
+                }
                 let previous_hover_path = std::mem::take(&mut self.pointer_router.hover_path);
                 if !previous_hover_path.is_empty() {
-                    let pointer = PointerState {
-                        position: self.pointer_router.last_position.unwrap_or(Vec2::ZERO),
-                        pressed: false,
-                        released: false,
-                    };
                     scratch.boundary_release_owner = None;
                     dispatch_pointer_boundary_events(
                         self.root.as_mut(),
                         &previous_hover_path,
                         &[],
-                        pointer,
+                        blur_pointer,
                         input.modifiers,
                         frame,
                         scratch,

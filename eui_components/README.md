@@ -370,7 +370,7 @@ Codex/Lucide 风格的圆角窗口轮廓：区域展开时显示完整分隔线�
 边界、splitter 和布局控制样式；`token(color.*)` / `token(metric.*)` 保留为动态来源，
 `DeclarativeUi::set_theme` 验证后原地应用字段 Patch。LogView、ActivityBar、ProjectExplorer、
 ProjectBrowser 和 SideBarHost 也注册了样式适配器；换肤保留内容与运行时显式覆盖。
-详见 [EUI 主题契约](../eui/docs/theme.md)。
+详见 [EUI 主题契约](../eui/docs/CONTRACTS.md)。
 
 Workbench 外层 Primary/Secondary Side Bar 和 Panel 使用 4 px 结构 sash：相邻区域各自由
 1 px 边框勾勒，sash 保留背景色缝隙，并在中点绘制沿拖动轴排列的三点手柄；悬停或拖动时

@@ -227,7 +227,7 @@ Slot 数据归 [cell_ui](../../ui/README.md)；本包以重导出和具体资源
 无窗口作者提交、保存和冷开不依赖真实字体或 GPU。布局/字形仅是运行派生结果。
 
 属性发现公开数学样式、对齐、字号范围及语义标签长度，GUI 与 Agent/CLI 使用同一合同。
-[实施与验收](../../eui/docs/math-formula-implementation.md)记录 Command、冲突、Undo/Redo 和保存冷开回归。
+[实施与验收](../../eui/docs/CONTRACTS.md)记录 Command、冲突、Undo/Redo 和保存冷开回归。
 
 早期抛物线教案配方曾位于 `editor/ui/examples/parabola_lesson.rs`（历史基线 `cce021c8`，当前已删除），使用正式Project Command生成带普通Pure函数、
 系数事件、受控Plot和通用函数画廊的可编辑作品；生成物目录与实际版本见

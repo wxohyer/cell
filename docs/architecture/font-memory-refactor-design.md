@@ -82,7 +82,7 @@ Widget 测量 / 文本绘制
 - 现有 TextInput 已按 grapheme 导航／删除，光标、选区和 IME 位置共用 TextGeometry。
   这不等于完整复杂文字 shaping。
 
-保留合同见 [字体文档](../../eui/docs/fonts.md)、[文本编辑](../../eui/docs/text-editing.md)、
+保留合同见 [字体文档](../../eui/docs/CONTRACTS.md)、[文本编辑](../../eui/docs/CONTRACTS.md)、
 [共享 Host](../../eui_winit/README.md) 和 [输入与作品权威](architecture-contract.md)。
 
 ### 2.3 历史数值与当前未知项
@@ -102,7 +102,7 @@ Widget 测量 / 文本绘制
 
 ### 2.4 需修正文档的位置
 
-`eui/docs/fonts.md:20` 的“保存已解析 face”与现有轻量目录不符；`:21` 对 FontAtlas 职责的
+`eui/docs/CONTRACTS.md:20` 的“保存已解析 face”与现有轻量目录不符；`:21` 对 FontAtlas 职责的
 描述遗漏其布局与 LRU；`:134` 把 grapheme 统列未实现，与已有编辑几何不符。
 实现阶段同步这些现状与新合同；旧性能计划保留历史基线说明，不改写成当前事实。
 

@@ -5,7 +5,7 @@
 
 本文定义 Slot、尺寸、百分比、对齐、AnchorPanel、OverlayPanel、输入和作者文档的目标契约。
 [实施方案](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/eui-layout-implementation-plan.md)负责阶段、改动入口、验收与回退。
-本文中的 Rust/XML 用于表达契约；当前公开 API 见 [Slot 布局接口](../../eui/docs/slot-layout.md)。
+本文中的 Rust/XML 用于表达契约；当前公开 API 见 [Slot 布局接口](../../eui/docs/CONTRACTS.md)。
 本文取代实施方案中同主题的早期概述，作为详细规则来源；实现范围和验证结果由实施方案记录。
 
 ## 1. 目标与架构边界
@@ -53,7 +53,7 @@ Rust 构造使用相同值类型和校验构造器；图中的校验不是强制
 | [命中路由](../../eui/src/widgets/scene/routing.rs)先检查父可命中及 bounds，未命中孩子则返回父 | 不能用 hit_test_visible=false 实现透明工具层；必须区分自身与子项命中 |
 | [Canvas](../../eui/src/layout/canvas.rs)是单内容平移缩放工作区 | AnchorPanel 是新布局容器，不能替换现有 Canvas 职责 |
 | [Panel](../../eui/src/layout/panel/widget.rs)是纵向滚动布局 | 作者旧 Panel 的绝对定位必须显式转换，不能改全局同名容器 |
-| [OverlayManager](../../eui/docs/layer-management.md)已统一 Portal、排序与焦点 | 新增局部叠放不能维护第二份全局浮层列表 |
+| [OverlayManager](../../eui/docs/CONTRACTS.md)已统一 Portal、排序与焦点 | 新增局部叠放不能维护第二份全局浮层列表 |
 | [UiNode 与 layout_node](../../editor/ui/src/lib.rs)有独立 position/size 和近似算法 | 新布局只保存一个权威来源，作者几何改为正式 EUI 结果 |
 | [validate_commit](../../editor/ui/src/project_adapter.rs)只 parse XML/CSS | 提交和重开都要校验 child policy、单位与 Slot 组合 |
 | [声明式工厂](../../eui/src/declarative/builder/registry/mod.rs)已有 Descriptor/child policy | 扩展现有注册表，不另建编辑器私有 Palette/schema |

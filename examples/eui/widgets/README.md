@@ -11,7 +11,7 @@
 cargo run --locked -p widgets
 ```
 
-本包显式启用 `eui/all-widgets`。库消费者按[控件按需编译](../../../eui/docs/widget-features.md)
+本包显式启用 `eui/all-widgets`。库消费者按[控件按需编译](../../../eui/docs/CONTRACTS.md)
 选择实际需要的 feature；示例通过不代表 EUI 默认包包含可选控件。
 
 ## 覆盖范围
@@ -25,7 +25,7 @@ cargo run --locked -p widgets
 | 反馈与只读展示 | Message 队列、按 key 将 Loading 更新为成功、只读 ProjectExplorer |
 
 从[实际 XML](ui/widgets_demo.eui.xml)和[CSS](ui/widgets_demo.eui.css)复制可运行片段；其余标签、
-参数与事件以[控件总表](../../../eui/docs/component-catalog.md)和[组件用法](../../../eui/docs/components.md)为准。
+参数与事件以[控件总表](../../../eui/docs/CONTRACTS.md)和[组件用法](../../../eui/docs/CONTRACTS.md)为准。
 布局语法另见[布局示例](../layout/README.md)，完整视觉场景见 [UI Showcase](../ui_showcase/README.md)。
 
 ## 绑定与命令

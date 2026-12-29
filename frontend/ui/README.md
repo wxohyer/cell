@@ -135,7 +135,7 @@ cargo check --locked -p ui_editor_frontend --target wasm32-unknown-unknown
 编译、单测和实际 Native/Web 验收分别记录。
 边界见[统一契约](../../docs/architecture/architecture-contract.md)，
 字段/格式见[作者领域](../../editor/ui/README.md)，
-公式见[MathFormula](../../eui/docs/math-formula-implementation.md)，
+公式见[MathFormula](../../eui/docs/CONTRACTS.md)，
 局部同步见[P1 记录](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/large-document-p1-progress.md)，
 验证入口见[矩阵](../../docs/development/build-and-test.md#验证矩阵)。
 
@@ -264,7 +264,7 @@ UI 工具箱提供“数学公式”（`MathFormula`）。Inspector 的“公式
 已发出请求继续由原 dispatch receipt 消费，不由面板补偿或丢弃。
 
 源码使用节点 text，数学样式/字号/颜色沿现有属性发现与样式规则。
-支持范围和验收见 [MathFormula](../../eui/docs/math-formula-implementation.md)。
+支持范围和验收见 [MathFormula](../../eui/docs/CONTRACTS.md)。
 
 ## P1 小回执与属性投影
 

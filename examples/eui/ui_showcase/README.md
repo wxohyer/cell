@@ -78,7 +78,7 @@ Top／Bottom／Start／End；旁边三个小样供对照。配置修改经同一
 第三张卡可真实开启／关闭活动高光、切换全局“减少动态效果”；初始高光关闭。
 显式 Active 在 100% 仍保持高光，关闭后停止持续动画；减少动态效果使用共享主题偏好。
 百分比、状态、事件计数和减少动态偏好在主题、密度与窗口尺寸变化后保留。
-接口、语法和兼容范围见 [Progress 合同](../../../eui/docs/progress.md)。
+接口、语法和兼容范围见 [Progress 合同](../../../eui/docs/CONTRACTS.md)。
 编译、测试、Native/Web 实际交互与视觉效果分别验收，本页入口不代表这些门禁已经通过。
 
 ## Button
@@ -90,7 +90,7 @@ Top／Bottom／Start／End；旁边三个小样供对照。配置修改经同一
 点击 `button-demo-loading` 的“开始任务”进入真实 loading，1.5 秒后恢复；旁边读数分别记录启动
 和完成次数，loading 期间重复激活不会增加次数。静态 Loading、Disabled 和两行 block 同页展示。
 Tab 切换焦点，Enter / Space 激活，Escape 取消按压。Overview 的禁用预览同样设置真实禁用属性。
-接口、兼容边界与验证范围见 [Button 合同](../../../eui/docs/button.md)。
+接口、兼容边界与验证范围见 [Button 合同](../../../eui/docs/CONTRACTS.md)。
 
 ## Checkbox
 
@@ -98,7 +98,7 @@ Tab 切换焦点，Enter / Space 激活，Escape 取消按压。Overview 的禁�
 共享布尔绑定、外部选中／禁用控制，以及全选、半选、横纵排列、整组禁用。
 示例 ID 为 `checkbox-demo-*`。两组布局共享三个选项值，主框 checked／indeterminate
 由同一批选项派生；不维护另一套选择状态。Tab 聚焦，Space 松开切换一次，Enter 不切换。
-对应接口和范围见[Checkbox 合同](../../../eui/docs/checkbox.md)。
+对应接口和范围见[Checkbox 合同](../../../eui/docs/CONTRACTS.md)。
 
 ## Switch
 
@@ -160,7 +160,7 @@ lazy 舞台拖动时只更新候选线与候选读数，面板内容在松手后
 `Data Entry` 页首卡片展示单日期输入、显式确认、DD/MM/YYYY 双向绑定、日期范围、只读输入、
 禁用、空值与 24/32/40px 尺寸。示例 ID 为 `date-demo-*`。文本输入 Enter 确认，点击年月快速
 导航，Escape 取消；确认模式的下方读数只在确认后更新。接口与独立验收范围见
-[DatePicker 合同](../../../eui/docs/date-picker.md)。
+[DatePicker 合同](../../../eui/docs/CONTRACTS.md)。
 
 ## TextInput
 
@@ -172,7 +172,7 @@ lazy 舞台拖动时只更新候选线与候选读数，面板内容在松手后
 保持原输入焦点、选区与 IME 预编辑，再修改同一个输入对象；键盘 Tab 仍遵循真实焦点导航。
 “宿主赋超上限值”显示完整权威值，
 不会伪造用户事件。顶栏切换真实主题与密度，示例 CSS 只指定宽度，不绘制假的交互状态。
-接口与独立验收边界见[TextInput 合同](../../../eui/docs/text-input.md)。
+接口与独立验收边界见[TextInput 合同](../../../eui/docs/CONTRACTS.md)。
 
 ## InputNumber
 
@@ -195,7 +195,7 @@ lazy 舞台拖动时只更新候选线与候选读数，面板内容在松手后
 示例 ID 统一使用 `slider-demo-*`；`slider-demo-bound` 与 `slider-demo-input` 共享
 `demo.slider-value`，`slider-demo-range` 与文本读数共享 `demo.slider-range`（`UiValue::Range`）。
 区间读数只是展示格式，真实绑定事件保持 typed 数值对。接口、兼容边界与验收项见
-[Slider 合同](../../../eui/docs/slider.md)。本段描述演示入口，不替代 Native/Web 实际验收。
+[Slider 合同](../../../eui/docs/CONTRACTS.md)。本段描述演示入口，不替代 Native/Web 实际验收。
 
 ## ColorPicker
 
@@ -205,7 +205,7 @@ HEX／RGB／HSB 输入、透明度、清除、三档触发器尺寸、分组预�
 `color-demo-bound` 与 `color-demo-inline` 共享 `demo.color-value`；渐变触发器与文本读数
 共享 `demo.color-gradient`，值通过规范化 CSS 文本传递。
 
-接口、颜色精度、兼容边界和独立验证口径见 [ColorPicker 合同](../../../eui/docs/color-picker.md)。
+接口、颜色精度、兼容边界和独立验证口径见 [ColorPicker 合同](../../../eui/docs/CONTRACTS.md)。
 演示存在不代表 Native／Web 实际验收通过，实际结果需核对对应运行证据。
 
 ## Runtime Console
@@ -250,7 +250,7 @@ Theme 重新解析声明式 CSS Token，并让根 Canvas、基础容器、组合
 图集及其 Retina 缩放；不会重新构建组件实验室。
 
 本示例显式启用 `eui/all-widgets`。页面是代表性视觉场景，不是控件或工厂标签盘点；
-当前正式标签与 feature 见 [控件总表](../../../eui/docs/component-catalog.md)。
+当前正式标签与 feature 见 [控件总表](../../../eui/docs/CONTRACTS.md)。
 
 Navigation 页包含声明式 `Breadcrumb`：单级默认路径、祖先激活、整体禁用、空路径和
 230 px 窄容器中的长路径；长路径还包含重复标签与禁用祖先。点击可用祖先或使用键盘
@@ -283,7 +283,7 @@ cargo bench --locked -p ui_showcase --bench showcase
 
 常规渲染应保持一个 GPU batch/draw call；CPU paint range 数只用于验证 painter order，
 不应再直接转化为 draw call。完整口径见
-[EUI 性能架构](../../../eui/docs/performance.md)和
+[EUI 性能架构](../../../eui/docs/OPTIMIZATIONS.md)和
 [性能基准测试](../../../docs/development/debugging-and-performance.md#性能基准)。
 
 ## 图标资源验证页
@@ -333,7 +333,7 @@ GPU 诊断来自真实宿主帧统计，显示累计矢量准备次数、累计�
 独立 Slot 分类提供 AnchorPanel / OverlayPanel 舞台（`UI_SHOWCASE_PAGE=slot-layout`）：父级 Slot 提供全部宽度与固定高度，
 右上工具保持 16px 角落偏移，底部工具使用 50% 内容宽度。工具层空白点击更新场景状态，
 工具自身点击独立命中。两种窗口尺寸的实际 bounds 有回归覆盖。
-完整尺寸、主题 Slot 及兼容规则见 [EUI Slot 布局](../../../eui/docs/slot-layout.md)。
+完整尺寸、主题 Slot 及兼容规则见 [EUI Slot 布局](../../../eui/docs/CONTRACTS.md)。
 
 ## CPU 全页性能走查
 
@@ -370,12 +370,12 @@ UI_SHOWCASE_PAGE=formulas cargo run --locked -p ui_showcase
 该页仅演示公式显示和应用视图状态，不修改项目作品。
 
 当前支持有界 LaTeX 数学子集，输入不包含外层 `$...$` 或完整 document；能力与限制见
-[MathFormula 设计](../../../eui/docs/math-formula-design.md)。Native 编译、实际窗口操作、
+[MathFormula 设计](../../../eui/docs/CONTRACTS.md)。Native 编译、实际窗口操作、
 wasm 编译与实际浏览器显示分别验收，不以任一项代替其余验证。
 
 数学公式视觉版增加28px上下标基准行，便于直接比较普通基底、括号、同时上下标和斜体f。
 默认变量为数学斜体，数字/运算符保持直立；代码与Chrome参考见
-[视觉优化记录](../../../eui/docs/math-formula-visual-tuning.md)。
+[视觉优化记录](../../../eui/docs/CONTRACTS.md)。
 
 内容区由 `AnchorPanel` 和百分比 `SizeBox` 将 Dock 分配的完整视口交给 TabView，
 避免自动滚动 Panel 把当前页的自然宽度扩大为整个页面宽度。MathFormula 保留自然尺寸，
@@ -413,7 +413,7 @@ Data Entry 的 `time-picker-demo-*` 提供真实单值时间控件矩阵：默�
 验收时分别记录选列未提交、确定/合法 Enter 一次提交、Escape/外部取消、非法输入纠正、
 Clear 完整点击保焦，以及视口边缘面板与独立列滚动。编译/单元测试不替代 Native/Web、
 中文 IME、真实剪贴板和本地此刻时间核验。接口与旧格式输出变更见
-[TimePicker 合同](../../../eui/docs/time-picker.md)。
+[TimePicker 合同](../../../eui/docs/CONTRACTS.md)。
 
 TimePicker 的默认包回归与作者 Session 回归是两个门：后者显式运行
 `cargo test --locked -p ui_editor --features memory-first-authoring,time-picker --lib`，
@@ -424,24 +424,24 @@ TimePicker 的默认包回归与作者 Session 回归是两个门：后者显式
 Data Entry 页的 `radio-demo-card` 使用正式 RadioGroup 工厂和双向值绑定，提供横纵共享值、
 禁用选项、outline/solid、按钮三尺寸与 block。独立 RadioButton 保留 Checked 布尔绑定。
 方向键在组内循环并跳过禁用项；重复选择不产生业务变化，主题切换保留选择。
-合同与独立验证入口见 [Radio](../../../eui/docs/radio.md)。
+合同与独立验证入口见 [Radio](../../../eui/docs/CONTRACTS.md)。
 
 ## Tooltip 验证卡
 
 Feedback & Overlay 页尾新增正式 Tooltip：默认 hover/focus、仅 focus、click、空内容、
 disabled、十二位置、箭头与长文本，以及宿主显隐／清空内容。提示不抢焦点或阻断子按钮。
-接口、专用提示兼容边界与验收口径见 [Tooltip](../../../eui/docs/tooltip.md)。
+接口、专用提示兼容边界与验收口径见 [Tooltip](../../../eui/docs/CONTRACTS.md)。
 
 ## Descriptions 验证卡
 
 Data Display 页尾提供可选 Descriptions：边框、横纵、冒号和三尺寸切换，rich content 与
 Extra 真实按钮、span/filled、空列表、窄宽容器响应式。搜索 `descriptions` 或“描述列表”，
 Native 也可设置 `UI_SHOWCASE_PAGE=descriptions`。按钮只更新演示状态，不执行作品编辑。
-合同与 feature 边界见 [Descriptions](../../../eui/docs/descriptions.md)。
+合同与 feature 边界见 [Descriptions](../../../eui/docs/CONTRACTS.md)。
 
 ## ContextMenu
 
 Navigation 的 Rust 示例增加分组/分隔、shortcut、danger、checkbox/radio和级联。
 网格/排序由示例Host接收StableId后回投，菜单不会伪造业务设置成功；主题继承由稀疏
 StylePatch保留。菜单显式打开和周期重排使用不同API。
-菜单接口与验证边界见 [ContextMenu](../../../eui/docs/context-menu.md)。
+菜单接口与验证边界见 [ContextMenu](../../../eui/docs/CONTRACTS.md)。

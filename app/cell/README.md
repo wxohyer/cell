@@ -43,13 +43,13 @@ cargo build --locked -p cell --release --features all-widgets
 ```
 
 macOS 打包同样可使用 `--widget-features color-picker,math-formula`，省略时保持精简；
-打包器在 `cell-dev-build.json` 记录规范化后的请求，详见[按需编译与打包](../../eui/docs/widget-features.md)。
+打包器在 `cell-dev-build.json` 记录规范化后的请求，详见[按需编译与打包](../../eui/docs/CONTRACTS.md)。
 
 这些 feature 沿 `cell → cell_player / cell_ui_eui → eui` 转发；关闭时相关 Widget、
 工厂与注册入口不编译，不用隐藏控件或链接器裁剪冒充条件编译。
 缺失控件在项目 UI 准备阶段报出所需 feature，不能用空白占位继续运行。
 打包时选择的能力必须覆盖课件实际使用的控件，详见
-[EUI 条件编译合同](../../eui/docs/widget-features.md)。
+[EUI 条件编译合同](../../eui/docs/CONTRACTS.md)。
 
 同源码、同 Release 配方的实际大小、启动和内存对比见
 [精简与全量 Release 对比（2026-10-29）](https://github.com/wxohyer/cell/blob/92fdd4a8417a2a6cf4fa816f6df1a68f6a500772/docs/development/cell-release-feature-comparison-2026-10-29.md)。

@@ -1051,6 +1051,25 @@ impl TextInput {
             self.close_context_menu();
         }
         if let UiEventKind::Pointer(pointer) = &event.kind {
+            let inside = rect_contains(self.geometry.field_bounds, pointer.position);
+            let active_hover = inside
+                && !matches!(
+                    pointer.kind,
+                    PointerEventKind::Leave | PointerEventKind::Cancel
+                );
+            if !self.model.enabled {
+                if active_hover {
+                    ctx.set_cursor_icon(crate::CursorIcon::NotAllowed);
+                } else {
+                    ctx.set_cursor_icon(crate::CursorIcon::Default);
+                }
+            } else if active_hover && self.decoration_at(pointer.position).is_none() {
+                ctx.set_cursor_icon(crate::CursorIcon::Text);
+            } else if active_hover {
+                ctx.set_cursor_icon(crate::CursorIcon::Pointer);
+            } else {
+                ctx.set_cursor_icon(crate::CursorIcon::Default);
+            }
             if pointer.button == super::super::PointerButton::Secondary {
                 if pointer.kind == PointerEventKind::Down
                     && self.model.enabled

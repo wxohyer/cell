@@ -968,16 +968,14 @@ impl SegmentedControl {
             return;
         }
         let target = self.item_at(p.position).filter(|id| self.item_enabled(*id));
-        ctx.set_cursor_icon(
-            if self.enabled
-                && target.is_some()
-                && !matches!(p.kind, PointerEventKind::Cancel | PointerEventKind::Leave)
-            {
-                crate::CursorIcon::Pointer
-            } else {
-                crate::CursorIcon::Default
-            },
-        );
+        let active_pointer = !matches!(p.kind, PointerEventKind::Cancel | PointerEventKind::Leave);
+        ctx.set_cursor_icon(if active_pointer && !self.enabled {
+            crate::CursorIcon::NotAllowed
+        } else if active_pointer && target.is_some() {
+            crate::CursorIcon::Pointer
+        } else {
+            crate::CursorIcon::Default
+        });
         if !self.enabled {
             self.retire_press();
             ctx.release_pointer();

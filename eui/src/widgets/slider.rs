@@ -1240,6 +1240,14 @@ impl Widget for Slider {
             return;
         }
         if !self.enabled {
+            if let E::Pointer(p) = &event.kind {
+                let active_pointer = !matches!(p.kind, P::Leave | P::Cancel);
+                ctx.set_cursor_icon(if active_pointer {
+                    crate::CursorIcon::NotAllowed
+                } else {
+                    crate::CursorIcon::Default
+                });
+            }
             return;
         }
         if let E::FocusNavigation(direction) = &event.kind {
@@ -1342,8 +1350,14 @@ impl Widget for Slider {
             ctx.apply_widget_update(output);
             if self.dragging {
                 ctx.set_cursor_icon(crate::CursorIcon::Grabbing);
-            } else if matches!(&event.kind,E::Pointer(p) if p.kind==P::Up) {
-                ctx.set_cursor_icon(crate::CursorIcon::Default);
+            } else if let E::Pointer(p) = &event.kind {
+                if matches!(p.kind, P::Leave | P::Cancel) {
+                    ctx.set_cursor_icon(crate::CursorIcon::Default);
+                } else if self.hovered {
+                    ctx.set_cursor_icon(crate::CursorIcon::Grab);
+                } else {
+                    ctx.set_cursor_icon(crate::CursorIcon::Default);
+                }
             }
         }
     }

@@ -594,6 +594,7 @@ impl Widget for Panel {
         }
 
         let can_cache = !self.layout_dirty
+            && !crate::layout::layout_request_affects_subtree(self.id)
             && !self
                 .children
                 .iter()
@@ -648,6 +649,7 @@ impl Widget for Panel {
             && self.bounds.min == origin
             && self.bounds.size() == max_size
             && (max_size.x > 0.0 || max_size.y > 0.0)
+            && !crate::layout::layout_request_affects_subtree(self.id)
             && !self
                 .children
                 .iter()
@@ -655,6 +657,7 @@ impl Widget for Panel {
         {
             return;
         }
+        *self.measure_cache.borrow_mut() = [None, None];
         self.in_layout = true;
         self.style.normalize_layout_metrics();
         let scrollbar_space = self.style.scrollbar.padding + self.style.scrollbar.thickness;
@@ -962,6 +965,14 @@ impl Widget for Panel {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        if self.layout_dirty
+            || self
+                .children
+                .iter()
+                .any(|child| crate::widgets::widget::tree_invalidation(child.as_ref()).needs_layout())
+        {
+            *self.measure_cache.borrow_mut() = [None, None];
+        }
         self.layout_dirty = false;
         for child in &mut self.children {
             child.mark_clean();

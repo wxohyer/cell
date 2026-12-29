@@ -3010,6 +3010,7 @@ impl EuiApplication for EuiStudio {
                         let t = phase_frame as f32 / 60.0;
                         let pos = Vec2::new(base.x + t * 220.0, base.y);
                         if phase_frame == 0 {
+                            events.push(eui_winit::PerfAutoplayEvent::cursor_move(base));
                             events.push(eui_winit::PerfAutoplayEvent::left_down(base));
                         }
                         events.push(eui_winit::PerfAutoplayEvent::cursor_move(pos));
@@ -3166,7 +3167,8 @@ impl EuiApplication for EuiStudio {
     }
 
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
-        let mut changed = self.declarative.capture_bindings(&frame);
+        let bindings_captured = self.declarative.capture_bindings(&frame);
+        let mut changed = false;
         let theme_seg_id = self.declarative.output().id("theme-selector");
         let motion_seg_id = self.declarative.output().id("motion-selector");
         let density_seg_id = self.declarative.output().id("density-selector");
@@ -3703,8 +3705,8 @@ impl EuiApplication for EuiStudio {
             }
         }
 
-        let (base, mut overlay, mut mesh_changed) = if changed {
-            let mut ui_dirty = false;
+        let (base, mut overlay, mut mesh_changed) = if bindings_captured || changed {
+            let mut ui_dirty = changed;
             ui_dirty |= self.sync_search_query(false);
             ui_dirty |= self.sync_checkbox_group_visual();
             // 检查 Plot 二次函数参数滑块与图层开关是否变化

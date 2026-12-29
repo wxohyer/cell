@@ -243,12 +243,13 @@ impl FontAtlas {
     /// 未命中则丢弃局部输出：扩容可能重归一化全部缓存 UV，
     /// 必须先完成普通批处理，才能返回任何可绘制结果。
     pub(super) fn cached_measured_output<O: MeasuredPaintOutput>(
-        &self,
+        &mut self,
         measured: &MeasuredText,
         mut output: O,
     ) -> Result<Option<Vec<O::Value>>, FontLoadError> {
         self.validate_measured_stamp(measured)?;
         let dimensions = (self.width, self.height);
+        let current_frame = self.frame_index;
         if let Some(values) = self.measurement.with_paint_projection(
             measured,
             self.paint_qualification(measured),
@@ -268,6 +269,13 @@ impl FontAtlas {
                 Ok(values)
             },
         )? {
+            for glyph in &measured.glyphs {
+                if glyph.paint_rect.is_some()
+                    && let Some(info) = self.glyphs.get_mut(&glyph.key)
+                {
+                    info.last_used_frame = current_frame;
+                }
+            }
             return Ok(Some(values));
         }
         let mut values = Vec::new();
@@ -280,12 +288,13 @@ impl FontAtlas {
             };
             let expected = self.measured_glyph_dimensions(rect)?;
             self.validate_glyph_source(&glyph.key)?;
-            let Some(info) = self.glyphs.get(&glyph.key) else {
+            let Some(info) = self.glyphs.get_mut(&glyph.key) else {
                 return Ok(None);
             };
             if info.size != Vec2::new(expected.0 as f32, expected.1 as f32) {
                 return Err(FontLoadError::AtlasDimensions);
             }
+            info.last_used_frame = current_frame;
             if info.size.x != 0.0 && info.size.y != 0.0 {
                 values.push(output.make::<false>(glyph, rect, info));
             }
@@ -530,6 +539,12 @@ impl FontAtlas {
             last_validated = Some(identity);
         }
         if layout.version.content_epoch == self.texture_version().content_epoch {
+            let current_frame = self.frame_index;
+            for glyph in &layout.glyphs {
+                if let Some(info) = self.glyphs.get_mut(&glyph.key) {
+                    info.last_used_frame = current_frame;
+                }
+            }
             let (w, h) = layout.version.dimensions;
             let size = Vec2::new(w as f32, h as f32);
             return Ok(consume(LayoutPixelUvView::SameEpoch {

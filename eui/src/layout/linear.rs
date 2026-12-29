@@ -420,6 +420,7 @@ impl LinearPanel {
         let child = self.children.pop();
         if let Some(child) = &child {
             self.slots.remove(&child.id());
+            self.discard_layout_plan();
         }
         self.dirty |= child.is_some();
         child
@@ -548,6 +549,7 @@ impl LinearPanel {
         let can_cache = !self.dirty
             && !self.membership_dirty
             && self.last_error.is_none()
+            && !crate::layout::layout_request_affects_subtree(self.id)
             && !self
                 .children
                 .iter()
@@ -662,6 +664,7 @@ impl LinearPanel {
     }
 
     fn discard_layout_plan(&self) {
+        *self.measure_cache.borrow_mut() = [None, None];
         MEASURED_PLANS.with(|cache| {
             if let Some(plans) = cache.borrow_mut().as_mut() {
                 plans.remove(&self.id);
@@ -831,6 +834,7 @@ impl LinearPanel {
             && self.last_error.is_none()
             && self.bounds == rect
             && (rect.width() > 0.0 || rect.height() > 0.0)
+            && !crate::layout::layout_request_affects_subtree(self.id)
             && !self
                 .children
                 .iter()
@@ -838,6 +842,7 @@ impl LinearPanel {
         {
             return Ok(());
         }
+        *self.measure_cache.borrow_mut() = [None, None];
         self.sync_slots();
         let content = self.padding_insets().inset_rect(rect)?;
         if !self.uses_slots() {
@@ -953,6 +958,7 @@ impl LinearPanel {
     }
 
     fn legacy_layout(&mut self, origin: Vec2, max_size: Vec2) {
+        *self.measure_cache.borrow_mut() = [None, None];
         let max_size = metrics::size(max_size);
         // 先扣除内边距，再从内容起点沿主轴移动布局游标。
         let content_origin = Vec2::new(origin.x + self.padding.x, origin.y + self.padding.y);
@@ -1094,6 +1100,15 @@ impl LinearPanel {
 
     /// 清理本容器与子节点失效状态，布局/绘制时序由 Scene 统一驱动。
     pub(crate) fn mark_clean(&mut self) {
+        if self.dirty
+            || self.membership_dirty
+            || self
+                .children
+                .iter()
+                .any(|child| crate::widgets::widget::tree_invalidation(child.as_ref()).needs_layout())
+        {
+            *self.measure_cache.borrow_mut() = [None, None];
+        }
         self.dirty = false;
         for child in &mut self.children {
             child.mark_clean();

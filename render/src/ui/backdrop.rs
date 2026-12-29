@@ -21,6 +21,8 @@ pub(super) struct BackdropRenderer {
     layout: BindGroupLayout,
     sampler: Sampler,
     pipeline: RenderPipeline,
+    pipeline_depth: RenderPipeline,
+    cached_slots: Vec<Option<([u64; 4], Buffer, BindGroup)>>,
 }
 
 impl BackdropRenderer {
@@ -73,31 +75,44 @@ impl BackdropRenderer {
             bind_group_layouts: &[Some(screen_and_effects_layout), Some(&layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("render.ui.backdrop.pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[Some(GpuVertex::desc())],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: Default::default(),
+        let make_pipeline = |label: &'static str, depth_stencil: Option<wgpu::DepthStencilState>| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[Some(GpuVertex::desc())],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let pipeline = make_pipeline("render.ui.backdrop.pipeline", None);
+        let pipeline_depth = make_pipeline(
+            "render.ui.backdrop.pipeline.depth",
+            Some(wgpu::DepthStencilState {
+                format: crate::ui::surface::EARLY_Z_DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
             }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        );
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("render.ui.backdrop.sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -112,11 +127,85 @@ impl BackdropRenderer {
             layout,
             sampler,
             pipeline,
+            pipeline_depth,
+            cached_slots: Vec::new(),
         }
     }
 
     pub fn pipeline(&self) -> &RenderPipeline {
         &self.pipeline
+    }
+
+    pub fn pipeline_depth(&self) -> &RenderPipeline {
+        &self.pipeline_depth
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_slot(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        slot_idx: usize,
+        uniform: &BackdropUniform,
+        tex_gens: [u64; 4],
+        src: &TextureView,
+        mip1: &TextureView,
+        mip2: &TextureView,
+        mip3: &TextureView,
+    ) {
+        if self.cached_slots.len() <= slot_idx {
+            self.cached_slots.resize_with(slot_idx + 1, || None);
+        }
+        let needs_rebuild = self.cached_slots[slot_idx]
+            .as_ref()
+            .is_none_or(|(gens, _, _)| *gens != tex_gens);
+        if needs_rebuild {
+            let buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("render.ui.backdrop.uniform"),
+                contents: bytemuck::bytes_of(uniform),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("render.ui.backdrop.bindgroup"),
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(src),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(mip1),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(mip2),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(mip3),
+                    },
+                ],
+            });
+            self.cached_slots[slot_idx] = Some((tex_gens, buf, bg));
+        } else if let Some((_, buf, _)) = &self.cached_slots[slot_idx] {
+            queue.write_buffer(buf, 0, bytemuck::bytes_of(uniform));
+        }
+    }
+
+    pub fn cached_bind_group(&self, slot_idx: usize) -> Option<&BindGroup> {
+        self.cached_slots
+            .get(slot_idx)
+            .and_then(|s| s.as_ref())
+            .map(|(_, _, bg)| bg)
     }
 
     pub fn create_bind_group(

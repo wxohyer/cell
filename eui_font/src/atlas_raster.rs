@@ -65,6 +65,14 @@ impl AtlasRasterTarget<'_> {
                     height: bottom - y,
                 });
             }
+            if p.reused_slot && p.slot_width > 0 && p.slot_height > 0 {
+                self.atlas.free_slots.push(AtlasFreeSlot {
+                    x: p.x,
+                    y: p.y,
+                    width: p.slot_width,
+                    height: p.slot_height,
+                });
+            }
         }
         self.journal.truncate(checkpoint.journal_start);
         self.atlas.cursor_x = checkpoint.cursor_x;
@@ -408,6 +416,8 @@ impl FontAtlas {
             row_start: self.row_start,
             width,
             height,
+            slot_width: width,
+            slot_height: height,
             target_width: self.width,
             target_height: self.height,
             reused_slot: false,
@@ -486,6 +496,8 @@ impl FontAtlas {
                     row_start: self.row_start,
                     width: req_w,
                     height: req_h,
+                    slot_width: slot.width,
+                    slot_height: slot.height,
                     target_width: self.width,
                     target_height: self.height,
                     reused_slot: true,
@@ -543,6 +555,8 @@ impl FontAtlas {
                         row_start: self.row_start,
                         width: req_w,
                         height: req_h,
+                        slot_width: evicted.width,
+                        slot_height: evicted.height,
                         target_width: self.width,
                         target_height: self.height,
                         reused_slot: true,
@@ -631,6 +645,8 @@ impl FontAtlas {
             row_start,
             width,
             height,
+            slot_width,
+            slot_height,
             target_width,
             target_height,
             reused_slot,
@@ -690,8 +706,8 @@ impl FontAtlas {
                 size: Vec2::new(width as f32, height as f32),
                 slot_x: x,
                 slot_y: y,
-                slot_width: width,
-                slot_height: height,
+                slot_width,
+                slot_height,
                 last_used_frame: current_frame,
             },
         );

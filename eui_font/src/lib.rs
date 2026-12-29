@@ -296,6 +296,9 @@ struct GlyphPlacement {
     row_start: u32,
     width: u32,
     height: u32,
+    /// 槽位实际可容纳的宽高（复用历史槽位时保留原槽位容量，避免永久碎片化）。
+    slot_width: u32,
+    slot_height: u32,
     target_width: u32,
     target_height: u32,
     /// 为 true 时表示复用历史淘汰槽位，不推进当前 shelf 游标。

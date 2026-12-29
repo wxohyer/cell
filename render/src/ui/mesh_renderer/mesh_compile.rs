@@ -22,6 +22,17 @@ pub(super) enum CompiledEffectStep {
     Glyph { start: u32, end: u32 },
 }
 
+/// A coalesced contiguous run of `effect_steps` sharing the same render target
+/// with no `CaptureBackdrop` / `BeginFilter` / `EndFilter` barrier between them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct EffectSegment {
+    pub(super) step_range: Range<usize>,
+    pub(super) is_filter: bool,
+    /// Slice inside `opaque_indices` containing ONLY opaque inscribed quads belonging
+    /// to this `main_rt` segment (empty for filter segments or segments with no opaque quads).
+    pub(super) opaque_range: Range<u32>,
+}
+
 /// Per-frame Early-Z two-pass bucketing statistics.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EarlyZStats {
@@ -64,6 +75,7 @@ pub(crate) struct CompiledUiMesh {
     pub(super) filter_layers: Vec<cell_graphics::UiFilterLayer>,
     pub(super) backdrop_requests: Vec<cell_graphics::UiBackdropRequest>,
     pub(super) effect_steps: Vec<CompiledEffectStep>,
+    pub(super) effect_segments: Vec<EffectSegment>,
     pub(super) primitive_ranges: Vec<UiPrimitiveRange>,
     pub(super) live_index_ranges: Vec<Range<u32>>,
     pub(super) surface_instances: Vec<cell_graphics::SurfaceInstance>,
@@ -94,6 +106,7 @@ impl CompiledUiMesh {
         self.filter_layers.clear();
         self.backdrop_requests.clear();
         self.effect_steps.clear();
+        self.effect_segments.clear();
         self.primitive_ranges.clear();
         self.live_index_ranges.clear();
         self.surface_instances.clear();
@@ -126,6 +139,7 @@ impl CompiledUiMesh {
         trim(&mut self.filter_layers, 4_096);
         trim(&mut self.backdrop_requests, 4_096);
         trim(&mut self.effect_steps, 16_384);
+        trim(&mut self.effect_segments, 4_096);
         trim(&mut self.primitive_ranges, 65_536);
         trim(&mut self.live_index_ranges, 4_096);
         trim(&mut self.surface_instances, 4_096);
@@ -1098,6 +1112,8 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
         min: [f32; 2],
         max: [f32; 2],
         color: [f32; 4],
+        src_index_pos: Option<u32>,
+        src_surface_idx: Option<u32>,
     }
 
     let mut fallback_steps: Vec<CompiledPainterStep> = Vec::new();
@@ -1122,6 +1138,7 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
     };
 
     let mut opaque_records: Vec<OpaqueQuadRecord> = Vec::new();
+    let mut opaque_solid_depths: Vec<(u32, u32)> = Vec::new();
     let mut tri_orders: Vec<(u32, u32, u32, u32)> = Vec::new();
     let mut surface_orders: Vec<u32> = vec![0; out.surface_instances.len()];
     let mut border_beam_orders: Vec<u32> = vec![0; out.border_beam_instances.len()];
@@ -1151,10 +1168,13 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
                                     min: clipped_min,
                                     max: clipped_max,
                                     color,
+                                    src_index_pos: Some(cursor as u32),
+                                    src_surface_idx: None,
                                 });
                             } else {
                                 fully_clipped_opaque = fully_clipped_opaque.saturating_add(1);
                             }
+                            opaque_solid_depths.push((cursor as u32, order));
                             cursor += 6;
                             continue;
                         }
@@ -1173,6 +1193,8 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
                                 min: in_min,
                                 max: in_max,
                                 color,
+                                src_index_pos: Some(cursor as u32),
+                                src_surface_idx: None,
                             });
                             // Keep both triangles of the rounded quad in Pass 2 at the same
                             // `order` (`CompareFunction::LessEqual`) so SDF corners & AA fringe
@@ -1232,6 +1254,8 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
                             min: in_min,
                             max: in_max,
                             color,
+                            src_index_pos: None,
+                            src_surface_idx: Some(idx as u32),
                         });
                     }
                 }
@@ -1329,14 +1353,29 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
         out.glyph_depths.push(order_to_depth(order, total_orders));
     }
 
+    // Also stamp exact depth on vertices of culled opaque solid quads so segmented
+    // `main_rt` passes drawing `out.indices[start..end]` under `CompareFunction::LessEqual`
+    // never leave them at default `depth = 0.0`.
+    for (cursor, order) in opaque_solid_depths {
+        let z = order_to_depth(order, total_orders);
+        let c = cursor as usize;
+        if let Some(slice) = out.indices.get(c..c + 6) {
+            for &vi in slice {
+                if let Some(v) = out.vertices.get_mut(vi as usize) {
+                    v.depth = z;
+                }
+            }
+        }
+    }
+
     opaque_records.sort_by(|a, b| b.order.cmp(&a.order));
     out.opaque_vertices.clear();
     out.opaque_indices.clear();
+    out.effect_segments.clear();
     out.opaque_vertices.reserve(opaque_records.len() * 4);
     out.opaque_indices.reserve(opaque_records.len() * 6);
     for rec in &opaque_records {
         let z = order_to_depth(rec.order, total_orders);
-        let base = out.opaque_vertices.len() as u32;
         let mk = |pos: [f32; 2]| GpuVertex {
             position: pos,
             color: rec.color,
@@ -1352,19 +1391,174 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
         out.opaque_vertices.push(mk([rec.max[0], rec.min[1]]));
         out.opaque_vertices.push(mk([rec.max[0], rec.max[1]]));
         out.opaque_vertices.push(mk([rec.min[0], rec.max[1]]));
-        out.opaque_indices.extend_from_slice(&[
-            base,
-            base + 1,
-            base + 2,
-            base,
-            base + 2,
-            base + 3,
-        ]);
     }
 
+    if out.effect_steps.is_empty() {
+        for rec_idx in 0..opaque_records.len() {
+            let base = (rec_idx * 4) as u32;
+            out.opaque_indices.extend_from_slice(&[
+                base,
+                base + 1,
+                base + 2,
+                base,
+                base + 2,
+                base + 3,
+            ]);
+        }
+    } else {
+        // Coalesce contiguous barrier-free `effect_steps` sharing the same render target
+        // (`main_rt` vs `filter_src`), and bucket each `main_rt` segment's own opaque quads
+        // front-to-back into `out.opaque_indices` so Pass 1 never occludes pixels captured by
+        // a later `CaptureBackdrop` barrier.
+        let mut filter_depth: u32 = 0;
+        let mut seg_start: Option<usize> = None;
+        let mut seg_is_filter = false;
+        let mut seg_idx_ranges: Vec<(u32, u32)> = Vec::new();
+        let mut seg_surf_ranges: Vec<(u32, u32)> = Vec::new();
+
+        let flush_seg = |step_end: usize,
+                         seg_start: &mut Option<usize>,
+                         seg_is_filter: bool,
+                         seg_idx_ranges: &mut Vec<(u32, u32)>,
+                         seg_surf_ranges: &mut Vec<(u32, u32)>,
+                         opaque_records: &[OpaqueQuadRecord],
+                         opaque_indices: &mut Vec<u32>,
+                         effect_segments: &mut Vec<EffectSegment>| {
+            let Some(start) = seg_start.take() else {
+                seg_idx_ranges.clear();
+                seg_surf_ranges.clear();
+                return;
+            };
+            let op_start = opaque_indices.len() as u32;
+            if !seg_is_filter && (!seg_idx_ranges.is_empty() || !seg_surf_ranges.is_empty()) {
+                // `opaque_records` is already sorted front-to-back (descending `order`).
+                for (rec_idx, rec) in opaque_records.iter().enumerate() {
+                    let belongs = match (rec.src_index_pos, rec.src_surface_idx) {
+                        (Some(pos), _) => seg_idx_ranges
+                            .iter()
+                            .any(|&(s, e)| pos >= s && pos < e),
+                        (_, Some(sidx)) => seg_surf_ranges
+                            .iter()
+                            .any(|&(s, e)| sidx >= s && sidx < e),
+                        _ => false,
+                    };
+                    if belongs {
+                        let base = (rec_idx * 4) as u32;
+                        opaque_indices.extend_from_slice(&[
+                            base,
+                            base + 1,
+                            base + 2,
+                            base,
+                            base + 2,
+                            base + 3,
+                        ]);
+                    }
+                }
+            }
+            let op_end = opaque_indices.len() as u32;
+            effect_segments.push(EffectSegment {
+                step_range: start..step_end,
+                is_filter: seg_is_filter,
+                opaque_range: op_start..op_end,
+            });
+            seg_idx_ranges.clear();
+            seg_surf_ranges.clear();
+        };
+
+        for (step_idx, step) in out.effect_steps.iter().enumerate() {
+            match *step {
+                CompiledEffectStep::BeginFilter { .. } => {
+                    flush_seg(
+                        step_idx,
+                        &mut seg_start,
+                        seg_is_filter,
+                        &mut seg_idx_ranges,
+                        &mut seg_surf_ranges,
+                        &opaque_records,
+                        &mut out.opaque_indices,
+                        &mut out.effect_segments,
+                    );
+                    filter_depth = filter_depth.saturating_add(1);
+                }
+                CompiledEffectStep::EndFilter { .. } => {
+                    flush_seg(
+                        step_idx,
+                        &mut seg_start,
+                        seg_is_filter,
+                        &mut seg_idx_ranges,
+                        &mut seg_surf_ranges,
+                        &opaque_records,
+                        &mut out.opaque_indices,
+                        &mut out.effect_segments,
+                    );
+                    filter_depth = filter_depth.saturating_sub(1);
+                }
+                CompiledEffectStep::CaptureBackdrop { .. } => {
+                    flush_seg(
+                        step_idx,
+                        &mut seg_start,
+                        seg_is_filter,
+                        &mut seg_idx_ranges,
+                        &mut seg_surf_ranges,
+                        &opaque_records,
+                        &mut out.opaque_indices,
+                        &mut out.effect_segments,
+                    );
+                }
+                CompiledEffectStep::Draw { start, end }
+                | CompiledEffectStep::BackdropDraw { start, end } => {
+                    if end > start {
+                        let is_f = filter_depth > 0;
+                        if seg_start.is_none() {
+                            seg_start = Some(step_idx);
+                            seg_is_filter = is_f;
+                        }
+                        if !is_f {
+                            seg_idx_ranges.push((start, end));
+                        }
+                    }
+                }
+                CompiledEffectStep::Surface { start, end } => {
+                    if end > start {
+                        let is_f = filter_depth > 0;
+                        if seg_start.is_none() {
+                            seg_start = Some(step_idx);
+                            seg_is_filter = is_f;
+                        }
+                        if !is_f {
+                            seg_surf_ranges.push((start, end));
+                        }
+                    }
+                }
+                CompiledEffectStep::BorderBeam { start, end }
+                | CompiledEffectStep::Glyph { start, end } => {
+                    if end > start && seg_start.is_none() {
+                        seg_start = Some(step_idx);
+                        seg_is_filter = filter_depth > 0;
+                    }
+                }
+            }
+        }
+        flush_seg(
+            out.effect_steps.len(),
+            &mut seg_start,
+            seg_is_filter,
+            &mut seg_idx_ranges,
+            &mut seg_surf_ranges,
+            &opaque_records,
+            &mut out.opaque_indices,
+            &mut out.effect_segments,
+        );
+    }
+
+    let emitted_opaque_quads = if out.effect_steps.is_empty() {
+        opaque_records.len() as u32
+    } else {
+        (out.opaque_indices.len() / 6) as u32
+    };
     out.early_z_stats = EarlyZStats {
         total_orders: next_order,
-        opaque_quad_count: opaque_records.len() as u32,
+        opaque_quad_count: emitted_opaque_quads,
         transparent_index_count: out.transparent_indices.len() as u32,
         surface_count: out.surface_depths.len() as u32,
         border_beam_count: out.border_beam_depths.len() as u32,
@@ -1482,6 +1676,7 @@ mod live_region_tests {
         assert!(scratch.indices.is_empty());
         assert!(scratch.live_index_ranges.is_empty());
         assert!(scratch.effect_steps.is_empty());
+        assert!(scratch.effect_segments.is_empty());
         assert_eq!(scratch.paint_range_count, 0);
         assert_eq!(scratch.vertices.capacity(), cap_v);
         assert_eq!(scratch.indices.capacity(), cap_i);
@@ -1684,6 +1879,87 @@ mod live_region_tests {
         assert!(
             surf_pos < beam_pos,
             "Surface step must precede BorderBeam step in segmented effect_steps"
+        );
+    }
+
+    #[test]
+    fn segmented_effects_coalesce_passes_and_isolate_opaque_quads_per_segment() {
+        let mut builder = UiMeshBuilder::new();
+        // Segment 0 (before CaptureBackdrop): opaque bg rect + opaque Surface + BorderBeam
+        builder.add_rect(
+            Rect::from_min_max(Vec2::ZERO, Vec2::new(800.0, 600.0)),
+            Some(Color32::from_rgb(16, 20, 28)),
+            None,
+        );
+        let mut bg_surf = cell_graphics::SurfaceInstance::default();
+        bg_surf.rect = [200.0, 150.0, 240.0, 180.0];
+        bg_surf.fill_color = [0.2, 0.25, 0.3, 1.0];
+        bg_surf.corner_radii = [12.0; 4];
+        bg_surf.concentric_cfg[3] = 1.0;
+        builder.push_surface_instance(bg_surf, None);
+        builder.push_border_beam(cell_graphics::BorderBeamInstance::default());
+
+        // Barrier
+        builder.push_backdrop_snapshot(cell_graphics::UiBackdropRequest::new(
+            1,
+            Rect::from_min_max(Vec2::new(100.0, 100.0), Vec2::new(500.0, 400.0)),
+            16.0,
+            false,
+        ));
+
+        // Segment 1 (after CaptureBackdrop): opaque foreground modal rect + Surface
+        builder.add_rect(
+            Rect::from_min_max(Vec2::new(150.0, 120.0), Vec2::new(450.0, 360.0)),
+            Some(Color32::from_rgb(40, 48, 64)),
+            None,
+        );
+        let mut fg_surf = cell_graphics::SurfaceInstance::default();
+        fg_surf.rect = [300.0, 240.0, 120.0, 120.0];
+        fg_surf.fill_color = [0.4, 0.45, 0.5, 1.0];
+        fg_surf.corner_radii = [8.0; 4];
+        fg_surf.concentric_cfg[3] = 1.0;
+        builder.push_surface_instance(fg_surf, None);
+
+        let mut compiled = CompiledUiMesh::default();
+        compile_ui_mesh_into(&builder.finish(), &mut compiled);
+
+        assert_eq!(
+            compiled.effect_segments.len(),
+            2,
+            "barrier-free steps before and after CaptureBackdrop must coalesce into 2 segments"
+        );
+        let seg0 = &compiled.effect_segments[0];
+        let seg1 = &compiled.effect_segments[1];
+        assert!(!seg0.is_filter && !seg1.is_filter);
+        assert_eq!(
+            seg0.opaque_range.len(),
+            12,
+            "segment 0 must contain exactly 2 opaque quads (bg rect + bg surface)"
+        );
+        assert_eq!(
+            seg1.opaque_range.len(),
+            12,
+            "segment 1 must contain exactly 2 opaque quads (fg rect + fg surface)"
+        );
+        // Verify segment 0 depths are strictly greater (farther) than segment 1 depths.
+        let max_depth_seg1 = compiled.opaque_indices
+            [seg1.opaque_range.start as usize..seg1.opaque_range.end as usize]
+            .iter()
+            .map(|&vi| compiled.opaque_vertices[vi as usize].depth)
+            .fold(0.0_f32, f32::max);
+        let min_depth_seg0 = compiled.opaque_indices
+            [seg0.opaque_range.start as usize..seg0.opaque_range.end as usize]
+            .iter()
+            .map(|&vi| compiled.opaque_vertices[vi as usize].depth)
+            .fold(1.0_f32, f32::min);
+        assert!(
+            min_depth_seg0 > max_depth_seg1,
+            "segment 0 opaque quads must stay strictly behind segment 1 ({min_depth_seg0} vs {max_depth_seg1})"
+        );
+        // Also verify culled opaque solid quads received exact non-zero depth on `compiled.vertices`.
+        assert!(
+            compiled.vertices.iter().take(4).all(|v| v.depth > 0.0 && v.depth < 1.0),
+            "culled opaque solid quad vertices must have stamped depth for LessEqual segmented draws"
         );
     }
 

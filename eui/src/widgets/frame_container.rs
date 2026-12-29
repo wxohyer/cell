@@ -462,13 +462,15 @@ impl Widget for FrameContainer {
             {
                 // Pure axis-aligned flat solid rect (`mode == 0.0`) so opaque frames enter
                 // Pass 1 Early-Z directly without analytic rounded-rect SDF tessellation.
-                if let FrameBrush::Solid(fill) = self.frame.brush() {
-                    if fill.a() > 0 {
-                        renderer.draw_rect(fill_rect, Some(fill), None);
+                if fill_rect.width() > f32::EPSILON && fill_rect.height() > f32::EPSILON {
+                    if let FrameBrush::Solid(fill) = self.frame.brush() {
+                        if fill.a() > 0 {
+                            renderer.draw_rect(fill_rect, Some(fill), None);
+                        }
                     }
-                }
-                if stroke.is_some() {
-                    renderer.draw_rect(fill_rect, None, stroke);
+                    if stroke.is_some() {
+                        renderer.draw_rect(fill_rect, None, stroke);
+                    }
                 }
             } else {
             if shadow.is_some() {

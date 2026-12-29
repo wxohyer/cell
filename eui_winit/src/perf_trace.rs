@@ -142,7 +142,10 @@ impl PerfAutoplayEvent {
             },
             Self::Scroll { delta_y } => WindowEvent::MouseWheel {
                 device_id: winit::event::DeviceId::dummy(),
-                delta: MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, f64::from(delta_y))),
+                delta: MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+                    0.0,
+                    f64::from(delta_y) * scale_factor,
+                )),
                 phase: winit::event::TouchPhase::Moved,
             },
         }
@@ -374,6 +377,12 @@ pub fn record_presented_frame(
                         }
                     }
                 }
+            }
+        } else if !autoplay_enabled() && rec.phase == PerfPhase::Warmup {
+            rec.phase_frame += 1;
+            if rec.phase_frame >= WARMUP_FRAMES {
+                rec.phase_frame = 0;
+                rec.phase = PerfPhase::Sample;
             }
         }
     });

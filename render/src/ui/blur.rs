@@ -169,7 +169,11 @@ pub(super) struct EffectTexture {
     pub size: (u32, u32),
     pub format: TextureFormat,
     pub allocation: ResourceLease,
+    pub generation: u64,
 }
+
+static NEXT_EFFECT_TEXTURE_GEN: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(1);
 
 impl EffectTexture {
     pub fn ensure(
@@ -207,12 +211,15 @@ impl EffectTexture {
             view_formats: &[],
         });
         let view = texture.create_view(&TextureViewDescriptor::default());
+        let generation =
+            NEXT_EFFECT_TEXTURE_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         *slot = Some(Self {
             texture,
             view,
             size: (w, h),
             format,
             allocation,
+            generation,
         });
         Ok(true)
     }
@@ -241,6 +248,9 @@ pub(super) struct DualKawaseBlur {
     pub mip3: Option<EffectTexture>,
     /// 主 UI 分段离屏目标（仅在存在 `FilterLayer` 或 `BackdropSnapshot` 时按需分配）。
     pub main_rt: Option<EffectTexture>,
+    blit_slot: Option<(u64, Buffer, BindGroup)>,
+    pyramid_slots: Vec<[Option<(u64, Buffer, BindGroup)>; 3]>,
+    composite_slots: Vec<Option<([u64; 4], Buffer, BindGroup)>>,
 }
 
 impl DualKawaseBlur {
@@ -345,6 +355,9 @@ impl DualKawaseBlur {
             mip2: None,
             mip3: None,
             main_rt: None,
+            blit_slot: None,
+            pyramid_slots: Vec::new(),
+            composite_slots: Vec::new(),
         }
     }
 
@@ -510,6 +523,309 @@ impl DualKawaseBlur {
             ],
         });
         (buf, bg)
+    }
+
+    fn make_cached_bind_group(
+        &self,
+        device: &wgpu::Device,
+        uniform: &BlurUniform,
+        src: &TextureView,
+        m1: &TextureView,
+        m2: &TextureView,
+        m3: &TextureView,
+    ) -> (Buffer, BindGroup) {
+        let buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render.ui.blur.uniform"),
+            contents: bytemuck::bytes_of(uniform),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.ui.blur.bindgroup"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(src),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(m1),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(m2),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(m3),
+                },
+            ],
+        });
+        (buf, bg)
+    }
+
+    pub fn prepare_blit_slot(&mut self, device: &wgpu::Device) {
+        let Some(main_rt) = &self.main_rt else {
+            return;
+        };
+        if self
+            .blit_slot
+            .as_ref()
+            .is_some_and(|(g, _, _)| *g == main_rt.generation)
+        {
+            return;
+        }
+        let uniform = BlurUniform {
+            texel_params: [0.0; 4],
+            prog_params: [0.0; 4],
+            dst_rect: [0.0, 0.0, 1.0, 1.0],
+        };
+        let (buf, bg) = self.make_cached_bind_group(
+            device,
+            &uniform,
+            &main_rt.view,
+            &main_rt.view,
+            &main_rt.view,
+            &main_rt.view,
+        );
+        self.blit_slot = Some((main_rt.generation, buf, bg));
+    }
+
+    pub fn prepare_pyramid_slot(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        slot_idx: usize,
+        from_filter_src: bool,
+        valid_max_uv: [f32; 2],
+        blur_scale: f32,
+    ) {
+        let (Some(src), Some(m1), Some(m2)) = (
+            if from_filter_src {
+                self.filter_src.as_ref()
+            } else {
+                self.src.as_ref()
+            },
+            self.mip1.as_ref(),
+            self.mip2.as_ref(),
+        ) else {
+            return;
+        };
+        let offset = blur_scale.clamp(0.5, 4.0);
+        let max_u = valid_max_uv[0].clamp(0.0, 1.0);
+        let max_v = valid_max_uv[1].clamp(0.0, 1.0);
+        let specs = [
+            (src.generation, src.size, &src.view),
+            (m1.generation, m1.size, &m1.view),
+            (m2.generation, m2.size, &m2.view),
+        ];
+        if self.pyramid_slots.len() <= slot_idx {
+            self.pyramid_slots
+                .resize_with(slot_idx + 1, || [None, None, None]);
+        }
+        for (level, (in_gen, in_size, in_view)) in specs.into_iter().enumerate() {
+            let uniform = BlurUniform {
+                texel_params: [
+                    1.0 / in_size.0.max(1) as f32,
+                    1.0 / in_size.1.max(1) as f32,
+                    offset,
+                    0.0,
+                ],
+                prog_params: [0.0; 4],
+                dst_rect: [max_u, max_v, 0.0, 0.0],
+            };
+            let needs_rebuild = self.pyramid_slots[slot_idx][level]
+                .as_ref()
+                .is_none_or(|(g, _, _)| *g != in_gen);
+            if needs_rebuild {
+                let (buf, bg) = self.make_cached_bind_group(
+                    device, &uniform, in_view, in_view, in_view, in_view,
+                );
+                self.pyramid_slots[slot_idx][level] = Some((in_gen, buf, bg));
+            } else if let Some((_, buf, _)) = self.pyramid_slots[slot_idx][level].as_ref() {
+                queue.write_buffer(buf, 0, bytemuck::bytes_of(&uniform));
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_composite_slot(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        slot_idx: usize,
+        dst_rect_uv: [f32; 4],
+        mode: f32,
+        start_radius: f32,
+        end_radius: f32,
+        angle_rad: f32,
+    ) {
+        let (Some(src), Some(m1), Some(m2), Some(m3)) =
+            (&self.filter_src, &self.mip1, &self.mip2, &self.mip3)
+        else {
+            return;
+        };
+        let max_radius = start_radius.max(end_radius).max(1.0);
+        let uniform = BlurUniform {
+            texel_params: [0.0, 0.0, 1.0, mode],
+            prog_params: [start_radius, end_radius, angle_rad, max_radius],
+            dst_rect: dst_rect_uv,
+        };
+        let gens = [src.generation, m1.generation, m2.generation, m3.generation];
+        if self.composite_slots.len() <= slot_idx {
+            self.composite_slots.resize_with(slot_idx + 1, || None);
+        }
+        let needs_rebuild = self.composite_slots[slot_idx]
+            .as_ref()
+            .is_none_or(|(g, _, _)| *g != gens);
+        if needs_rebuild {
+            let (buf, bg) = self.make_cached_bind_group(
+                device, &uniform, &src.view, &m1.view, &m2.view, &m3.view,
+            );
+            self.composite_slots[slot_idx] = Some((gens, buf, bg));
+        } else if let Some((_, buf, _)) = self.composite_slots[slot_idx].as_ref() {
+            queue.write_buffer(buf, 0, bytemuck::bytes_of(&uniform));
+        }
+    }
+
+    pub fn encode_pyramid_cached(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut CommandEncoder,
+        slot_idx: usize,
+        src_view: &TextureView,
+        src_size: (u32, u32),
+        valid_max_uv: [f32; 2],
+        blur_scale: f32,
+    ) {
+        let (Some(m1), Some(m2), Some(m3)) = (&self.mip1, &self.mip2, &self.mip3) else {
+            return;
+        };
+        let Some(slot) = self.pyramid_slots.get(slot_idx) else {
+            self.encode_pyramid_from(device, encoder, src_view, src_size, valid_max_uv, blur_scale);
+            return;
+        };
+        let views = [
+            (&m1.view, "render.ui.blur.down1"),
+            (&m2.view, "render.ui.blur.down2"),
+            (&m3.view, "render.ui.blur.down3"),
+        ];
+        if slot.iter().any(|s| s.is_none()) {
+            self.encode_pyramid_from(device, encoder, src_view, src_size, valid_max_uv, blur_scale);
+            return;
+        }
+        for (level, (out_view, label)) in views.into_iter().enumerate() {
+            let Some((_, _, bg)) = &slot[level] else {
+                continue;
+            };
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                label: Some(label),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: out_view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.down_pipeline);
+            pass.set_bind_group(0, bg, &[]);
+            pass.draw(0..3, 0..1);
+        }
+    }
+
+    pub fn encode_composite_cached(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut CommandEncoder,
+        slot_idx: usize,
+        src_view: &TextureView,
+        dst_view: &TextureView,
+        dst_rect_uv: [f32; 4],
+        mode: f32,
+        start_radius: f32,
+        end_radius: f32,
+        angle_rad: f32,
+    ) {
+        let Some((_, _, bg)) = self.composite_slots.get(slot_idx).and_then(|s| s.as_ref()) else {
+            self.encode_composite_layer(
+                device,
+                encoder,
+                src_view,
+                dst_view,
+                dst_rect_uv,
+                mode,
+                start_radius,
+                end_radius,
+                angle_rad,
+            );
+            return;
+        };
+        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+            label: Some("render.ui.blur.composite_layer"),
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: dst_view,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&self.composite_pipeline);
+        pass.set_bind_group(0, bg, &[]);
+        pass.draw(0..6, 0..1);
+    }
+
+    pub fn encode_blit_cached(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut CommandEncoder,
+        src_view: &TextureView,
+        dst_view: &TextureView,
+    ) {
+        let Some((_, _, bg)) = &self.blit_slot else {
+            self.encode_blit(device, encoder, src_view, dst_view);
+            return;
+        };
+        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+            label: Some("render.ui.effects.blit"),
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: dst_view,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&self.blit_pipeline);
+        pass.set_bind_group(0, bg, &[]);
+        pass.draw(0..3, 0..1);
     }
 
     /// 编码 `src_view -> mip1 -> mip2 -> mip3` 的三级 Dual Kawase 降采样模糊金字塔，

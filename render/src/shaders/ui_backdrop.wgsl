@@ -51,6 +51,7 @@ struct VSIn {
     @location(5) clip_max: vec2<f32>,
     @location(6) data: vec4<f32>,
     @location(7) clip_radius: f32,
+    @location(8) depth: f32,
 };
 
 struct VSOut {
@@ -73,7 +74,7 @@ fn vs_main(input: VSIn) -> VSOut {
         1.0 - (position.y / screen.size.y) * 2.0,
     );
     var out: VSOut;
-    out.position = vec4<f32>(ndc, 0.0, 1.0);
+    out.position = vec4<f32>(ndc, input.depth, 1.0);
     out.color = input.color;
     out.uv = input.uv;
     out.mode = input.mode;

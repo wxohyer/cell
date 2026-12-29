@@ -777,11 +777,15 @@ fn render_native_window<U: EuiApplication>(
             crate::perf_trace::record_skipped_frame("surface_repaint");
         }
         Err(HostRenderError::Resources(error)) => {
-            crate::perf_trace::record_skipped_frame(format!("resources:{error}"));
+            if crate::perf_trace::config().is_some() {
+                crate::perf_trace::record_skipped_frame(format!("resources:{error}"));
+            }
             state.log_native_gpu_submission_error(error);
         }
         Err(HostRenderError::Surface(error)) => {
-            crate::perf_trace::record_skipped_frame(format!("surface:{error:?}"));
+            if crate::perf_trace::config().is_some() {
+                crate::perf_trace::record_skipped_frame(format!("surface:{error:?}"));
+            }
             match surface_error_action(&error) {
                 SurfaceErrorAction::Reconfigure => {
                     state.reconfigure_surface();

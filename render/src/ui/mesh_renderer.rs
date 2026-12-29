@@ -718,6 +718,7 @@ pub struct UiMeshRenderer {
     filter_layers: Vec<cell_graphics::UiFilterLayer>,
     backdrop_requests: Vec<cell_graphics::UiBackdropRequest>,
     effect_steps: Vec<mesh_compile::CompiledEffectStep>,
+    effect_segments: Vec<mesh_compile::EffectSegment>,
     blur_pipeline: Option<DualKawaseBlur>,
     backdrop_renderer: Option<BackdropRenderer>,
     quality_governor: AdaptiveQualityGovernor,

@@ -348,6 +348,7 @@ impl UiMeshRenderer {
             filter_layers: Vec::new(),
             backdrop_requests: Vec::new(),
             effect_steps: Vec::new(),
+            effect_segments: Vec::new(),
             blur_pipeline: None,
             backdrop_renderer: None,
             quality_governor: AdaptiveQualityGovernor::default(),
@@ -1028,6 +1029,7 @@ impl UiMeshRenderer {
             self.filter_layers.clear();
             self.backdrop_requests.clear();
             self.effect_steps.clear();
+            self.effect_segments.clear();
             self.surface_instances.clear();
             self.surface_clips.clear();
             self.surface_depths.clear();
@@ -1139,6 +1141,7 @@ impl UiMeshRenderer {
                 self.num_indices = indices.len() as u32;
                 self.num_opaque_indices = compiled.opaque_indices.len() as u32;
                 self.num_transparent_indices = compiled.transparent_indices.len() as u32;
+                self.early_z_stats = compiled.early_z_stats;
                 // Re-submitting an equivalent projection (e.g. a camera-only update)
                 // must not evict the static UI. Geometry equality alone is insufficient:
                 // identical vertex bytes can refer to different images in the paint list.
@@ -1152,6 +1155,7 @@ impl UiMeshRenderer {
                     self.mesh_content_revision = self.mesh_content_revision.wrapping_add(1);
                 }
                 self.primitive_ranges.clone_from(&compiled.primitive_ranges);
+                self.effect_segments.clone_from(&compiled.effect_segments);
                 self.paint_range_count = compiled.paint_range_count;
                 self.mesh_upload_bytes = 0;
                 return Ok(());
@@ -1406,7 +1410,13 @@ impl UiMeshRenderer {
             let submit_result = belt_guard.finish_and_recall(|| {
                 transaction.submit_tracked(encoder.finish(), pins)
             });
-            submit_result?;
+            if let Err(err) = submit_result {
+                // `write_buffer_delta` already updated CPU shadow copies before submission;
+                // invalidate them so the next frame does not skip re-uploading.
+                self.uploaded_vertices.clear();
+                self.uploaded_indices.clear();
+                return Err(err);
+            }
 
             if let Some(allocation) = vertex_allocation {
                 self.vertex_allocation = Some(allocation);
@@ -1418,6 +1428,7 @@ impl UiMeshRenderer {
             self.filter_layers.clone_from(filter_layers);
             self.backdrop_requests.clone_from(backdrop_requests);
             self.effect_steps.clone_from(effect_steps);
+            self.effect_segments.clone_from(&compiled.effect_segments);
             self.painter_steps.clear();
             self.painter_steps.extend_from_slice(&compiled.painter_steps);
             self.transparent_painter_steps.clear();
@@ -1494,6 +1505,7 @@ struct StagingBeltGuard<'a, B: BeltLifecycle = wgpu::util::StagingBelt> {
     belt: &'a mut B,
     dirty: bool,
     finished: bool,
+    recalled: bool,
 }
 
 impl<'a, B: BeltLifecycle> StagingBeltGuard<'a, B> {
@@ -1502,6 +1514,7 @@ impl<'a, B: BeltLifecycle> StagingBeltGuard<'a, B> {
             belt,
             dirty: false,
             finished: false,
+            recalled: false,
         }
     }
 
@@ -1516,8 +1529,9 @@ impl<'a, B: BeltLifecycle> StagingBeltGuard<'a, B> {
             self.finished = true;
         }
         let result = submit();
-        if self.finished {
+        if self.finished && !self.recalled {
             self.belt.recall_belt();
+            self.recalled = true;
         }
         self.dirty = false;
         result
@@ -1529,7 +1543,10 @@ impl<B: BeltLifecycle> Drop for StagingBeltGuard<'_, B> {
         if self.dirty && !self.finished {
             self.belt.finish_belt();
             self.finished = true;
+        }
+        if self.finished && !self.recalled {
             self.belt.recall_belt();
+            self.recalled = true;
         }
     }
 }

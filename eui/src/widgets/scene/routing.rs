@@ -297,18 +297,6 @@ pub(super) fn dispatch_semantic_input_events(
     scratch.semantic_events_scratch = events;
 }
 
-#[cfg(test)]
-pub(super) fn semantic_input_events(
-    activate: bool,
-    cancel: bool,
-    text_edit: Option<&TextEditState>,
-    modifiers: UiModifiers,
-) -> Vec<UiEventKind> {
-    let mut events = Vec::new();
-    fill_semantic_input_events(activate, cancel, text_edit, modifiers, &mut events);
-    events
-}
-
 fn fill_semantic_input_events(
     activate: bool,
     cancel: bool,

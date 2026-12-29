@@ -111,6 +111,10 @@ impl SurfaceInstance {
         self.shadow_offset[1] *= scale_y;
         self.shadow_offset[2] *= avg_scale;
         self.edge_cfg[0] *= avg_scale;
+        self.inner_spec[1] *= avg_scale;
+        self.pointer_cfg[0] *= scale_x;
+        self.pointer_cfg[1] *= scale_y;
+        self.concentric_cfg[1] *= avg_scale;
         self.focus_ring_geom[0] *= avg_scale;
         self.focus_ring_geom[1] *= avg_scale;
     }

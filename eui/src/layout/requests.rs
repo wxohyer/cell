@@ -44,3 +44,16 @@ pub fn layout_request_affects_region(
         })
     })
 }
+
+/// Whether any active explicit `ctx.request_layout()` path passes through `widget`
+/// (or has an unknown path). Containers must not skip layout or serve cached
+/// measurements when an explicit layout request targets their subtree.
+pub(crate) fn layout_request_affects_subtree(widget: WidgetId) -> bool {
+    ACTIVE.with(|active| {
+        active.borrow().as_ref().is_some_and(|requests| {
+            requests
+                .iter()
+                .any(|path| path.is_empty() || path.contains(&widget))
+        })
+    })
+}

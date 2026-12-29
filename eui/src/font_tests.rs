@@ -71,10 +71,17 @@ fn renderer_draw_text_layout_respects_edited_rects_and_streams_consistent_uvs() 
     let color = Color32::white();
     let clip = Rect::from_min_max(Vec2::ZERO, Vec2::splat(2000.0));
     let mut expected = UiMeshBuilder::new();
+    let scale = atlas.scale_factor();
+    let inv_scale = 1.0 / scale;
     for (glyph, &(uv_min, uv_max)) in layout.glyphs.iter().zip(&pixels) {
+        let size = glyph.rect.max - glyph.rect.min;
+        let snapped = Vec2::new(
+            (glyph.rect.min.x * scale).round() * inv_scale,
+            (glyph.rect.min.y * scale).round() * inv_scale,
+        );
         expected.add_glyph(GlyphQuad {
-            min: glyph.rect.min,
-            max: glyph.rect.max,
+            min: snapped,
+            max: snapped + size,
             uv_min,
             uv_max,
             color,

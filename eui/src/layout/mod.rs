@@ -31,7 +31,7 @@ pub use linear_slot::{LinearDistribution, LinearSlot};
 pub use panel::{Panel, PanelStyle};
 pub use positioned::{AnchorPanel, OverlayPanel};
 pub use requests::layout_request_affects_region;
-pub(crate) use requests::with_layout_request_paths;
+pub(crate) use requests::{layout_request_affects_subtree, with_layout_request_paths};
 pub use size_box::SizeBox;
 pub use slot::{
     Align, AnchorAxis, AnchorSlot, Insets, ItemLayout, LayoutError, LayoutLength, LayoutSize,

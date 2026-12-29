@@ -563,6 +563,18 @@ impl SurfaceStyle {
 
     /// 导出结构化 JSON 文本（供 EUI Studio 一键复制）。
     pub fn to_json_string(&self) -> String {
+        #[derive(Clone, Copy)]
+        struct JsonF32(f32);
+        impl std::fmt::Display for JsonF32 {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                if self.0.is_finite() {
+                    write!(f, "{}", self.0)
+                } else {
+                    f.write_str("null")
+                }
+            }
+        }
+        let n = JsonF32;
         let f = &self.fill_color;
         let sc = &self.stroke.color;
         let og = &self.outer_glow.color;
@@ -579,14 +591,14 @@ impl SurfaceStyle {
                 r#""focus_ring":{{"color":[{},{},{}],"gap_px":{},"width_px":{}}},"#,
                 r#""dither_strength":{}}}"#
             ),
-            self.radii.tl, self.radii.tr, self.radii.br, self.radii.bl,
-            self.squircle, f[0], f[1], f[2], f[3], self.fill_grad_strength, self.glass_frost,
-            self.stroke.width, self.stroke.align, sc[0], sc[1], sc[2], sc[3], self.stroke.gradient_strength,
-            self.inner_glow.intensity, self.inner_glow.spread_px, self.inner_glow.light_angle_deg, self.inner_glow.warmth, self.inner_glow.hairline_strength,
-            og[0], og[1], og[2], self.outer_glow.intensity, self.outer_glow.radius_px,
-            self.shadow.offset[0], self.shadow.offset[1], self.shadow.blur_radius, self.shadow.strength, self.shadow.ambient_tint_mix, sa[0], sa[1], sa[2], self.shadow.is_light_theme, self.shadow.legacy_hard_mode,
-            fr[0], fr[1], fr[2], self.focus_ring.gap_px, self.focus_ring.width_px,
-            self.dither_strength,
+            n(self.radii.tl), n(self.radii.tr), n(self.radii.br), n(self.radii.bl),
+            n(self.squircle), n(f[0]), n(f[1]), n(f[2]), n(f[3]), n(self.fill_grad_strength), n(self.glass_frost),
+            n(self.stroke.width), self.stroke.align, n(sc[0]), n(sc[1]), n(sc[2]), n(sc[3]), n(self.stroke.gradient_strength),
+            n(self.inner_glow.intensity), n(self.inner_glow.spread_px), n(self.inner_glow.light_angle_deg), n(self.inner_glow.warmth), n(self.inner_glow.hairline_strength),
+            n(og[0]), n(og[1]), n(og[2]), n(self.outer_glow.intensity), n(self.outer_glow.radius_px),
+            n(self.shadow.offset[0]), n(self.shadow.offset[1]), n(self.shadow.blur_radius), n(self.shadow.strength), n(self.shadow.ambient_tint_mix), n(sa[0]), n(sa[1]), n(sa[2]), self.shadow.is_light_theme, self.shadow.legacy_hard_mode,
+            n(fr[0]), n(fr[1]), n(fr[2]), n(self.focus_ring.gap_px), n(self.focus_ring.width_px),
+            n(self.dither_strength),
         )
     }
 }

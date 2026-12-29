@@ -446,3 +446,37 @@ fn owning_leave_clears_hover_even_inside_overlapping_chrome() {
     assert!(!view.vertical_scrollbar.container_hovered);
     assert!(!view.horizontal_scrollbar.container_hovered);
 }
+
+#[test]
+fn shift_vertical_wheel_scrolls_horizontally_in_scene() {
+    use crate::widgets::scene::{UiInput, UiScene};
+    use crate::widgets::widget::PointerState;
+    use input::UiModifiers;
+
+    let content = LayoutProbe::new(Rc::new(RefCell::new(Vec::new())));
+    let mut view = ScrollView::with_content(Box::new(content));
+    view.set_padding(Vec2::ZERO);
+    view.layout(Vec2::ZERO, Vec2::new(120.0, 100.0));
+
+    let mut scene = UiScene::new(view);
+    let mut input = UiInput::default();
+    input.pointer = Some(PointerState {
+        position: Vec2::new(60.0, 50.0),
+        pressed: false,
+        released: false,
+    });
+    input.scroll_delta = Vec2::new(0.0, 48.0);
+    input.modifiers = UiModifiers {
+        shift: true,
+        ..UiModifiers::default()
+    };
+    let frame = scene.update(Vec2::new(120.0, 100.0), input);
+    assert!(frame.wheel_consumed);
+
+    let scroll = scene
+        .root()
+        .as_any()
+        .downcast_ref::<ScrollView>()
+        .expect("root is ScrollView");
+    assert_eq!(scroll.scroll_offset(), Vec2::new(48.0, 0.0));
+}

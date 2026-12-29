@@ -541,10 +541,17 @@ impl Panel {
         }
     }
 
-    fn render_scrollbar(&self, renderer: &mut Renderer, state: &ScrollbarState) {
-        if !state.is_visible() {
+    fn render_scrollbar(&self, renderer: &mut Renderer, axis: ScrollAxis, state: &ScrollbarState) {
+        if !state.is_rendered() {
             return;
         }
+        let opacity = state.opacity.clamp(0.0, 1.0);
+        if opacity <= 0.005 {
+            return;
+        }
+        let scale_alpha = |color: math::Color32| {
+            color.with_alpha((f32::from(color.a()) * opacity).round().clamp(0.0, 255.0) as u8)
+        };
         let track = match state.track {
             Some(track) => track,
             None => return,
@@ -553,11 +560,11 @@ impl Panel {
             .style
             .scrollbar
             .border_color
-            .map(|color| StrokeStyle::new(color, self.style.scrollbar.border_width));
+            .map(|color| StrokeStyle::new(scale_alpha(color), self.style.scrollbar.border_width));
         renderer.draw_rounded_rect(
             track,
             self.style.scrollbar.track_corner_radii,
-            Some(self.style.scrollbar.track_color),
+            Some(scale_alpha(self.style.scrollbar.track_color)),
             track_border,
         );
 
@@ -569,10 +576,11 @@ impl Panel {
             } else {
                 self.style.scrollbar.thumb_color
             };
+            let thumb_rect = state.widened_rect(axis, thumb);
             renderer.draw_rounded_rect(
-                thumb,
+                thumb_rect,
                 self.style.scrollbar.thumb_corner_radii,
-                Some(color),
+                Some(scale_alpha(color)),
                 track_border,
             );
         }
@@ -946,8 +954,8 @@ impl Widget for Panel {
             }
         }
 
-        self.render_scrollbar(renderer, &self.vertical_scrollbar);
-        self.render_scrollbar(renderer, &self.horizontal_scrollbar);
+        self.render_scrollbar(renderer, ScrollAxis::Vertical, &self.vertical_scrollbar);
+        self.render_scrollbar(renderer, ScrollAxis::Horizontal, &self.horizontal_scrollbar);
     }
 
     fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
@@ -995,6 +1003,15 @@ impl Widget for Panel {
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if let UiEventKind::Frame { delta_seconds } = &event.kind {
+            let changed = self.vertical_scrollbar.step_visual_state(*delta_seconds)
+                | self.horizontal_scrollbar.step_visual_state(*delta_seconds);
+            if changed {
+                self.dirty = true;
+                ctx.request_paint();
+            }
+            return;
+        }
         let UiEventKind::Pointer(pointer) = &event.kind else {
             return;
         };
@@ -1017,6 +1034,8 @@ impl Widget for Panel {
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
             layout_support: crate::layout::LayoutSupport::Slot,
+            needs_frame: self.vertical_scrollbar.is_animating()
+                || self.horizontal_scrollbar.is_animating(),
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
     }

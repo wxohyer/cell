@@ -69,6 +69,10 @@ pub struct ScrollbarState {
     pub thumb_hovered: bool,
     pub thumb_pressed: bool,
     pub thumb_drag_anchor: f32,
+    /// 平滑淡入/淡出透明度（0.0..=1.0），收敛到端点后不再请求重绘。
+    pub opacity: f32,
+    /// 悬停/拖动时的厚度放大系数（1.0..=1.45），沿垂直于滚动轴向视口内侧轻微加宽。
+    pub width_factor: f32,
 }
 
 impl Default for ScrollbarState {
@@ -86,6 +90,8 @@ impl ScrollbarState {
             thumb_hovered: false,
             thumb_pressed: false,
             thumb_drag_anchor: 0.0,
+            opacity: 0.0,
+            width_factor: 1.0,
         }
     }
 
@@ -97,6 +103,8 @@ impl ScrollbarState {
         self.thumb_hovered = false;
         self.thumb_pressed = false;
         self.thumb_drag_anchor = 0.0;
+        self.opacity = 0.0;
+        self.width_factor = 1.0;
     }
 
     /// 清理瞬态指针状态，保留已布局轨道几何。
@@ -180,6 +188,76 @@ impl ScrollbarState {
         self.track.is_some() && (self.container_hovered || self.thumb_pressed)
     }
 
+    pub fn target_opacity(&self) -> f32 {
+        if self.is_visible() { 1.0 } else { 0.0 }
+    }
+
+    pub fn target_width_factor(&self) -> f32 {
+        if self.thumb_hovered || self.thumb_pressed {
+            1.45
+        } else {
+            1.0
+        }
+    }
+
+    /// 滚动条在视觉过渡期间仍需要渲染（包含淡出尾帧）。
+    pub fn is_rendered(&self) -> bool {
+        self.track.is_some() && (self.is_visible() || self.opacity > 0.005)
+    }
+
+    /// 是否正在进行淡入/淡出或悬停加宽过渡；收敛到端点后返回 `false` 以保持 0% 空闲重绘。
+    pub fn is_animating(&self) -> bool {
+        self.track.is_some()
+            && ((self.opacity - self.target_opacity()).abs() > 0.005
+                || (self.width_factor - self.target_width_factor()).abs() > 0.005)
+    }
+
+    /// 推进滚动条透明度与悬停加宽过渡；有实际数值变化时返回 `true`。
+    pub fn step_visual_state(&mut self, delta_seconds: f32) -> bool {
+        let dt = if delta_seconds.is_finite() {
+            delta_seconds.clamp(0.0, 0.1)
+        } else {
+            0.0
+        };
+        if dt <= 0.0 {
+            return false;
+        }
+        let prev_opacity = self.opacity;
+        let prev_width = self.width_factor;
+
+        let target_op = self.target_opacity();
+        let op_speed = if target_op > self.opacity {
+            1.0 / 0.14
+        } else {
+            1.0 / 0.18
+        };
+        self.opacity = approach(self.opacity, target_op, op_speed * dt, 0.005);
+
+        let target_w = self.target_width_factor();
+        let w_speed = 0.45 / 0.12;
+        self.width_factor = approach(self.width_factor, target_w, w_speed * dt, 0.005);
+
+        (self.opacity - prev_opacity).abs() > f32::EPSILON
+            || (self.width_factor - prev_width).abs() > f32::EPSILON
+    }
+
+    /// 按当前加宽系数向视口内侧（固定远端边缘）扩展滚动条矩形。
+    pub fn widened_rect(&self, axis: ScrollAxis, rect: Rect) -> Rect {
+        if self.width_factor <= 1.005 {
+            return rect;
+        }
+        match axis {
+            ScrollAxis::Vertical => {
+                let extra = rect.width().max(0.0) * (self.width_factor - 1.0);
+                Rect::from_min_max(Vec2::new(rect.min.x - extra, rect.min.y), rect.max)
+            }
+            ScrollAxis::Horizontal => {
+                let extra = rect.height().max(0.0) * (self.width_factor - 1.0);
+                Rect::from_min_max(Vec2::new(rect.min.x, rect.min.y - extra), rect.max)
+            }
+        }
+    }
+
     /// 可见滚动条外观是否应优先于其下方绘制的可滚动后代命中。
     pub fn captures_pointer_at(&self, position: Vec2) -> bool {
         self.is_visible()
@@ -252,6 +330,15 @@ impl ScrollbarState {
     }
 }
 
+fn approach(current: f32, target: f32, max_delta: f32, snap_epsilon: f32) -> f32 {
+    let diff = target - current;
+    if diff.abs() <= max_delta || diff.abs() <= snap_epsilon {
+        target
+    } else {
+        current + diff.signum() * max_delta
+    }
+}
+
 impl ScrollAxis {
     fn coordinate(self, position: Vec2) -> f32 {
         match self {
@@ -300,6 +387,8 @@ mod tests {
             thumb_hovered: true,
             thumb_pressed: true,
             thumb_drag_anchor: 4.0,
+            opacity: 0.0,
+            width_factor: 1.0,
         };
 
         assert!(state.cancel_interaction());
@@ -442,5 +531,57 @@ mod tests {
         let thumb = scrollbar.thumb.expect("thumb is laid out");
         assert!(thumb.height().is_finite());
         assert!(thumb.height() >= 0.0);
+    }
+
+    #[test]
+    fn scrollbar_fade_and_hover_widen_settle_cleanly() {
+        let mut state = ScrollbarState::new();
+        let track = Rect::from_min_max(Vec2::new(92.0, 0.0), Vec2::new(100.0, 100.0));
+        state.layout(
+            ScrollAxis::Vertical,
+            track,
+            25.0,
+            100.0,
+            ScrollMetrics {
+                max_scroll: 75.0,
+                offset: 0.0,
+            },
+            8.0,
+        );
+        assert!(!state.is_animating());
+        assert!(!state.is_rendered());
+
+        // Hover container -> fades in and settles at 1.0
+        state.set_container_hovered(true);
+        assert!(state.is_animating());
+        for _ in 0..20 {
+            state.step_visual_state(0.016);
+        }
+        assert_eq!(state.opacity, 1.0);
+        assert!(!state.is_animating());
+
+        // Hover thumb -> widens smoothly and settles at 1.45
+        state.update_hover(Vec2::new(96.0, 10.0));
+        assert!(state.is_animating());
+        for _ in 0..20 {
+            state.step_visual_state(0.016);
+        }
+        assert_eq!(state.width_factor, 1.45);
+        assert!(!state.is_animating());
+        let widened = state.widened_rect(ScrollAxis::Vertical, state.thumb.unwrap());
+        assert!(widened.width() > state.thumb.unwrap().width());
+        assert_eq!(widened.max.x, state.thumb.unwrap().max.x);
+
+        // Leave container -> fades out to exact 0.0 and stops requesting frames
+        state.update_hover(Vec2::new(10.0, 10.0));
+        state.set_container_hovered(false);
+        assert!(state.is_animating());
+        for _ in 0..30 {
+            state.step_visual_state(0.016);
+        }
+        assert_eq!(state.opacity, 0.0);
+        assert_eq!(state.width_factor, 1.0);
+        assert!(!state.is_animating());
+        assert!(!state.is_rendered());
     }
 }

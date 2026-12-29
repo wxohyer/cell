@@ -834,3 +834,260 @@ mod font_source_mesh_recovery_repro {
         run("portal", false, true);
     }
 }
+
+#[test]
+fn damage_rect_merge_expands_clamps_caps_and_falls_back_above_50_percent() {
+    use super::{DAMAGE_SHADOW_MARGIN_PX, MAX_DAMAGE_RECTS, merge_damage_rects};
+    use math::{Rect, Vec2};
+    let vp = Rect::from_min_max(Vec2::ZERO, Vec2::new(1000.0, 1000.0));
+    // Margin expansion + clamping to viewport.
+    let single = merge_damage_rects(
+        [Rect::from_min_max(Vec2::new(1.0, 2.0), Vec2::new(20.0, 30.0))],
+        vp,
+        DAMAGE_SHADOW_MARGIN_PX,
+        MAX_DAMAGE_RECTS,
+    );
+    assert!(!single.full_repaint);
+    assert_eq!(single.rects.len(), 1);
+    assert_eq!(single.rects[0].min, Vec2::new(0.0, 0.0));
+    assert_eq!(single.rects[0].max, Vec2::new(24.0, 34.0));
+
+    // Overlapping rects merge into one.
+    let merged = merge_damage_rects(
+        [
+            Rect::from_min_max(Vec2::new(10.0, 10.0), Vec2::new(50.0, 50.0)),
+            Rect::from_min_max(Vec2::new(52.0, 10.0), Vec2::new(90.0, 50.0)),
+        ],
+        vp,
+        DAMAGE_SHADOW_MARGIN_PX,
+        MAX_DAMAGE_RECTS,
+    );
+    assert!(!merged.full_repaint);
+    assert_eq!(merged.rects.len(), 1);
+    assert_eq!(merged.rects[0].min, Vec2::new(6.0, 6.0));
+    assert_eq!(merged.rects[0].max, Vec2::new(94.0, 54.0));
+
+    // Exceeding MAX_DAMAGE_RECTS compacts down to cap.
+    let many = (0..12).map(|i| {
+        let x = i as f32 * 80.0;
+        Rect::from_min_max(Vec2::new(x, 10.0), Vec2::new(x + 12.0, 22.0))
+    });
+    let capped = merge_damage_rects(many, vp, 0.0, MAX_DAMAGE_RECTS);
+    assert!(!capped.full_repaint);
+    assert!(capped.rects.len() <= MAX_DAMAGE_RECTS);
+
+    // >50% viewport coverage falls back to full_repaint.
+    let large = merge_damage_rects(
+        [Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(800.0, 700.0))],
+        vp,
+        0.0,
+        MAX_DAMAGE_RECTS,
+    );
+    assert!(large.full_repaint);
+    assert!(large.rects.is_empty());
+}
+
+#[cfg(test)]
+mod perf_scenario_tests {
+    use super::super::*;
+    use math::{Rect, Vec2};
+
+    struct ScenarioColorBox {
+    id: WidgetId,
+    bounds: Rect,
+    desired: Vec2,
+    color: math::Color32,
+    dirty: bool,
+}
+
+impl ScenarioColorBox {
+    fn new(desired: Vec2, color: math::Color32) -> Self {
+        Self {
+            id: uuid::Uuid::new_v4(),
+            bounds: Rect::from_min_max(Vec2::ZERO, desired),
+            desired,
+            color,
+            dirty: false,
+        }
+    }
+}
+
+impl Widget for ScenarioColorBox {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn preferred_size(&self) -> Vec2 {
+        self.desired
+    }
+    fn measure(&self, constraints: crate::LayoutConstraints) -> Vec2 {
+        constraints.constrain(self.desired)
+    }
+    fn layout(&mut self, origin: Vec2, _max_size: Vec2) {
+        self.bounds = Rect::from_min_max(origin, origin + self.desired);
+    }
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+    fn render(&self, renderer: &mut Renderer) {
+        renderer.draw_rect(self.bounds, Some(self.color), None);
+    }
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.dirty {
+            WidgetInvalidation::Paint
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+#[test]
+fn scenario_local_damage_inside_scrolled_container_translates_and_clips() {
+    let mut panel = crate::layout::panel::Panel::new();
+    panel.set_padding(0.0);
+    panel.set_spacing(0.0);
+    panel.style_mut().corner_radii = math::CornerRadii::ZERO;
+    panel.style_mut().border_width = 0.0;
+    let first_id = panel.push(ScenarioColorBox::new(
+        Vec2::new(200.0, 120.0),
+        math::Color32::from_rgb(50, 90, 160),
+    ));
+    let second_id = panel.push(ScenarioColorBox::new(
+        Vec2::new(200.0, 80.0),
+        math::Color32::from_rgb(80, 140, 200),
+    ));
+    panel.push(ScenarioColorBox::new(
+        Vec2::new(200.0, 400.0),
+        math::Color32::from_rgb(100, 100, 100),
+    ));
+    let mut scene = UiScene::new(panel);
+    let vp = Vec2::new(400.0, 300.0);
+    let _ = scene.update(vp, UiInput::default());
+
+    // Scroll by 40px then dirty only the second box (screen y: 120-40..200-40 = 80..160).
+    let panel_id = scene.root().id();
+    scene.with_widget_mut_preserving_structure(panel_id, |w| {
+        let p = w.as_any_mut().downcast_mut::<crate::layout::panel::Panel>().unwrap();
+        p.scroll_by(Vec2::new(0.0, 40.0));
+    });
+    let _ = scene.update(vp, UiInput::default());
+
+    scene.with_widget_mut_preserving_structure(second_id, |w| {
+        let b = w.as_any_mut().downcast_mut::<ScenarioColorBox>().unwrap();
+        b.color = math::Color32::from_rgb(240, 60, 60);
+        b.dirty = true;
+    });
+    let frame = scene.update(vp, UiInput::default());
+    assert!(frame.mesh_changed);
+    let dmg = scene.last_damage_report();
+    assert!(!dmg.full_repaint, "small local dirty box must emit partial damage");
+    assert_eq!(dmg.rects.len(), 1);
+    let r = dmg.rects[0];
+    // Expanded by DAMAGE_SHADOW_MARGIN_PX (4px) around translated [0..200, 80..160].
+    assert_eq!(r.min, Vec2::new(0.0, 76.0));
+    assert_eq!(r.max, Vec2::new(204.0, 164.0));
+    let _ = first_id;
+}
+
+#[test]
+fn scenario_panel_pure_scroll_hits_transform_only_fast_path() {
+    let mut panel = crate::layout::panel::Panel::new();
+    panel.set_padding(0.0);
+    panel.set_spacing(0.0);
+    panel.style_mut().corner_radii = math::CornerRadii::ZERO;
+    panel.style_mut().border_width = 0.0;
+    for i in 0..8 {
+        panel.push(ScenarioColorBox::new(
+            Vec2::new(200.0, 100.0),
+            math::Color32::from_rgb((i * 25) as u8, 120, 200),
+        ));
+    }
+    let mut scene = UiScene::new(panel);
+    let vp = Vec2::new(200.0, 200.0);
+    let first = scene.update(vp, UiInput::default());
+    assert!(first.mesh_changed);
+    assert!(first.mesh.transform_slots.len() >= 2);
+    let _ = scene.take_pending_transform_updates();
+
+    let panel_id = scene.root().id();
+    scene.with_widget_mut_preserving_structure(panel_id, |w| {
+        let p = w.as_any_mut().downcast_mut::<crate::layout::panel::Panel>().unwrap();
+        assert!(p.scroll_by(Vec2::new(0.0, 18.0)));
+    });
+    let second = scene.update(vp, UiInput::default());
+    assert!(!second.mesh_changed, "Panel pure scroll must take Transform-Only fast path");
+    assert!(scene.last_frame_transform_only());
+    let updates = scene.take_pending_transform_updates();
+    assert!(!updates.is_empty());
+    assert_eq!(updates[0].1, cell_graphics::UiTransformSlot::translation(0.0, -18.0));
+}
+
+#[test]
+fn scenario_nested_scroll_views_render_and_scroll_safely() {
+    let inner_content = ScenarioColorBox::new(
+        Vec2::new(200.0, 500.0),
+        math::Color32::from_rgb(70, 180, 120),
+    );
+    let mut inner = crate::widgets::ScrollView::with_content(Box::new(inner_content));
+    inner.set_padding(Vec2::ZERO);
+    inner.set_allow_horizontal_scroll(false);
+    inner.style_mut().corner_radii = math::CornerRadii::ZERO;
+    inner.style_mut().border_width = 0.0;
+    let inner_id = inner.id();
+
+    let mut inner_box = crate::widgets::SizeBox::new();
+    inner_box.set_padding(Vec2::ZERO);
+    inner_box.set_width(Some(200.0));
+    inner_box.set_height(Some(160.0));
+    inner_box.set_child(Box::new(inner));
+
+    let mut outer_content = crate::widgets::VBox::new();
+    outer_content.set_padding(Vec2::ZERO);
+    outer_content.set_spacing(0.0);
+    outer_content.push(inner_box);
+    outer_content.push(ScenarioColorBox::new(
+        Vec2::new(200.0, 300.0),
+        math::Color32::from_rgb(90, 90, 140),
+    ));
+
+    let mut outer = crate::widgets::ScrollView::with_content(Box::new(outer_content));
+    outer.set_padding(Vec2::ZERO);
+    outer.set_allow_horizontal_scroll(false);
+    outer.style_mut().corner_radii = math::CornerRadii::ZERO;
+    outer.style_mut().border_width = 0.0;
+
+    let mut scene = UiScene::new(outer);
+    let vp = Vec2::new(200.0, 200.0);
+    let first = scene.update(vp, UiInput::default());
+    assert!(first.mesh_changed);
+
+    // Inner scroll view has a tighter clip than outer, so neither allocates a nested GPU slot.
+    scene.with_widget_mut_preserving_structure(inner_id, |w| {
+        let sv = w
+            .as_any_mut()
+            .downcast_mut::<crate::widgets::ScrollView>()
+            .unwrap();
+        assert!(sv.scroll_by(Vec2::new(0.0, 30.0)));
+    });
+    let second = scene.update(vp, UiInput::default());
+    assert!(second.mesh.transform_slots.len() <= 1);
+    assert!(!scene.last_frame_transform_only());
+    let inner_offset = scene
+        .with_widget(inner_id, |w| {
+            w.as_any()
+                .downcast_ref::<crate::widgets::ScrollView>()
+                .unwrap()
+                .scroll_offset()
+        })
+        .unwrap();
+    assert_eq!(inner_offset, Vec2::new(0.0, 30.0));
+}
+}

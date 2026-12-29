@@ -23,6 +23,9 @@ impl<'a> Renderer<'a> {
             surface_replacements: None,
             transformed_paint_depth: 0,
             paint_scale: 1.0,
+            transform_slot_depth: 0,
+            scroll_cull_queried: std::cell::Cell::new(false),
+            scroll_transform_bindings: Vec::new(),
         }
     }
 
@@ -546,6 +549,179 @@ impl<'a> Renderer<'a> {
                 destination_clip,
                 radius,
             );
+        }
+    }
+
+    /// 滚动容器专用绘制入口：保持 `clip_stack` 为精确的逆平移源裁剪框（不扰动虚拟化/阴影裁剪测试），
+    /// 并在本次捕获范围内全部图元均共享同一固定裁剪框、无离屏滤镜/替换/嵌套槽位时，自动分配
+    /// `UiTransformSlot` 供后续纯滚动零重编快路径原地更新 GPU 偏移。
+    /// 若内容在绘制过程中查询了裁剪可见性（如虚拟化列表），仅在调用方显式声明了 `cull_margin`
+    /// 时使用该安全边距，否则保守禁用槽位以避免滚动露白。
+    pub(crate) fn render_scroll_clipped_rounded(
+        &mut self,
+        owner: WidgetId,
+        viewport: Rect,
+        radius: f32,
+        delta: Vec2,
+        overscan: Vec2,
+        cull_margin: Vec2,
+        paint: impl FnOnce(&mut Self),
+    ) {
+        let eligible = self.transform_slot_depth == 0
+            && self.transformed_paint_depth == 0
+            && !self.inside_surface
+            && self.widget_capture.is_none()
+            && self.surface_depth == 0
+            && (overscan.x > 0.0 || overscan.y > 0.0);
+        if !eligible {
+            self.render_translated_clipped_rounded(viewport, radius, delta, paint);
+            return;
+        }
+        let destination_clip = self
+            .current_clip()
+            .map(|current| intersect_rect(current, viewport))
+            .unwrap_or(viewport);
+        if destination_clip.width() <= 0.0 || destination_clip.height() <= 0.0 {
+            self.render_translated_clipped_rounded(viewport, radius, delta, paint);
+            return;
+        }
+        let source_clip =
+            Rect::from_min_max(destination_clip.min - delta, destination_clip.max - delta);
+        self.clip_stack.push(source_clip);
+        let capture = self.begin_capture();
+        let replacements = self.replacement_count();
+        let prev_cull_queried = self.scroll_cull_queried.replace(false);
+        self.transform_slot_depth += 1;
+        paint(self);
+        self.transform_slot_depth -= 1;
+        let cull_queried = self.scroll_cull_queried.replace(prev_cull_queried);
+        self.builder.translate_since(
+            capture.vertex_start,
+            capture.glyph_start,
+            delta,
+            Some(destination_clip),
+        );
+        self.builder.translate_effects_since(
+            capture.filter_layer_start,
+            capture.backdrop_request_start,
+            delta,
+        );
+        self.builder.translate_surfaces_and_beams_since(
+            capture.surface_start,
+            capture.border_beam_start,
+            delta,
+            Some(destination_clip),
+        );
+        self.transform_replacements(replacements, delta, 1.0, destination_clip);
+        self.clip_stack.pop();
+        if radius.is_finite() && radius > 0.0 {
+            self.builder.apply_rounded_clip_since(
+                capture.vertex_start,
+                capture.glyph_start,
+                destination_clip,
+                radius,
+            );
+        }
+        let effective_overscan = if cull_queried {
+            Vec2::new(overscan.x.min(cull_margin.x), overscan.y.min(cull_margin.y))
+        } else {
+            overscan
+        };
+        let has_overscan = effective_overscan.x > 0.0 || effective_overscan.y > 0.0;
+        let emitted_any = self.builder.vertex_count() > capture.vertex_start
+            || self.builder.glyph_count() > capture.glyph_start
+            || self.builder.surface_count() > capture.surface_start;
+        let can_slot = has_overscan
+            && emitted_any
+            && self.builder.filter_layer_count() == capture.filter_layer_start
+            && self.builder.backdrop_request_count() == capture.backdrop_request_start
+            && self.builder.border_beam_count() == capture.border_beam_start
+            && self.replacement_count() == replacements
+            && !self.builder.range_has_transform_ids(
+                capture.vertex_start,
+                capture.glyph_start,
+                capture.surface_start,
+            )
+            && self.builder.range_clips_match(
+                capture.vertex_start,
+                capture.glyph_start,
+                capture.surface_start,
+                destination_clip,
+                1.0e-2,
+            );
+        if can_slot {
+            let slot_id = self
+                .builder
+                .alloc_transform_slot(cell_graphics::UiTransformSlot::IDENTITY);
+            self.builder.tag_transform_range(
+                slot_id,
+                capture.vertex_start,
+                capture.glyph_start,
+                capture.surface_start,
+            );
+            self.scroll_transform_bindings
+                .push(ScrollTransformBinding {
+                    owner,
+                    slot_id,
+                    kind: ScrollTransformBindingKind::Content {
+                        baked_delta: delta,
+                        overscan: effective_overscan,
+                        viewport,
+                    },
+                });
+        }
+    }
+
+    /// 滚动条滑块专用槽位绘制入口：为滑块几何分配独立 `UiTransformSlot`，
+    /// 使纯滚动帧可同步原地平移滑块而无需重建网格。
+    pub(crate) fn render_scrollbar_thumb_slot(
+        &mut self,
+        owner: WidgetId,
+        axis: crate::layout::panel::ScrollAxis,
+        snapshot: crate::layout::panel::ScrollbarThumbSnapshot,
+        paint: impl FnOnce(&mut Self),
+    ) {
+        let eligible = self.transform_slot_depth == 0
+            && self.transformed_paint_depth == 0
+            && !self.inside_surface
+            && self.widget_capture.is_none()
+            && self.surface_depth == 0;
+        if !eligible {
+            paint(self);
+            return;
+        }
+        let capture = self.begin_capture();
+        let replacements = self.replacement_count();
+        paint(self);
+        let emitted_any = self.builder.vertex_count() > capture.vertex_start
+            || self.builder.glyph_count() > capture.glyph_start
+            || self.builder.surface_count() > capture.surface_start;
+        let can_slot = emitted_any
+            && self.builder.filter_layer_count() == capture.filter_layer_start
+            && self.builder.backdrop_request_count() == capture.backdrop_request_start
+            && self.builder.border_beam_count() == capture.border_beam_start
+            && self.replacement_count() == replacements
+            && !self.builder.range_has_transform_ids(
+                capture.vertex_start,
+                capture.glyph_start,
+                capture.surface_start,
+            );
+        if can_slot {
+            let slot_id = self
+                .builder
+                .alloc_transform_slot(cell_graphics::UiTransformSlot::IDENTITY);
+            self.builder.tag_transform_range(
+                slot_id,
+                capture.vertex_start,
+                capture.glyph_start,
+                capture.surface_start,
+            );
+            self.scroll_transform_bindings
+                .push(ScrollTransformBinding {
+                    owner,
+                    slot_id,
+                    kind: ScrollTransformBindingKind::ScrollbarThumb { axis, baked: snapshot },
+                });
         }
     }
 

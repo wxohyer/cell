@@ -71,7 +71,7 @@ pub(super) struct OpaqueQuadRecord {
     order: u32,
     min: [f32; 2],
     max: [f32; 2],
-    color: [f32; 4],
+    color_rgba8: u32,
     src_index_pos: Option<u32>,
     src_surface_idx: Option<u32>,
 }
@@ -102,6 +102,10 @@ impl EarlyZCompileScratch {
 #[derive(Default)]
 pub(crate) struct CompiledUiMesh {
     pub(crate) vertices: Vec<GpuVertex>,
+    pub(crate) vertex_clips: Vec<UiVertexClip>,
+    pub(super) vertex_clip_map: HashMap<[u32; 5], u32>,
+    pub(crate) vertex_data: Vec<[f32; 4]>,
+    pub(super) vertex_data_map: HashMap<[u32; 4], u32>,
     pub(crate) indices: Vec<u32>,
     pub(crate) effect_params: Vec<[f32; 4]>,
     pub(super) filter_layers: Vec<cell_graphics::UiFilterLayer>,
@@ -136,6 +140,10 @@ impl CompiledUiMesh {
     /// Clears all compiled buffers while keeping heap capacity for steady-state reuse.
     pub(crate) fn clear(&mut self) {
         self.vertices.clear();
+        self.vertex_clips.clear();
+        self.vertex_clip_map.clear();
+        self.vertex_data.clear();
+        self.vertex_data_map.clear();
         self.indices.clear();
         self.effect_params.clear();
         self.filter_layers.clear();
@@ -172,6 +180,8 @@ impl CompiledUiMesh {
             }
         }
         trim(&mut self.vertices, 1_048_576);
+        trim(&mut self.vertex_clips, 4_096);
+        trim(&mut self.vertex_data, 16_384);
         trim(&mut self.indices, 2_097_152);
         trim(&mut self.effect_params, 262_144);
         trim(&mut self.filter_layers, 4_096);
@@ -348,15 +358,53 @@ fn append_compiled_ui_mesh(
     let index_offset = out.indices.len() as u32;
     let shift_images = image_base > 0 && !mesh.paint_images.is_empty();
     let shift_effects = effect_base > 0 && !mesh.effect_params.is_empty();
+    if out.vertex_clips.is_empty() {
+        out.vertex_clips.push(UiVertexClip::UNCLIPPED);
+        out.vertex_clip_map.insert(UiVertexClip::UNCLIPPED.key(), 0);
+    }
+    if out.vertex_data.is_empty() {
+        out.vertex_data.push([0.0; 4]);
+        out.vertex_data_map.insert([0u32; 4], 0);
+    }
     for (vi, mut vertex) in mesh.vertices.iter().copied().enumerate() {
         if shift_images && cell_graphics::paint_image::prepared_image_mode(vertex.mode) {
             vertex.data[0] += image_base as f32;
         } else if shift_effects && cell_graphics::is_effect_param_mode(vertex.mode) {
             vertex.data[0] += effect_base as f32;
         }
+        let clip_entry = UiVertexClip::from_parts(
+            [vertex.clip_min.x, vertex.clip_min.y],
+            [vertex.clip_max.x, vertex.clip_max.y],
+            vertex.clip_radius,
+        );
+        let clip_idx = if clip_entry == UiVertexClip::UNCLIPPED {
+            0
+        } else {
+            let key = clip_entry.key();
+            if let Some(&idx) = out.vertex_clip_map.get(&key) {
+                idx
+            } else {
+                let idx = out.vertex_clips.len() as u32;
+                out.vertex_clips.push(clip_entry);
+                out.vertex_clip_map.insert(key, idx);
+                idx
+            }
+        };
+        let data_key = vertex.data.map(f32::to_bits);
+        let data_idx = if data_key == [0u32; 4] {
+            0
+        } else if let Some(&idx) = out.vertex_data_map.get(&data_key) {
+            idx
+        } else {
+            let idx = out.vertex_data.len() as u32;
+            out.vertex_data.push(vertex.data);
+            out.vertex_data_map.insert(data_key, idx);
+            idx
+        };
         let tid = remap_transform(mesh.vertex_transform_ids.get(vi).copied().unwrap_or(0));
-        out.vertices
-            .push(GpuVertex::from_geometry_with_transform(vertex, tid));
+        out.vertices.push(GpuVertex::from_geometry_indexed(
+            vertex, data_idx, clip_idx, tid,
+        ));
     }
 
     if mesh.draw_ranges().is_empty() {
@@ -876,9 +924,10 @@ pub(super) fn buffer_capacity(required: u64) -> u64 {
 
 fn try_extract_opaque_solid_quad(
     vertices: &[GpuVertex],
+    vertex_clips: &[UiVertexClip],
     indices: &[u32],
     start: usize,
-) -> Option<([f32; 2], [f32; 2], [f32; 2], [f32; 2], [f32; 4])> {
+) -> Option<([f32; 2], [f32; 2], [f32; 2], [f32; 2], u32)> {
     if start + 6 > indices.len() {
         return None;
     }
@@ -908,7 +957,11 @@ fn try_extract_opaque_solid_quad(
         return None;
     }
     let v0 = vertices[uniq[0]];
-    if v0.mode != 0.0 || v0.clip_radius > 0.0 || v0.color[3] < 0.999 {
+    let c0 = vertex_clips
+        .get(v0.clip_idx as usize)
+        .copied()
+        .unwrap_or(UiVertexClip::UNCLIPPED);
+    if v0.mode != 0.0 || c0.radius > 0.0 || v0.color_alpha() < 0.999 {
         return None;
     }
     let mut min_x = v0.position[0];
@@ -918,11 +971,9 @@ fn try_extract_opaque_solid_quad(
     for &vi in &uniq[1..] {
         let v = vertices[vi];
         if v.mode != 0.0
-            || v.clip_radius > 0.0
-            || v.color[3] < 0.999
-            || v.color != v0.color
-            || v.clip_min != v0.clip_min
-            || v.clip_max != v0.clip_max
+            || v.color_alpha() < 0.999
+            || v.color_rgba8 != v0.color_rgba8
+            || v.clip_idx != v0.clip_idx
         {
             return None;
         }
@@ -963,7 +1014,7 @@ fn try_extract_opaque_solid_quad(
     if covered_area < rect_area * 0.99 {
         return None;
     }
-    Some(([min_x, min_y], [max_x, max_y], v0.clip_min, v0.clip_max, v0.color))
+    Some(([min_x, min_y], [max_x, max_y], c0.min_pos, c0.max_pos, v0.color_rgba8))
 }
 
 /// Minimum inscribed solid rectangle side length (in logical pixels) for extracting
@@ -972,13 +1023,9 @@ fn try_extract_opaque_solid_quad(
 const EARLY_Z_INSCRIBED_MIN_SIDE_PX: f32 = 24.0;
 
 #[inline]
-fn srgb_f32_to_linear(c: f32) -> f32 {
-    let c = c.clamp(0.0, 1.0);
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
+fn pack_srgb_rgba8(color: [f32; 4]) -> u32 {
+    let ch = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    u32::from_le_bytes([ch(color[0]), ch(color[1]), ch(color[2]), ch(color[3])])
 }
 
 /// Extracts an inscribed axis-aligned opaque solid rectangle from an analytic rounded-rect fill
@@ -989,10 +1036,12 @@ fn srgb_f32_to_linear(c: f32) -> f32 {
 /// its rounded corners and anti-aliased fringe render cleanly without self-occlusion or seams.
 fn try_extract_opaque_rounded_inscribed_quad(
     vertices: &[GpuVertex],
+    vertex_clips: &[UiVertexClip],
+    vertex_data: &[[f32; 4]],
     indices: &[u32],
     effect_params: &[[f32; 4]],
     start: usize,
-) -> Option<([f32; 2], [f32; 2], [f32; 4])> {
+) -> Option<([f32; 2], [f32; 2], u32)> {
     if start + 6 > indices.len() {
         return None;
     }
@@ -1022,15 +1071,20 @@ fn try_extract_opaque_rounded_inscribed_quad(
         return None;
     }
     let v0 = vertices[uniq[0]];
+    let c0 = vertex_clips
+        .get(v0.clip_idx as usize)
+        .copied()
+        .unwrap_or(UiVertexClip::UNCLIPPED);
+    let d0 = vertex_data.get(v0.data_idx as usize).copied().unwrap_or([0.0; 4]);
     let is_uniform_analytic = v0.mode == -1.0;
     let is_effect_rounded = v0.mode == cell_graphics::EFFECT_ROUNDED_FILL_MODE;
     if (!is_uniform_analytic && !is_effect_rounded)
-        || v0.clip_radius > 0.0
-        || v0.color[3] < 0.999
+        || c0.radius > 0.0
+        || v0.color_alpha() < 0.999
     {
         return None;
     }
-    if is_uniform_analytic && v0.data[3].abs() > 1e-4 {
+    if is_uniform_analytic && d0[3].abs() > 1e-4 {
         return None;
     }
 
@@ -1042,12 +1096,10 @@ fn try_extract_opaque_rounded_inscribed_quad(
     for &vi in &uniq[1..] {
         let v = vertices[vi];
         if v.mode != v0.mode
-            || v.clip_radius > 0.0
-            || v.color[3] < 0.999
-            || v.color != v0.color
-            || v.clip_min != v0.clip_min
-            || v.clip_max != v0.clip_max
-            || v.data != v0.data
+            || v.color_alpha() < 0.999
+            || v.color_rgba8 != v0.color_rgba8
+            || v.clip_idx != v0.clip_idx
+            || v.data_idx != v0.data_idx
         {
             return None;
         }
@@ -1062,9 +1114,9 @@ fn try_extract_opaque_rounded_inscribed_quad(
     }
 
     let (half_w, half_h, max_radius) = if is_uniform_analytic {
-        (v0.data[0], v0.data[1], v0.data[2].max(0.0))
+        (d0[0], d0[1], d0[2].max(0.0))
     } else {
-        let param_idx = v0.data[0].round();
+        let param_idx = d0[0].round();
         if !param_idx.is_finite() || param_idx < 0.0 {
             return None;
         }
@@ -1090,19 +1142,19 @@ fn try_extract_opaque_rounded_inscribed_quad(
     let inset = clamped_r.max(aa_margin);
 
     let in_min = [
-        (center[0] - half_w + inset).max(v0.clip_min[0]),
-        (center[1] - half_h + inset).max(v0.clip_min[1]),
+        (center[0] - half_w + inset).max(c0.min_pos[0]),
+        (center[1] - half_h + inset).max(c0.min_pos[1]),
     ];
     let in_max = [
-        (center[0] + half_w - inset).min(v0.clip_max[0]),
-        (center[1] + half_h - inset).min(v0.clip_max[1]),
+        (center[0] + half_w - inset).min(c0.max_pos[0]),
+        (center[1] + half_h - inset).min(c0.max_pos[1]),
     ];
     if in_max[0] - in_min[0] < EARLY_Z_INSCRIBED_MIN_SIDE_PX
         || in_max[1] - in_min[1] < EARLY_Z_INSCRIBED_MIN_SIDE_PX
     {
         return None;
     }
-    Some((in_min, in_max, v0.color))
+    Some((in_min, in_max, v0.color_rgba8))
 }
 
 /// Extracts an inscribed axis-aligned opaque solid rectangle from an opaque `SurfaceInstance`.
@@ -1116,7 +1168,7 @@ fn try_extract_opaque_rounded_inscribed_quad(
 fn try_extract_opaque_surface_inscribed_quad(
     inst: &cell_graphics::SurfaceInstance,
     clip: Option<[f32; 4]>,
-) -> Option<([f32; 2], [f32; 2], [f32; 4])> {
+) -> Option<([f32; 2], [f32; 2], u32)> {
     let half_w = inst.rect[2];
     let half_h = inst.rect[3];
     if half_w <= 0.0 || half_h <= 0.0 {
@@ -1180,14 +1232,13 @@ fn try_extract_opaque_surface_inscribed_quad(
     }
 
     // `SurfaceInstance::fill_color` is authored in sRGB [0..1]; `pipeline_opaque_depth` (`ui.wgsl`)
-    // consumes linear vertex colors.
-    let linear_color = [
-        srgb_f32_to_linear(inst.fill_color[0]),
-        srgb_f32_to_linear(inst.fill_color[1]),
-        srgb_f32_to_linear(inst.fill_color[2]),
+    // unpacks sRGB RGBA8 and linearizes once per vertex.
+    Some(([min_x, min_y], [max_x, max_y], pack_srgb_rgba8([
+        inst.fill_color[0],
+        inst.fill_color[1],
+        inst.fill_color[2],
         1.0,
-    ];
-    Some(([min_x, min_y], [max_x, max_y], linear_color))
+    ])))
 }
 
 pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
@@ -1238,8 +1289,13 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
                 let end_u = (end as usize).min(out.indices.len());
                 while cursor + 3 <= end_u {
                     if cursor + 6 <= end_u {
-                        if let Some((rmin, rmax, cmin, cmax, color)) =
-                            try_extract_opaque_solid_quad(&out.vertices, &out.indices, cursor)
+                        if let Some((rmin, rmax, cmin, cmax, color_rgba8)) =
+                            try_extract_opaque_solid_quad(
+                                &out.vertices,
+                                &out.vertex_clips,
+                                &out.indices,
+                                cursor,
+                            )
                         {
                             let clipped_min = [rmin[0].max(cmin[0]), rmin[1].max(cmin[1])];
                             let clipped_max = [rmax[0].min(cmax[0]), rmax[1].min(cmax[1])];
@@ -1250,7 +1306,7 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
                                     order,
                                     min: clipped_min,
                                     max: clipped_max,
-                                    color,
+                                    color_rgba8,
                                     src_index_pos: Some(cursor as u32),
                                     src_surface_idx: None,
                                 });
@@ -1261,9 +1317,11 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
                             cursor += 6;
                             continue;
                         }
-                        if let Some((in_min, in_max, color)) =
+                        if let Some((in_min, in_max, color_rgba8)) =
                             try_extract_opaque_rounded_inscribed_quad(
                                 &out.vertices,
+                                &out.vertex_clips,
+                                &out.vertex_data,
                                 &out.indices,
                                 &out.effect_params,
                                 cursor,
@@ -1275,7 +1333,7 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
                                 order,
                                 min: in_min,
                                 max: in_max,
-                                color,
+                                color_rgba8,
                                 src_index_pos: Some(cursor as u32),
                                 src_surface_idx: None,
                             });
@@ -1329,14 +1387,14 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
                     next_order = next_order.saturating_add(1);
                     surface_orders[idx] = order;
                     let clip = out.surface_clips.get(idx).copied().flatten();
-                    if let Some((in_min, in_max, color)) =
+                    if let Some((in_min, in_max, color_rgba8)) =
                         try_extract_opaque_surface_inscribed_quad(&out.surface_instances[idx], clip)
                     {
                         opaque_records.push(OpaqueQuadRecord {
                             order,
                             min: in_min,
                             max: in_max,
-                            color,
+                            color_rgba8,
                             src_index_pos: None,
                             src_surface_idx: Some(idx as u32),
                         });
@@ -1462,14 +1520,12 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
         let z = order_to_depth(rec.order, total_orders);
         let mk = |pos: [f32; 2]| GpuVertex {
             position: pos,
-            color: rec.color,
             uv: [0.0, 0.0],
+            color_rgba8: rec.color_rgba8,
             mode: 0.0,
-            clip_min: [-1.0e30, -1.0e30],
-            clip_max: [1.0e30, 1.0e30],
-            data: [0.0; 4],
-            clip_radius: 0.0,
             depth: z,
+            data_idx: 0,
+            clip_idx: 0,
             transform_id: 0,
         };
         out.opaque_vertices.push(mk([rec.min[0], rec.min[1]]));

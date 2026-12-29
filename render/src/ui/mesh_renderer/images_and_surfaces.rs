@@ -8,6 +8,7 @@ impl UiMeshRenderer {
         ctx: &RenderContext,
         paint_images: &[cell_graphics::paint_image::PaintImage],
         vertices: &[GpuVertex],
+        vertex_data: &[[f32; 4]],
         indices: &[u32],
         transparent_indices: &[u32],
         live_index_ranges: &[Range<u32>],
@@ -42,6 +43,7 @@ impl UiMeshRenderer {
         let _ = self.collect_draw_image_batches(
             ctx,
             vertices,
+            vertex_data,
             indices,
             paint_images,
             scale,
@@ -59,6 +61,7 @@ impl UiMeshRenderer {
             let _ = self.collect_draw_image_batches(
                 ctx,
                 vertices,
+                vertex_data,
                 transparent_indices,
                 paint_images,
                 scale,
@@ -134,7 +137,6 @@ impl UiMeshRenderer {
     }
 
     pub fn external_images_mut(&mut self) -> &mut ExternalImageRegistry {
-        self.invalidate_render_bundle();
         &mut self.external_images
     }
 
@@ -144,7 +146,6 @@ impl UiMeshRenderer {
     }
 
     pub fn surface_targets_mut(&mut self) -> &mut UiTargetPool {
-        self.invalidate_render_bundle();
         &mut self.surface_targets
     }
 
@@ -152,7 +153,6 @@ impl UiMeshRenderer {
     pub fn external_images_and_surface_targets(
         &mut self,
     ) -> (&mut ExternalImageRegistry, &UiTargetPool) {
-        self.invalidate_render_bundle();
         (&mut self.external_images, &self.surface_targets)
     }
 
@@ -197,6 +197,7 @@ impl UiMeshRenderer {
         &mut self,
         ctx: &RenderContext,
         vertices: &[GpuVertex],
+        vertex_data: &[[f32; 4]],
         indices: &[u32],
         paint_images: &[PaintImage],
         scale: f32,
@@ -213,6 +214,7 @@ impl UiMeshRenderer {
         self.collect_draw_image_batches(
             ctx,
             vertices,
+            vertex_data,
             indices,
             paint_images,
             scale,
@@ -229,6 +231,7 @@ impl UiMeshRenderer {
         &mut self,
         ctx: &RenderContext,
         vertices: &[GpuVertex],
+        vertex_data: &[[f32; 4]],
         indices: &[u32],
         paint_images: &[PaintImage],
         scale: f32,
@@ -286,7 +289,9 @@ impl UiMeshRenderer {
             let vertex = &vertices[face[0] as usize];
             let mut image = DrawImage::Atlas;
             if prepared_image_mode(vertex.mode) {
-                let image_index = vertex.data[0] as usize;
+                let image_index = vertex_data
+                    .get(vertex.data_idx as usize)
+                    .map_or(0.0, |d| d[0]) as usize;
                 if let Some(PaintImage::External(id)) = paint_images.get(image_index) {
                     // Keep the ID even before the producer registers its first texture.
                     // The binding is resolved at draw time, independently of mesh uploads.
@@ -469,6 +474,7 @@ impl UiMeshRenderer {
         let (draw_ranges, draw_images) = self.prepare_draw_images_for_mesh(
             ctx,
             &mesh.vertices,
+            &mesh.vertex_data,
             &mesh.indices,
             paint_images,
             scale,
@@ -579,6 +585,33 @@ impl UiMeshRenderer {
                 contents: bytemuck::bytes_of(&viewport),
                 usage: wgpu::BufferUsages::UNIFORM,
             });
+            let transform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("render.ui.surface.transforms"),
+                contents: bytemuck::cast_slice(if mesh.transform_slots.is_empty() {
+                    &[cell_graphics::UiTransformSlot::IDENTITY][..]
+                } else {
+                    &mesh.transform_slots[..]
+                }),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+            let clips_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("render.ui.surface.vertex_clips"),
+                contents: bytemuck::cast_slice(if mesh.vertex_clips.is_empty() {
+                    &[UiVertexClip::UNCLIPPED][..]
+                } else {
+                    &mesh.vertex_clips[..]
+                }),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+            let data_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("render.ui.surface.vertex_data"),
+                contents: bytemuck::cast_slice(if mesh.vertex_data.is_empty() {
+                    &[[0.0f32; 4]][..]
+                } else {
+                    &mesh.vertex_data[..]
+                }),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
             let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("render.ui.surface.viewport.binding"),
                 layout: &self.uniform_layout,
@@ -590,6 +623,24 @@ impl UiMeshRenderer {
                     wgpu::BindGroupEntry {
                         binding: 1,
                         resource: wgpu::BindingResource::TextureView(effect_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: transform_buf.as_entire_binding(),
+                    },
+                ],
+            });
+            let vertex_tables_binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("render.ui.surface.vertex_tables.binding"),
+                layout: &self.vertex_tables_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: clips_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: data_buf.as_entire_binding(),
                     },
                 ],
             });
@@ -608,7 +659,7 @@ impl UiMeshRenderer {
             } else {
                 None
             };
-            Some((binding, geom_buffers))
+            Some((binding, vertex_tables_binding, geom_buffers))
         };
         let target_format = target.format();
         if target_format != self.target_format
@@ -747,7 +798,7 @@ impl UiMeshRenderer {
             });
             let draw_geometry_slice =
                 |pass: &mut wgpu::RenderPass<'_>, slice_start: u32, slice_end: u32| {
-                    let Some((binding, Some((vertices, indices)))) = &buffers else {
+                    let Some((binding, vertex_tables_binding, Some((vertices, indices)))) = &buffers else {
                         return;
                     };
                     if slice_start >= slice_end {
@@ -757,6 +808,7 @@ impl UiMeshRenderer {
                     pass.set_bind_group(0, binding, &[]);
                     pass.set_bind_group(1, &self.glyph_bind_group, &[]);
                     pass.set_bind_group(2, &self.image_bind_group, &[]);
+                    pass.set_bind_group(3, vertex_tables_binding, &[]);
                     pass.set_vertex_buffer(0, vertices.slice(..));
                     pass.set_index_buffer(indices.slice(..), IndexFormat::Uint32);
                     for (range, image) in draw_ranges.iter().zip(&draw_images) {
@@ -813,7 +865,7 @@ impl UiMeshRenderer {
                         }
                         super::mesh_compile::CompiledPainterStep::Glyph { start, end } => {
                             if start < end {
-                                if let (Some(gp), Some((binding, _))) =
+                                if let (Some(gp), Some((binding, _, _))) =
                                     (offscreen_glyph, &buffers)
                                 {
                                     gp.draw_range(

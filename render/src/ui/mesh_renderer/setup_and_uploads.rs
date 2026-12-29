@@ -86,6 +86,35 @@ impl UiMeshRenderer {
             ],
         });
 
+        let vertex_tables_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("render.ui.vertex_tables.layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(
+                                std::mem::size_of::<UiVertexClip>() as u64,
+                            ),
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(16),
+                        },
+                        count: None,
+                    },
+                ],
+            });
+
         let glyph_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("render.ui.glyph.layout"),
             entries: &[
@@ -136,6 +165,7 @@ impl UiMeshRenderer {
                 Some(&uniform_layout),
                 Some(&glyph_layout),
                 Some(&image_layout),
+                Some(&vertex_tables_layout),
             ],
             immediate_size: 0,
         });
@@ -209,6 +239,22 @@ impl UiMeshRenderer {
         });
         surface_pipeline.rebind_transform_buffer(device, &transform_buffer);
 
+        const INITIAL_VERTEX_CLIPS: usize = 64;
+        let initial_clips = vec![UiVertexClip::UNCLIPPED; INITIAL_VERTEX_CLIPS];
+        let vertex_clip_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render.ui.vertex_clips.storage"),
+            contents: bytemuck::cast_slice(&initial_clips),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+
+        const INITIAL_VERTEX_DATA: usize = 64;
+        let initial_data = vec![[0.0f32; 4]; INITIAL_VERTEX_DATA];
+        let vertex_data_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render.ui.vertex_data.storage"),
+            contents: bytemuck::cast_slice(&initial_data),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+
         let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render.ui.uniform.bindgroup"),
             layout: &uniform_layout,
@@ -224,6 +270,21 @@ impl UiMeshRenderer {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: transform_buffer.as_entire_binding(),
+                },
+            ],
+        });
+
+        let vertex_tables_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.ui.vertex_tables.bindgroup"),
+            layout: &vertex_tables_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: vertex_clip_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: vertex_data_buffer.as_entire_binding(),
                 },
             ],
         });
@@ -368,8 +429,14 @@ impl UiMeshRenderer {
             transform_buffer,
             transform_slot_capacity: INITIAL_TRANSFORM_SLOTS,
             transform_slots_cpu: vec![cell_graphics::UiTransformSlot::IDENTITY],
+            vertex_clip_buffer,
+            vertex_clip_capacity: INITIAL_VERTEX_CLIPS,
+            vertex_data_buffer,
+            vertex_data_capacity: INITIAL_VERTEX_DATA,
             uniform_bind_group,
             uniform_layout,
+            vertex_tables_layout,
+            vertex_tables_bind_group,
             effect_params_texture,
             effect_params_view,
             effect_params_size: (4, 1),
@@ -1185,6 +1252,7 @@ impl UiMeshRenderer {
                 ctx,
                 combined_images.as_ref(),
                 vertices,
+                &compiled.vertex_data,
                 indices,
                 &compiled.transparent_indices,
                 &compiled.live_index_ranges,
@@ -1410,6 +1478,8 @@ impl UiMeshRenderer {
                     .extend_from_slice(&compiled.transform_slots);
                 self.transform_slots_cpu[0] = cell_graphics::UiTransformSlot::IDENTITY;
             }
+            let mut rebind_uniform_bg = false;
+            let mut rebind_vertex_tables_bg = false;
             if self.transform_slots_cpu.len() > self.transform_slot_capacity {
                 let next_cap = self.transform_slots_cpu.len().next_power_of_two().max(64);
                 self.transform_buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {
@@ -1419,6 +1489,66 @@ impl UiMeshRenderer {
                     mapped_at_creation: false,
                 });
                 self.transform_slot_capacity = next_cap;
+                self.surface_pipeline
+                    .rebind_transform_buffer(ctx.device(), &self.transform_buffer);
+                rebind_uniform_bg = true;
+            }
+            if let Some(size) = wgpu::BufferSize::new(
+                (self.transform_slots_cpu.len()
+                    * std::mem::size_of::<cell_graphics::UiTransformSlot>()) as u64,
+            ) {
+                belt_guard
+                    .belt_mut()
+                    .write_buffer(&mut encoder, &self.transform_buffer, 0, size)
+                    .copy_from_slice(bytemuck::cast_slice(&self.transform_slots_cpu));
+            }
+            let clips_slice = if compiled.vertex_clips.is_empty() {
+                &[UiVertexClip::UNCLIPPED][..]
+            } else {
+                &compiled.vertex_clips[..]
+            };
+            if clips_slice.len() > self.vertex_clip_capacity {
+                let next_cap = clips_slice.len().next_power_of_two().max(64);
+                self.vertex_clip_buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("render.ui.vertex_clips.storage"),
+                    size: (next_cap * std::mem::size_of::<UiVertexClip>()) as u64,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                self.vertex_clip_capacity = next_cap;
+                rebind_vertex_tables_bg = true;
+            }
+            if let Some(size) = wgpu::BufferSize::new(
+                (clips_slice.len() * std::mem::size_of::<UiVertexClip>()) as u64,
+            ) {
+                belt_guard
+                    .belt_mut()
+                    .write_buffer(&mut encoder, &self.vertex_clip_buffer, 0, size)
+                    .copy_from_slice(bytemuck::cast_slice(clips_slice));
+            }
+            let data_slice = if compiled.vertex_data.is_empty() {
+                &[[0.0f32; 4]][..]
+            } else {
+                &compiled.vertex_data[..]
+            };
+            if data_slice.len() > self.vertex_data_capacity {
+                let next_cap = data_slice.len().next_power_of_two().max(64);
+                self.vertex_data_buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("render.ui.vertex_data.storage"),
+                    size: (next_cap * 16) as u64,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                self.vertex_data_capacity = next_cap;
+                rebind_vertex_tables_bg = true;
+            }
+            if let Some(size) = wgpu::BufferSize::new((data_slice.len() * 16) as u64) {
+                belt_guard
+                    .belt_mut()
+                    .write_buffer(&mut encoder, &self.vertex_data_buffer, 0, size)
+                    .copy_from_slice(bytemuck::cast_slice(data_slice));
+            }
+            if rebind_uniform_bg {
                 self.uniform_bind_group =
                     ctx.device().create_bind_group(&wgpu::BindGroupDescriptor {
                         label: Some("render.ui.uniform.bindgroup"),
@@ -1440,17 +1570,29 @@ impl UiMeshRenderer {
                             },
                         ],
                     });
-                self.surface_pipeline
-                    .rebind_transform_buffer(ctx.device(), &self.transform_buffer);
             }
-            if let Some(size) = wgpu::BufferSize::new(
-                (self.transform_slots_cpu.len()
-                    * std::mem::size_of::<cell_graphics::UiTransformSlot>()) as u64,
-            ) {
-                belt_guard
-                    .belt_mut()
-                    .write_buffer(&mut encoder, &self.transform_buffer, 0, size)
-                    .copy_from_slice(bytemuck::cast_slice(&self.transform_slots_cpu));
+            if rebind_vertex_tables_bg {
+                self.vertex_tables_bind_group =
+                    ctx.device().create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("render.ui.vertex_tables.bindgroup"),
+                        layout: &self.vertex_tables_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: self.vertex_clip_buffer.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: self.vertex_data_buffer.as_entire_binding(),
+                            },
+                        ],
+                    });
+            }
+            if rebind_uniform_bg || rebind_vertex_tables_bg {
+                self.bundle_state_version = self.bundle_state_version.wrapping_add(1);
+                if let Ok(mut cache) = self.render_bundle_cache.lock() {
+                    cache.entry = None;
+                }
             }
             self.border_beam_instances.clear();
             self.border_beam_instances

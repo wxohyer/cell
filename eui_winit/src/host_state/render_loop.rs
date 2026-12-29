@@ -802,9 +802,27 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             let view = output
                 .texture
                 .create_view(&wgpu::TextureViewDescriptor::default());
-            window_work =
-                self.renderer
-                    .encode_to_view_with_work(&mut encoder, &view, self.clear_color, None);
+            let damage_report = self.app.runtime().scene().last_damage_report();
+            let damage_scissors = if !damage_report.full_repaint && !damage_report.rects.is_empty() {
+                render::UiMeshRenderer::resolve_damage_scissor_rects(
+                    &damage_report.rects,
+                    self.logical_size,
+                    physical_size,
+                )
+            } else {
+                None
+            };
+            // Swapchain drawables rotate across multi-buffered frames, so previous-frame
+            // pixels are not guaranteed to match N-1 on the acquired texture.
+            let backbuffer_preserved = false;
+            window_work = self.renderer.encode_to_view_with_damage(
+                &mut encoder,
+                &view,
+                self.clear_color,
+                None,
+                damage_scissors.as_deref(),
+                backbuffer_preserved,
+            );
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(req) = self.app.take_screenshot_request() {
                 pending_screenshot =

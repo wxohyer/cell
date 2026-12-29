@@ -480,3 +480,209 @@ fn shift_vertical_wheel_scrolls_horizontally_in_scene() {
         .expect("root is ScrollView");
     assert_eq!(scroll.scroll_offset(), Vec2::new(48.0, 0.0));
 }
+
+struct SolidScrollContent {
+    id: WidgetId,
+    bounds: Rect,
+    desired: Vec2,
+    color: math::Color32,
+    dirty: bool,
+}
+
+impl SolidScrollContent {
+    fn new(desired: Vec2) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            bounds: Rect::from_min_max(Vec2::ZERO, desired),
+            desired,
+            color: math::Color32::from_rgb(40, 120, 220),
+            dirty: false,
+        }
+    }
+}
+
+impl Widget for SolidScrollContent {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn preferred_size(&self) -> Vec2 {
+        self.desired
+    }
+    fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
+        constraints.constrain(self.desired)
+    }
+    fn layout(&mut self, origin: Vec2, _max_size: Vec2) {
+        self.bounds = Rect::from_min_max(origin, origin + self.desired);
+    }
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+    fn render(&self, renderer: &mut Renderer) {
+        renderer.draw_rect(self.bounds, Some(self.color), None);
+    }
+    fn invalidation(&self) -> crate::widgets::widget::WidgetInvalidation {
+        if self.dirty {
+            crate::widgets::widget::WidgetInvalidation::Paint
+        } else {
+            crate::widgets::widget::WidgetInvalidation::Clean
+        }
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+#[test]
+fn pure_scroll_uses_transform_only_fast_path_and_matches_hit_test() {
+    use crate::layout::panel::SCROLL_TRANSFORM_OVERSCAN;
+    use crate::widgets::scene::{UiInput, UiScene};
+    use crate::widgets::widget::WidgetSurface;
+    use cell_graphics::UiTransformSlot;
+
+    let content = SolidScrollContent::new(Vec2::new(200.0, 1000.0));
+    let content_id = content.id();
+    let mut view = ScrollView::with_content(Box::new(content));
+    view.set_padding(Vec2::ZERO);
+    view.set_allow_horizontal_scroll(false);
+    // Keep border radius 0 so content uses a single rectangular viewport clip.
+    view.style_mut().corner_radii = math::CornerRadii::ZERO;
+    view.style_mut().border_width = 0.0;
+
+    let mut scene = UiScene::new(view);
+    let viewport = Vec2::new(200.0, 200.0);
+    // Frame 1: initial full bake allocates a transform slot for the ScrollView content.
+    let first = scene.update(viewport, UiInput::default());
+    assert!(first.mesh_changed);
+    assert!(!scene.last_frame_transform_only());
+    assert!(first.mesh.transform_slots.len() >= 2);
+    assert!(scene.take_pending_transform_updates().is_empty());
+
+    // Frame 2: pure scroll within overscan -> ZERO mesh rebuild, exact GPU offset delta.
+    let scroll_step_1 = 40.0;
+    {
+        let sv = scene
+            .root_mut()
+            .as_any_mut()
+            .downcast_mut::<ScrollView>()
+            .unwrap();
+        assert!(sv.scroll_by(Vec2::new(0.0, scroll_step_1)));
+    }
+    let second = scene.update(viewport, UiInput::default());
+    assert!(!second.mesh_changed, "pure scroll must not rebuild UiMesh");
+    assert!(scene.last_frame_transform_only());
+    let updates_1 = scene.take_pending_transform_updates();
+    assert!(!updates_1.is_empty());
+    let (slot_id, slot_1) = updates_1[0];
+    assert!(slot_id >= 1);
+    assert_eq!(slot_1, UiTransformSlot::translation(0.0, -scroll_step_1));
+
+    // Verify CPU hit-test translation matches GPU transform slot exactly.
+    let sv = scene.root().as_any().downcast_ref::<ScrollView>().unwrap();
+    let cpu_translation = sv.children_translation();
+    assert_eq!(cpu_translation, Vec2::new(slot_1.offset[0], slot_1.offset[1]));
+    let hit = scene.hit_test_widget(Vec2::new(100.0, 50.0));
+    assert_eq!(hit, Some(content_id));
+
+    // Frame 3: second pure scroll still within overscan -> cumulative delta from baked baseline.
+    let scroll_step_2 = 50.0;
+    {
+        let sv = scene
+            .root_mut()
+            .as_any_mut()
+            .downcast_mut::<ScrollView>()
+            .unwrap();
+        assert!(sv.scroll_by(Vec2::new(0.0, scroll_step_2)));
+    }
+    let third = scene.update(viewport, UiInput::default());
+    assert!(!third.mesh_changed, "consecutive scroll must stay on fast path");
+    assert!(scene.last_frame_transform_only());
+    let updates_2 = scene.take_pending_transform_updates();
+    assert_eq!(
+        updates_2,
+        vec![(
+            slot_id,
+            UiTransformSlot::translation(0.0, -(scroll_step_1 + scroll_step_2))
+        )]
+    );
+
+    // Frame 4: scrolling past SCROLL_TRANSFORM_OVERSCAN safely falls back to full rebuild.
+    {
+        let sv = scene
+            .root_mut()
+            .as_any_mut()
+            .downcast_mut::<ScrollView>()
+            .unwrap();
+        assert!(sv.scroll_by(Vec2::new(0.0, SCROLL_TRANSFORM_OVERSCAN)));
+    }
+    let fourth = scene.update(viewport, UiInput::default());
+    assert!(
+        fourth.mesh_changed,
+        "crossing overscan boundary must fall back to full mesh rebuild"
+    );
+    assert!(!scene.last_frame_transform_only());
+    assert!(scene.take_pending_transform_updates().is_empty());
+
+    // Frame 5: small scroll after rebake re-engages the fast path around the new baseline.
+    {
+        let sv = scene
+            .root_mut()
+            .as_any_mut()
+            .downcast_mut::<ScrollView>()
+            .unwrap();
+        assert!(sv.scroll_by(Vec2::new(0.0, 24.0)));
+    }
+    let fifth = scene.update(viewport, UiInput::default());
+    assert!(!fifth.mesh_changed);
+    assert!(scene.last_frame_transform_only());
+    assert_eq!(
+        scene.take_pending_transform_updates()[0].1,
+        UiTransformSlot::translation(0.0, -24.0)
+    );
+}
+
+#[test]
+fn non_scroll_dirty_update_bypasses_transform_only_fast_path() {
+    use crate::widgets::scene::{UiInput, UiScene};
+
+    let content = SolidScrollContent::new(Vec2::new(200.0, 800.0));
+    let mut view = ScrollView::with_content(Box::new(content));
+    view.set_padding(Vec2::ZERO);
+    view.set_allow_horizontal_scroll(false);
+    view.style_mut().corner_radii = math::CornerRadii::ZERO;
+    view.style_mut().border_width = 0.0;
+
+    let mut scene = UiScene::new(view);
+    let viewport = Vec2::new(200.0, 200.0);
+    let _ = scene.update(viewport, UiInput::default());
+
+    // Mutate content color (non-scroll visual dirty) alongside a small scroll offset.
+    {
+        let sv = scene
+            .root_mut()
+            .as_any_mut()
+            .downcast_mut::<ScrollView>()
+            .unwrap();
+        let content = sv
+            .content_mut_preserving_layout()
+            .unwrap()
+            .as_any_mut()
+            .downcast_mut::<SolidScrollContent>()
+            .unwrap();
+        content.color = math::Color32::from_rgb(220, 80, 40);
+        content.dirty = true;
+        assert!(sv.scroll_by(Vec2::new(0.0, 16.0)));
+    }
+    let frame = scene.update(viewport, UiInput::default());
+    assert!(
+        frame.mesh_changed,
+        "content dirty update must fall back to full mesh rebuild"
+    );
+    assert!(!scene.last_frame_transform_only());
+    assert!(scene.take_pending_transform_updates().is_empty());
+}

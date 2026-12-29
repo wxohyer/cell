@@ -4627,7 +4627,6 @@ dependencies = [
  "db",
  "eui",
  "flume",
- "getrandom 0.3.4",
  "image",
  "input",
  "js-sys",

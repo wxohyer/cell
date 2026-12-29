@@ -439,18 +439,27 @@ impl<'a> Renderer<'a> {
 
     /// A whole-scene export may consume same-encoder child targets even while
     /// the window needs their direct fallback. Both streams share one traversal.
+    #[allow(dead_code)]
     pub(crate) fn into_surface_meshes(self) -> (UiMesh, Option<UiMesh>) {
+        let (base, export, _) = self.into_surface_meshes_and_transforms();
+        (base, export)
+    }
+
+    pub(crate) fn into_surface_meshes_and_transforms(
+        self,
+    ) -> (UiMesh, Option<UiMesh>, Vec<ScrollTransformBinding>) {
         if self.font.last_error().is_some() {
-            return (UiMesh::default(), None);
+            return (UiMesh::default(), None, Vec::new());
         }
         let font = self.font.texture_version();
         let images = self.images.map(UiTextureAtlas::texture_version);
+        let bindings = self.scroll_transform_bindings;
         let direct = self.builder.finish();
         let export = self
             .surface_replacements
             .filter(|replacements| !replacements.samples.is_empty())
             .map(|replacements| sampling::finalize_mesh(replacements.apply(&direct), font, images));
-        (sampling::finalize_mesh(direct, font, images), export)
+        (sampling::finalize_mesh(direct, font, images), export, bindings)
     }
 
     /// 消费诊断绘制器，返回最终网格和控件跨度；准备失败时二者均不发布。
@@ -502,6 +511,9 @@ impl<'a> Renderer<'a> {
     ///
     /// 复杂控件可用它跳过完全位于滚动视口之外的绘制工作；没有活动裁剪时始终可见。
     pub fn is_rect_visible(&self, rect: Rect) -> bool {
+        if self.transform_slot_depth > 0 {
+            self.scroll_cull_queried.set(true);
+        }
         self.current_clip().is_none_or(|clip| {
             rect.max.x >= clip.min.x
                 && rect.min.x <= clip.max.x
@@ -517,6 +529,9 @@ impl<'a> Renderer<'a> {
     /// 返回当前绘制阶段在源坐标中的有效裁剪。
     /// 虚拟化控件据此计算可见项范围，无需另建通道读取滚动容器内部状态。
     pub fn clip_rect(&self) -> Option<Rect> {
+        if self.transform_slot_depth > 0 {
+            self.scroll_cull_queried.set(true);
+        }
         self.current_clip()
     }
 }

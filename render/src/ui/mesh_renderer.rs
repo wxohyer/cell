@@ -23,7 +23,9 @@ use bytemuck::{Pod, Zeroable};
 use cell_graphics::paint_image::{ExternalImageId, PaintImage, prepared_image_mode};
 use cell_graphics::{UiDrawKind, UiMesh, UiPrimitiveKind, UiPrimitiveRange, Vertex};
 use eui::{SharedFontAtlas, SharedImageAtlas, TextureDirtyRegion, TextureVersion};
-use math::{Color32, Vec2, gamma_from_linear, linear_f32_from_gamma_u8};
+#[cfg(test)]
+use math::Color32;
+use math::{Vec2, gamma_from_linear, linear_f32_from_gamma_u8};
 use std::{
     collections::HashMap,
     ops::Range,
@@ -43,21 +45,73 @@ use crate::{core::context::RenderContext, ui::grid::UiGridRenderer};
 #[path = "mesh_renderer_translation_tests.rs"]
 mod translation_tests;
 
-/// GPU side vertex representation for UI rendering.
+/// Shared clip-rect entry for UI geometry vertices (`24 bytes`, 4/8B compatible).
+///
+/// Slot `0` is always [`UiVertexClip::UNCLIPPED`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(crate) struct UiVertexClip {
+    pub(crate) min_pos: [f32; 2],
+    pub(crate) max_pos: [f32; 2],
+    pub(crate) radius: f32,
+    pub(crate) _pad: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<UiVertexClip>() == 24);
+const _: () = assert!(std::mem::align_of::<UiVertexClip>() == 4);
+
+impl UiVertexClip {
+    pub(crate) const UNCLIPPED: Self = Self {
+        min_pos: [-1.0e30, -1.0e30],
+        max_pos: [1.0e30, 1.0e30],
+        radius: 0.0,
+        _pad: 0,
+    };
+
+    #[inline]
+    pub(crate) fn from_parts(min_pos: [f32; 2], max_pos: [f32; 2], radius: f32) -> Self {
+        Self {
+            min_pos,
+            max_pos,
+            radius,
+            _pad: 0,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn key(self) -> [u32; 5] {
+        [
+            self.min_pos[0].to_bits(),
+            self.min_pos[1].to_bits(),
+            self.max_pos[0].to_bits(),
+            self.max_pos[1].to_bits(),
+            self.radius.to_bits(),
+        ]
+    }
+}
+
+/// Compact 40-byte GPU vertex representation for UI rendering (halved from 80 bytes).
+///
+/// Clip rectangles/radii live in the shared `UiVertexClip` storage buffer (`clip_idx`),
+/// per-vertex auxiliary `vec4<f32>` payloads live in the shared `vertex_data` storage
+/// buffer (`data_idx`, slot 0 = zero), and authored sRGB bytes are packed losslessly in
+/// `color_rgba8` and linearized once per vertex in `ui.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Pod, Zeroable)]
 pub(crate) struct GpuVertex {
     position: [f32; 2],
-    color: [f32; 4],
     uv: [f32; 2],
+    color_rgba8: u32,
     pub(super) mode: f32,
-    clip_min: [f32; 2],
-    clip_max: [f32; 2],
-    data: [f32; 4],
-    clip_radius: f32,
     pub(super) depth: f32,
+    data_idx: u32,
+    clip_idx: u32,
     pub(super) transform_id: u32,
 }
+
+const _: () = assert!(std::mem::size_of::<GpuVertex>() == 40);
+const _: () = assert!(std::mem::size_of::<GpuVertex>() <= 40);
+const _: () = assert!(std::mem::align_of::<GpuVertex>() == 4);
 
 impl GpuVertex {
     pub(crate) fn desc() -> wgpu::VertexBufferLayout<'static> {
@@ -73,46 +127,36 @@ impl GpuVertex {
                 wgpu::VertexAttribute {
                     offset: 8,
                     shader_location: 1,
-                    format: wgpu::VertexFormat::Float32x4,
-                },
-                wgpu::VertexAttribute {
-                    offset: 24,
-                    shader_location: 2,
                     format: wgpu::VertexFormat::Float32x2,
                 },
                 wgpu::VertexAttribute {
-                    offset: 32,
+                    offset: 16,
+                    shader_location: 2,
+                    format: wgpu::VertexFormat::Uint32,
+                },
+                wgpu::VertexAttribute {
+                    offset: 20,
                     shader_location: 3,
                     format: wgpu::VertexFormat::Float32,
                 },
                 wgpu::VertexAttribute {
-                    offset: 36,
+                    offset: 24,
                     shader_location: 4,
-                    format: wgpu::VertexFormat::Float32x2,
+                    format: wgpu::VertexFormat::Float32,
                 },
                 wgpu::VertexAttribute {
-                    offset: 44,
+                    offset: 28,
                     shader_location: 5,
-                    format: wgpu::VertexFormat::Float32x2,
+                    format: wgpu::VertexFormat::Uint32,
                 },
                 wgpu::VertexAttribute {
-                    offset: 52,
+                    offset: 32,
                     shader_location: 6,
-                    format: wgpu::VertexFormat::Float32x4,
+                    format: wgpu::VertexFormat::Uint32,
                 },
                 wgpu::VertexAttribute {
-                    offset: 68,
+                    offset: 36,
                     shader_location: 7,
-                    format: wgpu::VertexFormat::Float32,
-                },
-                wgpu::VertexAttribute {
-                    offset: 72,
-                    shader_location: 8,
-                    format: wgpu::VertexFormat::Float32,
-                },
-                wgpu::VertexAttribute {
-                    offset: 76,
-                    shader_location: 9,
                     format: wgpu::VertexFormat::Uint32,
                 },
             ],
@@ -121,31 +165,44 @@ impl GpuVertex {
 
     #[cfg_attr(not(test), allow(dead_code))]
     fn from_geometry(vertex: Vertex) -> Self {
-        Self::from_geometry_with_transform(vertex, 0)
+        Self::from_geometry_indexed(vertex, 0, 0, 0)
     }
 
-    fn from_geometry_with_transform(vertex: Vertex, transform_id: u32) -> Self {
+    pub(super) fn from_geometry_indexed(
+        vertex: Vertex,
+        data_idx: u32,
+        clip_idx: u32,
+        transform_id: u32,
+    ) -> Self {
         Self {
             position: [vertex.pos.x, vertex.pos.y],
-            color: linear_gpu_color(vertex.color),
             uv: [vertex.uv.x, vertex.uv.y],
+            color_rgba8: u32::from_le_bytes(vertex.color.to_rgba()),
             mode: vertex.mode,
-            clip_min: [vertex.clip_min.x, vertex.clip_min.y],
-            clip_max: [vertex.clip_max.x, vertex.clip_max.y],
-            data: vertex.data,
-            clip_radius: vertex.clip_radius,
             depth: 0.5,
+            data_idx,
+            clip_idx,
             transform_id,
         }
     }
 
+    #[inline]
+    pub(super) fn color_alpha(self) -> f32 {
+        f32::from(((self.color_rgba8 >> 24) & 0xFF) as u8) / 255.0
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn linear_color(self) -> [f32; 4] {
+        linear_gpu_color_rgba8(self.color_rgba8)
+    }
 }
 
 /// `Color32` is the authored/UI semantic representation and stores sRGB bytes.
 /// The swapchain is sRGB, so shaders must receive linear RGB while alpha stays
 /// linear. Keeping this conversion here also makes CSS, themes, and pickers use
 /// one consistent color convention.
-fn linear_gpu_color(color: Color32) -> [f32; 4] {
+#[cfg_attr(not(test), allow(dead_code))]
+fn linear_gpu_color_rgba8(rgba8: u32) -> [f32; 4] {
     // Byte channels have only 256 possible values. Evaluate the established
     // conversion once per process instead of repeating powf for every vertex.
     // Building the table with that function preserves its platform-specific
@@ -153,7 +210,7 @@ fn linear_gpu_color(color: Color32) -> [f32; 4] {
     static LINEAR_CHANNELS: LazyLock<[f32; 256]> =
         LazyLock::new(|| std::array::from_fn(|value| linear_f32_from_gamma_u8(value as u8)));
     let channels = &*LINEAR_CHANNELS;
-    let [red, green, blue, alpha] = color.to_rgba();
+    let [red, green, blue, alpha] = rgba8.to_le_bytes();
     [
         channels[usize::from(red)],
         channels[usize::from(green)],
@@ -692,6 +749,8 @@ fn create_ui_depth_pipelines(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct UiRenderBundleKey {
     pub(super) state_version: u64,
+    pub(super) external_revision: u64,
+    pub(super) surface_revision: u64,
     pub(super) target_format: TextureFormat,
     pub(super) early_z: bool,
 }
@@ -745,8 +804,14 @@ pub struct UiMeshRenderer {
     transform_buffer: Buffer,
     transform_slot_capacity: usize,
     transform_slots_cpu: Vec<cell_graphics::UiTransformSlot>,
+    vertex_clip_buffer: Buffer,
+    vertex_clip_capacity: usize,
+    vertex_data_buffer: Buffer,
+    vertex_data_capacity: usize,
     uniform_bind_group: BindGroup,
     uniform_layout: BindGroupLayout,
+    vertex_tables_layout: BindGroupLayout,
+    vertex_tables_bind_group: BindGroup,
     effect_params_texture: Texture,
     effect_params_view: TextureView,
     effect_params_size: (u32, u32),

@@ -3050,6 +3050,62 @@ impl EuiApplication for EuiStudio {
                     }
                 }
             }
+            "S5_PureScroll" => {
+                if self.active_route != "overview/components" {
+                    self.navigate_to_route("overview/components");
+                }
+                let mid = Vec2::new(logical_size.x * 0.62, logical_size.y * 0.52);
+                if phase == eui_winit::PerfPhase::Warmup && phase_frame == 0 {
+                    events.push(eui_winit::PerfAutoplayEvent::cursor_move(mid));
+                }
+                if phase == eui_winit::PerfPhase::Sample {
+                    // Oscillate gently within ±80px so the scroll stays strictly inside
+                    // SCROLL_TRANSFORM_OVERSCAN (±128px) to exercise zero-recompile GPU slots.
+                    let dir = if (phase_frame / 16) % 2 == 0 { -5.0 } else { 5.0 };
+                    events.push(eui_winit::PerfAutoplayEvent::scroll(dir));
+                }
+            }
+            "S6_ScrollCrossBoundary" => {
+                if self.active_route != "data-display/list-tree" {
+                    self.navigate_to_route("data-display/list-tree");
+                }
+                let mid = Vec2::new(logical_size.x * 0.62, logical_size.y * 0.52);
+                if phase == eui_winit::PerfPhase::Warmup && phase_frame == 0 {
+                    events.push(eui_winit::PerfAutoplayEvent::cursor_move(mid));
+                }
+                if phase == eui_winit::PerfPhase::Sample {
+                    // Alternate small in-margin scrolls with large >128px jumps to verify
+                    // overscan boundary fallback rebake and fast-path re-engagement.
+                    let dy = match phase_frame % 20 {
+                        0 => -180.0,
+                        10 => 180.0,
+                        _ if (phase_frame / 10) % 2 == 0 => -8.0,
+                        _ => 8.0,
+                    };
+                    events.push(eui_winit::PerfAutoplayEvent::scroll(dy));
+                }
+            }
+            "S7_IdleZeroRedraw" => {
+                if self.active_route != "general/divider" {
+                    self.navigate_to_route("general/divider");
+                }
+                // Intentionally emit zero events during Sample to measure idle zero-redraw
+                // and RenderBundle cache hit stability.
+            }
+            "S8_LocalDamage" => {
+                if self.active_route != "general/button" {
+                    self.navigate_to_route("general/button");
+                }
+                if phase == eui_winit::PerfPhase::Sample && phase_frame % 10 == 0 {
+                    let on_btn = (phase_frame / 10) % 2 == 0;
+                    let pos = if on_btn {
+                        Vec2::new(logical_size.x * 0.36, 260.0)
+                    } else {
+                        Vec2::new(logical_size.x * 0.36, 180.0)
+                    };
+                    events.push(eui_winit::PerfAutoplayEvent::cursor_move(pos));
+                }
+            }
             "S4_TextInput" => {
                 if self.active_route != "data-entry/text-input" {
                     self.navigate_to_route("data-entry/text-input");

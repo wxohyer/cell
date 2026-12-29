@@ -19,11 +19,15 @@ use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 pub const WARMUP_FRAMES: usize = 30;
 pub const SAMPLE_FRAMES: usize = 120;
 
-pub const SCENARIOS: [&str; 4] = [
+pub const SCENARIOS: [&str; 8] = [
     "S1_SurfaceHero",
     "S2_SurfaceGallery",
     "S3_Controls",
     "S4_TextInput",
+    "S5_PureScroll",
+    "S6_ScrollCrossBoundary",
+    "S7_IdleZeroRedraw",
+    "S8_LocalDamage",
 ];
 
 #[derive(Clone, Debug)]
@@ -211,6 +215,11 @@ pub struct FrameSample {
     pub draw_calls: u64,
     pub vertices: u64,
     pub indices: u64,
+    pub transform_only: bool,
+    pub damage_partial: bool,
+    pub damage_coverage_pct: f64,
+    pub bundle_hits_total: u64,
+    pub bundle_misses_total: u64,
 }
 
 struct ScenarioBucket {
@@ -300,6 +309,22 @@ pub fn record_ui_stage(
         rec.pending_frame.process_frame_ms = process_frame_ms;
         rec.pending_frame.pack_upload_ms = pack_upload_ms;
         rec.pending_frame.rebuilt = rebuilt;
+    });
+}
+
+pub fn record_optimization_telemetry(
+    transform_only: bool,
+    damage_partial: bool,
+    damage_coverage_pct: f64,
+    bundle_hits_total: u64,
+    bundle_misses_total: u64,
+) {
+    with_recorder(|rec| {
+        rec.pending_frame.transform_only = transform_only;
+        rec.pending_frame.damage_partial = damage_partial;
+        rec.pending_frame.damage_coverage_pct = damage_coverage_pct;
+        rec.pending_frame.bundle_hits_total = bundle_hits_total;
+        rec.pending_frame.bundle_misses_total = bundle_misses_total;
     });
 }
 
@@ -530,6 +555,37 @@ pub fn finish_and_write() {
             } else {
                 0.0
             };
+            let transform_only_ratio = if n > 0 {
+                bucket.samples.iter().filter(|s| s.transform_only).count() as f64 / n as f64
+            } else {
+                0.0
+            };
+            let damage_partial_ratio = if n > 0 {
+                bucket.samples.iter().filter(|s| s.damage_partial).count() as f64 / n as f64
+            } else {
+                0.0
+            };
+            let damage_cov_vals: Vec<f64> = bucket
+                .samples
+                .iter()
+                .filter(|s| s.damage_partial)
+                .map(|s| s.damage_coverage_pct)
+                .collect();
+            let dmg_cov = stats_json(damage_cov_vals);
+            let (bundle_hits, bundle_misses) = match (bucket.samples.first(), bucket.samples.last())
+            {
+                (Some(first), Some(last)) => (
+                    last.bundle_hits_total.saturating_sub(first.bundle_hits_total),
+                    last.bundle_misses_total
+                        .saturating_sub(first.bundle_misses_total),
+                ),
+                _ => (0, 0),
+            };
+            let bundle_hit_ratio = if bundle_hits + bundle_misses > 0 {
+                bundle_hits as f64 / (bundle_hits + bundle_misses) as f64
+            } else {
+                0.0
+            };
 
             let fi = stats_json(bucket.samples.iter().map(|s| s.frame_interval_ms).collect());
             let cpu = stats_json(bucket.samples.iter().map(|s| s.cpu_frame_ms).collect());
@@ -560,6 +616,12 @@ pub fn finish_and_write() {
                     "      \"idle_zero_redraw_ratio\": {:.4},\n",
                     "      \"early_z_active_ratio\": {:.4},\n",
                     "      \"early_z_bypass_reason\": \"{}\",\n",
+                    "      \"transform_only_ratio\": {:.4},\n",
+                    "      \"damage_partial_ratio\": {:.4},\n",
+                    "      \"damage_coverage_pct\": {},\n",
+                    "      \"render_bundle_hits\": {},\n",
+                    "      \"render_bundle_misses\": {},\n",
+                    "      \"render_bundle_hit_ratio\": {:.4},\n",
                     "      \"frame_interval_ms\": {},\n",
                     "      \"cpu_frame_ms\": {},\n",
                     "      \"input_ms\": {},\n",
@@ -582,6 +644,12 @@ pub fn finish_and_write() {
                 idle_zero_ratio,
                 early_z_ratio,
                 escape_json(bypass_reason),
+                transform_only_ratio,
+                damage_partial_ratio,
+                dmg_cov,
+                bundle_hits,
+                bundle_misses,
+                bundle_hit_ratio,
                 fi,
                 cpu,
                 inp,

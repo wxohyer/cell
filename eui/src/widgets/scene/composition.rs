@@ -220,6 +220,60 @@ fn collect_overlays(
     overlays
 }
 
+/// 遍历控件树收集所有脏绘制控件的屏幕逻辑像素边界（自动应用滚动平移与祖先裁剪）。
+pub(super) fn collect_dirty_damage_rects(
+    root: &dyn Widget,
+    initial_translation: Vec2,
+    viewport: Rect,
+    dpr: f32,
+    explicit_owners: Option<&HashSet<WidgetId>>,
+    out: &mut Vec<Rect>,
+) {
+    fn walk(
+        widget: &dyn Widget,
+        translation: Vec2,
+        clip: Rect,
+        dpr: f32,
+        explicit_owners: Option<&HashSet<WidgetId>>,
+        out: &mut Vec<Rect>,
+    ) {
+        if !widget.visibility().is_visible() {
+            return;
+        }
+        let translation = overlay_owner_translation(widget, translation);
+        let id = widget.id();
+        let is_dirty = widget.invalidation().needs_paint()
+            || explicit_owners.is_some_and(|owners| owners.contains(&id));
+        if is_dirty {
+            let local = widget
+                .surface_paint_bounds(dpr)
+                .unwrap_or_else(|| widget.bounds());
+            let translated = translated_rect(local, translation);
+            let clipped = intersect_rect(translated, clip);
+            if clipped.max.x > clipped.min.x + f32::EPSILON
+                && clipped.max.y > clipped.min.y + f32::EPSILON
+            {
+                out.push(clipped);
+            }
+        }
+        let local_child_tx = widget.children_translation();
+        let child_clip = widget
+            .hit_test_children_clip()
+            .map(|c| intersect_rect(clip, translated_rect(c, translation)))
+            .unwrap_or(clip);
+        let child_tx = translation + local_child_tx;
+        widget.visit_children(&mut |child| {
+            let tx = if child.layout_participation() == crate::LayoutParticipation::Overlay {
+                translation
+            } else {
+                child_tx
+            };
+            walk(child, tx, child_clip, dpr, explicit_owners, out);
+        });
+    }
+    walk(root, initial_translation, viewport, dpr, explicit_owners, out);
+}
+
 pub(super) fn render_overlay_entry(
     root: &dyn Widget,
     entry: &OverlayEntry,
@@ -328,6 +382,7 @@ impl UiScene {
         scan_paint: bool,
     ) {
         self.surface_hit_revision = self.surface_hit_revision.wrapping_add(1);
+        self.damage_full_repaint_pending = true;
         // arrange 可能消费容器 Layout 失效。即使所有 Widget 随后变干净，
         // 旧基础网格仍描述旧几何/可见性，因此实际布局必须退役该缓存。
         self.cached_base_checkpoint = None;
@@ -399,6 +454,7 @@ impl UiScene {
         let needs_layout = size_changed || tree.invalidation.needs_layout();
         if size_changed {
             self.dirty = true;
+            self.damage_full_repaint_pending = true;
             self.last_size = Some(size);
         }
         if needs_layout {
@@ -600,11 +656,13 @@ impl UiScene {
         &mut self,
         paint_owners: Option<&HashSet<WidgetId>>,
     ) -> SharedUiMesh {
+        self.scroll_transform_state.last_transform_only = false;
         self.refresh_resource_dirtiness();
         self.dirty |= std::mem::take(&mut self.local_paint_deferred);
         if !self.dirty {
             self.last_base_mesh_reused = true;
             self.last_mesh_reused = true;
+            self.last_damage = DamageReport::default();
             return Arc::clone(&self.cached_mesh);
         }
 
@@ -662,6 +720,90 @@ impl UiScene {
             self.portal_owners_scratch = portal_owners;
             return Arc::clone(&self.cached_mesh);
         }
+        if base_dirty
+            && !self.surface_composition_dirty
+            && !exported_overlay_dirty
+            && overlays_clean
+            && self.cached_base_checkpoint.is_some()
+            && self.cached_final_composition.as_ref() == Some(&composition)
+            && self.resources.icon.cached_stamp == self.resources.icon.prepared.stamp
+            && portal_owners == self.cached_portal_owners
+            && !self.scroll_transform_state.is_empty()
+            && crate::renderer::mesh_sampling_current(
+                &self.cached_base_mesh,
+                composition.font,
+                Some(composition.images),
+            )
+            && self.try_apply_scroll_transform_fast_path(paint_owners)
+        {
+            self.root.mark_clean();
+            self.dirty = false;
+            self.last_base_mesh_reused = true;
+            self.last_mesh_reused = true;
+            self.scroll_transform_state.last_transform_only = true;
+            // Pure scroll updates GPU transform slots; conservatively report full_repaint
+            // for any viewport-level scissor pass since the scrolled viewport moved.
+            self.last_damage = DamageReport {
+                full_repaint: true,
+                rects: Vec::new(),
+            };
+            portal_owners.clear();
+            self.portal_owners_scratch = portal_owners;
+            return Arc::clone(&self.cached_mesh);
+        }
+        let overlays_changed = self
+            .cached_final_composition
+            .as_ref()
+            .is_none_or(|saved| saved.overlays != composition.overlays);
+        let focus_or_res_changed = self.cached_final_composition.as_ref().is_none_or(|saved| {
+            saved.focused != composition.focused
+                || saved.focus_visible != composition.focus_visible
+                || saved.window_focused != composition.window_focused
+                || saved.font != composition.font
+                || saved.images != composition.images
+                || saved.image_limits_revision != composition.image_limits_revision
+        });
+        let full_damage_forced = self.damage_full_repaint_pending
+            || self.surface_composition_dirty
+            || exported_overlay_dirty
+            || overlays_changed
+            || focus_or_res_changed
+            || self.cached_base_checkpoint.is_none()
+            || self.resources.icon.cached_stamp != self.resources.icon.prepared.stamp
+            || portal_owners != self.cached_portal_owners;
+        let next_damage = if full_damage_forced {
+            DamageReport {
+                full_repaint: true,
+                rects: Vec::new(),
+            }
+        } else if let Some(size) = self.last_size {
+            let viewport = Rect::from_min_max(Vec2::ZERO, size);
+            let dpr = self.surfaces.pixel_scale(self.resources.icon.dpr);
+            let mut raw = Vec::new();
+            collect_dirty_damage_rects(
+                self.root.as_ref(),
+                Vec2::ZERO,
+                viewport,
+                dpr,
+                paint_owners,
+                &mut raw,
+            );
+            if raw.is_empty() && base_dirty {
+                DamageReport {
+                    full_repaint: true,
+                    rects: Vec::new(),
+                }
+            } else {
+                merge_damage_rects(raw, viewport, DAMAGE_SHADOW_MARGIN_PX, MAX_DAMAGE_RECTS)
+            }
+        } else {
+            DamageReport {
+                full_repaint: true,
+                rects: Vec::new(),
+            }
+        };
+        self.last_damage = next_damage;
+        self.damage_full_repaint_pending = false;
         self.last_mesh_reused = false;
         if base_dirty {
             let resource_bindings_changed =
@@ -727,23 +869,29 @@ impl UiScene {
             if subtree_exports && !overlays.entries().is_empty() {
                 renderer.set_surface_overlay_paint(&paint_exported_overlays);
             }
+            let base_device_scale = renderer.paint_device_scale();
             renderer.render_widget(self.root.as_ref());
             if viewport_clipped {
                 renderer.pop_clip();
             }
-            let (base_mesh, export_mesh) = renderer.into_surface_meshes();
+            let (base_mesh, export_mesh, transform_bindings) =
+                renderer.into_surface_meshes_and_transforms();
+            self.scroll_transform_state
+                .reset(transform_bindings, base_device_scale);
             self.surfaces.set_root_export_base(export_mesh);
             self.cached_base_checkpoint = Some(base_mesh.checkpoint());
             self.cached_base_mesh = Arc::new(base_mesh);
         }
 
+        let mut scroll_transform_state = &mut self.scroll_transform_state;
         let rebased_or_rebuilt = |cached_base_mesh: &mut SharedUiMesh,
                                   cached_base_checkpoint: &mut Option<cell_graphics::UiMeshCheckpoint>,
                                   surfaces: &mut crate::surface::UiSurfaces,
                                   font: &mut crate::FontAtlas,
                                   images: &_,
                                   font_version: crate::texture_state::TextureVersion,
-                                  image_version: Option<crate::texture_state::TextureVersion>|
+                                  image_version: Option<crate::texture_state::TextureVersion>,
+                                  scroll_transform_state: &mut ScrollTransformState|
          -> bool {
             if crate::renderer::mesh_sampling_current(cached_base_mesh, font_version, image_version) {
                 return false;
@@ -774,11 +922,14 @@ impl UiScene {
                     .map(|registration| registration.owner);
                 renderer.set_surfaces(surfaces, viewport, surface_dpr, root_export);
             }
+            let base_device_scale = renderer.paint_device_scale();
             renderer.render_widget(self.root.as_ref());
             if viewport_clipped {
                 renderer.pop_clip();
             }
-            let (rebuilt_base, export_mesh) = renderer.into_surface_meshes();
+            let (rebuilt_base, export_mesh, transform_bindings) =
+                renderer.into_surface_meshes_and_transforms();
+            scroll_transform_state.reset(transform_bindings, base_device_scale);
             surfaces.set_root_export_base(export_mesh);
             *cached_base_checkpoint = Some(rebuilt_base.checkpoint());
             *cached_base_mesh = Arc::new(rebuilt_base);
@@ -812,6 +963,7 @@ impl UiScene {
                 &*images,
                 font_version,
                 image_version,
+                &mut scroll_transform_state,
             );
             if overlay_mesh.is_empty() && overlay_mesh.post_process.effects.is_empty() {
                 self.cached_overlay_mesh = None;
@@ -855,6 +1007,7 @@ impl UiScene {
                 &*images,
                 font_version,
                 image_version,
+                &mut scroll_transform_state,
             );
             self.cached_overlay_mesh = None;
             self.cached_mesh = Arc::clone(&self.cached_base_mesh);
@@ -888,6 +1041,163 @@ impl UiScene {
         self.cached_final_composition = Some(composition);
         self.dirty = false;
         Arc::clone(&self.cached_mesh)
+    }
+
+    fn try_apply_scroll_transform_fast_path(
+        &mut self,
+        paint_owners: Option<&HashSet<WidgetId>>,
+    ) -> bool {
+        if let Some(owners) = paint_owners
+            && owners
+                .iter()
+                .any(|owner| !self.scroll_transform_state.owners.contains(owner))
+        {
+            return false;
+        }
+        let current_scale = self.resources.font.borrow().scale_factor();
+        if (current_scale - self.scroll_transform_state.device_scale).abs() > f32::EPSILON {
+            return false;
+        }
+
+        // Verify no widget outside the tracked scroll owners is dirty or needs layout.
+        fn tree_scroll_only_dirty(
+            widget: &dyn Widget,
+            owners: &HashSet<WidgetId>,
+            dirty_owners: &mut HashSet<WidgetId>,
+        ) -> bool {
+            let inv = widget.invalidation();
+            if inv.needs_layout() {
+                return false;
+            }
+            if inv.needs_paint() {
+                let id = widget.id();
+                if !owners.contains(&id) {
+                    return false;
+                }
+                dirty_owners.insert(id);
+            }
+            let mut ok = true;
+            widget.visit_children(&mut |child| {
+                if ok && !tree_scroll_only_dirty(child, owners, dirty_owners) {
+                    ok = false;
+                }
+            });
+            ok
+        }
+
+        let mut dirty_owners: HashSet<WidgetId> = HashSet::new();
+        if !tree_scroll_only_dirty(
+            self.root.as_ref(),
+            &self.scroll_transform_state.owners,
+            &mut dirty_owners,
+        ) || dirty_owners.is_empty()
+        {
+            return false;
+        }
+
+        let mut snapshot_cache: HashMap<WidgetId, crate::layout::panel::ScrollTransformSnapshot> =
+            HashMap::new();
+        for &owner in &self.scroll_transform_state.owners {
+            let snapshot = self.with_widget(owner, |widget| {
+                if let Some(sv) = widget.as_any().downcast_ref::<crate::widgets::ScrollView>() {
+                    Some(sv.scroll_transform_snapshot())
+                } else {
+                    widget
+                        .as_any()
+                        .downcast_ref::<crate::layout::panel::Panel>()
+                        .map(crate::layout::panel::Panel::scroll_transform_snapshot)
+                }
+            });
+            let Some(Some(snapshot)) = snapshot else {
+                return false;
+            };
+            if dirty_owners.contains(&owner) && !snapshot.scroll_only_dirty {
+                return false;
+            }
+            snapshot_cache.insert(owner, snapshot);
+        }
+
+        // Validate every binding and collect slot deltas.
+        let mut updates: Vec<(u32, cell_graphics::UiTransformSlot)> = Vec::new();
+        let mut thumb_checked: HashSet<(WidgetId, bool)> = HashSet::new();
+        for binding in &self.scroll_transform_state.bindings {
+            let Some(snapshot) = snapshot_cache.get(&binding.owner) else {
+                return false;
+            };
+            match binding.kind {
+                crate::renderer::ScrollTransformBindingKind::Content {
+                    baked_delta,
+                    overscan,
+                    viewport,
+                } => {
+                    if snapshot.viewport != viewport {
+                        return false;
+                    }
+                    let new_delta =
+                        crate::layout::panel::snap_scroll_delta(snapshot.offset, current_scale);
+                    let shift = new_delta - baked_delta;
+                    if shift.x.abs() > overscan.x + f32::EPSILON
+                        || shift.y.abs() > overscan.y + f32::EPSILON
+                    {
+                        return false;
+                    }
+                    updates.push((
+                        binding.slot_id,
+                        cell_graphics::UiTransformSlot::translation(shift.x, shift.y),
+                    ));
+                }
+                crate::renderer::ScrollTransformBindingKind::ScrollbarThumb { axis, baked } => {
+                    let is_vertical = axis == crate::layout::panel::ScrollAxis::Vertical;
+                    thumb_checked.insert((binding.owner, is_vertical));
+                    let current = if is_vertical {
+                        snapshot.vertical_thumb
+                    } else {
+                        snapshot.horizontal_thumb
+                    };
+                    let Some(current) = current else {
+                        return false;
+                    };
+                    if (current.opacity - baked.opacity).abs() > 1.0e-3
+                        || current.hovered != baked.hovered
+                        || current.pressed != baked.pressed
+                        || (current.size.x - baked.size.x).abs() > 1.0e-2
+                        || (current.size.y - baked.size.y).abs() > 1.0e-2
+                    {
+                        return false;
+                    }
+                    let shift = current.origin - baked.origin;
+                    updates.push((
+                        binding.slot_id,
+                        cell_graphics::UiTransformSlot::translation(shift.x, shift.y),
+                    ));
+                }
+            }
+        }
+        // If a scrollbar became visible since the last full bake, rebuild so it gets drawn.
+        for (&owner, snapshot) in &snapshot_cache {
+            if snapshot.vertical_thumb.is_some() && !thumb_checked.contains(&(owner, true)) {
+                return false;
+            }
+            if snapshot.horizontal_thumb.is_some() && !thumb_checked.contains(&(owner, false)) {
+                return false;
+            }
+        }
+
+        for (slot_id, slot) in updates {
+            let prev = self
+                .scroll_transform_state
+                .last_sent
+                .get(&slot_id)
+                .copied()
+                .unwrap_or(cell_graphics::UiTransformSlot::IDENTITY);
+            if prev != slot {
+                self.scroll_transform_state.last_sent.insert(slot_id, slot);
+                self.scroll_transform_state
+                    .pending_updates
+                    .push((slot_id, slot));
+            }
+        }
+        true
     }
 
     fn dirty_surface_owners(&self) -> Vec<WidgetId> {

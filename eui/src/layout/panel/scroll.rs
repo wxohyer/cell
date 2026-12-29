@@ -10,6 +10,60 @@ pub enum ScrollAxis {
     Horizontal,
 }
 
+/// 滚动内容在源坐标裁剪之外预留的虚拟化 overscan 边距（逻辑像素）。
+/// 仅在滚动偏移未超出该边距时走 GPU Transform-Only 零重编快路径。
+pub(crate) const SCROLL_TRANSFORM_OVERSCAN: f32 = 128.0;
+
+/// 将滚动偏移按物理像素对齐（用于保证 CPU 命中与 GPU 槽位平移一致）。
+#[inline]
+pub(crate) fn snap_scroll_delta(offset: Vec2, device_scale: f32) -> Vec2 {
+    if device_scale.is_finite() && device_scale > 0.0 {
+        let inv = 1.0 / device_scale;
+        Vec2::new(
+            (-offset.x * device_scale).round() * inv,
+            (-offset.y * device_scale).round() * inv,
+        )
+    } else {
+        Vec2::new(-offset.x, -offset.y)
+    }
+}
+
+/// 单个滚动条滑块的视觉与几何快照，用于校验零重编 GPU 平移资格。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ScrollbarThumbSnapshot {
+    pub origin: Vec2,
+    pub size: Vec2,
+    pub opacity: f32,
+    pub hovered: bool,
+    pub pressed: bool,
+}
+
+/// 滚动容器用于校验零重编 GPU Transform-Only 快路径的状态快照。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ScrollTransformSnapshot {
+    pub offset: Vec2,
+    pub viewport: Rect,
+    pub scroll_only_dirty: bool,
+    pub vertical_thumb: Option<ScrollbarThumbSnapshot>,
+    pub horizontal_thumb: Option<ScrollbarThumbSnapshot>,
+}
+
+impl ScrollbarState {
+    pub(crate) fn thumb_snapshot(&self) -> Option<ScrollbarThumbSnapshot> {
+        if !self.is_rendered() || self.opacity <= 0.005 {
+            return None;
+        }
+        let thumb = self.widened_rect(self.axis, self.thumb?);
+        Some(ScrollbarThumbSnapshot {
+            origin: thumb.min,
+            size: thumb.size(),
+            opacity: self.opacity.clamp(0.0, 1.0),
+            hovered: self.thumb_hovered,
+            pressed: self.thumb_pressed,
+        })
+    }
+}
+
 /// 单轴归一化滚动模型，拥有最大可滚动距离和受限偏移。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ScrollMetrics {

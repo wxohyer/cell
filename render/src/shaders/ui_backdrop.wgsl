@@ -42,16 +42,28 @@ var backdrop_mip2: texture_2d<f32>;
 @group(1) @binding(5)
 var backdrop_mip3: texture_2d<f32>;
 
+struct UiVertexClip {
+    min_pos: vec2<f32>,
+    max_pos: vec2<f32>,
+    radius: f32,
+    _pad: u32,
+};
+
+@group(2) @binding(0)
+var<storage, read> vertex_clips: array<UiVertexClip>;
+
+@group(2) @binding(1)
+var<storage, read> vertex_data: array<vec4<f32>>;
+
 struct VSIn {
     @location(0) position: vec2<f32>,
-    @location(1) color: vec4<f32>,
-    @location(2) uv: vec2<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) color_rgba8: u32,
     @location(3) mode: f32,
-    @location(4) clip_min: vec2<f32>,
-    @location(5) clip_max: vec2<f32>,
-    @location(6) data: vec4<f32>,
-    @location(7) clip_radius: f32,
-    @location(8) depth: f32,
+    @location(4) depth: f32,
+    @location(5) data_idx: u32,
+    @location(6) clip_idx: u32,
+    @location(7) transform_id: u32,
 };
 
 struct VSOut {
@@ -66,8 +78,16 @@ struct VSOut {
     @location(7) clip_radius: f32,
 };
 
+fn bd_srgb_to_linear(encoded: vec3<f32>) -> vec3<f32> {
+    let low = encoded / 12.92;
+    let high = pow(max((encoded + 0.055) / 1.055, vec3<f32>(0.0)), vec3<f32>(2.4));
+    return select(high, low, encoded <= vec3<f32>(0.04045));
+}
+
 @vertex
 fn vs_main(input: VSIn) -> VSOut {
+    let clip = vertex_clips[input.clip_idx];
+    let raw_color = unpack4x8unorm(input.color_rgba8);
     let position = input.position + screen.translation;
     let ndc = vec2<f32>(
         (position.x / screen.size.x) * 2.0 - 1.0,
@@ -75,14 +95,14 @@ fn vs_main(input: VSIn) -> VSOut {
     );
     var out: VSOut;
     out.position = vec4<f32>(ndc, input.depth, 1.0);
-    out.color = input.color;
+    out.color = vec4<f32>(bd_srgb_to_linear(raw_color.rgb), raw_color.a);
     out.uv = input.uv;
     out.mode = input.mode;
-    out.clip_min = input.clip_min + screen.translation;
-    out.clip_max = input.clip_max + screen.translation;
-    out.data = input.data;
+    out.clip_min = clip.min_pos + screen.translation;
+    out.clip_max = clip.max_pos + screen.translation;
+    out.data = vertex_data[input.data_idx];
     out.screen_pos = position;
-    out.clip_radius = input.clip_radius;
+    out.clip_radius = clip.radius;
     return out;
 }
 

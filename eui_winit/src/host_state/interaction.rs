@@ -401,6 +401,29 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                 perf_pack_ms,
                 output.mesh_changed,
             );
+            let scene = self.app.runtime().scene();
+            let transform_only = scene.last_frame_transform_only();
+            let dmg = scene.last_damage_report();
+            let vp_area = (self.logical_size.x * self.logical_size.y).max(1.0);
+            let damage_partial = !dmg.full_repaint && !dmg.rects.is_empty();
+            let damage_coverage_pct = if damage_partial {
+                let area: f32 = dmg
+                    .rects
+                    .iter()
+                    .map(|r| (r.max.x - r.min.x).max(0.0) * (r.max.y - r.min.y).max(0.0))
+                    .sum();
+                (area / vp_area * 100.0) as f64
+            } else {
+                0.0
+            };
+            let (bundle_hits, bundle_misses) = self.renderer.render_bundle_cache_stats();
+            crate::perf_trace::record_optimization_telemetry(
+                transform_only,
+                damage_partial,
+                damage_coverage_pct,
+                bundle_hits,
+                bundle_misses,
+            );
         }
         match prepare_res {
             Ok(()) => {
@@ -408,6 +431,24 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                 if mesh.is_some() {
                     // Retries preserve the batch that actually produced this CPU mesh.
                     self.mesh_provenance.preparation_succeeded();
+                } else {
+                    let transform_updates = self
+                        .app
+                        .runtime_mut()
+                        .scene_mut()
+                        .take_pending_transform_updates();
+                    if !transform_updates.is_empty() {
+                        self.renderer
+                            .update_transform_slots(&self.bootstrap.context, &transform_updates);
+                    }
+                }
+                if mesh.is_some() {
+                    // Fresh full upload already contains the latest baked transform slots.
+                    let _ = self
+                        .app
+                        .runtime_mut()
+                        .scene_mut()
+                        .take_pending_transform_updates();
                 }
                 self.ui_preparation_retry.prepared();
                 if let Some(cursor) = cursor {

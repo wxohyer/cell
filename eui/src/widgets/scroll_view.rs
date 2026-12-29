@@ -5,7 +5,10 @@ use math::{Rect, Vec2};
 use uuid::Uuid;
 
 use crate::{
-    layout::panel::{PanelStyle, ScrollAxis, ScrollMetrics, ScrollbarPress, ScrollbarState},
+    layout::panel::{
+        PanelStyle, SCROLL_TRANSFORM_OVERSCAN, ScrollAxis, ScrollMetrics, ScrollTransformSnapshot,
+        ScrollbarPress, ScrollbarState, snap_scroll_delta,
+    },
     layout::{LayoutSupport, MeasureInput, metrics},
     renderer::{Renderer, StrokeStyle, analytic_rounded_paint_bounds, union_paint_bounds},
     style::Theme,
@@ -31,6 +34,7 @@ pub struct ScrollView {
     allow_hscroll: bool,
     allow_vscroll: bool,
     dirty: bool,
+    paint_dirty: bool,
     layout_dirty: bool,
     in_layout: bool,
     theme_style: Option<fn(&crate::Theme, &mut PanelStyle)>,
@@ -73,6 +77,7 @@ impl ScrollView {
             allow_hscroll: true,
             allow_vscroll: true,
             dirty: true,
+            paint_dirty: true,
             layout_dirty: true,
             in_layout: false,
             theme_managed: false,
@@ -109,6 +114,7 @@ impl ScrollView {
     /// 若期望尺寸或子树结构可能变化，必须使用 [`Self::content_mut`]。
     pub fn content_mut_preserving_layout(&mut self) -> Option<&mut WidgetRef> {
         self.dirty = true;
+        self.paint_dirty = true;
         self.content.as_mut()
     }
 
@@ -178,6 +184,7 @@ impl ScrollView {
             self.layout_dirty |= !self.style.same_layout(&style);
             self.style = style;
             self.dirty = true;
+            self.paint_dirty = true;
         }
     }
 
@@ -248,6 +255,16 @@ impl ScrollView {
     /// 返回覆盖可见内容区域的滚动矩形。
     pub fn viewport_rect(&self) -> Rect {
         self.viewport
+    }
+
+    pub(crate) fn scroll_transform_snapshot(&self) -> ScrollTransformSnapshot {
+        ScrollTransformSnapshot {
+            offset: self.scroll_offset(),
+            viewport: self.viewport,
+            scroll_only_dirty: self.dirty && !self.paint_dirty && !self.layout_dirty,
+            vertical_thumb: self.vertical_scrollbar.thumb_snapshot(),
+            horizontal_thumb: self.horizontal_scrollbar.thumb_snapshot(),
+        }
     }
 
     fn set_scroll_offset_axis(&mut self, axis: ScrollAxis, value: f32) {
@@ -374,6 +391,7 @@ impl ScrollView {
             }
         }
         self.dirty = true;
+        self.paint_dirty = true;
         ctx.capture_pointer();
         ctx.request_paint();
         ctx.stop_propagation();
@@ -417,6 +435,7 @@ impl ScrollView {
             return false;
         }
         self.dirty = true;
+        self.paint_dirty = true;
         ctx.release_pointer();
         ctx.request_paint();
         ctx.stop_propagation();
@@ -435,6 +454,7 @@ impl ScrollView {
                 let horizontal_changed = self.update_thumb_hover(ScrollAxis::Horizontal, position);
                 if vertical_changed || horizontal_changed {
                     self.dirty = true;
+                    self.paint_dirty = true;
                     ctx.request_paint();
                 }
             }
@@ -451,6 +471,7 @@ impl ScrollView {
                     self.update_thumb_hover(ScrollAxis::Horizontal, pointer.position);
                 if vertical_changed || horizontal_changed {
                     self.dirty = true;
+                    self.paint_dirty = true;
                     ctx.request_paint();
                 }
             }
@@ -467,6 +488,7 @@ impl ScrollView {
                     self.update_thumb_hover(ScrollAxis::Horizontal, pointer.position);
                 if vertical_changed || horizontal_changed {
                     self.dirty = true;
+                    self.paint_dirty = true;
                     ctx.request_paint();
                 }
             }
@@ -483,6 +505,7 @@ impl ScrollView {
                     self.update_thumb_hover(ScrollAxis::Horizontal, pointer.position);
                 if vertical_changed || horizontal_changed {
                     self.dirty = true;
+                    self.paint_dirty = true;
                 }
             }
             PointerEventKind::Cancel => {
@@ -490,6 +513,7 @@ impl ScrollView {
                 let horizontal_changed = self.horizontal_scrollbar.cancel_interaction();
                 if vertical_changed || horizontal_changed {
                     self.dirty = true;
+                    self.paint_dirty = true;
                     ctx.release_pointer();
                     ctx.request_paint();
                     ctx.stop_propagation();
@@ -639,12 +663,23 @@ impl ScrollView {
                 self.style.scrollbar.thumb_color
             };
             let thumb_rect = state.widened_rect(axis, thumb);
-            renderer.draw_rounded_rect(
-                thumb_rect,
-                self.style.scrollbar.thumb_corner_radii,
-                Some(scale_alpha(color)),
-                track_border,
-            );
+            if let Some(snapshot) = state.thumb_snapshot() {
+                renderer.render_scrollbar_thumb_slot(self.id, axis, snapshot, |renderer| {
+                    renderer.draw_rounded_rect(
+                        thumb_rect,
+                        self.style.scrollbar.thumb_corner_radii,
+                        Some(scale_alpha(color)),
+                        track_border,
+                    );
+                });
+            } else {
+                renderer.draw_rounded_rect(
+                    thumb_rect,
+                    self.style.scrollbar.thumb_corner_radii,
+                    Some(scale_alpha(color)),
+                    track_border,
+                );
+            }
         }
     }
 }
@@ -886,6 +921,7 @@ impl Widget for ScrollView {
         if new_bounds.min != prev_bounds.min || new_bounds.max != prev_bounds.max {
             self.bounds = new_bounds;
             self.dirty = true;
+            self.paint_dirty = true;
         } else {
             self.bounds = new_bounds;
         }
@@ -894,6 +930,7 @@ impl Widget for ScrollView {
         if new_viewport.min != prev_viewport.min || new_viewport.max != prev_viewport.max {
             self.viewport = new_viewport;
             self.dirty = true;
+            self.paint_dirty = true;
         } else {
             self.viewport = new_viewport;
         }
@@ -902,6 +939,7 @@ impl Widget for ScrollView {
             || (self.content_size.y - prev_content_size.y).abs() > f32::EPSILON
         {
             self.dirty = true;
+            self.paint_dirty = true;
         }
 
         let final_size = Vec2::new(
@@ -960,19 +998,26 @@ impl Widget for ScrollView {
                     - self.style.border_width)
                     .max(0.0);
                 let scale = renderer.paint_device_scale();
-                let delta = if scale.is_finite() && scale > 0.0 {
-                    let inv_scale = 1.0 / scale;
-                    Vec2::new(
-                        (-self.horizontal.offset * scale).round() * inv_scale,
-                        (-self.vertical.offset * scale).round() * inv_scale,
-                    )
-                } else {
-                    Vec2::new(-self.horizontal.offset, -self.vertical.offset)
-                };
-                renderer.render_translated_clipped_rounded(
+                let delta = snap_scroll_delta(self.scroll_offset(), scale);
+                let overscan = Vec2::new(
+                    if self.allow_hscroll {
+                        SCROLL_TRANSFORM_OVERSCAN
+                    } else {
+                        0.0
+                    },
+                    if self.allow_vscroll {
+                        SCROLL_TRANSFORM_OVERSCAN
+                    } else {
+                        0.0
+                    },
+                );
+                renderer.render_scroll_clipped_rounded(
+                    self.id,
                     self.viewport,
                     clip_radius,
                     delta,
+                    overscan,
+                    Vec2::ZERO,
                     |renderer| renderer.render_widget(content.as_ref()),
                 );
             } else {
@@ -996,6 +1041,7 @@ impl Widget for ScrollView {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.paint_dirty = false;
         self.layout_dirty = false;
         if let Some(content) = &mut self.content {
             content.mark_clean();
@@ -1041,6 +1087,7 @@ impl Widget for ScrollView {
                 | self.horizontal_scrollbar.step_visual_state(*delta_seconds);
             if changed {
                 self.dirty = true;
+                self.paint_dirty = true;
                 ctx.request_paint();
             }
             return;
@@ -1059,6 +1106,7 @@ impl Widget for ScrollView {
         };
         if container_hover_changed {
             self.dirty = true;
+            self.paint_dirty = true;
             ctx.request_paint();
         }
         if ctx.current_target() != self.id || ctx.phase() != UiEventPhase::Target {
@@ -1214,6 +1262,7 @@ impl crate::widgets::widget::WidgetSurface for ScrollView {
         };
         if self.bounds != rect || self.viewport != viewport || self.content_size != actual {
             self.dirty = true;
+            self.paint_dirty = true;
         }
         self.bounds = rect;
         self.viewport = viewport;

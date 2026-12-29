@@ -136,6 +136,174 @@ impl Default for PointerRouter {
     }
 }
 
+/// 场景级 GPU Transform-Only 滚动槽位状态（从最近一次 base_mesh 编译结果派生，非第二权威）。
+#[derive(Default)]
+struct ScrollTransformState {
+    bindings: Vec<crate::renderer::ScrollTransformBinding>,
+    owners: HashSet<WidgetId>,
+    device_scale: f32,
+    pending_updates: Vec<(u32, cell_graphics::UiTransformSlot)>,
+    last_sent: HashMap<u32, cell_graphics::UiTransformSlot>,
+    last_transform_only: bool,
+}
+
+impl ScrollTransformState {
+    fn reset(&mut self, bindings: Vec<crate::renderer::ScrollTransformBinding>, device_scale: f32) {
+        self.owners.clear();
+        for binding in &bindings {
+            self.owners.insert(binding.owner);
+        }
+        self.bindings = bindings;
+        self.device_scale = device_scale;
+        self.pending_updates.clear();
+        self.last_sent.clear();
+        self.last_transform_only = false;
+    }
+
+    fn is_empty(&self) -> bool {
+        self.bindings.is_empty()
+    }
+}
+
+/// 单帧保留的最大不相交逻辑脏矩形数量；超出时按最小浪费面积合并。
+pub const MAX_DAMAGE_RECTS: usize = 8;
+/// 脏矩形默认安全扩张边距（逻辑像素），覆盖抗锯齿羽化与轻阴影边缘。
+pub const DAMAGE_SHADOW_MARGIN_PX: f32 = 4.0;
+/// 脏区总面积超过视口该比例时自动回退整屏重绘。
+pub const DAMAGE_FULL_REPAINT_THRESHOLD: f32 = 0.50;
+
+/// 单帧逻辑像素脏区报告，供宿主/渲染器决定 Scissor 局部重绘或整屏回退。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DamageReport {
+    /// `true` 表示必须整屏重绘（首帧、窗口缩放、布局变化、覆盖率超 50% 或浮层/资源变化）。
+    pub full_repaint: bool,
+    /// `!full_repaint` 时合并且已扩张安全边距的逻辑像素脏矩形列表（空表示无绘制变化）。
+    pub rects: Vec<Rect>,
+}
+
+/// 将原始脏矩形扩张安全边距、裁剪至视口、合并重叠/超出上限的矩形，并在面积 >50% 时回退整屏。
+pub fn merge_damage_rects(
+    raw: impl IntoIterator<Item = Rect>,
+    viewport: Rect,
+    margin: f32,
+    max_rects: usize,
+) -> DamageReport {
+    let vp_w = (viewport.max.x - viewport.min.x).max(0.0);
+    let vp_h = (viewport.max.y - viewport.min.y).max(0.0);
+    let vp_area = vp_w * vp_h;
+    if !vp_area.is_finite() || vp_area <= f32::EPSILON {
+        return DamageReport {
+            full_repaint: true,
+            rects: Vec::new(),
+        };
+    }
+    let m = if margin.is_finite() && margin > 0.0 {
+        margin
+    } else {
+        0.0
+    };
+    let mut rects: Vec<Rect> = Vec::new();
+    for r in raw {
+        if !r.min.x.is_finite()
+            || !r.min.y.is_finite()
+            || !r.max.x.is_finite()
+            || !r.max.y.is_finite()
+        {
+            return DamageReport {
+                full_repaint: true,
+                rects: Vec::new(),
+            };
+        }
+        let min_x = (r.min.x - m).max(viewport.min.x);
+        let min_y = (r.min.y - m).max(viewport.min.y);
+        let max_x = (r.max.x + m).min(viewport.max.x);
+        let max_y = (r.max.y + m).min(viewport.max.y);
+        if max_x > min_x + f32::EPSILON && max_y > min_y + f32::EPSILON {
+            rects.push(Rect::from_min_max(
+                Vec2::new(min_x, min_y),
+                Vec2::new(max_x, max_y),
+            ));
+        }
+    }
+    if rects.is_empty() {
+        return DamageReport::default();
+    }
+
+    // 贪心合并重叠或相接的矩形直到不动点。
+    let mut merged = true;
+    while merged {
+        merged = false;
+        let mut i = 0;
+        while i < rects.len() {
+            let mut j = i + 1;
+            while j < rects.len() {
+                let a = rects[i];
+                let b = rects[j];
+                let overlaps = a.min.x <= b.max.x
+                    && a.max.x >= b.min.x
+                    && a.min.y <= b.max.y
+                    && a.max.y >= b.min.y;
+                if overlaps {
+                    rects[i] = Rect::from_min_max(
+                        Vec2::new(a.min.x.min(b.min.x), a.min.y.min(b.min.y)),
+                        Vec2::new(a.max.x.max(b.max.x), a.max.y.max(b.max.y)),
+                    );
+                    rects.swap_remove(j);
+                    merged = true;
+                } else {
+                    j += 1;
+                }
+            }
+            i += 1;
+        }
+    }
+
+    // 超出最大脏矩形数量上限时，每次合并“新增浪费面积最小”的一对。
+    let cap = max_rects.max(1);
+    let area = |r: Rect| (r.max.x - r.min.x).max(0.0) * (r.max.y - r.min.y).max(0.0);
+    while rects.len() > cap {
+        let mut best_pair = (0usize, 1usize);
+        let mut best_waste = f32::INFINITY;
+        for i in 0..rects.len() {
+            let a = rects[i];
+            let area_a = area(a);
+            for j in (i + 1)..rects.len() {
+                let b = rects[j];
+                let u = Rect::from_min_max(
+                    Vec2::new(a.min.x.min(b.min.x), a.min.y.min(b.min.y)),
+                    Vec2::new(a.max.x.max(b.max.x), a.max.y.max(b.max.y)),
+                );
+                let waste = (area(u) - (area_a + area(b))).max(0.0);
+                if waste < best_waste {
+                    best_waste = waste;
+                    best_pair = (i, j);
+                }
+            }
+        }
+        let (i, j) = best_pair;
+        let a = rects[i];
+        let b = rects[j];
+        rects[i] = Rect::from_min_max(
+            Vec2::new(a.min.x.min(b.min.x), a.min.y.min(b.min.y)),
+            Vec2::new(a.max.x.max(b.max.x), a.max.y.max(b.max.y)),
+        );
+        rects.swap_remove(j);
+    }
+
+    let covered: f32 = rects.iter().copied().map(area).sum();
+    if covered > vp_area * DAMAGE_FULL_REPAINT_THRESHOLD {
+        DamageReport {
+            full_repaint: true,
+            rects: Vec::new(),
+        }
+    } else {
+        DamageReport {
+            full_repaint: false,
+            rects,
+        }
+    }
+}
+
 pub struct UiScene {
     root: WidgetRef,
     widget_index: WidgetTreeIndex,
@@ -158,6 +326,9 @@ pub struct UiScene {
     cached_final_composition: Option<FinalCompositionState>,
     last_mesh_reused: bool,
     last_base_mesh_reused: bool,
+    scroll_transform_state: ScrollTransformState,
+    last_damage: DamageReport,
+    damage_full_repaint_pending: bool,
     animations_active: bool,
     active_widgets: HashSet<WidgetId>,
     dirty: bool,
@@ -416,6 +587,12 @@ impl UiScene {
             cached_final_composition: None,
             last_mesh_reused: false,
             last_base_mesh_reused: false,
+            scroll_transform_state: ScrollTransformState::default(),
+            last_damage: DamageReport {
+                full_repaint: true,
+                rects: Vec::new(),
+            },
+            damage_full_repaint_pending: true,
             animations_active: false,
             active_widgets: HashSet::new(),
             dirty: true,
@@ -434,6 +611,21 @@ impl UiScene {
         theme.apply_to_subtree(scene.root.as_mut());
         scene.rebuild_widget_index();
         scene
+    }
+
+    /// 取出本帧待原地提交到 GPU 的 Transform-Only 槽位更新（纯滚动/拖拽快路径产物）。
+    pub fn take_pending_transform_updates(&mut self) -> Vec<(u32, cell_graphics::UiTransformSlot)> {
+        std::mem::take(&mut self.scroll_transform_state.pending_updates)
+    }
+
+    /// 最近一次帧更新是否命中了零重编 GPU Transform-Only 快路径。
+    pub fn last_frame_transform_only(&self) -> bool {
+        self.scroll_transform_state.last_transform_only
+    }
+
+    /// 获取最近一次绘制产生的逻辑脏区报告（供宿主在保留后台缓冲时启用 Scissor 局部重绘）。
+    pub fn last_damage_report(&self) -> &DamageReport {
+        &self.last_damage
     }
 
     /// 选择把视口精确分配给支持 Slot 的根节点。

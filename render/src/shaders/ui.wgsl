@@ -13,6 +13,13 @@ struct UiTransformSlot {
     _pad: u32,
 };
 
+struct UiVertexClip {
+    min_pos: vec2<f32>,
+    max_pos: vec2<f32>,
+    radius: f32,
+    _pad: u32,
+};
+
 @group(0) @binding(0)
 var<uniform> screen: ScreenUniform;
 
@@ -21,6 +28,12 @@ var effect_params_texture: texture_2d<f32>;
 
 @group(0) @binding(2)
 var<storage, read> transforms: array<UiTransformSlot>;
+
+@group(3) @binding(0)
+var<storage, read> vertex_clips: array<UiVertexClip>;
+
+@group(3) @binding(1)
+var<storage, read> vertex_data: array<vec4<f32>>;
 
 @group(1) @binding(0)
 var glyph_texture: texture_2d<f32>;
@@ -36,15 +49,13 @@ var image_sampler: sampler;
 
 struct VSIn {
     @location(0) position: vec2<f32>,
-    @location(1) color: vec4<f32>,
-    @location(2) uv: vec2<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) color_rgba8: u32,
     @location(3) mode: f32,
-    @location(4) clip_min: vec2<f32>,
-    @location(5) clip_max: vec2<f32>,
-    @location(6) data: vec4<f32>,
-    @location(7) clip_radius: f32,
-    @location(8) depth: f32,
-    @location(9) transform_id: u32,
+    @location(4) depth: f32,
+    @location(5) data_idx: u32,
+    @location(6) clip_idx: u32,
+    @location(7) transform_id: u32,
 };
 
 struct VSOut {
@@ -62,6 +73,8 @@ struct VSOut {
 @vertex
 fn vs_main(input: VSIn) -> VSOut {
     let xform = transforms[input.transform_id];
+    let clip = vertex_clips[input.clip_idx];
+    let raw_color = unpack4x8unorm(input.color_rgba8);
     let local_pos = (input.position - xform.origin) * xform.scale + xform.origin + xform.offset;
     let position = local_pos + screen.translation;
     let ndc = vec2<f32>(
@@ -70,25 +83,25 @@ fn vs_main(input: VSIn) -> VSOut {
     );
     let transform_clip = (xform.flags & 1u) != 0u;
     let cmin = select(
-        input.clip_min,
-        (input.clip_min - xform.origin) * xform.scale + xform.origin + xform.offset,
+        clip.min_pos,
+        (clip.min_pos - xform.origin) * xform.scale + xform.origin + xform.offset,
         transform_clip,
     );
     let cmax = select(
-        input.clip_max,
-        (input.clip_max - xform.origin) * xform.scale + xform.origin + xform.offset,
+        clip.max_pos,
+        (clip.max_pos - xform.origin) * xform.scale + xform.origin + xform.offset,
         transform_clip,
     );
     var out: VSOut;
     out.position = vec4<f32>(ndc, input.depth, 1.0);
-    out.color = input.color;
+    out.color = vec4<f32>(srgb_to_linear(raw_color.rgb), raw_color.a);
     out.uv = input.uv;
     out.mode = input.mode;
     out.clip_min = cmin + screen.translation;
     out.clip_max = cmax + screen.translation;
-    out.data = input.data;
+    out.data = vertex_data[input.data_idx];
     out.screen_pos = position;
-    out.clip_radius = input.clip_radius;
+    out.clip_radius = clip.radius;
     return out;
 }
 

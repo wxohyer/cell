@@ -29,6 +29,7 @@ impl BackdropRenderer {
     pub fn new(
         device: &wgpu::Device,
         screen_and_effects_layout: &BindGroupLayout,
+        vertex_tables_layout: &BindGroupLayout,
         format: TextureFormat,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -72,7 +73,11 @@ impl BackdropRenderer {
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("render.ui.backdrop.pipeline_layout"),
-            bind_group_layouts: &[Some(screen_and_effects_layout), Some(&layout)],
+            bind_group_layouts: &[
+                Some(screen_and_effects_layout),
+                Some(&layout),
+                Some(vertex_tables_layout),
+            ],
             immediate_size: 0,
         });
         let make_pipeline = |label: &'static str, depth_stencil: Option<wgpu::DepthStencilState>| {

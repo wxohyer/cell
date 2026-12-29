@@ -13,7 +13,10 @@ use crate::{
 };
 
 use super::{
-    scroll::{ScrollAxis, ScrollMetrics, ScrollbarPress, ScrollbarState},
+    scroll::{
+        SCROLL_TRANSFORM_OVERSCAN, ScrollAxis, ScrollMetrics, ScrollTransformSnapshot,
+        ScrollbarPress, ScrollbarState, snap_scroll_delta,
+    },
     style::PanelStyle,
 };
 
@@ -33,6 +36,7 @@ pub struct Panel {
     vertical_scrollbar: ScrollbarState,
     horizontal_scrollbar: ScrollbarState,
     dirty: bool,
+    paint_dirty: bool,
     layout_dirty: bool,
     in_layout: bool,
     theme_managed: bool,
@@ -71,6 +75,7 @@ impl Panel {
             vertical_scrollbar: ScrollbarState::new(),
             horizontal_scrollbar: ScrollbarState::new(),
             dirty: true,
+            paint_dirty: true,
             layout_dirty: true,
             in_layout: false,
             theme_managed: false,
@@ -181,6 +186,16 @@ impl Panel {
 
     pub fn viewport_rect(&self) -> Rect {
         self.viewport
+    }
+
+    pub(crate) fn scroll_transform_snapshot(&self) -> ScrollTransformSnapshot {
+        ScrollTransformSnapshot {
+            offset: self.scroll_offset(),
+            viewport: self.viewport,
+            scroll_only_dirty: self.dirty && !self.paint_dirty && !self.layout_dirty,
+            vertical_thumb: self.vertical_scrollbar.thumb_snapshot(),
+            horizontal_thumb: self.horizontal_scrollbar.thumb_snapshot(),
+        }
     }
 
     #[cfg(test)]
@@ -422,6 +437,7 @@ impl Panel {
             }
         }
         self.dirty = true;
+        self.paint_dirty = true;
         ctx.capture_pointer();
         ctx.request_paint();
         ctx.stop_propagation();
@@ -465,6 +481,7 @@ impl Panel {
             return false;
         }
         self.dirty = true;
+        self.paint_dirty = true;
         ctx.release_pointer();
         ctx.request_paint();
         ctx.stop_propagation();
@@ -483,6 +500,7 @@ impl Panel {
                 let horizontal_changed = self.update_thumb_hover(ScrollAxis::Horizontal, position);
                 if vertical_changed || horizontal_changed {
                     self.dirty = true;
+                    self.paint_dirty = true;
                     ctx.request_paint();
                 }
             }
@@ -509,6 +527,7 @@ impl Panel {
                     self.update_thumb_hover(ScrollAxis::Horizontal, pointer.position);
                 if vertical_changed || horizontal_changed {
                     self.dirty = true;
+                    self.paint_dirty = true;
                     ctx.request_paint();
                 }
             }
@@ -525,6 +544,7 @@ impl Panel {
                     self.update_thumb_hover(ScrollAxis::Horizontal, pointer.position);
                 if vertical_changed || horizontal_changed {
                     self.dirty = true;
+                    self.paint_dirty = true;
                     ctx.request_paint();
                 }
             }
@@ -533,6 +553,7 @@ impl Panel {
                 let horizontal_changed = self.horizontal_scrollbar.cancel_interaction();
                 if vertical_changed || horizontal_changed {
                     self.dirty = true;
+                    self.paint_dirty = true;
                     ctx.release_pointer();
                     ctx.request_paint();
                     ctx.stop_propagation();
@@ -577,12 +598,23 @@ impl Panel {
                 self.style.scrollbar.thumb_color
             };
             let thumb_rect = state.widened_rect(axis, thumb);
-            renderer.draw_rounded_rect(
-                thumb_rect,
-                self.style.scrollbar.thumb_corner_radii,
-                Some(scale_alpha(color)),
-                track_border,
-            );
+            if let Some(snapshot) = state.thumb_snapshot() {
+                renderer.render_scrollbar_thumb_slot(self.id, axis, snapshot, |renderer| {
+                    renderer.draw_rounded_rect(
+                        thumb_rect,
+                        self.style.scrollbar.thumb_corner_radii,
+                        Some(scale_alpha(color)),
+                        track_border,
+                    );
+                });
+            } else {
+                renderer.draw_rounded_rect(
+                    thumb_rect,
+                    self.style.scrollbar.thumb_corner_radii,
+                    Some(scale_alpha(color)),
+                    track_border,
+                );
+            }
         }
     }
 }
@@ -943,10 +975,26 @@ impl Widget for Panel {
                 .min(r.bottom_left)
                 - self.style.border_width)
                 .max(0.0);
-            renderer.render_translated_clipped_rounded(
+            let delta = snap_scroll_delta(self.scroll_offset(), renderer.paint_device_scale());
+            let overscan = Vec2::new(
+                if self.horizontal.max_scroll > f32::EPSILON {
+                    SCROLL_TRANSFORM_OVERSCAN
+                } else {
+                    0.0
+                },
+                if self.vertical.max_scroll > f32::EPSILON {
+                    SCROLL_TRANSFORM_OVERSCAN
+                } else {
+                    0.0
+                },
+            );
+            renderer.render_scroll_clipped_rounded(
+                self.id,
                 self.viewport,
                 clip_radius,
-                Vec2::new(-self.horizontal.offset, -self.vertical.offset),
+                delta,
+                overscan,
+                cull_margin,
                 paint_flow_children,
             );
         } else {
@@ -976,6 +1024,7 @@ impl Widget for Panel {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.paint_dirty = false;
         let has_cached_measure = self.measure_cache.borrow().iter().any(Option::is_some);
         if has_cached_measure
             && (self.layout_dirty
@@ -1023,6 +1072,7 @@ impl Widget for Panel {
                 | self.horizontal_scrollbar.step_visual_state(*delta_seconds);
             if changed {
                 self.dirty = true;
+                self.paint_dirty = true;
                 ctx.request_paint();
             }
             return;
@@ -1039,6 +1089,7 @@ impl Widget for Panel {
         };
         if container_hover_changed {
             self.dirty = true;
+            self.paint_dirty = true;
             ctx.request_paint();
         }
         if ctx.current_target() != self.id || ctx.phase() != UiEventPhase::Target {
@@ -1103,6 +1154,7 @@ impl Panel {
         self.layout_dirty |= !self.style.same_layout(&style);
         self.style = style;
         self.dirty = true;
+        self.paint_dirty = true;
     }
     pub(crate) fn set_declarative_style(&mut self, style: PanelStyle) {
         self.theme_managed = false;

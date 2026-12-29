@@ -128,6 +128,10 @@ impl UiTargetPool {
         self.registry.pin_frame(pins)
     }
 
+    pub fn revision(&self) -> u64 {
+        self.registry.revision()
+    }
+
     pub(crate) fn pin_target(
         &self,
         id: ExternalImageId,

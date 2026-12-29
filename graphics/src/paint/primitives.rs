@@ -1010,6 +1010,86 @@ impl UiMeshBuilder {
         self.mesh.append_with_live(mesh, self.live_region_depth > 0);
     }
 
+    /// Allocates a new GPU transform slot (`>= 1`, reserving slot `0` for [`UiTransformSlot::IDENTITY`]).
+    pub fn alloc_transform_slot(&mut self, slot: crate::UiTransformSlot) -> u32 {
+        self.mesh.alloc_transform_slot(slot)
+    }
+
+    /// Tags all vertices, glyphs, and surfaces emitted since `(vertex_start, glyph_start, surface_start)`
+    /// with `slot_id`. No-op when `slot_id == 0`.
+    pub fn tag_transform_range(
+        &mut self,
+        slot_id: u32,
+        vertex_start: usize,
+        glyph_start: usize,
+        surface_start: usize,
+    ) {
+        self.mesh
+            .tag_transform_range(slot_id, vertex_start, glyph_start, surface_start);
+    }
+
+    /// Returns `true` when every vertex, glyph, and surface emitted since the given cursors
+    /// uses `clip` (within `eps`) so a fixed-clip GPU translation (`flags = 0`) preserves exact clipping.
+    pub fn range_clips_match(
+        &self,
+        vertex_start: usize,
+        glyph_start: usize,
+        surface_start: usize,
+        clip: Rect,
+        eps: f32,
+    ) -> bool {
+        let matches = |min: Vec2, max: Vec2| -> bool {
+            (min.x - clip.min.x).abs() <= eps
+                && (min.y - clip.min.y).abs() <= eps
+                && (max.x - clip.max.x).abs() <= eps
+                && (max.y - clip.max.y).abs() <= eps
+        };
+        if self.mesh.vertices[vertex_start..]
+            .iter()
+            .any(|v| !matches(v.clip_min, v.clip_max))
+        {
+            return false;
+        }
+        if self.mesh.glyphs[glyph_start..]
+            .iter()
+            .any(|g| !matches(g.clip_min, g.clip_max))
+        {
+            return false;
+        }
+        if self.mesh.surfaces[surface_start..].iter().any(|s| {
+            let Some([x0, y0, x1, y1]) = s.clip_rect else {
+                return true;
+            };
+            !matches(Vec2::new(x0, y0), Vec2::new(x1, y1))
+        }) {
+            return false;
+        }
+        true
+    }
+
+    /// Returns `true` if any geometry inside the given range already has a non-zero transform slot.
+    pub fn range_has_transform_ids(
+        &self,
+        vertex_start: usize,
+        glyph_start: usize,
+        surface_start: usize,
+    ) -> bool {
+        self.mesh
+            .vertex_transform_ids
+            .get(vertex_start..)
+            .is_some_and(|ids| ids.iter().any(|&id| id != 0))
+            || self
+                .mesh
+                .glyph_transform_ids
+                .get(glyph_start..)
+                .is_some_and(|ids| ids.iter().any(|&id| id != 0))
+            || self
+                .mesh
+                .surface_transform_ids
+                .get(surface_start..)
+                .is_some_and(|ids| ids.iter().any(|&id| id != 0))
+    }
+
     /// 追加全屏后处理效果到当前帧网格。
     pub fn push_post_process_effect(&mut self, effect: crate::post_process::UiPostProcessEffect) {
         self.mesh.post_process.push_effect(effect);

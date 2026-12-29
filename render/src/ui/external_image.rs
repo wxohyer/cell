@@ -236,6 +236,7 @@ pub struct ExternalImageRegistry {
     limits: ExternalImageLimits,
     images: BTreeMap<ExternalImageId, RegisteredImage>,
     stats: ExternalImageStats,
+    revision: u64,
     scope: Option<UiResourceScope>,
 }
 
@@ -304,8 +305,14 @@ impl ExternalImageRegistry {
             limits,
             images: BTreeMap::new(),
             stats: ExternalImageStats::default(),
+            revision: 0,
             scope: None,
         }
+    }
+
+    /// Monotonically incremented whenever a binding is inserted, replaced, or removed.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Creates and registers a target. Size, format and replacement budgets are checked before
@@ -507,6 +514,7 @@ impl ExternalImageRegistry {
         let stats = self.preflight(id, bytes)?;
         let image = self.prepare_registration(target)?;
         self.stats = stats;
+        self.revision = self.revision.wrapping_add(1);
         Ok(self.images.insert(id, image))
     }
 
@@ -522,6 +530,7 @@ impl ExternalImageRegistry {
             self.stats.images += 1;
             self.stats.bytes += image.target.estimated_bytes;
             self.images.insert(id, image);
+            self.revision = self.revision.wrapping_add(1);
         }
     }
     /// Validate and prepare both bindings before mutating either registration.
@@ -558,6 +567,7 @@ impl ExternalImageRegistry {
         self.images.insert(first.0, first_image);
         self.images.insert(second.0, second_image);
         self.stats = stats;
+        self.revision = self.revision.wrapping_add(1);
         Ok(())
     }
 
@@ -565,6 +575,7 @@ impl ExternalImageRegistry {
         let image = self.images.remove(&id)?;
         self.stats.images -= 1;
         self.stats.bytes -= image.target.estimated_bytes;
+        self.revision = self.revision.wrapping_add(1);
         Some(image.target)
     }
 

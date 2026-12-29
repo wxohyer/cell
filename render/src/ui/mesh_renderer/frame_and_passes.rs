@@ -310,8 +310,12 @@ impl UiMeshRenderer {
         blur.ensure_pyramid(device, &self.scope, (max_w, max_h), tier)?;
         blur.pin_all(pins)?;
         if !self.backdrop_requests.is_empty() && self.backdrop_renderer.is_none() {
-            self.backdrop_renderer =
-                Some(BackdropRenderer::new(device, &self.uniform_layout, format));
+            self.backdrop_renderer = Some(BackdropRenderer::new(
+                device,
+                &self.uniform_layout,
+                &self.vertex_tables_layout,
+                format,
+            ));
         }
         // Pre-prepare cached uniform buffers & bind groups so encoding performs zero GPU allocs.
         let queue = ctx.queue();
@@ -538,6 +542,7 @@ impl UiMeshRenderer {
             || !self.surface_instances.is_empty()
             || !self.border_beam_instances.is_empty()
             || !self.glyph_instances.is_empty()
+            || self.transform_slots_cpu.len() > 1
             || self.debug_mode != UiDebugMode::Normal
             || self.num_indices == 0
             || self.vertex_buffer.is_none()
@@ -725,6 +730,55 @@ impl UiMeshRenderer {
         let _ = self.encode_to_view_with_work(encoder, view, clear_color, grid);
     }
 
+    /// Converts logical-pixel damage rectangles into clamped physical-pixel `[x, y, w, h]`
+    /// scissor rects. Returns `None` if any rect is invalid or total coverage exceeds 50% of
+    /// the physical target (signaling automatic fallback to a full-screen pass).
+    pub fn resolve_damage_scissor_rects(
+        logical_rects: &[math::Rect],
+        logical_size: Vec2,
+        physical_size: (u32, u32),
+    ) -> Option<Vec<[u32; 4]>> {
+        let (pw, ph) = physical_size;
+        if pw == 0 || ph == 0 || logical_rects.is_empty() {
+            return None;
+        }
+        if !logical_size.x.is_finite()
+            || !logical_size.y.is_finite()
+            || logical_size.x <= 0.0
+            || logical_size.y <= 0.0
+        {
+            return None;
+        }
+        let sx = pw as f32 / logical_size.x;
+        let sy = ph as f32 / logical_size.y;
+        let mut out = Vec::with_capacity(logical_rects.len());
+        let mut covered_area: u64 = 0;
+        let total_area = u64::from(pw) * u64::from(ph);
+        for r in logical_rects {
+            if !r.min.x.is_finite()
+                || !r.min.y.is_finite()
+                || !r.max.x.is_finite()
+                || !r.max.y.is_finite()
+            {
+                return None;
+            }
+            let x0 = (r.min.x * sx).floor().clamp(0.0, pw as f32) as u32;
+            let y0 = (r.min.y * sy).floor().clamp(0.0, ph as f32) as u32;
+            let x1 = (r.max.x * sx).ceil().clamp(0.0, pw as f32) as u32;
+            let y1 = (r.max.y * sy).ceil().clamp(0.0, ph as f32) as u32;
+            if x1 > x0 && y1 > y0 {
+                let w = x1 - x0;
+                let h = y1 - y0;
+                covered_area = covered_area.saturating_add(u64::from(w) * u64::from(h));
+                out.push([x0, y0, w, h]);
+            }
+        }
+        if out.is_empty() || covered_area.saturating_mul(2) > total_area {
+            return None;
+        }
+        Some(out)
+    }
+
     /// Same entry point with actual normal-mode draw counts. A report describes
     /// encoding only; the host publishes it only after a successful presentation.
     pub fn encode_to_view_with_work(
@@ -733,6 +787,21 @@ impl UiMeshRenderer {
         view: &TextureView,
         clear_color: Color,
         grid: Option<&UiGridRenderer>,
+    ) -> Option<UiWindowWork> {
+        self.encode_to_view_with_damage(encoder, view, clear_color, grid, None, false)
+    }
+
+    /// Encodes the UI pass, optionally using dynamic `set_scissor_rect` partial redraws
+    /// when `backbuffer_preserved` is `true` and no full-screen effects/grid/debug/retained
+    /// layer are active. Never invalidates or modifies the cached full-screen `RenderBundle`.
+    pub fn encode_to_view_with_damage(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &TextureView,
+        clear_color: Color,
+        grid: Option<&UiGridRenderer>,
+        damage_scissors: Option<&[[u32; 4]]>,
+        backbuffer_preserved: bool,
     ) -> Option<UiWindowWork> {
         let mut work = None;
         let post_process_target = if self.debug_mode == UiDebugMode::Normal {
@@ -768,12 +837,24 @@ impl UiMeshRenderer {
             };
             let use_retained_composite =
                 grid.is_none() && self.retained_layer.is_active_for_frame();
-            let cached_main_bundle =
-                if self.debug_mode == UiDebugMode::Normal && !use_retained_composite {
-                    Some(self.get_or_record_main_bundle(early_z_view.is_some()))
-                } else {
-                    None
-                };
+            let active_damage = if backbuffer_preserved
+                && self.debug_mode == UiDebugMode::Normal
+                && !use_retained_composite
+                && grid.is_none()
+                && post_process_target.is_none()
+            {
+                damage_scissors.filter(|rects| !rects.is_empty())
+            } else {
+                None
+            };
+            let cached_main_bundle = if active_damage.is_none()
+                && self.debug_mode == UiDebugMode::Normal
+                && !use_retained_composite
+            {
+                Some(self.get_or_record_main_bundle(early_z_view.is_some()))
+            } else {
+                None
+            };
             let depth_stencil_attachment = early_z_view.map(|dview| {
                 wgpu::RenderPassDepthStencilAttachment {
                     view: dview,
@@ -784,14 +865,23 @@ impl UiMeshRenderer {
                     stencil_ops: None,
                 }
             });
+            let color_load = if active_damage.is_some() {
+                wgpu::LoadOp::Load
+            } else {
+                wgpu::LoadOp::Clear(self.surface_encoded_clear_color(clear_color))
+            };
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-                label: Some("render.ui.pass"),
+                label: Some(if active_damage.is_some() {
+                    "render.ui.pass.damage_scissor"
+                } else {
+                    "render.ui.pass"
+                }),
                 color_attachments: &[Some(RenderPassColorAttachment {
                     view: ui_target_view,
                     resolve_target: None,
                     depth_slice: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(self.surface_encoded_clear_color(clear_color)),
+                        load: color_load,
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -807,7 +897,26 @@ impl UiMeshRenderer {
 
             match self.debug_mode {
                 UiDebugMode::Normal => {
-                    let mut draws = if use_retained_composite {
+                    let mut draws = if let Some(scissors) = active_damage {
+                        // Direct encoding path for dynamic `set_scissor_rect` (RenderBundle does
+                        // not support dynamic scissor). Cached RenderBundle stays untouched.
+                        let mut total = UiWindowWork::default();
+                        for &[x, y, w, h] in scissors {
+                            if w == 0 || h == 0 {
+                                continue;
+                            }
+                            pass.set_scissor_rect(x, y, w, h);
+                            let d = if early_z_view.is_some() {
+                                self.draw_main_early_z(&mut pass)
+                            } else {
+                                self.draw_main(&mut pass)
+                            };
+                            total.repaints += d.repaints;
+                            total.composites += d.composites;
+                            total.live_draws += d.live_draws;
+                        }
+                        total
+                    } else if use_retained_composite {
                         self.draw_retained_composite(&mut pass)
                     } else if let Some((bundle, bundle_work)) = &cached_main_bundle {
                         pass.execute_bundles(std::iter::once(bundle.as_ref()));
@@ -882,6 +991,7 @@ impl UiMeshRenderer {
                 };
                 pass.set_bind_group(0, &self.uniform_bind_group, &[]);
                 pass.set_bind_group(1, &self.glyph_bind_group, &[]);
+                pass.set_bind_group(3, &self.vertex_tables_bind_group, &[]);
                 pass.set_vertex_buffer(0, vertex.slice(..));
                 pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
                 for (range, image) in self.draw_ranges.iter().zip(&self.draw_images) {
@@ -1211,6 +1321,7 @@ impl UiMeshRenderer {
                         pass.set_bind_group(0, &self.uniform_bind_group, &[]);
                         pass.set_bind_group(1, &self.glyph_bind_group, &[]);
                         pass.set_bind_group(2, &self.image_bind_group, &[]);
+                        pass.set_bind_group(3, &self.vertex_tables_bind_group, &[]);
                         pass.set_vertex_buffer(0, ov.slice(..));
                         pass.set_index_buffer(oi.slice(..), IndexFormat::Uint32);
                         pass.draw_indexed(seg_opaque.start..seg_opaque.end, 0, 0..1);
@@ -1240,6 +1351,7 @@ impl UiMeshRenderer {
                                     });
                                     pass.set_bind_group(0, &self.uniform_bind_group, &[]);
                                     pass.set_bind_group(1, bg, &[]);
+                                    pass.set_bind_group(2, &self.vertex_tables_bind_group, &[]);
                                     pass.set_vertex_buffer(0, vertex.slice(..));
                                     pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
                                     pass.draw_indexed(start..end, 0, 0..1);
@@ -1375,6 +1487,8 @@ impl UiMeshRenderer {
     fn get_or_record_main_bundle(&self, early_z: bool) -> (Arc<wgpu::RenderBundle>, UiWindowWork) {
         let key = UiRenderBundleKey {
             state_version: self.bundle_state_version,
+            external_revision: self.external_images.revision(),
+            surface_revision: self.surface_targets.revision(),
             target_format: self.target_format,
             early_z,
         };
@@ -1439,6 +1553,7 @@ impl UiMeshRenderer {
                 pass.set_bind_group(0, Some(&self.uniform_bind_group), &[]);
                 pass.set_bind_group(1, Some(&self.glyph_bind_group), &[]);
                 pass.set_bind_group(2, Some(&self.image_bind_group), &[]);
+                pass.set_bind_group(3, Some(&self.vertex_tables_bind_group), &[]);
                 pass.set_vertex_buffer(0, Some(ov.slice(..)));
                 pass.set_index_buffer(oi.slice(..), IndexFormat::Uint32);
                 pass.draw_indexed(0..self.num_opaque_indices, 0, 0..1);
@@ -1458,6 +1573,7 @@ impl UiMeshRenderer {
                         {
                             pass.set_bind_group(0, Some(&self.uniform_bind_group), &[]);
                             pass.set_bind_group(1, Some(&self.glyph_bind_group), &[]);
+                            pass.set_bind_group(3, Some(&self.vertex_tables_bind_group), &[]);
                             pass.set_vertex_buffer(0, Some(vertex.slice(..)));
                             pass.set_index_buffer(ti.slice(..), IndexFormat::Uint32);
                             for (range, image) in self
@@ -1587,6 +1703,7 @@ impl UiMeshRenderer {
             pass.set_pipeline(&self.pipeline_main);
             pass.set_bind_group(0, Some(&self.uniform_bind_group), &[]);
             pass.set_bind_group(1, Some(&self.glyph_bind_group), &[]);
+            pass.set_bind_group(3, Some(&self.vertex_tables_bind_group), &[]);
             pass.set_bind_group(2, Some(&self.image_bind_group), &[]);
             pass.set_vertex_buffer(0, Some(vertex.slice(..)));
             pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
@@ -1640,6 +1757,7 @@ impl UiMeshRenderer {
             pass.set_pipeline(&self.pipeline_main);
             pass.set_bind_group(0, Some(&self.uniform_bind_group), &[]);
             pass.set_bind_group(1, Some(&self.glyph_bind_group), &[]);
+            pass.set_bind_group(3, Some(&self.vertex_tables_bind_group), &[]);
             pass.set_bind_group(2, Some(&self.image_bind_group), &[]);
             pass.set_vertex_buffer(0, Some(vertex.slice(..)));
             pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);

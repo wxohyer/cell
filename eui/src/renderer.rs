@@ -104,6 +104,25 @@ impl StrokeStyle {
     }
 }
 
+pub(crate) struct ScrollTransformBinding {
+    pub owner: WidgetId,
+    pub slot_id: u32,
+    pub kind: ScrollTransformBindingKind,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ScrollTransformBindingKind {
+    Content {
+        baked_delta: Vec2,
+        overscan: Vec2,
+        viewport: Rect,
+    },
+    ScrollbarThumb {
+        axis: crate::layout::panel::ScrollAxis,
+        baked: crate::layout::panel::ScrollbarThumbSnapshot,
+    },
+}
+
 /// 一次 CPU 绘制阶段的网格构建器，拥有绘制顺序、裁剪栈和可选诊断捕获。
 ///
 /// 字体图集为临时独占借用，图片与已准备图标为只读借用；Renderer 不拥有 GPU 纹理、
@@ -133,6 +152,9 @@ pub struct Renderer<'a> {
     surface_replacements: Option<SurfaceReplacements>,
     transformed_paint_depth: usize,
     paint_scale: f32,
+    transform_slot_depth: usize,
+    scroll_cull_queried: std::cell::Cell<bool>,
+    scroll_transform_bindings: Vec<ScrollTransformBinding>,
 }
 
 /// 当前捕获中的控件绘制范围及父跨度索引，记录原始网格顺序。

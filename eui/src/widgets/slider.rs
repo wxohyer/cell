@@ -81,6 +81,11 @@ pub struct Slider {
     drag_offset: f32,
     last_axis: f32,
     drag_origin: f32,
+    default_value: Option<f32>,
+    last_click_at: Option<web_time::Instant>,
+    last_click_pos: Vec2,
+    drag_alt_fine: bool,
+    fine_anchor: Option<(f32, f32)>,
     baseline: [f32; 2],
     keyboard_key: Option<crate::UiKey>,
     hovered: bool,
@@ -134,6 +139,11 @@ impl Slider {
             drag_offset: 0.,
             last_axis: 0.,
             drag_origin: 0.,
+            default_value: None,
+            last_click_at: None,
+            last_click_pos: Vec2::ZERO,
+            drag_alt_fine: false,
+            fine_anchor: None,
             baseline: [min, max],
             keyboard_key: None,
             hovered: false,
@@ -167,6 +177,21 @@ impl Slider {
         };
         self.baseline = self.values();
         self.layout_dirty = true;
+    }
+    /// 配置双击滑块或轨道时恢复的默认值；未配置时双击无副作用。
+    pub fn with_default_value(mut self, value: f32) -> Self {
+        self.set_default_value(Some(value));
+        self
+    }
+    /// 设置或清除双击滑块恢复的默认值。
+    pub fn set_default_value(&mut self, value: Option<f32>) {
+        self.default_value = value
+            .filter(|v| v.is_finite())
+            .map(|v| v.clamp(self.min, self.max));
+    }
+    /// 返回双击恢复默认值（若有）。
+    pub fn default_value(&self) -> Option<f32> {
+        self.default_value
     }
     /// 区间模式下返回当前有序端点，单值模式返回 None。
     pub fn range_values(&self) -> Option<[f32; 2]> {
@@ -568,6 +593,25 @@ impl Slider {
         }
         self.layout_dirty = false;
     }
+    fn accept_handle_value_unquantized(&mut self, index: usize, raw: f32) -> bool {
+        let mut next = raw.clamp(self.min, self.max);
+        let target = if self.range && index == 1 {
+            next = next.max(self.value);
+            &mut self.upper
+        } else {
+            if self.range {
+                next = next.min(self.upper);
+            }
+            &mut self.value
+        };
+        if (*target - next).abs() > f32::EPSILON {
+            *target = next;
+            self.dirty = true;
+            true
+        } else {
+            false
+        }
+    }
     fn accept_handle_value(&mut self, index: usize, value: f32) -> bool {
         let mut value = self.normalize_value(value);
         if self.range {
@@ -658,7 +702,27 @@ impl Slider {
             } else {
                 false
             }
+        } else if self.drag_alt_fine {
+            let (lo, hi) = self.track_ends();
+            if hi <= lo {
+                return false;
+            }
+            let axis = self.axis(p);
+            let current = self.values()[self.active_handle];
+            let (anchor_axis, anchor_val) = *self.fine_anchor.get_or_insert((axis, current));
+            let direction = if (self.orientation == SliderOrientation::Vertical) ^ self.reverse {
+                -1.0
+            } else {
+                1.0
+            };
+            let delta = ((axis - anchor_axis) / (hi - lo))
+                * (self.max - self.min)
+                * direction
+                * 0.1;
+            let next = (anchor_val + delta).clamp(self.min, self.max);
+            self.accept_handle_value_unquantized(self.active_handle, next)
         } else {
+            self.fine_anchor = None;
             self.accept_handle_value(
                 self.active_handle,
                 self.pointer_value(self.axis(p) - self.drag_offset),
@@ -810,7 +874,7 @@ impl Slider {
         }
         output
     }
-    fn key_value(&self, key: crate::UiKey, count: u32, shift: bool) -> Option<f32> {
+    fn key_value(&self, key: crate::UiKey, count: u32, shift: bool, alt: bool) -> Option<f32> {
         use crate::UiKey::*;
         let current = self.values()[self.active_handle];
         let amount = match key {
@@ -828,7 +892,14 @@ impl Slider {
             } else {
                 1.
             };
-        let offset = amount * direction * f64::from(count.max(1)) * if shift { 10. } else { 1. };
+        let mult = if alt {
+            0.1
+        } else if shift {
+            10.
+        } else {
+            1.
+        };
+        let offset = amount * direction * f64::from(count.max(1)) * mult;
         if self.marks_only {
             let stops = self.stops();
             let index = stops.iter().position(|v| *v == current).unwrap_or(0) as i64;
@@ -836,7 +907,8 @@ impl Slider {
                 stops[(index + (offset as i64)).clamp(0, stops.len() as i64 - 1) as usize],
             );
         }
-        if !self.marks.is_empty()
+        if !alt
+            && !self.marks.is_empty()
             && let Some(step) = self.step
         {
             let direction = offset.signum();
@@ -1240,6 +1312,14 @@ impl Widget for Slider {
             return;
         }
         if !self.enabled {
+            if let E::Pointer(p) = &event.kind {
+                let active_pointer = !matches!(p.kind, P::Leave | P::Cancel);
+                ctx.set_cursor_icon(if active_pointer {
+                    crate::CursorIcon::NotAllowed
+                } else {
+                    crate::CursorIcon::Default
+                });
+            }
             return;
         }
         if let E::FocusNavigation(direction) = &event.kind {
@@ -1278,7 +1358,12 @@ impl Widget for Slider {
             && ctx.is_focused()
             && !self.dragging
             && self.max > self.min
-            && let Some(value) = self.key_value(key.key, key.repeat_count, key.modifiers.shift)
+            && let Some(value) = self.key_value(
+                key.key,
+                key.repeat_count,
+                key.modifiers.shift,
+                key.modifiers.alt,
+            )
         {
             let mut output = WidgetUpdate::default();
             if self.keyboard_key.is_none() {
@@ -1288,7 +1373,12 @@ impl Widget for Slider {
             }
             self.keyboard_key = Some(key.key);
             self.focus_visible = ctx.is_focus_visible();
-            if self.accept_handle_value(self.active_handle, value) {
+            let changed = if key.modifiers.alt && !self.marks_only {
+                self.accept_handle_value_unquantized(self.active_handle, value)
+            } else {
+                self.accept_handle_value(self.active_handle, value)
+            };
+            if changed {
                 self.emit(&mut output, UiActionKind::ValueChanged);
             }
             self.dirty = true;
@@ -1316,16 +1406,54 @@ impl Widget for Slider {
                 self.hover_handle = None;
                 self.dirty = true;
             }
+            if pointer.modifiers.alt != self.drag_alt_fine {
+                self.drag_alt_fine = pointer.modifiers.alt;
+                self.fine_anchor = None;
+            }
             if pointer.kind == P::Down {
                 if self.keyboard_key.is_some() {
                     let update = self.finish();
                     ctx.apply_widget_update(update);
+                }
+                let now = web_time::Instant::now();
+                let is_double_click = self.last_click_at.is_some_and(|prev| {
+                    now.saturating_duration_since(prev).as_secs_f32() <= 0.45
+                        && (pointer.position - self.last_click_pos).length() <= 6.0
+                });
+                self.last_click_at = Some(now);
+                self.last_click_pos = pointer.position;
+                if is_double_click
+                    && let Some(default_val) = self.default_value
+                    && self.max > self.min
+                {
+                    let handle = if self.range
+                        && (self.axis(pointer.position) - self.axis(self.center_for(self.upper)))
+                            .abs()
+                            < (self.axis(pointer.position) - self.axis(self.center_for(self.value)))
+                                .abs()
+                    {
+                        1
+                    } else {
+                        0
+                    };
+                    self.active_handle = handle;
+                    let mut output = WidgetUpdate::default();
+                    if self.accept_handle_value(handle, default_val) {
+                        self.emit(&mut output, UiActionKind::ValueChanged);
+                        self.emit(&mut output, UiActionKind::EditConfirmed);
+                    }
+                    self.dirty = true;
+                    ctx.apply_widget_update(output);
+                    ctx.stop_propagation();
+                    return;
                 }
                 if self.max > self.min {
                     ctx.capture_pointer();
                 }
             }
             if pointer.kind == P::Up {
+                self.drag_alt_fine = false;
+                self.fine_anchor = None;
                 ctx.release_pointer();
             }
         }
@@ -1342,8 +1470,14 @@ impl Widget for Slider {
             ctx.apply_widget_update(output);
             if self.dragging {
                 ctx.set_cursor_icon(crate::CursorIcon::Grabbing);
-            } else if matches!(&event.kind,E::Pointer(p) if p.kind==P::Up) {
-                ctx.set_cursor_icon(crate::CursorIcon::Default);
+            } else if let E::Pointer(p) = &event.kind {
+                if matches!(p.kind, P::Leave | P::Cancel) {
+                    ctx.set_cursor_icon(crate::CursorIcon::Default);
+                } else if self.hovered {
+                    ctx.set_cursor_icon(crate::CursorIcon::Grab);
+                } else {
+                    ctx.set_cursor_icon(crate::CursorIcon::Default);
+                }
             }
         }
     }
@@ -2099,5 +2233,42 @@ mod normalization_tests {
             slider.set_value(requested);
             assert_eq!(slider.value(), normalized);
         }
+    }
+
+    #[test]
+    fn slider_alt_fine_tune_moves_one_tenth_step_and_double_click_resets_default() {
+        let mut slider = Slider::new(0.0, 100.0).with_default_value(25.0);
+        slider.set_step(Some(1.0));
+        slider.set_value(50.0);
+        slider.layout(Vec2::ZERO, Vec2::new(220.0, 32.0));
+
+        // Keyboard Alt+ArrowRight moves by 0.1 * step = 0.1
+        let alt_val = slider
+            .key_value(crate::UiKey::ArrowRight, 1, false, true)
+            .expect("alt key value");
+        assert!((alt_val - 50.1).abs() < 1e-4, "expected 50.1, got {alt_val}");
+        assert!(slider.accept_handle_value_unquantized(0, alt_val));
+        assert!((slider.value() - 50.1).abs() < 1e-4);
+
+        // Shift+ArrowRight still moves by 10 * step = 10.0
+        let shift_val = slider
+            .key_value(crate::UiKey::ArrowRight, 1, true, false)
+            .expect("shift key value");
+        assert!((shift_val - 60.1).abs() < 1e-4);
+
+        // Alt fine drag scales pointer movement by 0.1x
+        slider.set_value(50.0);
+        slider.drag_alt_fine = true;
+        slider.fine_anchor = None;
+        let (lo, hi) = slider.track_ends();
+        let mid = (lo + hi) * 0.5;
+        let _ = slider.update_from_pointer(Vec2::new(mid, 16.0)); // sets anchor
+        let target_x = mid + (hi - lo) * 0.2; // normal would be +20, Alt should be +2
+        assert!(slider.update_from_pointer(Vec2::new(target_x, 16.0)));
+        assert!(
+            (slider.value() - 52.0).abs() < 0.05,
+            "expected ~52.0 under Alt fine drag, got {}",
+            slider.value()
+        );
     }
 }

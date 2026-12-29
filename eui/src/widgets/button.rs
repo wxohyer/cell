@@ -514,16 +514,15 @@ impl Widget for Button {
             return;
         }
         if let UiEventKind::Pointer(pointer) = &event.kind {
-            ctx.set_cursor_icon(
-                if self.interactive()
-                    && pointer.kind != PointerEventKind::Leave
-                    && pointer.kind != PointerEventKind::Cancel
-                {
-                    crate::CursorIcon::Pointer
-                } else {
-                    crate::CursorIcon::Default
-                },
-            );
+            let active_pointer = pointer.kind != PointerEventKind::Leave
+                && pointer.kind != PointerEventKind::Cancel;
+            ctx.set_cursor_icon(if active_pointer && !self.enabled {
+                crate::CursorIcon::NotAllowed
+            } else if active_pointer && self.interactive() {
+                crate::CursorIcon::Pointer
+            } else {
+                crate::CursorIcon::Default
+            });
         }
         if !self.interactive() {
             self.keyboard_pressed = false;

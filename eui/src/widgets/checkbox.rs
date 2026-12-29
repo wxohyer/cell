@@ -427,14 +427,15 @@ impl Widget for Checkbox {
                 && pointer.position.x <= self.bounds.max.x
                 && pointer.position.y >= self.bounds.min.y
                 && pointer.position.y <= self.bounds.max.y;
-            let active = self.enabled
-                && inside
+            let active_pointer = inside
                 && !matches!(
                     pointer.kind,
                     super::widget::PointerEventKind::Leave
                         | super::widget::PointerEventKind::Cancel
                 );
-            ctx.set_cursor_icon(if active {
+            ctx.set_cursor_icon(if active_pointer && !self.enabled {
+                crate::CursorIcon::NotAllowed
+            } else if active_pointer {
                 crate::CursorIcon::Pointer
             } else {
                 crate::CursorIcon::Default

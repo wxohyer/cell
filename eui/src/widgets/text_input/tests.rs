@@ -1497,3 +1497,136 @@ mod clipboard_and_context_menu_tests {
         }));
     }
 }
+
+#[test]
+fn word_and_line_boundary_helpers_handle_ascii_cjk_and_punctuation() {
+    let sample = "hello world, 你好世界！ foo_bar\nsecond line";
+    assert_eq!(&sample[word_bounds_at(sample, 1)], "hello");
+    assert_eq!(&sample[word_bounds_at(sample, 7)], "world");
+    assert_eq!(&sample[word_bounds_at(sample, 11)], ",");
+    let cjk_pos = sample.find('好').unwrap();
+    assert_eq!(&sample[word_bounds_at(sample, cjk_pos)], "你好世界");
+    let under_pos = sample.find("bar").unwrap();
+    assert_eq!(&sample[word_bounds_at(sample, under_pos)], "foo_bar");
+
+    assert_eq!(&sample[line_bounds_at(sample, 3)], "hello world, 你好世界！ foo_bar");
+    let line2_pos = sample.find("second").unwrap();
+    assert_eq!(&sample[line_bounds_at(sample, line2_pos)], "second line");
+
+    assert_eq!(previous_word_boundary("alpha beta gamma", 16), 11);
+    assert_eq!(previous_word_boundary("alpha beta gamma", 11), 6);
+    assert_eq!(next_word_boundary("alpha beta gamma", 0), 5);
+    assert_eq!(next_word_boundary("alpha beta gamma", 5), 10);
+}
+
+#[test]
+fn text_input_word_motion_jump_extend_and_delete() {
+    let mut input = TextInput::new();
+    input.set_text("alpha beta gamma");
+    input.layout(Vec2::ZERO, Vec2::new(320.0, 40.0));
+    input.set_cursor(input.text().len());
+
+    // Word left with extend_selection selects "gamma"
+    input.update_interaction(EventState {
+        focus: true,
+        text_edit: Some(TextEditState {
+            word_motion: true,
+            extend_selection: true,
+            move_left: 1,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    assert_eq!(input.selection_range().map(|r| &input.text()[r]), Some("gamma"));
+
+    // Word left without extend_selection collapses then jumps
+    input.set_cursor(input.text().len());
+    input.update_interaction(EventState {
+        focus: true,
+        text_edit: Some(TextEditState {
+            word_motion: true,
+            move_left: 1,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    assert_eq!(input.cursor(), 11);
+
+    // Delete previous word removes "beta "
+    input.update_interaction(EventState {
+        focus: true,
+        text_edit: Some(TextEditState {
+            word_motion: true,
+            backspace: 1,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    assert_eq!(input.text(), "alpha gamma");
+
+    // Jump to start and delete next word removes "alpha"
+    input.set_cursor(0);
+    input.update_interaction(EventState {
+        focus: true,
+        text_edit: Some(TextEditState {
+            word_motion: true,
+            delete: 1,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    assert_eq!(input.text(), " gamma");
+}
+
+#[test]
+fn text_input_double_click_selects_word_and_triple_click_selects_line() {
+    let mut input = TextInput::new();
+    input.set_text("hello world");
+    input.layout(Vec2::ZERO, Vec2::new(320.0, 40.0));
+    let pos = Vec2::new(22.0, 16.0);
+
+    // First click
+    input.update_interaction(EventState {
+        focus: true,
+        pointer: Some(PointerState {
+            position: pos,
+            pressed: true,
+            released: false,
+        }),
+        ..Default::default()
+    });
+    input.update_interaction(EventState {
+        focus: true,
+        pointer: Some(PointerState {
+            position: pos,
+            pressed: false,
+            released: true,
+        }),
+        ..Default::default()
+    });
+    assert_eq!(input.selection_range().map(|r| &input.text()[r]), None);
+
+    // Second click (within window & tolerance) -> word selection
+    input.update_interaction(EventState {
+        focus: true,
+        pointer: Some(PointerState {
+            position: pos,
+            pressed: true,
+            released: false,
+        }),
+        ..Default::default()
+    });
+    assert_eq!(input.selection_range().map(|r| &input.text()[r]), Some("hello"));
+
+    // Third click -> full line selection
+    input.update_interaction(EventState {
+        focus: true,
+        pointer: Some(PointerState {
+            position: pos,
+            pressed: true,
+            released: false,
+        }),
+        ..Default::default()
+    });
+    assert_eq!(input.selection_range().map(|r| &input.text()[r]), Some("hello world"));
+}

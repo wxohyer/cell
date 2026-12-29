@@ -3,6 +3,8 @@
 pub struct TextEditState {
     /// 导航时扩展当前选择。
     pub extend_selection: bool,
+    /// 按词粒度执行左右跳转或删除（macOS 为 Alt，Win/Linux 为 Ctrl）。
+    pub word_motion: bool,
     /// 新插入的文本（处理连续输入）。
     pub insert: Option<String>,
     /// 需要执行的退格次数。

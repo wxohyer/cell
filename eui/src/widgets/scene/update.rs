@@ -798,6 +798,28 @@ impl UiScene {
                 frame,
                 scratch,
             );
+            if !window_focused {
+                let previous_hover_path = std::mem::take(&mut self.pointer_router.hover_path);
+                if !previous_hover_path.is_empty() {
+                    let pointer = PointerState {
+                        position: self.pointer_router.last_position.unwrap_or(Vec2::ZERO),
+                        pressed: false,
+                        released: false,
+                    };
+                    scratch.boundary_release_owner = None;
+                    dispatch_pointer_boundary_events(
+                        self.root.as_mut(),
+                        &previous_hover_path,
+                        &[],
+                        pointer,
+                        input.modifiers,
+                        frame,
+                        scratch,
+                    );
+                }
+                self.pointer_router.last_position = None;
+                self.dirty = true;
+            }
         }
         if input.pointer_pressed
             && let Some(position) = input.pointer.map(|pointer| pointer.position)
@@ -1143,10 +1165,19 @@ impl UiScene {
                     if touchpad_consumed {
                         frame.wheel_consumed = true;
                     } else {
+                        let wheel_delta = if !input.touchpad_scroll
+                            && input.modifiers.shift
+                            && input.scroll_delta.x.abs() <= f32::EPSILON
+                            && input.scroll_delta.y.abs() > f32::EPSILON
+                        {
+                            Vec2::new(input.scroll_delta.y, 0.0)
+                        } else {
+                            input.scroll_delta
+                        };
                         let event = UiEvent {
                             kind: UiEventKind::Wheel(UiWheelEvent {
                                 position,
-                                delta: input.scroll_delta,
+                                delta: wheel_delta,
                             }),
                             target,
                         };
@@ -1161,7 +1192,7 @@ impl UiScene {
                             || scroll_along_path(
                                 self.root_mut_for_input(),
                                 &path,
-                                input.scroll_delta,
+                                wheel_delta,
                             );
                     }
                 }

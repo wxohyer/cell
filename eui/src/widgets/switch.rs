@@ -604,13 +604,14 @@ impl Widget for Switch {
                 ctx.request_paint();
                 return;
             }
-            let active = self.interactive()
-                && contains(self.control_bounds, pointer.position)
+            let active_pointer = contains(self.control_bounds, pointer.position)
                 && !matches!(
                     pointer.kind,
                     PointerEventKind::Leave | PointerEventKind::Cancel
                 );
-            ctx.set_cursor_icon(if active {
+            ctx.set_cursor_icon(if active_pointer && !self.enabled {
+                crate::CursorIcon::NotAllowed
+            } else if active_pointer && self.interactive() {
                 crate::CursorIcon::Pointer
             } else {
                 crate::CursorIcon::Default

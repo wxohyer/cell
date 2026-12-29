@@ -162,7 +162,9 @@ pub(crate) fn map_cursor(icon: CursorIcon) -> WinitCursorIcon {
     match icon {
         CursorIcon::Default | CursorIcon::Hidden => WinitCursorIcon::Default,
         CursorIcon::Pointer => WinitCursorIcon::Pointer,
+        CursorIcon::Grab => WinitCursorIcon::Grab,
         CursorIcon::Grabbing => WinitCursorIcon::Grabbing,
+        CursorIcon::NotAllowed => WinitCursorIcon::NotAllowed,
         CursorIcon::Crosshair => WinitCursorIcon::Crosshair,
         CursorIcon::Text => WinitCursorIcon::Text,
         CursorIcon::HorizontalScrub | CursorIcon::EwResize => WinitCursorIcon::EwResize,

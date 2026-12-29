@@ -418,3 +418,134 @@ fn next_grapheme(text: &str, index: usize) -> usize {
         .flatten()
         .unwrap_or(text.len())
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WordCharClass {
+    Whitespace,
+    Word,
+    Cjk,
+    Punctuation,
+}
+
+fn is_cjk_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{3400}'..='\u{4DBF}'
+            | '\u{4E00}'..='\u{9FFF}'
+            | '\u{3040}'..='\u{30FF}'
+            | '\u{AC00}'..='\u{D7AF}'
+            | '\u{F900}'..='\u{FAFF}'
+    )
+}
+
+fn word_char_class(ch: char) -> WordCharClass {
+    if ch.is_whitespace() {
+        WordCharClass::Whitespace
+    } else if is_cjk_char(ch) {
+        WordCharClass::Cjk
+    } else if ch.is_alphanumeric() || ch == '_' {
+        WordCharClass::Word
+    } else {
+        WordCharClass::Punctuation
+    }
+}
+
+/// 返回包含给定字节位置的词区间（兼容中英文与标点边界）。
+pub(super) fn word_bounds_at(text: &str, index: usize) -> Range<usize> {
+    if text.is_empty() {
+        return 0..0;
+    }
+    let idx = clamp_grapheme_index(text, index);
+    let target = text[idx..]
+        .char_indices()
+        .next()
+        .map(|(off, ch)| (idx + off, ch))
+        .or_else(|| text[..idx].char_indices().next_back());
+    let Some((anchor_byte, anchor_ch)) = target else {
+        return 0..0;
+    };
+    let cls = word_char_class(anchor_ch);
+    let mut start = anchor_byte;
+    for (off, ch) in text[..anchor_byte].char_indices().rev() {
+        if word_char_class(ch) != cls {
+            break;
+        }
+        start = off;
+    }
+    let tail_start = anchor_byte + anchor_ch.len_utf8();
+    let mut end = tail_start;
+    for (off, ch) in text[tail_start..].char_indices() {
+        if word_char_class(ch) != cls {
+            break;
+        }
+        end = tail_start + off + ch.len_utf8();
+    }
+    start..end
+}
+
+/// 返回包含给定字节位置的行/段区间（按换行符切分）。
+pub(super) fn line_bounds_at(text: &str, index: usize) -> Range<usize> {
+    if text.is_empty() {
+        return 0..0;
+    }
+    let idx = clamp_grapheme_index(text, index);
+    let start = text[..idx].rfind('\n').map_or(0, |pos| pos + 1);
+    let end = text[idx..].find('\n').map_or(text.len(), |pos| idx + pos);
+    start..end
+}
+
+/// 向左跳转到上一个词边界。
+pub(super) fn previous_word_boundary(text: &str, index: usize) -> usize {
+    let idx = clamp_grapheme_index(text, index);
+    if idx == 0 {
+        return 0;
+    }
+    let mut chars = text[..idx].char_indices().rev().peekable();
+    // Skip trailing whitespace leftward
+    while let Some(&(_, ch)) = chars.peek() {
+        if word_char_class(ch) != WordCharClass::Whitespace {
+            break;
+        }
+        chars.next();
+    }
+    let Some((last_off, last_ch)) = chars.next() else {
+        return 0;
+    };
+    let target_class = word_char_class(last_ch);
+    let mut start = last_off;
+    for (off, ch) in chars {
+        if word_char_class(ch) != target_class {
+            break;
+        }
+        start = off;
+    }
+    clamp_grapheme_index(text, start)
+}
+
+/// 向右跳转到下一个词边界。
+pub(super) fn next_word_boundary(text: &str, index: usize) -> usize {
+    let idx = clamp_grapheme_index(text, index);
+    if idx >= text.len() {
+        return text.len();
+    }
+    let mut chars = text[idx..].char_indices().peekable();
+    // Skip leading whitespace rightward
+    while let Some(&(_, ch)) = chars.peek() {
+        if word_char_class(ch) != WordCharClass::Whitespace {
+            break;
+        }
+        chars.next();
+    }
+    let Some((first_off, first_ch)) = chars.next() else {
+        return text.len();
+    };
+    let target_class = word_char_class(first_ch);
+    let mut end = idx + first_off + first_ch.len_utf8();
+    for (off, ch) in chars {
+        if word_char_class(ch) != target_class {
+            break;
+        }
+        end = idx + off + ch.len_utf8();
+    }
+    clamp_grapheme_index(text, end)
+}

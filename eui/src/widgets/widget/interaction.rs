@@ -59,7 +59,13 @@ impl EventState {
                 }
                 PointerEventKind::Leave | PointerEventKind::Cancel => {}
             },
-            UiEventKind::Key(key) => match key.key {
+            UiEventKind::Key(key) => {
+                let word_motion = if cfg!(target_os = "macos") {
+                    key.modifiers.alt
+                } else {
+                    key.modifiers.control
+                };
+                match key.key {
                 // 取消由 Overlay Manager 或控件直接实现的路由处理器负责。
                 UiKey::Escape | UiKey::PageUp | UiKey::PageDown => return None,
                 UiKey::Enter => {
@@ -71,12 +77,14 @@ impl EventState {
                 UiKey::Space => interaction.activate = true,
                 UiKey::Backspace => {
                     interaction.text_edit = Some(TextEditState {
+                        word_motion,
                         backspace: key.repeat_count as usize,
                         ..TextEditState::default()
                     });
                 }
                 UiKey::Delete => {
                     interaction.text_edit = Some(TextEditState {
+                        word_motion,
                         delete: key.repeat_count as usize,
                         ..TextEditState::default()
                     });
@@ -84,6 +92,7 @@ impl EventState {
                 UiKey::ArrowLeft => {
                     interaction.text_edit = Some(TextEditState {
                         extend_selection: key.modifiers.shift,
+                        word_motion,
                         move_left: key.repeat_count as usize,
                         ..TextEditState::default()
                     });
@@ -91,6 +100,7 @@ impl EventState {
                 UiKey::ArrowRight => {
                     interaction.text_edit = Some(TextEditState {
                         extend_selection: key.modifiers.shift,
+                        word_motion,
                         move_right: key.repeat_count as usize,
                         ..TextEditState::default()
                     });
@@ -123,7 +133,8 @@ impl EventState {
                         ..TextEditState::default()
                     });
                 }
-            },
+                }
+            }
             UiEventKind::Text(text) => {
                 interaction.text_edit = Some(TextEditState {
                     insert: Some(text.text.clone()),

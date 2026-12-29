@@ -278,13 +278,45 @@ impl TextInput {
                 && decoration.is_none()
                 && self.gesture == GestureState::Idle
             {
+                let now = web_time::Instant::now();
+                let is_multi_click = self.edit.last_click_at.is_some_and(|prev| {
+                    now.saturating_duration_since(prev).as_secs_f32() <= 0.45
+                        && (pointer.position - self.edit.last_click_pos).length() <= 6.0
+                });
+                let click_count = if is_multi_click {
+                    (self.edit.click_count % 3) + 1
+                } else {
+                    1
+                };
+                self.edit.last_click_at = Some(now);
+                self.edit.last_click_pos = pointer.position;
+                self.edit.click_count = click_count;
+
                 let cursor = self.cursor_from_pointer(pointer.position);
                 self.break_undo_coalesce();
                 self.geometry.preferred_column = None;
-                self.edit.selection_anchor = Some(cursor);
-                self.gesture = GestureState::SelectingText;
-                if self.set_cursor_internal(cursor) {
-                    self.model.dirty = true;
+                match click_count {
+                    2 => {
+                        let range = word_bounds_at(&self.model.text, cursor);
+                        self.edit.selection_anchor = Some(range.start);
+                        self.set_cursor_internal(range.end);
+                        self.gesture = GestureState::Idle;
+                        self.model.dirty = true;
+                    }
+                    3 => {
+                        let range = line_bounds_at(&self.model.text, cursor);
+                        self.edit.selection_anchor = Some(range.start);
+                        self.set_cursor_internal(range.end);
+                        self.gesture = GestureState::Idle;
+                        self.model.dirty = true;
+                    }
+                    _ => {
+                        self.edit.selection_anchor = Some(cursor);
+                        self.gesture = GestureState::SelectingText;
+                        if self.set_cursor_internal(cursor) {
+                            self.model.dirty = true;
+                        }
+                    }
                 }
                 event.focus_requested = true;
             }
@@ -395,7 +427,12 @@ impl TextInput {
                 self.model.dirty = true;
             }
             for _ in 0..backspace {
-                if self.delete_prev_char() {
+                let changed = if edit.word_motion {
+                    self.delete_prev_word()
+                } else {
+                    self.delete_prev_char()
+                };
+                if changed {
                     event.changed = true;
                     self.model.dirty = true;
                 }
@@ -408,7 +445,12 @@ impl TextInput {
                 self.model.dirty = true;
             }
             for _ in 0..delete {
-                if self.delete_next_char() {
+                let changed = if edit.word_motion {
+                    self.delete_next_word()
+                } else {
+                    self.delete_next_char()
+                };
+                if changed {
                     event.changed = true;
                     self.model.dirty = true;
                 }
@@ -442,12 +484,20 @@ impl TextInput {
         }
         for _ in 0..edit.move_left {
             if edit.extend_selection || !self.collapse_selection(false) {
-                self.move_cursor_left();
+                if edit.word_motion {
+                    self.move_cursor_word_left();
+                } else {
+                    self.move_cursor_left();
+                }
             }
         }
         for _ in 0..edit.move_right {
             if edit.extend_selection || !self.collapse_selection(true) {
-                self.move_cursor_right();
+                if edit.word_motion {
+                    self.move_cursor_word_right();
+                } else {
+                    self.move_cursor_right();
+                }
             }
         }
         if edit.move_left + edit.move_right > 0 {
@@ -833,6 +883,46 @@ impl TextInput {
 
     fn move_cursor_right(&mut self) -> bool {
         self.set_cursor_internal(next_grapheme(&self.model.text, self.edit.cursor))
+    }
+
+    fn move_cursor_word_left(&mut self) -> bool {
+        self.set_cursor_internal(previous_word_boundary(&self.model.text, self.edit.cursor))
+    }
+
+    fn move_cursor_word_right(&mut self) -> bool {
+        self.set_cursor_internal(next_word_boundary(&self.model.text, self.edit.cursor))
+    }
+
+    fn delete_prev_word(&mut self) -> bool {
+        if self.edit.cursor == 0 {
+            return false;
+        }
+        let index = previous_word_boundary(&self.model.text, self.edit.cursor);
+        if index >= self.edit.cursor {
+            return false;
+        }
+        self.record_undo_before(state::TextUndoCoalesce::Boundary);
+        self.model.text.drain(index..self.edit.cursor);
+        self.edit.cursor = clamp_grapheme_index(&self.model.text, index);
+        self.geometry.preferred_column = None;
+        self.model.dirty = true;
+        true
+    }
+
+    fn delete_next_word(&mut self) -> bool {
+        if self.edit.cursor >= self.model.text.len() {
+            return false;
+        }
+        let next = next_word_boundary(&self.model.text, self.edit.cursor);
+        if next <= self.edit.cursor {
+            return false;
+        }
+        self.record_undo_before(state::TextUndoCoalesce::Boundary);
+        self.model.text.drain(self.edit.cursor..next);
+        self.edit.cursor = clamp_grapheme_index(&self.model.text, self.edit.cursor);
+        self.geometry.preferred_column = None;
+        self.model.dirty = true;
+        true
     }
 
     /// 仅将光标钳到有效字素边界并报告是否变化；修订和失效由上层编辑流程负责。

@@ -299,6 +299,9 @@ pub(super) struct TextInputEditState {
     pub(super) undo_stack: Vec<TextUndoSnapshot>,
     pub(super) redo_stack: Vec<TextUndoSnapshot>,
     pub(super) last_undo_kind: Option<TextUndoCoalesce>,
+    pub(super) last_click_at: Option<web_time::Instant>,
+    pub(super) last_click_pos: Vec2,
+    pub(super) click_count: u8,
 }
 
 /// 互斥的指针选区与装饰按压手势状态机。

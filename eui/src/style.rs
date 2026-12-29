@@ -25,7 +25,7 @@ pub enum ThemeDensity {
 }
 
 /// 浮层阴影层级。所有浮窗类控件的默认阴影只引用档位，不写死数值；
-/// 档位数值见 `Theme::shadow` 与 eui/docs/theme.md 的浮层阴影规范。
+/// 档位数值见 `Theme::shadow` 与 eui/docs/CONTRACTS.md 的浮层阴影规范。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ShadowLevel {
     /// 静态卡片（Panel/Frame group 类）：极轻，只托起不抢戏。

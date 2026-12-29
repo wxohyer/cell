@@ -140,7 +140,7 @@ Editor 通过 Message 提示。再次自动恢复前必须先成功呈现常规�
 
 ## 剪贴板
 
-Desktop 与 Web 共用 [EUI 剪贴板事务](../eui/docs/event-system.md#剪贴板事务)。
+Desktop 与 Web 共用 [EUI 剪贴板事务](../eui/docs/CONTRACTS.md)。
 桌面使用 arboard，失败同样返回回执，不能先删除剪切选区。Web 优先接收 canvas 上的
 原生 paste payload；copy/cut 只在宿主保存的选区快照尚未被新输入失效时，同步写入
 ClipboardEvent.clipboardData。否则使用浏览器异步 readText/writeText，并分别报告
@@ -160,7 +160,7 @@ Host 在窗口首次显示前缓存已布局的完整树，首次 AX 查询可�
 这证明 Host 就绪，不承诺外部连接器的超时或裸进程发现行为。
 密码 TextInput 使用 AccessKit 的 PasswordInput / macOS secure text field 角色，
 不发布 value、文本选择或 TextRun；ShowContextMenu 映射为正式语义动作，再由控件输出原上下文意图。
-请求进入 [EUI 语义动作事务](../eui/docs/accessibility.md)，按收集时的输入位置保序，
+请求进入 [EUI 语义动作事务](../eui/docs/CONTRACTS.md)，按收集时的输入位置保序，
 不直接调用应用业务服务。每个窗口持有独立桥、节点映射和动作队列。
 AX 请求通过事件循环代理独立唤醒，窗口被遮挡时仍提交语义状态；surface 绘制继续遵守
 窗口生命周期暂停策略，不能依靠可能被系统抑制的重绘事件处理辅助技术动作。

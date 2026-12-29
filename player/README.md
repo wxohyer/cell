@@ -89,7 +89,7 @@ quarantine，不能通过重新创建 Run 重置隔离。原内置算法、公�
 例如 `--features ui,math-formula` 只增加公式控件，不连带启用日期、颜色等选择器。
 缺失控件在 UI 准备阶段明确拒绝，不创建占位 Widget 或运行到一半再补加载。
 Editor 显式启用完整控件集，独立运行器由应用选择，规则见
-[EUI 条件编译合同](../eui/docs/widget-features.md)。
+[EUI 条件编译合同](../eui/docs/CONTRACTS.md)。
 
 `ui::PreparedUiDocument<R>::from_runtime_data` 接收中立运行树，验证树、EUI 语义和公开 Slot，
 生成稳定节点/来源/布局及资源挂载分区。资源引用 `R` 由宿主选择，并由其加载器核验完整来源。

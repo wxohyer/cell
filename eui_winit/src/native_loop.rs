@@ -114,7 +114,7 @@ pub(crate) fn desktop_event_loop_builder() -> winit::event_loop::EventLoopBuilde
     #[allow(unused_mut)]
     let mut builder = EventLoop::<HostUserEvent>::with_user_event();
     #[cfg(target_os = "macos")]
-    builder.with_activate_ignoring_other_apps(false);
+    builder.with_activate_ignoring_other_apps(crate::perf_trace::autoplay_enabled());
     builder
 }
 
@@ -257,6 +257,9 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
         Event::Resumed => {
             if let Some(focused) = state.publish_startup_visibility(target) {
                 scheduler.handle_window_event(&WindowEvent::Focused(focused));
+                if crate::perf_trace::autoplay_enabled() {
+                    window.focus_window();
+                }
             }
             #[cfg(target_os = "macos")]
             with_live_native_menu(native_menu_retired, || {

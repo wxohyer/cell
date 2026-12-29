@@ -190,6 +190,28 @@ impl UiMeshRenderer {
             && self.early_z_depth.is_some()
     }
 
+    pub fn early_z_bypass_reason(&self, includes_grid: bool) -> &'static str {
+        if self.can_use_early_z_gpu(includes_grid) {
+            "none"
+        } else if self.debug_mode != UiDebugMode::Normal {
+            "debug_mode"
+        } else if includes_grid {
+            "includes_grid"
+        } else if self.retained_layer.is_active_for_frame() {
+            "retained_layer"
+        } else if self.has_segmented_effects() {
+            "segmented_effects"
+        } else if self.num_opaque_indices == 0 {
+            "no_opaque_quads"
+        } else if self.opaque_vertex_buffer.is_none() || self.opaque_index_buffer.is_none() {
+            "no_opaque_buffers"
+        } else if self.early_z_depth.is_none() {
+            "no_depth_target"
+        } else {
+            "unknown"
+        }
+    }
+
     /// Lazily prepares or resizes the transient TBDR-friendly `Depth24Plus` attachment
     /// (`LoadOp::Clear(1.0)` + `StoreOp::Discard`) for two-pass Early-Z UI rendering.
     pub fn prepare_early_z_depth(

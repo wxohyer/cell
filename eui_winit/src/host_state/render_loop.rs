@@ -726,6 +726,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         #[cfg(target_os = "macos")]
         let metal_acquire_start =
             (self.bootstrap.adapter_info.backend == wgpu::Backend::Metal).then(Instant::now);
+        #[cfg(not(target_arch = "wasm32"))]
+        let perf_acq_t0 = crate::perf_trace::enabled().then(Instant::now);
         #[cfg(any(target_arch = "wasm32", target_os = "macos"))]
         let before_acquire = timestamp();
         #[cfg(any(target_arch = "wasm32", target_os = "macos"))]
@@ -740,6 +742,10 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         };
         #[cfg(any(target_arch = "wasm32", target_os = "macos"))]
         let after_acquire = timestamp();
+        #[cfg(not(target_arch = "wasm32"))]
+        let perf_acq_ms = perf_acq_t0
+            .map(|t| t.elapsed().as_secs_f64() * 1_000.0)
+            .unwrap_or(0.0);
         #[cfg(target_os = "macos")]
         let metal_acquire_duration = metal_acquire_start.map(|start| start.elapsed());
         #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
@@ -933,13 +939,17 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         #[cfg(not(target_arch = "wasm32"))]
         if crate::perf_trace::enabled() {
             if window_presented {
-                let enc_submit_ms = perf_enc_t0
+                let total_enc_ms = perf_enc_t0
                     .map(|t| t.elapsed().as_secs_f64() * 1_000.0)
                     .unwrap_or_else(|| (after_submit - encode_start).max(0.0) * 1_000.0);
+                let enc_submit_ms = (total_enc_ms - perf_acq_ms).max(0.0);
+                let bypass = self.renderer.early_z_bypass_reason(false);
                 crate::perf_trace::record_presented_frame(
                     stats.frame_interval_ms,
                     stats.cpu_frame_ms,
+                    perf_acq_ms,
                     enc_submit_ms,
+                    bypass,
                     &stats,
                 );
             } else {

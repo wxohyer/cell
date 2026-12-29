@@ -138,6 +138,7 @@ metrics = [
     ("mesh_build_ms", "mesh_build (ms)"),
     ("process_frame_ms", "process_frame (ms)"),
     ("pack_upload_ms", "pack_upload (ms)"),
+    ("acquire_ms", "acquire / VSync (ms)"),
     ("render_encode_submit_ms", "render_encode_submit (ms)"),
     ("upload_bytes_total", "upload_bytes_total"),
     ("draw_calls", "draw_calls"),
@@ -154,7 +155,7 @@ for name, n_sc in new_scenarios.items():
         f"`>16.67ms` 掉帧：{n_sc.get('dropped_over_16_67ms', 0)} · "
         f"`>8.33ms` 掉帧：{n_sc.get('dropped_over_8_33ms', 0)} · "
         f"零重绘占比：{n_sc.get('idle_zero_redraw_ratio', 0)*100:.1f}% · "
-        f"Early-Z 激活：{n_sc.get('early_z_active_ratio', 0)*100:.1f}%"
+        f"Early-Z 激活：{n_sc.get('early_z_active_ratio', 0)*100:.1f}% (bypass={n_sc.get('early_z_bypass_reason', 'none')})"
     )
     lines.append("")
     if has_old and o_sc:

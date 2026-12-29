@@ -93,6 +93,20 @@ pub struct SurfaceTelemetrySnapshot {
     pub frame_ms: f32,
 }
 
+impl SurfaceTelemetrySnapshot {
+    /// Compares structural pipeline metrics while ignoring per-frame `frame_ms` jitter
+    /// so observing a presented frame never triggers a self-sustaining redraw loop.
+    pub fn structural_eq(&self, other: &Self) -> bool {
+        self.total_orders == other.total_orders
+            && self.opaque_quad_count == other.opaque_quad_count
+            && self.transparent_tris == other.transparent_tris
+            && self.surface_count == other.surface_count
+            && self.border_beam_count == other.border_beam_count
+            && self.fully_clipped_opaque_quads == other.fully_clipped_opaque_quads
+            && self.gpu_early_z_active == other.gpu_early_z_active
+    }
+}
+
 /// 5 种科学测试背景（覆盖暗色、浅色、网格、极光、Premultiplied Alpha 棋盘格）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum SurfaceLabBackground {

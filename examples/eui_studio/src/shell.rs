@@ -2813,7 +2813,8 @@ impl EuiApplication for EuiStudio {
             gpu_early_z_active: stats.ui.early_z.gpu_early_z_active,
             frame_ms: stats.cpu_frame_ms as f32,
         };
-        if self.surface_state.telemetry == snap {
+        if self.surface_state.telemetry.structural_eq(&snap) {
+            self.surface_state.telemetry.frame_ms = snap.frame_ms;
             return;
         }
         self.surface_state.telemetry = snap;
@@ -2989,7 +2990,18 @@ impl EuiApplication for EuiStudio {
                 }
             }
             "S3_Controls" => {
-                if phase == eui_winit::PerfPhase::Warmup || phase_frame < 60 {
+                if phase == eui_winit::PerfPhase::Warmup {
+                    let target = if phase_frame < 5 {
+                        "navigation/dropdown-menu"
+                    } else if phase_frame < 10 {
+                        "data-entry/switch"
+                    } else {
+                        "data-entry/slider"
+                    };
+                    if self.active_route != target {
+                        self.navigate_to_route(target);
+                    }
+                } else if phase_frame < 60 {
                     if self.active_route != "data-entry/slider" {
                         self.navigate_to_route("data-entry/slider");
                     }

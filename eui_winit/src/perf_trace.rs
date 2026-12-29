@@ -194,9 +194,11 @@ pub struct FrameSample {
     pub mesh_build_ms: f64,
     pub process_frame_ms: f64,
     pub pack_upload_ms: f64,
+    pub acquire_ms: f64,
     pub render_encode_submit_ms: f64,
     pub rebuilt: bool,
     pub early_z_active: bool,
+    pub early_z_bypass_reason: &'static str,
     pub opaque_quad_count: u32,
     pub surface_count: u32,
     pub border_beam_count: u32,
@@ -317,7 +319,9 @@ pub fn record_skipped_frame(reason: impl Into<String>) {
 pub fn record_presented_frame(
     frame_interval_ms: f64,
     cpu_frame_ms: f64,
+    acquire_ms: f64,
     render_encode_submit_ms: f64,
+    early_z_bypass_reason: &'static str,
     stats: &crate::app::HostFrameStats,
 ) {
     with_recorder(|rec| {
@@ -331,8 +335,10 @@ pub fn record_presented_frame(
         let mut s = std::mem::take(&mut rec.pending_frame);
         s.frame_interval_ms = frame_interval_ms;
         s.cpu_frame_ms = cpu_frame_ms;
+        s.acquire_ms = acquire_ms;
         s.render_encode_submit_ms = render_encode_submit_ms;
         s.early_z_active = stats.ui.early_z.gpu_early_z_active;
+        s.early_z_bypass_reason = early_z_bypass_reason;
         s.opaque_quad_count = stats.ui.early_z.opaque_quad_count;
         s.surface_count = stats.ui.early_z.surface_count;
         s.border_beam_count = stats.ui.early_z.border_beam_count;
@@ -524,7 +530,14 @@ pub fn finish_and_write() {
             let mesh = stats_json(bucket.samples.iter().map(|s| s.mesh_build_ms).collect());
             let pf = stats_json(bucket.samples.iter().map(|s| s.process_frame_ms).collect());
             let pack = stats_json(bucket.samples.iter().map(|s| s.pack_upload_ms).collect());
+            let acq = stats_json(bucket.samples.iter().map(|s| s.acquire_ms).collect());
             let enc = stats_json(bucket.samples.iter().map(|s| s.render_encode_submit_ms).collect());
+            let bypass_reason = bucket
+                .samples
+                .iter()
+                .find(|s| !s.early_z_active && !s.early_z_bypass_reason.is_empty())
+                .map(|s| s.early_z_bypass_reason)
+                .unwrap_or("none");
             let up = stats_json(bucket.samples.iter().map(|s| s.upload_bytes_total as f64).collect());
             let dc = stats_json(bucket.samples.iter().map(|s| s.draw_calls as f64).collect());
             let oq = stats_json(bucket.samples.iter().map(|s| s.opaque_quad_count as f64).collect());
@@ -537,6 +550,7 @@ pub fn finish_and_write() {
                     "      \"dropped_over_8_33ms\": {},\n",
                     "      \"idle_zero_redraw_ratio\": {:.4},\n",
                     "      \"early_z_active_ratio\": {:.4},\n",
+                    "      \"early_z_bypass_reason\": \"{}\",\n",
                     "      \"frame_interval_ms\": {},\n",
                     "      \"cpu_frame_ms\": {},\n",
                     "      \"input_ms\": {},\n",
@@ -545,6 +559,7 @@ pub fn finish_and_write() {
                     "      \"mesh_build_ms\": {},\n",
                     "      \"process_frame_ms\": {},\n",
                     "      \"pack_upload_ms\": {},\n",
+                    "      \"acquire_ms\": {},\n",
                     "      \"render_encode_submit_ms\": {},\n",
                     "      \"upload_bytes_total\": {},\n",
                     "      \"draw_calls\": {},\n",
@@ -557,6 +572,7 @@ pub fn finish_and_write() {
                 dropped_8,
                 idle_zero_ratio,
                 early_z_ratio,
+                escape_json(bypass_reason),
                 fi,
                 cpu,
                 inp,
@@ -565,6 +581,7 @@ pub fn finish_and_write() {
                 mesh,
                 pf,
                 pack,
+                acq,
                 enc,
                 up,
                 dc,

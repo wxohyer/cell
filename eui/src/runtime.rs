@@ -528,6 +528,12 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
         .and_then(|binding| Some((binding.stroke?.keypad_key()?, binding.repeat)));
     match &event.kind {
         UiInputEventKind::KeyBindingOnly if keypad.is_some() => {}
+        UiInputEventKind::Gesture {
+            gesture: input::UiGesture::Scroll,
+            phase: input::UiGesturePhase::Ended | input::UiGesturePhase::Cancelled,
+        } => {
+            input.scroll_ended = true;
+        }
         UiInputEventKind::KeyBindingOnly | UiInputEventKind::Gesture { .. } => return None,
         UiInputEventKind::PointerMove => {}
         UiInputEventKind::PointerLeave => input.pointer = None,

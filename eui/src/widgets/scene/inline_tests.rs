@@ -1399,6 +1399,126 @@ fn scene_overscroll_follows_motion_presets_and_settles_to_idle() {
 }
 
 #[test]
+fn overscroll_bottom_edge_hard_pull_has_zero_vertex_jitter_and_smooth_rebound() {
+    for slotted in [true, false] {
+        let content: crate::widgets::widget::WidgetRef = if slotted {
+            Box::new(ScenarioColorBox::new(
+                Vec2::new(200.0, 500.0),
+                math::Color32::from_rgb(220, 60, 60),
+            ))
+        } else {
+            Box::new(NarrowClippedBox::new(
+                Vec2::new(200.0, 500.0),
+                math::Color32::from_rgb(220, 60, 60),
+            ))
+        };
+        let mut sv = crate::widgets::ScrollView::with_content(content);
+        sv.set_padding(Vec2::ZERO);
+        sv.style_mut().corner_radii = math::CornerRadii::ZERO;
+        sv.style_mut().border_width = 0.0;
+        let sv_id = sv.id();
+
+        let mut scene = UiScene::new(sv);
+        let mut theme = scene.theme().clone();
+        theme.motion = crate::MotionTheme::expressive();
+        scene.set_theme(theme).unwrap();
+
+        let vp = Vec2::new(200.0, 200.0);
+        let _ = scene.update(vp, UiInput::default());
+        let max_scroll = scene
+            .with_widget_mut_preserving_structure(sv_id, |w| {
+                let sv = w
+                    .as_any_mut()
+                    .downcast_mut::<crate::widgets::ScrollView>()
+                    .unwrap();
+                let max = sv.vertical_scroll_range();
+                sv.set_scroll_offset(Vec2::new(0.0, max));
+                max
+            })
+            .unwrap();
+        let pointer = Some(crate::PointerState {
+            position: Vec2::new(100.0, 100.0),
+            pressed: false,
+            released: false,
+        });
+        let base_frame = scene.update(vp, {
+            let mut input = UiInput::default();
+            input.pointer = pointer;
+            input.delta_seconds = 1.0 / 60.0;
+            input
+        });
+
+        let red_min_y = |mesh: &cell_graphics::UiMesh| -> f32 {
+            mesh.vertices
+                .iter()
+                .filter(|v| v.color.r() == 220 && v.color.g() == 60 && v.color.b() == 60)
+                .map(|v| v.pos.y)
+                .fold(f32::INFINITY, f32::min)
+        };
+        let y_at_bottom = red_min_y(&base_frame.mesh);
+        let mut prev_visual = max_scroll;
+        let mut prev_y = y_at_bottom;
+        let mut peak_visual = max_scroll;
+        let mut max_backward_vertex_jump = 0.0_f32;
+
+        // Hard sustained pull at the bottom edge (25px/frame for 25 frames, then pinned).
+        for f in 0..40 {
+            let mut input = UiInput::default();
+            input.pointer = pointer;
+            input.delta_seconds = 1.0 / 60.0;
+            input.touchpad_scroll = true;
+            input.scroll_delta = Vec2::new(0.0, if f % 3 == 0 { 25.0 } else { 15.0 });
+            let frame = scene.update(vp, input);
+            let visual = scene
+                .with_widget(sv_id, |w| {
+                    w.as_any()
+                        .downcast_ref::<crate::widgets::ScrollView>()
+                        .unwrap()
+                        .visual_scroll_offset()
+                        .y
+                })
+                .unwrap();
+            assert!(
+                visual >= prev_visual - 1.0e-4,
+                "slotted={slotted} frame={f}: visual jittered backward {prev_visual} -> {visual}"
+            );
+            prev_visual = visual;
+            peak_visual = peak_visual.max(visual);
+            if !slotted {
+                let y = red_min_y(&frame.mesh);
+                // Moving deeper down means content vertices move strictly upward (smaller Y).
+                let backward = y - prev_y;
+                max_backward_vertex_jump = max_backward_vertex_jump.max(backward);
+                prev_y = y;
+            }
+        }
+        assert!(
+            (peak_visual - (max_scroll + 64.0)).abs() < 0.01,
+            "slotted={slotted}: expected crisp saturation at +64px, got {}",
+            peak_visual - max_scroll
+        );
+        assert!(
+            max_backward_vertex_jump <= 1.0e-3,
+            "slotted={slotted}: vertex y jittered backward by {max_backward_vertex_jump}px"
+        );
+
+        // Release and verify smooth settle to idle.
+        let mut settled = false;
+        for _ in 0..160 {
+            let mut input = UiInput::default();
+            input.pointer = pointer;
+            input.delta_seconds = 1.0 / 60.0;
+            let _ = scene.update(vp, input);
+            if !scene.needs_frame() {
+                settled = true;
+                break;
+            }
+        }
+        assert!(settled, "slotted={slotted}: overscroll must settle to idle");
+    }
+}
+
+#[test]
 fn nested_scroll_at_inner_edge_scrolls_outer_instead_of_bouncing_inner() {
     let mut inner = crate::widgets::ScrollView::with_content(Box::new(ScenarioColorBox::new(
         Vec2::new(200.0, 500.0),

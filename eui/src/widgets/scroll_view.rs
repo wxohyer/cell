@@ -273,11 +273,28 @@ impl ScrollView {
         changed
     }
 
+    pub(crate) fn release_overscroll(&mut self) -> bool {
+        let released = self.overscroll.release();
+        if released {
+            self.dirty = true;
+        }
+        released
+    }
+
     /// 按逻辑像素滚动；任一轴位置变化时返回 true。
     pub fn scroll_by(&mut self, delta: Vec2) -> bool {
         let before = self.scroll_offset();
         self.set_scroll_offset(before + delta);
         (self.scroll_offset() - before).length_squared() > f32::EPSILON
+    }
+
+    /// 滚轮路径内部逻辑滚动：仅在实际移动了逻辑偏移时才清除该轴过冲，
+    /// 避免在边界处每次同向滚轮输入都把已有 `overscroll` 误清零导致高频抖动。
+    pub(crate) fn scroll_logical_by(&mut self, delta: Vec2) -> bool {
+        let before = self.scroll_offset();
+        let hx = self.set_scroll_offset_axis_inner(ScrollAxis::Horizontal, before.x + delta.x, false);
+        let vy = self.set_scroll_offset_axis_inner(ScrollAxis::Vertical, before.y + delta.y, false);
+        hx || vy
     }
 
     /// 返回以逻辑像素表示的垂直滚动范围。
@@ -307,12 +324,26 @@ impl ScrollView {
     }
 
     fn set_scroll_offset_axis(&mut self, axis: ScrollAxis, value: f32) {
+        self.set_scroll_offset_axis_inner(axis, value, true);
+    }
+
+    fn set_scroll_offset_axis_inner(
+        &mut self,
+        axis: ScrollAxis,
+        value: f32,
+        clear_when_clamped: bool,
+    ) -> bool {
         let metrics = match axis {
             ScrollAxis::Horizontal => &mut self.horizontal,
             ScrollAxis::Vertical => &mut self.vertical,
         };
-        let cleared_overscroll = self.overscroll.clear_axis(axis);
-        if metrics.set_offset(value) {
+        let moved = metrics.set_offset(value);
+        let cleared_overscroll = if moved || clear_when_clamped {
+            self.overscroll.clear_axis(axis)
+        } else {
+            false
+        };
+        if moved {
             self.dirty = true;
             if !self.in_layout {
                 self.sync_scrollbar_thumb(axis);
@@ -320,6 +351,7 @@ impl ScrollView {
         } else if cleared_overscroll {
             self.dirty = true;
         }
+        moved
     }
 
     fn slot_content_input(&self, available: Vec2, known: [Option<f32>; 2]) -> MeasureInput {

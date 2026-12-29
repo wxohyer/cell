@@ -65,6 +65,7 @@ pub enum UiInputCommand {
 pub enum UiGesture {
     Pinch,
     Rotate,
+    Scroll,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -474,8 +474,14 @@ impl InputManager {
                     .pointer_button(button, *state == ElementState::Pressed, consumed);
                 return consumed;
             }
-            WindowEvent::MouseWheel { delta, .. } => {
+            WindowEvent::MouseWheel { delta, phase, .. } => {
                 let (delta, unit) = normalize_scroll_delta(delta, self.pointer_scale_factor);
+                // 即使零增量也要保留 macOS 触控板的 Ended/Cancelled 边沿，以便抬手瞬间立即回弹。
+                if unit == ScrollUnit::Pixel
+                    || matches!(*phase, TouchPhase::Ended | TouchPhase::Cancelled)
+                {
+                    observe_gesture(&mut self.ui, crate::UiGesture::Scroll, *phase);
+                }
                 if delta.length_squared() > 1.0e-6 {
                     let logical = normalize_ui_scroll_delta(delta, unit);
                     // AppKit 及 macOS 浏览器的精确滚动走 PixelDelta，普通滚轮保留 LineDelta。

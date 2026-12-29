@@ -1246,6 +1246,32 @@ impl UiScene {
                 }
             }
         }
+        if input.scroll_ended {
+            let active: Vec<WidgetId> = self.active_widgets.iter().copied().collect();
+            let mut released_any = false;
+            for id in active {
+                if let Some(true) = self.with_widget_mut_preserving_structure(id, |widget| {
+                    if let Some(sv) = widget
+                        .as_any_mut()
+                        .downcast_mut::<crate::widgets::ScrollView>()
+                    {
+                        sv.release_overscroll()
+                    } else if let Some(panel) = widget
+                        .as_any_mut()
+                        .downcast_mut::<crate::layout::panel::Panel>()
+                    {
+                        panel.release_overscroll()
+                    } else {
+                        false
+                    }
+                }) {
+                    released_any = true;
+                }
+            }
+            if released_any {
+                self.dirty = true;
+            }
+        }
     }
 
     /// 处理 Escape/取消：依次尝试关闭非穿透弹层、取消指针捕获、关闭穿透弹层，返回是否已消费取消。
@@ -1510,6 +1536,7 @@ pub(super) fn input_is_idle(
         || input.cancel
         || input.text_edit.is_some()
         || input.scroll_delta.length_squared() > f32::EPSILON
+        || input.scroll_ended
         || input
             .window_focused
             .is_some_and(|focused| focused != window_focused)

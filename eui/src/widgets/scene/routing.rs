@@ -242,8 +242,21 @@ pub(super) fn scroll_along_path(
                 } else {
                     (remaining, false)
                 };
-            let scrolled = next_remaining.length_squared() > f32::EPSILON
-                && widget.handle_scroll(next_remaining);
+            let scrolled = if next_remaining.length_squared() <= f32::EPSILON {
+                false
+            } else if let Some(sv) = widget
+                .as_any_mut()
+                .downcast_mut::<crate::widgets::ScrollView>()
+            {
+                sv.scroll_logical_by(next_remaining)
+            } else if let Some(panel) = widget
+                .as_any_mut()
+                .downcast_mut::<crate::layout::panel::Panel>()
+            {
+                panel.scroll_logical_by(next_remaining)
+            } else {
+                widget.handle_scroll(next_remaining)
+            };
             (next_remaining, unwound, scrolled)
         });
         if let Some((next_remaining, unwound, scrolled)) = result {

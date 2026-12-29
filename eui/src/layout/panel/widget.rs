@@ -184,6 +184,14 @@ impl Panel {
         changed
     }
 
+    pub(crate) fn release_overscroll(&mut self) -> bool {
+        let released = self.overscroll.release();
+        if released {
+            self.dirty = true;
+        }
+        released
+    }
+
     /// 设置双轴逻辑偏移，通过同一滚动模型钳制到当前有效范围。
     pub fn set_scroll_offsets(&mut self, offset: Vec2) {
         self.set_scroll_offset(ScrollAxis::Horizontal, offset.x);
@@ -242,6 +250,15 @@ impl Panel {
         (self.scroll_offset() - before).length_squared() > f32::EPSILON
     }
 
+    /// 滚轮路径内部逻辑滚动：仅在实际移动了逻辑偏移时才清除该轴过冲，
+    /// 避免在边界处每次同向滚轮输入都把已有 `overscroll` 误清零导致高频抖动。
+    pub(crate) fn scroll_logical_by(&mut self, delta: Vec2) -> bool {
+        let before = self.scroll_offset();
+        let hx = self.set_scroll_offset_inner(ScrollAxis::Horizontal, before.x + delta.x, false);
+        let vy = self.set_scroll_offset_inner(ScrollAxis::Vertical, before.y + delta.y, false);
+        hx || vy
+    }
+
     pub fn style(&self) -> &PanelStyle {
         &self.style
     }
@@ -282,27 +299,44 @@ impl Panel {
         }
     }
 
-    fn metrics_mut(&mut self, axis: ScrollAxis) -> &mut ScrollMetrics {
-        match axis {
-            ScrollAxis::Vertical => &mut self.vertical,
-            ScrollAxis::Horizontal => &mut self.horizontal,
-        }
+    fn set_scroll_offset(&mut self, axis: ScrollAxis, offset: f32) {
+        self.set_scroll_offset_inner(axis, offset, true);
     }
 
-    fn set_scroll_offset(&mut self, axis: ScrollAxis, offset: f32) {
-        let cleared_overscroll = self.overscroll.clear_axis(axis);
-        let metrics = self.metrics_mut(axis);
+    fn set_scroll_offset_inner(
+        &mut self,
+        axis: ScrollAxis,
+        offset: f32,
+        clear_when_clamped: bool,
+    ) -> bool {
+        let metrics = match axis {
+            ScrollAxis::Vertical => &mut self.vertical,
+            ScrollAxis::Horizontal => &mut self.horizontal,
+        };
 
         if metrics.max_scroll <= f32::EPSILON {
-            if metrics.offset != 0.0 || cleared_overscroll {
+            let moved = metrics.offset != 0.0;
+            let cleared_overscroll = if clear_when_clamped || moved {
+                self.overscroll.clear_axis(axis)
+            } else {
+                false
+            };
+            if moved || cleared_overscroll {
                 metrics.offset = 0.0;
                 self.dirty = true;
+                return moved;
             }
-            return;
+            return false;
         }
 
         let clamped = offset.clamp(0.0, metrics.max_scroll);
-        if (clamped - metrics.offset).abs() > f32::EPSILON {
+        let moved = (clamped - metrics.offset).abs() > f32::EPSILON;
+        let cleared_overscroll = if moved || clear_when_clamped {
+            self.overscroll.clear_axis(axis)
+        } else {
+            false
+        };
+        if moved {
             metrics.offset = clamped;
             self.dirty = true;
             if !self.in_layout {
@@ -311,6 +345,7 @@ impl Panel {
         } else if cleared_overscroll {
             self.dirty = true;
         }
+        moved
     }
 
     fn arrange_flow_children(&mut self) {

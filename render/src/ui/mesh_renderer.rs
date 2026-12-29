@@ -677,6 +677,26 @@ fn create_ui_depth_pipelines(
     )
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct UiRenderBundleKey {
+    pub(super) state_version: u64,
+    pub(super) target_format: TextureFormat,
+    pub(super) early_z: bool,
+}
+
+struct CachedUiRenderBundle {
+    key: UiRenderBundleKey,
+    bundle: Arc<wgpu::RenderBundle>,
+    work: crate::ui::retained_layer::UiWindowWork,
+}
+
+#[derive(Default)]
+struct UiRenderBundleCache {
+    entry: Option<CachedUiRenderBundle>,
+    hits: u64,
+    misses: u64,
+}
+
 pub struct UiMeshRenderer {
     vectors: Option<VectorRenderer>,
     draw_images: Vec<DrawImage>,
@@ -687,6 +707,8 @@ pub struct UiMeshRenderer {
     compile_scratch: CompiledUiMesh,
     post_process: UiPostProcessStack,
     mesh_content_revision: u64,
+    bundle_state_version: u64,
+    render_bundle_cache: std::sync::Mutex<UiRenderBundleCache>,
     vector_errors: Vec<String>,
     ui_shader: wgpu::ShaderModule,
     ui_pipeline_layout: wgpu::PipelineLayout,

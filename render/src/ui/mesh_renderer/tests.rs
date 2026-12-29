@@ -228,3 +228,36 @@ fn compile_ui_mesh_pair_matches_appended_mesh_compile() {
         assert!(paired.vertices[*pair_idx as usize] == expected.vertices[*exp_idx as usize]);
     }
 }
+
+#[test]
+fn render_bundle_key_distinguishes_version_format_and_early_z() {
+    use super::UiRenderBundleKey;
+    use wgpu::TextureFormat;
+    let base = UiRenderBundleKey {
+        state_version: 1,
+        target_format: TextureFormat::Bgra8UnormSrgb,
+        early_z: true,
+    };
+    assert_eq!(base, UiRenderBundleKey { ..base });
+    assert_ne!(
+        base,
+        UiRenderBundleKey {
+            state_version: 2,
+            ..base
+        }
+    );
+    assert_ne!(
+        base,
+        UiRenderBundleKey {
+            target_format: TextureFormat::Rgba8UnormSrgb,
+            ..base
+        }
+    );
+    assert_ne!(
+        base,
+        UiRenderBundleKey {
+            early_z: false,
+            ..base
+        }
+    );
+}

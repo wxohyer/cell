@@ -317,6 +317,8 @@ impl UiMeshRenderer {
             compile_scratch: CompiledUiMesh::default(),
             post_process: UiPostProcessStack::new(),
             mesh_content_revision: 0,
+            bundle_state_version: 0,
+            render_bundle_cache: std::sync::Mutex::new(UiRenderBundleCache::default()),
             draw_images: Vec::new(),
             vector_errors: Vec::new(),
             ui_shader: shader,
@@ -522,6 +524,7 @@ impl UiMeshRenderer {
                 self.uploaded_images,
                 self.image_allocation,
             ) = old_images;
+            self.invalidate_render_bundle();
         }
         self.resource_error = result.as_ref().err().copied();
         result
@@ -797,6 +800,7 @@ impl UiMeshRenderer {
             self.glyph_view = self
                 .glyph_texture
                 .create_view(&TextureViewDescriptor::default());
+            self.invalidate_render_bundle();
             self.glyph_bind_group = ctx.device().create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("render.ui.glyph.bindgroup"),
                 layout: &self.glyph_layout,
@@ -911,6 +915,7 @@ impl UiMeshRenderer {
             self.image_view = self
                 .image_texture
                 .create_view(&TextureViewDescriptor::default());
+            self.invalidate_render_bundle();
             self.image_bind_group = ctx.device().create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("render.ui.image.bindgroup"),
                 layout: &self.image_layout,
@@ -1020,6 +1025,7 @@ impl UiMeshRenderer {
             self.num_vertices = 0;
             self.num_indices = 0;
             self.mesh_content_revision = self.mesh_content_revision.wrapping_add(1);
+            self.invalidate_render_bundle();
             self.primitive_ranges.clear();
             self.draw_ranges.clear();
             self.transparent_draw_ranges.clear();
@@ -1150,6 +1156,7 @@ impl UiMeshRenderer {
                         .all(|(old, new)| old.same_binding(new));
                 if !same_batches {
                     self.mesh_content_revision = self.mesh_content_revision.wrapping_add(1);
+            self.invalidate_render_bundle();
                 }
                 self.primitive_ranges.clone_from(&compiled.primitive_ranges);
                 self.paint_range_count = compiled.paint_range_count;
@@ -1173,6 +1180,7 @@ impl UiMeshRenderer {
             // candidate bytes and bindings already installed; that must never make a
             // previous baked projection look current.
             self.mesh_content_revision = self.mesh_content_revision.wrapping_add(1);
+            self.invalidate_render_bundle();
             // Pin the complete candidate before writes. Old buffers remain charged until replacement
             // and any earlier submission have both released them.
             for allocation in [

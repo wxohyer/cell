@@ -370,13 +370,23 @@ impl GlyphPipeline {
         glyph_bind_group: &'a BindGroup,
         range: Range<u32>,
     ) {
+        self.encode_range(pass, uniform_bind_group, glyph_bind_group, range);
+    }
+
+    pub fn encode_range<'a, P: wgpu::util::RenderEncoder<'a> + ?Sized>(
+        &'a self,
+        pass: &mut P,
+        uniform_bind_group: &'a BindGroup,
+        glyph_bind_group: &'a BindGroup,
+        range: Range<u32>,
+    ) {
         if range.is_empty() || range.end > self.instance_count {
             return;
         }
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, uniform_bind_group, &[]);
-        pass.set_bind_group(1, glyph_bind_group, &[]);
-        pass.set_bind_group(2, &self.storage_bind_group, &[]);
+        pass.set_bind_group(0, Some(uniform_bind_group), &[]);
+        pass.set_bind_group(1, Some(glyph_bind_group), &[]);
+        pass.set_bind_group(2, Some(&self.storage_bind_group), &[]);
         pass.draw(0..6, range);
     }
 
@@ -387,13 +397,23 @@ impl GlyphPipeline {
         glyph_bind_group: &'a BindGroup,
         range: Range<u32>,
     ) {
+        self.encode_range_with_depth(pass, uniform_bind_group, glyph_bind_group, range);
+    }
+
+    pub fn encode_range_with_depth<'a, P: wgpu::util::RenderEncoder<'a> + ?Sized>(
+        &'a self,
+        pass: &mut P,
+        uniform_bind_group: &'a BindGroup,
+        glyph_bind_group: &'a BindGroup,
+        range: Range<u32>,
+    ) {
         if range.is_empty() || range.end > self.instance_count {
             return;
         }
         pass.set_pipeline(&self.pipeline_depth);
-        pass.set_bind_group(0, uniform_bind_group, &[]);
-        pass.set_bind_group(1, glyph_bind_group, &[]);
-        pass.set_bind_group(2, &self.storage_bind_group, &[]);
+        pass.set_bind_group(0, Some(uniform_bind_group), &[]);
+        pass.set_bind_group(1, Some(glyph_bind_group), &[]);
+        pass.set_bind_group(2, Some(&self.storage_bind_group), &[]);
         pass.draw(0..6, range);
     }
 }

@@ -284,20 +284,36 @@ impl BorderBeamPipeline {
     }
 
     pub fn draw_range<'a>(&'a self, pass: &mut RenderPass<'a>, range: Range<u32>) {
+        self.encode_range(pass, range);
+    }
+
+    pub fn encode_range<'a, P: wgpu::util::RenderEncoder<'a> + ?Sized>(
+        &'a self,
+        pass: &mut P,
+        range: Range<u32>,
+    ) {
         if range.is_empty() || range.end > self.instance_count {
             return;
         }
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.set_bind_group(0, Some(&self.bind_group), &[]);
         pass.draw(0..6, range);
     }
 
     pub fn draw_range_with_depth<'a>(&'a self, pass: &mut RenderPass<'a>, range: Range<u32>) {
+        self.encode_range_with_depth(pass, range);
+    }
+
+    pub fn encode_range_with_depth<'a, P: wgpu::util::RenderEncoder<'a> + ?Sized>(
+        &'a self,
+        pass: &mut P,
+        range: Range<u32>,
+    ) {
         if range.is_empty() || range.end > self.instance_count {
             return;
         }
         pass.set_pipeline(&self.pipeline_depth);
-        pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.set_bind_group(0, Some(&self.bind_group), &[]);
         pass.draw(0..6, range);
     }
 }

@@ -1211,9 +1211,19 @@ impl UiScene {
                             frame,
                             scratch,
                         );
-                        let scrolled =
-                            !stopped && scroll_along_path(self.root.as_mut(), &path, wheel_delta);
-                        frame.wheel_consumed |= stopped || scrolled;
+                        let scroll_result = if stopped {
+                            ScrollDispatchResult::Unconsumed
+                        } else {
+                            scroll_along_path(
+                                self.root.as_mut(),
+                                &path,
+                                wheel_delta,
+                                scratch.motion_theme,
+                            )
+                        };
+                        let scrolled = scroll_result != ScrollDispatchResult::Unconsumed;
+                        frame.wheel_consumed |=
+                            stopped || scroll_result == ScrollDispatchResult::Scrolled;
                         let pure_scroll = !stopped
                             && scrolled
                             && self.overlays.entries().is_empty()

@@ -672,8 +672,8 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    /// 滚动条滑块专用槽位绘制入口：为滑块几何分配独立 `UiTransformSlot`，
-    /// 使纯滚动帧可同步原地平移滑块而无需重建网格。
+    /// 滚动条滑块专用槽位绘制入口：仅当所属容器已成功绑定内容 `UiTransformSlot` 时
+    /// 为滑块几何分配独立槽位，防止内容回退重建而滑块单独走 GPU 平移导致脱节。
     pub(crate) fn render_scrollbar_thumb_slot(
         &mut self,
         owner: WidgetId,
@@ -681,7 +681,12 @@ impl<'a> Renderer<'a> {
         snapshot: crate::layout::panel::ScrollbarThumbSnapshot,
         paint: impl FnOnce(&mut Self),
     ) {
-        let eligible = self.transform_slot_depth == 0
+        let has_content_binding = self.scroll_transform_bindings.iter().any(|binding| {
+            binding.owner == owner
+                && matches!(binding.kind, ScrollTransformBindingKind::Content { .. })
+        });
+        let eligible = has_content_binding
+            && self.transform_slot_depth == 0
             && self.transformed_paint_depth == 0
             && !self.inside_surface
             && self.widget_capture.is_none()

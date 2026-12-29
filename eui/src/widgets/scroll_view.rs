@@ -6,8 +6,8 @@ use uuid::Uuid;
 
 use crate::{
     layout::panel::{
-        PanelStyle, SCROLL_TRANSFORM_OVERSCAN, ScrollAxis, ScrollMetrics, ScrollTransformSnapshot,
-        ScrollbarPress, ScrollbarState, snap_scroll_delta,
+        PanelStyle, SCROLL_TRANSFORM_OVERSCAN, ScrollAxis, ScrollMetrics, ScrollOverscrollState,
+        ScrollTransformSnapshot, ScrollbarPress, ScrollbarState, snap_scroll_delta,
     },
     layout::{LayoutSupport, MeasureInput, metrics},
     renderer::{Renderer, StrokeStyle, analytic_rounded_paint_bounds, union_paint_bounds},
@@ -29,6 +29,7 @@ pub struct ScrollView {
     content_size: Vec2,
     horizontal: ScrollMetrics,
     vertical: ScrollMetrics,
+    overscroll: ScrollOverscrollState,
     vertical_scrollbar: ScrollbarState,
     horizontal_scrollbar: ScrollbarState,
     allow_hscroll: bool,
@@ -72,6 +73,7 @@ impl ScrollView {
             content_size: Vec2::ZERO,
             horizontal: ScrollMetrics::default(),
             vertical: ScrollMetrics::default(),
+            overscroll: ScrollOverscrollState::default(),
             vertical_scrollbar: ScrollbarState::new(),
             horizontal_scrollbar: ScrollbarState::new(),
             allow_hscroll: true,
@@ -205,6 +207,7 @@ impl ScrollView {
             if !allow {
                 self.horizontal.offset = 0.0;
                 self.horizontal.max_scroll = 0.0;
+                self.overscroll.clear_axis(ScrollAxis::Horizontal);
             }
             self.dirty = true;
             self.layout_dirty = true;
@@ -223,6 +226,7 @@ impl ScrollView {
             if !allow {
                 self.vertical.offset = 0.0;
                 self.vertical.max_scroll = 0.0;
+                self.overscroll.clear_axis(ScrollAxis::Vertical);
             }
             self.dirty = true;
             self.layout_dirty = true;
@@ -232,6 +236,41 @@ impl ScrollView {
     /// 获取当前滚动偏移量（逻辑像素）。
     pub fn scroll_offset(&self) -> Vec2 {
         Vec2::new(self.horizontal.offset, self.vertical.offset)
+    }
+
+    /// 获取包含触边橡皮筋位移后的视觉滚动偏移量（逻辑像素）。
+    pub fn visual_scroll_offset(&self) -> Vec2 {
+        self.scroll_offset() + self.overscroll.offset()
+    }
+
+    /// 当前双轴是否允许且存在可滚动范围。
+    fn scrollable_axes(&self) -> [bool; 2] {
+        [
+            self.allow_hscroll
+                && self.viewport.width() > f32::EPSILON
+                && self.horizontal.max_scroll > f32::EPSILON,
+            self.allow_vscroll
+                && self.viewport.height() > f32::EPSILON
+                && self.vertical.max_scroll > f32::EPSILON,
+        ]
+    }
+
+    pub(crate) fn unwind_overscroll_delta(&mut self, delta: Vec2) -> (Vec2, bool) {
+        let (remaining, changed) = self.overscroll.unwind_opposing(delta, self.scrollable_axes());
+        if changed {
+            self.dirty = true;
+        }
+        (remaining, changed)
+    }
+
+    pub(crate) fn apply_overscroll_delta(&mut self, delta: Vec2, theme: crate::MotionTheme) -> bool {
+        let changed = self
+            .overscroll
+            .apply_overflow(delta, self.scrollable_axes(), theme);
+        if changed {
+            self.dirty = true;
+        }
+        changed
     }
 
     /// 按逻辑像素滚动；任一轴位置变化时返回 true。
@@ -259,7 +298,7 @@ impl ScrollView {
 
     pub(crate) fn scroll_transform_snapshot(&self) -> ScrollTransformSnapshot {
         ScrollTransformSnapshot {
-            offset: self.scroll_offset(),
+            offset: self.visual_scroll_offset(),
             viewport: self.viewport,
             scroll_only_dirty: self.dirty && !self.paint_dirty && !self.layout_dirty,
             vertical_thumb: self.vertical_scrollbar.thumb_snapshot(),
@@ -272,12 +311,14 @@ impl ScrollView {
             ScrollAxis::Horizontal => &mut self.horizontal,
             ScrollAxis::Vertical => &mut self.vertical,
         };
-
+        let cleared_overscroll = self.overscroll.clear_axis(axis);
         if metrics.set_offset(value) {
             self.dirty = true;
             if !self.in_layout {
                 self.sync_scrollbar_thumb(axis);
             }
+        } else if cleared_overscroll {
+            self.dirty = true;
         }
     }
 
@@ -379,6 +420,7 @@ impl ScrollView {
                 .pointer_down(axis, pointer.position),
         };
         let Some(press) = press else { return false };
+        self.overscroll.clear();
         if let ScrollbarPress::Track { fraction } = press {
             self.set_scroll_fraction(axis, fraction);
             match axis {
@@ -1002,7 +1044,7 @@ impl Widget for ScrollView {
                     - self.style.border_width)
                     .max(0.0);
                 let scale = renderer.paint_device_scale();
-                let delta = snap_scroll_delta(self.scroll_offset(), scale);
+                let delta = snap_scroll_delta(self.visual_scroll_offset(), scale);
                 let overscan = Vec2::new(
                     if self.allow_hscroll {
                         SCROLL_TRANSFORM_OVERSCAN
@@ -1087,11 +1129,14 @@ impl Widget for ScrollView {
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if let UiEventKind::Frame { delta_seconds } = &event.kind {
-            let changed = self.vertical_scrollbar.step_visual_state(*delta_seconds)
+            let overscroll_changed = self.overscroll.step(*delta_seconds, ctx.motion_theme());
+            let scrollbar_changed = self.vertical_scrollbar.step_visual_state(*delta_seconds)
                 | self.horizontal_scrollbar.step_visual_state(*delta_seconds);
-            if changed {
+            if overscroll_changed || scrollbar_changed {
                 self.dirty = true;
-                self.paint_dirty = true;
+                if scrollbar_changed {
+                    self.paint_dirty = true;
+                }
                 ctx.request_paint();
             }
             return;
@@ -1121,7 +1166,8 @@ impl Widget for ScrollView {
     fn widget_policy(&self) -> crate::widgets::widget::WidgetPolicy {
         crate::widgets::widget::WidgetPolicy {
             layout_support: LayoutSupport::Slot,
-            needs_frame: self.vertical_scrollbar.is_animating()
+            needs_frame: self.overscroll.is_active()
+                || self.vertical_scrollbar.is_animating()
                 || self.horizontal_scrollbar.is_animating(),
             ..crate::widgets::widget::WidgetPolicy::DEFAULT
         }
@@ -1171,7 +1217,8 @@ impl crate::widgets::widget::BoundedSemanticsWidget for ScrollView {
 
 impl crate::widgets::widget::WidgetSurface for ScrollView {
     fn children_translation(&self) -> Vec2 {
-        Vec2::new(-self.horizontal.offset, -self.vertical.offset)
+        let offset = self.visual_scroll_offset();
+        Vec2::new(-offset.x, -offset.y)
     }
 
     fn accepts_wheel_input(&self) -> bool {

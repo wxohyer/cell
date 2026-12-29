@@ -1127,4 +1127,347 @@ fn scenario_pure_wheel_scroll_skips_index_rebuild_and_mesh_recompile() {
     assert!(!scene.widget_index_dirty);
     assert_eq!(frame.timings.layout_passes, 0);
 }
+
+struct NarrowClippedBox {
+    id: WidgetId,
+    bounds: Rect,
+    size: Vec2,
+    color: math::Color32,
+}
+
+impl NarrowClippedBox {
+    fn new(size: Vec2, color: math::Color32) -> Self {
+        Self {
+            id: uuid::Uuid::new_v4(),
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            size,
+            color,
+        }
+    }
+}
+
+impl Widget for NarrowClippedBox {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn preferred_size(&self) -> Vec2 {
+        self.size
+    }
+    fn layout(&mut self, origin: Vec2, size: Vec2) {
+        self.bounds = Rect::from_min_max(origin, origin + size);
+    }
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+    fn render(&self, renderer: &mut Renderer) {
+        let inset = Rect::from_min_max(
+            self.bounds.min + Vec2::new(4.0, 4.0),
+            self.bounds.max - Vec2::new(4.0, 4.0),
+        );
+        renderer.push_clip(inset);
+        renderer.draw_rect(inset, Some(self.color), None);
+        renderer.pop_clip();
+    }
+    fn invalidation(&self) -> WidgetInvalidation {
+        WidgetInvalidation::Clean
+    }
+    fn mark_clean(&mut self) {}
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+#[test]
+fn regression_unslotted_content_with_visible_scrollbar_never_freezes_on_scroll_or_drag() {
+    let mut sv = crate::widgets::ScrollView::with_content(Box::new(NarrowClippedBox::new(
+        Vec2::new(200.0, 600.0),
+        math::Color32::from_rgb(220, 60, 60),
+    )));
+    sv.set_padding(Vec2::ZERO);
+    sv.style_mut().corner_radii = math::CornerRadii::ZERO;
+    sv.style_mut().border_width = 0.0;
+    let sv_id = sv.id();
+
+    let mut scene = UiScene::new(sv);
+    let vp = Vec2::new(200.0, 200.0);
+
+    // Hover container and advance frames until scrollbar fades in to full opacity.
+    let mut hover = UiInput::default();
+    hover.pointer = Some(crate::PointerState {
+        position: Vec2::new(100.0, 100.0),
+        pressed: false,
+        released: false,
+    });
+    let _ = scene.update(vp, hover);
+    for _ in 0..20 {
+        let mut step = UiInput::default();
+        step.delta_seconds = 0.016;
+        let _ = scene.update(vp, step);
+    }
+
+    // Grab the first red content vertex's min.y before scrolling.
+    let red_min_y = |mesh: &cell_graphics::UiMesh| -> f32 {
+        mesh.vertices
+            .iter()
+            .filter(|v| v.color.r() == 220 && v.color.g() == 60 && v.color.b() == 60)
+            .map(|v| v.pos.y)
+            .fold(f32::INFINITY, f32::min)
+    };
+    let initial = scene.update(vp, UiInput::default());
+    let y0 = red_min_y(&initial.mesh);
+    assert!(y0.is_finite());
+
+    // Wheel scroll: must NOT take transform-only fast path with an orphaned thumb slot;
+    // mesh must rebuild and content vertices must shift up by 40px.
+    let mut wheel = UiInput::default();
+    wheel.pointer = Some(crate::PointerState {
+        position: Vec2::new(100.0, 100.0),
+        pressed: false,
+        released: false,
+    });
+    wheel.scroll_delta = Vec2::new(0.0, 40.0);
+    let after_wheel = scene.update(vp, wheel);
+    assert!(after_wheel.wheel_consumed);
+    assert!(!scene.last_frame_transform_only());
+    assert!(after_wheel.mesh_changed);
+    assert!((red_min_y(&after_wheel.mesh) - (y0 - 40.0)).abs() < 1.0);
+
+    // Drag scrollbar thumb down: content vertices must follow the thumb synchronously.
+    let thumb_center = Vec2::new(196.0, 24.0);
+    let mut down = UiInput::default();
+    down.pointer = Some(crate::PointerState {
+        position: thumb_center,
+        pressed: true,
+        released: false,
+    });
+    down.pointer_pressed = true;
+    let _ = scene.update(vp, down);
+
+    let mut drag = UiInput::default();
+    drag.pointer = Some(crate::PointerState {
+        position: Vec2::new(196.0, 100.0),
+        pressed: true,
+        released: false,
+    });
+    let after_drag = scene.update(vp, drag);
+    let offset_after_drag = scene
+        .with_widget(sv_id, |w| {
+            w.as_any()
+                .downcast_ref::<crate::widgets::ScrollView>()
+                .unwrap()
+                .scroll_offset()
+                .y
+        })
+        .unwrap();
+    assert!(offset_after_drag > 100.0);
+    assert!(!scene.last_frame_transform_only());
+    assert!(after_drag.mesh_changed);
+    assert!(
+        (red_min_y(&after_drag.mesh) - (y0 - offset_after_drag)).abs() < 1.0,
+        "content must move synchronously with dragged scrollbar thumb"
+    );
+}
+
+#[test]
+fn scene_overscroll_follows_motion_presets_and_settles_to_idle() {
+    for (preset, expect_bounce, expect_overshoot) in [
+        (crate::MotionPreset::Tool, true, false),
+        (crate::MotionPreset::Expressive, true, true),
+        (crate::MotionPreset::Reduced, false, false),
+    ] {
+        let mut sv = crate::widgets::ScrollView::with_content(Box::new(ScenarioColorBox::new(
+            Vec2::new(200.0, 400.0),
+            math::Color32::from_rgb(80, 160, 240),
+        )));
+        sv.set_padding(Vec2::ZERO);
+        sv.style_mut().corner_radii = math::CornerRadii::ZERO;
+        sv.style_mut().border_width = 0.0;
+        let sv_id = sv.id();
+
+        let mut scene = UiScene::new(sv);
+        let mut theme = scene.theme().clone();
+        theme.motion = crate::MotionTheme::from_preset(preset);
+        scene.set_theme(theme).unwrap();
+
+        let vp = Vec2::new(200.0, 200.0);
+        let _ = scene.update(vp, UiInput::default());
+
+        // Jump straight to the bottom edge.
+        let max_scroll = scene
+            .with_widget_mut_preserving_structure(sv_id, |w| {
+                let sv = w
+                    .as_any_mut()
+                    .downcast_mut::<crate::widgets::ScrollView>()
+                    .unwrap();
+                let max = sv.vertical_scroll_range();
+                sv.set_scroll_offset(Vec2::new(0.0, max));
+                max
+            })
+            .unwrap();
+        let _ = scene.update(vp, UiInput::default());
+
+        // Hover container and settle scrollbar fade-in so `needs_frame()` only reflects overscroll.
+        let pointer = Some(crate::PointerState {
+            position: Vec2::new(100.0, 100.0),
+            pressed: false,
+            released: false,
+        });
+        let mut hover = UiInput::default();
+        hover.pointer = pointer;
+        let _ = scene.update(vp, hover);
+        for _ in 0..20 {
+            let mut step = UiInput::default();
+            step.pointer = pointer;
+            step.delta_seconds = 1.0 / 60.0;
+            let _ = scene.update(vp, step);
+        }
+        assert!(!scene.needs_frame());
+
+        // Scroll past the bottom edge.
+        let mut wheel = UiInput::default();
+        wheel.pointer = pointer;
+        wheel.scroll_delta = Vec2::new(0.0, 60.0);
+        let _ = scene.update(vp, wheel);
+
+        let (logical, visual) = scene
+            .with_widget(sv_id, |w| {
+                let sv = w
+                    .as_any()
+                    .downcast_ref::<crate::widgets::ScrollView>()
+                    .unwrap();
+                (sv.scroll_offset().y, sv.visual_scroll_offset().y)
+            })
+            .unwrap();
+        assert_eq!(logical, max_scroll);
+        if !expect_bounce {
+            assert_eq!(visual, max_scroll);
+            assert!(!scene.needs_frame());
+            continue;
+        }
+        assert!(visual > max_scroll, "{preset:?} should pull past bottom edge");
+        assert!(scene.needs_frame());
+
+        let mut min_visual = visual;
+        let mut settled = false;
+        for _ in 0..140 {
+            let mut step = UiInput::default();
+            step.pointer = pointer;
+            step.delta_seconds = 1.0 / 60.0;
+            let _ = scene.update(vp, step);
+            let v = scene
+                .with_widget(sv_id, |w| {
+                    w.as_any()
+                        .downcast_ref::<crate::widgets::ScrollView>()
+                        .unwrap()
+                        .visual_scroll_offset()
+                        .y
+                })
+                .unwrap();
+            min_visual = min_visual.min(v);
+            if !scene.needs_frame() {
+                settled = true;
+                break;
+            }
+        }
+        assert!(settled, "{preset:?} overscroll must settle to idle");
+        if expect_overshoot {
+            assert!(
+                min_visual < max_scroll - 0.5,
+                "Expressive overscroll should overshoot slightly, min_visual={min_visual}, max_scroll={max_scroll}"
+            );
+        } else {
+            assert!(
+                min_visual >= max_scroll,
+                "Tool overscroll must not overshoot, min_visual={min_visual}, max_scroll={max_scroll}"
+            );
+        }
+        let final_visual = scene
+            .with_widget(sv_id, |w| {
+                w.as_any()
+                    .downcast_ref::<crate::widgets::ScrollView>()
+                    .unwrap()
+                    .visual_scroll_offset()
+                    .y
+            })
+            .unwrap();
+        assert_eq!(final_visual, max_scroll);
+    }
+}
+
+#[test]
+fn nested_scroll_at_inner_edge_scrolls_outer_instead_of_bouncing_inner() {
+    let mut inner = crate::widgets::ScrollView::with_content(Box::new(ScenarioColorBox::new(
+        Vec2::new(200.0, 500.0),
+        math::Color32::from_rgb(120, 120, 220),
+    )));
+    inner.set_padding(Vec2::ZERO);
+    let inner_id = inner.id();
+
+    let mut inner_box = crate::widgets::SizeBox::new();
+    inner_box.set_padding(Vec2::ZERO);
+    inner_box.set_height(Some(160.0));
+    inner_box.set_child(Box::new(inner));
+
+    let mut outer_content = crate::widgets::VBox::new();
+    outer_content.set_padding(Vec2::ZERO);
+    outer_content.set_spacing(0.0);
+    outer_content.push(inner_box);
+    outer_content.push(ScenarioColorBox::new(
+        Vec2::new(200.0, 300.0),
+        math::Color32::from_rgb(120, 220, 120),
+    ));
+
+    let mut outer = crate::widgets::ScrollView::with_content(Box::new(outer_content));
+    outer.set_padding(Vec2::ZERO);
+    let outer_id = outer.id();
+
+    let mut scene = UiScene::new(outer);
+    let vp = Vec2::new(200.0, 200.0);
+    let _ = scene.update(vp, UiInput::default());
+
+    // Push inner straight to its bottom edge.
+    scene.with_widget_mut_preserving_structure(inner_id, |w| {
+        let sv = w
+            .as_any_mut()
+            .downcast_mut::<crate::widgets::ScrollView>()
+            .unwrap();
+        sv.set_scroll_offset(Vec2::new(0.0, f32::MAX));
+    });
+    let _ = scene.update(vp, UiInput::default());
+
+    // Scrolling down further over inner must chain to outer, NOT overscroll inner.
+    let mut wheel = UiInput::default();
+    wheel.pointer = Some(crate::PointerState {
+        position: Vec2::new(100.0, 80.0),
+        pressed: false,
+        released: false,
+    });
+    wheel.scroll_delta = Vec2::new(0.0, 40.0);
+    let frame = scene.update(vp, wheel);
+    assert!(frame.wheel_consumed);
+
+    let (inner_logical, inner_visual) = scene
+        .with_widget(inner_id, |w| {
+            let sv = w
+                .as_any()
+                .downcast_ref::<crate::widgets::ScrollView>()
+                .unwrap();
+            (sv.scroll_offset().y, sv.visual_scroll_offset().y)
+        })
+        .unwrap();
+    let outer_offset = scene
+        .with_widget(outer_id, |w| {
+            w.as_any()
+                .downcast_ref::<crate::widgets::ScrollView>()
+                .unwrap()
+                .scroll_offset()
+                .y
+        })
+        .unwrap();
+    assert_eq!(inner_visual, inner_logical);
+    assert_eq!(outer_offset, 40.0);
+}
 }

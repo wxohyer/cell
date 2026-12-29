@@ -44,6 +44,12 @@ pub const EXPRESSIVE_SELECTION_SPRING: SpringSpec = SpringSpec::new(360.0, 22.0,
 /// Expressive 预设下浮层与面板展开（如 Drawer / Collapse）的弹簧参数（$\zeta \approx 0.63$，约 7.9% 弹性过冲）。
 pub const EXPRESSIVE_OVERLAY_SPRING: SpringSpec = SpringSpec::new(280.0, 21.0, 1.0);
 
+/// Tool 预设下滚动触边回弹的临界阻尼弹簧参数（$\zeta \approx 1.00$，利落收敛、零过冲）。
+pub const TOOL_SCROLL_BOUNCE_SPRING: SpringSpec = SpringSpec::new(420.0, 41.0, 1.0);
+
+/// Expressive 预设下滚动触边回弹的欠阻尼弹簧参数（$\zeta \approx 0.63$，柔和回弹、约 7.9% 微过冲）。
+pub const EXPRESSIVE_SCROLL_BOUNCE_SPRING: SpringSpec = SpringSpec::new(280.0, 21.0, 1.0);
+
 /// 交互控件共享的主题级动画时间参数。
 #[derive(Clone, Copy, Debug)]
 pub struct MotionTheme {
@@ -140,8 +146,20 @@ impl MotionTheme {
         self
     }
 
-    fn is_reduced(self) -> bool {
+    pub(crate) fn is_reduced(self) -> bool {
         !self.enabled || self.reduced_motion
+    }
+
+    /// 按当前动效预设返回滚动触边回弹弹簧；`Reduced` 或禁用动效时返回 `None`（硬钳制无回弹）。
+    pub fn scroll_bounce_spring(self) -> Option<SpringSpec> {
+        if self.is_reduced() {
+            return None;
+        }
+        match self.preset {
+            MotionPreset::Tool => Some(TOOL_SCROLL_BOUNCE_SPRING),
+            MotionPreset::Expressive => Some(EXPRESSIVE_SCROLL_BOUNCE_SPRING),
+            MotionPreset::Reduced => None,
+        }
     }
 
     fn spec(self, active: bool, enter: TransitionSpec, exit: TransitionSpec) -> TransitionSpec {

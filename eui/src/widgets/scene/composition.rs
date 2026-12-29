@@ -1122,6 +1122,7 @@ impl UiScene {
 
         // Validate every binding and collect slot deltas.
         let mut updates: Vec<(u32, cell_graphics::UiTransformSlot)> = Vec::new();
+        let mut content_checked: HashSet<WidgetId> = HashSet::new();
         let mut thumb_checked: HashSet<(WidgetId, bool)> = HashSet::new();
         for binding in &self.scroll_transform_state.bindings {
             let Some(snapshot) = snapshot_cache.get(&binding.owner) else {
@@ -1144,6 +1145,7 @@ impl UiScene {
                     {
                         return false;
                     }
+                    content_checked.insert(binding.owner);
                     updates.push((
                         binding.slot_id,
                         cell_graphics::UiTransformSlot::translation(shift.x, shift.y),
@@ -1175,6 +1177,16 @@ impl UiScene {
                     ));
                 }
             }
+        }
+        // Every tracked scroll owner must have a validated Content binding;
+        // otherwise a standalone ScrollbarThumb slot would move while content stays frozen.
+        if self
+            .scroll_transform_state
+            .owners
+            .iter()
+            .any(|owner| !content_checked.contains(owner))
+        {
+            return false;
         }
         // If a scrollbar became visible since the last full bake, rebuild so it gets drawn.
         for (&owner, snapshot) in &snapshot_cache {

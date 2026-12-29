@@ -209,13 +209,76 @@ pub(super) fn dispatch_pointer_boundary_events(
     }
 }
 
-pub(super) fn scroll_along_path(root: &mut dyn Widget, path: &[WidgetId], delta: Vec2) -> bool {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ScrollDispatchResult {
+    /// 路径上没有容器消费本次滚轮增量。
+    Unconsumed,
+    /// 容器发生了实际逻辑滚动（或消耗了反向过冲回退）。
+    Scrolled,
+    /// 已抵达逻辑边界：视觉上触发了主题触边橡皮筋阻尼，但保持逻辑未消费语义。
+    Overscrolled,
+}
+
+pub(super) fn scroll_along_path(
+    root: &mut dyn Widget,
+    path: &[WidgetId],
+    delta: Vec2,
+    motion_theme: crate::MotionTheme,
+) -> ScrollDispatchResult {
+    let mut remaining = delta;
+    let mut consumed = false;
+    // Pass 1: unwind opposing overscroll first, then try logical scrolling on innermost
+    // scrollable ancestor that still has room to move.
     for id in path.iter().rev().copied() {
-        if visit_widget_mut(root, id, |widget| widget.handle_scroll(delta)) == Some(true) {
-            return true;
+        let result = visit_widget_mut(root, id, |widget| {
+            let (next_remaining, unwound) =
+                if let Some(sv) = widget.as_any_mut().downcast_mut::<crate::widgets::ScrollView>() {
+                    sv.unwind_overscroll_delta(remaining)
+                } else if let Some(panel) = widget
+                    .as_any_mut()
+                    .downcast_mut::<crate::layout::panel::Panel>()
+                {
+                    panel.unwind_overscroll_delta(remaining)
+                } else {
+                    (remaining, false)
+                };
+            let scrolled = next_remaining.length_squared() > f32::EPSILON
+                && widget.handle_scroll(next_remaining);
+            (next_remaining, unwound, scrolled)
+        });
+        if let Some((next_remaining, unwound, scrolled)) = result {
+            remaining = next_remaining;
+            consumed |= unwound;
+            if scrolled || (unwound && remaining.length_squared() <= f32::EPSILON) {
+                return ScrollDispatchResult::Scrolled;
+            }
         }
     }
-    false
+    if consumed {
+        return ScrollDispatchResult::Scrolled;
+    }
+    // Pass 2: every scrollable container along the path is at its boundary; apply
+    // theme-aware rubber-band overscroll to the innermost scrollable container.
+    if motion_theme.scroll_bounce_spring().is_some() && remaining.length_squared() > f32::EPSILON {
+        for id in path.iter().rev().copied() {
+            let bounced = visit_widget_mut(root, id, |widget| {
+                if let Some(sv) = widget.as_any_mut().downcast_mut::<crate::widgets::ScrollView>() {
+                    sv.apply_overscroll_delta(remaining, motion_theme)
+                } else if let Some(panel) = widget
+                    .as_any_mut()
+                    .downcast_mut::<crate::layout::panel::Panel>()
+                {
+                    panel.apply_overscroll_delta(remaining, motion_theme)
+                } else {
+                    false
+                }
+            });
+            if bounced == Some(true) {
+                return ScrollDispatchResult::Overscrolled;
+            }
+        }
+    }
+    ScrollDispatchResult::Unconsumed
 }
 
 pub(super) fn dispatch_focus_transition(

@@ -4022,7 +4022,7 @@ fn build_factories_and_resources() -> (
 
     let mut icon_registry = cell_icons::IconRegistry::default();
     icon_registry
-        .register_pack(cell_icons::builtin::pack().expect("embedded builtin icon pack"))
+        .register_pack(crate::load_builtin_icon_pack().expect("builtin icon pack"))
         .expect("register builtin icon pack");
     let icons = eui::IconResourceContext::shared(icon_registry);
 

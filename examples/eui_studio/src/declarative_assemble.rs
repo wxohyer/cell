@@ -54,8 +54,8 @@ const PAGE_INCLUDES: &[(&str, &str)] = &[
 
 /// 返回内置图标包中的图标总数（供运行时批量切换预览尺寸等使用）。
 pub fn builtin_icon_count() -> usize {
-    cell_icons::builtin::pack()
-        .expect("embedded builtin icon pack")
+    crate::load_builtin_icon_pack()
+        .expect("builtin icon pack")
         .icons
         .len()
 }
@@ -146,7 +146,7 @@ fn build_sidebar_xml() -> String {
 }
 
 fn build_icon_gallery_xml() -> String {
-    let pack = cell_icons::builtin::pack().expect("embedded builtin icon pack");
+    let pack = crate::load_builtin_icon_pack().expect("builtin icon pack");
     let mut grouped: std::collections::BTreeMap<&str, Vec<&str>> =
         std::collections::BTreeMap::new();
     for desc in &pack.icons {

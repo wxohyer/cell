@@ -54,7 +54,9 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             if had_pending_frames || !resources.budget().is_valid() {
                 return;
             }
-            let (base, overlay) = self.ui_font_preparation.deferred_upload.take().unwrap();
+            let Some((base, overlay)) = self.ui_font_preparation.deferred_upload.take() else {
+                return;
+            };
             (base, overlay, true)
         } else {
             if !self.ui_font_preparation.begin_recovery() {

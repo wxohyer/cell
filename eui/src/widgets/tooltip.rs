@@ -113,18 +113,63 @@ pub struct Tooltip {
 const TOOLTIP_WARMUP_WINDOW: std::time::Duration = std::time::Duration::from_millis(400);
 
 thread_local! {
-    static LAST_TOOLTIP_CLOSE: std::cell::Cell<Option<web_time::Instant>> =
+    static FALLBACK_TOOLTIP_CLOSE: std::cell::Cell<Option<web_time::Instant>> =
         const { std::cell::Cell::new(None) };
+    static ACTIVE_TOOLTIP_CLOSE: std::cell::RefCell<
+        Option<std::rc::Rc<std::cell::Cell<Option<web_time::Instant>>>>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn with_tooltip_warmup<R>(
+    slot: &std::rc::Rc<std::cell::Cell<Option<web_time::Instant>>>,
+    f: impl FnOnce() -> R,
+) -> R {
+    struct Guard(Option<std::rc::Rc<std::cell::Cell<Option<web_time::Instant>>>>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            ACTIVE_TOOLTIP_CLOSE.with(|active| {
+                *active.borrow_mut() = self.0.take();
+            });
+        }
+    }
+    let previous =
+        ACTIVE_TOOLTIP_CLOSE.with(|active| active.borrow_mut().replace(std::rc::Rc::clone(slot)));
+    let _guard = Guard(previous);
+    f()
 }
 
 fn record_tooltip_closed() {
-    LAST_TOOLTIP_CLOSE.with(|slot| slot.set(Some(web_time::Instant::now())));
+    let now = Some(web_time::Instant::now());
+    ACTIVE_TOOLTIP_CLOSE.with(|active| {
+        if let Some(slot) = active.borrow().as_ref() {
+            slot.set(now);
+        } else {
+            FALLBACK_TOOLTIP_CLOSE.with(|slot| slot.set(now));
+        }
+    });
+}
+
+fn clear_tooltip_warmup() {
+    ACTIVE_TOOLTIP_CLOSE.with(|active| {
+        if let Some(slot) = active.borrow().as_ref() {
+            slot.set(None);
+        } else {
+            FALLBACK_TOOLTIP_CLOSE.with(|slot| slot.set(None));
+        }
+    });
 }
 
 fn is_tooltip_warm() -> bool {
-    LAST_TOOLTIP_CLOSE.with(|slot| {
-        slot.get()
-            .is_some_and(|at| at.elapsed() <= TOOLTIP_WARMUP_WINDOW)
+    ACTIVE_TOOLTIP_CLOSE.with(|active| {
+        if let Some(slot) = active.borrow().as_ref() {
+            slot.get()
+                .is_some_and(|at| at.elapsed() <= TOOLTIP_WARMUP_WINDOW)
+        } else {
+            FALLBACK_TOOLTIP_CLOSE.with(|slot| {
+                slot.get()
+                    .is_some_and(|at| at.elapsed() <= TOOLTIP_WARMUP_WINDOW)
+            })
+        }
     })
 }
 
@@ -586,6 +631,7 @@ impl Widget for Tooltip {
                 ctx.emit_action(UiActionKind::Closed);
                 ctx.request_paint();
             }
+            clear_tooltip_warmup();
             return;
         }
         if !self.allowed() {
@@ -1216,10 +1262,11 @@ mod tests {
 #[cfg(test)]
 mod warmup_tests {
     use super::*;
+    use crate::{PointerState, UiInput, UiScene, VBox};
 
     #[test]
     fn tooltip_warmup_skips_enter_delay_after_recent_close() {
-        LAST_TOOLTIP_CLOSE.with(|slot| slot.set(None));
+        FALLBACK_TOOLTIP_CLOSE.with(|slot| slot.set(None));
         let mut first = Tooltip::new(Box::new(crate::widgets::Label::new("A")), "Tip A");
         first.enter_delay = 0.35;
         first.open = true;
@@ -1233,7 +1280,7 @@ mod warmup_tests {
         assert!(second.pending.is_none());
 
         // After warm-up window expires, enter_delay applies again
-        LAST_TOOLTIP_CLOSE.with(|slot| {
+        FALLBACK_TOOLTIP_CLOSE.with(|slot| {
             slot.set(Some(
                 web_time::Instant::now()
                     .checked_sub(std::time::Duration::from_millis(500))
@@ -1249,5 +1296,105 @@ mod warmup_tests {
         assert!(third.schedule(true).is_none());
         assert!(!third.open);
         assert_eq!(third.pending, Some((true, 0.35)));
+    }
+
+    #[test]
+    fn tooltip_warmup_is_isolated_per_scene_and_resets_on_window_blur() {
+        let make_scene = || {
+            let mut tip_a = Tooltip::new(Box::new(crate::widgets::Label::new("Trigger A")), "Tip A");
+            tip_a.set_delays(0.35, 0.0);
+            let id_a = tip_a.id();
+            let mut tip_b = Tooltip::new(Box::new(crate::widgets::Label::new("Trigger B")), "Tip B");
+            tip_b.set_delays(0.35, 0.0);
+            let id_b = tip_b.id();
+            let mut col = VBox::new();
+            col.push(tip_a);
+            col.push(tip_b);
+            let mut scene = UiScene::new(col);
+            scene.update(Vec2::new(320.0, 200.0), UiInput::default());
+            (scene, id_a, id_b)
+        };
+
+        let (mut scene_a, a1, a2) = make_scene();
+        let (mut scene_b, b1, _b2) = make_scene();
+
+        let center_of = |scene: &UiScene, id: WidgetId| {
+            scene
+                .with_widget(id, |w| (w.bounds().min + w.bounds().max) * 0.5)
+                .unwrap()
+        };
+        let a1_pos = center_of(&scene_a, a1);
+        let a2_pos = center_of(&scene_a, a2);
+        let b1_pos = center_of(&scene_b, b1);
+
+        // Hover A1 in scene_a and advance past enter_delay so it opens
+        scene_a.update(
+            Vec2::new(320.0, 200.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position: a1_pos,
+                    ..Default::default()
+                }),
+                delta_seconds: 0.4,
+                ..Default::default()
+            },
+        );
+        assert!(scene_a.with_widget_as::<Tooltip, _>(a1, |t| t.is_open()).unwrap());
+
+        // Move off A1 -> closes immediately (leave_delay = 0) and warms up scene_a only
+        scene_a.update(
+            Vec2::new(320.0, 200.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position: Vec2::new(300.0, 190.0),
+                    ..Default::default()
+                }),
+                delta_seconds: 0.016,
+                ..Default::default()
+            },
+        );
+        assert!(!scene_a.with_widget_as::<Tooltip, _>(a1, |t| t.is_open()).unwrap());
+
+        // Scene B must NOT inherit warm-up from Scene A
+        scene_b.update(
+            Vec2::new(320.0, 200.0),
+            UiInput {
+                pointer: Some(PointerState {
+                    position: b1_pos,
+                    ..Default::default()
+                }),
+                delta_seconds: 0.016,
+                ..Default::default()
+            },
+        );
+        assert!(
+            !scene_b.with_widget_as::<Tooltip, _>(b1, |t| t.is_open()).unwrap(),
+            "separate UiScene must not share tooltip warm-up"
+        );
+
+        // Window blur in scene_a must clear its warm-up state
+        scene_a.update(
+            Vec2::new(320.0, 200.0),
+            UiInput {
+                window_focused: Some(false),
+                ..Default::default()
+            },
+        );
+        scene_a.update(
+            Vec2::new(320.0, 200.0),
+            UiInput {
+                window_focused: Some(true),
+                pointer: Some(PointerState {
+                    position: a2_pos,
+                    ..Default::default()
+                }),
+                delta_seconds: 0.016,
+                ..Default::default()
+            },
+        );
+        assert!(
+            !scene_a.with_widget_as::<Tooltip, _>(a2, |t| t.is_open()).unwrap(),
+            "window blur must reset tooltip warm-up"
+        );
     }
 }

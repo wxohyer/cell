@@ -473,82 +473,82 @@ impl Widget for FrameContainer {
                     }
                 }
             } else {
-            if shadow.is_some() {
-                renderer.draw_rounded_rect_with_shadow(
-                    fill_rect,
-                    self.frame.rounding(),
-                    None,
-                    None,
-                    shadow,
-                );
-            }
-            match self.frame.brush() {
-                FrameBrush::None => {}
-                FrameBrush::Solid(fill) => renderer.draw_rounded_rect_with_shadow(
-                    fill_rect,
-                    self.frame.rounding(),
-                    Some(fill),
-                    None,
-                    None,
-                ),
-                FrameBrush::NineSlice(brush) => {
-                    if let Some(info) = renderer.image_info(brush.image) {
-                        renderer.draw_nine_slice(
-                            fill_rect,
-                            &info,
-                            brush.slice,
-                            brush.tint,
-                            false,
-                            false,
-                        );
-                    }
+                if shadow.is_some() {
+                    renderer.draw_rounded_rect_with_shadow(
+                        fill_rect,
+                        self.frame.rounding(),
+                        None,
+                        None,
+                        shadow,
+                    );
                 }
-                FrameBrush::SdfNineSlice(brush) => {
-                    if let Some(info) = renderer.image_info(brush.image) {
-                        let range =
-                            if brush.distance_range.is_finite() && brush.distance_range > 0.0 {
-                                brush.distance_range
-                            } else {
-                                info.sdf_distance_range.unwrap_or(1.0)
-                            };
-                        if let Some(glow) = brush.glow.filter(|glow| glow.width > 0.0) {
-                            renderer.draw_sdf_glow_nine_slice(
+                match self.frame.brush() {
+                    FrameBrush::None => {}
+                    FrameBrush::Solid(fill) => renderer.draw_rounded_rect_with_shadow(
+                        fill_rect,
+                        self.frame.rounding(),
+                        Some(fill),
+                        None,
+                        None,
+                    ),
+                    FrameBrush::NineSlice(brush) => {
+                        if let Some(info) = renderer.image_info(brush.image) {
+                            renderer.draw_nine_slice(
+                                fill_rect,
+                                &info,
+                                brush.slice,
+                                brush.tint,
+                                false,
+                                false,
+                            );
+                        }
+                    }
+                    FrameBrush::SdfNineSlice(brush) => {
+                        if let Some(info) = renderer.image_info(brush.image) {
+                            let range =
+                                if brush.distance_range.is_finite() && brush.distance_range > 0.0 {
+                                    brush.distance_range
+                                } else {
+                                    info.sdf_distance_range.unwrap_or(1.0)
+                                };
+                            if let Some(glow) = brush.glow.filter(|glow| glow.width > 0.0) {
+                                renderer.draw_sdf_glow_nine_slice(
+                                    fill_rect,
+                                    &info,
+                                    brush.slice,
+                                    range,
+                                    glow.width,
+                                    glow.color,
+                                );
+                            }
+                            renderer.draw_sdf_fill_nine_slice(
                                 fill_rect,
                                 &info,
                                 brush.slice,
                                 range,
-                                glow.width,
-                                glow.color,
+                                brush.fill,
                             );
-                        }
-                        renderer.draw_sdf_fill_nine_slice(
-                            fill_rect,
-                            &info,
-                            brush.slice,
-                            range,
-                            brush.fill,
-                        );
-                        if let Some(stroke) = brush.stroke.filter(|stroke| stroke.width > 0.0) {
-                            renderer.draw_sdf_stroke_nine_slice(
-                                fill_rect,
-                                &info,
-                                brush.slice,
-                                range,
-                                stroke,
-                            );
+                            if let Some(stroke) = brush.stroke.filter(|stroke| stroke.width > 0.0) {
+                                renderer.draw_sdf_stroke_nine_slice(
+                                    fill_rect,
+                                    &info,
+                                    brush.slice,
+                                    range,
+                                    stroke,
+                                );
+                            }
                         }
                     }
                 }
-            }
-            if stroke.is_some() {
-                renderer.draw_rounded_rect_with_shadow(
-                    fill_rect,
-                    self.frame.rounding(),
-                    None,
-                    stroke,
-                    None,
-                );
-            }
+                if stroke.is_some() {
+                    renderer.draw_rounded_rect_with_shadow(
+                        fill_rect,
+                        self.frame.rounding(),
+                        None,
+                        stroke,
+                        None,
+                    );
+                }
             }
         }
 

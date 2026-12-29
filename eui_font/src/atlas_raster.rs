@@ -505,17 +505,46 @@ impl FontAtlas {
             }
         }
 
-        // 2. 统计历史帧可淘汰字形与当前帧 in-flight 字形。
+        // 2. 单次遍历同时统计历史帧/in-flight 数量，并记录最佳尺寸匹配槽位与最旧历史槽位。
         let current_frame = self.frame_index;
         let mut stale_count = 0usize;
         let mut in_flight_count = 0usize;
-        for info in self.glyphs.values() {
+        let mut best_fit: Option<(&GlyphKey, u64, u64)> = None;
+        let mut oldest: Option<(&GlyphKey, u64)> = None;
+        let can_reuse_slot = req_w > 0 && req_h > 0;
+        let at_glyph_limit = self.glyphs.len() >= self.limits.max_glyphs;
+
+        for (key, info) in &self.glyphs {
             if info.last_used_frame < current_frame {
                 stale_count += 1;
+                if can_reuse_slot && info.slot_width >= req_w && info.slot_height >= req_h {
+                    let area = u64::from(info.slot_width) * u64::from(info.slot_height);
+                    let replace = match best_fit {
+                        None => true,
+                        Some((_, best_frame, best_area)) => {
+                            (info.last_used_frame, area) < (best_frame, best_area)
+                        }
+                    };
+                    if replace {
+                        best_fit = Some((key, info.last_used_frame, area));
+                    }
+                }
+                if at_glyph_limit {
+                    let replace = match oldest {
+                        None => true,
+                        Some((_, oldest_frame)) => info.last_used_frame < oldest_frame,
+                    };
+                    if replace {
+                        oldest = Some((key, info.last_used_frame));
+                    }
+                }
             } else {
                 in_flight_count += 1;
             }
         }
+        let best_fit_key = best_fit.map(|(k, _, _)| k.clone());
+        let oldest_key = oldest.map(|(k, _)| k.clone());
+
         if stale_count == 0 {
             // 单帧内整张图集均处于 in-flight，绝不覆盖正在绘制的槽位。
             return Err(FontLoadError::AtlasCapacity);
@@ -528,58 +557,32 @@ impl FontAtlas {
             return self.plan_glyph(width, height);
         }
 
-        // 4. 混合场景：优先找最久未使用且尺寸可容纳 req_w x req_h 的历史帧槽位原地复用。
-        if req_w > 0 && req_h > 0 {
-            let victim = self
-                .glyphs
-                .iter()
-                .filter(|(_, info)| {
-                    info.last_used_frame < current_frame
-                        && info.slot_width >= req_w
-                        && info.slot_height >= req_h
-                })
-                .min_by_key(|(_, info)| {
-                    (
-                        info.last_used_frame,
-                        u64::from(info.slot_width) * u64::from(info.slot_height),
-                    )
-                })
-                .map(|(k, _)| k.clone());
-
-            if let Some(victim_key) = victim {
-                if let Some(evicted) = self.evict_glyph_slot(&victim_key) {
-                    return Ok(GlyphPlacement {
-                        x: evicted.x,
-                        y: evicted.y,
-                        row_height: self.row_height,
-                        row_start: self.row_start,
-                        width: req_w,
-                        height: req_h,
-                        slot_width: evicted.width,
-                        slot_height: evicted.height,
-                        target_width: self.width,
-                        target_height: self.height,
-                        reused_slot: true,
-                    });
-                }
+        // 4. 混合场景：优先复用最久未使用且尺寸可容纳 req_w x req_h 的历史帧槽位。
+        if let Some(victim_key) = best_fit_key {
+            if let Some(evicted) = self.evict_glyph_slot(&victim_key) {
+                return Ok(GlyphPlacement {
+                    x: evicted.x,
+                    y: evicted.y,
+                    row_height: self.row_height,
+                    row_start: self.row_start,
+                    width: req_w,
+                    height: req_h,
+                    slot_width: evicted.width,
+                    slot_height: evicted.height,
+                    target_width: self.width,
+                    target_height: self.height,
+                    reused_slot: true,
+                });
             }
         }
 
         // 5. 若是触及 max_glyphs 上限，淘汰最旧的历史帧字形后再重试 shelf 分配。
-        if self.glyphs.len() >= self.limits.max_glyphs {
-            let oldest = self
-                .glyphs
-                .iter()
-                .filter(|(_, info)| info.last_used_frame < current_frame)
-                .min_by_key(|(_, info)| info.last_used_frame)
-                .map(|(k, _)| k.clone());
-            if let Some(oldest_key) = oldest {
-                if let Some(slot) = self.evict_glyph_slot(&oldest_key) {
-                    if slot.width > 0 && slot.height > 0 {
-                        self.free_slots.push(slot);
-                    }
-                    return self.plan_glyph(width, height);
+        if let Some(oldest_key) = oldest_key {
+            if let Some(slot) = self.evict_glyph_slot(&oldest_key) {
+                if slot.width > 0 && slot.height > 0 {
+                    self.free_slots.push(slot);
                 }
+                return self.plan_glyph(width, height);
             }
         }
 

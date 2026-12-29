@@ -74,10 +74,11 @@ impl DevToolsTransport {
         if let Some(addr_str) = &config.tcp_addr {
             let addr = resolve_loopback_addr(addr_str)?;
             let listener = TcpListener::bind(addr)?;
-            tcp_local_addr = Some(listener.local_addr()?);
+            let bound = listener.local_addr()?;
+            tcp_local_addr = Some(bound);
             let tx_tcp = tx.clone();
             let wake_tcp = wake.clone();
-            log::info!("EUI DevTools TCP listening on {}", tcp_local_addr.unwrap());
+            log::info!("EUI DevTools TCP listening on {bound}");
             thread::Builder::new()
                 .name("eui-devtools-tcp".into())
                 .spawn(move || accept_loop(listener, tx_tcp, wake_tcp))?;

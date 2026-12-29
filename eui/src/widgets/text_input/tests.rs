@@ -1579,6 +1579,83 @@ fn text_input_word_motion_jump_extend_and_delete() {
 }
 
 #[test]
+fn text_input_word_motion_handles_cjk_punctuation_and_empty_text() {
+    // Empty text boundaries and word edits must be no-op and panic-free
+    assert_eq!(previous_word_boundary("", 0), 0);
+    assert_eq!(next_word_boundary("", 0), 0);
+    let mut empty = TextInput::new();
+    empty.layout(Vec2::ZERO, Vec2::new(240.0, 36.0));
+    empty.update_interaction(EventState {
+        focus: true,
+        text_edit: Some(TextEditState {
+            word_motion: true,
+            move_left: 1,
+            move_right: 1,
+            backspace: 1,
+            delete: 1,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    assert_eq!(empty.text(), "");
+    assert_eq!(empty.cursor(), 0);
+
+    // Mixed CJK + punctuation + ASCII word jump and delete
+    let sample = "你好，world! 中文_测试";
+    let mut pos = 0;
+    let mut forward_stops = Vec::new();
+    while pos < sample.len() {
+        let next = next_word_boundary(sample, pos);
+        assert!(sample.is_char_boundary(next));
+        assert!(next > pos, "next_word_boundary must advance from {pos}");
+        forward_stops.push(next);
+        pos = next;
+    }
+    assert_eq!(forward_stops.last().copied(), Some(sample.len()));
+
+    let mut back_pos = sample.len();
+    while back_pos > 0 {
+        let prev = previous_word_boundary(sample, back_pos);
+        assert!(sample.is_char_boundary(prev));
+        assert!(
+            prev < back_pos,
+            "previous_word_boundary must retreat from {back_pos}"
+        );
+        back_pos = prev;
+    }
+
+    let mut input = TextInput::new();
+    input.set_text(sample);
+    input.layout(Vec2::ZERO, Vec2::new(320.0, 40.0));
+    input.set_cursor(sample.len());
+
+    // Delete trailing CJK word ("测试"), stopping at the ASCII '_' class boundary
+    input.update_interaction(EventState {
+        focus: true,
+        text_edit: Some(TextEditState {
+            word_motion: true,
+            backspace: 1,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    assert_eq!(input.text(), "你好，world! 中文_");
+
+    // Delete leading CJK word ("你好") from start
+    input.set_cursor(0);
+    input.update_interaction(EventState {
+        focus: true,
+        text_edit: Some(TextEditState {
+            word_motion: true,
+            delete: 1,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    assert_eq!(input.text(), "，world! 中文_");
+}
+
+#[test]
 fn text_input_double_click_selects_word_and_triple_click_selects_line() {
     let mut input = TextInput::new();
     input.set_text("hello world");

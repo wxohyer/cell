@@ -109,9 +109,9 @@ Rust，也没有重新执行构建。测试专用接口可以在后续独立评�
 | [layout::MeasuredText::heap_bytes](../../eui_font/src/layout.rs) | candidate 的管线报告与冷探针读取临时测量载荷大小；不是生产 LRU 的准入预算入口。保留基线报告口径，后续可改为测试专用。 |
 | [measurement::MeasuredText::heap_bytes](../../eui_font/src/measurement.rs) | [绘制投影测试](../../eui_font/src/paint_projection_tests.rs)读取，比较容量计费与坐标 owner 计费差额；生产预算使用 `checked_heap_bytes(true)`、`checked_conservative_bytes`，不能为消除此 warning 删除这些真实预算实现。当前只需保留测试比较入口。 |
 | [MeasuredSourceDiagnostic](../../eui_font/src/measurement.rs) 的 `font`、`source`、`error` | 整个诊断集合在生产中通过 `is_empty` 阻止临时来源失败结果复用，其容量按结构实际大小计费。`source` 还被 [MathFormula 恢复测试](../src/widgets/math_formula.rs)逐项读取；`font`、`error` 当前仅被构造与 Clone/Debug 派生携带，未找到生产或测试逐字段消费者。保留集合的恢复语义；这两个写入后未读的载荷是明确后续项，应单独选择接入可见诊断或缩减载荷，不能声称已经有诊断读取。 |
-| [Unicode 表](../../eui_font/src/linebreak/tables.rs) 的 `EMOJI_TABLE`、`EMOJI_MODIFIER_BASE_TABLE` | 全库没有找到定义之外的引用；当前兼容断行状态机读取的是 LINEBREAK 系列表。它们是随 xi-unicode／Fontdue 来源带入的未消费表，保留来源版权与数据一致性；若精简，单独处理生成／上游同步与来源说明，不伪称当前算法需要这两张表。 |
+| ~~Unicode 表（原 `eui_font/src/linebreak/tables.rs`）~~ | 已在 `529cce799` 中替换为 `unicode-linebreak` crate 并删除旧断行表与 `EMOJI_TABLE` / `EMOJI_MODIFIER_BASE_TABLE`。 |
 | [HarfRust 的 free function `shape`](../../vendor/harfrust/src/hb/face.rs) | vendor 的公开重导出受 `experimental_font_api` feature 控制，当前构建不启用；EUI 使用 `ShaperData`／`ShaperInstance` 构建后调用 shaper 的方法 `shape`。这是第三方另一入口的告警，不修改 vendor 或启用无关 feature 来消警。 |
 
-上表中的 `MeasuredSourceDiagnostic.font/error` 与两张 Unicode 表具有明确的未消费证据，
+上表中的 `MeasuredSourceDiagnostic.font/error` 具有明确的未消费证据，
 但本轮保留处理边界；其余多为仍被独立测试、探针或报告使用的内部接口。警告分组数不等于
 可以安全删除的能力数，也不表示本轮全部 warning 已清零。

@@ -666,7 +666,12 @@ fn shade_ui(input: VSOut, decode_external_srgb: bool) -> vec4<f32> {
         let luma = dot(srgb_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
         let t = clamp((luma - 0.20) / 0.60, 0.0, 1.0);
         let gamma_exp = mix(0.74, 1.18, t * t * (3.0 - 2.0 * t));
-        let alpha = pow(clamp(coverage, 0.0, 1.0), gamma_exp);
+        let clamped_coverage = clamp(coverage, 0.0, 1.0);
+        let alpha = select(
+            0.0,
+            pow(max(clamped_coverage, 0.0001), gamma_exp),
+            clamped_coverage > 0.0,
+        );
         return encode_clipped(vec4<f32>(input.color.rgb, input.color.a * alpha), clip_coverage);
     }
     return encode_clipped(input.color, clip_coverage);

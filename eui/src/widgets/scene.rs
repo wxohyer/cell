@@ -338,6 +338,7 @@ pub struct UiScene {
     pointer_router: PointerRouter,
     theme: Theme,
     window_focused: bool,
+    tooltip_last_close: Rc<std::cell::Cell<Option<Instant>>>,
     clipboard: crate::clipboard::ClipboardTransactions,
     clipboard_completions: Vec<crate::ClipboardCompletion>,
     overlay_keyboard_owner: Option<WidgetId>,
@@ -602,6 +603,7 @@ impl UiScene {
             pointer_router: PointerRouter::default(),
             theme,
             window_focused: true,
+            tooltip_last_close: Rc::new(std::cell::Cell::new(None)),
             clipboard: Default::default(),
             clipboard_completions: Vec::new(),
             overlay_keyboard_owner: None,
@@ -1064,6 +1066,7 @@ impl UiScene {
         }
         self.pointer_router.hover_path.clear();
         self.pointer_router.last_position = None;
+        self.tooltip_last_close.set(None);
         self.reset_clipboard_session();
         self.dirty = true;
         self.last_size = None;
@@ -1073,6 +1076,9 @@ impl UiScene {
     pub fn observe_suspended_window_focus(&mut self, focused: bool) {
         if self.window_focused != focused {
             self.window_focused = focused;
+            if !focused {
+                self.tooltip_last_close.set(None);
+            }
             self.focus.invalidate_lease();
             self.dirty = true;
         }

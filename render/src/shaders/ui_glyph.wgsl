@@ -216,6 +216,6 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
         coverage = clamp(coverage + stem * coverage * (1.0 - coverage), 0.0, 1.0);
     }
     let gamma_exp = max(input.glyph_params.w, 0.05);
-    let alpha = pow(coverage, gamma_exp);
+    let alpha = select(0.0, pow(max(coverage, 0.0001), gamma_exp), coverage > 0.0);
     return encode_output(vec4<f32>(input.color.rgb, input.color.a * alpha * clip_coverage));
 }

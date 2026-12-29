@@ -615,4 +615,20 @@ mod tests {
         // Negative padding is clamped to 0 (no outward blow-up).
         assert_eq!(outer.concentric_inset(-5.0), outer);
     }
+
+    #[test]
+    fn to_json_string_sanitizes_non_finite_floats_to_null() {
+        let mut style = SurfaceStyle::default();
+        style.squircle = f32::NAN;
+        style.radii.tl = f32::INFINITY;
+        style.inner_glow.warmth = f32::NEG_INFINITY;
+
+        let json = style.to_json_string();
+        let parsed: serde_json::Value =
+            serde_json::from_str(&json).expect("to_json_string must always produce valid JSON");
+        assert!(parsed["squircle"].is_null());
+        assert!(parsed["radii"]["tl"].is_null());
+        assert!(parsed["inner_glow"]["warmth"].is_null());
+        assert!(parsed["radii"]["tr"].is_number());
+    }
 }

@@ -99,15 +99,18 @@ impl UiScene {
         filter: Option<&mut UiTransactionFilter<'_>>,
     ) -> UiFrame {
         let font = self.resources.font.clone();
-        crate::widgets::widget::with_font_measurement_context(&font, || {
-            self.update_transactions_inner(
-                size,
-                inputs,
-                delta_seconds,
-                defer_paint,
-                before_pointer_press,
-                filter,
-            )
+        let tooltip_warmup = Rc::clone(&self.tooltip_last_close);
+        crate::widgets::tooltip::with_tooltip_warmup(&tooltip_warmup, || {
+            crate::widgets::widget::with_font_measurement_context(&font, || {
+                self.update_transactions_inner(
+                    size,
+                    inputs,
+                    delta_seconds,
+                    defer_paint,
+                    before_pointer_press,
+                    filter,
+                )
+            })
         })
     }
     fn update_transactions_inner(
@@ -832,6 +835,7 @@ impl UiScene {
                     );
                 }
                 self.pointer_router.last_position = None;
+                self.tooltip_last_close.set(None);
                 self.dirty = true;
             }
         }

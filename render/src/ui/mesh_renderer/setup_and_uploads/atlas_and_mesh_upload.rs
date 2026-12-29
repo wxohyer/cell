@@ -588,6 +588,14 @@ impl UiMeshRenderer {
             self.surface_transform_ids
                 .extend_from_slice(&compiled.surface_transform_ids);
 
+            let prev_transforms_match = if compiled.transform_slots.is_empty() {
+                self.transform_slots_cpu.len() == 1
+                    && self.transform_slots_cpu[0] == cell_graphics::UiTransformSlot::IDENTITY
+            } else {
+                self.transform_slots_cpu.len() == compiled.transform_slots.len()
+                    && self.transform_slots_cpu[0] == cell_graphics::UiTransformSlot::IDENTITY
+                    && self.transform_slots_cpu[1..] == compiled.transform_slots[1..]
+            };
             self.transform_slots_cpu.clear();
             if compiled.transform_slots.is_empty() {
                 self.transform_slots_cpu
@@ -599,7 +607,9 @@ impl UiMeshRenderer {
             }
             let mut rebind_uniform_bg = false;
             let mut rebind_vertex_tables_bg = false;
-            if self.transform_slots_cpu.len() > self.transform_slot_capacity {
+            let mut transform_upload_bytes = 0u64;
+            let transform_resized = self.transform_slots_cpu.len() > self.transform_slot_capacity;
+            if transform_resized {
                 let next_cap = self.transform_slots_cpu.len().next_power_of_two().max(64);
                 self.transform_buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {
                     label: Some("render.ui.transform_slots.storage"),
@@ -612,21 +622,26 @@ impl UiMeshRenderer {
                     .rebind_transform_buffer(ctx.device(), &self.transform_buffer);
                 rebind_uniform_bg = true;
             }
-            if let Some(size) = wgpu::BufferSize::new(
-                (self.transform_slots_cpu.len()
-                    * std::mem::size_of::<cell_graphics::UiTransformSlot>()) as u64,
-            ) {
-                belt_guard
-                    .belt_mut()
-                    .write_buffer(&mut encoder, &self.transform_buffer, 0, size)
-                    .copy_from_slice(bytemuck::cast_slice(&self.transform_slots_cpu));
+            if transform_resized || !prev_transforms_match {
+                let byte_len = (self.transform_slots_cpu.len()
+                    * std::mem::size_of::<cell_graphics::UiTransformSlot>())
+                    as u64;
+                if let Some(size) = wgpu::BufferSize::new(byte_len) {
+                    belt_guard
+                        .belt_mut()
+                        .write_buffer(&mut encoder, &self.transform_buffer, 0, size)
+                        .copy_from_slice(bytemuck::cast_slice(&self.transform_slots_cpu));
+                    transform_upload_bytes = byte_len;
+                }
             }
             let clips_slice = if compiled.vertex_clips.is_empty() {
                 &[UiVertexClip::UNCLIPPED][..]
             } else {
                 &compiled.vertex_clips[..]
             };
-            if clips_slice.len() > self.vertex_clip_capacity {
+            let mut clip_upload_bytes = 0u64;
+            let clips_resized = clips_slice.len() > self.vertex_clip_capacity;
+            if clips_resized {
                 let next_cap = clips_slice.len().next_power_of_two().max(64);
                 self.vertex_clip_buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {
                     label: Some("render.ui.vertex_clips.storage"),
@@ -637,20 +652,26 @@ impl UiMeshRenderer {
                 self.vertex_clip_capacity = next_cap;
                 rebind_vertex_tables_bg = true;
             }
-            if let Some(size) = wgpu::BufferSize::new(
-                (clips_slice.len() * std::mem::size_of::<UiVertexClip>()) as u64,
-            ) {
-                belt_guard
-                    .belt_mut()
-                    .write_buffer(&mut encoder, &self.vertex_clip_buffer, 0, size)
-                    .copy_from_slice(bytemuck::cast_slice(clips_slice));
+            if clips_resized || self.uploaded_vertex_clips.as_slice() != clips_slice {
+                let byte_len = (clips_slice.len() * std::mem::size_of::<UiVertexClip>()) as u64;
+                if let Some(size) = wgpu::BufferSize::new(byte_len) {
+                    belt_guard
+                        .belt_mut()
+                        .write_buffer(&mut encoder, &self.vertex_clip_buffer, 0, size)
+                        .copy_from_slice(bytemuck::cast_slice(clips_slice));
+                    clip_upload_bytes = byte_len;
+                }
+                self.uploaded_vertex_clips.clear();
+                self.uploaded_vertex_clips.extend_from_slice(clips_slice);
             }
             let data_slice = if compiled.vertex_data.is_empty() {
                 &[[0.0f32; 4]][..]
             } else {
                 &compiled.vertex_data[..]
             };
-            if data_slice.len() > self.vertex_data_capacity {
+            let mut data_upload_bytes = 0u64;
+            let data_resized = data_slice.len() > self.vertex_data_capacity;
+            if data_resized {
                 let next_cap = data_slice.len().next_power_of_two().max(64);
                 self.vertex_data_buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {
                     label: Some("render.ui.vertex_data.storage"),
@@ -661,11 +682,17 @@ impl UiMeshRenderer {
                 self.vertex_data_capacity = next_cap;
                 rebind_vertex_tables_bg = true;
             }
-            if let Some(size) = wgpu::BufferSize::new((data_slice.len() * 16) as u64) {
-                belt_guard
-                    .belt_mut()
-                    .write_buffer(&mut encoder, &self.vertex_data_buffer, 0, size)
-                    .copy_from_slice(bytemuck::cast_slice(data_slice));
+            if data_resized || self.uploaded_vertex_data.as_slice() != data_slice {
+                let byte_len = (data_slice.len() * 16) as u64;
+                if let Some(size) = wgpu::BufferSize::new(byte_len) {
+                    belt_guard
+                        .belt_mut()
+                        .write_buffer(&mut encoder, &self.vertex_data_buffer, 0, size)
+                        .copy_from_slice(bytemuck::cast_slice(data_slice));
+                    data_upload_bytes = byte_len;
+                }
+                self.uploaded_vertex_data.clear();
+                self.uploaded_vertex_data.extend_from_slice(data_slice);
             }
             if rebind_uniform_bg {
                 self.uniform_bind_group =
@@ -821,6 +848,9 @@ impl UiMeshRenderer {
                 // invalidate them so the next frame does not skip re-uploading.
                 self.uploaded_vertices.clear();
                 self.uploaded_indices.clear();
+                self.uploaded_vertex_clips.clear();
+                self.uploaded_vertex_data.clear();
+                self.transform_slots_cpu.clear();
                 return Err(err);
             }
 
@@ -848,6 +878,9 @@ impl UiMeshRenderer {
             self.mesh_upload_bytes = vertex_upload_bytes
                 .saturating_add(index_upload_bytes)
                 .saturating_add(effect_upload_bytes)
+                .saturating_add(transform_upload_bytes)
+                .saturating_add(clip_upload_bytes)
+                .saturating_add(data_upload_bytes)
                 .saturating_add(surface_upload_bytes);
             self.num_vertices = vertices.len() as u32;
             self.num_indices = indices.len() as u32;

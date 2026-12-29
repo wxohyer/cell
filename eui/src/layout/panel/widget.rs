@@ -812,6 +812,7 @@ impl Widget for Panel {
         if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
             self.bounds = new_bounds;
             self.dirty = true;
+            self.paint_dirty = true;
         }
 
         let viewport_min = Vec2::new(origin.x + self.padding, origin.y + self.padding);
@@ -823,6 +824,7 @@ impl Widget for Panel {
         if new_viewport.min != self.viewport.min || new_viewport.max != self.viewport.max {
             self.viewport = new_viewport;
             self.dirty = true;
+            self.paint_dirty = true;
         }
         self.arrange_flow_children();
 
@@ -869,9 +871,11 @@ impl Widget for Panel {
                 self.style.scrollbar.min_thumb_size,
             ) {
                 self.dirty = true;
+                self.paint_dirty = true;
             }
         } else if self.vertical_scrollbar.hide() {
             self.dirty = true;
+            self.paint_dirty = true;
         }
 
         if needs_horizontal && viewport_width > f32::EPSILON {
@@ -917,9 +921,11 @@ impl Widget for Panel {
                 self.style.scrollbar.min_thumb_size,
             ) {
                 self.dirty = true;
+                self.paint_dirty = true;
             }
         } else if self.horizontal_scrollbar.hide() {
             self.dirty = true;
+            self.paint_dirty = true;
         }
         self.in_layout = false;
     }

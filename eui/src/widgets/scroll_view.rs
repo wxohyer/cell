@@ -573,9 +573,11 @@ impl ScrollView {
                 self.style.scrollbar.min_thumb_size,
             ) {
                 self.dirty = true;
+                self.paint_dirty = true;
             }
         } else if self.vertical_scrollbar.hide() {
             self.dirty = true;
+            self.paint_dirty = true;
         }
 
         if needs_horizontal && viewport_width > f32::EPSILON {
@@ -621,9 +623,11 @@ impl ScrollView {
                 self.style.scrollbar.min_thumb_size,
             ) {
                 self.dirty = true;
+                self.paint_dirty = true;
             }
         } else if self.horizontal_scrollbar.hide() {
             self.dirty = true;
+            self.paint_dirty = true;
         }
     }
 

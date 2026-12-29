@@ -759,6 +759,9 @@ impl UiScene {
             saved.focused != composition.focused
                 || saved.focus_visible != composition.focus_visible
                 || saved.window_focused != composition.window_focused
+                || saved.focus_scope != composition.focus_scope
+                || saved.focus_roots != composition.focus_roots
+                || saved.keyboard_overlay != composition.keyboard_overlay
                 || saved.font != composition.font
                 || saved.images != composition.images
                 || saved.image_limits_revision != composition.image_limits_revision

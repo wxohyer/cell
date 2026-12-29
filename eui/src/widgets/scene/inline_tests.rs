@@ -1090,4 +1090,41 @@ fn scenario_nested_scroll_views_render_and_scroll_safely() {
         .unwrap();
     assert_eq!(inner_offset, Vec2::new(0.0, 30.0));
 }
+
+#[test]
+fn scenario_pure_wheel_scroll_skips_index_rebuild_and_mesh_recompile() {
+    let mut panel = crate::layout::panel::Panel::new();
+    panel.set_padding(0.0);
+    panel.set_spacing(0.0);
+    panel.style_mut().corner_radii = math::CornerRadii::ZERO;
+    panel.style_mut().border_width = 0.0;
+    for i in 0..8 {
+        panel.push(ScenarioColorBox::new(
+            Vec2::new(200.0, 100.0),
+            math::Color32::from_rgb((i * 25) as u8, 120, 200),
+        ));
+    }
+    let mut scene = UiScene::new(panel);
+    let vp = Vec2::new(200.0, 200.0);
+    let mut hover = UiInput::default();
+    hover.pointer = Some(crate::PointerState {
+        position: Vec2::new(100.0, 100.0),
+        pressed: false,
+        released: false,
+    });
+    let _ = scene.update(vp, hover);
+    assert!(!scene.widget_index_dirty);
+
+    let mut wheel = UiInput::default();
+    wheel.pointer = Some(crate::PointerState {
+        position: Vec2::new(100.0, 100.0),
+        pressed: false,
+        released: false,
+    });
+    wheel.scroll_delta = Vec2::new(0.0, 24.0);
+    let frame = scene.update(vp, wheel);
+    assert!(frame.wheel_consumed);
+    assert!(!scene.widget_index_dirty);
+    assert_eq!(frame.timings.layout_passes, 0);
+}
 }

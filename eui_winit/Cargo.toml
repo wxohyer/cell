@@ -16,7 +16,6 @@ winit = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 console_log = "1.1.0"
-getrandom = { workspace = true, features = ["wasm_js"] }
 wasm-bindgen-futures = "0.4"
 web-sys = { workspace = true, features = ["ClipboardEvent", "CssStyleDeclaration", "DataTransfer", "Document", "DomRect", "DragEvent", "Element", "Event", "EventTarget", "FileList", "HtmlCanvasElement", "HtmlElement", "MediaQueryList", "Navigator", "WheelEvent", "Window"] }
 wasm-bindgen = { workspace = true }

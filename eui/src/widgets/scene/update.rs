@@ -197,6 +197,7 @@ impl UiScene {
             defer_paint && size_changed && idle_input && self.surfaces.tracks_embedded_paint();
         if size_changed {
             self.dirty = true;
+            self.damage_full_repaint_pending = true;
             self.last_size = Some(size);
         }
         if needs_layout {
@@ -1165,9 +1166,12 @@ impl UiScene {
                     scratch.blocking_overlay_path.clone()
                 };
                 if let Some(&target) = path.last() {
+                    let prev_index_dirty = self.widget_index_dirty;
+                    let prev_paths_dirty = self.widget_paths_dirty;
+                    let prev_dirty = self.dirty;
                     let touchpad_consumed = input.touchpad_scroll
                         && dispatch_event_along_path(
-                            self.root_mut_for_input(),
+                            self.root.as_mut(),
                             &path,
                             &UiEvent {
                                 kind: UiEventKind::TouchpadScroll {
@@ -1181,6 +1185,7 @@ impl UiScene {
                             scratch,
                         );
                     if touchpad_consumed {
+                        self.notify_widget_state_change();
                         frame.wheel_consumed = true;
                     } else {
                         let wheel_delta = if !input.touchpad_scroll
@@ -1200,18 +1205,33 @@ impl UiScene {
                             target,
                         };
                         let stopped = dispatch_event_along_path(
-                            self.root_mut_for_input(),
+                            self.root.as_mut(),
                             &path,
                             &event,
                             frame,
                             scratch,
                         );
-                        frame.wheel_consumed |= stopped
-                            || scroll_along_path(
-                                self.root_mut_for_input(),
-                                &path,
-                                wheel_delta,
-                            );
+                        let scrolled =
+                            !stopped && scroll_along_path(self.root.as_mut(), &path, wheel_delta);
+                        frame.wheel_consumed |= stopped || scrolled;
+                        let pure_scroll = !stopped
+                            && scrolled
+                            && self.overlays.entries().is_empty()
+                            && !scratch.post_interaction_layout
+                            && !scratch.event_paint_requested
+                            && scratch.event_focus_request.is_none()
+                            && scratch.pointer_capture_request.is_none();
+                        if pure_scroll {
+                            // Pure scroll never alters widget IDs, paths, or overlays; keep
+                            // index/path caches valid to avoid 3 full-tree walks per wheel frame.
+                            self.widget_index_dirty = prev_index_dirty;
+                            self.widget_paths_dirty = prev_paths_dirty;
+                            self.dirty = true;
+                        } else if stopped || scrolled {
+                            self.notify_widget_state_change();
+                        } else {
+                            self.dirty = prev_dirty;
+                        }
                     }
                 }
             }

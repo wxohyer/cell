@@ -67,6 +67,38 @@ pub(super) enum CompiledPainterStep {
     Glyph { start: u32, end: u32 },
 }
 
+pub(super) struct OpaqueQuadRecord {
+    order: u32,
+    min: [f32; 2],
+    max: [f32; 2],
+    color: [f32; 4],
+    src_index_pos: Option<u32>,
+    src_surface_idx: Option<u32>,
+}
+
+#[derive(Default)]
+pub(super) struct EarlyZCompileScratch {
+    fallback_steps: Vec<CompiledPainterStep>,
+    opaque_records: Vec<OpaqueQuadRecord>,
+    opaque_solid_depths: Vec<(u32, u32)>,
+    tri_orders: Vec<(u32, u32, u32, u32)>,
+    surface_orders: Vec<u32>,
+    border_beam_orders: Vec<u32>,
+    glyph_orders: Vec<u32>,
+}
+
+impl EarlyZCompileScratch {
+    fn clear(&mut self) {
+        self.fallback_steps.clear();
+        self.opaque_records.clear();
+        self.opaque_solid_depths.clear();
+        self.tri_orders.clear();
+        self.surface_orders.clear();
+        self.border_beam_orders.clear();
+        self.glyph_orders.clear();
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct CompiledUiMesh {
     pub(crate) vertices: Vec<GpuVertex>,
@@ -81,6 +113,8 @@ pub(crate) struct CompiledUiMesh {
     pub(super) surface_instances: Vec<cell_graphics::SurfaceInstance>,
     pub(super) surface_clips: Vec<Option<[f32; 4]>>,
     pub(super) surface_depths: Vec<f32>,
+    pub(super) surface_transform_ids: Vec<u32>,
+    pub(super) transform_slots: Vec<cell_graphics::UiTransformSlot>,
     pub(super) border_beam_instances: Vec<cell_graphics::BorderBeamInstance>,
     pub(super) border_beam_depths: Vec<f32>,
     pub(super) glyph_instances: Vec<cell_graphics::GlyphInstanceCompact>,
@@ -95,6 +129,7 @@ pub(crate) struct CompiledUiMesh {
     pub(crate) opaque_indices: Vec<u32>,
     pub(crate) transparent_indices: Vec<u32>,
     pub(super) early_z_stats: EarlyZStats,
+    pub(super) early_z_scratch: EarlyZCompileScratch,
 }
 
 impl CompiledUiMesh {
@@ -112,6 +147,8 @@ impl CompiledUiMesh {
         self.surface_instances.clear();
         self.surface_clips.clear();
         self.surface_depths.clear();
+        self.surface_transform_ids.clear();
+        self.transform_slots.clear();
         self.border_beam_instances.clear();
         self.border_beam_depths.clear();
         self.glyph_instances.clear();
@@ -124,6 +161,7 @@ impl CompiledUiMesh {
         self.opaque_indices.clear();
         self.transparent_indices.clear();
         self.early_z_stats = EarlyZStats::default();
+        self.early_z_scratch.clear();
     }
 
     /// Guards against a single pathological frame pinning huge scratch allocations forever.
@@ -154,6 +192,12 @@ impl CompiledUiMesh {
         trim(&mut self.opaque_vertices, 262_144);
         trim(&mut self.opaque_indices, 524_288);
         trim(&mut self.transparent_indices, 2_097_152);
+        trim(&mut self.early_z_scratch.fallback_steps, 16);
+        trim(&mut self.early_z_scratch.opaque_records, 65_536);
+        trim(&mut self.early_z_scratch.tri_orders, 524_288);
+        trim(&mut self.early_z_scratch.surface_orders, 65_536);
+        trim(&mut self.early_z_scratch.border_beam_orders, 16_384);
+        trim(&mut self.early_z_scratch.glyph_orders, 262_144);
     }
 
     fn reserve_for(&mut self, vertices: usize, indices: usize, effect_params: usize, filter_layers: usize, backdrop_requests: usize, primitive_ranges: usize) {
@@ -278,17 +322,41 @@ fn append_compiled_ui_mesh(
         out.effect_params.push(param.p2);
         out.effect_params.push(param.p3);
     }
+    let transform_offset = if mesh.transform_slots.len() > 1 {
+        if out.transform_slots.is_empty() {
+            out.transform_slots.push(cell_graphics::UiTransformSlot::IDENTITY);
+        }
+        let offset = (out.transform_slots.len() as u32).saturating_sub(1);
+        out.transform_slots.extend_from_slice(&mesh.transform_slots[1..]);
+        offset
+    } else {
+        0
+    };
+    let remap_transform = |raw: u32| -> u32 {
+        if raw == 0 {
+            0
+        } else {
+            let mapped = raw.saturating_add(transform_offset);
+            if (mapped as usize) < out.transform_slots.len() {
+                mapped
+            } else {
+                0
+            }
+        }
+    };
     let vertex_offset = out.vertices.len() as u32;
     let index_offset = out.indices.len() as u32;
     let shift_images = image_base > 0 && !mesh.paint_images.is_empty();
     let shift_effects = effect_base > 0 && !mesh.effect_params.is_empty();
-    for mut vertex in mesh.vertices.iter().copied() {
+    for (vi, mut vertex) in mesh.vertices.iter().copied().enumerate() {
         if shift_images && cell_graphics::paint_image::prepared_image_mode(vertex.mode) {
             vertex.data[0] += image_base as f32;
         } else if shift_effects && cell_graphics::is_effect_param_mode(vertex.mode) {
             vertex.data[0] += effect_base as f32;
         }
-        out.vertices.push(GpuVertex::from_geometry(vertex));
+        let tid = remap_transform(mesh.vertex_transform_ids.get(vi).copied().unwrap_or(0));
+        out.vertices
+            .push(GpuVertex::from_geometry_with_transform(vertex, tid));
     }
 
     if mesh.draw_ranges().is_empty() {
@@ -332,8 +400,9 @@ fn append_compiled_ui_mesh(
         }
         if !mesh.glyphs.is_empty() {
             let g_start = out.glyph_instances.len() as u32;
-            for quad in &mesh.glyphs {
-                let clip_idx = intern_glyph_clip(&mut out.glyph_clips, quad);
+            for (gi, quad) in mesh.glyphs.iter().enumerate() {
+                let tid = remap_transform(mesh.glyph_transform_ids.get(gi).copied().unwrap_or(0));
+                let clip_idx = intern_glyph_clip(&mut out.glyph_clips, quad, tid);
                 out.glyph_instances
                     .push(cell_graphics::GlyphInstanceCompact::from_quad(quad, clip_idx));
             }
@@ -407,8 +476,14 @@ fn append_compiled_ui_mesh(
                 let src_start = draw.start as usize;
                 let src_end = (draw.start + draw.count) as usize;
                 if let Some(slice) = mesh.glyphs.get(src_start..src_end) {
-                    for quad in slice {
-                        let clip_idx = intern_glyph_clip(&mut out.glyph_clips, quad);
+                    for (local_i, quad) in slice.iter().enumerate() {
+                        let tid = remap_transform(
+                            mesh.glyph_transform_ids
+                                .get(src_start + local_i)
+                                .copied()
+                                .unwrap_or(0),
+                        );
+                        let clip_idx = intern_glyph_clip(&mut out.glyph_clips, quad, tid);
                         out.glyph_instances
                             .push(cell_graphics::GlyphInstanceCompact::from_quad(quad, clip_idx));
                     }
@@ -467,9 +542,16 @@ fn append_compiled_ui_mesh(
                 let src_start = draw.start as usize;
                 let src_end = (draw.start + draw.count) as usize;
                 if let Some(slice) = mesh.surfaces.get(src_start..src_end) {
-                    for entry in slice {
+                    for (local_i, entry) in slice.iter().enumerate() {
+                        let tid = remap_transform(
+                            mesh.surface_transform_ids
+                                .get(src_start + local_i)
+                                .copied()
+                                .unwrap_or(0),
+                        );
                         out.surface_instances.push(entry.instance);
                         out.surface_clips.push(entry.clip_rect);
+                        out.surface_transform_ids.push(tid);
                     }
                 }
                 let s_end = out.surface_instances.len() as u32;
@@ -590,11 +672,13 @@ fn append_compiled_ui_mesh(
 fn intern_glyph_clip(
     clips: &mut Vec<cell_graphics::GlyphClipRect>,
     quad: &cell_graphics::GlyphQuad,
+    transform_id: u32,
 ) -> u16 {
-    let rect = cell_graphics::GlyphClipRect::new(
+    let rect = cell_graphics::GlyphClipRect::with_transform(
         [quad.clip_min.x, quad.clip_min.y],
         [quad.clip_max.x, quad.clip_max.y],
         quad.clip_radius,
+        transform_id,
     );
     if let Some(last) = clips.last()
         && last.bit_eq(&rect)
@@ -809,7 +893,7 @@ fn try_extract_opaque_solid_quad(
     let mut uniq = [usize::MAX; 4];
     let mut uniq_len = 0usize;
     for &vi in &idx {
-        if vi >= vertices.len() {
+        if vi >= vertices.len() || vertices[vi].transform_id != 0 {
             return None;
         }
         if !uniq[..uniq_len].contains(&vi) {
@@ -1107,43 +1191,42 @@ fn try_extract_opaque_surface_inscribed_quad(
 }
 
 pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
-    struct OpaqueQuadRecord {
-        order: u32,
-        min: [f32; 2],
-        max: [f32; 2],
-        color: [f32; 4],
-        src_index_pos: Option<u32>,
-        src_surface_idx: Option<u32>,
-    }
+    let mut scratch = std::mem::take(&mut out.early_z_scratch);
+    scratch.clear();
 
-    let mut fallback_steps: Vec<CompiledPainterStep> = Vec::new();
     let steps: &[CompiledPainterStep] = if out.painter_steps.is_empty()
         && (!out.indices.is_empty() || !out.glyph_instances.is_empty())
     {
         if !out.indices.is_empty() {
-            fallback_steps.push(CompiledPainterStep::Geometry {
+            scratch.fallback_steps.push(CompiledPainterStep::Geometry {
                 start: 0,
                 end: out.indices.len() as u32,
             });
         }
         if !out.glyph_instances.is_empty() {
-            fallback_steps.push(CompiledPainterStep::Glyph {
+            scratch.fallback_steps.push(CompiledPainterStep::Glyph {
                 start: 0,
                 end: out.glyph_instances.len() as u32,
             });
         }
-        &fallback_steps
+        &scratch.fallback_steps
     } else {
         &out.painter_steps
     };
 
-    let mut opaque_records: Vec<OpaqueQuadRecord> = Vec::new();
-    let mut opaque_solid_depths: Vec<(u32, u32)> = Vec::new();
-    let mut tri_orders: Vec<(u32, u32, u32, u32)> = Vec::new();
-    let mut surface_orders: Vec<u32> = vec![0; out.surface_instances.len()];
-    let mut border_beam_orders: Vec<u32> = vec![0; out.border_beam_instances.len()];
-    let mut glyph_orders: Vec<u32> = vec![0; out.glyph_instances.len()];
-    let mut transparent_steps: Vec<CompiledPainterStep> = Vec::with_capacity(steps.len());
+    let opaque_records = &mut scratch.opaque_records;
+    let opaque_solid_depths = &mut scratch.opaque_solid_depths;
+    let tri_orders = &mut scratch.tri_orders;
+    let surface_orders = &mut scratch.surface_orders;
+    surface_orders.resize(out.surface_instances.len(), 0);
+    let border_beam_orders = &mut scratch.border_beam_orders;
+    border_beam_orders.resize(out.border_beam_instances.len(), 0);
+    let glyph_orders = &mut scratch.glyph_orders;
+    glyph_orders.resize(out.glyph_instances.len(), 0);
+
+    let mut transparent_steps = std::mem::take(&mut out.transparent_painter_steps);
+    transparent_steps.clear();
+    transparent_steps.reserve(steps.len());
     let mut next_order: u32 = 0;
     let mut fully_clipped_opaque: u32 = 0;
 
@@ -1323,7 +1406,7 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
 
     out.transparent_indices.clear();
     out.transparent_indices.reserve(tri_orders.len() * 3);
-    for (i0, i1, i2, order) in tri_orders {
+    for &(i0, i1, i2, order) in tri_orders.iter() {
         let z = order_to_depth(order, total_orders);
         for &vi in &[i0 as usize, i1 as usize, i2 as usize] {
             if let Some(v) = out.vertices.get_mut(vi) {
@@ -1337,26 +1420,26 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
 
     out.surface_depths.clear();
     out.surface_depths.reserve(surface_orders.len());
-    for order in surface_orders {
+    for &order in surface_orders.iter() {
         out.surface_depths.push(order_to_depth(order, total_orders));
     }
 
     out.border_beam_depths.clear();
     out.border_beam_depths.reserve(border_beam_orders.len());
-    for order in border_beam_orders {
+    for &order in border_beam_orders.iter() {
         out.border_beam_depths.push(order_to_depth(order, total_orders));
     }
 
     out.glyph_depths.clear();
     out.glyph_depths.reserve(glyph_orders.len());
-    for order in glyph_orders {
+    for &order in glyph_orders.iter() {
         out.glyph_depths.push(order_to_depth(order, total_orders));
     }
 
     // Also stamp exact depth on vertices of culled opaque solid quads so segmented
     // `main_rt` passes drawing `out.indices[start..end]` under `CompareFunction::LessEqual`
     // never leave them at default `depth = 0.0`.
-    for (cursor, order) in opaque_solid_depths {
+    for &(cursor, order) in opaque_solid_depths.iter() {
         let z = order_to_depth(order, total_orders);
         let c = cursor as usize;
         if let Some(slice) = out.indices.get(c..c + 6) {
@@ -1368,13 +1451,14 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
         }
     }
 
-    opaque_records.sort_by(|a, b| b.order.cmp(&a.order));
+    // `opaque_records` is pushed in strictly monotonic ascending `order`, so iterating in
+    // reverse yields exact front-to-back order in O(K) without an O(K log K) sort.
     out.opaque_vertices.clear();
     out.opaque_indices.clear();
     out.effect_segments.clear();
     out.opaque_vertices.reserve(opaque_records.len() * 4);
     out.opaque_indices.reserve(opaque_records.len() * 6);
-    for rec in &opaque_records {
+    for rec in opaque_records.iter().rev() {
         let z = order_to_depth(rec.order, total_orders);
         let mk = |pos: [f32; 2]| GpuVertex {
             position: pos,
@@ -1386,6 +1470,7 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
             data: [0.0; 4],
             clip_radius: 0.0,
             depth: z,
+            transform_id: 0,
         };
         out.opaque_vertices.push(mk([rec.min[0], rec.min[1]]));
         out.opaque_vertices.push(mk([rec.max[0], rec.min[1]]));
@@ -1431,8 +1516,8 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
             };
             let op_start = opaque_indices.len() as u32;
             if !seg_is_filter && (!seg_idx_ranges.is_empty() || !seg_surf_ranges.is_empty()) {
-                // `opaque_records` is already sorted front-to-back (descending `order`).
-                for (rec_idx, rec) in opaque_records.iter().enumerate() {
+                // `opaque_vertices` was populated in reverse `opaque_records` order (front-to-back).
+                for (rec_idx, rec) in opaque_records.iter().rev().enumerate() {
                     let belongs = match (rec.src_index_pos, rec.src_surface_idx) {
                         (Some(pos), _) => seg_idx_ranges
                             .iter()
@@ -1565,6 +1650,7 @@ pub(super) fn assign_early_z_depths_and_bucket(out: &mut CompiledUiMesh) {
         fully_clipped_opaque_quads: fully_clipped_opaque,
         gpu_early_z_active: false,
     };
+    out.early_z_scratch = scratch;
 }
 
 #[cfg(test)]

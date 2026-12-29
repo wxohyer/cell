@@ -23,9 +23,25 @@ var<storage, read> instances: array<SurfaceInstanceCompact>;
 @group(0) @binding(2)
 var<storage, read> clipRects: array<vec4<f32>>;
 
+struct UiTransformSlot {
+  offset: vec2<f32>,
+  scale: vec2<f32>,
+  origin: vec2<f32>,
+  flags: u32,
+  _pad: u32,
+};
+
 // Shared monotonic Early-Z depth per instance (`(0.0, 1.0)`, smaller = closer to camera).
 @group(0) @binding(3)
 var<storage, read> instanceDepths: array<f32>;
+
+// Shared GPU Transform-Only matrix slot table (slot 0 = identity).
+@group(0) @binding(4)
+var<storage, read> transforms: array<UiTransformSlot>;
+
+// Per-instance transform slot index.
+@group(0) @binding(5)
+var<storage, read> instanceTransformIds: array<u32>;
 
 struct SurfaceVsOutput {
   @builtin(position) clipPos: vec4<f32>,
@@ -84,9 +100,11 @@ fn vs_main(
   let focusPad = select(0.0, focusGeom.x + focusGeom.y + 12.0, focusCol.a > 0.01);
   let margin = max(max(shadowPad, glowPad), max(strokeOutPad, focusPad));
 
+  let xform = transforms[instanceTransformIds[instIdx]];
   let expandHalf = inst.rect.zw + vec2<f32>(margin, margin);
   let localPos = unit * expandHalf;
-  let screenPx = inst.rect.xy + globals.flags.zw + localPos;
+  let transformedCenter = (inst.rect.xy - xform.origin) * xform.scale + xform.origin + xform.offset;
+  let screenPx = transformedCenter + localPos * xform.scale + globals.flags.zw;
 
   let ndc = vec2<f32>(
     (screenPx.x / dims.x) * 2.0 - 1.0,
@@ -159,9 +177,22 @@ fn fs_main(inp: SurfaceVsOutput) -> @location(0) vec4<f32> {
   // `cRect` and `inst.rect` share the same untranslated logical UI coordinate space.
   let clipIdx = inst.radiiSquircleClip.w & 0xFFFFu;
   if (clipIdx > 0u) {
-    let cRect = clipRects[clipIdx];
-    let localScreenPx = inst.rect.xy + p;
-    if (localScreenPx.x < cRect.x || localScreenPx.y < cRect.y || localScreenPx.x > cRect.z || localScreenPx.y > cRect.w) {
+    let xform = transforms[instanceTransformIds[inp.instIdx]];
+    let rawClip = clipRects[clipIdx];
+    let transformClip = (xform.flags & 1u) != 0u;
+    let cMin = select(
+      rawClip.xy,
+      (rawClip.xy - xform.origin) * xform.scale + xform.origin + xform.offset,
+      transformClip,
+    );
+    let cMax = select(
+      rawClip.zw,
+      (rawClip.zw - xform.origin) * xform.scale + xform.origin + xform.offset,
+      transformClip,
+    );
+    let transformedCenter = (inst.rect.xy - xform.origin) * xform.scale + xform.origin + xform.offset;
+    let localScreenPx = transformedCenter + p * xform.scale;
+    if (localScreenPx.x < cMin.x || localScreenPx.y < cMin.y || localScreenPx.x > cMax.x || localScreenPx.y > cMax.y) {
       discard;
     }
   }

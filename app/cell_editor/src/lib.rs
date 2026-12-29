@@ -5,6 +5,10 @@
 static OBSERVED_ALLOCATOR: cell_perf::allocation::ObservedAllocator<std::alloc::System> =
     cell_perf::allocation::ObservedAllocator::new(std::alloc::System);
 
+#[cfg(all(not(target_arch = "wasm32"), not(feature = "allocation-observation")))]
+#[global_allocator]
+static GLOBAL_ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use asset_preview::asset_thumbnail;
 use blueprint_editor_frontend::blueprint_actions;
 use blueprint_editor_frontend::blueprint_messages;

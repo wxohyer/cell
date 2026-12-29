@@ -357,7 +357,7 @@ mod font_measurement_input_gate_tests {
             {
                 self.downs.set(self.downs.get() + 1);
                 if self.mutate_on_down {
-                    self.text = "B".into();
+                    self.text = "BC".into();
                     self.dirty = WidgetInvalidation::Paint;
                     ctx.request_paint();
                 }
@@ -475,7 +475,7 @@ mod font_measurement_input_gate_tests {
                 .downcast_ref::<GatePaintProbe>()
                 .unwrap()
                 .text,
-            "B"
+            "BC"
         );
         assert!(frame.actions.is_empty());
         assert!(frame.mesh.glyphs.is_empty());

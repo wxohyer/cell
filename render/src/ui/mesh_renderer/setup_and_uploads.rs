@@ -71,6 +71,18 @@ impl UiMeshRenderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(
+                            std::mem::size_of::<cell_graphics::UiTransformSlot>() as u64,
+                        ),
+                    },
+                    count: None,
+                },
             ],
         });
 
@@ -133,7 +145,7 @@ impl UiMeshRenderer {
             create_ui_pipelines(device, &shader, &pipeline_layout, format, pipeline_cache);
         let (pipeline_opaque_depth, pipeline_main_depth, pipeline_external_srgb_depth) =
             create_ui_depth_pipelines(device, &shader, &pipeline_layout, format, pipeline_cache);
-        let surface_pipeline =
+        let mut surface_pipeline =
             crate::ui::surface::SurfacePipeline::new_with_cache(device, format, pipeline_cache);
         let border_beam_pipeline =
             crate::ui::surface::BorderBeamPipeline::new_with_cache(device, format, pipeline_cache);
@@ -188,6 +200,15 @@ impl UiMeshRenderer {
         let effect_params_view =
             effect_params_texture.create_view(&TextureViewDescriptor::default());
 
+        const INITIAL_TRANSFORM_SLOTS: usize = 64;
+        let initial_transforms = vec![cell_graphics::UiTransformSlot::IDENTITY; INITIAL_TRANSFORM_SLOTS];
+        let transform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render.ui.transform_slots.storage"),
+            contents: bytemuck::cast_slice(&initial_transforms),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+        surface_pipeline.rebind_transform_buffer(device, &transform_buffer);
+
         let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render.ui.uniform.bindgroup"),
             layout: &uniform_layout,
@@ -199,6 +220,10 @@ impl UiMeshRenderer {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::TextureView(&effect_params_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: transform_buffer.as_entire_binding(),
                 },
             ],
         });
@@ -317,6 +342,8 @@ impl UiMeshRenderer {
             compile_scratch: CompiledUiMesh::default(),
             post_process: UiPostProcessStack::new(),
             mesh_content_revision: 0,
+            bundle_state_version: 0,
+            render_bundle_cache: std::sync::Mutex::new(UiRenderBundleCache::default()),
             draw_images: Vec::new(),
             vector_errors: Vec::new(),
             ui_shader: shader,
@@ -338,6 +365,9 @@ impl UiMeshRenderer {
             #[cfg(test)]
             debug_creations: (0, 0),
             uniform_buffer,
+            transform_buffer,
+            transform_slot_capacity: INITIAL_TRANSFORM_SLOTS,
+            transform_slots_cpu: vec![cell_graphics::UiTransformSlot::IDENTITY],
             uniform_bind_group,
             uniform_layout,
             effect_params_texture,
@@ -356,6 +386,7 @@ impl UiMeshRenderer {
             surface_instances: Vec::new(),
             surface_clips: Vec::new(),
             surface_depths: Vec::new(),
+            surface_transform_ids: Vec::new(),
             border_beam_pipeline,
             border_beam_instances: Vec::new(),
             border_beam_depths: Vec::new(),
@@ -523,6 +554,7 @@ impl UiMeshRenderer {
                 self.uploaded_images,
                 self.image_allocation,
             ) = old_images;
+            self.invalidate_render_bundle();
         }
         self.resource_error = result.as_ref().err().copied();
         result
@@ -742,6 +774,53 @@ impl UiMeshRenderer {
             .write_buffer(buffer, 0, bytemuck::bytes_of(&uniform));
     }
 
+    /// Zero-recompile fast path: updates a single GPU [`UiTransformSlot`] in place via
+    /// `queue.write_buffer` without recompiling `UiMesh`, re-uploading vertices/instances,
+    /// or invalidating the cached `wgpu::RenderBundle`.
+    ///
+    /// Slot `0` is permanently reserved as [`UiTransformSlot::IDENTITY`] and ignored.
+    /// Returns `true` when the slot was updated.
+    pub fn update_transform_slot(
+        &mut self,
+        ctx: &RenderContext,
+        slot_id: u32,
+        slot: cell_graphics::UiTransformSlot,
+    ) -> bool {
+        let idx = slot_id as usize;
+        if idx == 0 || idx >= self.transform_slot_capacity || !slot.is_valid() {
+            return false;
+        }
+        if idx >= self.transform_slots_cpu.len() {
+            self.transform_slots_cpu
+                .resize(idx + 1, cell_graphics::UiTransformSlot::IDENTITY);
+        }
+        if self.transform_slots_cpu[idx] == slot {
+            return true;
+        }
+        self.transform_slots_cpu[idx] = slot;
+        let byte_offset =
+            (idx * std::mem::size_of::<cell_graphics::UiTransformSlot>()) as wgpu::BufferAddress;
+        ctx.queue()
+            .write_buffer(&self.transform_buffer, byte_offset, bytemuck::bytes_of(&slot));
+        true
+    }
+
+    /// Batch version of [`Self::update_transform_slot`] for updating multiple scroll/drag slots
+    /// without mesh recompilation or `RenderBundle` invalidation.
+    pub fn update_transform_slots(
+        &mut self,
+        ctx: &RenderContext,
+        updates: &[(u32, cell_graphics::UiTransformSlot)],
+    ) -> usize {
+        let mut applied = 0usize;
+        for &(slot_id, slot) in updates {
+            if self.update_transform_slot(ctx, slot_id, slot) {
+                applied += 1;
+            }
+        }
+        applied
+    }
+
     pub fn update_font_atlas(&mut self, ctx: &RenderContext, atlas: &SharedFontAtlas) {
         if let Err(error) = self.try_update_font_atlas(ctx, atlas) {
             self.resource_error = Some(error);
@@ -798,6 +877,7 @@ impl UiMeshRenderer {
             self.glyph_view = self
                 .glyph_texture
                 .create_view(&TextureViewDescriptor::default());
+            self.invalidate_render_bundle();
             self.glyph_bind_group = ctx.device().create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("render.ui.glyph.bindgroup"),
                 layout: &self.glyph_layout,
@@ -912,6 +992,7 @@ impl UiMeshRenderer {
             self.image_view = self
                 .image_texture
                 .create_view(&TextureViewDescriptor::default());
+            self.invalidate_render_bundle();
             self.image_bind_group = ctx.device().create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("render.ui.image.bindgroup"),
                 layout: &self.image_layout,
@@ -1021,6 +1102,7 @@ impl UiMeshRenderer {
             self.num_vertices = 0;
             self.num_indices = 0;
             self.mesh_content_revision = self.mesh_content_revision.wrapping_add(1);
+            self.invalidate_render_bundle();
             self.primitive_ranges.clear();
             self.draw_ranges.clear();
             self.transparent_draw_ranges.clear();
@@ -1153,6 +1235,7 @@ impl UiMeshRenderer {
                         .all(|(old, new)| old.same_binding(new));
                 if !same_batches {
                     self.mesh_content_revision = self.mesh_content_revision.wrapping_add(1);
+            self.invalidate_render_bundle();
                 }
                 self.primitive_ranges.clone_from(&compiled.primitive_ranges);
                 self.effect_segments.clone_from(&compiled.effect_segments);
@@ -1177,6 +1260,7 @@ impl UiMeshRenderer {
             // candidate bytes and bindings already installed; that must never make a
             // previous baked projection look current.
             self.mesh_content_revision = self.mesh_content_revision.wrapping_add(1);
+            self.invalidate_render_bundle();
             // Pin the complete candidate before writes. Old buffers remain charged until replacement
             // and any earlier submission have both released them.
             for allocation in [
@@ -1236,12 +1320,17 @@ impl UiMeshRenderer {
                                 binding: 1,
                                 resource: wgpu::BindingResource::TextureView(&new_view),
                             },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: self.transform_buffer.as_entire_binding(),
+                            },
                         ],
                     });
                     pins.retain_resource(&new_alloc)?;
                     self.effect_params_texture = new_tex;
                     self.effect_params_view = new_view;
                     self.uniform_bind_group = new_bg;
+                    self.invalidate_render_bundle();
                     self.effect_params_size = (new_w, new_h);
                     self.effect_params_allocation = new_alloc;
                 }
@@ -1308,6 +1397,61 @@ impl UiMeshRenderer {
             self.surface_clips.extend_from_slice(&compiled.surface_clips);
             self.surface_depths.clear();
             self.surface_depths.extend_from_slice(&compiled.surface_depths);
+            self.surface_transform_ids.clear();
+            self.surface_transform_ids
+                .extend_from_slice(&compiled.surface_transform_ids);
+
+            self.transform_slots_cpu.clear();
+            if compiled.transform_slots.is_empty() {
+                self.transform_slots_cpu
+                    .push(cell_graphics::UiTransformSlot::IDENTITY);
+            } else {
+                self.transform_slots_cpu
+                    .extend_from_slice(&compiled.transform_slots);
+                self.transform_slots_cpu[0] = cell_graphics::UiTransformSlot::IDENTITY;
+            }
+            if self.transform_slots_cpu.len() > self.transform_slot_capacity {
+                let next_cap = self.transform_slots_cpu.len().next_power_of_two().max(64);
+                self.transform_buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("render.ui.transform_slots.storage"),
+                    size: (next_cap * std::mem::size_of::<cell_graphics::UiTransformSlot>()) as u64,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                self.transform_slot_capacity = next_cap;
+                self.uniform_bind_group =
+                    ctx.device().create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("render.ui.uniform.bindgroup"),
+                        layout: &self.uniform_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: self.uniform_buffer.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::TextureView(
+                                    &self.effect_params_view,
+                                ),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: self.transform_buffer.as_entire_binding(),
+                            },
+                        ],
+                    });
+                self.surface_pipeline
+                    .rebind_transform_buffer(ctx.device(), &self.transform_buffer);
+            }
+            if let Some(size) = wgpu::BufferSize::new(
+                (self.transform_slots_cpu.len()
+                    * std::mem::size_of::<cell_graphics::UiTransformSlot>()) as u64,
+            ) {
+                belt_guard
+                    .belt_mut()
+                    .write_buffer(&mut encoder, &self.transform_buffer, 0, size)
+                    .copy_from_slice(bytemuck::cast_slice(&self.transform_slots_cpu));
+            }
             self.border_beam_instances.clear();
             self.border_beam_instances
                 .extend_from_slice(&compiled.border_beam_instances);
@@ -1330,6 +1474,7 @@ impl UiMeshRenderer {
                 &self.surface_instances,
                 &self.surface_clips,
                 &self.surface_depths,
+                &self.surface_transform_ids,
             );
             let beam_upload_bytes = self.border_beam_pipeline.upload_instances_staged(
                 device,

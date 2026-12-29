@@ -655,6 +655,7 @@ impl Widget for Panel {
             return;
         }
         if !self.layout_dirty
+            && !crate::layout::layout_request_affects_subtree(self.id)
             && self.bounds.min == origin
             && self.bounds.size() == max_size
             && (max_size.x > 0.0 || max_size.y > 0.0)

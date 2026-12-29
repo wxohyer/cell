@@ -110,7 +110,8 @@ pub struct GlyphClipRect {
     pub min: [f32; 2],
     pub max: [f32; 2],
     pub radius: f32,
-    pub _pad: [f32; 3],
+    pub transform_id: u32,
+    pub _pad: [u32; 2],
 }
 
 const _: () = assert!(core::mem::size_of::<GlyphClipRect>() == 32);
@@ -119,11 +120,17 @@ const _: () = assert!(core::mem::align_of::<GlyphClipRect>() == 4);
 impl GlyphClipRect {
     #[inline]
     pub fn new(min: [f32; 2], max: [f32; 2], radius: f32) -> Self {
+        Self::with_transform(min, max, radius, 0)
+    }
+
+    #[inline]
+    pub fn with_transform(min: [f32; 2], max: [f32; 2], radius: f32, transform_id: u32) -> Self {
         Self {
             min,
             max,
             radius,
-            _pad: [0.0; 3],
+            transform_id,
+            _pad: [0; 2],
         }
     }
 
@@ -139,6 +146,7 @@ impl GlyphClipRect {
             && self.max[0].to_bits() == other.max[0].to_bits()
             && self.max[1].to_bits() == other.max[1].to_bits()
             && self.radius.to_bits() == other.radius.to_bits()
+            && self.transform_id == other.transform_id
     }
 }
 

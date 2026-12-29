@@ -52,6 +52,7 @@ impl UiMeshRenderer {
         );
         self.draw_ranges = draw_ranges;
         self.draw_images = draw_images;
+        self.invalidate_render_bundle();
         if !transparent_indices.is_empty() {
             let mut t_ranges = std::mem::take(&mut self.transparent_draw_ranges);
             let mut t_images = std::mem::take(&mut self.transparent_draw_images);
@@ -133,6 +134,7 @@ impl UiMeshRenderer {
     }
 
     pub fn external_images_mut(&mut self) -> &mut ExternalImageRegistry {
+        self.invalidate_render_bundle();
         &mut self.external_images
     }
 
@@ -142,6 +144,7 @@ impl UiMeshRenderer {
     }
 
     pub fn surface_targets_mut(&mut self) -> &mut UiTargetPool {
+        self.invalidate_render_bundle();
         &mut self.surface_targets
     }
 
@@ -149,6 +152,7 @@ impl UiMeshRenderer {
     pub fn external_images_and_surface_targets(
         &mut self,
     ) -> (&mut ExternalImageRegistry, &UiTargetPool) {
+        self.invalidate_render_bundle();
         (&mut self.external_images, &self.surface_targets)
     }
 

@@ -73,15 +73,19 @@ fn renderer_draw_text_layout_respects_edited_rects_and_streams_consistent_uvs() 
     let mut expected = UiMeshBuilder::new();
     let scale = atlas.scale_factor();
     let inv_scale = 1.0 / scale;
-    for (glyph, &(uv_min, uv_max)) in layout.glyphs.iter().zip(&pixels) {
-        let size = glyph.rect.max - glyph.rect.min;
-        let snapped = Vec2::new(
-            (glyph.rect.min.x * scale).round() * inv_scale,
-            (glyph.rect.min.y * scale).round() * inv_scale,
+    let snap = |rect: Rect| {
+        let size = rect.max - rect.min;
+        let min = Vec2::new(
+            (rect.min.x * scale).round() * inv_scale,
+            (rect.min.y * scale).round() * inv_scale,
         );
+        (min, min + size)
+    };
+    for (glyph, &(uv_min, uv_max)) in layout.glyphs.iter().zip(&pixels) {
+        let (min, max) = snap(glyph.rect);
         expected.add_glyph(GlyphQuad {
-            min: snapped,
-            max: snapped + size,
+            min,
+            max,
             uv_min,
             uv_max,
             color,
@@ -98,9 +102,10 @@ fn renderer_draw_text_layout_respects_edited_rects_and_streams_consistent_uvs() 
     let actual = renderer.into_mesh();
     let final_version = atlas.texture_version();
     for glyph in &later.glyphs {
+        let (min, max) = snap(glyph.rect);
         expected.add_glyph(GlyphQuad {
-            min: glyph.rect.min,
-            max: glyph.rect.max,
+            min,
+            max,
             uv_min: Vec2::new(
                 glyph.uv_min.x * final_version.dimensions.0 as f32,
                 glyph.uv_min.y * final_version.dimensions.1 as f32,

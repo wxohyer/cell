@@ -17,6 +17,7 @@ uuid = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 cell_icons = { workspace = true, features = ["builtin"] }
+mimalloc = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }

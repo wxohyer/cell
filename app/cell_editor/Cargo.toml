@@ -86,6 +86,7 @@ ui_editor_frontend = { path = "../../frontend/ui" }
 libc = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+mimalloc = { workspace = true }
 pollster = { workspace = true }
 cell_blueprint_function_wasm = { workspace = true, features = ["native-process-profiles"] }
 

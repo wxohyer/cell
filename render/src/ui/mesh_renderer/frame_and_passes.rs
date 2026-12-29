@@ -766,6 +766,14 @@ impl UiMeshRenderer {
             } else {
                 None
             };
+            let use_retained_composite =
+                grid.is_none() && self.retained_layer.is_active_for_frame();
+            let cached_main_bundle =
+                if self.debug_mode == UiDebugMode::Normal && !use_retained_composite {
+                    Some(self.get_or_record_main_bundle(early_z_view.is_some()))
+                } else {
+                    None
+                };
             let depth_stencil_attachment = early_z_view.map(|dview| {
                 wgpu::RenderPassDepthStencilAttachment {
                     view: dview,
@@ -799,8 +807,11 @@ impl UiMeshRenderer {
 
             match self.debug_mode {
                 UiDebugMode::Normal => {
-                    let mut draws = if grid.is_none() && self.retained_layer.is_active_for_frame() {
+                    let mut draws = if use_retained_composite {
                         self.draw_retained_composite(&mut pass)
+                    } else if let Some((bundle, bundle_work)) = &cached_main_bundle {
+                        pass.execute_bundles(std::iter::once(bundle.as_ref()));
+                        *bundle_work
                     } else if early_z_view.is_some() {
                         self.draw_main_early_z(&mut pass)
                     } else {
@@ -1345,20 +1356,90 @@ impl UiMeshRenderer {
         self.debug_mode
     }
 
+    #[inline]
+    pub(super) fn invalidate_render_bundle(&mut self) {
+        self.bundle_state_version = self.bundle_state_version.wrapping_add(1);
+        if let Ok(mut cache) = self.render_bundle_cache.lock() {
+            cache.entry = None;
+        }
+    }
+
+    /// Returns `(hits, misses)` for the cached main-pass `wgpu::RenderBundle`.
+    pub fn render_bundle_cache_stats(&self) -> (u64, u64) {
+        self.render_bundle_cache
+            .lock()
+            .map(|c| (c.hits, c.misses))
+            .unwrap_or((0, 0))
+    }
+
+    fn get_or_record_main_bundle(&self, early_z: bool) -> (Arc<wgpu::RenderBundle>, UiWindowWork) {
+        let key = UiRenderBundleKey {
+            state_version: self.bundle_state_version,
+            target_format: self.target_format,
+            early_z,
+        };
+        if let Ok(mut cache) = self.render_bundle_cache.lock() {
+            if let Some((bundle, work)) = cache
+                .entry
+                .as_ref()
+                .filter(|entry| entry.key == key)
+                .map(|entry| (Arc::clone(&entry.bundle), entry.work))
+            {
+                cache.hits = cache.hits.saturating_add(1);
+                return (bundle, work);
+            }
+        }
+        let device = self.scope.domain.device();
+        let color_formats = [Some(self.target_format)];
+        let depth_stencil = early_z.then_some(wgpu::RenderBundleDepthStencil {
+            format: TextureFormat::Depth24Plus,
+            depth_read_only: false,
+            stencil_read_only: false,
+        });
+        let mut bundle_encoder =
+            device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
+                label: Some("render.ui.main-bundle-encoder"),
+                color_formats: &color_formats,
+                depth_stencil,
+                sample_count: 1,
+                multiview: None,
+            });
+        let work = if early_z {
+            self.draw_main_early_z(&mut bundle_encoder)
+        } else {
+            self.draw_main(&mut bundle_encoder)
+        };
+        let bundle = Arc::new(bundle_encoder.finish(&wgpu::RenderBundleDescriptor {
+            label: Some("render.ui.main-bundle"),
+        }));
+        if let Ok(mut cache) = self.render_bundle_cache.lock() {
+            cache.misses = cache.misses.saturating_add(1);
+            cache.entry = Some(CachedUiRenderBundle {
+                key,
+                bundle: Arc::clone(&bundle),
+                work,
+            });
+        }
+        (bundle, work)
+    }
+
     /// Two-pass Early-Z UI execution:
     /// - Pass 1 (Opaque, front-to-back): `blend = None`, `CompareFunction::Less`, `depth_write = true`, zero-`discard` `fs_opaque_solid`.
     /// - Pass 2 (Transparent + Surface, back-to-front): `PREMULTIPLIED_ALPHA_BLENDING`, `CompareFunction::LessEqual`, `depth_write = false`.
-    fn draw_main_early_z<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) -> UiWindowWork {
+    fn draw_main_early_z<'a, P: wgpu::util::RenderEncoder<'a> + ?Sized>(
+        &'a self,
+        pass: &mut P,
+    ) -> UiWindowWork {
         let mut work = UiWindowWork::default();
 
         // Pass 1: Opaque solid quads (front-to-back, hardware Early-Z / TBDR HSR).
         if self.num_opaque_indices > 0 {
             if let (Some(ov), Some(oi)) = (&self.opaque_vertex_buffer, &self.opaque_index_buffer) {
                 pass.set_pipeline(&self.pipeline_opaque_depth);
-                pass.set_bind_group(0, &self.uniform_bind_group, &[]);
-                pass.set_bind_group(1, &self.glyph_bind_group, &[]);
-                pass.set_bind_group(2, &self.image_bind_group, &[]);
-                pass.set_vertex_buffer(0, ov.slice(..));
+                pass.set_bind_group(0, Some(&self.uniform_bind_group), &[]);
+                pass.set_bind_group(1, Some(&self.glyph_bind_group), &[]);
+                pass.set_bind_group(2, Some(&self.image_bind_group), &[]);
+                pass.set_vertex_buffer(0, Some(ov.slice(..)));
                 pass.set_index_buffer(oi.slice(..), IndexFormat::Uint32);
                 pass.draw_indexed(0..self.num_opaque_indices, 0, 0..1);
                 work.repaints += 1;
@@ -1375,9 +1456,9 @@ impl UiMeshRenderer {
                         if let (Some(vertex), Some(ti)) =
                             (&self.vertex_buffer, &self.transparent_index_buffer)
                         {
-                            pass.set_bind_group(0, &self.uniform_bind_group, &[]);
-                            pass.set_bind_group(1, &self.glyph_bind_group, &[]);
-                            pass.set_vertex_buffer(0, vertex.slice(..));
+                            pass.set_bind_group(0, Some(&self.uniform_bind_group), &[]);
+                            pass.set_bind_group(1, Some(&self.glyph_bind_group), &[]);
+                            pass.set_vertex_buffer(0, Some(vertex.slice(..)));
                             pass.set_index_buffer(ti.slice(..), IndexFormat::Uint32);
                             for (range, image) in self
                                 .transparent_draw_ranges
@@ -1408,7 +1489,7 @@ impl UiMeshRenderer {
                                 } else {
                                     &self.pipeline_main_depth
                                 });
-                                pass.set_bind_group(2, binding, &[]);
+                                pass.set_bind_group(2, Some(binding), &[]);
                                 pass.draw_indexed(lo..hi, 0, 0..1);
                                 if matches!(image, DrawImage::External(id) if self.surface_targets.get(*id).is_none())
                                 {
@@ -1422,20 +1503,21 @@ impl UiMeshRenderer {
                 }
                 mesh_compile::CompiledPainterStep::Surface { start, end } => {
                     if start < end {
-                        self.surface_pipeline.draw_range_with_depth(pass, start..end);
+                        self.surface_pipeline
+                            .encode_range_with_depth(pass, start..end);
                         work.repaints += 1;
                     }
                 }
                 mesh_compile::CompiledPainterStep::BorderBeam { start, end } => {
                     if start < end {
                         self.border_beam_pipeline
-                            .draw_range_with_depth(pass, start..end);
+                            .encode_range_with_depth(pass, start..end);
                         work.repaints += 1;
                     }
                 }
                 mesh_compile::CompiledPainterStep::Glyph { start, end } => {
                     if start < end {
-                        self.glyph_pipeline.draw_range_with_depth(
+                        self.glyph_pipeline.encode_range_with_depth(
                             pass,
                             &self.uniform_bind_group,
                             &self.glyph_bind_group,
@@ -1450,7 +1532,10 @@ impl UiMeshRenderer {
         work
     }
 
-    fn draw_main<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) -> UiWindowWork {
+    fn draw_main<'a, P: wgpu::util::RenderEncoder<'a> + ?Sized>(
+        &'a self,
+        pass: &mut P,
+    ) -> UiWindowWork {
         if self.surface_instances.is_empty()
             && self.border_beam_instances.is_empty()
             && self.glyph_instances.is_empty()
@@ -1467,15 +1552,15 @@ impl UiMeshRenderer {
                     work.live_draws += part.live_draws;
                 }
                 mesh_compile::CompiledPainterStep::Surface { start, end } => {
-                    self.surface_pipeline.draw_range(pass, start..end);
+                    self.surface_pipeline.encode_range(pass, start..end);
                     work.repaints += 1;
                 }
                 mesh_compile::CompiledPainterStep::BorderBeam { start, end } => {
-                    self.border_beam_pipeline.draw_range(pass, start..end);
+                    self.border_beam_pipeline.encode_range(pass, start..end);
                     work.repaints += 1;
                 }
                 mesh_compile::CompiledPainterStep::Glyph { start, end } => {
-                    self.glyph_pipeline.draw_range(
+                    self.glyph_pipeline.encode_range(
                         pass,
                         &self.uniform_bind_group,
                         &self.glyph_bind_group,
@@ -1488,9 +1573,9 @@ impl UiMeshRenderer {
         work
     }
 
-    fn draw_geometry_index_slice<'a>(
+    fn draw_geometry_index_slice<'a, P: wgpu::util::RenderEncoder<'a> + ?Sized>(
         &'a self,
-        pass: &mut wgpu::RenderPass<'a>,
+        pass: &mut P,
         start: u32,
         end: u32,
     ) -> UiWindowWork {
@@ -1500,10 +1585,10 @@ impl UiMeshRenderer {
         }
         if let (Some(vertex), Some(index)) = (&self.vertex_buffer, &self.index_buffer) {
             pass.set_pipeline(&self.pipeline_main);
-            pass.set_bind_group(0, &self.uniform_bind_group, &[]);
-            pass.set_bind_group(1, &self.glyph_bind_group, &[]);
-            pass.set_bind_group(2, &self.image_bind_group, &[]);
-            pass.set_vertex_buffer(0, vertex.slice(..));
+            pass.set_bind_group(0, Some(&self.uniform_bind_group), &[]);
+            pass.set_bind_group(1, Some(&self.glyph_bind_group), &[]);
+            pass.set_bind_group(2, Some(&self.image_bind_group), &[]);
+            pass.set_vertex_buffer(0, Some(vertex.slice(..)));
             pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
             for (range, image) in self.draw_ranges.iter().zip(&self.draw_images) {
                 let lo = range.start.max(start);
@@ -1529,7 +1614,7 @@ impl UiMeshRenderer {
                 } else {
                     &self.pipeline_main
                 });
-                pass.set_bind_group(2, binding, &[]);
+                pass.set_bind_group(2, Some(binding), &[]);
                 pass.draw_indexed(lo..hi, 0, 0..1);
                 if matches!(image, DrawImage::External(id) if self.surface_targets.get(*id).is_none())
                 {
@@ -1542,9 +1627,9 @@ impl UiMeshRenderer {
         work
     }
 
-    fn draw_main_range<'a>(
+    fn draw_main_range<'a, P: wgpu::util::RenderEncoder<'a> + ?Sized>(
         &'a self,
-        pass: &mut wgpu::RenderPass<'a>,
+        pass: &mut P,
         range_slice: Range<usize>,
     ) -> UiWindowWork {
         let mut work = UiWindowWork::default();
@@ -1553,10 +1638,10 @@ impl UiMeshRenderer {
         }
         if let (Some(vertex), Some(index)) = (&self.vertex_buffer, &self.index_buffer) {
             pass.set_pipeline(&self.pipeline_main);
-            pass.set_bind_group(0, &self.uniform_bind_group, &[]);
-            pass.set_bind_group(1, &self.glyph_bind_group, &[]);
-            pass.set_bind_group(2, &self.image_bind_group, &[]);
-            pass.set_vertex_buffer(0, vertex.slice(..));
+            pass.set_bind_group(0, Some(&self.uniform_bind_group), &[]);
+            pass.set_bind_group(1, Some(&self.glyph_bind_group), &[]);
+            pass.set_bind_group(2, Some(&self.image_bind_group), &[]);
+            pass.set_vertex_buffer(0, Some(vertex.slice(..)));
             pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
             for (range, image) in self.draw_ranges[range_slice.clone()]
                 .iter()
@@ -1582,7 +1667,7 @@ impl UiMeshRenderer {
                 } else {
                     &self.pipeline_main
                 });
-                pass.set_bind_group(2, binding, &[]);
+                pass.set_bind_group(2, Some(binding), &[]);
                 pass.draw_indexed(range.clone(), 0, 0..1);
                 if matches!(image, DrawImage::External(id) if self.surface_targets.get(*id).is_none())
                 {

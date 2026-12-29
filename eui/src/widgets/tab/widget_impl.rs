@@ -367,7 +367,7 @@ impl Widget for TabView {
             (content_max.y - content_min.y).max(0.0),
         );
 
-        for page in &mut self.pages {
+        if let Some(page) = self.active_page_mut() {
             page.content
                 .arrange(Rect::from_min_max(content_min, content_min + content_size));
         }

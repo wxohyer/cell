@@ -595,10 +595,11 @@ impl Widget for Panel {
 
         let can_cache = !self.layout_dirty
             && !crate::layout::layout_request_affects_subtree(self.id)
-            && !self
-                .children
-                .iter()
-                .any(|child| crate::widgets::widget::tree_invalidation(child.as_ref()).needs_layout());
+            && !crate::layout::descendant_needs_layout(self.id).unwrap_or_else(|| {
+                self.children.iter().any(|child| {
+                    crate::widgets::widget::tree_invalidation(child.as_ref()).needs_layout()
+                })
+            });
         if can_cache {
             let cache = self.measure_cache.borrow();
             for entry in cache.iter().flatten() {
@@ -650,10 +651,11 @@ impl Widget for Panel {
             && self.bounds.size() == max_size
             && (max_size.x > 0.0 || max_size.y > 0.0)
             && !crate::layout::layout_request_affects_subtree(self.id)
-            && !self
-                .children
-                .iter()
-                .any(|child| crate::widgets::widget::tree_invalidation(child.as_ref()).needs_layout())
+            && !crate::layout::descendant_needs_layout(self.id).unwrap_or_else(|| {
+                self.children.iter().any(|child| {
+                    crate::widgets::widget::tree_invalidation(child.as_ref()).needs_layout()
+                })
+            })
         {
             return;
         }
@@ -965,11 +967,12 @@ impl Widget for Panel {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
-        if self.layout_dirty
-            || self
-                .children
-                .iter()
-                .any(|child| crate::widgets::widget::tree_invalidation(child.as_ref()).needs_layout())
+        let has_cached_measure = self.measure_cache.borrow().iter().any(Option::is_some);
+        if has_cached_measure
+            && (self.layout_dirty
+                || self.children.iter().any(|child| {
+                    crate::widgets::widget::tree_invalidation(child.as_ref()).needs_layout()
+                }))
         {
             *self.measure_cache.borrow_mut() = [None, None];
         }

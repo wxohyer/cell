@@ -218,8 +218,8 @@ impl LinearPanel {
     pub(crate) fn add_child(&mut self, widget: WidgetRef) -> WidgetId {
         self.sync_slots();
         let id = widget.id();
-        // 旧节点 ID 重复时无法唯一定位父容器拥有的 Slot。
-        if self.children.iter().any(|child| child.id() == id) {
+        // 旧节点 ID 重复时无法唯一定位父容器拥有的 Slot；O(1) 哈希移除避免 O(N) 扫描。
+        if !self.slots.is_empty() {
             self.slots.remove(&id);
         }
         self.children.push(widget);
@@ -544,16 +544,22 @@ impl LinearPanel {
         self.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY)))
     }
 
+    fn any_descendant_needs_layout(&self) -> bool {
+        if let Some(dirty) = crate::layout::descendant_needs_layout(self.id) {
+            return dirty;
+        }
+        self.children
+            .iter()
+            .any(|child| crate::widgets::widget::tree_invalidation(child.as_ref()).needs_layout())
+    }
+
     /// 按已知轴和测量限制规划线性项；仅已解析父内容尺寸可解百分比。
     pub(crate) fn measure_with(&self, input: MeasureInput) -> Vec2 {
         let can_cache = !self.dirty
             && !self.membership_dirty
             && self.last_error.is_none()
             && !crate::layout::layout_request_affects_subtree(self.id)
-            && !self
-                .children
-                .iter()
-                .any(|child| crate::widgets::widget::tree_invalidation(child.as_ref()).needs_layout());
+            && !self.any_descendant_needs_layout();
         if can_cache {
             let cache = self.measure_cache.borrow();
             for entry in cache.iter().flatten() {
@@ -835,10 +841,7 @@ impl LinearPanel {
             && self.bounds == rect
             && (rect.width() > 0.0 || rect.height() > 0.0)
             && !crate::layout::layout_request_affects_subtree(self.id)
-            && !self
-                .children
-                .iter()
-                .any(|child| crate::widgets::widget::tree_invalidation(child.as_ref()).needs_layout())
+            && !self.any_descendant_needs_layout()
         {
             return Ok(());
         }
@@ -1100,12 +1103,13 @@ impl LinearPanel {
 
     /// 清理本容器与子节点失效状态，布局/绘制时序由 Scene 统一驱动。
     pub(crate) fn mark_clean(&mut self) {
-        if self.dirty
-            || self.membership_dirty
-            || self
-                .children
-                .iter()
-                .any(|child| crate::widgets::widget::tree_invalidation(child.as_ref()).needs_layout())
+        let has_cached_measure = self.measure_cache.borrow().iter().any(Option::is_some);
+        if has_cached_measure
+            && (self.dirty
+                || self.membership_dirty
+                || self.children.iter().any(|child| {
+                    crate::widgets::widget::tree_invalidation(child.as_ref()).needs_layout()
+                }))
         {
             *self.measure_cache.borrow_mut() = [None, None];
         }

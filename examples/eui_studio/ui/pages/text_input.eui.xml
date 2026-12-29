@@ -138,7 +138,7 @@
                 <Label class="demo-card-desc" text="开启 multiline=&quot;true&quot; 即可作为备注、描述或脚本代码编辑区。"/>
               </VBox>
               <VBox class="demo-stage">
-                <TextInput class="input-demo-multi" multiline="true" show-count="true" max-length="160" bind="demo.input.notes" placeholder="输入多行说明文本..."/>
+                <TextInput id="demo-text-input-multiline" class="input-demo-multi" multiline="true" show-count="true" max-length="160" bind="demo.input.notes" placeholder="输入多行说明文本..."/>
               </VBox>
               <HBox class="demo-footer">
                 <Label class="muted-text" text="支持方向键跨行移动与复制粘贴"/>

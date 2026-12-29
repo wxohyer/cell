@@ -403,10 +403,24 @@ impl UiScene {
                 &mut scratch,
             );
 
+            // 连续捕获拖拽的 PointerMove 事务：若下一条事务仍是按住状态的 PointerMove，
+            // 且没有捕获释放、焦点变化或结构脏标记，将布局与索引重建合并到本帧最后一条移动事件，
+            // 避免单帧内多个 pointermove 触发 N 次全树重排。
+            let defer_captured_move_layout = scratch.post_interaction_layout
+                && transaction.pointer_move
+                && !self.widget_index_dirty
+                && scratch.pointer_capture_request.is_none()
+                && self.pointer_router.capture.is_some()
+                && self.focus.current() == announced_focus
+                && inputs.get(transaction_index + 1).is_some_and(|next| {
+                    next.pointer_move
+                        && next.input.pointer.is_some_and(|pointer| pointer.pressed)
+                });
+
             // 下一事件之前提交它会读取的交互几何和作用域，
             // 不推进动画时钟，也不生成中间网格。
             let transaction_layout_started = Instant::now();
-            if scratch.post_interaction_layout {
+            if scratch.post_interaction_layout && !defer_captured_move_layout {
                 let font = self.resources.font.clone();
                 crate::widgets::widget::with_font_measurement_context(&font, || {
                     self.arrange_root_for(size, &scratch.layout_request_owners);
@@ -417,9 +431,10 @@ impl UiScene {
                 transaction_layout_passes += 1;
                 self.dirty = true;
             }
-            if scratch.post_interaction_layout
-                || self.widget_index_dirty
-                || scratch.event_paint_requested
+            if !defer_captured_move_layout
+                && (scratch.post_interaction_layout
+                    || self.widget_index_dirty
+                    || scratch.event_paint_requested)
             {
                 // 滚动和弹层状态变化可能只使绘制失效；
                 // 下一次输入前仍须落定它们在源坐标中的视口。
@@ -455,7 +470,9 @@ impl UiScene {
             }
             scratch.focused_widget = settled;
             scratch.focus_visible = self.is_focus_visible();
-            scratch.post_interaction_layout = false;
+            if !defer_captured_move_layout {
+                scratch.post_interaction_layout = false;
+            }
             scratch.bounded_semantics_edges = None;
             layout_elapsed += transaction_layout_started.elapsed();
             pending_paint_requested |= scratch.event_paint_requested;

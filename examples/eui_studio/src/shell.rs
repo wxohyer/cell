@@ -3061,16 +3061,49 @@ impl EuiApplication for EuiStudio {
                         big.push_str(unit);
                     }
                     big.truncate(target_len);
+                    // Remove demo max-length cap during perf benchmark so the full payload loads.
+                    if let Some(id) = self.declarative.output().id("demo-text-input-multiline") {
+                        self.declarative
+                            .runtime_mut()
+                            .scene_mut()
+                            .with_widget_mut(id, |w| {
+                                if let Some(ti) = w.as_any_mut().downcast_mut::<eui::TextInput>() {
+                                    ti.set_max_length(None);
+                                }
+                            });
+                    }
                     self.declarative
                         .view_model_mut()
                         .insert("demo.input.notes".into(), UiValue::Text(big));
                     self.declarative.apply_bindings();
                 }
+                // Scroll the multiline TextInput into the visible viewport during Warmup.
+                if phase == eui_winit::PerfPhase::Warmup && phase_frame >= 2 && phase_frame < 24 {
+                    let needs_scroll = self
+                        .widget_screen_bounds("demo-text-input-multiline")
+                        .is_some_and(|r| r.max.y > logical_size.y - 40.0 || r.min.y < 80.0);
+                    if needs_scroll {
+                        let mid = Vec2::new(logical_size.x * 0.5, logical_size.y * 0.5);
+                        events.push(eui_winit::PerfAutoplayEvent::cursor_move(mid));
+                        events.push(eui_winit::PerfAutoplayEvent::scroll(-120.0));
+                    }
+                }
                 if phase == eui_winit::PerfPhase::Sample {
-                    let start = Vec2::new(logical_size.x * 0.34, 420.0);
+                    let rect = self.widget_screen_bounds("demo-text-input-multiline");
+                    let (start, span_x, span_y) = if let Some(r) = rect {
+                        let pad_x = 12.0_f32.min(r.width() * 0.1);
+                        let pad_y = 12.0_f32.min(r.height() * 0.15);
+                        (
+                            Vec2::new(r.min.x + pad_x, r.min.y + pad_y),
+                            (r.width() - pad_x * 2.0).max(40.0),
+                            (r.height() - pad_y * 2.0).max(30.0),
+                        )
+                    } else {
+                        (Vec2::new(logical_size.x * 0.34, 420.0), 260.0, 90.0)
+                    };
                     let t = phase_frame as f32 / 120.0;
-                    let dx = (t * std::f32::consts::TAU * 2.0).sin().abs() * 260.0;
-                    let dy = t * 90.0;
+                    let dx = (t * std::f32::consts::TAU * 2.0).sin().abs() * span_x;
+                    let dy = t * span_y;
                     let pos = Vec2::new(start.x + dx, start.y + dy);
                     if phase_frame == 0 {
                         events.push(eui_winit::PerfAutoplayEvent::cursor_move(start));

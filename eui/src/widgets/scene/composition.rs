@@ -341,12 +341,17 @@ impl UiScene {
             self.surfaces.block_reuse(before_layout);
         }
         let rect = Rect::from_min_max(Vec2::ZERO, size);
+        let dirty_subtrees = crate::layout::collect_subtree_layout_dirty(self.root.as_ref());
         crate::layout::with_layout_request_paths(paths, || {
-            crate::layout::linear::with_linear_layout_plans(|| match self.root.layout_support() {
-                crate::layout::LayoutSupport::Slot if self.root_slot_layout => {
-                    self.root.arrange_in_slot(rect)
-                }
-                _ => self.root.arrange(rect),
+            crate::layout::with_subtree_layout_dirty(dirty_subtrees, || {
+                crate::layout::linear::with_linear_layout_plans(|| {
+                    match self.root.layout_support() {
+                        crate::layout::LayoutSupport::Slot if self.root_slot_layout => {
+                            self.root.arrange_in_slot(rect)
+                        }
+                        _ => self.root.arrange(rect),
+                    }
+                });
             });
         });
     }
@@ -732,6 +737,54 @@ impl UiScene {
             self.cached_base_mesh = Arc::new(base_mesh);
         }
 
+        let rebased_or_rebuilt = |cached_base_mesh: &mut SharedUiMesh,
+                                  cached_base_checkpoint: &mut Option<cell_graphics::UiMeshCheckpoint>,
+                                  surfaces: &mut crate::surface::UiSurfaces,
+                                  font: &mut crate::FontAtlas,
+                                  images: &_,
+                                  font_version: crate::texture_state::TextureVersion,
+                                  image_version: Option<crate::texture_state::TextureVersion>|
+         -> bool {
+            if crate::renderer::mesh_sampling_current(cached_base_mesh, font_version, image_version) {
+                return false;
+            }
+            if crate::renderer::rebase_mesh(
+                Arc::make_mut(cached_base_mesh),
+                font_version,
+                image_version,
+            )
+            .is_ok()
+            {
+                return true;
+            }
+            // Mid-frame LRU glyph eviction can advance `content_epoch` while reusing
+            // `cached_base_mesh`. Rebuild the base layer cleanly against the latest
+            // font atlas epoch instead of panicking.
+            let mut renderer = Renderer::new(font, Some(images));
+            renderer.set_icons(&self.resources.icon.prepared);
+            renderer.set_paint_resource_revision(self.resources.paint_resource_revision);
+            renderer.set_portal_owners(portal_owners.iter().copied());
+            let viewport_clipped = self.last_size.is_some();
+            if let Some(size) = self.last_size {
+                let viewport = Rect::from_min_max(Vec2::ZERO, size);
+                renderer.push_clip(viewport);
+                let root_export = surfaces
+                    .local_registration(self.root.id())
+                    .filter(|registration| registration.exported)
+                    .map(|registration| registration.owner);
+                renderer.set_surfaces(surfaces, viewport, surface_dpr, root_export);
+            }
+            renderer.render_widget(self.root.as_ref());
+            if viewport_clipped {
+                renderer.pop_clip();
+            }
+            let (rebuilt_base, export_mesh) = renderer.into_surface_meshes();
+            surfaces.set_root_export_base(export_mesh);
+            *cached_base_checkpoint = Some(rebuilt_base.checkpoint());
+            *cached_base_mesh = Arc::new(rebuilt_base);
+            true
+        };
+
         let mut exported_overlays = None;
         if !self.overlays.entries().is_empty() {
             let mut renderer = Renderer::new(&mut font, Some(&*images));
@@ -751,21 +804,15 @@ impl UiScene {
             let overlay_mesh = renderer.into_mesh();
             let font_version = font.texture_version();
             let image_version = Some(images.texture_version());
-            let rebased_base = if !crate::renderer::mesh_sampling_current(
-                &self.cached_base_mesh,
+            let rebased_base = rebased_or_rebuilt(
+                &mut self.cached_base_mesh,
+                &mut self.cached_base_checkpoint,
+                &mut self.surfaces,
+                &mut font,
+                &*images,
                 font_version,
                 image_version,
-            ) {
-                crate::renderer::rebase_mesh(
-                    Arc::make_mut(&mut self.cached_base_mesh),
-                    font_version,
-                    image_version,
-                )
-                .expect("base mesh was validated before composition");
-                true
-            } else {
-                false
-            };
+            );
             if overlay_mesh.is_empty() && overlay_mesh.post_process.effects.is_empty() {
                 self.cached_overlay_mesh = None;
                 self.cached_mesh = Arc::clone(&self.cached_base_mesh);
@@ -800,18 +847,15 @@ impl UiScene {
         } else {
             let font_version = font.texture_version();
             let image_version = Some(images.texture_version());
-            if !crate::renderer::mesh_sampling_current(
-                &self.cached_base_mesh,
+            let _ = rebased_or_rebuilt(
+                &mut self.cached_base_mesh,
+                &mut self.cached_base_checkpoint,
+                &mut self.surfaces,
+                &mut font,
+                &*images,
                 font_version,
                 image_version,
-            ) {
-                crate::renderer::rebase_mesh(
-                    Arc::make_mut(&mut self.cached_base_mesh),
-                    font_version,
-                    image_version,
-                )
-                .expect("base mesh was validated before composition");
-            }
+            );
             self.cached_overlay_mesh = None;
             self.cached_mesh = Arc::clone(&self.cached_base_mesh);
         }

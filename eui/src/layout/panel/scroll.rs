@@ -18,20 +18,33 @@ pub(crate) const SCROLL_TRANSFORM_OVERSCAN: f32 = 128.0;
 /// 以保证触边拖拽与回弹全程兼容 GPU Transform-Only 零重编快路径。
 pub(crate) const SCROLL_OVERSCROLL_MAX_PX: f32 = 64.0;
 
-/// 连续滚轮/触控板触边后启动弹簧回弹前的短暂停留时间（秒）。
-const SCROLL_OVERSCROLL_HOLD_SECONDS: f32 = 0.06;
+/// 双曲渐近橡皮筋阻力尺度（逻辑像素）：越大拉动越沉、过渡越柔和。
+const SCROLL_OVERSCROLL_RESISTANCE_SCALE: f32 = 120.0;
 
-/// 滚动触边时的基础橡皮筋阻尼系数（随逼近上限渐近衰减）。
-const SCROLL_OVERSCROLL_RESISTANCE: f32 = 0.55;
+/// 原始过冲累积量上限（逻辑像素），保持平滑渐近且避免反函数除零。
+const SCROLL_OVERSCROLL_RAW_MAX: f32 = 2400.0;
+
+/// 连续滚轮/触控板触边后启动弹簧回弹前的停留时间（秒）。
+/// 足够跨越离散滚轮刻度与触控板脉冲间隙，避免触边持续下拉时来回抽动抖动。
+const SCROLL_OVERSCROLL_HOLD_SECONDS: f32 = 0.14;
+
+/// 拉动期间追踪双曲目标位移的临界阻尼弹簧（$\zeta \approx 1.00$，零过冲、顺滑跟随）。
+const SCROLL_OVERSCROLL_PULL_SPRING: animation::SpringSpec =
+    animation::SpringSpec::new(650.0, 51.0, 1.0);
 
 /// 零堆分配的双轴滚动触边橡皮筋/回弹状态，遵循 `MotionTheme` 三种预设：
 /// - `Tool`：临界阻尼平滑回弹，零过冲；
 /// - `Expressive`：欠阻尼弹性回弹，带温和过冲；
 /// - `Reduced`：零过冲硬钳制，立即休眠。
+///
+/// 拉动阶段采用「单调双曲目标 + 临界阻尼跟随弹簧」，并在每次同向触边输入时
+/// （包含饱和上限处）刷新保持计时器且不在输入当帧扣减，彻底消除尽头抽动/锯齿抖动。
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ScrollOverscrollState {
     springs: [animation::SpringState; 2],
+    raw_pull: [f32; 2],
     hold_timers: [f32; 2],
+    touched_this_frame: [bool; 2],
     active: bool,
 }
 
@@ -52,7 +65,9 @@ impl ScrollOverscrollState {
             || self.springs[0].value != 0.0
             || self.springs[1].value != 0.0
             || self.springs[0].velocity != 0.0
-            || self.springs[1].velocity != 0.0;
+            || self.springs[1].velocity != 0.0
+            || self.raw_pull[0] != 0.0
+            || self.raw_pull[1] != 0.0;
         *self = Self::default();
         changed
     }
@@ -60,9 +75,13 @@ impl ScrollOverscrollState {
     #[inline]
     pub(crate) fn clear_axis(&mut self, axis: ScrollAxis) -> bool {
         let idx = axis_index(axis);
-        let changed = self.springs[idx].value != 0.0 || self.springs[idx].velocity != 0.0;
+        let changed = self.springs[idx].value != 0.0
+            || self.springs[idx].velocity != 0.0
+            || self.raw_pull[idx] != 0.0;
         self.springs[idx].snap_to(0.0);
+        self.raw_pull[idx] = 0.0;
         self.hold_timers[idx] = 0.0;
+        self.touched_this_frame[idx] = false;
         self.refresh_active();
         changed
     }
@@ -77,21 +96,33 @@ impl ScrollOverscrollState {
                 continue;
             }
             let current = self.springs[idx].value;
-            if current.abs() <= f32::EPSILON {
+            let pulled = self.raw_pull[idx];
+            if current.abs() <= f32::EPSILON && pulled.abs() <= f32::EPSILON {
                 continue;
             }
-            if current * remaining[idx] < 0.0 {
+            let ref_sign = if current.abs() > f32::EPSILON {
+                current
+            } else {
+                pulled
+            };
+            if ref_sign * remaining[idx] < 0.0 {
                 let before = current;
                 if remaining[idx].abs() >= current.abs() {
                     remaining[idx] += current;
                     self.springs[idx].snap_to(0.0);
+                    self.raw_pull[idx] = 0.0;
                     self.hold_timers[idx] = 0.0;
+                    self.touched_this_frame[idx] = false;
                 } else {
-                    self.springs[idx].snap_to(current + remaining[idx]);
+                    let next_val = current + remaining[idx];
+                    self.springs[idx].snap_to(next_val);
+                    self.raw_pull[idx] = invert_rubber_band(next_val);
                     self.hold_timers[idx] = SCROLL_OVERSCROLL_HOLD_SECONDS;
+                    self.touched_this_frame[idx] = true;
                     remaining[idx] = 0.0;
                 }
-                changed |= (self.springs[idx].value - before).abs() > f32::EPSILON;
+                changed |=
+                    (self.springs[idx].value - before).abs() > f32::EPSILON || pulled != self.raw_pull[idx];
             }
         }
         if changed {
@@ -110,32 +141,46 @@ impl ScrollOverscrollState {
         if theme.scroll_bounce_spring().is_none() {
             return self.clear();
         }
-        let mut changed = false;
+        let mut any_applied = false;
         for idx in 0..2 {
             if !allowed[idx] || !delta[idx].is_finite() || delta[idx].abs() <= f32::EPSILON {
                 continue;
             }
-            let current = self.springs[idx].value;
-            let next = rubber_band_overscroll(current, delta[idx], SCROLL_OVERSCROLL_MAX_PX);
-            if (next - current).abs() > f32::EPSILON {
-                self.springs[idx].value = next;
-                self.springs[idx].velocity = 0.0;
-                self.hold_timers[idx] = SCROLL_OVERSCROLL_HOLD_SECONDS;
-                changed = true;
+            // 无论是否已逼近饱和上限，只要仍在向界外施压就刷新保持计时器，
+            // 防止在尽头处弹簧提前回抽再被下一帧拉回造成高频抖动。
+            let current_val = self.springs[idx].value;
+            let current_target = rubber_band_target(self.raw_pull[idx]);
+            if delta[idx] * current_val >= 0.0
+                && current_val.abs() > current_target.abs() + f32::EPSILON
+            {
+                // 空中接住正在回弹的弹簧：从当前位置反解起始累积量，保证绝对无跳变。
+                self.raw_pull[idx] = invert_rubber_band(current_val);
             }
+            if delta[idx] * self.springs[idx].velocity < 0.0 {
+                // 手指重新发力时立即抵消反向回弹速度，防止抓回瞬间仍被回弹惯性拉退。
+                self.springs[idx].velocity = 0.0;
+            }
+            if delta[idx] * self.raw_pull[idx] < 0.0 {
+                self.raw_pull[idx] = invert_rubber_band(current_val);
+            }
+            let next_raw = (self.raw_pull[idx] + delta[idx])
+                .clamp(-SCROLL_OVERSCROLL_RAW_MAX, SCROLL_OVERSCROLL_RAW_MAX);
+            let raw_changed = (next_raw - self.raw_pull[idx]).abs() > f32::EPSILON;
+            self.raw_pull[idx] = next_raw;
+            self.hold_timers[idx] = SCROLL_OVERSCROLL_HOLD_SECONDS;
+            self.touched_this_frame[idx] = true;
+            any_applied |= raw_changed;
         }
-        if changed {
-            self.refresh_active();
-        }
-        changed
+        self.refresh_active();
+        any_applied
     }
 
-    /// 推进触边回弹弹簧；仅在视觉偏移实际改变时返回 `true`，收敛后立即清零并休眠。
+    /// 推进触边橡皮筋跟随与回弹弹簧；仅在视觉偏移实际改变时返回 `true`，收敛后立即清零并休眠。
     pub(crate) fn step(&mut self, delta_seconds: f32, theme: crate::MotionTheme) -> bool {
         if !self.active {
             return false;
         }
-        let Some(spec) = theme.scroll_bounce_spring() else {
+        let Some(rebound_spec) = theme.scroll_bounce_spring() else {
             return self.clear();
         };
         let dt = if delta_seconds.is_finite() {
@@ -150,19 +195,33 @@ impl ScrollOverscrollState {
         let mut any_active = false;
         for idx in 0..2 {
             let before = self.springs[idx].value;
+            let touched = std::mem::take(&mut self.touched_this_frame[idx]);
             if self.hold_timers[idx] > 0.0 {
-                self.hold_timers[idx] = (self.hold_timers[idx] - dt).max(0.0);
-                any_active |=
-                    self.springs[idx].is_active(0.0) || self.hold_timers[idx] > f32::EPSILON;
+                if !touched {
+                    self.hold_timers[idx] = (self.hold_timers[idx] - dt).max(0.0);
+                }
+                let target = rubber_band_target(self.raw_pull[idx]);
+                let tracking =
+                    self.springs[idx].step(target, dt, SCROLL_OVERSCROLL_PULL_SPRING, false);
+                if self.hold_timers[idx] <= f32::EPSILON {
+                    // 保持期结束：清空拉动目标，下一帧起平滑衔接主题回弹弹簧并保留当前速度。
+                    self.raw_pull[idx] = 0.0;
+                    any_active |= self.springs[idx].is_active(0.0);
+                } else {
+                    any_active |= tracking || self.hold_timers[idx] > f32::EPSILON;
+                }
+                changed |= (self.springs[idx].value - before).abs() > f32::EPSILON;
                 continue;
             }
             if !self.springs[idx].is_active(0.0) {
                 self.springs[idx].snap_to(0.0);
+                self.raw_pull[idx] = 0.0;
                 continue;
             }
-            let still_active = self.springs[idx].step(0.0, dt, spec, false);
+            let still_active = self.springs[idx].step(0.0, dt, rebound_spec, false);
             if !still_active {
                 self.springs[idx].snap_to(0.0);
+                self.raw_pull[idx] = 0.0;
             } else {
                 any_active = true;
             }
@@ -174,7 +233,10 @@ impl ScrollOverscrollState {
 
     fn refresh_active(&mut self) {
         self.active = (0..2).any(|idx| {
-            self.springs[idx].is_active(0.0) || self.hold_timers[idx] > f32::EPSILON
+            self.springs[idx].is_active(0.0)
+                || self.raw_pull[idx].abs() > f32::EPSILON
+                || self.hold_timers[idx] > f32::EPSILON
+                || self.touched_this_frame[idx]
         });
     }
 }
@@ -188,17 +250,23 @@ fn axis_index(axis: ScrollAxis) -> usize {
 }
 
 #[inline]
-fn rubber_band_overscroll(current: f32, delta: f32, max_overscroll: f32) -> f32 {
-    if !current.is_finite() || !delta.is_finite() || max_overscroll <= f32::EPSILON {
+fn rubber_band_target(raw_pull: f32) -> f32 {
+    if !raw_pull.is_finite() || raw_pull.abs() <= f32::EPSILON {
         return 0.0;
     }
-    if current * delta >= 0.0 {
-        let ratio = (current.abs() / max_overscroll).clamp(0.0, 0.99);
-        let resistance = SCROLL_OVERSCROLL_RESISTANCE * (1.0 - ratio).max(0.08);
-        (current + delta * resistance).clamp(-max_overscroll, max_overscroll)
-    } else {
-        (current + delta).clamp(-max_overscroll, max_overscroll)
+    let mag = raw_pull.abs().min(SCROLL_OVERSCROLL_RAW_MAX);
+    let displaced = SCROLL_OVERSCROLL_MAX_PX * (mag / (mag + SCROLL_OVERSCROLL_RESISTANCE_SCALE));
+    raw_pull.signum() * displaced
+}
+
+#[inline]
+fn invert_rubber_band(offset: f32) -> f32 {
+    if !offset.is_finite() || offset.abs() <= f32::EPSILON {
+        return 0.0;
     }
+    let mag = offset.abs().min(SCROLL_OVERSCROLL_MAX_PX * 0.96);
+    let raw = (mag * SCROLL_OVERSCROLL_RESISTANCE_SCALE) / (SCROLL_OVERSCROLL_MAX_PX - mag);
+    offset.signum() * raw.min(SCROLL_OVERSCROLL_RAW_MAX)
 }
 
 /// 将滚动偏移按物理像素对齐（用于保证 CPU 命中与 GPU 槽位平移一致）。
@@ -850,19 +918,24 @@ mod tests {
     fn overscroll_tool_preset_settles_without_overshoot() {
         let mut overscroll = ScrollOverscrollState::default();
         let theme = crate::MotionTheme::tool();
-        assert!(overscroll.apply_overflow(Vec2::new(0.0, 48.0), [false, true], theme));
-        let peak = overscroll.offset().y;
-        assert!(peak > 0.0 && peak <= SCROLL_OVERSCROLL_MAX_PX);
+        assert!(overscroll.apply_overflow(Vec2::new(0.0, 60.0), [false, true], theme));
         assert!(overscroll.is_active());
 
-        let mut min_y = peak;
-        for _ in 0..80 {
+        let mut peak = 0.0_f32;
+        let mut min_after_peak = f32::INFINITY;
+        for _ in 0..100 {
             overscroll.step(1.0 / 60.0, theme);
-            min_y = min_y.min(overscroll.offset().y);
+            let y = overscroll.offset().y;
+            if y >= peak {
+                peak = y;
+            } else {
+                min_after_peak = min_after_peak.min(y);
+            }
         }
+        assert!(peak > 0.0 && peak <= SCROLL_OVERSCROLL_MAX_PX);
         assert!(
-            min_y >= 0.0,
-            "Tool preset must settle without overshoot, got min_y={min_y}"
+            min_after_peak >= 0.0,
+            "Tool preset must settle without overshoot, got min_after_peak={min_after_peak}"
         );
         assert_eq!(overscroll.offset(), Vec2::ZERO);
         assert!(!overscroll.is_active());
@@ -872,15 +945,17 @@ mod tests {
     fn overscroll_expressive_preset_rebounds_with_elastic_overshoot_and_settles() {
         let mut overscroll = ScrollOverscrollState::default();
         let theme = crate::MotionTheme::expressive();
-        assert!(overscroll.apply_overflow(Vec2::new(0.0, 60.0), [false, true], theme));
-        let peak = overscroll.offset().y;
-        assert!(peak > 0.0 && peak <= SCROLL_OVERSCROLL_MAX_PX);
+        assert!(overscroll.apply_overflow(Vec2::new(0.0, 90.0), [false, true], theme));
 
-        let mut min_y = peak;
-        for _ in 0..120 {
+        let mut peak = 0.0_f32;
+        let mut min_y = f32::INFINITY;
+        for _ in 0..140 {
             overscroll.step(1.0 / 60.0, theme);
-            min_y = min_y.min(overscroll.offset().y);
+            let y = overscroll.offset().y;
+            peak = peak.max(y);
+            min_y = min_y.min(y);
         }
+        assert!(peak > 0.0 && peak <= SCROLL_OVERSCROLL_MAX_PX);
         assert!(
             min_y < -0.5,
             "Expressive preset should show subtle elastic overshoot, got min_y={min_y}"
@@ -903,6 +978,7 @@ mod tests {
             [false, true],
             crate::MotionTheme::expressive()
         ));
+        overscroll.step(1.0 / 60.0, crate::MotionTheme::expressive());
         assert!(overscroll.is_active());
         assert!(overscroll.step(1.0 / 60.0, reduced));
         assert_eq!(overscroll.offset(), Vec2::ZERO);
@@ -913,8 +989,12 @@ mod tests {
     fn overscroll_unwind_opposing_consumes_bounce_before_scrolling() {
         let mut overscroll = ScrollOverscrollState::default();
         let theme = crate::MotionTheme::tool();
-        assert!(overscroll.apply_overflow(Vec2::new(0.0, 40.0), [false, true], theme));
+        assert!(overscroll.apply_overflow(Vec2::new(0.0, 120.0), [false, true], theme));
+        for _ in 0..10 {
+            overscroll.step(1.0 / 60.0, theme);
+        }
         let pulled = overscroll.offset().y;
+        assert!(pulled > 15.0);
         let (remaining, changed) =
             overscroll.unwind_opposing(Vec2::new(0.0, -10.0), [false, true]);
         assert!(changed);
@@ -927,5 +1007,56 @@ mod tests {
         assert_eq!(overscroll.offset().y, 0.0);
         assert!((remaining2.y + (50.0 - (pulled - 10.0))).abs() < 1.0e-3);
         assert!(!overscroll.is_active());
+    }
+
+    #[test]
+    fn overscroll_hard_pull_at_limit_is_strictly_monotonic_without_jitter() {
+        let mut overscroll = ScrollOverscrollState::default();
+        let theme = crate::MotionTheme::expressive();
+        let mut prev = 0.0_f32;
+        // Continuously push hard past the bottom edge, including reaching saturation
+        // and experiencing variable 16ms..100ms gaps between wheel ticks.
+        for frame in 0..90 {
+            if frame % 4 == 0 {
+                overscroll.apply_overflow(Vec2::new(0.0, 180.0), [false, true], theme);
+            }
+            overscroll.step(1.0 / 60.0, theme);
+            let cur = overscroll.offset().y;
+            assert!(
+                cur >= prev - 1.0e-4,
+                "overscroll must never yank backward while pulling hard: frame={frame}, prev={prev}, cur={cur}"
+            );
+            assert!(cur <= SCROLL_OVERSCROLL_MAX_PX);
+            prev = cur;
+        }
+        assert!(prev > 55.0, "hard pull should smoothly approach max asymptote");
+
+        // Releasing must settle cleanly to zero with zero lingering activity.
+        for _ in 0..160 {
+            overscroll.step(1.0 / 60.0, theme);
+        }
+        assert_eq!(overscroll.offset(), Vec2::ZERO);
+        assert!(!overscroll.is_active());
+    }
+
+    #[test]
+    fn overscroll_catching_rebound_mid_air_never_jumps_backward() {
+        let mut overscroll = ScrollOverscrollState::default();
+        let theme = crate::MotionTheme::tool();
+        overscroll.apply_overflow(Vec2::new(0.0, 240.0), [false, true], theme);
+        for _ in 0..20 {
+            overscroll.step(1.0 / 60.0, theme);
+        }
+        // Hold timer expired and spring is actively rebounding back toward 0.
+        let mid_rebound = overscroll.offset().y;
+        assert!(mid_rebound > 5.0);
+        // Catch it mid-air with a small downward pull.
+        overscroll.apply_overflow(Vec2::new(0.0, 20.0), [false, true], theme);
+        overscroll.step(1.0 / 60.0, theme);
+        assert!(
+            overscroll.offset().y >= mid_rebound - 1.0e-3,
+            "catching a rebounding spring must not jump backward: mid={mid_rebound}, after={}",
+            overscroll.offset().y
+        );
     }
 }

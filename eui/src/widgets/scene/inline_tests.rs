@@ -1329,7 +1329,8 @@ fn scene_overscroll_follows_motion_presets_and_settles_to_idle() {
         // Scroll past the bottom edge.
         let mut wheel = UiInput::default();
         wheel.pointer = pointer;
-        wheel.scroll_delta = Vec2::new(0.0, 60.0);
+        wheel.delta_seconds = 1.0 / 60.0;
+        wheel.scroll_delta = Vec2::new(0.0, 80.0);
         let _ = scene.update(vp, wheel);
 
         let (logical, visual) = scene
@@ -1352,7 +1353,7 @@ fn scene_overscroll_follows_motion_presets_and_settles_to_idle() {
 
         let mut min_visual = visual;
         let mut settled = false;
-        for _ in 0..140 {
+        for _ in 0..160 {
             let mut step = UiInput::default();
             step.pointer = pointer;
             step.delta_seconds = 1.0 / 60.0;

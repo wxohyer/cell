@@ -165,7 +165,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn step_perf_autoplay(&mut self) -> bool {
-        let Some((scenario, phase, phase_frame)) = crate::perf_trace::next_autoplay_step() else {
+        let Some((scenario, phase, phase_frame)) = crate::perf_trace::current_autoplay_step() else {
             return crate::perf_trace::autoplay_finished();
         };
         let events =

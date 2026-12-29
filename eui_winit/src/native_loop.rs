@@ -235,9 +235,12 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                     }
                     if scheduler.is_active() {
                         render_native_window(&mut state, &mut scheduler);
-                        if crate::perf_trace::autoplay_enabled()
-                            && !crate::perf_trace::autoplay_finished()
-                        {
+                        if crate::perf_trace::autoplay_enabled() {
+                            if crate::perf_trace::autoplay_finished() {
+                                crate::perf_trace::finish_and_write();
+                                target.exit();
+                                return;
+                            }
                             window.request_redraw();
                         }
                     } else {
@@ -763,24 +766,31 @@ fn render_native_window<U: EuiApplication>(
             scheduler.set_continuous_redraw(state.animations_active);
         }
         Err(HostRenderError::Font) => {
+            crate::perf_trace::record_skipped_frame("font_not_ready");
             scheduler.set_frame_policy(FramePolicy::Dirty);
             scheduler.set_continuous_redraw(false);
         }
-        Err(HostRenderError::SurfaceRepaint) => {}
+        Err(HostRenderError::SurfaceRepaint) => {
+            crate::perf_trace::record_skipped_frame("surface_repaint");
+        }
         Err(HostRenderError::Resources(error)) => {
+            crate::perf_trace::record_skipped_frame(format!("resources:{error}"));
             state.log_native_gpu_submission_error(error);
         }
-        Err(HostRenderError::Surface(error)) => match surface_error_action(&error) {
-            SurfaceErrorAction::Reconfigure => {
-                state.reconfigure_surface();
-                retry_occluded_surface(scheduler);
+        Err(HostRenderError::Surface(error)) => {
+            crate::perf_trace::record_skipped_frame(format!("surface:{error:?}"));
+            match surface_error_action(&error) {
+                SurfaceErrorAction::Reconfigure => {
+                    state.reconfigure_surface();
+                    retry_occluded_surface(scheduler);
+                }
+                SurfaceErrorAction::SkipFrame => {}
+                SurfaceErrorAction::PauseUntilVisible => retry_occluded_surface(scheduler),
+                SurfaceErrorAction::Report => {
+                    log::error!("render error: {error:?}");
+                }
             }
-            SurfaceErrorAction::SkipFrame => {}
-            SurfaceErrorAction::PauseUntilVisible => retry_occluded_surface(scheduler),
-            SurfaceErrorAction::Report => {
-                log::error!("render error: {error:?}");
-            }
-        },
+        }
     }
 }
 

@@ -421,6 +421,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             return Err(HostRenderError::Resources(error));
         }
         let encode_start = timestamp();
+        #[cfg(not(target_arch = "wasm32"))]
+        let perf_enc_t0 = crate::perf_trace::enabled().then(Instant::now);
         let context = &self.bootstrap.context;
         #[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
         let before_acquire = timestamp();
@@ -929,19 +931,20 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             resources: resource_budget.stats(),
         };
         #[cfg(not(target_arch = "wasm32"))]
-        if window_presented && crate::perf_trace::enabled() {
-            let enc_submit_ms = (after_submit - encode_start).max(0.0) * 1_000.0;
-            let enc_submit_ms = if enc_submit_ms > 0.0 {
-                enc_submit_ms
+        if crate::perf_trace::enabled() {
+            if window_presented {
+                let enc_submit_ms = perf_enc_t0
+                    .map(|t| t.elapsed().as_secs_f64() * 1_000.0)
+                    .unwrap_or_else(|| (after_submit - encode_start).max(0.0) * 1_000.0);
+                crate::perf_trace::record_presented_frame(
+                    stats.frame_interval_ms,
+                    stats.cpu_frame_ms,
+                    enc_submit_ms,
+                    &stats,
+                );
             } else {
-                stats.cpu_frame_ms
-            };
-            crate::perf_trace::record_presented_frame(
-                stats.frame_interval_ms,
-                stats.cpu_frame_ms,
-                enc_submit_ms,
-                &stats,
-            );
+                crate::perf_trace::record_skipped_frame("no_drawable_presented");
+            }
         }
         if window_presented && log::log_enabled!(target: "cell_ui_surface", log::Level::Debug) {
             log::debug!(target: "cell_ui_surface",

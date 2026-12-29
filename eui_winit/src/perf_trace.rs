@@ -182,6 +182,8 @@ pub struct PerfEnvInfo {
     pub gpu_timestamps: bool,
 }
 
+pub const MAX_CONSECUTIVE_SKIPS: u64 = 1800;
+
 #[derive(Clone, Debug, Default)]
 pub struct FrameSample {
     pub frame_interval_ms: f64,
@@ -219,6 +221,9 @@ struct PerfRecorder {
     phase_frame: usize,
     finished: bool,
     written: bool,
+    skipped_frames: u64,
+    consecutive_skips: u64,
+    last_skip_reason: String,
     pending_frame: FrameSample,
     buckets: Vec<ScenarioBucket>,
 }
@@ -233,6 +238,9 @@ impl Default for PerfRecorder {
             phase_frame: 0,
             finished: false,
             written: false,
+            skipped_frames: 0,
+            consecutive_skips: 0,
+            last_skip_reason: String::new(),
             pending_frame: FrameSample::default(),
             buckets: SCENARIOS
                 .iter()
@@ -290,6 +298,22 @@ pub fn record_ui_stage(
     });
 }
 
+pub fn record_skipped_frame(reason: impl Into<String>) {
+    let reason = reason.into();
+    with_recorder(|rec| {
+        rec.skipped_frames += 1;
+        rec.consecutive_skips += 1;
+        rec.last_skip_reason = reason;
+        if autoplay_enabled() && !rec.finished && rec.consecutive_skips >= MAX_CONSECUTIVE_SKIPS {
+            eprintln!(
+                "[EUI_PERF_TRACE] aborting autoplay after {} consecutive skipped frames (last reason: {})",
+                rec.consecutive_skips, rec.last_skip_reason
+            );
+            rec.finished = true;
+        }
+    });
+}
+
 pub fn record_presented_frame(
     frame_interval_ms: f64,
     cpu_frame_ms: f64,
@@ -297,6 +321,7 @@ pub fn record_presented_frame(
     stats: &crate::app::HostFrameStats,
 ) {
     with_recorder(|rec| {
+        rec.consecutive_skips = 0;
         if !rec.cold_start_recorded {
             rec.cold_start_recorded = true;
             if let Some(start) = START_INSTANT.get() {
@@ -323,11 +348,34 @@ pub fn record_presented_frame(
                 bucket.samples.push(s);
             }
         }
+
+        // Advance autoplay phase/scenario ONLY after a frame is genuinely presented.
+        if autoplay_enabled() && !rec.finished {
+            rec.phase_frame += 1;
+            let limit = match rec.phase {
+                PerfPhase::Warmup => WARMUP_FRAMES,
+                PerfPhase::Sample => SAMPLE_FRAMES,
+            };
+            if rec.phase_frame >= limit {
+                rec.phase_frame = 0;
+                match rec.phase {
+                    PerfPhase::Warmup => rec.phase = PerfPhase::Sample,
+                    PerfPhase::Sample => {
+                        rec.phase = PerfPhase::Warmup;
+                        rec.scenario_index += 1;
+                        if rec.scenario_index >= SCENARIOS.len() {
+                            rec.finished = true;
+                        }
+                    }
+                }
+            }
+        }
     });
 }
 
-/// Returns `(scenario_name, phase, phase_frame)` for the current autoplay step, or `None` if finished/disabled.
-pub fn next_autoplay_step() -> Option<(&'static str, PerfPhase, usize)> {
+/// Peeks `(scenario_name, phase, phase_frame)` for the current autoplay step without advancing.
+/// Progress only advances in `record_presented_frame` once a frame is actually presented.
+pub fn current_autoplay_step() -> Option<(&'static str, PerfPhase, usize)> {
     if !autoplay_enabled() {
         return None;
     }
@@ -335,26 +383,7 @@ pub fn next_autoplay_step() -> Option<(&'static str, PerfPhase, usize)> {
         if rec.finished {
             return None;
         }
-        let step = (SCENARIOS[rec.scenario_index], rec.phase, rec.phase_frame);
-        rec.phase_frame += 1;
-        let limit = match rec.phase {
-            PerfPhase::Warmup => WARMUP_FRAMES,
-            PerfPhase::Sample => SAMPLE_FRAMES,
-        };
-        if rec.phase_frame >= limit {
-            rec.phase_frame = 0;
-            match rec.phase {
-                PerfPhase::Warmup => rec.phase = PerfPhase::Sample,
-                PerfPhase::Sample => {
-                    rec.phase = PerfPhase::Warmup;
-                    rec.scenario_index += 1;
-                    if rec.scenario_index >= SCENARIOS.len() {
-                        rec.finished = true;
-                    }
-                }
-            }
-        }
-        Some(step)
+        Some((SCENARIOS[rec.scenario_index], rec.phase, rec.phase_frame))
     })
     .flatten()
 }
@@ -562,7 +591,9 @@ pub fn finish_and_write() {
                 "    \"gpu_timestamps_feature_supported\": {},\n",
                 "    \"gpu_timestamps\": {},\n",
                 "    \"peak_rss_mb\": {:.2},\n",
-                "    \"binary_bytes\": {}\n",
+                "    \"binary_bytes\": {},\n",
+                "    \"skipped_frames\": {},\n",
+                "    \"last_skip_reason\": \"{}\"\n",
                 "  }},\n",
                 "  \"scenarios\": {{\n{}\n  }}\n",
                 "}}\n"
@@ -585,6 +616,8 @@ pub fn finish_and_write() {
             rec.env.gpu_timestamps,
             rss,
             bin_bytes,
+            rec.skipped_frames,
+            escape_json(&rec.last_skip_reason),
             scenarios_json.join(",\n")
         ))
     })

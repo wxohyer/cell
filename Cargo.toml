@@ -171,6 +171,7 @@ astc-decode = "0.3.1"
 js-sys = "0.3"
 libc = "0.2.189"
 log = "0.4.33"
+mimalloc = "3.7.3"
 muda = { version = "0.19.3", default-features = false }
 pollster = "0.4.0"
 quick-xml = "0.41.0"
@@ -240,6 +241,12 @@ lto = "off"
 inherits = "release"
 debug = 2
 strip = "none"
+
+# Profile-Guided Optimization release profile (used by scripts/build_pgo.py).
+[profile.pgo]
+inherits = "release"
+lto = "thin"
+codegen-units = 1
 
 # Web development optimizes the editor while retaining development safety checks.
 # Native dev package settings and the original call budgets remain unchanged.

@@ -14,3 +14,6 @@ eui_winit = { workspace = true }
 input = { path = "../../input" }
 math = { path = "../../math" }
 uuid = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+mimalloc = { workspace = true }

@@ -754,6 +754,63 @@ mod tests {
         assert_eq!(manager.next_frame().ui().scroll_delta(), Vec2::ZERO);
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_trackpad_scroll_separates_finger_lift_from_post_lift_momentum() {
+        use crate::{UiGesture, UiGesturePhase, UiInputEventKind};
+
+        let mut manager = InputManager::new();
+        manager.set_pointer_scale_factor(1.0);
+        let wheel = |dy: f64, phase: winit::event::TouchPhase| WindowEvent::MouseWheel {
+            device_id: winit::event::DeviceId::dummy(),
+            delta: MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, dy)),
+            phase,
+        };
+
+        // 1. Direct finger touch (MayBegin -> Moved -> Ended)
+        manager.handle_window_event(&wheel(0.0, winit::event::TouchPhase::Started));
+        manager.handle_window_event(&wheel(-50.0, winit::event::TouchPhase::Moved));
+        manager.handle_window_event(&wheel(0.0, winit::event::TouchPhase::Ended));
+        let frame1 = manager.next_frame_with_delta(1.0 / 60.0);
+        let kinds1: Vec<_> = frame1.ui().events().iter().map(|e| &e.kind).collect();
+        assert_eq!(
+            kinds1,
+            vec![
+                &UiInputEventKind::Gesture {
+                    gesture: UiGesture::Scroll,
+                    phase: UiGesturePhase::Started,
+                },
+                &UiInputEventKind::TouchpadScroll(Vec2::new(0.0, 50.0)),
+                &UiInputEventKind::Gesture {
+                    gesture: UiGesture::Scroll,
+                    phase: UiGesturePhase::Ended,
+                },
+            ]
+        );
+
+        // 2. Immediate AppKit momentum right after lift (Started(-42) -> Moved(-35) -> Ended(0))
+        manager.handle_window_event(&wheel(-42.0, winit::event::TouchPhase::Started));
+        manager.handle_window_event(&wheel(-35.0, winit::event::TouchPhase::Moved));
+        manager.handle_window_event(&wheel(0.0, winit::event::TouchPhase::Ended));
+        let frame2 = manager.next_frame_with_delta(1.0 / 60.0);
+        let kinds2: Vec<_> = frame2.ui().events().iter().map(|e| &e.kind).collect();
+        assert_eq!(
+            kinds2,
+            vec![
+                &UiInputEventKind::Gesture {
+                    gesture: UiGesture::ScrollMomentum,
+                    phase: UiGesturePhase::Started,
+                },
+                &UiInputEventKind::TouchpadScroll(Vec2::new(0.0, 42.0)),
+                &UiInputEventKind::TouchpadScroll(Vec2::new(0.0, 35.0)),
+                &UiInputEventKind::Gesture {
+                    gesture: UiGesture::ScrollMomentum,
+                    phase: UiGesturePhase::Ended,
+                },
+            ]
+        );
+    }
+
     #[test]
     fn consecutive_delta_frames_do_not_restart_or_complete_an_active_action() {
         let mut manager = InputManager::new();

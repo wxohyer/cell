@@ -223,25 +223,31 @@ pub(super) fn scroll_along_path(
     root: &mut dyn Widget,
     path: &[WidgetId],
     delta: Vec2,
+    touch_held: bool,
+    momentum: bool,
     motion_theme: crate::MotionTheme,
 ) -> ScrollDispatchResult {
     let mut remaining = delta;
     let mut consumed = false;
-    // Pass 1: unwind opposing overscroll first, then try logical scrolling on innermost
-    // scrollable ancestor that still has room to move.
+    // Pass 1: unwind opposing overscroll (direct touch/wheel only), then try logical
+    // scrolling on the innermost scrollable ancestor that still has room to move.
     for id in path.iter().rev().copied() {
         let result = visit_widget_mut(root, id, |widget| {
-            let (next_remaining, unwound) =
-                if let Some(sv) = widget.as_any_mut().downcast_mut::<crate::widgets::ScrollView>() {
-                    sv.unwind_overscroll_delta(remaining)
-                } else if let Some(panel) = widget
-                    .as_any_mut()
-                    .downcast_mut::<crate::layout::panel::Panel>()
-                {
-                    panel.unwind_overscroll_delta(remaining)
-                } else {
-                    (remaining, false)
-                };
+            let (next_remaining, unwound) = if momentum {
+                (remaining, false)
+            } else if let Some(sv) = widget
+                .as_any_mut()
+                .downcast_mut::<crate::widgets::ScrollView>()
+            {
+                sv.unwind_overscroll_delta(remaining, touch_held)
+            } else if let Some(panel) = widget
+                .as_any_mut()
+                .downcast_mut::<crate::layout::panel::Panel>()
+            {
+                panel.unwind_overscroll_delta(remaining, touch_held)
+            } else {
+                (remaining, false)
+            };
             let scrolled = if next_remaining.length_squared() <= f32::EPSILON {
                 false
             } else if let Some(sv) = widget
@@ -271,17 +277,28 @@ pub(super) fn scroll_along_path(
         return ScrollDispatchResult::Scrolled;
     }
     // Pass 2: every scrollable container along the path is at its boundary; apply
-    // theme-aware rubber-band overscroll to the innermost scrollable container.
+    // theme-aware rubber-band overscroll (or a single inertia bounce impulse for OS momentum).
     if motion_theme.scroll_bounce_spring().is_some() && remaining.length_squared() > f32::EPSILON {
         for id in path.iter().rev().copied() {
             let bounced = visit_widget_mut(root, id, |widget| {
-                if let Some(sv) = widget.as_any_mut().downcast_mut::<crate::widgets::ScrollView>() {
-                    sv.apply_overscroll_delta(remaining, motion_theme)
+                if let Some(sv) = widget
+                    .as_any_mut()
+                    .downcast_mut::<crate::widgets::ScrollView>()
+                {
+                    if momentum {
+                        sv.apply_momentum_overscroll_delta(remaining, motion_theme)
+                    } else {
+                        sv.apply_overscroll_delta(remaining, touch_held, motion_theme)
+                    }
                 } else if let Some(panel) = widget
                     .as_any_mut()
                     .downcast_mut::<crate::layout::panel::Panel>()
                 {
-                    panel.apply_overscroll_delta(remaining, motion_theme)
+                    if momentum {
+                        panel.apply_momentum_overscroll_delta(remaining, motion_theme)
+                    } else {
+                        panel.apply_overscroll_delta(remaining, touch_held, motion_theme)
+                    }
                 } else {
                     false
                 }

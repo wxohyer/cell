@@ -26,6 +26,8 @@ pub struct UiRuntime {
     scene: UiScene,
     pointer_position: Option<Vec2>,
     pointer_down: bool,
+    scroll_touch_active: bool,
+    scroll_in_momentum: bool,
     events: Vec<UiInputTransaction>,
     delta_seconds: f32,
     platform_actions: Vec<(usize, crate::semantics::QueuedSemanticsAction)>,
@@ -38,6 +40,8 @@ impl UiRuntime {
             scene,
             pointer_position: None,
             pointer_down: false,
+            scroll_touch_active: false,
+            scroll_in_momentum: false,
             events: Vec::new(),
             delta_seconds: 0.0,
             platform_actions: Vec::new(),
@@ -333,7 +337,46 @@ impl UiRuntime {
                 transactions.push(transaction);
             }
             if let Some(event) = input.events().get(position) {
-                let transaction = transaction_from_event(event);
+                match &event.kind {
+                    UiInputEventKind::Gesture {
+                        gesture: input::UiGesture::Scroll,
+                        phase: input::UiGesturePhase::Started,
+                    } => {
+                        self.scroll_touch_active = true;
+                        self.scroll_in_momentum = false;
+                    }
+                    UiInputEventKind::Gesture {
+                        gesture: input::UiGesture::Scroll,
+                        phase: input::UiGesturePhase::Ended | input::UiGesturePhase::Cancelled,
+                    } => {
+                        self.scroll_touch_active = false;
+                    }
+                    UiInputEventKind::Gesture {
+                        gesture: input::UiGesture::ScrollMomentum,
+                        phase: input::UiGesturePhase::Started,
+                    } => {
+                        self.scroll_touch_active = false;
+                        self.scroll_in_momentum = true;
+                    }
+                    UiInputEventKind::Gesture {
+                        gesture: input::UiGesture::ScrollMomentum,
+                        phase: input::UiGesturePhase::Ended | input::UiGesturePhase::Cancelled,
+                    } => {
+                        self.scroll_in_momentum = false;
+                    }
+                    UiInputEventKind::WindowFocus(false) => {
+                        self.scroll_touch_active = false;
+                        self.scroll_in_momentum = false;
+                    }
+                    _ => {}
+                }
+                let mut transaction = transaction_from_event(event);
+                if let Some(tx) = &mut transaction
+                    && tx.input.touchpad_scroll
+                {
+                    tx.input.scroll_touch_active = self.scroll_touch_active;
+                    tx.input.scroll_momentum = self.scroll_in_momentum;
+                }
                 if filter.is_some()
                     && (event.key_binding.is_some()
                         || matches!(
@@ -528,6 +571,13 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
         .and_then(|binding| Some((binding.stroke?.keypad_key()?, binding.repeat)));
     match &event.kind {
         UiInputEventKind::KeyBindingOnly if keypad.is_some() => {}
+        UiInputEventKind::Gesture {
+            gesture: input::UiGesture::Scroll,
+            phase: input::UiGesturePhase::Started,
+        } => {
+            input.scroll_started = true;
+            input.scroll_touch_active = true;
+        }
         UiInputEventKind::Gesture {
             gesture: input::UiGesture::Scroll,
             phase: input::UiGesturePhase::Ended | input::UiGesturePhase::Cancelled,

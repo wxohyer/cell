@@ -476,21 +476,138 @@ impl InputManager {
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
                 let (delta, unit) = normalize_scroll_delta(delta, self.pointer_scale_factor);
-                // 即使零增量也要保留 macOS 触控板的 Ended/Cancelled 边沿，以便抬手瞬间立即回弹。
-                if unit == ScrollUnit::Pixel
-                    || matches!(*phase, TouchPhase::Ended | TouchPhase::Cancelled)
-                {
-                    observe_gesture(&mut self.ui, crate::UiGesture::Scroll, *phase);
+                let has_delta = delta.length_squared() > 1.0e-6;
+                let logical = if has_delta {
+                    normalize_ui_scroll_delta(delta, unit)
+                } else {
+                    Vec2::ZERO
+                };
+                let precise_macos = crate::is_macos_host() && unit == ScrollUnit::Pixel;
+                let mut is_momentum = false;
+                let mut deferred_scroll_ended: Option<TouchPhase> = None;
+
+                if precise_macos || matches!(*phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                    match *phase {
+                        TouchPhase::Started => {
+                            if !has_delta {
+                                // AppKit NSEventPhase::MayBegin：手指刚落上触控板。
+                                if self.scroll_phase.in_momentum {
+                                    observe_gesture(
+                                        &mut self.ui,
+                                        crate::UiGesture::ScrollMomentum,
+                                        TouchPhase::Ended,
+                                    );
+                                }
+                                self.scroll_phase.fingers_touching = true;
+                                self.scroll_phase.in_momentum = false;
+                                self.scroll_phase.since_touch_ended = None;
+                                observe_gesture(
+                                    &mut self.ui,
+                                    crate::UiGesture::Scroll,
+                                    TouchPhase::Started,
+                                );
+                            } else {
+                                let within_window = self
+                                    .scroll_phase
+                                    .since_touch_ended
+                                    .is_some_and(|elapsed| elapsed <= 0.15);
+                                let same_dir =
+                                    logical.dot(self.scroll_phase.last_touch_delta) > 0.0;
+                                let plausible_speed = logical.length()
+                                    <= self.scroll_phase.last_touch_delta.length() * 1.5 + 8.0;
+                                if !self.scroll_phase.fingers_touching
+                                    && within_window
+                                    && same_dir
+                                    && plausible_speed
+                                {
+                                    // AppKit momentumPhase::Began：紧随抬手后的系统惯性滚动。
+                                    self.scroll_phase.in_momentum = true;
+                                    self.scroll_phase.since_touch_ended = None;
+                                    is_momentum = true;
+                                    observe_gesture(
+                                        &mut self.ui,
+                                        crate::UiGesture::ScrollMomentum,
+                                        TouchPhase::Started,
+                                    );
+                                } else {
+                                    if self.scroll_phase.in_momentum {
+                                        observe_gesture(
+                                            &mut self.ui,
+                                            crate::UiGesture::ScrollMomentum,
+                                            TouchPhase::Ended,
+                                        );
+                                    }
+                                    self.scroll_phase.fingers_touching = true;
+                                    self.scroll_phase.in_momentum = false;
+                                    self.scroll_phase.since_touch_ended = None;
+                                    self.scroll_phase.last_touch_delta = logical;
+                                    observe_gesture(
+                                        &mut self.ui,
+                                        crate::UiGesture::Scroll,
+                                        TouchPhase::Started,
+                                    );
+                                }
+                            }
+                        }
+                        TouchPhase::Moved => {
+                            if self.scroll_phase.in_momentum {
+                                is_momentum = true;
+                            } else if !self.scroll_phase.fingers_touching
+                                && has_delta
+                                && self
+                                    .scroll_phase
+                                    .since_touch_ended
+                                    .is_some_and(|elapsed| elapsed <= 0.15)
+                                && logical.dot(self.scroll_phase.last_touch_delta) > 0.0
+                            {
+                                self.scroll_phase.in_momentum = true;
+                                self.scroll_phase.since_touch_ended = None;
+                                is_momentum = true;
+                                observe_gesture(
+                                    &mut self.ui,
+                                    crate::UiGesture::ScrollMomentum,
+                                    TouchPhase::Started,
+                                );
+                            } else if has_delta {
+                                self.scroll_phase.last_touch_delta = logical;
+                            }
+                        }
+                        TouchPhase::Ended | TouchPhase::Cancelled => {
+                            if self.scroll_phase.in_momentum {
+                                self.scroll_phase.in_momentum = false;
+                                self.scroll_phase.fingers_touching = false;
+                                self.scroll_phase.since_touch_ended = None;
+                                observe_gesture(
+                                    &mut self.ui,
+                                    crate::UiGesture::ScrollMomentum,
+                                    *phase,
+                                );
+                            } else {
+                                self.scroll_phase.fingers_touching = false;
+                                self.scroll_phase.since_touch_ended = Some(0.0);
+                                deferred_scroll_ended = Some(*phase);
+                            }
+                        }
+                    }
                 }
-                if delta.length_squared() > 1.0e-6 {
-                    let logical = normalize_ui_scroll_delta(delta, unit);
+
+                let mut handled = false;
+                if has_delta {
                     // AppKit 及 macOS 浏览器的精确滚动走 PixelDelta，普通滚轮保留 LineDelta。
-                    if crate::is_macos_host() && unit == ScrollUnit::Pixel {
+                    if precise_macos {
+                        let _ = is_momentum;
                         self.ui.touchpad_scroll(logical);
                     } else {
                         self.ui.scroll(logical);
                     }
-                    return self.handle_input_event(InputEvent::PointerScroll { delta, unit });
+                    handled = self.handle_input_event(InputEvent::PointerScroll { delta, unit });
+                }
+                if let Some(end_phase) = deferred_scroll_ended {
+                    // 若末尾帧既带微小增量又带 Ended，先分发增量再发抬手边沿，确保立刻回弹。
+                    observe_gesture(&mut self.ui, crate::UiGesture::Scroll, end_phase);
+                }
+                if handled {
+                    return true;
                 }
             }
             WindowEvent::PinchGesture { delta, phase, .. } => {
@@ -536,6 +653,12 @@ impl InputManager {
         };
         self.touch
             .advance_frame(delta_seconds, &mut self.cursor_position, &mut self.ui);
+        if let Some(elapsed) = &mut self.scroll_phase.since_touch_ended {
+            *elapsed += delta_seconds;
+            if *elapsed > 0.15 {
+                self.scroll_phase.since_touch_ended = None;
+            }
+        }
         let mut samples = Vec::new();
         for context in &mut self.contexts {
             context.collect_samples(&mut samples);

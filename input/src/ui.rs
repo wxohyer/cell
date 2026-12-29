@@ -66,6 +66,8 @@ pub enum UiGesture {
     Pinch,
     Rotate,
     Scroll,
+    /// macOS 触控板/妙控鼠标在抬手后由系统发出的惯性滚动阶段，与手指直接滑动区分。
+    ScrollMomentum,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

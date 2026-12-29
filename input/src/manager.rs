@@ -32,6 +32,7 @@ pub struct InputManager {
     trigger_runtimes: HashMap<ActionId, ActionTriggerRuntime>,
     previous_trigger_states: HashMap<ActionId, TriggerState>,
     ui: UiInputCollector,
+    scroll_phase: ScrollPhaseTracker,
     pointer_scale_factor: f32,
     window_focus: Option<bool>,
     modifier_state: [bool; 4],
@@ -54,6 +55,7 @@ impl Default for InputManager {
             trigger_runtimes: HashMap::new(),
             previous_trigger_states: HashMap::new(),
             ui: UiInputCollector::default(),
+            scroll_phase: ScrollPhaseTracker::default(),
             pointer_scale_factor: 1.0,
             window_focus: None,
             modifier_state: [false; 4],
@@ -70,6 +72,14 @@ pub use touch::TabletTouchProfile;
 use actions::resolve_action_samples;
 #[cfg(test)]
 use dispatch::{normalize_scroll_delta, normalize_ui_scroll_delta};
+
+#[derive(Clone, Copy, Debug, Default)]
+struct ScrollPhaseTracker {
+    fingers_touching: bool,
+    in_momentum: bool,
+    since_touch_ended: Option<f32>,
+    last_touch_delta: Vec2,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PreviousAction {

@@ -1519,6 +1519,117 @@ fn overscroll_bottom_edge_hard_pull_has_zero_vertex_jitter_and_smooth_rebound() 
 }
 
 #[test]
+fn macos_trackpad_lift_rebounds_on_first_frame_even_with_high_speed_momentum() {
+    let mut sv = crate::widgets::ScrollView::with_content(Box::new(NarrowClippedBox::new(
+        Vec2::new(200.0, 500.0),
+        math::Color32::from_rgb(220, 60, 60),
+    )));
+    sv.set_padding(Vec2::ZERO);
+    sv.style_mut().corner_radii = math::CornerRadii::ZERO;
+    sv.style_mut().border_width = 0.0;
+    let sv_id = sv.id();
+
+    let mut runtime = crate::UiRuntime::new(UiScene::new(sv));
+    let mut theme = runtime.scene().theme().clone();
+    theme.motion = crate::MotionTheme::tool();
+    runtime.scene_mut().set_theme(theme).unwrap();
+
+    let vp = Vec2::new(200.0, 200.0);
+    let mut collector = input::UiInputCollector::default();
+    let ptr = Vec2::new(100.0, 100.0);
+    collector.pointer_moved(ptr);
+    let _ = runtime.update_with_input(vp, &collector.next_frame_with_delta(Some(ptr), 1.0 / 60.0));
+
+    let max_scroll = runtime
+        .scene_mut()
+        .with_widget_mut_preserving_structure(sv_id, |w| {
+            let sv = w
+                .as_any_mut()
+                .downcast_mut::<crate::widgets::ScrollView>()
+                .unwrap();
+            let max = sv.vertical_scroll_range();
+            sv.set_scroll_offset(Vec2::new(0.0, max));
+            max
+        })
+        .unwrap();
+    let _ = runtime.update_with_input(vp, &collector.next_frame_with_delta(Some(ptr), 1.0 / 60.0));
+
+    // Direct fingers touch down and pull hard past bottom edge (50px/frame).
+    collector.gesture(input::UiGesture::Scroll, input::UiGesturePhase::Started);
+    for _ in 0..10 {
+        collector.touchpad_scroll(Vec2::new(0.0, 50.0));
+        let _ = runtime.update_with_input(
+            vp,
+            &collector.next_frame_with_delta(Some(ptr), 1.0 / 60.0),
+        );
+    }
+    let peak = runtime
+        .scene()
+        .with_widget(sv_id, |w| {
+            w.as_any()
+                .downcast_ref::<crate::widgets::ScrollView>()
+                .unwrap()
+                .visual_scroll_offset()
+                .y
+        })
+        .unwrap();
+    assert!((peak - (max_scroll + 64.0)).abs() < 0.01);
+
+    // Fingers lift off (Ended) AND macOS immediately starts 45px/frame momentum in the very next frame!
+    collector.gesture(input::UiGesture::Scroll, input::UiGesturePhase::Ended);
+    let _ = runtime.update_with_input(vp, &collector.next_frame_with_delta(Some(ptr), 1.0 / 60.0));
+    let first_frame_after_lift = runtime
+        .scene()
+        .with_widget(sv_id, |w| {
+            w.as_any()
+                .downcast_ref::<crate::widgets::ScrollView>()
+                .unwrap()
+                .visual_scroll_offset()
+                .y
+        })
+        .unwrap();
+    assert!(
+        first_frame_after_lift < peak - 1.0,
+        "rebound must begin immediately on the lift frame: peak={peak}, first_frame={first_frame_after_lift}"
+    );
+
+    collector.gesture(
+        input::UiGesture::ScrollMomentum,
+        input::UiGesturePhase::Started,
+    );
+    let mut prev = first_frame_after_lift;
+    for i in 0..50 {
+        let momentum = (45.0 * 0.90_f32.powi(i)).max(0.15);
+        collector.touchpad_scroll(Vec2::new(0.0, momentum));
+        let _ = runtime.update_with_input(
+            vp,
+            &collector.next_frame_with_delta(Some(ptr), 1.0 / 60.0),
+        );
+        let cur = runtime
+            .scene()
+            .with_widget(sv_id, |w| {
+                w.as_any()
+                    .downcast_ref::<crate::widgets::ScrollView>()
+                    .unwrap()
+                    .visual_scroll_offset()
+                    .y
+            })
+            .unwrap();
+        assert!(
+            cur <= prev + 1.0e-3,
+            "high-speed momentum must not stall rebound after lift: i={i}, prev={prev}, cur={cur}"
+        );
+        prev = cur;
+    }
+    collector.gesture(
+        input::UiGesture::ScrollMomentum,
+        input::UiGesturePhase::Ended,
+    );
+    let _ = runtime.update_with_input(vp, &collector.next_frame_with_delta(Some(ptr), 1.0 / 60.0));
+    assert_eq!(prev, max_scroll);
+}
+
+#[test]
 fn nested_scroll_at_inner_edge_scrolls_outer_instead_of_bouncing_inner() {
     let mut inner = crate::widgets::ScrollView::with_content(Box::new(ScenarioColorBox::new(
         Vec2::new(200.0, 500.0),

@@ -364,8 +364,14 @@ pub struct UiInput {
     pub scroll_delta: Vec2,
     /// 允许控件将本次精确滚动解释为触控板手势。
     pub touchpad_scroll: bool,
+    /// 本帧滚动手势开始（手指落上触控板），用于接住正在回弹的弹簧并重置惯性状态。
+    pub scroll_started: bool,
     /// 本帧滚动手势已结束/取消（如 macOS 触控板双指抬起），触发触边过冲立即回弹。
     pub scroll_ended: bool,
+    /// 当前是否正处于手指按住触控板的直接拖拽期（未收到 `Ended` 前保持紧贴手指）。
+    pub scroll_touch_active: bool,
+    /// 本帧滚动增量来自系统惯性（macOS `momentumPhase`），触边时不再延迟回弹或死锁。
+    pub scroll_momentum: bool,
     /// 推进视觉交互过渡使用的归一化帧时间。
     pub delta_seconds: f32,
     /// 附在语义按键事件上的修饰键快照。

@@ -255,22 +255,47 @@ impl ScrollView {
         ]
     }
 
-    pub(crate) fn unwind_overscroll_delta(&mut self, delta: Vec2) -> (Vec2, bool) {
-        let (remaining, changed) = self.overscroll.unwind_opposing(delta, self.scrollable_axes());
+    pub(crate) fn begin_scroll_gesture(&mut self) {
+        self.overscroll.begin_gesture();
+    }
+
+    pub(crate) fn unwind_overscroll_delta(&mut self, delta: Vec2, touch_held: bool) -> (Vec2, bool) {
+        let (remaining, changed) =
+            self.overscroll
+                .unwind_opposing(delta, self.scrollable_axes(), touch_held);
         if changed {
             self.dirty = true;
         }
         (remaining, changed)
     }
 
-    pub(crate) fn apply_overscroll_delta(&mut self, delta: Vec2, theme: crate::MotionTheme) -> bool {
-        let changed = self
-            .overscroll
-            .apply_overflow(delta, self.scrollable_axes(), theme);
+    pub(crate) fn apply_overscroll_delta(
+        &mut self,
+        delta: Vec2,
+        touch_held: bool,
+        theme: crate::MotionTheme,
+    ) -> bool {
+        let changed =
+            self.overscroll
+                .apply_overflow(delta, self.scrollable_axes(), touch_held, theme);
         if changed {
             self.dirty = true;
         }
         changed
+    }
+
+    pub(crate) fn apply_momentum_overscroll_delta(
+        &mut self,
+        delta: Vec2,
+        theme: crate::MotionTheme,
+    ) -> bool {
+        let bounced =
+            self.overscroll
+                .apply_momentum_overflow(delta, self.scrollable_axes(), theme);
+        if bounced {
+            self.dirty = true;
+        }
+        bounced
     }
 
     pub(crate) fn release_overscroll(&mut self) -> bool {

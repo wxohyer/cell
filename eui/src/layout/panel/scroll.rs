@@ -18,13 +18,17 @@ pub(crate) const SCROLL_TRANSFORM_OVERSCAN: f32 = 128.0;
 /// 以保证触边拖拽与回弹全程兼容 GPU Transform-Only 零重编快路径。
 pub(crate) const SCROLL_OVERSCROLL_MAX_PX: f32 = 64.0;
 
-/// 连续滚轮/触控板触边后启动弹簧回弹前的停留时间（秒）。
-/// - macOS 触控板收到 `TouchPhase::Ended` 时直接清零，**0ms 立即回弹**；
-/// - 未携带抬手边沿的普通滚轮使用 `0.08s` 兼顾连滚不抖动与松手即回弹。
+/// 未携带抬手边沿的普通滚轮触边后启动弹簧回弹前的短暂停留时间（秒）。
+/// macOS 触控板走 `touch_held` + `release()` 边沿，抬手瞬间 **0ms 立即回弹**。
 const SCROLL_OVERSCROLL_HOLD_SECONDS: f32 = 0.08;
 
-/// 普通滚轮/尾迹噪点保持 `hold_timers` 的最小有效增量（逻辑像素），防止微弱惯性尾帧死锁不回弹。
+/// 普通滚轮/惯性尾迹触发或保活过冲的最小有效增量（逻辑像素）。
 const SCROLL_OVERSCROLL_MIN_HOLD_DELTA: f32 = 1.5;
+
+/// 惯性撞边触发单次弹性碰撞的最小速度增量（逻辑像素/帧）与冲量上限（像素/秒）。
+const SCROLL_MOMENTUM_MIN_IMPACT_DELTA: f32 = 4.0;
+const SCROLL_MOMENTUM_VELOCITY_GAIN: f32 = 16.0;
+const SCROLL_MOMENTUM_MAX_VELOCITY: f32 = 850.0;
 
 /// 滚动触边时的基础橡皮筋阻尼系数（随逼近上限渐近衰减）。
 const SCROLL_OVERSCROLL_RESISTANCE: f32 = 0.55;
@@ -34,16 +38,19 @@ const SCROLL_OVERSCROLL_RESISTANCE: f32 = 0.55;
 /// - `Expressive`：欠阻尼弹性回弹，带温和过冲；
 /// - `Reduced`：零过冲硬钳制，立即休眠。
 ///
-/// 保留直接阻尼跟随的干脆手感；每次同向触边输入（即使已顶到 `SCROLL_OVERSCROLL_MAX_PX`）
-/// 均保活保持计时器且不在输入当帧扣减，彻底消除尽头 `1~2px` 锯齿抖动；
-/// 收到抬手边沿（`release()`）时立刻启动弹簧回弹并忽略随后衰减的惯性尾帧，对齐 macOS 手感。
+/// 对齐 macOS `NSScrollView` 物理模型：
+/// - 手指按住触控板（`touch_held`）时紧贴手指做阻尼跟随，绝不提前回抽抖动；
+/// - 手指抬起（`release()`）当帧立即启动主题弹簧回弹（0ms 延迟）；
+/// - 抬手后的系统惯性（`apply_momentum_overflow`）：若已在过冲/回弹中则完全忽略；
+///   若从页面中部快滑撞边则仅施加一次与撞击速度成正比的弹性冲量并立刻回弹，绝不滞留。
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ScrollOverscrollState {
     springs: [animation::SpringState; 2],
     hold_timers: [f32; 2],
     touched_this_frame: [bool; 2],
+    touch_held: [bool; 2],
     rebounding: [bool; 2],
-    last_abs_delta: [f32; 2],
+    momentum_bounced: [bool; 2],
     active: bool,
 }
 
@@ -76,23 +83,32 @@ impl ScrollOverscrollState {
         self.springs[idx].snap_to(0.0);
         self.hold_timers[idx] = 0.0;
         self.touched_this_frame[idx] = false;
+        self.touch_held[idx] = false;
         self.rebounding[idx] = false;
-        self.last_abs_delta[idx] = 0.0;
+        self.momentum_bounced[idx] = false;
         self.refresh_active();
         changed
     }
 
-    /// 滚动手势结束/取消（如触控板双指抬起）：立即清除保持期并启动回弹弹簧。
+    /// 新的手指触摸滚动手势开始：允许手指空中接住回弹并重置上一轮惯性撞边标记。
+    pub(crate) fn begin_gesture(&mut self) {
+        self.rebounding = [false; 2];
+        self.momentum_bounced = [false; 2];
+    }
+
+    /// 滚动手势结束/取消（触控板双指抬起或窗口失焦）：立即清除保持期并启动回弹弹簧。
     pub(crate) fn release(&mut self) -> bool {
         let mut released_any = false;
         for idx in 0..2 {
-            let had_hold = self.hold_timers[idx] > 0.0 || self.touched_this_frame[idx];
+            let was_held =
+                self.touch_held[idx] || self.hold_timers[idx] > 0.0 || self.touched_this_frame[idx];
+            self.touch_held[idx] = false;
             self.hold_timers[idx] = 0.0;
             self.touched_this_frame[idx] = false;
             if self.springs[idx].is_active(0.0) {
                 self.rebounding[idx] = true;
                 released_any = true;
-            } else if had_hold {
+            } else if was_held {
                 released_any = true;
             }
         }
@@ -101,7 +117,12 @@ impl ScrollOverscrollState {
     }
 
     /// 当用户向回反向滚动时，先消耗已有的过冲位移，返回剩余未消费增量及是否产生视觉变化。
-    pub(crate) fn unwind_opposing(&mut self, delta: Vec2, allowed: [bool; 2]) -> (Vec2, bool) {
+    pub(crate) fn unwind_opposing(
+        &mut self,
+        delta: Vec2,
+        allowed: [bool; 2],
+        touch_held: bool,
+    ) -> (Vec2, bool) {
         let mut remaining = delta;
         let mut changed = false;
         for idx in 0..2 {
@@ -120,14 +141,19 @@ impl ScrollOverscrollState {
                     self.springs[idx].snap_to(0.0);
                     self.hold_timers[idx] = 0.0;
                     self.touched_this_frame[idx] = false;
+                    self.touch_held[idx] = false;
                     self.rebounding[idx] = false;
-                    self.last_abs_delta[idx] = 0.0;
+                    self.momentum_bounced[idx] = false;
                 } else {
                     self.springs[idx].snap_to(current + remaining[idx]);
-                    self.hold_timers[idx] = SCROLL_OVERSCROLL_HOLD_SECONDS;
+                    if touch_held {
+                        self.touch_held[idx] = true;
+                        self.hold_timers[idx] = 0.0;
+                    } else {
+                        self.hold_timers[idx] = SCROLL_OVERSCROLL_HOLD_SECONDS;
+                    }
                     self.touched_this_frame[idx] = true;
                     self.rebounding[idx] = false;
-                    self.last_abs_delta[idx] = remaining[idx].abs();
                     remaining[idx] = 0.0;
                 }
                 changed |= (self.springs[idx].value - before).abs() > f32::EPSILON;
@@ -139,11 +165,12 @@ impl ScrollOverscrollState {
         (remaining, changed)
     }
 
-    /// 在容器已抵达逻辑边界时施加触边橡皮筋阻尼位移；`Reduced` 预设下直接返回 `false`。
+    /// 直接手指拖拽或普通滚轮抵达边界时施加触边橡皮筋阻尼位移；`Reduced` 预设下直接返回 `false`。
     pub(crate) fn apply_overflow(
         &mut self,
         delta: Vec2,
         allowed: [bool; 2],
+        touch_held: bool,
         theme: crate::MotionTheme,
     ) -> bool {
         if theme.scroll_bounce_spring().is_none() {
@@ -155,27 +182,23 @@ impl ScrollOverscrollState {
                 continue;
             }
             let abs_delta = delta[idx].abs();
-            // 抬手后正在回弹时，忽略 macOS 紧随其后衰减的惯性尾帧（momentum tail），
-            // 确保抬手即回弹而不被惯性尾帧卡住 ~1 秒；若用户再次放回手指大幅拉动则正常接住。
-            if self.rebounding[idx] {
-                let is_momentum_tail =
-                    abs_delta <= self.last_abs_delta[idx] + 2.0 && abs_delta < 28.0;
-                self.last_abs_delta[idx] = self.last_abs_delta[idx].min(abs_delta);
-                if is_momentum_tail {
-                    continue;
-                }
-                self.rebounding[idx] = false;
-            }
             let current = self.springs[idx].value;
-            // 位于边界静止态时忽略微弱的惯性尾帧噪点，避免回弹归零后被 `0.15px` 尾迹重新戳出。
-            if current.abs() <= f32::EPSILON && abs_delta < SCROLL_OVERSCROLL_MIN_HOLD_DELTA {
+            if !touch_held
+                && current.abs() <= f32::EPSILON
+                && abs_delta < SCROLL_OVERSCROLL_MIN_HOLD_DELTA
+            {
                 continue;
             }
-            self.last_abs_delta[idx] = abs_delta;
+            self.rebounding[idx] = false;
+            self.momentum_bounced[idx] = false;
             let next = rubber_band_overscroll(current, delta[idx], SCROLL_OVERSCROLL_MAX_PX);
-            // 有效施压时即使已顶到饱和上限也无条件保活 hold_timers，并抵消可能残留的反向回弹速度，
-            // 防止在尽头处弹簧提前回抽再被下一帧拉回造成 1~2px 快速抖动。
-            if abs_delta >= SCROLL_OVERSCROLL_MIN_HOLD_DELTA || current.abs() <= f32::EPSILON {
+            if touch_held {
+                self.touch_held[idx] = true;
+                self.hold_timers[idx] = 0.0;
+                self.touched_this_frame[idx] = true;
+            } else if abs_delta >= SCROLL_OVERSCROLL_MIN_HOLD_DELTA
+                || current.abs() <= f32::EPSILON
+            {
                 self.hold_timers[idx] = SCROLL_OVERSCROLL_HOLD_SECONDS;
                 self.touched_this_frame[idx] = true;
             }
@@ -190,6 +213,45 @@ impl ScrollOverscrollState {
         }
         self.refresh_active();
         changed
+    }
+
+    /// 系统惯性滚动（macOS `momentumPhase`）触边时的苹果式处理：
+    /// - 若抬手前已经处于过冲/回弹中或本轮已撞边，则直接忽略后续惯性尾帧，保持 0ms 即刻回弹；
+    /// - 若从页面中部快滑撞边，仅施加一次弹性速度冲量并立即由主题弹簧回弹归零。
+    pub(crate) fn apply_momentum_overflow(
+        &mut self,
+        delta: Vec2,
+        allowed: [bool; 2],
+        theme: crate::MotionTheme,
+    ) -> bool {
+        if theme.scroll_bounce_spring().is_none() {
+            return self.clear();
+        }
+        let mut bounced = false;
+        for idx in 0..2 {
+            if !allowed[idx] || !delta[idx].is_finite() || delta[idx].abs() <= f32::EPSILON {
+                continue;
+            }
+            if self.rebounding[idx]
+                || self.momentum_bounced[idx]
+                || self.springs[idx].is_active(0.0)
+            {
+                continue;
+            }
+            if delta[idx].abs() < SCROLL_MOMENTUM_MIN_IMPACT_DELTA {
+                continue;
+            }
+            self.momentum_bounced[idx] = true;
+            self.rebounding[idx] = true;
+            self.touch_held[idx] = false;
+            self.hold_timers[idx] = 0.0;
+            self.touched_this_frame[idx] = false;
+            self.springs[idx].velocity = (delta[idx] * SCROLL_MOMENTUM_VELOCITY_GAIN)
+                .clamp(-SCROLL_MOMENTUM_MAX_VELOCITY, SCROLL_MOMENTUM_MAX_VELOCITY);
+            bounced = true;
+        }
+        self.refresh_active();
+        bounced
     }
 
     /// 推进触边回弹弹簧；仅在视觉偏移实际改变时返回 `true`，收敛后立即清零并休眠。
@@ -213,6 +275,10 @@ impl ScrollOverscrollState {
         for idx in 0..2 {
             let before = self.springs[idx].value;
             let touched = std::mem::take(&mut self.touched_this_frame[idx]);
+            if self.touch_held[idx] {
+                any_active |= self.springs[idx].is_active(0.0) || self.touch_held[idx];
+                continue;
+            }
             if self.hold_timers[idx] > 0.0 {
                 if !touched {
                     self.hold_timers[idx] = (self.hold_timers[idx] - dt).max(0.0);
@@ -224,14 +290,12 @@ impl ScrollOverscrollState {
             if !self.springs[idx].is_active(0.0) {
                 self.springs[idx].snap_to(0.0);
                 self.rebounding[idx] = false;
-                self.last_abs_delta[idx] = 0.0;
                 continue;
             }
             let still_active = self.springs[idx].step(0.0, dt, spec, false);
             if !still_active {
                 self.springs[idx].snap_to(0.0);
                 self.rebounding[idx] = false;
-                self.last_abs_delta[idx] = 0.0;
             } else {
                 any_active = true;
             }
@@ -244,6 +308,7 @@ impl ScrollOverscrollState {
     fn refresh_active(&mut self) {
         self.active = (0..2).any(|idx| {
             self.springs[idx].is_active(0.0)
+                || self.touch_held[idx]
                 || self.hold_timers[idx] > f32::EPSILON
                 || self.touched_this_frame[idx]
         });
@@ -921,7 +986,7 @@ mod tests {
     fn overscroll_tool_preset_settles_without_overshoot() {
         let mut overscroll = ScrollOverscrollState::default();
         let theme = crate::MotionTheme::tool();
-        assert!(overscroll.apply_overflow(Vec2::new(0.0, 60.0), [false, true], theme));
+        assert!(overscroll.apply_overflow(Vec2::new(0.0, 60.0), [false, true], false, theme));
         assert!(overscroll.is_active());
 
         let mut peak = 0.0_f32;
@@ -948,7 +1013,7 @@ mod tests {
     fn overscroll_expressive_preset_rebounds_with_elastic_overshoot_and_settles() {
         let mut overscroll = ScrollOverscrollState::default();
         let theme = crate::MotionTheme::expressive();
-        assert!(overscroll.apply_overflow(Vec2::new(0.0, 90.0), [false, true], theme));
+        assert!(overscroll.apply_overflow(Vec2::new(0.0, 90.0), [false, true], false, theme));
 
         let mut peak = 0.0_f32;
         let mut min_y = f32::INFINITY;
@@ -971,7 +1036,7 @@ mod tests {
     fn overscroll_reduced_preset_clamps_immediately_and_cancels_active_bounce() {
         let mut overscroll = ScrollOverscrollState::default();
         let reduced = crate::MotionTheme::reduced();
-        assert!(!overscroll.apply_overflow(Vec2::new(0.0, 60.0), [false, true], reduced));
+        assert!(!overscroll.apply_overflow(Vec2::new(0.0, 60.0), [false, true], false, reduced));
         assert_eq!(overscroll.offset(), Vec2::ZERO);
         assert!(!overscroll.is_active());
 
@@ -979,6 +1044,7 @@ mod tests {
         assert!(overscroll.apply_overflow(
             Vec2::new(0.0, 60.0),
             [false, true],
+            false,
             crate::MotionTheme::expressive()
         ));
         overscroll.step(1.0 / 60.0, crate::MotionTheme::expressive());
@@ -992,17 +1058,17 @@ mod tests {
     fn overscroll_unwind_opposing_consumes_bounce_before_scrolling() {
         let mut overscroll = ScrollOverscrollState::default();
         let theme = crate::MotionTheme::tool();
-        assert!(overscroll.apply_overflow(Vec2::new(0.0, 40.0), [false, true], theme));
+        assert!(overscroll.apply_overflow(Vec2::new(0.0, 40.0), [false, true], false, theme));
         let pulled = overscroll.offset().y;
         assert!((pulled - 22.0).abs() < 1.0e-4);
         let (remaining, changed) =
-            overscroll.unwind_opposing(Vec2::new(0.0, -10.0), [false, true]);
+            overscroll.unwind_opposing(Vec2::new(0.0, -10.0), [false, true], false);
         assert!(changed);
         assert_eq!(remaining.y, 0.0);
         assert!((overscroll.offset().y - (pulled - 10.0)).abs() < 1.0e-4);
 
         let (remaining2, changed2) =
-            overscroll.unwind_opposing(Vec2::new(0.0, -50.0), [false, true]);
+            overscroll.unwind_opposing(Vec2::new(0.0, -50.0), [false, true], false);
         assert!(changed2);
         assert_eq!(overscroll.offset().y, 0.0);
         assert!((remaining2.y + (50.0 - (pulled - 10.0))).abs() < 1.0e-3);
@@ -1018,7 +1084,7 @@ mod tests {
         // cadence and discrete wheel gaps (including staying pinned at 64.0px).
         for frame in 0..90 {
             if frame % 4 == 0 {
-                overscroll.apply_overflow(Vec2::new(0.0, 60.0), [false, true], theme);
+                overscroll.apply_overflow(Vec2::new(0.0, 60.0), [false, true], false, theme);
             }
             overscroll.step(1.0 / 60.0, theme);
             let cur = overscroll.offset().y;
@@ -1043,7 +1109,7 @@ mod tests {
     fn overscroll_catching_rebound_mid_air_never_jumps_backward() {
         let mut overscroll = ScrollOverscrollState::default();
         let theme = crate::MotionTheme::tool();
-        overscroll.apply_overflow(Vec2::new(0.0, 200.0), [false, true], theme);
+        overscroll.apply_overflow(Vec2::new(0.0, 200.0), [false, true], false, theme);
         for _ in 0..10 {
             overscroll.step(1.0 / 60.0, theme);
         }
@@ -1051,7 +1117,7 @@ mod tests {
         let mid_rebound = overscroll.offset().y;
         assert!(mid_rebound > 5.0 && mid_rebound < SCROLL_OVERSCROLL_MAX_PX);
         // Catch it mid-air with a small downward pull.
-        overscroll.apply_overflow(Vec2::new(0.0, 20.0), [false, true], theme);
+        overscroll.apply_overflow(Vec2::new(0.0, 20.0), [false, true], false, theme);
         overscroll.step(1.0 / 60.0, theme);
         assert!(
             overscroll.offset().y > mid_rebound,
@@ -1061,20 +1127,25 @@ mod tests {
     }
 
     #[test]
-    fn overscroll_release_rebounds_immediately_ignoring_macos_momentum_tail() {
+    fn overscroll_release_rebounds_immediately_ignoring_high_speed_macos_momentum() {
         let mut overscroll = ScrollOverscrollState::default();
         let theme = crate::MotionTheme::tool();
-        // Pull hard to the bottom edge.
-        for _ in 0..8 {
-            overscroll.apply_overflow(Vec2::new(0.0, 25.0), [false, true], theme);
+        // Pull hard to the bottom edge with fingers held on trackpad (50px/frame).
+        for _ in 0..10 {
+            overscroll.apply_overflow(Vec2::new(0.0, 50.0), [false, true], true, theme);
             overscroll.step(1.0 / 60.0, theme);
         }
         let peak = overscroll.offset().y;
-        assert!(peak > 50.0);
+        assert_eq!(peak, SCROLL_OVERSCROLL_MAX_PX);
+
+        // Even while holding fingers still for 10 frames, stays glued without jitter.
+        for _ in 0..10 {
+            overscroll.step(1.0 / 60.0, theme);
+            assert_eq!(overscroll.offset().y, peak);
+        }
 
         // User lifts fingers: TouchPhase::Ended triggers release().
         assert!(overscroll.release());
-        // First step after lift MUST rebound immediately (no 1-second wait).
         overscroll.step(1.0 / 60.0, theme);
         let after_lift = overscroll.offset().y;
         assert!(
@@ -1082,19 +1153,54 @@ mod tests {
             "rebound must start on the very first frame after release: peak={peak}, after_lift={after_lift}"
         );
 
-        // macOS emits ~0.8s of decaying momentum ticks right after TouchPhase::Ended.
+        // macOS immediately sends HIGH-SPEED momentum (45px/frame decaying over 60 frames).
         let mut prev = after_lift;
         for i in 0..60 {
-            let momentum = (12.0 * 0.88_f32.powi(i)).max(0.15);
-            overscroll.apply_overflow(Vec2::new(0.0, momentum), [false, true], theme);
+            let momentum = (45.0 * 0.90_f32.powi(i)).max(0.15);
+            assert!(!overscroll.apply_momentum_overflow(
+                Vec2::new(0.0, momentum),
+                [false, true],
+                theme,
+            ));
             overscroll.step(1.0 / 60.0, theme);
             let cur = overscroll.offset().y;
             assert!(
                 cur <= prev + 1.0e-4,
-                "momentum tail must not stall or push back out during rebound: i={i}, prev={prev}, cur={cur}"
+                "high-speed momentum must not stall or push back out during rebound: i={i}, prev={prev}, cur={cur}"
             );
             prev = cur;
         }
+        assert_eq!(overscroll.offset(), Vec2::ZERO);
+        assert!(!overscroll.is_active());
+    }
+
+    #[test]
+    fn overscroll_momentum_wall_hit_bounces_once_and_rebounds_without_stalling() {
+        let mut overscroll = ScrollOverscrollState::default();
+        let theme = crate::MotionTheme::expressive();
+
+        // Fast flick from middle of page hits bottom wall at 40px/frame during OS momentum.
+        assert!(overscroll.apply_momentum_overflow(
+            Vec2::new(0.0, 40.0),
+            [false, true],
+            theme,
+        ));
+        let mut peak = 0.0_f32;
+        for i in 0..90 {
+            let momentum = (36.0 * 0.90_f32.powi(i)).max(0.15);
+            // Subsequent momentum frames must NOT re-trigger or stall the bounce!
+            assert!(!overscroll.apply_momentum_overflow(
+                Vec2::new(0.0, momentum),
+                [false, true],
+                theme,
+            ));
+            overscroll.step(1.0 / 60.0, theme);
+            peak = peak.max(overscroll.offset().y);
+        }
+        assert!(
+            peak > 8.0 && peak <= SCROLL_OVERSCROLL_MAX_PX,
+            "momentum wall-hit should produce crisp Apple-style bounce, peak={peak}"
+        );
         assert_eq!(overscroll.offset(), Vec2::ZERO);
         assert!(!overscroll.is_active());
     }

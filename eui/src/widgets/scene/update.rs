@@ -1154,17 +1154,53 @@ impl UiScene {
         frame: &mut UiFrame,
         scratch: &mut FrameRoutingScratch,
     ) {
-        if input.scroll_delta.length_squared() > f32::EPSILON {
-            let position = input
-                .pointer
-                .map(|pointer| pointer.position)
-                .or(self.pointer_router.last_position);
-            if let Some(position) = position {
-                let path = if scratch.blocking_overlay_path.is_empty() {
-                    pointer_event_path(self.root(), position)
+        let position = input
+            .pointer
+            .map(|pointer| pointer.position)
+            .or(self.pointer_router.last_position);
+        let pointer_path = if input.scroll_started
+            || input.scroll_ended
+            || input.scroll_delta.length_squared() > f32::EPSILON
+        {
+            position.map(|pos| {
+                if scratch.blocking_overlay_path.is_empty() {
+                    pointer_event_path(self.root(), pos)
                 } else {
                     scratch.blocking_overlay_path.clone()
-                };
+                }
+            })
+        } else {
+            None
+        };
+
+        if input.scroll_started {
+            let mut targets: Vec<WidgetId> = self.active_widgets.iter().copied().collect();
+            if let Some(path) = &pointer_path {
+                for &id in path {
+                    if !targets.contains(&id) {
+                        targets.push(id);
+                    }
+                }
+            }
+            for id in targets {
+                let _ = self.with_widget_mut_preserving_structure(id, |widget| {
+                    if let Some(sv) = widget
+                        .as_any_mut()
+                        .downcast_mut::<crate::widgets::ScrollView>()
+                    {
+                        sv.begin_scroll_gesture();
+                    } else if let Some(panel) = widget
+                        .as_any_mut()
+                        .downcast_mut::<crate::layout::panel::Panel>()
+                    {
+                        panel.begin_scroll_gesture();
+                    }
+                });
+            }
+        }
+
+        if input.scroll_delta.length_squared() > f32::EPSILON {
+            if let (Some(position), Some(path)) = (position, pointer_path.as_ref()) {
                 if let Some(&target) = path.last() {
                     let prev_index_dirty = self.widget_index_dirty;
                     let prev_paths_dirty = self.widget_paths_dirty;
@@ -1172,7 +1208,7 @@ impl UiScene {
                     let touchpad_consumed = input.touchpad_scroll
                         && dispatch_event_along_path(
                             self.root.as_mut(),
-                            &path,
+                            path,
                             &UiEvent {
                                 kind: UiEventKind::TouchpadScroll {
                                     position,
@@ -1206,7 +1242,7 @@ impl UiScene {
                         };
                         let stopped = dispatch_event_along_path(
                             self.root.as_mut(),
-                            &path,
+                            path,
                             &event,
                             frame,
                             scratch,
@@ -1216,8 +1252,10 @@ impl UiScene {
                         } else {
                             scroll_along_path(
                                 self.root.as_mut(),
-                                &path,
+                                path,
                                 wheel_delta,
+                                input.scroll_touch_active,
+                                input.scroll_momentum,
                                 scratch.motion_theme,
                             )
                         };
@@ -1246,10 +1284,17 @@ impl UiScene {
                 }
             }
         }
-        if input.scroll_ended {
-            let active: Vec<WidgetId> = self.active_widgets.iter().copied().collect();
+        if input.scroll_ended || input.window_focused == Some(false) {
+            let mut targets: Vec<WidgetId> = self.active_widgets.iter().copied().collect();
+            if let Some(path) = &pointer_path {
+                for &id in path {
+                    if !targets.contains(&id) {
+                        targets.push(id);
+                    }
+                }
+            }
             let mut released_any = false;
-            for id in active {
+            for id in targets {
                 if let Some(true) = self.with_widget_mut_preserving_structure(id, |widget| {
                     if let Some(sv) = widget
                         .as_any_mut()
@@ -1536,6 +1581,7 @@ pub(super) fn input_is_idle(
         || input.cancel
         || input.text_edit.is_some()
         || input.scroll_delta.length_squared() > f32::EPSILON
+        || input.scroll_started
         || input.scroll_ended
         || input
             .window_focused

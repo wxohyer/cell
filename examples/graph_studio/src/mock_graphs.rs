@@ -1237,6 +1237,342 @@ impl MockGraph {
         NodeKey(next_n)
     }
 
+    /// Spawns a large multi-pin node (`360×280`, 6 inputs + 6 outputs) for outline, click, and marquee testing.
+    pub fn spawn_large_node(&mut self, world_pos: Vec2) -> NodeKey {
+        let next_n = self.nodes.iter().map(|n| n.key.0).max().unwrap_or(1000) + 1;
+        let base_pin = next_n * 100;
+        let pin_specs: [(&str, &str, Color32, PinShape, bool); 6] = [
+            (
+                "Exec",
+                "exec",
+                Color32::from_rgb(238, 244, 255),
+                PinShape::ExecArrow,
+                false,
+            ),
+            (
+                "Weight",
+                "float",
+                Color32::from_rgb(76, 209, 132),
+                PinShape::Circle,
+                true,
+            ),
+            (
+                "Position",
+                "vec3",
+                Color32::from_rgb(245, 194, 66),
+                PinShape::Diamond,
+                false,
+            ),
+            (
+                "Stream",
+                "stream",
+                Color32::from_rgb(92, 184, 255),
+                PinShape::Square,
+                false,
+            ),
+            (
+                "Albedo",
+                "rgba",
+                Color32::from_rgb(232, 198, 66),
+                PinShape::Circle,
+                false,
+            ),
+            (
+                "Fault",
+                "error",
+                Color32::from_rgb(246, 68, 76),
+                PinShape::Circle,
+                false,
+            ),
+        ];
+
+        let inputs = pin_specs
+            .iter()
+            .enumerate()
+            .map(|(i, (lbl, tag, col, shape, slot))| {
+                make_pin(
+                    base_pin + 1 + i as u64,
+                    next_n,
+                    PinDirection::Input,
+                    lbl,
+                    tag,
+                    *col,
+                    *shape,
+                    false,
+                    *slot,
+                )
+            })
+            .collect();
+        let outputs = pin_specs
+            .iter()
+            .enumerate()
+            .map(|(i, (lbl, tag, col, shape, _))| {
+                make_pin(
+                    base_pin + 21 + i as u64,
+                    next_n,
+                    PinDirection::Output,
+                    lbl,
+                    tag,
+                    *col,
+                    *shape,
+                    false,
+                    false,
+                )
+            })
+            .collect();
+
+        for n in &mut self.nodes {
+            n.selected = false;
+        }
+        self.nodes.push(GraphNodeView {
+            key: NodeKey(next_n),
+            title: format!("Large Master Node #{next_n}"),
+            subtitle: Some("360×280 · 12 Pins".into()),
+            category: "Large".into(),
+            position: world_pos,
+            size: Vec2::new(360.0, 280.0),
+            header_color: Color32::from_rgb(214, 118, 36),
+            body_color: None,
+            selected: true,
+            dimmed: false,
+            has_error: false,
+            is_reroute: false,
+            inputs,
+            outputs,
+        });
+        self.revision += 1;
+        NodeKey(next_n)
+    }
+
+    /// Spawns a compatible/incompatible Pin pair spaced ~260px apart for PinField attraction/repulsion testing.
+    pub fn spawn_pin_field_test_pair(&mut self, origin: Vec2) -> (NodeKey, NodeKey) {
+        let left_id = self.nodes.iter().map(|n| n.key.0).max().unwrap_or(1000) + 1;
+        let right_id = left_id + 1;
+        let lb = left_id * 100;
+        let rb = right_id * 100;
+
+        self.nodes.push(GraphNodeView {
+            key: NodeKey(left_id),
+            title: "PinField Source".into(),
+            subtitle: Some("拖出引脚测试磁吸/排斥".into()),
+            category: "PinTest".into(),
+            position: origin,
+            size: Vec2::new(205.0, 175.0),
+            header_color: Color32::from_rgb(56, 146, 224),
+            body_color: None,
+            selected: false,
+            dimmed: false,
+            has_error: false,
+            is_reroute: false,
+            inputs: vec![],
+            outputs: vec![
+                make_pin(
+                    lb + 1,
+                    left_id,
+                    PinDirection::Output,
+                    "Exec",
+                    "exec",
+                    Color32::from_rgb(238, 244, 255),
+                    PinShape::ExecArrow,
+                    false,
+                    false,
+                ),
+                make_pin(
+                    lb + 2,
+                    left_id,
+                    PinDirection::Output,
+                    "Float",
+                    "float",
+                    Color32::from_rgb(76, 209, 132),
+                    PinShape::Circle,
+                    false,
+                    false,
+                ),
+                make_pin(
+                    lb + 3,
+                    left_id,
+                    PinDirection::Output,
+                    "Vec3",
+                    "vec3",
+                    Color32::from_rgb(245, 194, 66),
+                    PinShape::Diamond,
+                    false,
+                    false,
+                ),
+                make_pin(
+                    lb + 4,
+                    left_id,
+                    PinDirection::Output,
+                    "Error",
+                    "error",
+                    Color32::from_rgb(246, 68, 76),
+                    PinShape::Circle,
+                    false,
+                    false,
+                ),
+            ],
+        });
+
+        self.nodes.push(GraphNodeView {
+            key: NodeKey(right_id),
+            title: "PinField Target".into(),
+            subtitle: Some("兼容相吸 · 异类排斥".into()),
+            category: "PinTest".into(),
+            position: origin + Vec2::new(270.0, 12.0),
+            size: Vec2::new(210.0, 175.0),
+            header_color: Color32::from_rgb(46, 178, 140),
+            body_color: None,
+            selected: false,
+            dimmed: false,
+            has_error: false,
+            is_reroute: false,
+            inputs: vec![
+                make_pin(
+                    rb + 1,
+                    right_id,
+                    PinDirection::Input,
+                    "Exec (吸)",
+                    "exec",
+                    Color32::from_rgb(238, 244, 255),
+                    PinShape::ExecArrow,
+                    false,
+                    false,
+                ),
+                make_pin(
+                    rb + 2,
+                    right_id,
+                    PinDirection::Input,
+                    "Float (吸)",
+                    "float",
+                    Color32::from_rgb(76, 209, 132),
+                    PinShape::Circle,
+                    false,
+                    false,
+                ),
+                make_pin(
+                    rb + 3,
+                    right_id,
+                    PinDirection::Input,
+                    "Stream (斥)",
+                    "stream",
+                    Color32::from_rgb(92, 184, 255),
+                    PinShape::Square,
+                    false,
+                    false,
+                ),
+                make_pin(
+                    rb + 4,
+                    right_id,
+                    PinDirection::Input,
+                    "RGBA (斥)",
+                    "rgba",
+                    Color32::from_rgb(232, 198, 66),
+                    PinShape::Circle,
+                    false,
+                    false,
+                ),
+            ],
+            outputs: vec![],
+        });
+        self.revision += 1;
+        (NodeKey(left_id), NodeKey(right_id))
+    }
+
+    /// Spawns a multi-size node cluster (1 large + 2 medium + 1 compact) with a rerouted wire for selection & reroute testing.
+    pub fn spawn_multi_size_cluster(&mut self, origin: Vec2) -> Vec<NodeKey> {
+        let large = self.spawn_large_node(origin);
+        let med_a = self.spawn_node_and_connect(
+            "Medium Node A",
+            "Cluster",
+            Color32::from_rgb(56, 146, 224),
+            origin + Vec2::new(420.0, 10.0),
+            None,
+        );
+        let med_b = self.spawn_node_and_connect(
+            "Medium Node B",
+            "Cluster",
+            Color32::from_rgb(138, 92, 232),
+            origin + Vec2::new(420.0, 165.0),
+            None,
+        );
+        let small = self.spawn_node_and_connect(
+            "Compact",
+            "Mini",
+            Color32::from_rgb(46, 178, 140),
+            origin + Vec2::new(660.0, 88.0),
+            None,
+        );
+        if let Some(n) = self.nodes.iter_mut().find(|n| n.key == small) {
+            n.size = Vec2::new(145.0, 96.0);
+        }
+
+        // Connect large -> med_a and add an initial draggable Reroute point.
+        let from_pin = self
+            .nodes
+            .iter()
+            .find(|n| n.key == large)
+            .and_then(|n| n.outputs.get(1))
+            .map(|p| p.key);
+        let to_pin = self
+            .nodes
+            .iter()
+            .find(|n| n.key == med_a)
+            .and_then(|n| n.inputs.first())
+            .map(|p| p.key);
+        if let (Some(from), Some(to)) = (from_pin, to_pin) {
+            self.on_command(GraphCommand::ConnectPins { from, to });
+            if let Some(w) = self.wires.last_mut() {
+                let id = self.next_reroute_id;
+                self.next_reroute_id += 1;
+                w.reroutes.push(RerouteAnchor {
+                    key: RerouteKey(id),
+                    position: origin + Vec2::new(390.0, 72.0),
+                });
+            }
+        }
+        self.revision += 1;
+        vec![large, med_a, med_b, small]
+    }
+
+    /// Inserts a draggable Reroute anchor at the midpoint of `preferred_wire` (or first wire).
+    pub fn insert_reroute_on_wire_midpoint(
+        &mut self,
+        preferred_wire: Option<WireKey>,
+    ) -> Option<(WireKey, RerouteKey)> {
+        let pin_pos = self.compute_pin_positions();
+        let target_idx = preferred_wire
+            .and_then(|wk| self.wires.iter().position(|w| w.key == wk))
+            .or_else(|| self.wires.iter().position(|w| w.selected))
+            .or_else(|| (!self.wires.is_empty()).then_some(0))?;
+        let wire = self.wires.get(target_idx)?;
+        let a = pin_pos.get(&wire.from_pin).copied()?;
+        let b = pin_pos.get(&wire.to_pin).copied()?;
+        let seg_idx = wire.reroutes.len();
+        let prev_pt = wire.reroutes.last().map(|r| r.position).unwrap_or(a);
+        let mid = (prev_pt + b) * 0.5 + Vec2::new(0.0, if seg_idx % 2 == 0 { -22.0 } else { 22.0 });
+        let wire_key = wire.key;
+        let expected_id = RerouteKey(self.next_reroute_id);
+        self.on_command(GraphCommand::InsertReroute {
+            wire: wire_key,
+            segment_index: seg_idx,
+            world_pos: mid,
+        });
+        Some((wire_key, expected_id))
+    }
+
+    /// Removes a specific Reroute anchor from a wire.
+    pub fn remove_reroute(&mut self, wire: WireKey, reroute: RerouteKey) -> bool {
+        if let Some(w) = self.wires.iter_mut().find(|w| w.key == wire) {
+            let before = w.reroutes.len();
+            w.reroutes.retain(|r| r.key != reroute);
+            if w.reroutes.len() != before {
+                self.revision += 1;
+                return true;
+            }
+        }
+        false
+    }
+
     /// Toggles dimmed state on unselected nodes and wires for state contrast testing.
     pub fn set_dim_unselected(&mut self, enabled: bool) {
         let any_selected =

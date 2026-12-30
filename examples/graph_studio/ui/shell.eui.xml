@@ -381,6 +381,75 @@
           </VBox>
         </ScrollView>
       </SideBarPage>
+
+      <!-- 属性页 4：交互测试组（画布拖动、Pin 吸附/排斥、Reroute、大节点与多模式选择） -->
+      <SideBarPage key="interact-test" title="测试">
+        <ScrollView class="sidebar-scroll">
+          <VBox class="inspector-body">
+            <Label class="section-title" text="1. 画布拖动与弹簧回弹"/>
+            <HBox class="btn-row">
+              <Button id="btn-test-bounce-l" type="default" size="small" text="左回弹" on-click="test:bounce-left"/>
+              <Button id="btn-test-bounce-r" type="default" size="small" text="右回弹" on-click="test:bounce-right"/>
+            </HBox>
+            <HBox class="btn-row">
+              <Button id="btn-test-bounce-u" type="default" size="small" text="上回弹" on-click="test:bounce-up"/>
+              <Button id="btn-test-bounce-d" type="default" size="small" text="下回弹" on-click="test:bounce-down"/>
+            </HBox>
+            <HBox class="btn-row">
+              <Button id="btn-cam-soft" type="default" size="small" text="柔软弹簧" on-click="test:cam-preset-soft"/>
+              <Button id="btn-cam-default" type="default" size="small" text="默认手感" on-click="test:cam-preset-default"/>
+              <Button id="btn-cam-stiff" type="default" size="small" text="硬朗回弹" on-click="test:cam-preset-stiff"/>
+            </HBox>
+            <HBox class="btn-row">
+              <Button id="btn-left-drag-mode" type="default" size="small" text="左键: 平移画布" on-click="test:toggle-left-drag-mode"/>
+              <Button id="btn-test-cam-reset" type="default" size="small" text="重置视角" on-click="test:reset-view"/>
+            </HBox>
+            <Label id="lbl-test-drag" class="muted-readout" bind="test.drag_status"/>
+
+            <Divider orientation="horizontal"/>
+            <Label class="section-title" text="2. Pin 吸附 / 排斥与 Reroute"/>
+            <HBox class="btn-row">
+              <Button id="btn-spawn-pin-pair" type="primary" size="small" text="生成磁吸/排斥对" on-click="test:spawn-pin-pair"/>
+              <Button id="btn-insert-reroute" type="default" size="small" text="插入 Reroute 点" on-click="test:insert-reroute"/>
+            </HBox>
+            <HBox class="btn-row">
+              <Button id="btn-pin-attract" type="default" size="small" text="强磁吸" on-click="test:pin-preset-strong-attract"/>
+              <Button id="btn-pin-repel" type="default" size="small" text="强排斥" on-click="test:pin-preset-strong-repel"/>
+            </HBox>
+            <HBox class="btn-row">
+              <Button id="btn-pin-off" type="default" size="small" text="关闭距离场" on-click="test:pin-preset-off"/>
+              <Button id="btn-pin-default" type="default" size="small" text="恢复默认场" on-click="test:pin-preset-default"/>
+            </HBox>
+            <Label id="lbl-test-pin-field" class="muted-readout" bind="test.pin_field_status"/>
+
+            <Divider orientation="horizontal"/>
+            <Label class="section-title" text="3. 大节点与点选 / 框选 / 选择"/>
+            <HBox class="btn-row">
+              <Button id="btn-spawn-large-node" type="primary" size="small" text="生成大节点" on-click="test:spawn-large-node"/>
+              <Button id="btn-spawn-cluster" type="default" size="small" text="多尺寸节点群" on-click="test:spawn-multi-size-cluster"/>
+            </HBox>
+            <HBox class="btn-row">
+              <Button id="btn-marquee-mode" type="default" size="small" text="框选: 相交 (Intersect)" on-click="test:toggle-marquee-mode"/>
+            </HBox>
+            <Checkbox id="chk-test-left-marquee" text="左键空白直接框选 (免 Shift)" checked="false"/>
+            <Checkbox id="chk-test-marquee-wires" text="框选同时选中连线" checked="true"/>
+            <Checkbox id="chk-test-dim-unselected" text="压暗未选中项 (Dimmed)" checked="false"/>
+            <HBox class="btn-row">
+              <Button id="btn-test-sel-all" type="default" size="small" text="全选 (⌘A)" on-click="act:select-all"/>
+              <Button id="btn-test-sel-invert" type="default" size="small" text="反选" on-click="act:invert-sel"/>
+            </HBox>
+            <HBox class="btn-row">
+              <Button id="btn-test-sel-conn" type="default" size="small" text="选相连" on-click="act:select-connected"/>
+              <Button id="btn-test-sel-wires" type="default" size="small" text="仅选连线" on-click="act:select-wires-only"/>
+            </HBox>
+            <HBox class="btn-row">
+              <Button id="btn-test-sel-nodes" type="default" size="small" text="仅选节点" on-click="act:select-nodes-only"/>
+              <Button id="btn-test-sel-clear" type="default" size="small" text="清空选择" on-click="act:clear-sel"/>
+            </HBox>
+            <Label id="lbl-test-selection" class="muted-readout" bind="test.selection_stats"/>
+          </VBox>
+        </ScrollView>
+      </SideBarPage>
     </SideBarHost>
   </SecondarySideBar>
 

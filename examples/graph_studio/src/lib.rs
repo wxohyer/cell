@@ -23,25 +23,25 @@ use eui::{
 use eui_components::{SideBarHost, Workbench, WorkbenchRegion, WorkbenchView, WorkbenchViewGrid};
 use eui_winit::{EuiApplication, FrameOutput, FramePolicy, UiGpuFrame, WindowSpec, run_app};
 use graph_canvas::{
-    DEFAULT_NODE_HEADER_HEIGHT, GraphCamera, GraphCommand, GraphFrameTelemetry, GraphHostDelegate,
-    GraphViewModel, GridPattern, GridStyleTokens, InteractionTokens, NodeBatchParams,
-    NodeHeaderStyle, NodeKey, NodeLayoutCache, NodePinGpuBatch, NodePinInteractionState,
-    NodeStyleTokens, NullSlotWidgetBuilder, PerfToggleConfig, PinFieldCandidate, PinFieldFeedback,
-    PinFieldOutcome, PinKey, ScrollPhase, StudioPreset, TabletWireInteraction, TextProjectParams,
-    WireGeometryCache, WireKey, WireQualityConfig, WireStyleTokens, WireSyncParams,
-    ZoomDecoupledTextCache, ZoomTextConfig, ZoomTextTrackMode,
+    GraphCamera, GraphCommand, GraphFrameTelemetry, GraphHostDelegate, GraphViewModel, GridPattern,
+    GridStyleTokens, InteractionTokens, NodeBatchParams, NodeHeaderStyle, NodeKey, NodeLayoutCache,
+    NodePinGpuBatch, NodePinInteractionState, NodeStyleTokens, NullSlotWidgetBuilder,
+    PerfToggleConfig, PinFieldCandidate, PinFieldFeedback, PinFieldOutcome, PinKey, RerouteKey,
+    ScrollPhase, StudioPreset, TabletWireInteraction, TextProjectParams, WireGeometryCache,
+    WireKey, WireQualityConfig, WireStyleTokens, WireSyncParams, ZoomDecoupledTextCache,
+    ZoomTextConfig, ZoomTextTrackMode,
 };
 use input::{
-    UiGesture, UiGesturePhase, UiInputEventKind, UiInputFrame, UiInputKey, UiPointerButton,
+    UiGesture, UiGesturePhase, UiInputCommand, UiInputEventKind, UiInputFrame, UiInputKey,
+    UiPointerButton,
 };
 use math::{Color32, Rect, Vec2};
 use render::{GraphCanvasDrawData, GraphCanvasGpuTarget};
 use web_time::{Duration, Instant};
 
 use crate::canvas_widget::{
-    DiagnosticBadgeOverlay, NodeCreatePopup, NodeCreateTemplate, NodeHeaderOverlay,
-    PinFieldOverlay, StudioCanvasOverlay, StudioCanvasWidget, TextCompareOverlay,
-    WirePreviewOverlay,
+    DiagnosticBadgeOverlay, NodeCreatePopup, NodeCreateTemplate, PinFieldOverlay,
+    StudioCanvasOverlay, StudioCanvasWidget, TextCompareOverlay, WirePreviewOverlay,
 };
 use crate::declarative_shell::{
     MotionChoice, SCENES, ThemeChoice, build_declarative_workbench, resolve_theme, scene_by_key,
@@ -102,6 +102,11 @@ enum ActiveCanvasGesture {
     },
     DraggingNode {
         node: NodeKey,
+        grab_offset_world: Vec2,
+    },
+    DraggingReroute {
+        wire: WireKey,
+        reroute: RerouteKey,
         grab_offset_world: Vec2,
     },
     DraggingWire {
@@ -238,6 +243,11 @@ pub struct GraphStudioApp {
     active_pin_field: Option<PinFieldOutcome>,
     node_create_popup: Option<NodeCreatePopup>,
     hovered_wire: Option<WireKey>,
+    selected_reroute: Option<(WireKey, RerouteKey)>,
+    marquee_contain_mode: bool,
+    marquee_include_wires: bool,
+    left_drag_marquee_mode: bool,
+    last_drag_test_note: String,
     interaction_rev: u64,
     style_rev: u64,
     last_batch_key: Option<NodeBatchCacheKey>,
@@ -787,14 +797,54 @@ impl GraphStudioApp {
     }
 
     pub fn trigger_bounce_demo(&mut self) {
+        self.trigger_bounce_dir(Vec2::new(680.0, -320.0), "斜向越界回弹");
+    }
+
+    pub fn trigger_bounce_dir(&mut self, impulse_px: Vec2, note: &str) {
         let vp = self.viewport_bounds.size();
         let bounds = self
             .camera
             .compute_pan_bounds(vp, self.graph.content_bounds());
         self.camera.begin_pan_drag();
         self.camera
-            .apply_pan_drag(Vec2::new(680.0, -320.0), 1.0 / 60.0, vp, bounds);
+            .apply_pan_drag(impulse_px, 1.0 / 60.0, vp, bounds);
         self.camera.end_pan_drag();
+        self.last_drag_test_note = note.to_owned();
+        self.sync_ui_readouts();
+        self.telemetry_dirty = true;
+    }
+
+    pub fn set_left_drag_marquee_mode(&mut self, enabled: bool) {
+        self.left_drag_marquee_mode = enabled;
+        self.set_checkbox_by_xml("chk-test-left-marquee", enabled);
+        self.set_button_label_by_xml(
+            "btn-left-drag-mode",
+            if enabled {
+                "左键: 直接框选"
+            } else {
+                "左键: 平移画布"
+            },
+        );
+        self.last_drag_test_note = if enabled {
+            "左键空白直接框选（右键/中键平移）".into()
+        } else {
+            "左键空白平移（Shift+左键框选）".into()
+        };
+        self.sync_ui_readouts();
+        self.telemetry_dirty = true;
+    }
+
+    pub fn toggle_marquee_contain_mode(&mut self) {
+        self.marquee_contain_mode = !self.marquee_contain_mode;
+        self.set_button_label_by_xml(
+            "btn-marquee-mode",
+            if self.marquee_contain_mode {
+                "框选: 包含 (Contain)"
+            } else {
+                "框选: 相交 (Intersect)"
+            },
+        );
+        self.sync_ui_readouts();
         self.telemetry_dirty = true;
     }
 
@@ -1136,6 +1186,60 @@ impl GraphStudioApp {
                 self.perf_toggles.lod_widget_min_zoom
             )),
         );
+        let sel_nodes = self.graph.nodes.iter().filter(|n| n.selected).count();
+        let sel_wires = self.graph.wires.iter().filter(|w| w.selected).count();
+        let total_reroutes: usize = self.graph.wires.iter().map(|w| w.reroutes.len()).sum();
+        vm.insert(
+            "test.drag_status".into(),
+            UiValue::Text(format!(
+                "左键:{} · ω:{:.1} 刚度:{:.0} · {}",
+                if self.left_drag_marquee_mode {
+                    "框选"
+                } else {
+                    "平移"
+                },
+                self.interaction_tokens.camera.bounce_spring_omega,
+                self.interaction_tokens.camera.rubber_band_stiffness_px,
+                self.last_drag_test_note,
+            )),
+        );
+        vm.insert(
+            "test.pin_field_status".into(),
+            UiValue::Text(format!(
+                "磁吸:{}(吸力{:.2}) 排斥:{}(压{:.2}) · Reroute:{}个",
+                if self.interaction_tokens.pin_field.attraction_enabled {
+                    "ON"
+                } else {
+                    "OFF"
+                },
+                self.interaction_tokens.pin_field.data_magnetic_pull,
+                if self.interaction_tokens.pin_field.repulsion_enabled {
+                    "ON"
+                } else {
+                    "OFF"
+                },
+                self.interaction_tokens.pin_field.pressure,
+                total_reroutes,
+            )),
+        );
+        vm.insert(
+            "test.selection_stats".into(),
+            UiValue::Text(format!(
+                "已选: {} 节点 / {} 连线 · 框选:{}({})",
+                sel_nodes,
+                sel_wires,
+                if self.marquee_contain_mode {
+                    "包含"
+                } else {
+                    "相交"
+                },
+                if self.marquee_include_wires {
+                    "含线"
+                } else {
+                    "仅节点"
+                },
+            )),
+        );
         self.declarative.apply_bindings();
     }
 
@@ -1196,6 +1300,25 @@ impl GraphStudioApp {
             }
         }
         best.map(|(k, c, _)| (k, c))
+    }
+
+    fn hit_test_reroute_local(
+        &self,
+        local_screen: Vec2,
+        radius_px: f32,
+    ) -> Option<(WireKey, RerouteKey, Vec2)> {
+        let r_sq = radius_px * radius_px;
+        let mut best: Option<(WireKey, RerouteKey, Vec2, f32)> = None;
+        for wire in &self.graph.wires {
+            for rr in &wire.reroutes {
+                let scr = self.camera.world_to_screen(rr.position);
+                let d_sq = (scr - local_screen).length_squared();
+                if d_sq <= r_sq && best.is_none_or(|(_, _, _, prev)| d_sq < prev) {
+                    best = Some((wire.key, rr.key, rr.position, d_sq));
+                }
+            }
+        }
+        best.map(|(w, r, p, _)| (w, r, p))
     }
 
     fn hit_test_node_local(&self, local_screen: Vec2) -> Option<NodeKey> {
@@ -1262,19 +1385,29 @@ impl GraphStudioApp {
 
     fn update_hover_state(&mut self, local_screen: Vec2) {
         let pin_hit = self.hit_test_pin_local(local_screen, 14.0).map(|(k, _)| k);
-        let node_hit = if pin_hit.is_none() {
+        let reroute_hit = if pin_hit.is_none() {
+            self.hit_test_reroute_local(local_screen, 14.0)
+                .map(|(_, rr, _)| rr)
+        } else {
+            None
+        };
+        let node_hit = if pin_hit.is_none() && reroute_hit.is_none() {
             self.hit_test_node_local(local_screen)
         } else {
             None
         };
-        if self.interaction.hovered_pin != pin_hit || self.interaction.hovered_node != node_hit {
+        if self.interaction.hovered_pin != pin_hit
+            || self.interaction.hovered_reroute != reroute_hit
+            || self.interaction.hovered_node != node_hit
+        {
             self.interaction.hovered_pin = pin_hit;
+            self.interaction.hovered_reroute = reroute_hit;
             self.interaction.hovered_node = node_hit;
             self.interaction_rev = self.interaction_rev.wrapping_add(1);
         }
 
         let world_pt = self.camera.screen_to_world(local_screen);
-        let wire_hit = if pin_hit.is_none() && node_hit.is_none() {
+        let wire_hit = if pin_hit.is_none() && reroute_hit.is_none() && node_hit.is_none() {
             self.wire_cache
                 .hit_test(world_pt, 10.0 / self.camera.zoom.max(0.1))
                 .map(|h| h.wire)
@@ -1384,6 +1517,26 @@ impl GraphStudioApp {
                                 .on_command(GraphCommand::MoveNodes(selected_moves));
                             self.telemetry_dirty = true;
                         }
+                        Some(ActiveCanvasGesture::DraggingReroute {
+                            wire,
+                            reroute,
+                            grab_offset_world,
+                        }) => {
+                            let edge_world = if self.interaction_tokens.edge_auto_pan_enabled {
+                                self.camera
+                                    .step_edge_auto_pan(local, vp_size, dt, pan_bounds)
+                            } else {
+                                Vec2::ZERO
+                            };
+                            let target_world =
+                                self.camera.screen_to_world(local) - grab_offset_world + edge_world;
+                            self.graph.on_command(GraphCommand::MoveReroute {
+                                wire,
+                                reroute,
+                                world_pos: target_world,
+                            });
+                            self.telemetry_dirty = true;
+                        }
                         Some(ActiveCanvasGesture::DraggingWire {
                             source_pin,
                             source_color,
@@ -1413,10 +1566,12 @@ impl GraphStudioApp {
                             if in_canvas {
                                 self.update_hover_state(local);
                             } else if self.interaction.hovered_pin.is_some()
+                                || self.interaction.hovered_reroute.is_some()
                                 || self.interaction.hovered_node.is_some()
                                 || self.hovered_wire.is_some()
                             {
                                 self.interaction.hovered_pin = None;
+                                self.interaction.hovered_reroute = None;
                                 self.interaction.hovered_node = None;
                                 if self.graph.set_wire_hovered(self.hovered_wire, None) {
                                     self.hovered_wire = None;
@@ -1521,50 +1676,102 @@ impl GraphStudioApp {
                         continue;
                     }
 
-                    // 4. 节点命中检测（支持 Shift 加选与多选同拖）。
+                    // 3.5 Reroute 锚点命中检测（左键直接拖动 Reroute 点）。
+                    if let Some((wire_key, reroute_key, rr_world)) =
+                        self.hit_test_reroute_local(local, pin_radius)
+                    {
+                        self.selected_reroute = Some((wire_key, reroute_key));
+                        self.interaction.active_reroute = Some(reroute_key);
+                        self.graph.on_command(GraphCommand::Select {
+                            nodes: Vec::new(),
+                            wires: vec![wire_key],
+                        });
+                        if self.dim_unselected {
+                            self.graph.set_dim_unselected(true);
+                        }
+                        let grab_offset = self.camera.screen_to_world(local) - rr_world;
+                        self.active_gesture = Some(ActiveCanvasGesture::DraggingReroute {
+                            wire: wire_key,
+                            reroute: reroute_key,
+                            grab_offset_world: grab_offset,
+                        });
+                        self.interaction_rev = self.interaction_rev.wrapping_add(1);
+                        self.sync_ui_readouts();
+                        self.telemetry_dirty = true;
+                        continue;
+                    }
+
+                    // 4. 节点命中检测（支持点选、Shift/Cmd/Ctrl 切换加减选与多选同拖）。
+                    let mods = input.modifiers();
+                    let toggle_mod = mods.shift || mods.command || mods.control;
                     if let Some(node_key) = self.hit_test_node_local(local) {
+                        self.selected_reroute = None;
                         let already_selected = self
                             .graph
                             .nodes
                             .iter()
                             .any(|n| n.key == node_key && n.selected);
-                        if !already_selected {
-                            let mut next_nodes = if input.modifiers().shift {
-                                self.graph
-                                    .nodes
-                                    .iter()
-                                    .filter(|n| n.selected)
-                                    .map(|n| n.key)
-                                    .collect()
+                        let should_drag = if toggle_mod {
+                            let mut next_nodes: Vec<NodeKey> = self
+                                .graph
+                                .nodes
+                                .iter()
+                                .filter(|n| n.selected)
+                                .map(|n| n.key)
+                                .collect();
+                            let next_wires: Vec<WireKey> = self
+                                .graph
+                                .wires
+                                .iter()
+                                .filter(|w| w.selected)
+                                .map(|w| w.key)
+                                .collect();
+                            if already_selected {
+                                next_nodes.retain(|k| *k != node_key);
                             } else {
-                                Vec::new()
-                            };
-                            next_nodes.push(node_key);
+                                next_nodes.push(node_key);
+                            }
                             self.graph.on_command(GraphCommand::Select {
                                 nodes: next_nodes,
-                                wires: Vec::new(),
+                                wires: next_wires,
                             });
                             if self.dim_unselected {
                                 self.graph.set_dim_unselected(true);
                             }
-                        }
-                        if let Some(node) = self.graph.nodes.iter().find(|n| n.key == node_key) {
+                            !already_selected
+                        } else {
+                            if !already_selected {
+                                self.graph.on_command(GraphCommand::Select {
+                                    nodes: vec![node_key],
+                                    wires: Vec::new(),
+                                });
+                                if self.dim_unselected {
+                                    self.graph.set_dim_unselected(true);
+                                }
+                            }
+                            true
+                        };
+                        if should_drag
+                            && let Some(node) = self.graph.nodes.iter().find(|n| n.key == node_key)
+                        {
                             let grab_offset = self.camera.screen_to_world(local) - node.position;
                             self.active_gesture = Some(ActiveCanvasGesture::DraggingNode {
                                 node: node_key,
                                 grab_offset_world: grab_offset,
                             });
                         }
+                        self.sync_ui_readouts();
                         self.telemetry_dirty = true;
                         continue;
                     }
 
-                    // 5. 连线命中检测（单击选中 / 双击插入 Reroute 锚点）。
+                    // 5. 连线命中检测（单击选中 / Shift·Cmd 切换选中 / 双击插入 Reroute 锚点）。
                     let world_pt = self.camera.screen_to_world(local);
                     if let Some(hit) = self
                         .wire_cache
                         .hit_test(world_pt, 10.0 / self.camera.zoom.max(0.1))
                     {
+                        self.selected_reroute = None;
                         let now = Instant::now();
                         let is_double_click =
                             self.last_wire_click.is_some_and(|(w, prev_pos, t)| {
@@ -1579,6 +1786,34 @@ impl GraphStudioApp {
                                 world_pos: hit.world_pos,
                             });
                             self.last_wire_click = None;
+                        } else if toggle_mod {
+                            let next_nodes: Vec<NodeKey> = self
+                                .graph
+                                .nodes
+                                .iter()
+                                .filter(|n| n.selected)
+                                .map(|n| n.key)
+                                .collect();
+                            let mut next_wires: Vec<WireKey> = self
+                                .graph
+                                .wires
+                                .iter()
+                                .filter(|w| w.selected)
+                                .map(|w| w.key)
+                                .collect();
+                            if let Some(pos) = next_wires.iter().position(|k| *k == hit.wire) {
+                                next_wires.remove(pos);
+                            } else {
+                                next_wires.push(hit.wire);
+                            }
+                            self.graph.on_command(GraphCommand::Select {
+                                nodes: next_nodes,
+                                wires: next_wires,
+                            });
+                            if self.dim_unselected {
+                                self.graph.set_dim_unselected(true);
+                            }
+                            self.last_wire_click = Some((hit.wire, local, now));
                         } else {
                             self.graph.on_command(GraphCommand::Select {
                                 nodes: Vec::new(),
@@ -1589,12 +1824,16 @@ impl GraphStudioApp {
                             }
                             self.last_wire_click = Some((hit.wire, local, now));
                         }
+                        self.sync_ui_readouts();
                         self.telemetry_dirty = true;
                         continue;
                     }
 
-                    // 6. 空白区域：Shift 框选 或 画布平移拖拽。
-                    if self.interaction_tokens.marquee_select_enabled && input.modifiers().shift {
+                    // 6. 空白区域：Shift 框选 / 左键直接框选 或 画布平移拖拽。
+                    self.selected_reroute = None;
+                    if (self.interaction_tokens.marquee_select_enabled && mods.shift)
+                        || self.left_drag_marquee_mode
+                    {
                         self.active_gesture = Some(ActiveCanvasGesture::MarqueeSelect {
                             start_local: local,
                             current_local: local,
@@ -1613,6 +1852,7 @@ impl GraphStudioApp {
                         self.camera.begin_pan_drag();
                         self.active_gesture =
                             Some(ActiveCanvasGesture::Panning { last_local: local });
+                        self.sync_ui_readouts();
                     }
                 }
                 UiInputEventKind::PointerButton {
@@ -1638,31 +1878,101 @@ impl GraphStudioApp {
                             );
                             let w_min = self.camera.screen_to_world(min_l);
                             let w_max = self.camera.screen_to_world(max_l);
-                            let sel_nodes: Vec<NodeKey> = self
-                                .graph
-                                .nodes
-                                .iter()
-                                .filter(|n| {
-                                    let r = n.world_rect();
+                            let contain = self.marquee_contain_mode;
+                            let additive = input.modifiers().shift;
+                            let mut sel_nodes: Vec<NodeKey> = if additive {
+                                self.graph
+                                    .nodes
+                                    .iter()
+                                    .filter(|n| n.selected)
+                                    .map(|n| n.key)
+                                    .collect()
+                            } else {
+                                Vec::new()
+                            };
+                            for n in &self.graph.nodes {
+                                let r = n.world_rect();
+                                let hit = if contain {
+                                    r.min.x >= w_min.x
+                                        && r.max.x <= w_max.x
+                                        && r.min.y >= w_min.y
+                                        && r.max.y <= w_max.y
+                                } else {
                                     r.max.x >= w_min.x
                                         && r.min.x <= w_max.x
                                         && r.max.y >= w_min.y
                                         && r.min.y <= w_max.y
-                                })
-                                .map(|n| n.key)
-                                .collect();
+                                };
+                                if hit && !sel_nodes.contains(&n.key) {
+                                    sel_nodes.push(n.key);
+                                }
+                            }
+                            let mut sel_wires: Vec<WireKey> = if additive {
+                                self.graph
+                                    .wires
+                                    .iter()
+                                    .filter(|w| w.selected)
+                                    .map(|w| w.key)
+                                    .collect()
+                            } else {
+                                Vec::new()
+                            };
+                            if self.marquee_include_wires {
+                                let pin_pos = self.node_layout.world_pin_positions();
+                                let pt_in = |p: Vec2| {
+                                    p.x >= w_min.x
+                                        && p.x <= w_max.x
+                                        && p.y >= w_min.y
+                                        && p.y <= w_max.y
+                                };
+                                for w in &self.graph.wires {
+                                    let (Some(&a), Some(&b)) =
+                                        (pin_pos.get(&w.from_pin), pin_pos.get(&w.to_pin))
+                                    else {
+                                        continue;
+                                    };
+                                    let hit = if contain {
+                                        pt_in(a)
+                                            && pt_in(b)
+                                            && w.reroutes.iter().all(|r| pt_in(r.position))
+                                    } else {
+                                        let w_min_x = a.x.min(b.x);
+                                        let w_max_x = a.x.max(b.x);
+                                        let w_min_y = a.y.min(b.y);
+                                        let w_max_y = a.y.max(b.y);
+                                        pt_in(a)
+                                            || pt_in(b)
+                                            || w.reroutes.iter().any(|r| pt_in(r.position))
+                                            || (w_max_x >= w_min.x
+                                                && w_min_x <= w_max.x
+                                                && w_max_y >= w_min.y
+                                                && w_min_y <= w_max.y)
+                                    };
+                                    if hit && !sel_wires.contains(&w.key) {
+                                        sel_wires.push(w.key);
+                                    }
+                                }
+                            }
                             self.graph.on_command(GraphCommand::Select {
                                 nodes: sel_nodes,
-                                wires: Vec::new(),
+                                wires: sel_wires,
                             });
                             if self.dim_unselected {
                                 self.graph.set_dim_unselected(true);
                             }
                             self.interaction_rev = self.interaction_rev.wrapping_add(1);
+                            self.sync_ui_readouts();
                             self.telemetry_dirty = true;
                         }
                         Some(ActiveCanvasGesture::DraggingNode { .. }) => {
                             self.wire_cache.notify_pointer_up();
+                            self.telemetry_dirty = true;
+                        }
+                        Some(ActiveCanvasGesture::DraggingReroute { .. }) => {
+                            self.interaction.active_reroute = None;
+                            self.wire_cache.notify_pointer_up();
+                            self.interaction_rev = self.interaction_rev.wrapping_add(1);
+                            self.sync_ui_readouts();
                             self.telemetry_dirty = true;
                         }
                         Some(ActiveCanvasGesture::DraggingWire {
@@ -1813,6 +2123,22 @@ impl GraphStudioApp {
                     }
                     _ => {}
                 },
+                UiInputEventKind::Command {
+                    command: UiInputCommand::SelectAll,
+                    ..
+                } => {
+                    let all_nodes: Vec<NodeKey> = self.graph.nodes.iter().map(|n| n.key).collect();
+                    let all_wires: Vec<WireKey> = self.graph.wires.iter().map(|w| w.key).collect();
+                    self.graph.on_command(GraphCommand::Select {
+                        nodes: all_nodes,
+                        wires: all_wires,
+                    });
+                    if self.dim_unselected {
+                        self.graph.set_dim_unselected(true);
+                    }
+                    self.sync_ui_readouts();
+                    self.telemetry_dirty = true;
+                }
                 UiInputEventKind::Key {
                     key: UiInputKey::Delete | UiInputKey::Backspace,
                     pressed: true,
@@ -1825,6 +2151,17 @@ impl GraphStudioApp {
                         .filter(|n| n.selected)
                         .map(|n| n.key)
                         .collect();
+                    if sel_nodes.is_empty()
+                        && let Some((w_key, rr_key)) = self.selected_reroute.take()
+                        && self.graph.remove_reroute(w_key, rr_key)
+                    {
+                        self.interaction.active_reroute = None;
+                        self.interaction.hovered_reroute = None;
+                        self.interaction_rev = self.interaction_rev.wrapping_add(1);
+                        self.sync_ui_readouts();
+                        self.telemetry_dirty = true;
+                        continue;
+                    }
                     let sel_wires: Vec<WireKey> = self
                         .graph
                         .wires
@@ -1837,6 +2174,7 @@ impl GraphStudioApp {
                             nodes: sel_nodes,
                             wires: sel_wires,
                         });
+                        self.sync_ui_readouts();
                         self.telemetry_dirty = true;
                     }
                 }
@@ -1848,6 +2186,8 @@ impl GraphStudioApp {
                     self.active_gesture = None;
                     self.active_pin_field = None;
                     self.node_create_popup = None;
+                    self.selected_reroute = None;
+                    self.interaction.active_reroute = None;
                     self.touch_kit.cancel();
                     self.clear_compatibility_highlights();
                     self.interaction_rev = self.interaction_rev.wrapping_add(1);
@@ -1992,8 +2332,96 @@ impl GraphStudioApp {
                     self.open_or_activate_scene(scene_key, true);
                     ui_mutated = true;
                 } else if let Some(test_cmd) = cmd.strip_prefix("test:") {
+                    let spawn_center = self
+                        .camera
+                        .screen_to_world(self.viewport_bounds.size() * 0.5)
+                        - Vec2::new(140.0, 90.0);
                     match test_cmd {
                         "bounce" => self.trigger_bounce_demo(),
+                        "bounce-left" => self.trigger_bounce_dir(Vec2::new(720.0, 0.0), "向左越界回弹"),
+                        "bounce-right" => self.trigger_bounce_dir(Vec2::new(-720.0, 0.0), "向右越界回弹"),
+                        "bounce-up" => self.trigger_bounce_dir(Vec2::new(0.0, 520.0), "向上越界回弹"),
+                        "bounce-down" => self.trigger_bounce_dir(Vec2::new(0.0, -520.0), "向下越界回弹"),
+                        "cam-preset-soft" => {
+                            self.interaction_tokens.camera.rubber_band_stiffness_px = 52.0;
+                            self.interaction_tokens.camera.max_overscroll_px = 210.0;
+                            self.interaction_tokens.camera.bounce_spring_omega = 10.0;
+                            self.last_drag_test_note = "预设: 柔软弹簧".into();
+                            self.sync_subsystems_from_tokens();
+                            self.sync_all_inspector_controls();
+                        }
+                        "cam-preset-default" => {
+                            self.interaction_tokens.camera = graph_canvas::CameraPhysicsConfig::default();
+                            self.last_drag_test_note = "预设: 默认手感".into();
+                            self.sync_subsystems_from_tokens();
+                            self.sync_all_inspector_controls();
+                        }
+                        "cam-preset-stiff" => {
+                            self.interaction_tokens.camera.rubber_band_stiffness_px = 180.0;
+                            self.interaction_tokens.camera.max_overscroll_px = 85.0;
+                            self.interaction_tokens.camera.bounce_spring_omega = 26.0;
+                            self.last_drag_test_note = "预设: 硬朗回弹".into();
+                            self.sync_subsystems_from_tokens();
+                            self.sync_all_inspector_controls();
+                        }
+                        "toggle-left-drag-mode" => {
+                            self.set_left_drag_marquee_mode(!self.left_drag_marquee_mode);
+                        }
+                        "spawn-pin-pair" => {
+                            self.graph.spawn_pin_field_test_pair(spawn_center);
+                            readout_dirty = true;
+                        }
+                        "insert-reroute" => {
+                            let preferred = self.graph.wires.iter().find(|w| w.selected).map(|w| w.key);
+                            if let Some((wk, rrk)) = self.graph.insert_reroute_on_wire_midpoint(preferred) {
+                                self.selected_reroute = Some((wk, rrk));
+                                self.interaction_rev = self.interaction_rev.wrapping_add(1);
+                            }
+                            readout_dirty = true;
+                        }
+                        "pin-preset-strong-attract" => {
+                            let pf = &mut self.interaction_tokens.pin_field;
+                            pf.attraction_enabled = true;
+                            pf.data_attract_radius_world = 34.0;
+                            pf.exec_attract_radius_world = 64.0;
+                            pf.data_magnetic_pull = 0.72;
+                            pf.exec_magnetic_pull = 0.90;
+                            pf.target_color_mix = 0.85;
+                            self.sync_subsystems_from_tokens();
+                            self.sync_all_inspector_controls();
+                        }
+                        "pin-preset-strong-repel" => {
+                            let pf = &mut self.interaction_tokens.pin_field;
+                            pf.repulsion_enabled = true;
+                            pf.repulsion_range_world = 42.0;
+                            pf.brush_limit_world = 26.0;
+                            pf.pressure = 0.95;
+                            self.sync_subsystems_from_tokens();
+                            self.sync_all_inspector_controls();
+                        }
+                        "pin-preset-off" => {
+                            let pf = &mut self.interaction_tokens.pin_field;
+                            pf.attraction_enabled = false;
+                            pf.repulsion_enabled = false;
+                            self.sync_subsystems_from_tokens();
+                            self.sync_all_inspector_controls();
+                        }
+                        "pin-preset-default" => {
+                            self.interaction_tokens.pin_field = graph_canvas::PinFieldConfig::default();
+                            self.sync_subsystems_from_tokens();
+                            self.sync_all_inspector_controls();
+                        }
+                        "spawn-large-node" => {
+                            self.graph.spawn_large_node(spawn_center);
+                            readout_dirty = true;
+                        }
+                        "spawn-multi-size-cluster" => {
+                            self.graph.spawn_multi_size_cluster(spawn_center - Vec2::new(140.0, 40.0));
+                            readout_dirty = true;
+                        }
+                        "toggle-marquee-mode" => {
+                            self.toggle_marquee_contain_mode();
+                        }
                         "error" => {
                             self.graph.toggle_error_demo();
                             self.telemetry_dirty = true;
@@ -2022,6 +2450,105 @@ impl GraphStudioApp {
                         "select-all" => {
                             let all_nodes: Vec<NodeKey> =
                                 self.graph.nodes.iter().map(|n| n.key).collect();
+                            let all_wires: Vec<WireKey> =
+                                self.graph.wires.iter().map(|w| w.key).collect();
+                            self.graph.on_command(GraphCommand::Select {
+                                nodes: all_nodes,
+                                wires: all_wires,
+                            });
+                            if self.dim_unselected {
+                                self.graph.set_dim_unselected(true);
+                            }
+                            readout_dirty = true;
+                        }
+                        "clear-sel" => {
+                            self.selected_reroute = None;
+                            self.graph.on_command(GraphCommand::Select {
+                                nodes: Vec::new(),
+                                wires: Vec::new(),
+                            });
+                            self.graph.set_dim_unselected(false);
+                            readout_dirty = true;
+                        }
+                        "invert-sel" => {
+                            let inv_nodes: Vec<NodeKey> = self
+                                .graph
+                                .nodes
+                                .iter()
+                                .filter(|n| !n.selected)
+                                .map(|n| n.key)
+                                .collect();
+                            let inv_wires: Vec<WireKey> = self
+                                .graph
+                                .wires
+                                .iter()
+                                .filter(|w| !w.selected)
+                                .map(|w| w.key)
+                                .collect();
+                            self.graph.on_command(GraphCommand::Select {
+                                nodes: inv_nodes,
+                                wires: inv_wires,
+                            });
+                            if self.dim_unselected {
+                                self.graph.set_dim_unselected(true);
+                            }
+                            readout_dirty = true;
+                        }
+                        "select-connected" => {
+                            let mut sel_nodes: Vec<NodeKey> = self
+                                .graph
+                                .nodes
+                                .iter()
+                                .filter(|n| n.selected)
+                                .map(|n| n.key)
+                                .collect();
+                            let mut sel_wires: Vec<WireKey> = self
+                                .graph
+                                .wires
+                                .iter()
+                                .filter(|w| w.selected)
+                                .map(|w| w.key)
+                                .collect();
+                            for w in &self.graph.wires {
+                                let touches_node = sel_nodes.contains(&w.from_node)
+                                    || sel_nodes.contains(&w.to_node);
+                                let is_sel_wire = sel_wires.contains(&w.key);
+                                if touches_node || is_sel_wire {
+                                    if !sel_wires.contains(&w.key) {
+                                        sel_wires.push(w.key);
+                                    }
+                                    if !sel_nodes.contains(&w.from_node) {
+                                        sel_nodes.push(w.from_node);
+                                    }
+                                    if !sel_nodes.contains(&w.to_node) {
+                                        sel_nodes.push(w.to_node);
+                                    }
+                                }
+                            }
+                            self.graph.on_command(GraphCommand::Select {
+                                nodes: sel_nodes,
+                                wires: sel_wires,
+                            });
+                            if self.dim_unselected {
+                                self.graph.set_dim_unselected(true);
+                            }
+                            readout_dirty = true;
+                        }
+                        "select-wires-only" => {
+                            let all_wires: Vec<WireKey> =
+                                self.graph.wires.iter().map(|w| w.key).collect();
+                            self.graph.on_command(GraphCommand::Select {
+                                nodes: Vec::new(),
+                                wires: all_wires,
+                            });
+                            if self.dim_unselected {
+                                self.graph.set_dim_unselected(true);
+                            }
+                            readout_dirty = true;
+                        }
+                        "select-nodes-only" => {
+                            let all_nodes: Vec<NodeKey> =
+                                self.graph.nodes.iter().map(|n| n.key).collect();
                             self.graph.on_command(GraphCommand::Select {
                                 nodes: all_nodes,
                                 wires: Vec::new(),
@@ -2029,13 +2556,7 @@ impl GraphStudioApp {
                             if self.dim_unselected {
                                 self.graph.set_dim_unselected(true);
                             }
-                        }
-                        "clear-sel" => {
-                            self.graph.on_command(GraphCommand::Select {
-                                nodes: Vec::new(),
-                                wires: Vec::new(),
-                            });
-                            self.graph.set_dim_unselected(false);
+                            readout_dirty = true;
                         }
                         "cycle-density" => {
                             self.stress_wire_density = if self.stress_wire_density < 2.0 {
@@ -2097,6 +2618,12 @@ impl GraphStudioApp {
                     self.interaction_tokens.edge_auto_pan_enabled = val;
                 } else if match_id("chk-marquee-select") {
                     self.interaction_tokens.marquee_select_enabled = val;
+                } else if match_id("chk-test-left-marquee") {
+                    self.set_left_drag_marquee_mode(val);
+                    ui_mutated = true;
+                    continue;
+                } else if match_id("chk-test-marquee-wires") {
+                    self.marquee_include_wires = val;
                 } else if match_id("chk-tablet-mode") {
                     if self.tablet_mode != val {
                         self.toggle_tablet_mode();
@@ -2109,8 +2636,10 @@ impl GraphStudioApp {
                     self.interaction_tokens.pin_field.attraction_enabled = val;
                 } else if match_id("chk-field-repel") {
                     self.interaction_tokens.pin_field.repulsion_enabled = val;
-                } else if match_id("chk-dim-unselected") {
+                } else if match_id("chk-dim-unselected") || match_id("chk-test-dim-unselected") {
                     self.dim_unselected = val;
+                    self.set_checkbox_by_xml("chk-dim-unselected", val);
+                    self.set_checkbox_by_xml("chk-test-dim-unselected", val);
                     self.graph.set_dim_unselected(val);
                 } else if match_id("chk-perf-culling") {
                     self.perf_toggles.viewport_culling = val;
@@ -2234,35 +2763,12 @@ impl GraphStudioApp {
 
     fn build_canvas_overlay(
         &self,
-        visible_world: Rect,
+        _visible_world: Rect,
         labels: Vec<graph_canvas::ProjectedGraphLabel>,
     ) -> StudioCanvasOverlay {
-        let mut node_headers = Vec::with_capacity(self.node_batch.visible_nodes);
+        // 节点标题栏已统一至 GPU SurfacePipeline（node_layout.rs），避免 CPU 圆角与 GPU 超椭圆/缩放边框错位。
+        let node_headers = Vec::new();
         let zoom = self.camera.zoom;
-        let hdr_style = self.node_style.header_style;
-        let corner_r = (self.node_style.corner_radius_px * zoom).clamp(1.5, 22.0);
-        for node in self.graph.nodes() {
-            let r = node.world_rect();
-            if self.perf_toggles.viewport_culling
-                && (r.max.x < visible_world.min.x
-                    || r.min.x > visible_world.max.x
-                    || r.max.y < visible_world.min.y
-                    || r.min.y > visible_world.max.y)
-            {
-                continue;
-            }
-            let min = self.camera.world_to_screen(r.min);
-            let max = self
-                .camera
-                .world_to_screen(Vec2::new(r.max.x, r.min.y + DEFAULT_NODE_HEADER_HEIGHT));
-            node_headers.push(NodeHeaderOverlay {
-                screen_rect: Rect::from_min_max(min, max),
-                corner_radius: corner_r,
-                color: node.header_color,
-                opacity: if node.dimmed { 0.45 } else { 0.96 },
-                style: hdr_style,
-            });
-        }
 
         // 可选 OBB 旋转包围盒线框叠加（上限 600 段防止 10k 场景过密）。
         let mut obb_wireframes = Vec::new();
@@ -2710,6 +3216,11 @@ impl EuiApplication for GraphStudioApp {
             active_pin_field: None,
             node_create_popup: None,
             hovered_wire: None,
+            selected_reroute: None,
+            marquee_contain_mode: false,
+            marquee_include_wires: true,
+            left_drag_marquee_mode: false,
+            last_drag_test_note: "拖拽画布或点回弹按钮".into(),
             interaction_rev: 0,
             style_rev: 0,
             last_batch_key: None,
@@ -3337,5 +3848,107 @@ mod tests {
             assert!(cache.stats().dirty_wires <= 6);
             assert!(s.core_segments <= s.unculled_core_segments);
         }
+    }
+
+    #[test]
+    fn reroute_point_can_be_dragged_with_left_mouse_button() {
+        let mut app = GraphStudioApp::init();
+        let size = Vec2::new(1520.0, 940.0);
+        let f0 = app.update(&UiInputFrame::default(), size);
+        let _ = app.process_frame(f0, size);
+
+        // Wire #4 in wire_lab already has RerouteKey(1) at (575.0, 110.0).
+        let rr_initial = app
+            .graph
+            .wires
+            .iter()
+            .find(|w| w.key == WireKey(4))
+            .and_then(|w| w.reroutes.first())
+            .expect("wire 4 reroute")
+            .position;
+        let rr_abs = app.viewport_bounds.min + app.camera.world_to_screen(rr_initial);
+        let target_abs = rr_abs + Vec2::new(64.0, -48.0);
+
+        let mut collector = input::UiInputCollector::default();
+        collector.pointer_moved(rr_abs);
+        collector.primary_pressed();
+        collector.pointer_moved(target_abs);
+        collector.primary_released();
+        let frame_in = collector.next_frame_with_delta(Some(target_abs), 1.0 / 60.0);
+
+        let f1 = app.update(&frame_in, size);
+        let _ = app.process_frame(f1, size);
+
+        let rr_after = app
+            .graph
+            .wires
+            .iter()
+            .find(|w| w.key == WireKey(4))
+            .and_then(|w| w.reroutes.first())
+            .expect("wire 4 reroute after drag")
+            .position;
+        assert!(
+            (rr_after - rr_initial).length() > 30.0,
+            "left-dragging reroute dot must move it: before={rr_initial:?}, after={rr_after:?}"
+        );
+    }
+
+    #[test]
+    fn interact_test_sidebar_and_selection_modes_work() {
+        let mut app = GraphStudioApp::init();
+        assert!(app.id("btn-spawn-large-node").is_some());
+        assert!(app.id("btn-spawn-pin-pair").is_some());
+        assert!(app.id("btn-insert-reroute").is_some());
+        assert!(app.id("btn-marquee-mode").is_some());
+
+        let size = Vec2::new(1520.0, 940.0);
+        let f0 = app.update(&UiInputFrame::default(), size);
+        let _ = app.process_frame(f0, size);
+
+        // Spawn large node and verify size & pin count.
+        let large_key = app.graph.spawn_large_node(Vec2::new(120.0, 120.0));
+        let large = app
+            .graph
+            .nodes
+            .iter()
+            .find(|n| n.key == large_key)
+            .expect("large node");
+        assert_eq!(large.size, Vec2::new(360.0, 280.0));
+        assert_eq!(large.inputs.len(), 6);
+        assert_eq!(large.outputs.len(), 6);
+
+        // Test left-drag marquee in Contain vs Intersect mode.
+        app.set_left_drag_marquee_mode(true);
+        app.marquee_contain_mode = true;
+        let p0 = app.viewport_bounds.min + app.camera.world_to_screen(Vec2::new(100.0, 100.0));
+        let p1 = app.viewport_bounds.min + app.camera.world_to_screen(Vec2::new(260.0, 260.0));
+        let mut collector = input::UiInputCollector::default();
+        collector.pointer_moved(p0);
+        collector.primary_pressed();
+        collector.pointer_moved(p1);
+        collector.primary_released();
+        let frame_in = collector.next_frame_with_delta(Some(p1), 1.0 / 60.0);
+        let f1 = app.update(&frame_in, size);
+        let _ = app.process_frame(f1, size);
+        // Contain mode must NOT select the 360x280 large node when marquee only covers 160x160.
+        assert!(
+            !app.graph.nodes.iter().any(|n| n.key == large_key && n.selected),
+            "Contain marquee must not select partially covered large node"
+        );
+
+        // Switch to Intersect mode and repeat same marquee -> must select large node.
+        app.marquee_contain_mode = false;
+        let mut collector2 = input::UiInputCollector::default();
+        collector2.pointer_moved(p0);
+        collector2.primary_pressed();
+        collector2.pointer_moved(p1);
+        collector2.primary_released();
+        let frame_in2 = collector2.next_frame_with_delta(Some(p1), 1.0 / 60.0);
+        let f2 = app.update(&frame_in2, size);
+        let _ = app.process_frame(f2, size);
+        assert!(
+            app.graph.nodes.iter().any(|n| n.key == large_key && n.selected),
+            "Intersect marquee must select partially covered large node"
+        );
     }
 }

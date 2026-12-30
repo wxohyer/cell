@@ -382,6 +382,18 @@ pub fn build_declarative_workbench(
         "status.right".into(),
         UiValue::Text("DC:0 · Segs:0 · VRAM:0.0MB".into()),
     );
+    vm.insert(
+        "test.drag_status".into(),
+        UiValue::Text("左键:平移 · 弹簧 ω:16.0 刚度:96 · 拖拽画布或点回弹".into()),
+    );
+    vm.insert(
+        "test.pin_field_status".into(),
+        UiValue::Text("磁吸:ON 排斥:ON · 左键可拖动连线上 Reroute 点".into()),
+    );
+    vm.insert(
+        "test.selection_stats".into(),
+        UiValue::Text("已选: 1 节点 · 1 连线 · 点选/Shift加选/⌘反选".into()),
+    );
 
     let font_atlas = Rc::new(RefCell::new(FontAtlas::default()));
     let image_atlas = Rc::new(RefCell::new(UiTextureAtlas::default()));

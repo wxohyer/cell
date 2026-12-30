@@ -14,9 +14,9 @@ use math::{Color32, Rect, Vec2};
 use crate::camera::GraphCamera;
 use crate::delegate::{SlotWidgetBuilder, SlotWidgetContext};
 use crate::model::{
-    GraphCommentView, GraphNodeView, GraphWireView, NodeKey, PinDirection, PinKey,
+    GraphCommentView, GraphNodeView, GraphWireView, NodeKey, PinDirection, PinKey, RerouteKey,
 };
-use crate::tokens::NodeStyleTokens;
+use crate::tokens::{NodeHeaderStyle, NodeStyleTokens};
 
 /// Minimum zoom threshold to mount embedded `eui` widgets inside node slots.
 pub const LOD_WIDGET_MIN_ZOOM: f32 = 0.45;
@@ -70,6 +70,8 @@ pub struct CachedNodeGeometry {
 pub struct NodePinInteractionState {
     pub hovered_node: Option<NodeKey>,
     pub hovered_pin: Option<PinKey>,
+    pub hovered_reroute: Option<RerouteKey>,
+    pub active_reroute: Option<RerouteKey>,
     pub active_source_pin: Option<PinKey>,
     pub compatible_pins: HashSet<PinKey>,
     pub incompatible_pins: HashSet<PinKey>,
@@ -384,20 +386,24 @@ impl NodeLayoutCache {
                 Color32::from_rgb(196, 204, 218)
             };
 
+            let outer_r = ns.corner_radius_px.clamp(0.0, 28.0) * zoom;
+            let border_w = ns.border_width_px.clamp(0.5, 4.0);
+            let stroke_w = if node.selected || node.has_error {
+                (border_w * 1.7).clamp(1.5, 5.0)
+            } else {
+                border_w
+            };
+            let squircle = ns.squircle_curvature.clamp(0.0, 1.0);
+            let bg_ambient = if dark_theme {
+                [0.06, 0.08, 0.11, 0.0]
+            } else {
+                [0.95, 0.96, 0.98, 1.0]
+            };
+
             let mut inst = SurfaceInstance::default();
             inst.rect = [center.x, center.y, half.x.max(2.0), half.y.max(2.0)];
-            inst.corner_radii = [ns.corner_radius_px.clamp(0.0, 28.0) * zoom; 4];
-            let border_w = ns.border_width_px.clamp(0.5, 4.0);
-            inst.shape_cfg = [
-                ns.squircle_curvature.clamp(0.0, 1.0),
-                if node.selected || node.has_error {
-                    (border_w * 1.7).clamp(1.5, 5.0)
-                } else {
-                    border_w
-                },
-                0.0,
-                0.0,
-            ];
+            inst.corner_radii = [outer_r; 4];
+            inst.shape_cfg = [squircle, stroke_w, 0.0, 0.0];
             inst.fill_color = srgb_norm_arr(body_col);
             inst.stroke_color = srgb_norm_arr(stroke_col);
             let sd = ns.shadow_depth.clamp(0.0, 2.5);
@@ -412,11 +418,7 @@ impl NodeLayoutCache {
             } else {
                 inst.edge_cfg = [0.0, ns.inner_highlight.clamp(0.0, 1.0), 0.0, 0.0];
             }
-            inst.bg_ambient = if dark_theme {
-                [0.06, 0.08, 0.11, 0.0]
-            } else {
-                [0.95, 0.96, 0.98, 1.0]
-            };
+            inst.bg_ambient = bg_ambient;
             inst.concentric_cfg = [0.0, 0.0, 1.0, if node.dimmed { 0.42 } else { 1.0 }];
             out.node_surfaces.push(inst);
 
@@ -426,6 +428,62 @@ impl NodeLayoutCache {
                 0.35 + (i as f32 / total as f32) * 0.09
             };
             out.node_depths.push(node_z);
+
+            // GPU-unified node header sharing exact squircle SDF, zoom radius, and Inside stroke inset.
+            // Keep fill_color[3] <= 0.95 so Early-Z node_depth_prepass skips the header overlay.
+            let inset = (stroke_w - 0.35).max(0.0);
+            let hdr_r = (outer_r - inset).max(0.0);
+            let hc = srgb_norm_arr(node.header_color);
+            let hdr_dim = if node.dimmed { 0.45 } else { 1.0 };
+            match ns.header_style {
+                NodeHeaderStyle::ColorBar | NodeHeaderStyle::Flat => {
+                    let hdr_min = Vec2::new(min.x + inset, min.y + inset);
+                    let hdr_max = Vec2::new(
+                        max.x - inset,
+                        (min.y + DEFAULT_NODE_HEADER_HEIGHT * zoom).min(max.y - inset),
+                    );
+                    if hdr_max.x > hdr_min.x + 1.0 && hdr_max.y > hdr_min.y + 1.0 {
+                        let hdr_center = (hdr_min + hdr_max) * 0.5;
+                        let hdr_half = (hdr_max - hdr_min) * 0.5;
+                        let hdr_alpha = if matches!(ns.header_style, NodeHeaderStyle::ColorBar) {
+                            0.95
+                        } else {
+                            0.24
+                        };
+                        let mut hdr = SurfaceInstance::default();
+                        hdr.rect = [hdr_center.x, hdr_center.y, hdr_half.x, hdr_half.y];
+                        hdr.corner_radii = [hdr_r, hdr_r, 0.0, 0.0];
+                        hdr.shape_cfg = [squircle, 0.0, 0.0, 0.0];
+                        hdr.fill_color = [hc[0], hc[1], hc[2], hdr_alpha];
+                        hdr.bg_ambient = bg_ambient;
+                        hdr.concentric_cfg = [0.0, 0.0, 1.0, hdr_dim];
+                        out.node_surfaces.push(hdr);
+                        out.node_depths.push(node_z);
+                    }
+                }
+                NodeHeaderStyle::Divider => {
+                    let pad_x = inset + 6.0 * zoom.clamp(0.5, 1.5);
+                    let div_min_x = min.x + pad_x;
+                    let div_max_x = max.x - pad_x;
+                    let div_y = (min.y + DEFAULT_NODE_HEADER_HEIGHT * zoom).min(max.y - inset - 1.0);
+                    if div_max_x > div_min_x + 2.0 && div_y > min.y + inset + 2.0 {
+                        let mut div = SurfaceInstance::default();
+                        div.rect = [
+                            (div_min_x + div_max_x) * 0.5,
+                            div_y,
+                            (div_max_x - div_min_x) * 0.5,
+                            1.0,
+                        ];
+                        div.corner_radii = [1.0; 4];
+                        div.shape_cfg = [0.0, 0.0, 0.0, 0.0];
+                        div.fill_color = [hc[0], hc[1], hc[2], 0.85];
+                        div.bg_ambient = bg_ambient;
+                        div.concentric_cfg = [0.0, 0.0, 1.0, hdr_dim];
+                        out.node_surfaces.push(div);
+                        out.node_depths.push(node_z);
+                    }
+                }
+            }
 
             // Emit 32B GraphPinInstance records for all pins on this visible node.
             let cached_node = self.cached.get(&node.key);
@@ -498,16 +556,26 @@ impl NodeLayoutCache {
                 {
                     continue;
                 }
+                let is_hovered = interaction.hovered_reroute == Some(rr.key);
+                let is_active = interaction.active_reroute == Some(rr.key);
                 let mut state_flags = PIN_STATE_CONNECTED;
-                if wire.selected {
+                if is_hovered {
+                    state_flags |= PIN_STATE_HOVERED;
+                }
+                if wire.selected || is_active {
                     state_flags |= PIN_STATE_SELECTED;
                 }
                 if wire.has_error {
                     state_flags |= PIN_STATE_ERROR;
                 }
+                let radius = if is_hovered || is_active {
+                    DEFAULT_PIN_RADIUS_WORLD * 1.15
+                } else {
+                    DEFAULT_PIN_RADIUS_WORLD * 0.95
+                };
                 out.pins.push(GraphPinInstance {
                     pos: [rr.position.x, rr.position.y],
-                    radius: DEFAULT_PIN_RADIUS_WORLD * 0.9,
+                    radius,
                     color_rgba8: pack_graph_rgba8(wire.color),
                     shape_kind: PIN_SHAPE_REROUTE_DOT,
                     state_flags,
@@ -634,5 +702,60 @@ mod tests {
         assert_eq!(builder.mounted, 1);
         assert_eq!(batch.mounted_slot_widgets, 1);
         assert_eq!(batch.pins.len(), 1);
+    }
+
+    #[test]
+    fn gpu_node_header_aligns_with_shell_across_zooms_and_squircle() {
+        let mut cache = NodeLayoutCache::new();
+        let mut style = NodeStyleTokens::dark();
+        style.corner_radius_px = 12.0;
+        style.squircle_curvature = 0.45;
+        style.border_width_px = 1.5;
+        style.header_style = NodeHeaderStyle::ColorBar;
+        cache.set_node_style(style);
+
+        let mut node = sample_node(Vec2::new(60.0, 80.0));
+        node.selected = true;
+        cache.sync_nodes(&[node.clone()]);
+
+        let visible = Rect::from_min_max(Vec2::new(-100.0, -100.0), Vec2::new(1200.0, 900.0));
+        let interaction = NodePinInteractionState::default();
+        let mut builder = CountingSlotBuilder { mounted: 0 };
+        let mut batch = NodePinGpuBatch::default();
+
+        for zoom in [0.35_f32, 1.0_f32, 2.5_f32] {
+            let mut cam = GraphCamera::default();
+            cam.zoom = zoom;
+            cache.build_gpu_batch(
+                &[node.clone()],
+                &[],
+                &[],
+                &NodeBatchParams {
+                    camera: &cam,
+                    visible_world: visible,
+                    dark_theme: true,
+                    interaction: &interaction,
+                },
+                &mut builder,
+                &mut batch,
+            );
+            assert_eq!(batch.node_surfaces.len(), 2, "shell + GPU header at zoom={zoom}");
+            assert_eq!(batch.node_depths.len(), 2);
+            let shell = &batch.node_surfaces[0];
+            let header = &batch.node_surfaces[1];
+            assert!((header.shape_cfg[0] - shell.shape_cfg[0]).abs() < 1.0e-5);
+            assert!(header.fill_color[3] <= 0.95, "header must stay out of Early-Z prepass");
+            assert_eq!(batch.node_depths[0], batch.node_depths[1]);
+            let stroke_w = shell.shape_cfg[1];
+            let inset = (stroke_w - 0.35).max(0.0);
+            let expected_hdr_r = (shell.corner_radii[0] - inset).max(0.0);
+            assert!((header.corner_radii[0] - expected_hdr_r).abs() < 1.0e-4);
+            assert!((header.corner_radii[1] - expected_hdr_r).abs() < 1.0e-4);
+            assert_eq!(header.corner_radii[2], 0.0);
+            assert_eq!(header.corner_radii[3], 0.0);
+            let shell_left = shell.rect[0] - shell.rect[2];
+            let hdr_left = header.rect[0] - header.rect[2];
+            assert!((hdr_left - (shell_left + inset)).abs() < 1.0e-3);
+        }
     }
 }

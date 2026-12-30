@@ -63,6 +63,113 @@ pub enum MathValue {
     Vector([f64; 3]),
 }
 
+/// 供字节码编译器只读遍历的一元算子视图（不参与持久化序列化）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MathIrUnaryOp {
+    Neg,
+    Pos,
+    Not,
+}
+
+/// 供字节码编译器只读遍历的二元算子视图（不参与持久化序列化）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MathIrBinaryOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Pow,
+    Lt,
+    Gt,
+    Le,
+    Ge,
+    Eq,
+    Ne,
+    And,
+    Or,
+    Xor,
+}
+
+/// 供字节码编译器只读遍历的内建函数视图（不参与持久化序列化）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MathIrBuiltin {
+    Sin,
+    Cos,
+    Tan,
+    Asin,
+    Acos,
+    Atan,
+    Sind,
+    Cosd,
+    Tand,
+    DegToRad,
+    RadToDeg,
+    Abs,
+    Floor,
+    Ceil,
+    Round,
+    Trunc,
+    Frac,
+    Sign,
+    Square,
+    Sqrt,
+    Exp,
+    Ln,
+    Log10,
+    Log2,
+    Saturate,
+    Min,
+    Max,
+    Pow,
+    Atan2,
+    Fmod,
+    Clamp,
+    Lerp,
+    Select,
+    Vector,
+    Dot,
+    Cross,
+    Length,
+    Distance,
+    Normalize,
+    GetX,
+    GetY,
+    GetZ,
+}
+
+/// 供字节码编译器只读遍历的表达式语法树节点视图（零分配拷贝）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MathIrNode {
+    Number(f64),
+    Bool(bool),
+    Input(usize),
+    Unary {
+        op: MathIrUnaryOp,
+        operand: usize,
+    },
+    Binary {
+        op: MathIrBinaryOp,
+        lhs: usize,
+        rhs: usize,
+    },
+    Call1 {
+        func: MathIrBuiltin,
+        arg0: usize,
+    },
+    Call2 {
+        func: MathIrBuiltin,
+        arg0: usize,
+        arg1: usize,
+    },
+    Call3 {
+        func: MathIrBuiltin,
+        arg0: usize,
+        arg1: usize,
+        arg2: usize,
+    },
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum UnaryOp {
     Neg,
@@ -441,6 +548,70 @@ impl MathExpression {
         self.nodes.len()
     }
 
+    /// 返回表达式语法树根节点索引，供寄存器字节码编译器只读展平。
+    pub fn ir_root(&self) -> usize {
+        self.root
+    }
+
+    /// 按索引只读读取语法树节点视图（零堆分配），供字节码编译器展平。
+    pub fn ir_node(&self, index: usize) -> Option<MathIrNode> {
+        let node = self.nodes.get(index)?;
+        Some(match *node {
+            ExprNode::Number(v) => MathIrNode::Number(v),
+            ExprNode::Bool(b) => MathIrNode::Bool(b),
+            ExprNode::Input(slot) => MathIrNode::Input(slot),
+            ExprNode::Unary { op, operand } => MathIrNode::Unary {
+                op: match op {
+                    UnaryOp::Neg => MathIrUnaryOp::Neg,
+                    UnaryOp::Pos => MathIrUnaryOp::Pos,
+                    UnaryOp::Not => MathIrUnaryOp::Not,
+                },
+                operand,
+            },
+            ExprNode::Binary { op, lhs, rhs } => MathIrNode::Binary {
+                op: match op {
+                    BinaryOp::Add => MathIrBinaryOp::Add,
+                    BinaryOp::Sub => MathIrBinaryOp::Sub,
+                    BinaryOp::Mul => MathIrBinaryOp::Mul,
+                    BinaryOp::Div => MathIrBinaryOp::Div,
+                    BinaryOp::Rem => MathIrBinaryOp::Rem,
+                    BinaryOp::Pow => MathIrBinaryOp::Pow,
+                    BinaryOp::Lt => MathIrBinaryOp::Lt,
+                    BinaryOp::Gt => MathIrBinaryOp::Gt,
+                    BinaryOp::Le => MathIrBinaryOp::Le,
+                    BinaryOp::Ge => MathIrBinaryOp::Ge,
+                    BinaryOp::Eq => MathIrBinaryOp::Eq,
+                    BinaryOp::Ne => MathIrBinaryOp::Ne,
+                    BinaryOp::And => MathIrBinaryOp::And,
+                    BinaryOp::Or => MathIrBinaryOp::Or,
+                    BinaryOp::Xor => MathIrBinaryOp::Xor,
+                },
+                lhs,
+                rhs,
+            },
+            ExprNode::Call1 { func, arg0 } => MathIrNode::Call1 {
+                func: map_builtin(func),
+                arg0,
+            },
+            ExprNode::Call2 { func, arg0, arg1 } => MathIrNode::Call2 {
+                func: map_builtin(func),
+                arg0,
+                arg1,
+            },
+            ExprNode::Call3 {
+                func,
+                arg0,
+                arg1,
+                arg2,
+            } => MathIrNode::Call3 {
+                func: map_builtin(func),
+                arg0,
+                arg1,
+                arg2,
+            },
+        })
+    }
+
     /// 生成对应的蓝图动态引脚签名（所有推导输入引脚 + 唯一输出引脚 `result`）。
     pub fn pin_definitions(&self) -> Vec<PinDefinition> {
         let mut pins = Vec::with_capacity(self.inputs.len() + 1);
@@ -635,6 +806,54 @@ pub fn math_expression_shape_upper(source: &str) -> Result<SignatureShape, Defin
         label_bytes: id_bytes + MATH_EXPRESSION_OUTPUT_PIN_LABEL.len() as u64,
         generated_work: inputs + 1,
     })
+}
+
+/// 映射内部内建函数枚举到只读 IR 视图枚举。
+const fn map_builtin(func: BuiltinFunc) -> MathIrBuiltin {
+    match func {
+        BuiltinFunc::Sin => MathIrBuiltin::Sin,
+        BuiltinFunc::Cos => MathIrBuiltin::Cos,
+        BuiltinFunc::Tan => MathIrBuiltin::Tan,
+        BuiltinFunc::Asin => MathIrBuiltin::Asin,
+        BuiltinFunc::Acos => MathIrBuiltin::Acos,
+        BuiltinFunc::Atan => MathIrBuiltin::Atan,
+        BuiltinFunc::Sind => MathIrBuiltin::Sind,
+        BuiltinFunc::Cosd => MathIrBuiltin::Cosd,
+        BuiltinFunc::Tand => MathIrBuiltin::Tand,
+        BuiltinFunc::DegToRad => MathIrBuiltin::DegToRad,
+        BuiltinFunc::RadToDeg => MathIrBuiltin::RadToDeg,
+        BuiltinFunc::Abs => MathIrBuiltin::Abs,
+        BuiltinFunc::Floor => MathIrBuiltin::Floor,
+        BuiltinFunc::Ceil => MathIrBuiltin::Ceil,
+        BuiltinFunc::Round => MathIrBuiltin::Round,
+        BuiltinFunc::Trunc => MathIrBuiltin::Trunc,
+        BuiltinFunc::Frac => MathIrBuiltin::Frac,
+        BuiltinFunc::Sign => MathIrBuiltin::Sign,
+        BuiltinFunc::Square => MathIrBuiltin::Square,
+        BuiltinFunc::Sqrt => MathIrBuiltin::Sqrt,
+        BuiltinFunc::Exp => MathIrBuiltin::Exp,
+        BuiltinFunc::Ln => MathIrBuiltin::Ln,
+        BuiltinFunc::Log10 => MathIrBuiltin::Log10,
+        BuiltinFunc::Log2 => MathIrBuiltin::Log2,
+        BuiltinFunc::Saturate => MathIrBuiltin::Saturate,
+        BuiltinFunc::Min => MathIrBuiltin::Min,
+        BuiltinFunc::Max => MathIrBuiltin::Max,
+        BuiltinFunc::Pow => MathIrBuiltin::Pow,
+        BuiltinFunc::Atan2 => MathIrBuiltin::Atan2,
+        BuiltinFunc::Fmod => MathIrBuiltin::Fmod,
+        BuiltinFunc::Clamp => MathIrBuiltin::Clamp,
+        BuiltinFunc::Lerp => MathIrBuiltin::Lerp,
+        BuiltinFunc::Select => MathIrBuiltin::Select,
+        BuiltinFunc::Vector => MathIrBuiltin::Vector,
+        BuiltinFunc::Dot => MathIrBuiltin::Dot,
+        BuiltinFunc::Cross => MathIrBuiltin::Cross,
+        BuiltinFunc::Length => MathIrBuiltin::Length,
+        BuiltinFunc::Distance => MathIrBuiltin::Distance,
+        BuiltinFunc::Normalize => MathIrBuiltin::Normalize,
+        BuiltinFunc::GetX => MathIrBuiltin::GetX,
+        BuiltinFunc::GetY => MathIrBuiltin::GetY,
+        BuiltinFunc::GetZ => MathIrBuiltin::GetZ,
+    }
 }
 
 fn checked_num(value: f64) -> Result<MathValue, String> {

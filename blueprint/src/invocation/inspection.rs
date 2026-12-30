@@ -135,6 +135,9 @@ impl ProgramInvocation {
     }
     pub fn set_debug_capture_policy(&mut self, policy: DebugCapturePolicy) -> Result<(), String> {
         let growth = self.debug_capture_policy_growth(&policy)?;
+        if policy.trace_events > 0 || policy.capture_faults {
+            self.ensure_legacy_for_debug()?;
+        }
         self.budget.retain(growth)?;
         let (trace, fault) = Self::capture_capacity(&policy)?;
         self.capture.trace_charge = self.capture.trace_charge.max(trace);

@@ -194,6 +194,12 @@ impl RunBudget {
             .map(|_| ())
             .map_err(|_| "execution retained data budget exhausted".into())
     }
+    /// 仅用于在尚未步进前由快速字节码 VM 切换回旧帧时退还重复预留的帧控制字节。
+    pub(crate) fn refund_retained(&self, bytes: usize) {
+        if bytes > 0 {
+            self.inner.retained.fetch_add(bytes, Ordering::Relaxed);
+        }
+    }
 }
 pub(crate) fn value_bytes(value: &Value) -> usize {
     match value {

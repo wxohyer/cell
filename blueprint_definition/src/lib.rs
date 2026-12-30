@@ -36,8 +36,9 @@ pub use flow_control::*;
 pub use math_expression::{
     DEFAULT_MATH_EXPRESSION, MATH_EXPRESSION_OUTPUT_PIN_ID, MATH_EXPRESSION_OUTPUT_PIN_LABEL,
     MAX_MATH_EXPRESSION_BYTES, MAX_MATH_EXPRESSION_DEPTH, MAX_MATH_EXPRESSION_INPUTS,
-    MAX_MATH_EXPRESSION_NODES, MAX_MATH_IDENTIFIER_BYTES, MathExprInput, MathExprType,
-    MathBuiltinSpec, MathExpression, MathValue, math_expression_builtins, math_expression_shape_upper,
+    MAX_MATH_EXPRESSION_NODES, MAX_MATH_IDENTIFIER_BYTES, MathBuiltinSpec, MathExprInput,
+    MathExprType, MathExpression, MathIrBinaryOp, MathIrBuiltin, MathIrNode, MathIrUnaryOp,
+    MathValue, math_expression_builtins, math_expression_shape_upper,
 };
 pub use timeline::{
     DEFAULT_BACK_OVERSHOOT, DEFAULT_TIMELINE, MAX_TIMELINE_KEYS, MAX_TIMELINE_TRACKS,

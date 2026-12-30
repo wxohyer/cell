@@ -36,6 +36,29 @@ impl ProgramInvocation {
         args: NamedValues,
         limits: ExecutionLimits,
     ) -> Result<Self, String> {
+        Self::new_prepared_internal(prepared, entry, scope, args, limits, true)
+    }
+
+    /// 供双引擎对拍测试强制使用旧图求值器构造实例。
+    #[cfg(test)]
+    pub(crate) fn new_prepared_legacy(
+        prepared: Arc<PreparedProgram>,
+        entry: EntryKey,
+        scope: InvocationScope,
+        args: NamedValues,
+        limits: ExecutionLimits,
+    ) -> Result<Self, String> {
+        Self::new_prepared_internal(prepared, entry, scope, args, limits, false)
+    }
+
+    fn new_prepared_internal(
+        prepared: Arc<PreparedProgram>,
+        entry: EntryKey,
+        scope: InvocationScope,
+        args: NamedValues,
+        limits: ExecutionLimits,
+        allow_fast_vm: bool,
+    ) -> Result<Self, String> {
         let program = prepared.program().clone();
         scope.validate()?;
         if limits.steps == 0
@@ -77,6 +100,52 @@ impl ProgramInvocation {
             // and recursive shape without allocating a second validation stack.
             budget.retain(value_bytes(value))?;
         }
+
+        // 若程序已编译出 M1 寄存器字节码模块，直接构建轻量 FastVm，避免分配旧 Frame 及多张 HashMap。
+        if allow_fast_vm
+            && let Some(module) = prepared.bytecode().cloned()
+        {
+            let min_frame_bytes = Frame::control_bytes()
+                .checked_add(compiled.node.len())
+                .ok_or("invocation private control budget exhausted")?;
+            let fast = crate::vm::FastVm::new(
+                prepared.clone(),
+                module,
+                entry,
+                scope,
+                args,
+                limits,
+                budget.clone(),
+                min_frame_bytes,
+            )?;
+            return Ok(Self {
+                program,
+                prepared,
+                scope,
+                limits,
+                budget,
+                sync_tick_remaining: 0,
+                sync_tick_used: 0,
+                frames: Vec::new(),
+                state: InvocationState::Ready,
+                host_epoch: None,
+                suspended_node: None,
+                deferred_wait_ordinal: None,
+                suspended_outputs: BTreeMap::new(),
+                suspended_host_outputs: None,
+                last_source: None,
+                library_error: None,
+                suspended_library: None,
+                synchronous: false,
+                public_synchronous: false,
+                emitted_messages: 0,
+                debug: None,
+                capture: Default::default(),
+                entry_key: entry,
+                fast_vm: Some(fast),
+            });
+        }
+
         let frame = Frame::new(
             Some(entry),
             graph,
@@ -110,7 +179,42 @@ impl ProgramInvocation {
             emitted_messages: 0,
             debug: None,
             capture: Default::default(),
+            entry_key: entry,
+            fast_vm: None,
         })
+    }
+
+    /// 当调用方开启断点调试或故障/轨迹捕获时，若尚未开始步进则平滑回退至旧图求值器。
+    pub(super) fn ensure_legacy_for_debug(&mut self) -> Result<(), String> {
+        let Some(fast) = self.fast_vm.take() else {
+            return Ok(());
+        };
+        if fast.has_stepped() {
+            self.fast_vm = Some(fast);
+            return Err("fast bytecode vm cannot attach debugger mid-execution".into());
+        }
+        let args = fast.extract_root_args();
+        // 退还 FastVm 根帧控制字节，避免与下面旧 Frame::new 重复计费。
+        self.budget.refund_retained(fast.initial_frame_bytes());
+        let compiled = self.prepared.entry_directory(self.entry_key)?.entry.clone();
+        let graph = self
+            .program
+            .graphs
+            .get(&compiled.graph)
+            .ok_or_else(|| "entry graph is missing".to_owned())?
+            .clone();
+        let frame = Frame::new(
+            Some(self.entry_key),
+            graph,
+            compiled,
+            matches!(self.entry_key, EntryKey::Function(_)),
+            false,
+            args,
+            self.budget.clone(),
+            &self.prepared,
+        )?;
+        self.frames.push(frame);
+        Ok(())
     }
     /// Lifecycle segments forbid explicit yielding, waits and task calls. The
     /// mode follows all child frames and does not statically reject unused graph branches.
@@ -158,6 +262,9 @@ impl ProgramInvocation {
     ) -> Result<Self, String> {
         let mut invocation = Self::new_prepared(prepared, entry, scope, args, limits)?;
         invocation.synchronous = true;
+        if let Some(fast) = &mut invocation.fast_vm {
+            fast.set_forbid_yield(true);
+        }
         Ok(invocation)
     }
     pub fn new_public_synchronous_prepared(
@@ -169,6 +276,9 @@ impl ProgramInvocation {
     ) -> Result<Self, String> {
         let mut invocation = Self::new_prepared(prepared, entry, scope, args, limits)?;
         invocation.public_synchronous = true;
+        if let Some(fast) = &mut invocation.fast_vm {
+            fast.set_forbid_yield(true);
+        }
         Ok(invocation)
     }
     pub fn prepared_program(&self) -> &Arc<PreparedProgram> {
@@ -201,6 +311,7 @@ impl ProgramInvocation {
     pub fn set_debug_policy(&mut self, policy: crate::DebugPolicy) -> Result<(), String> {
         let growth = self.debug_policy_growth(&policy)?;
         let bound = self.prepared.bind_debug_policy(&policy)?;
+        self.ensure_legacy_for_debug()?;
         self.budget.retain(growth)?;
         if let Some(debug) = &mut self.debug {
             debug.policy = policy;
@@ -722,6 +833,9 @@ impl ProgramInvocation {
             host.cancel_task(&self.scope, ticket);
         }
         self.budget.cancel();
+        if let Some(mut fast) = self.fast_vm.take() {
+            fast.cancel();
+        }
         self.state = InvocationState::Cancelled;
         self.frames.clear();
         if let Some(debug) = &mut self.debug {

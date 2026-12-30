@@ -138,6 +138,8 @@ pub struct PreparedProgram {
     index_bytes: usize,
     source_backing_bytes: usize,
     scratch_bytes: usize,
+    /// M1 寄存器字节码模块；若程序含尚未覆写的高级节点则为 `None`，自动回退旧图求值器。
+    bytecode: Option<Arc<crate::vm::BytecodeModule>>,
 }
 impl PreparedProgram {
     pub fn prepare(program: Arc<CompiledProgram>) -> Result<Arc<Self>, String> {
@@ -416,6 +418,7 @@ impl PreparedProgram {
                     .push(index);
             }
         }
+        let bytecode = crate::vm::compile_program(&program)?;
         Ok(Arc::new(Self {
             program,
             graphs,
@@ -431,6 +434,7 @@ impl PreparedProgram {
             index_bytes: budget.bytes,
             source_backing_bytes,
             scratch_bytes,
+            bytecode,
         }))
     }
     fn pin_mapping(
@@ -486,6 +490,10 @@ impl PreparedProgram {
     }
     pub fn program(&self) -> &Arc<CompiledProgram> {
         &self.program
+    }
+    /// 获取已编译的寄存器字节码模块（若程序满足当前里程碑编译资格）。
+    pub(crate) fn bytecode(&self) -> Option<&Arc<crate::vm::BytecodeModule>> {
+        self.bytecode.as_ref()
     }
     /// Shared reservation; excluded from ProgramInvocation::retained_bytes().
     pub fn source_backing_bytes(&self) -> usize {

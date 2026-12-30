@@ -335,6 +335,14 @@ impl ProgramInvocation {
         Ok(())
     }
     pub fn step(&mut self, host: &mut dyn Host, slice_steps: u32) -> StepResult {
+        if let Some(fast) = &mut self.fast_vm {
+            let res = fast.step(host, slice_steps);
+            self.state = res.state.clone();
+            if let Some(loc) = fast.source_location() {
+                self.last_source = Some(loc.clone());
+            }
+            return res;
+        }
         if self.is_terminal()
             || matches!(
                 self.state,

@@ -1,0 +1,2148 @@
+//! 蓝图图到静态类型寄存器字节码的编译器（M1 核心实现）。
+//!
+//! 编译阶段完全在 `PreparedProgram::prepare()` 中执行一次：
+//! - 静态资格判定（不支持 M1 的节点自动回退旧图求值器，零回归风险）
+//! - 前向类型推导与算子特化（`AddI64`/`AddF64`/`CmpI64`/`CmpF64` 等）
+//! - Pure 节点 DAG 线性化 + 短路求值（`And`/`Or`/`Select`/`SelectInt`/`Conditional`）
+//! - `MathExpression` AST 直接展平为定长寄存器指令
+//! - 结构化 `ForLoop` 平坦循环快路径 + 通用续体栈（支持任意嵌套循环、`Sequence`、`ForLoopWithBreak`）
+
+use super::chunk::*;
+use super::opcode::*;
+use super::value::VmVal;
+use crate::{CompiledEntry, CompiledProgram, EntryKey, FlowControl, Graph, Node, NodeKind, Value, ValueType};
+use blueprint_definition::{
+    FunctionPurity, GraphId, LocalVariableId, MathExprType, MathExpression, MathIrBinaryOp,
+    MathIrBuiltin, MathIrNode, MathIrUnaryOp, PortId,
+};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::sync::Arc;
+
+/// 编译期可归属到单次字节码块的执行入口类型（M1 子集）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum ExecEntryKind {
+    Main,
+    Break,
+}
+
+impl ExecEntryKind {
+    fn from_pin(pin: Option<&String>) -> Self {
+        match pin.map(String::as_str) {
+            Some("break") => Self::Break,
+            _ => Self::Main,
+        }
+    }
+}
+
+/// 尝试将整个冻结 `CompiledProgram` 编译为不可变 `BytecodeModule`。
+///
+/// 返回 `Ok(None)` 表示程序包含当前里程碑（M1）尚未覆盖的节点或超限，调用方透明回退旧解释器。
+pub(crate) fn compile_program(program: &CompiledProgram) -> Result<Option<Arc<BytecodeModule>>, String> {
+    if program.entries.is_empty() || program.entries.len() > u16::MAX as usize {
+        return Ok(None);
+    }
+    if !is_program_m1_eligible(program) {
+        return Ok(None);
+    }
+
+    // 为所有入口分配稳定 chunk 索引。
+    let mut entry_index = BTreeMap::new();
+    let mut ordered_entries = Vec::with_capacity(program.entries.len());
+    for (idx, (&key, entry)) in program.entries.iter().enumerate() {
+        entry_index.insert(key, idx as u16);
+        ordered_entries.push((key, entry));
+    }
+
+    let mut chunks = Vec::with_capacity(ordered_entries.len());
+    for (key, entry) in ordered_entries {
+        let Some(chunk) = compile_entry(program, &entry_index, key, entry)? else {
+            return Ok(None);
+        };
+        chunks.push(chunk);
+    }
+
+    Ok(Some(Arc::new(BytecodeModule {
+        chunks: chunks.into_boxed_slice(),
+        entry_index,
+    })))
+}
+
+/// 判断程序是否完全落在 M1 字节码 VM 支持的节点子集内。
+fn is_program_m1_eligible(program: &CompiledProgram) -> bool {
+    for (_key, entry) in &program.entries {
+        let Some(graph) = program.graphs.get(&entry.graph) else {
+            return false;
+        };
+        let Some(entry_node) = graph.nodes.get(&entry.node) else {
+            return false;
+        };
+        // M1 专注执行流入口图（真实蓝图函数/事件/任务均从 BeginPlay 或执行节点进入）；
+        // 旧式纯数据入口图在 M3 统一调试与退役旧帧前保留走旧求值器。
+        if !entry_node.kind.has_execution_input() && !matches!(entry_node.kind, NodeKind::BeginPlay)
+        {
+            return false;
+        }
+        if entry
+            .inputs
+            .iter()
+            .chain(&entry.outputs)
+            .any(|p| matches!(p.ty, ValueType::Typed(_)))
+        {
+            return false;
+        }
+        if !is_graph_m1_eligible(graph) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_graph_m1_eligible(graph: &Graph) -> bool {
+    for node in graph.nodes.values() {
+        // 受控集合（Array/Struct/Enum，带 TypeTable 规范化要求）留待 M2 接入。
+        if node
+            .input_types
+            .values()
+            .chain(node.output_types.values())
+            .any(|ty| matches!(ty, ValueType::Typed(_)))
+        {
+            return false;
+        }
+        let ok = match &node.kind {
+            NodeKind::Const { value } => !matches!(
+                value,
+                Value::Array(_) | Value::Struct(_) | Value::Enum(_)
+            ),
+            NodeKind::BeginPlay
+            | NodeKind::Branch
+            | NodeKind::Yield
+            | NodeKind::Input { .. }
+            | NodeKind::GetLocal { .. }
+            | NodeKind::SetLocal { .. }
+            | NodeKind::GetVariable { .. }
+            | NodeKind::SetVariable { .. }
+            | NodeKind::Add
+            | NodeKind::Subtract
+            | NodeKind::Mul
+            | NodeKind::Divide
+            | NodeKind::Equal
+            | NodeKind::Less
+            | NodeKind::Compare { .. }
+            | NodeKind::Not
+            | NodeKind::And
+            | NodeKind::Or
+            | NodeKind::NearlyEqual
+            | NodeKind::Clamp
+            | NodeKind::Select
+            | NodeKind::SelectInt
+            | NodeKind::Conditional
+            | NodeKind::Cast { .. }
+            | NodeKind::Append
+            | NodeKind::FormatText { .. }
+            | NodeKind::MathExpression(_)
+            | NodeKind::CallFunction { .. }
+            | NodeKind::Return { .. }
+            | NodeKind::Output { .. } => true,
+            NodeKind::FlowControl(flow) => matches!(
+                flow,
+                FlowControl::SwitchOnInt { .. }
+                    | FlowControl::SwitchOnString { .. }
+                    | FlowControl::Sequence { .. }
+                    | FlowControl::ForLoop
+                    | FlowControl::ForLoopWithBreak
+                    | FlowControl::WhileLoop
+            ),
+            _ => false,
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+/// 单个入口编译上下文。
+struct ChunkCompiler<'a> {
+    program: &'a CompiledProgram,
+    entry_index: &'a BTreeMap<EntryKey, u16>,
+    graph: &'a Graph,
+    graph_id: GraphId,
+    entry_key: EntryKey,
+    entry: &'a CompiledEntry,
+    pure_context: bool,
+
+    // 寄存器分配状态
+    input_regs_by_port: HashMap<String, (u16, ValueType)>,
+    input_regs_by_name: HashMap<String, (u16, ValueType)>,
+    local_regs: HashMap<LocalVariableId, (u16, ValueType)>,
+    local_base: u16,
+    local_defaults: Vec<VmVal>,
+    /// Effect 节点输出引脚 -> 持久化寄存器与静态类型。
+    effect_out_regs: HashMap<(String, String), (u16, ValueType)>,
+    /// Effect 节点 ID -> 槽位号（用于运行期执行就绪位图）。
+    effect_slots: HashMap<String, u16>,
+    /// `ForLoop` / `ForLoopWithBreak` 节点 ID -> `(loop_id, index_reg, last_reg)`。
+    for_loop_regs: HashMap<String, (u16, u16, u16)>,
+    /// 可走平坦循环快路径的 `ForLoop` 节点集合及其专属循环体节点归属表。
+    flat_for_owner: HashMap<String, String>,
+    flat_for_loops: HashSet<String>,
+    /// 持久寄存器上界（每条执行节点重置临时寄存器从此位置起分配）。
+    temp_base: u16,
+    next_temp: u16,
+    max_regs: u16,
+
+    // 字节码与侧表缓冲
+    code: Vec<Instr>,
+    consts: Vec<VmVal>,
+    types: Vec<ValueType>,
+    ternary_descs: Vec<[u16; 3]>,
+    switch_ints: Vec<SwitchIntDesc>,
+    switch_strs: Vec<SwitchStrDesc>,
+    seq_conts: Vec<SeqContDesc>,
+    for_conts: Vec<ForContDesc>,
+    fn_calls: Vec<FnCallDesc>,
+    vars: Vec<VarDesc>,
+    format_texts: Vec<FormatTextDesc>,
+    math_exprs: Vec<MathExprDesc>,
+    traps: Vec<String>,
+    demand_regions: Vec<DemandRegion>,
+    pc_to_node: Vec<(u32, String)>,
+
+    // 跳转回填表
+    labels: HashMap<(String, ExecEntryKind), u32>,
+    pending_jumps: Vec<(usize, (String, ExecEntryKind))>,
+    pending_for_patches: Vec<(usize, Option<(String, ExecEntryKind)>, Option<(String, ExecEntryKind)>)>,
+    pending_seq_patches: Vec<(usize, Vec<Option<(String, ExecEntryKind)>>)>,
+    pending_switch_int_patches: Vec<(usize, Vec<Option<(String, ExecEntryKind)>>, Option<(String, ExecEntryKind)>)>,
+    pending_switch_str_patches: Vec<(usize, Vec<Option<(String, ExecEntryKind)>>, Option<(String, ExecEntryKind)>)>,
+    /// 平坦循环体结束后跳回步进块的待回填跳转列表。
+    flat_loop_step_labels: HashMap<String, u32>,
+    pending_flat_step_jumps: Vec<(usize, String)>,
+}
+
+/// 标记当前编译因寄存器超 65535 等限制需要优雅回退旧解释器。
+enum Bail {
+    Fallback,
+}
+
+fn compile_entry(
+    program: &CompiledProgram,
+    entry_index: &BTreeMap<EntryKey, u16>,
+    entry_key: EntryKey,
+    entry: &CompiledEntry,
+) -> Result<Option<CompiledChunk>, String> {
+    let graph = program
+        .graphs
+        .get(&entry.graph)
+        .ok_or_else(|| "compiled graph is missing".to_owned())?;
+    let entry_node = graph
+        .nodes
+        .get(&entry.node)
+        .ok_or_else(|| "compiled entry node is missing".to_owned())?;
+
+    let pure_context = matches!(
+        entry_key,
+        EntryKey::Function(id) if program.function_purity(id) == FunctionPurity::Pure
+    );
+
+    let mut c = ChunkCompiler {
+        program,
+        entry_index,
+        graph,
+        graph_id: entry.graph,
+        entry_key,
+        entry,
+        pure_context,
+        input_regs_by_port: HashMap::new(),
+        input_regs_by_name: HashMap::new(),
+        local_regs: HashMap::new(),
+        local_base: 0,
+        local_defaults: Vec::new(),
+        effect_out_regs: HashMap::new(),
+        effect_slots: HashMap::new(),
+        for_loop_regs: HashMap::new(),
+        flat_for_owner: HashMap::new(),
+        flat_for_loops: HashSet::new(),
+        temp_base: 0,
+        next_temp: 0,
+        max_regs: 0,
+        code: Vec::new(),
+        consts: Vec::new(),
+        types: Vec::new(),
+        ternary_descs: Vec::new(),
+        switch_ints: Vec::new(),
+        switch_strs: Vec::new(),
+        seq_conts: Vec::new(),
+        for_conts: Vec::new(),
+        fn_calls: Vec::new(),
+        vars: Vec::new(),
+        format_texts: Vec::new(),
+        math_exprs: Vec::new(),
+        traps: Vec::new(),
+        demand_regions: Vec::new(),
+        pc_to_node: Vec::new(),
+        labels: HashMap::new(),
+        pending_jumps: Vec::new(),
+        pending_for_patches: Vec::new(),
+        pending_seq_patches: Vec::new(),
+        pending_switch_int_patches: Vec::new(),
+        pending_switch_str_patches: Vec::new(),
+        flat_loop_step_labels: HashMap::new(),
+        pending_flat_step_jumps: Vec::new(),
+    };
+
+    match c.compile(entry_node) {
+        Ok(chunk) => Ok(Some(chunk)),
+        Err(Bail::Fallback) => Ok(None),
+    }
+}
+
+impl<'a> ChunkCompiler<'a> {
+    fn alloc_persistent(&mut self) -> Result<u16, Bail> {
+        let reg = self.temp_base;
+        self.temp_base = self.temp_base.checked_add(1).ok_or(Bail::Fallback)?;
+        self.next_temp = self.temp_base;
+        self.max_regs = self.max_regs.max(self.temp_base);
+        Ok(reg)
+    }
+
+    fn alloc_temp(&mut self) -> Result<u16, Bail> {
+        let reg = self.next_temp;
+        self.next_temp = self.next_temp.checked_add(1).ok_or(Bail::Fallback)?;
+        self.max_regs = self.max_regs.max(self.next_temp);
+        Ok(reg)
+    }
+
+    fn alloc_temp_block(&mut self, count: u16) -> Result<u16, Bail> {
+        let base = self.next_temp;
+        self.next_temp = self.next_temp.checked_add(count).ok_or(Bail::Fallback)?;
+        self.max_regs = self.max_regs.max(self.next_temp);
+        Ok(base)
+    }
+
+    fn reset_temps(&mut self) {
+        self.next_temp = self.temp_base;
+    }
+
+    fn intern_const(&mut self, val: VmVal) -> Result<u16, Bail> {
+        if let Some(pos) = self.consts.iter().position(|c| *c == val) {
+            return Ok(pos as u16);
+        }
+        let idx = u16::try_from(self.consts.len()).map_err(|_| Bail::Fallback)?;
+        self.consts.push(val);
+        Ok(idx)
+    }
+
+    fn intern_type(&mut self, ty: ValueType) -> Result<u16, Bail> {
+        if let Some(pos) = self.types.iter().position(|t| *t == ty) {
+            return Ok(pos as u16);
+        }
+        let idx = u16::try_from(self.types.len()).map_err(|_| Bail::Fallback)?;
+        self.types.push(ty);
+        Ok(idx)
+    }
+
+    fn intern_trap(&mut self, msg: String) -> Result<u16, Bail> {
+        let idx = u16::try_from(self.traps.len()).map_err(|_| Bail::Fallback)?;
+        self.traps.push(msg);
+        Ok(idx)
+    }
+
+    fn push_ternary(&mut self, regs: [u16; 3]) -> Result<u16, Bail> {
+        let idx = u16::try_from(self.ternary_descs.len()).map_err(|_| Bail::Fallback)?;
+        self.ternary_descs.push(regs);
+        Ok(idx)
+    }
+
+    fn cur_pc(&self) -> Result<u32, Bail> {
+        u32::try_from(self.code.len()).map_err(|_| Bail::Fallback)
+    }
+
+    fn emit(&mut self, instr: Instr) -> usize {
+        let idx = self.code.len();
+        self.code.push(instr);
+        idx
+    }
+
+    fn record_pc_node(&mut self, node_id: &str) -> Result<(), Bail> {
+        let pc = self.cur_pc()?;
+        if self
+            .pc_to_node
+            .last()
+            .is_none_or(|(last_pc, last_id)| *last_pc != pc && last_id != node_id)
+        {
+            self.pc_to_node.push((pc, node_id.to_owned()));
+        } else if let Some((last_pc, last_id)) = self.pc_to_node.last_mut()
+            && *last_pc == pc
+        {
+            *last_id = node_id.to_owned();
+        }
+        Ok(())
+    }
+
+    fn compile(&mut self, entry_node: &Node) -> Result<CompiledChunk, Bail> {
+        // 1. 分配入口输入参数寄存器 `0 .. inputs.len()`。
+        for port in &self.entry.inputs {
+            let reg = self.alloc_persistent()?;
+            self.input_regs_by_port
+                .insert(port.id.to_string(), (reg, port.ty.clone()));
+            self.input_regs_by_name
+                .entry(port.name.clone())
+                .or_insert((reg, port.ty.clone()));
+        }
+
+        // 2. 分配图局部变量寄存器（连续槽位，消灭 BTreeMap）。
+        self.local_base = self.temp_base;
+        if let Some(declarations) = self.program.locals.get(&self.graph_id) {
+            for (&local_id, local) in declarations {
+                let reg = self.alloc_persistent()?;
+                self.local_regs
+                    .insert(local_id, (reg, local.data_type.clone()));
+                self.local_defaults
+                    .push(VmVal::from_value(local.default.clone()));
+            }
+        }
+
+        // 3. 为图中所有 Effect 节点预分配持久输出寄存器与槽位号。
+        let mut sorted_node_ids: Vec<&String> = self.graph.nodes.keys().collect();
+        sorted_node_ids.sort();
+        let mut next_for_id = 0u16;
+        for id in &sorted_node_ids {
+            let node = &self.graph.nodes[*id];
+            if node.kind.is_effect() || node.kind.has_execution_input() || matches!(node.kind, NodeKind::BeginPlay) {
+                let slot = u16::try_from(self.effect_slots.len()).map_err(|_| Bail::Fallback)?;
+                self.effect_slots.insert((*id).clone(), slot);
+
+                let mut out_pins: Vec<&String> = node.output_types.keys().collect();
+                out_pins.sort();
+                for pin in out_pins {
+                    let reg = self.alloc_persistent()?;
+                    let ty = node.output_types[pin].clone();
+                    self.effect_out_regs
+                        .insert(((*id).clone(), pin.clone()), (reg, ty));
+                }
+
+                if matches!(
+                    node.kind,
+                    NodeKind::FlowControl(FlowControl::ForLoop | FlowControl::ForLoopWithBreak)
+                ) {
+                    let idx_reg = self.alloc_persistent()?;
+                    let last_reg = self.alloc_persistent()?;
+                    self.for_loop_regs
+                        .insert((*id).clone(), (next_for_id, idx_reg, last_reg));
+                    next_for_id = next_for_id.checked_add(1).ok_or(Bail::Fallback)?;
+                }
+            }
+        }
+
+        // 4. 判断数据入口图还是执行流入口图。
+        let data_entry =
+            !entry_node.kind.has_execution_input() && !matches!(entry_node.kind, NodeKind::BeginPlay);
+
+        if data_entry {
+            self.compile_data_entry(entry_node)?;
+        } else {
+            self.analyze_flat_for_loops();
+            self.compile_exec_graph(&self.entry.node.clone())?;
+        }
+
+        // 5. 构建只读 CompiledChunk。
+        let inputs: Vec<(PortId, ValueType)> = self
+            .entry
+            .inputs
+            .iter()
+            .map(|p| (p.id, p.ty.clone()))
+            .collect();
+        let outputs: Vec<(PortId, ValueType)> = self
+            .entry
+            .outputs
+            .iter()
+            .map(|p| (p.id, p.ty.clone()))
+            .collect();
+
+        let locals_bytes: usize = self
+            .local_defaults
+            .iter()
+            .map(VmVal::byte_size)
+            .fold(0usize, usize::saturating_add);
+        let frame_retained_bytes = (self.max_regs as usize)
+            .saturating_mul(std::mem::size_of::<VmVal>())
+            .saturating_add(locals_bytes)
+            .saturating_add(128);
+
+        Ok(CompiledChunk {
+            graph_id: self.graph_id,
+            entry_key: self.entry_key,
+            code: std::mem::take(&mut self.code).into_boxed_slice(),
+            consts: std::mem::take(&mut self.consts).into_boxed_slice(),
+            types: std::mem::take(&mut self.types).into_boxed_slice(),
+            ternary_descs: std::mem::take(&mut self.ternary_descs).into_boxed_slice(),
+            switch_ints: std::mem::take(&mut self.switch_ints).into_boxed_slice(),
+            switch_strs: std::mem::take(&mut self.switch_strs).into_boxed_slice(),
+            seq_conts: std::mem::take(&mut self.seq_conts).into_boxed_slice(),
+            for_conts: std::mem::take(&mut self.for_conts).into_boxed_slice(),
+            fn_calls: std::mem::take(&mut self.fn_calls).into_boxed_slice(),
+            vars: std::mem::take(&mut self.vars).into_boxed_slice(),
+            format_texts: std::mem::take(&mut self.format_texts).into_boxed_slice(),
+            math_exprs: std::mem::take(&mut self.math_exprs).into_boxed_slice(),
+            traps: std::mem::take(&mut self.traps).into_boxed_slice(),
+            inputs: inputs.into_boxed_slice(),
+            outputs: outputs.into_boxed_slice(),
+            local_base: self.local_base,
+            local_defaults: std::mem::take(&mut self.local_defaults).into_boxed_slice(),
+            reg_count: self.max_regs,
+            effect_slot_count: self.effect_slots.len() as u16,
+            pure_context: self.pure_context,
+            frame_retained_bytes,
+            demand_regions: std::mem::take(&mut self.demand_regions).into_boxed_slice(),
+            pc_to_node: std::mem::take(&mut self.pc_to_node).into_boxed_slice(),
+        })
+    }
+
+    /// 识别满足“平坦循环快路径”条件的 `ForLoop`：
+    /// 循环体不含嵌套循环、`Sequence` 或跨出共享节点，所有体尾均直接回跳步进块，零续体压弹栈。
+    fn analyze_flat_for_loops(&mut self) {
+        // 先统计每个执行节点的入边来源，便于判断循环体节点是否被外部共享。
+        let mut incoming: HashMap<String, Vec<String>> = HashMap::new();
+        for (src_id, node) in &self.graph.nodes {
+            for dst_id in node.execution_outputs.values() {
+                incoming
+                    .entry(dst_id.clone())
+                    .or_default()
+                    .push(src_id.clone());
+            }
+        }
+
+        let mut candidates: Vec<String> = self
+            .graph
+            .nodes
+            .iter()
+            .filter(|(_, n)| matches!(n.kind, NodeKind::FlowControl(FlowControl::ForLoop)))
+            .map(|(id, _)| id.clone())
+            .collect();
+        candidates.sort();
+
+        for loop_id in candidates {
+            let loop_node = &self.graph.nodes[&loop_id];
+            let Some(body_start) = loop_node.execution_outputs.get("loop_body") else {
+                continue;
+            };
+            // BFS 收集循环体可达节点。
+            let mut body_nodes = HashSet::new();
+            let mut queue = VecDeque::new();
+            queue.push_back(body_start.clone());
+            let mut eligible = true;
+            while let Some(nid) = queue.pop_front() {
+                if nid == loop_id || self.flat_for_owner.contains_key(&nid) {
+                    eligible = false;
+                    break;
+                }
+                if !body_nodes.insert(nid.clone()) {
+                    continue;
+                }
+                let Some(n) = self.graph.nodes.get(&nid) else {
+                    eligible = false;
+                    break;
+                };
+                // 若循环体内含子循环或 Sequence，则走通用续体栈（同样零堆分配且支持任意嵌套）。
+                if matches!(
+                    n.kind,
+                    NodeKind::FlowControl(
+                        FlowControl::ForLoop
+                            | FlowControl::ForLoopWithBreak
+                            | FlowControl::WhileLoop
+                            | FlowControl::Sequence { .. }
+                    )
+                ) {
+                    eligible = false;
+                    break;
+                }
+                for next in n.execution_outputs.values() {
+                    queue.push_back(next.clone());
+                }
+            }
+            if !eligible || body_nodes.is_empty() {
+                continue;
+            }
+            // 确认循环体内所有节点仅被该 ForLoop 或循环体内部引用（无外部跳入，保证不会误跳到 step 块）。
+            let isolated = body_nodes.iter().all(|nid| {
+                incoming.get(nid).is_none_or(|preds| {
+                    preds
+                        .iter()
+                        .all(|p| p == &loop_id || body_nodes.contains(p))
+                })
+            });
+            if !isolated {
+                continue;
+            }
+            self.flat_for_loops.insert(loop_id.clone());
+            for nid in body_nodes {
+                self.flat_for_owner.insert(nid, loop_id.clone());
+            }
+        }
+    }
+
+    /// 编译数据入口图（无执行引脚，直接求值入口节点输出）。
+    fn compile_data_entry(&mut self, entry_node: &Node) -> Result<(), Bail> {
+        self.reset_temps();
+        let out_pin = entry_node
+            .outputs
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "out".into());
+        let mut cache = HashMap::new();
+        let mut active = HashSet::new();
+        let mut state_dep = false;
+        let start_pc = self.cur_pc()?;
+        self.emit(Instr::charge_block(1));
+        let (reg, ty) = self.emit_pure_node(
+            &entry_node.id,
+            &out_pin,
+            &mut cache,
+            &mut active,
+            &mut state_dep,
+        )?;
+        let ret_reg = if let Some(out_port) = self.entry.outputs.first() {
+            self.emit_cast_if_needed(reg, &ty, &out_port.ty)?
+        } else {
+            reg
+        };
+        let end_pc = self.cur_pc()?;
+        if state_dep && end_pc > start_pc {
+            self.demand_regions.push(DemandRegion { start_pc, end_pc });
+        }
+        let ret_count = u16::try_from(self.entry.outputs.len()).map_err(|_| Bail::Fallback)?;
+        self.emit(Instr::ab(Opcode::Return, ret_reg, ret_count.min(1)));
+        Ok(())
+    }
+
+    /// 按可达执行块编译整张执行流图，并在末尾统一回填所有跳转目标 PC。
+    fn compile_exec_graph(&mut self, start_node: &str) -> Result<(), Bail> {
+        let mut worklist = VecDeque::new();
+        let mut queued = HashSet::new();
+        let start_key = (start_node.to_owned(), ExecEntryKind::Main);
+        worklist.push_back(start_key.clone());
+        queued.insert(start_key);
+
+        while let Some((node_id, kind)) = worklist.pop_front() {
+            let pc = self.cur_pc()?;
+            self.labels.insert((node_id.clone(), kind), pc);
+            self.reset_temps();
+            self.record_pc_node(&node_id)?;
+
+            let Some(node) = self.graph.nodes.get(&node_id) else {
+                let err = self.intern_trap("execution node is missing".into())?;
+                self.emit(Instr::ab(Opcode::Trap, err, 0));
+                continue;
+            };
+
+            let enqueue_edge = |pin: &str,
+                                    wl: &mut VecDeque<(String, ExecEntryKind)>,
+                                    q: &mut HashSet<(String, ExecEntryKind)>|
+             -> Option<(String, ExecEntryKind)> {
+                let target_node = node.execution_outputs.get(pin)?;
+                let target_kind = ExecEntryKind::from_pin(node.execution_input_pins.get(pin));
+                let target = (target_node.clone(), target_kind);
+                if q.insert(target.clone()) {
+                    wl.push_back(target.clone());
+                }
+                Some(target)
+            };
+
+            // 静态纯上下文校验：在纯函数内遇到有外部副作用或挂起节点时发射 Trap（仅实际执行到才报错）。
+            if self.pure_context
+                && (node.kind.has_external_effect()
+                    || node.kind.can_suspend()
+                    || matches!(
+                        node.kind,
+                        NodeKind::CallFunction {
+                            purity: FunctionPurity::Impure,
+                            ..
+                        }
+                    ))
+            {
+                self.emit(Instr::charge_block(1));
+                let err = self.intern_trap(
+                    "pure function cannot produce external effects, suspend or call impure code"
+                        .into(),
+                )?;
+                self.emit(Instr::ab(Opcode::Trap, err, 0));
+                continue;
+            }
+
+            // 属于平坦循环体的节点在无后继执行边时应回跳到所属循环的步进块。
+            let flat_owner = self.flat_for_owner.get(&node_id).cloned();
+
+            match &node.kind {
+                NodeKind::BeginPlay => {
+                    self.emit(Instr::charge_block(1));
+                    let next = enqueue_edge("then", &mut worklist, &mut queued);
+                    self.emit_branch_or_end(next, flat_owner.as_deref())?;
+                }
+                NodeKind::Yield => {
+                    self.emit(Instr::charge_block(1));
+                    self.emit(Instr::ab(Opcode::Yield, 0, 0));
+                    let next = enqueue_edge("then", &mut worklist, &mut queued);
+                    self.emit_branch_or_end(next, flat_owner.as_deref())?;
+                }
+                NodeKind::SetLocal { variable, ty } => {
+                    let (val_reg, val_ty) = self.emit_effect_input(node, "value", ty, 1)?;
+                    if let Some((local_reg, local_ty)) = self.local_regs.get(variable).cloned() {
+                        let casted = self.emit_cast_if_needed(val_reg, &val_ty, &local_ty)?;
+                        let ty_idx = self.intern_type(local_ty.clone())?;
+                        let needs_validate = u8::from(!matches!(
+                            local_ty,
+                            ValueType::Int | ValueType::Float | ValueType::Bool | ValueType::None
+                        ));
+                        self.emit(Instr::new(
+                            Opcode::SetLocal,
+                            needs_validate,
+                            local_reg,
+                            casted,
+                            ty_idx,
+                        ));
+                        if let Some(&(eff_reg, _)) =
+                            self.effect_out_regs.get(&(node_id.clone(), "out".into()))
+                        {
+                            self.emit(Instr::ab(Opcode::Move, eff_reg, local_reg));
+                        }
+                        if let Some(&slot) = self.effect_slots.get(&node_id) {
+                            self.emit(Instr::ab(Opcode::MarkEffectReady, slot, 0));
+                        }
+                        let next = enqueue_edge("then", &mut worklist, &mut queued);
+                        self.emit_branch_or_end(next, flat_owner.as_deref())?;
+                    } else {
+                        let err =
+                            self.intern_trap("local is outside current frame graph".into())?;
+                        self.emit(Instr::ab(Opcode::Trap, err, 0));
+                    }
+                }
+                NodeKind::SetVariable { variable, ty } => {
+                    let (val_reg, val_ty) = self.emit_effect_input(node, "value", ty, 1)?;
+                    let casted = self.emit_cast_if_needed(val_reg, &val_ty, ty)?;
+                    let eff_reg = self
+                        .effect_out_regs
+                        .get(&(node_id.clone(), "out".into()))
+                        .map(|(r, _)| *r);
+                    let effect_slot = self.effect_slots.get(&node_id).copied();
+                    let desc_idx = u16::try_from(self.vars.len()).map_err(|_| Bail::Fallback)?;
+                    self.vars.push(VarDesc {
+                        variable: *variable,
+                        ty: ty.clone(),
+                        eff_reg,
+                        effect_slot,
+                    });
+                    self.emit(Instr::ab(Opcode::SetVar, casted, desc_idx));
+                    let next = enqueue_edge("then", &mut worklist, &mut queued);
+                    self.emit_branch_or_end(next, flat_owner.as_deref())?;
+                }
+                NodeKind::Branch => {
+                    let (cond_reg, cond_ty) =
+                        self.emit_effect_input(node, "condition", &ValueType::Bool, 1)?;
+                    let bool_reg = self.emit_cast_if_needed(cond_reg, &cond_ty, &ValueType::Bool)?;
+                    let true_target = enqueue_edge("true", &mut worklist, &mut queued);
+                    let false_target = enqueue_edge("false", &mut worklist, &mut queued);
+                    let jif_idx = self.emit(Instr::jump_if_false(bool_reg, 0));
+                    self.emit_branch_or_end(true_target, flat_owner.as_deref())?;
+                    let false_pc = self.cur_pc()?;
+                    self.code[jif_idx].patch_jump(false_pc);
+                    self.emit_branch_or_end(false_target, flat_owner.as_deref())?;
+                }
+                NodeKind::Return { outputs } => {
+                    let start_pc = self.cur_pc()?;
+                    let charge_idx = self.emit(Instr::charge_block(1));
+                    let mut cache = HashMap::new();
+                    let mut active = HashSet::new();
+                    let mut state_dep = false;
+                    let ret_count =
+                        u16::try_from(self.entry.outputs.len()).map_err(|_| Bail::Fallback)?;
+                    let ret_base = self.alloc_temp_block(ret_count)?;
+                    for (offset, port) in self.entry.outputs.iter().enumerate() {
+                        let pin_key = port.id.to_string();
+                        let expected_ty = outputs.get(&pin_key).unwrap_or(&port.ty);
+                        let (src_reg, src_ty) = self.emit_pin_input(
+                            node,
+                            &pin_key,
+                            expected_ty,
+                            &mut cache,
+                            &mut active,
+                            &mut state_dep,
+                        )?;
+                        let casted = self.emit_cast_if_needed(src_reg, &src_ty, &port.ty)?;
+                        self.emit(Instr::ab(Opcode::Move, ret_base + offset as u16, casted));
+                    }
+                    let weight = 1u16.saturating_add(cache.len().min(u16::MAX as usize) as u16);
+                    self.code[charge_idx].a = weight;
+                    let end_pc = self.cur_pc()?;
+                    if state_dep && end_pc > start_pc {
+                        self.demand_regions.push(DemandRegion { start_pc, end_pc });
+                    }
+                    self.emit(Instr::ab(Opcode::Return, ret_base, ret_count));
+                }
+                NodeKind::CallFunction { export, purity, .. } => {
+                    let start_pc = self.cur_pc()?;
+                    let charge_idx = self.emit(Instr::charge_block(1));
+                    let mut cache = HashMap::new();
+                    let mut active = HashSet::new();
+                    let mut state_dep = false;
+                    let call_outputs = self.emit_call_function_effect(
+                        node,
+                        *export,
+                        *purity,
+                        &mut cache,
+                        &mut active,
+                        &mut state_dep,
+                    )?;
+                    let weight = 1u16.saturating_add(cache.len().min(u16::MAX as usize) as u16);
+                    self.code[charge_idx].a = weight;
+                    let end_pc = self.cur_pc()?;
+                    if state_dep && end_pc > start_pc {
+                        self.demand_regions.push(DemandRegion { start_pc, end_pc });
+                    }
+                    let next = enqueue_edge("then", &mut worklist, &mut queued);
+                    if next.is_none() && flat_owner.is_none() && !self.entry.outputs.is_empty() {
+                        // 兼容无显式 Return 节点时以最后一个执行节点的同名/单输出引脚作为隐式返回值。
+                        let mut implicit_regs = Vec::with_capacity(self.entry.outputs.len());
+                        let mut matched_all = true;
+                        for port in &self.entry.outputs {
+                            let port_key = port.id.to_string();
+                            let found = call_outputs
+                                .iter()
+                                .find(|(pin, _, _)| *pin == port_key || *pin == port.name)
+                                .or_else(|| {
+                                    (self.entry.outputs.len() == 1)
+                                        .then(|| call_outputs.first())
+                                        .flatten()
+                                });
+                            if let Some((_, reg, ty)) = found {
+                                let casted = self.emit_cast_if_needed(*reg, ty, &port.ty)?;
+                                implicit_regs.push(casted);
+                            } else {
+                                matched_all = false;
+                                break;
+                            }
+                        }
+                        if matched_all {
+                            let ret_count = u16::try_from(implicit_regs.len())
+                                .map_err(|_| Bail::Fallback)?;
+                            let ret_base = self.alloc_temp_block(ret_count)?;
+                            for (i, reg) in implicit_regs.into_iter().enumerate() {
+                                self.emit(Instr::ab(Opcode::Move, ret_base + i as u16, reg));
+                            }
+                            self.emit(Instr::ab(Opcode::Return, ret_base, ret_count));
+                            continue;
+                        }
+                    }
+                    self.emit_branch_or_end(next, flat_owner.as_deref())?;
+                }
+                NodeKind::FlowControl(flow) => {
+                    self.compile_flow_control_node(
+                        node,
+                        flow,
+                        kind,
+                        flat_owner.as_deref(),
+                        &mut worklist,
+                        &mut queued,
+                    )?;
+                }
+                _ => return Err(Bail::Fallback),
+            }
+        }
+
+        // 统一回填所有跳转 PC 与续体/Switch 描述符 PC。
+        self.patch_all_targets()?;
+        Ok(())
+    }
+
+    fn compile_flow_control_node(
+        &mut self,
+        node: &Node,
+        flow: &FlowControl,
+        kind: ExecEntryKind,
+        flat_owner: Option<&str>,
+        worklist: &mut VecDeque<(String, ExecEntryKind)>,
+        queued: &mut HashSet<(String, ExecEntryKind)>,
+    ) -> Result<(), Bail> {
+        let enqueue = |pin: &str,
+                           wl: &mut VecDeque<(String, ExecEntryKind)>,
+                           q: &mut HashSet<(String, ExecEntryKind)>|
+         -> Option<(String, ExecEntryKind)> {
+            let target_node = node.execution_outputs.get(pin)?;
+            let target_kind = ExecEntryKind::from_pin(node.execution_input_pins.get(pin));
+            let target = (target_node.clone(), target_kind);
+            if q.insert(target.clone()) {
+                wl.push_back(target.clone());
+            }
+            Some(target)
+        };
+
+        match flow {
+            FlowControl::SwitchOnInt {
+                start_index, cases, ..
+            } => {
+                let (sel_reg, sel_ty) =
+                    self.emit_effect_input(node, "selection", &ValueType::Int, 1)?;
+                let int_reg = self.emit_cast_if_needed(sel_reg, &sel_ty, &ValueType::Int)?;
+                let case_targets: Vec<_> = cases
+                    .iter()
+                    .map(|role| enqueue(role, worklist, queued))
+                    .collect();
+                let default_target = enqueue("default", worklist, queued);
+                let desc_idx =
+                    u16::try_from(self.switch_ints.len()).map_err(|_| Bail::Fallback)?;
+                self.switch_ints.push(SwitchIntDesc {
+                    start_index: *start_index,
+                    case_pcs: vec![0; case_targets.len()].into_boxed_slice(),
+                    default_pc: 0,
+                });
+                self.pending_switch_int_patches.push((
+                    desc_idx as usize,
+                    case_targets,
+                    default_target,
+                ));
+                self.emit(Instr::ab(Opcode::SwitchInt, int_reg, desc_idx));
+                // Switch 若命中未连接分支，默认回退到末尾的 EndBranch/步进块。
+            }
+            FlowControl::SwitchOnString {
+                case_sensitive,
+                cases,
+                ..
+            } => {
+                let (sel_reg, sel_ty) =
+                    self.emit_effect_input(node, "selection", &ValueType::Str, 1)?;
+                let str_reg = self.emit_cast_if_needed(sel_reg, &sel_ty, &ValueType::Str)?;
+                let mut entries = Vec::with_capacity(cases.len());
+                let mut targets = Vec::with_capacity(cases.len());
+                for (role, label) in cases {
+                    let key = if *case_sensitive {
+                        label.clone()
+                    } else {
+                        label.to_lowercase()
+                    };
+                    entries.push((key, 0u32));
+                    targets.push(enqueue(role, worklist, queued));
+                }
+                let default_target = enqueue("default", worklist, queued);
+                let desc_idx =
+                    u16::try_from(self.switch_strs.len()).map_err(|_| Bail::Fallback)?;
+                self.switch_strs.push(SwitchStrDesc {
+                    case_sensitive: *case_sensitive,
+                    cases: entries.into_boxed_slice(),
+                    default_pc: 0,
+                });
+                self.pending_switch_str_patches.push((
+                    desc_idx as usize,
+                    targets,
+                    default_target,
+                ));
+                self.emit(Instr::ab(Opcode::SwitchStr, str_reg, desc_idx));
+            }
+            FlowControl::Sequence { outputs } => {
+                self.emit(Instr::charge_block(1));
+                let targets: Vec<_> = outputs
+                    .iter()
+                    .map(|role| enqueue(role, worklist, queued))
+                    .collect();
+                if targets.len() > 1 {
+                    let remaining: Vec<_> = targets[1..].to_vec();
+                    let desc_idx =
+                        u16::try_from(self.seq_conts.len()).map_err(|_| Bail::Fallback)?;
+                    self.seq_conts.push(SeqContDesc {
+                        remaining_pcs: vec![0; remaining.len()].into_boxed_slice(),
+                    });
+                    self.pending_seq_patches
+                        .push((desc_idx as usize, remaining));
+                    self.emit(Instr::ab(Opcode::PushSeqCont, desc_idx, 0));
+                }
+                let first = targets.into_iter().next().flatten();
+                self.emit_branch_or_end(first, flat_owner)?;
+            }
+            FlowControl::ForLoop | FlowControl::ForLoopWithBreak => {
+                let &(loop_id, idx_reg, last_reg) = self
+                    .for_loop_regs
+                    .get(&node.id)
+                    .ok_or(Bail::Fallback)?;
+                if kind == ExecEntryKind::Break {
+                    self.emit(Instr::charge_block(1));
+                    self.emit(Instr::ab(Opcode::BreakFor, loop_id, 0));
+                    self.emit_end_branch(flat_owner)?;
+                    return Ok(());
+                }
+
+                let start_pc = self.cur_pc()?;
+                self.emit(Instr::charge_block(1));
+                let mut cache = HashMap::new();
+                let mut active = HashSet::new();
+                let mut state_dep = false;
+                let (first_r, first_ty) = self.emit_pin_input(
+                    node,
+                    "first_index",
+                    &ValueType::Int,
+                    &mut cache,
+                    &mut active,
+                    &mut state_dep,
+                )?;
+                let (last_r, last_ty) = self.emit_pin_input(
+                    node,
+                    "last_index",
+                    &ValueType::Int,
+                    &mut cache,
+                    &mut active,
+                    &mut state_dep,
+                )?;
+                let first_i = self.emit_cast_if_needed(first_r, &first_ty, &ValueType::Int)?;
+                let last_i = self.emit_cast_if_needed(last_r, &last_ty, &ValueType::Int)?;
+                let end_pc = self.cur_pc()?;
+                if state_dep && end_pc > start_pc {
+                    self.demand_regions.push(DemandRegion { start_pc, end_pc });
+                }
+
+                let &(eff_index_reg, _) = self
+                    .effect_out_regs
+                    .get(&(node.id.clone(), "index".into()))
+                    .ok_or(Bail::Fallback)?;
+                let effect_slot = self.effect_slots[&node.id];
+
+                let body_target = enqueue("loop_body", worklist, queued);
+                let completed_target = enqueue("completed", worklist, queued);
+
+                if self.flat_for_loops.contains(&node.id) {
+                    // 平坦循环快路径：零续体栈压弹操作，循环步进仅需 4 条定长指令。
+                    self.emit(Instr::ab(Opcode::Move, idx_reg, first_i));
+                    self.emit(Instr::ab(Opcode::Move, last_reg, last_i));
+                    self.emit(Instr::ab(Opcode::Move, eff_index_reg, idx_reg));
+                    self.emit(Instr::ab(Opcode::MarkEffectReady, effect_slot, 0));
+
+                    let cond_reg = self.alloc_temp()?;
+                    // 若 first_index > last_index，直接跳到 completed。
+                    self.emit(Instr::new(
+                        Opcode::CmpI64,
+                        encode_compare_mode(blueprint_definition::CompareMode::Greater),
+                        cond_reg,
+                        idx_reg,
+                        last_reg,
+                    ));
+                    let skip_jmp = self.emit(Instr::jump_if_true(cond_reg, 0));
+                    // 跳入循环体
+                    self.emit_branch_or_end(body_target.clone(), Some(&node.id))?;
+
+                    // 步进块（由循环体所有分支末尾直接跳来）
+                    let step_pc = self.cur_pc()?;
+                    self.flat_loop_step_labels.insert(node.id.clone(), step_pc);
+                    self.emit(Instr::charge_block(1));
+                    let done_reg = self.alloc_temp()?;
+                    self.emit(Instr::new(
+                        Opcode::CmpI64,
+                        encode_compare_mode(blueprint_definition::CompareMode::GreaterEqual),
+                        done_reg,
+                        idx_reg,
+                        last_reg,
+                    ));
+                    let exit_jmp = self.emit(Instr::jump_if_true(done_reg, 0));
+                    self.emit(Instr::abc(Opcode::AddI64Imm, idx_reg, idx_reg, 1));
+                    self.emit(Instr::ab(Opcode::Move, eff_index_reg, idx_reg));
+                    self.emit_branch_or_end(body_target, Some(&node.id))?;
+
+                    // 循环结束出口
+                    let done_pc = self.cur_pc()?;
+                    self.code[skip_jmp].patch_jump(done_pc);
+                    self.code[exit_jmp].patch_jump(done_pc);
+                    self.emit_branch_or_end(completed_target, flat_owner)?;
+                } else {
+                    // 通用续体路径：支持任意嵌套循环、Sequence 与 ForLoopWithBreak。
+                    self.emit(Instr::ab(Opcode::Move, idx_reg, first_i));
+                    self.emit(Instr::ab(Opcode::Move, last_reg, last_i));
+                    let desc_idx =
+                        u16::try_from(self.for_conts.len()).map_err(|_| Bail::Fallback)?;
+                    self.for_conts.push(ForContDesc {
+                        loop_id,
+                        first_reg: idx_reg,
+                        last_reg,
+                        index_reg: eff_index_reg,
+                        effect_slot,
+                        body_pc: 0,
+                        completed_pc: 0,
+                    });
+                    self.pending_for_patches.push((
+                        desc_idx as usize,
+                        body_target,
+                        completed_target,
+                    ));
+                    self.emit(Instr::ab(Opcode::EnterForCont, desc_idx, 0));
+                }
+            }
+            FlowControl::WhileLoop => {
+                let head_pc = self.cur_pc()?;
+                let (cond_reg, cond_ty) =
+                    self.emit_effect_input(node, "condition", &ValueType::Bool, 1)?;
+                let bool_reg = self.emit_cast_if_needed(cond_reg, &cond_ty, &ValueType::Bool)?;
+                let body_target = enqueue("loop_body", worklist, queued);
+                let completed_target = enqueue("completed", worklist, queued);
+
+                // EnterWhileCont：若 bool_reg 为真则压入回跳至 head_pc 的续体并顺序执行，否则跳至 false_pc。
+                let while_idx = self.emit(Instr::new(
+                    Opcode::EnterWhileCont,
+                    0,
+                    bool_reg,
+                    (head_pc & 0xFFFF) as u16,
+                    (head_pc >> 16) as u16,
+                ));
+                let _ = while_idx;
+                let jif_idx = self.emit(Instr::jump_if_false(bool_reg, 0));
+                self.emit_branch_or_end(body_target, flat_owner)?;
+                let done_pc = self.cur_pc()?;
+                self.code[jif_idx].patch_jump(done_pc);
+                self.emit_branch_or_end(completed_target, flat_owner)?;
+            }
+            _ => return Err(Bail::Fallback),
+        }
+        Ok(())
+    }
+
+    fn emit_branch_or_end(
+        &mut self,
+        target: Option<(String, ExecEntryKind)>,
+        flat_owner: Option<&str>,
+    ) -> Result<(), Bail> {
+        if let Some(target) = target {
+            let idx = self.emit(Instr::jump(0));
+            self.pending_jumps.push((idx, target));
+        } else {
+            self.emit_end_branch(flat_owner)?;
+        }
+        Ok(())
+    }
+
+    fn emit_end_branch(&mut self, flat_owner: Option<&str>) -> Result<(), Bail> {
+        if let Some(loop_id) = flat_owner {
+            let idx = self.emit(Instr::jump(0));
+            self.pending_flat_step_jumps
+                .push((idx, loop_id.to_owned()));
+        } else {
+            let allow_implicit_void = u8::from(self.entry.outputs.is_empty());
+            self.emit(Instr::new(Opcode::EndBranch, allow_implicit_void, 0, 0, 0));
+        }
+        Ok(())
+    }
+
+    fn patch_all_targets(&mut self) -> Result<(), Bail> {
+        // 在字节码末尾放置一个公共 EndBranch 桩，供 Switch/For/Sequence 未连接分支统一落脚。
+        let common_end_pc = self.cur_pc()?;
+        let allow_implicit_void = u8::from(self.entry.outputs.is_empty());
+        self.emit(Instr::new(Opcode::EndBranch, allow_implicit_void, 0, 0, 0));
+
+        let resolve = |target: &Option<(String, ExecEntryKind)>,
+                       labels: &HashMap<(String, ExecEntryKind), u32>|
+         -> Result<u32, Bail> {
+            match target {
+                Some(key) => labels.get(key).copied().ok_or(Bail::Fallback),
+                None => Ok(common_end_pc),
+            }
+        };
+
+        for (instr_idx, target) in std::mem::take(&mut self.pending_jumps) {
+            let pc = self.labels.get(&target).copied().ok_or(Bail::Fallback)?;
+            self.code[instr_idx].patch_jump(pc);
+        }
+
+        for (instr_idx, loop_id) in std::mem::take(&mut self.pending_flat_step_jumps) {
+            let pc = self
+                .flat_loop_step_labels
+                .get(&loop_id)
+                .copied()
+                .ok_or(Bail::Fallback)?;
+            self.code[instr_idx].patch_jump(pc);
+        }
+
+        for (desc_idx, body, completed) in std::mem::take(&mut self.pending_for_patches) {
+            self.for_conts[desc_idx].body_pc = resolve(&body, &self.labels)?;
+            self.for_conts[desc_idx].completed_pc = resolve(&completed, &self.labels)?;
+        }
+
+        for (desc_idx, targets) in std::mem::take(&mut self.pending_seq_patches) {
+            for (slot, target) in targets.iter().enumerate() {
+                self.seq_conts[desc_idx].remaining_pcs[slot] = resolve(target, &self.labels)?;
+            }
+        }
+
+        for (desc_idx, cases, default_t) in std::mem::take(&mut self.pending_switch_int_patches) {
+            for (slot, target) in cases.iter().enumerate() {
+                self.switch_ints[desc_idx].case_pcs[slot] = resolve(target, &self.labels)?;
+            }
+            self.switch_ints[desc_idx].default_pc = resolve(&default_t, &self.labels)?;
+        }
+
+        for (desc_idx, cases, default_t) in std::mem::take(&mut self.pending_switch_str_patches) {
+            for (slot, target) in cases.iter().enumerate() {
+                self.switch_strs[desc_idx].cases[slot].1 = resolve(target, &self.labels)?;
+            }
+            self.switch_strs[desc_idx].default_pc = resolve(&default_t, &self.labels)?;
+        }
+
+        Ok(())
+    }
+
+    /// 求值单个执行节点的单个数据输入引脚，并按实际参与的纯节点数回填基本块步数权重。
+    fn emit_effect_input(
+        &mut self,
+        node: &Node,
+        pin: &str,
+        expected: &ValueType,
+        base_steps: u16,
+    ) -> Result<(u16, ValueType), Bail> {
+        let start_pc = self.cur_pc()?;
+        let charge_idx = self.emit(Instr::charge_block(base_steps));
+        let mut cache = HashMap::new();
+        let mut active = HashSet::new();
+        let mut state_dep = false;
+        let result = self.emit_pin_input(node, pin, expected, &mut cache, &mut active, &mut state_dep)?;
+        let weight = base_steps.saturating_add(cache.len().min(u16::MAX as usize) as u16);
+        self.code[charge_idx].a = weight;
+        let end_pc = self.cur_pc()?;
+        if state_dep && end_pc > start_pc {
+            self.demand_regions.push(DemandRegion { start_pc, end_pc });
+        }
+        Ok(result)
+    }
+
+    /// 发射同步函数调用（供执行流 `CallFunction` 与纯数据 `CallFunction` 共享）。
+    fn emit_call_function_effect(
+        &mut self,
+        node: &Node,
+        export: blueprint_definition::ExportId,
+        purity: FunctionPurity,
+        cache: &mut HashMap<(String, String), (u16, ValueType)>,
+        active: &mut HashSet<String>,
+        state_dep: &mut bool,
+    ) -> Result<Vec<(String, u16, ValueType)>, Bail> {
+        let callee_key = EntryKey::Function(export);
+        let callee_chunk = *self.entry_index.get(&callee_key).ok_or(Bail::Fallback)?;
+        let callee_entry = self
+            .program
+            .entries
+            .get(&callee_key)
+            .ok_or(Bail::Fallback)?;
+
+        let mut arg_regs = Vec::with_capacity(callee_entry.inputs.len());
+        let mut arg_types = Vec::with_capacity(callee_entry.inputs.len());
+        for port in &callee_entry.inputs {
+            let port_key = port.id.to_string();
+            let pin = if node.inputs.contains_key(&port_key) {
+                port_key.as_str()
+            } else {
+                port.name.as_str()
+            };
+            let (r, ty) =
+                self.emit_pin_input(node, pin, &port.ty, cache, active, state_dep)?;
+            let casted = self.emit_cast_if_needed(r, &ty, &port.ty)?;
+            arg_regs.push(casted);
+            arg_types.push(port.ty.clone());
+        }
+
+        let mut dst_regs = Vec::with_capacity(callee_entry.outputs.len());
+        let mut out_pairs = Vec::with_capacity(callee_entry.outputs.len());
+        for port in &callee_entry.outputs {
+            let port_key = port.id.to_string();
+            let dst = if let Some(&(eff_reg, _)) =
+                self.effect_out_regs.get(&(node.id.clone(), port_key.clone()))
+            {
+                eff_reg
+            } else {
+                self.alloc_temp()?
+            };
+            dst_regs.push(dst);
+            out_pairs.push((port_key, dst, port.ty.clone()));
+        }
+
+        let desc_idx = u16::try_from(self.fn_calls.len()).map_err(|_| Bail::Fallback)?;
+        self.fn_calls.push(FnCallDesc {
+            callee_chunk,
+            pure_call: purity == FunctionPurity::Pure,
+            arg_regs: arg_regs.into_boxed_slice(),
+            arg_types: arg_types.into_boxed_slice(),
+            dst_regs: dst_regs.into_boxed_slice(),
+        });
+        self.emit(Instr::ab(Opcode::CallFn, desc_idx, 0));
+
+        if let Some(&slot) = self.effect_slots.get(&node.id) {
+            self.emit(Instr::ab(Opcode::MarkEffectReady, slot, 0));
+        }
+        *state_dep = true;
+        Ok(out_pairs)
+    }
+
+    /// 读取当前节点的指定输入引脚：若已连接则求值上游节点，否则应用节点默认回退值或发射 Trap。
+    fn emit_pin_input(
+        &mut self,
+        node: &Node,
+        pin: &str,
+        expected: &ValueType,
+        cache: &mut HashMap<(String, String), (u16, ValueType)>,
+        active: &mut HashSet<String>,
+        state_dep: &mut bool,
+    ) -> Result<(u16, ValueType), Bail> {
+        if let Some((src_id, src_pin)) = node.inputs.get(pin) {
+            return self.emit_pure_node(src_id, src_pin, cache, active, state_dep);
+        }
+
+        // 处理与旧执行器一致的未连接默认引脚语义。
+        if let NodeKind::FlowControl(flow) = &node.kind
+            && let Some(default_val) = flow.default_input(pin)
+        {
+            return self.emit_const_value(&default_val);
+        }
+        if matches!(node.kind, NodeKind::NearlyEqual) && pin == "tolerance" {
+            return self.emit_const_value(&Value::Float(1e-4));
+        }
+        if matches!(node.kind, NodeKind::Clamp) && (pin == "min" || pin == "max") {
+            let v = if pin == "min" { 0.0 } else { 1.0 };
+            return self.emit_const_value(&Value::Float(v));
+        }
+        if *expected == ValueType::Any {
+            let r = self.alloc_temp()?;
+            self.emit(Instr::ab(Opcode::LoadNone, r, 0));
+            return Ok((r, ValueType::None));
+        }
+
+        let err = self.intern_trap(format!("required input {}.{pin} is unconnected", node.id))?;
+        self.emit(Instr::ab(Opcode::Trap, err, 0));
+        let dummy = self.alloc_temp()?;
+        Ok((dummy, expected.clone()))
+    }
+
+    fn emit_const_value(&mut self, value: &Value) -> Result<(u16, ValueType), Bail> {
+        let dst = self.alloc_temp()?;
+        let ty = value.value_type();
+        match value {
+            Value::None => {
+                self.emit(Instr::ab(Opcode::LoadNone, dst, 0));
+            }
+            Value::Bool(b) => {
+                self.emit(Instr::new(Opcode::LoadBool, u8::from(*b), dst, 0, 0));
+            }
+            _ => {
+                let k = self.intern_const(VmVal::from_value(value.clone()))?;
+                self.emit(Instr::ab(Opcode::LoadConst, dst, k));
+            }
+        }
+        Ok((dst, ty))
+    }
+
+    /// 递归按拓扑序线性化一个上游数据节点（带 DAG 共享缓存、环检测与静态类型特化）。
+    fn emit_pure_node(
+        &mut self,
+        node_id: &str,
+        out_pin: &str,
+        cache: &mut HashMap<(String, String), (u16, ValueType)>,
+        active: &mut HashSet<String>,
+        state_dep: &mut bool,
+    ) -> Result<(u16, ValueType), Bail> {
+        let cache_key = (node_id.to_owned(), out_pin.to_owned());
+        if let Some(hit) = cache.get(&cache_key) {
+            return Ok(hit.clone());
+        }
+
+        let Some(node) = self.graph.nodes.get(node_id) else {
+            let err = self.intern_trap("input source is missing".into())?;
+            self.emit(Instr::ab(Opcode::Trap, err, 0));
+            let dummy = self.alloc_temp()?;
+            return Ok((dummy, ValueType::Any));
+        };
+
+        // 若上游是有执行流的 Effect 节点，直接读取其持久输出寄存器（并校验是否已执行）。
+        if node.kind.is_effect() {
+            if let Some((eff_reg, eff_ty)) = self
+                .effect_out_regs
+                .get(&(node_id.to_owned(), out_pin.to_owned()))
+                .cloned()
+            {
+                let slot = self.effect_slots[node_id];
+                self.emit(Instr::ab(Opcode::CheckEffectReady, slot, 0));
+                return Ok((eff_reg, eff_ty));
+            }
+            let err = self.intern_trap("flow result output is missing".into())?;
+            self.emit(Instr::ab(Opcode::Trap, err, 0));
+            let dummy = self.alloc_temp()?;
+            return Ok((dummy, ValueType::Any));
+        }
+
+        if !active.insert(node_id.to_owned()) {
+            let err = self.intern_trap("data evaluation cycle".into())?;
+            self.emit(Instr::ab(Opcode::Trap, err, 0));
+            let dummy = self.alloc_temp()?;
+            return Ok((dummy, ValueType::Any));
+        }
+
+        self.record_pc_node(node_id)?;
+        let res = self.emit_pure_node_inner(node, out_pin, cache, active, state_dep)?;
+        active.remove(node_id);
+        cache.insert(cache_key, res.clone());
+        Ok(res)
+    }
+
+    fn emit_pure_node_inner(
+        &mut self,
+        node: &Node,
+        out_pin: &str,
+        cache: &mut HashMap<(String, String), (u16, ValueType)>,
+        active: &mut HashSet<String>,
+        state_dep: &mut bool,
+    ) -> Result<(u16, ValueType), Bail> {
+        match &node.kind {
+            NodeKind::Const { value } => self.emit_const_value(value),
+            NodeKind::Input { name, ty } => {
+                if let Some((reg, src_ty)) = self
+                    .input_regs_by_port
+                    .get(name)
+                    .or_else(|| self.input_regs_by_name.get(name))
+                    .cloned()
+                {
+                    let casted = self.emit_cast_if_needed(reg, &src_ty, ty)?;
+                    Ok((casted, ty.clone()))
+                } else {
+                    let err = self.intern_trap(format!("missing input {name}"))?;
+                    self.emit(Instr::ab(Opcode::Trap, err, 0));
+                    let dummy = self.alloc_temp()?;
+                    Ok((dummy, ty.clone()))
+                }
+            }
+            NodeKind::GetLocal { variable, ty } => {
+                *state_dep = true;
+                if let Some((reg, src_ty)) = self.local_regs.get(variable).cloned() {
+                    let casted = self.emit_cast_if_needed(reg, &src_ty, ty)?;
+                    Ok((casted, ty.clone()))
+                } else {
+                    let err = self.intern_trap("local is outside current frame graph".into())?;
+                    self.emit(Instr::ab(Opcode::Trap, err, 0));
+                    let dummy = self.alloc_temp()?;
+                    Ok((dummy, ty.clone()))
+                }
+            }
+            NodeKind::GetVariable { variable, ty } => {
+                *state_dep = true;
+                let dst = self.alloc_temp()?;
+                let desc_idx = u16::try_from(self.vars.len()).map_err(|_| Bail::Fallback)?;
+                self.vars.push(VarDesc {
+                    variable: *variable,
+                    ty: ty.clone(),
+                    eff_reg: None,
+                    effect_slot: None,
+                });
+                self.emit(Instr::ab(Opcode::GetVar, dst, desc_idx));
+                Ok((dst, ty.clone()))
+            }
+            NodeKind::Add | NodeKind::Subtract | NodeKind::Mul => {
+                let (lr, lt) =
+                    self.emit_pin_input(node, "lhs", &ValueType::Any, cache, active, state_dep)?;
+                let (rr, rt) =
+                    self.emit_pin_input(node, "rhs", &ValueType::Any, cache, active, state_dep)?;
+                let dst = self.alloc_temp()?;
+                match (&lt, &rt) {
+                    (ValueType::Int, ValueType::Int) => {
+                        let op = match node.kind {
+                            NodeKind::Add => Opcode::AddI64,
+                            NodeKind::Subtract => Opcode::SubI64,
+                            _ => Opcode::MulI64,
+                        };
+                        self.emit(Instr::abc(op, dst, lr, rr));
+                        Ok((dst, ValueType::Int))
+                    }
+                    (ValueType::Float | ValueType::Int, ValueType::Float | ValueType::Int) => {
+                        let lf = self.emit_cast_if_needed(lr, &lt, &ValueType::Float)?;
+                        let rf = self.emit_cast_if_needed(rr, &rt, &ValueType::Float)?;
+                        let op = match node.kind {
+                            NodeKind::Add => Opcode::AddF64,
+                            NodeKind::Subtract => Opcode::SubF64,
+                            _ => Opcode::MulF64,
+                        };
+                        self.emit(Instr::abc(op, dst, lf, rf));
+                        Ok((dst, ValueType::Float))
+                    }
+                    _ => {
+                        let op = match node.kind {
+                            NodeKind::Add => Opcode::AddAny,
+                            NodeKind::Subtract => Opcode::SubAny,
+                            _ => Opcode::MulAny,
+                        };
+                        self.emit(Instr::abc(op, dst, lr, rr));
+                        Ok((dst, ValueType::Any))
+                    }
+                }
+            }
+            NodeKind::Divide => {
+                let (lr, lt) =
+                    self.emit_pin_input(node, "lhs", &ValueType::Any, cache, active, state_dep)?;
+                let (rr, rt) =
+                    self.emit_pin_input(node, "rhs", &ValueType::Any, cache, active, state_dep)?;
+                let dst = self.alloc_temp()?;
+                if matches!(lt, ValueType::Float | ValueType::Int)
+                    && matches!(rt, ValueType::Float | ValueType::Int)
+                {
+                    let lf = self.emit_cast_if_needed(lr, &lt, &ValueType::Float)?;
+                    let rf = self.emit_cast_if_needed(rr, &rt, &ValueType::Float)?;
+                    self.emit(Instr::abc(Opcode::DivF64, dst, lf, rf));
+                } else {
+                    self.emit(Instr::abc(Opcode::DivAny, dst, lr, rr));
+                }
+                Ok((dst, ValueType::Float))
+            }
+            NodeKind::Compare { mode } => {
+                let (lr, lt) =
+                    self.emit_pin_input(node, "lhs", &ValueType::Any, cache, active, state_dep)?;
+                let (rr, rt) =
+                    self.emit_pin_input(node, "rhs", &ValueType::Any, cache, active, state_dep)?;
+                let dst = self.alloc_temp()?;
+                let bits = encode_compare_mode(*mode);
+                match (&lt, &rt) {
+                    (ValueType::Int, ValueType::Int) => {
+                        self.emit(Instr::new(Opcode::CmpI64, bits, dst, lr, rr));
+                    }
+                    (ValueType::Float | ValueType::Int, ValueType::Float | ValueType::Int) => {
+                        let lf = self.emit_cast_if_needed(lr, &lt, &ValueType::Float)?;
+                        let rf = self.emit_cast_if_needed(rr, &rt, &ValueType::Float)?;
+                        self.emit(Instr::new(Opcode::CmpF64, bits, dst, lf, rf));
+                    }
+                    _ => {
+                        self.emit(Instr::new(Opcode::CmpAny, bits, dst, lr, rr));
+                    }
+                }
+                Ok((dst, ValueType::Bool))
+            }
+            NodeKind::Equal => {
+                let (lr, _) =
+                    self.emit_pin_input(node, "lhs", &ValueType::Any, cache, active, state_dep)?;
+                let (rr, _) =
+                    self.emit_pin_input(node, "rhs", &ValueType::Any, cache, active, state_dep)?;
+                let dst = self.alloc_temp()?;
+                self.emit(Instr::abc(Opcode::EqualAny, dst, lr, rr));
+                Ok((dst, ValueType::Bool))
+            }
+            NodeKind::Less => {
+                let (lr, lt) =
+                    self.emit_pin_input(node, "lhs", &ValueType::Any, cache, active, state_dep)?;
+                let (rr, rt) =
+                    self.emit_pin_input(node, "rhs", &ValueType::Any, cache, active, state_dep)?;
+                let dst = self.alloc_temp()?;
+                if matches!(lt, ValueType::Float | ValueType::Int)
+                    && matches!(rt, ValueType::Float | ValueType::Int)
+                {
+                    let lf = self.emit_cast_if_needed(lr, &lt, &ValueType::Float)?;
+                    let rf = self.emit_cast_if_needed(rr, &rt, &ValueType::Float)?;
+                    self.emit(Instr::new(
+                        Opcode::CmpF64,
+                        encode_compare_mode(blueprint_definition::CompareMode::Less),
+                        dst,
+                        lf,
+                        rf,
+                    ));
+                } else {
+                    self.emit(Instr::abc(Opcode::LessAny, dst, lr, rr));
+                }
+                Ok((dst, ValueType::Bool))
+            }
+            NodeKind::Not => {
+                let (r, ty) =
+                    self.emit_pin_input(node, "in", &ValueType::Bool, cache, active, state_dep)?;
+                let br = self.emit_cast_if_needed(r, &ty, &ValueType::Bool)?;
+                let dst = self.alloc_temp()?;
+                self.emit(Instr::ab(Opcode::NotBool, dst, br));
+                Ok((dst, ValueType::Bool))
+            }
+            NodeKind::And => {
+                let (lr, lt) =
+                    self.emit_pin_input(node, "lhs", &ValueType::Bool, cache, active, state_dep)?;
+                let lb = self.emit_cast_if_needed(lr, &lt, &ValueType::Bool)?;
+                let dst = self.alloc_temp()?;
+                self.emit(Instr::ab(Opcode::Move, dst, lb));
+                let skip = self.emit(Instr::jump_if_false(dst, 0));
+                // 短路右侧在局部缓存快照内求值，避免污染外层公共缓存。
+                let mut rhs_cache = cache.clone();
+                let (rr, rt) = self.emit_pin_input(
+                    node,
+                    "rhs",
+                    &ValueType::Bool,
+                    &mut rhs_cache,
+                    active,
+                    state_dep,
+                )?;
+                let rb = self.emit_cast_if_needed(rr, &rt, &ValueType::Bool)?;
+                self.emit(Instr::ab(Opcode::Move, dst, rb));
+                let end_pc = self.cur_pc()?;
+                self.code[skip].patch_jump(end_pc);
+                Ok((dst, ValueType::Bool))
+            }
+            NodeKind::Or => {
+                let (lr, lt) =
+                    self.emit_pin_input(node, "lhs", &ValueType::Bool, cache, active, state_dep)?;
+                let lb = self.emit_cast_if_needed(lr, &lt, &ValueType::Bool)?;
+                let dst = self.alloc_temp()?;
+                self.emit(Instr::ab(Opcode::Move, dst, lb));
+                let skip = self.emit(Instr::jump_if_true(dst, 0));
+                let mut rhs_cache = cache.clone();
+                let (rr, rt) = self.emit_pin_input(
+                    node,
+                    "rhs",
+                    &ValueType::Bool,
+                    &mut rhs_cache,
+                    active,
+                    state_dep,
+                )?;
+                let rb = self.emit_cast_if_needed(rr, &rt, &ValueType::Bool)?;
+                self.emit(Instr::ab(Opcode::Move, dst, rb));
+                let end_pc = self.cur_pc()?;
+                self.code[skip].patch_jump(end_pc);
+                Ok((dst, ValueType::Bool))
+            }
+            NodeKind::Select | NodeKind::Conditional => {
+                let (cr, ct) = self.emit_pin_input(
+                    node,
+                    "condition",
+                    &ValueType::Bool,
+                    cache,
+                    active,
+                    state_dep,
+                )?;
+                let cb = self.emit_cast_if_needed(cr, &ct, &ValueType::Bool)?;
+                let dst = self.alloc_temp()?;
+                let (true_pin, false_pin) = if matches!(node.kind, NodeKind::Select) {
+                    ("true_value", "false_value")
+                } else {
+                    ("true", "false")
+                };
+                let jif = self.emit(Instr::jump_if_false(cb, 0));
+                let mut true_cache = cache.clone();
+                let (tr, tt) = self.emit_pin_input(
+                    node,
+                    true_pin,
+                    &ValueType::Any,
+                    &mut true_cache,
+                    active,
+                    state_dep,
+                )?;
+                self.emit(Instr::ab(Opcode::Move, dst, tr));
+                let jend = self.emit(Instr::jump(0));
+
+                let false_pc = self.cur_pc()?;
+                self.code[jif].patch_jump(false_pc);
+                let mut false_cache = cache.clone();
+                let (fr, ft) = self.emit_pin_input(
+                    node,
+                    false_pin,
+                    &ValueType::Any,
+                    &mut false_cache,
+                    active,
+                    state_dep,
+                )?;
+                self.emit(Instr::ab(Opcode::Move, dst, fr));
+
+                let end_pc = self.cur_pc()?;
+                self.code[jend].patch_jump(end_pc);
+                let out_ty = if tt == ft { tt } else { ValueType::Any };
+                Ok((dst, out_ty))
+            }
+            NodeKind::SelectInt => {
+                let (ir, it) =
+                    self.emit_pin_input(node, "index", &ValueType::Int, cache, active, state_dep)?;
+                let idx_reg = self.emit_cast_if_needed(ir, &it, &ValueType::Int)?;
+                let dst = self.alloc_temp()?;
+                let mut end_jumps = Vec::new();
+                let mut common_ty: Option<ValueType> = None;
+
+                // 仅对实际连接了的 option_0..option_3 生成比较与短路分支，未命中落入 default。
+                for opt_idx in 0..4i64 {
+                    let pin = match opt_idx {
+                        0 => "option_0",
+                        1 => "option_1",
+                        2 => "option_2",
+                        _ => "option_3",
+                    };
+                    if !node.inputs.contains_key(pin) {
+                        continue;
+                    }
+                    let (k_reg, _) = self.emit_const_value(&Value::Int(opt_idx))?;
+                    let cmp_reg = self.alloc_temp()?;
+                    self.emit(Instr::new(
+                        Opcode::CmpI64,
+                        encode_compare_mode(blueprint_definition::CompareMode::Equal),
+                        cmp_reg,
+                        idx_reg,
+                        k_reg,
+                    ));
+                    let skip = self.emit(Instr::jump_if_false(cmp_reg, 0));
+                    let mut branch_cache = cache.clone();
+                    let (vr, vt) = self.emit_pin_input(
+                        node,
+                        pin,
+                        &ValueType::Any,
+                        &mut branch_cache,
+                        active,
+                        state_dep,
+                    )?;
+                    self.emit(Instr::ab(Opcode::Move, dst, vr));
+                    end_jumps.push(self.emit(Instr::jump(0)));
+                    common_ty = Some(match common_ty {
+                        None => vt,
+                        Some(prev) if prev == vt => prev,
+                        Some(_) => ValueType::Any,
+                    });
+                    let next_pc = self.cur_pc()?;
+                    self.code[skip].patch_jump(next_pc);
+                }
+                let mut def_cache = cache.clone();
+                let (dr, dt) = self.emit_pin_input(
+                    node,
+                    "default",
+                    &ValueType::Any,
+                    &mut def_cache,
+                    active,
+                    state_dep,
+                )?;
+                self.emit(Instr::ab(Opcode::Move, dst, dr));
+                let out_ty = match common_ty {
+                    None => dt,
+                    Some(prev) if prev == dt => prev,
+                    Some(_) => ValueType::Any,
+                };
+                let end_pc = self.cur_pc()?;
+                for j in end_jumps {
+                    self.code[j].patch_jump(end_pc);
+                }
+                Ok((dst, out_ty))
+            }
+            NodeKind::NearlyEqual => {
+                let (ar, _) =
+                    self.emit_pin_input(node, "lhs", &ValueType::Any, cache, active, state_dep)?;
+                let (br, _) =
+                    self.emit_pin_input(node, "rhs", &ValueType::Any, cache, active, state_dep)?;
+                let (tr, _) = self.emit_pin_input(
+                    node,
+                    "tolerance",
+                    &ValueType::Any,
+                    cache,
+                    active,
+                    state_dep,
+                )?;
+                let dst = self.alloc_temp()?;
+                let t_idx = self.push_ternary([ar, br, tr])?;
+                self.emit(Instr::ab(Opcode::NearlyEqF64, dst, t_idx));
+                Ok((dst, ValueType::Bool))
+            }
+            NodeKind::Clamp => {
+                let (vr, _) =
+                    self.emit_pin_input(node, "value", &ValueType::Any, cache, active, state_dep)?;
+                let (lo, _) =
+                    self.emit_pin_input(node, "min", &ValueType::Any, cache, active, state_dep)?;
+                let (hi, _) =
+                    self.emit_pin_input(node, "max", &ValueType::Any, cache, active, state_dep)?;
+                let dst = self.alloc_temp()?;
+                let t_idx = self.push_ternary([vr, lo, hi])?;
+                self.emit(Instr::ab(Opcode::ClampF64, dst, t_idx));
+                Ok((dst, ValueType::Float))
+            }
+            NodeKind::Cast { ty } => {
+                let (r, src_ty) =
+                    self.emit_pin_input(node, "in", &ValueType::Any, cache, active, state_dep)?;
+                let casted = self.emit_cast_if_needed(r, &src_ty, ty)?;
+                Ok((casted, ty.clone()))
+            }
+            NodeKind::Append => {
+                let (ar, _) =
+                    self.emit_pin_input(node, "a", &ValueType::Any, cache, active, state_dep)?;
+                let (br, _) =
+                    self.emit_pin_input(node, "b", &ValueType::Any, cache, active, state_dep)?;
+                let dst = self.alloc_temp()?;
+                self.emit(Instr::abc(Opcode::AppendStr, dst, ar, br));
+                Ok((dst, ValueType::Str))
+            }
+            NodeKind::FormatText { arguments } => {
+                let (tpl, _) =
+                    self.emit_pin_input(node, "format", &ValueType::Any, cache, active, state_dep)?;
+                let mut arg_regs = Vec::with_capacity(*arguments);
+                for i in 0..*arguments {
+                    let (ar, _) = self.emit_pin_input(
+                        node,
+                        &format!("arg{i}"),
+                        &ValueType::Any,
+                        cache,
+                        active,
+                        state_dep,
+                    )?;
+                    arg_regs.push(ar);
+                }
+                let desc_idx =
+                    u16::try_from(self.format_texts.len()).map_err(|_| Bail::Fallback)?;
+                self.format_texts.push(FormatTextDesc {
+                    template_reg: tpl,
+                    arg_regs: arg_regs.into_boxed_slice(),
+                });
+                let dst = self.alloc_temp()?;
+                self.emit(Instr::ab(Opcode::FormatText, dst, desc_idx));
+                Ok((dst, ValueType::Str))
+            }
+            NodeKind::MathExpression(expr) => {
+                self.emit_math_expression(node, expr, cache, active, state_dep)
+            }
+            NodeKind::CallFunction { export, purity, .. } => {
+                if self.pure_context && *purity != FunctionPurity::Pure {
+                    let err = self.intern_trap(
+                        "pure function cannot produce external effects, suspend or call impure code"
+                            .into(),
+                    )?;
+                    self.emit(Instr::ab(Opcode::Trap, err, 0));
+                    let dummy = self.alloc_temp()?;
+                    return Ok((dummy, ValueType::Any));
+                }
+                let outputs =
+                    self.emit_call_function_effect(node, *export, *purity, cache, active, state_dep)?;
+                for (pin_name, reg, ty) in &outputs {
+                    cache.insert((node.id.clone(), pin_name.clone()), (*reg, ty.clone()));
+                }
+                if let Some((_, reg, ty)) = outputs.iter().find(|(p, _, _)| p == out_pin) {
+                    Ok((*reg, ty.clone()))
+                } else if let Some((_, reg, ty)) = outputs.first() {
+                    Ok((*reg, ty.clone()))
+                } else {
+                    let r = self.alloc_temp()?;
+                    self.emit(Instr::ab(Opcode::LoadNone, r, 0));
+                    Ok((r, ValueType::None))
+                }
+            }
+            NodeKind::Output { expected, .. } => {
+                let (r, ty) =
+                    self.emit_pin_input(node, "in", expected, cache, active, state_dep)?;
+                let casted = self.emit_cast_if_needed(r, &ty, expected)?;
+                Ok((casted, expected.clone()))
+            }
+            _ => Err(Bail::Fallback),
+        }
+    }
+
+    /// 将 `MathExpression` AST 展平为原生寄存器字节码指令（标量全展平，含向量时安全兜底）。
+    fn emit_math_expression(
+        &mut self,
+        node: &Node,
+        expr: &Arc<MathExpression>,
+        cache: &mut HashMap<(String, String), (u16, ValueType)>,
+        active: &mut HashSet<String>,
+        state_dep: &mut bool,
+    ) -> Result<(u16, ValueType), Bail> {
+        let mut input_regs = Vec::with_capacity(expr.inputs().len());
+        let mut has_vector = expr.output_type() == MathExprType::Vector;
+        for input in expr.inputs() {
+            let expected = match input.data_type {
+                MathExprType::Number => ValueType::Float,
+                MathExprType::Boolean => ValueType::Bool,
+                MathExprType::Vector => {
+                    has_vector = true;
+                    ValueType::Vector
+                }
+            };
+            let (raw_r, raw_ty) =
+                self.emit_pin_input(node, &input.name, &expected, cache, active, state_dep)?;
+            let checked_r = match input.data_type {
+                MathExprType::Number => {
+                    let dst = self.alloc_temp()?;
+                    self.emit(Instr::ab(Opcode::EnsureFiniteF64, dst, raw_r));
+                    dst
+                }
+                MathExprType::Boolean => self.emit_cast_if_needed(raw_r, &raw_ty, &ValueType::Bool)?,
+                MathExprType::Vector => raw_r,
+            };
+            input_regs.push(checked_r);
+        }
+
+        // 检查表达式内部是否存在向量内建函数调用（如 `length(vector(x, y, z))`）。
+        if !has_vector {
+            for idx in 0..expr.node_count() {
+                if let Some(ir) = expr.ir_node(idx) {
+                    let uses_vec = matches!(
+                        ir,
+                        MathIrNode::Call1 {
+                            func: MathIrBuiltin::Length
+                                | MathIrBuiltin::Normalize
+                                | MathIrBuiltin::GetX
+                                | MathIrBuiltin::GetY
+                                | MathIrBuiltin::GetZ,
+                            ..
+                        } | MathIrNode::Call2 {
+                            func: MathIrBuiltin::Dot
+                                | MathIrBuiltin::Cross
+                                | MathIrBuiltin::Distance,
+                            ..
+                        } | MathIrNode::Call3 {
+                            func: MathIrBuiltin::Vector,
+                            ..
+                        }
+                    );
+                    if uses_vec {
+                        has_vector = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        let out_ty = match expr.output_type() {
+            MathExprType::Number => ValueType::Float,
+            MathExprType::Boolean => ValueType::Bool,
+            MathExprType::Vector => ValueType::Vector,
+        };
+
+        if has_vector {
+            let desc_idx = u16::try_from(self.math_exprs.len()).map_err(|_| Bail::Fallback)?;
+            self.math_exprs.push(MathExprDesc {
+                expr: expr.clone(),
+                arg_regs: input_regs.into_boxed_slice(),
+            });
+            let dst = self.alloc_temp()?;
+            self.emit(Instr::ab(Opcode::EvalMathExpr, dst, desc_idx));
+            return Ok((dst, out_ty));
+        }
+
+        // 纯标量表达式：直接按表达式节点权重一次扣步，随后零递归扁平执行！
+        let weight = u16::try_from(expr.node_count().max(1)).unwrap_or(u16::MAX);
+        self.emit(Instr::charge_block(weight));
+        let reg = self.emit_math_ir_node(expr, expr.ir_root(), &input_regs)?;
+        Ok((reg, out_ty))
+    }
+
+    fn emit_math_ir_node(
+        &mut self,
+        expr: &MathExpression,
+        idx: usize,
+        input_regs: &[u16],
+    ) -> Result<u16, Bail> {
+        let ir = expr.ir_node(idx).ok_or(Bail::Fallback)?;
+        match ir {
+            MathIrNode::Number(v) => {
+                let dst = self.alloc_temp()?;
+                let k = self.intern_const(VmVal::Float(v))?;
+                self.emit(Instr::ab(Opcode::LoadConst, dst, k));
+                Ok(dst)
+            }
+            MathIrNode::Bool(b) => {
+                let dst = self.alloc_temp()?;
+                self.emit(Instr::new(Opcode::LoadBool, u8::from(b), dst, 0, 0));
+                Ok(dst)
+            }
+            MathIrNode::Input(slot) => input_regs.get(slot).copied().ok_or(Bail::Fallback),
+            MathIrNode::Unary { op, operand } => {
+                let src = self.emit_math_ir_node(expr, operand, input_regs)?;
+                match op {
+                    MathIrUnaryOp::Pos => Ok(src),
+                    MathIrUnaryOp::Neg => {
+                        let dst = self.alloc_temp()?;
+                        self.emit(Instr::ab(Opcode::NegF64, dst, src));
+                        Ok(dst)
+                    }
+                    MathIrUnaryOp::Not => {
+                        let dst = self.alloc_temp()?;
+                        self.emit(Instr::ab(Opcode::NotBool, dst, src));
+                        Ok(dst)
+                    }
+                }
+            }
+            MathIrNode::Binary { op, lhs, rhs } => match op {
+                MathIrBinaryOp::And => {
+                    let lr = self.emit_math_ir_node(expr, lhs, input_regs)?;
+                    let dst = self.alloc_temp()?;
+                    self.emit(Instr::ab(Opcode::Move, dst, lr));
+                    let skip = self.emit(Instr::jump_if_false(dst, 0));
+                    let rr = self.emit_math_ir_node(expr, rhs, input_regs)?;
+                    self.emit(Instr::ab(Opcode::Move, dst, rr));
+                    let end_pc = self.cur_pc()?;
+                    self.code[skip].patch_jump(end_pc);
+                    Ok(dst)
+                }
+                MathIrBinaryOp::Or => {
+                    let lr = self.emit_math_ir_node(expr, lhs, input_regs)?;
+                    let dst = self.alloc_temp()?;
+                    self.emit(Instr::ab(Opcode::Move, dst, lr));
+                    let skip = self.emit(Instr::jump_if_true(dst, 0));
+                    let rr = self.emit_math_ir_node(expr, rhs, input_regs)?;
+                    self.emit(Instr::ab(Opcode::Move, dst, rr));
+                    let end_pc = self.cur_pc()?;
+                    self.code[skip].patch_jump(end_pc);
+                    Ok(dst)
+                }
+                _ => {
+                    let lr = self.emit_math_ir_node(expr, lhs, input_regs)?;
+                    let rr = self.emit_math_ir_node(expr, rhs, input_regs)?;
+                    let dst = self.alloc_temp()?;
+                    match op {
+                        MathIrBinaryOp::Add => self.emit(Instr::abc(Opcode::AddF64, dst, lr, rr)),
+                        MathIrBinaryOp::Sub => self.emit(Instr::abc(Opcode::SubF64, dst, lr, rr)),
+                        MathIrBinaryOp::Mul => self.emit(Instr::abc(Opcode::MulF64, dst, lr, rr)),
+                        MathIrBinaryOp::Div => self.emit(Instr::abc(Opcode::DivF64, dst, lr, rr)),
+                        MathIrBinaryOp::Rem => self.emit(Instr::abc(Opcode::RemF64, dst, lr, rr)),
+                        MathIrBinaryOp::Pow => self.emit(Instr::abc(Opcode::PowF64, dst, lr, rr)),
+                        MathIrBinaryOp::Xor => self.emit(Instr::abc(Opcode::XorBool, dst, lr, rr)),
+                        MathIrBinaryOp::Lt => self.emit(Instr::new(
+                            Opcode::CmpF64,
+                            encode_compare_mode(blueprint_definition::CompareMode::Less),
+                            dst,
+                            lr,
+                            rr,
+                        )),
+                        MathIrBinaryOp::Gt => self.emit(Instr::new(
+                            Opcode::CmpF64,
+                            encode_compare_mode(blueprint_definition::CompareMode::Greater),
+                            dst,
+                            lr,
+                            rr,
+                        )),
+                        MathIrBinaryOp::Le => self.emit(Instr::new(
+                            Opcode::CmpF64,
+                            encode_compare_mode(blueprint_definition::CompareMode::LessEqual),
+                            dst,
+                            lr,
+                            rr,
+                        )),
+                        MathIrBinaryOp::Ge => self.emit(Instr::new(
+                            Opcode::CmpF64,
+                            encode_compare_mode(blueprint_definition::CompareMode::GreaterEqual),
+                            dst,
+                            lr,
+                            rr,
+                        )),
+                        MathIrBinaryOp::Eq => self.emit(Instr::new(
+                            Opcode::CmpAny,
+                            encode_compare_mode(blueprint_definition::CompareMode::Equal),
+                            dst,
+                            lr,
+                            rr,
+                        )),
+                        MathIrBinaryOp::Ne => self.emit(Instr::new(
+                            Opcode::CmpAny,
+                            encode_compare_mode(blueprint_definition::CompareMode::NotEqual),
+                            dst,
+                            lr,
+                            rr,
+                        )),
+                        MathIrBinaryOp::And | MathIrBinaryOp::Or => unreachable!(),
+                    };
+                    Ok(dst)
+                }
+            },
+            MathIrNode::Call1 { func, arg0 } => {
+                let r0 = self.emit_math_ir_node(expr, arg0, input_regs)?;
+                let dst = self.alloc_temp()?;
+                let op = match func {
+                    MathIrBuiltin::Sin => MathUnaryOp::Sin,
+                    MathIrBuiltin::Cos => MathUnaryOp::Cos,
+                    MathIrBuiltin::Tan => MathUnaryOp::Tan,
+                    MathIrBuiltin::Asin => MathUnaryOp::Asin,
+                    MathIrBuiltin::Acos => MathUnaryOp::Acos,
+                    MathIrBuiltin::Atan => MathUnaryOp::Atan,
+                    MathIrBuiltin::Sind => MathUnaryOp::Sind,
+                    MathIrBuiltin::Cosd => MathUnaryOp::Cosd,
+                    MathIrBuiltin::Tand => MathUnaryOp::Tand,
+                    MathIrBuiltin::DegToRad => MathUnaryOp::DegToRad,
+                    MathIrBuiltin::RadToDeg => MathUnaryOp::RadToDeg,
+                    MathIrBuiltin::Abs => MathUnaryOp::Abs,
+                    MathIrBuiltin::Floor => MathUnaryOp::Floor,
+                    MathIrBuiltin::Ceil => MathUnaryOp::Ceil,
+                    MathIrBuiltin::Round => MathUnaryOp::Round,
+                    MathIrBuiltin::Trunc => MathUnaryOp::Trunc,
+                    MathIrBuiltin::Frac => MathUnaryOp::Frac,
+                    MathIrBuiltin::Sign => MathUnaryOp::Sign,
+                    MathIrBuiltin::Square => MathUnaryOp::Square,
+                    MathIrBuiltin::Sqrt => MathUnaryOp::Sqrt,
+                    MathIrBuiltin::Exp => MathUnaryOp::Exp,
+                    MathIrBuiltin::Ln => MathUnaryOp::Ln,
+                    MathIrBuiltin::Log10 => MathUnaryOp::Log10,
+                    MathIrBuiltin::Log2 => MathUnaryOp::Log2,
+                    MathIrBuiltin::Saturate => MathUnaryOp::Saturate,
+                    _ => return Err(Bail::Fallback),
+                };
+                self.emit(Instr::new(Opcode::MathUnaryF64, op as u8, dst, r0, 0));
+                Ok(dst)
+            }
+            MathIrNode::Call2 { func, arg0, arg1 } => {
+                let r0 = self.emit_math_ir_node(expr, arg0, input_regs)?;
+                let r1 = self.emit_math_ir_node(expr, arg1, input_regs)?;
+                let dst = self.alloc_temp()?;
+                let op = match func {
+                    MathIrBuiltin::Min => MathBinaryOp::Min,
+                    MathIrBuiltin::Max => MathBinaryOp::Max,
+                    MathIrBuiltin::Pow => MathBinaryOp::Pow,
+                    MathIrBuiltin::Atan2 => MathBinaryOp::Atan2,
+                    MathIrBuiltin::Fmod => MathBinaryOp::Fmod,
+                    _ => return Err(Bail::Fallback),
+                };
+                self.emit(Instr::new(Opcode::MathBinaryF64, op as u8, dst, r0, r1));
+                Ok(dst)
+            }
+            MathIrNode::Call3 {
+                func,
+                arg0,
+                arg1,
+                arg2,
+            } => match func {
+                MathIrBuiltin::Select => {
+                    let cond = self.emit_math_ir_node(expr, arg0, input_regs)?;
+                    let dst = self.alloc_temp()?;
+                    let jif = self.emit(Instr::jump_if_false(cond, 0));
+                    let t_reg = self.emit_math_ir_node(expr, arg1, input_regs)?;
+                    self.emit(Instr::ab(Opcode::Move, dst, t_reg));
+                    let jend = self.emit(Instr::jump(0));
+                    let f_pc = self.cur_pc()?;
+                    self.code[jif].patch_jump(f_pc);
+                    let f_reg = self.emit_math_ir_node(expr, arg2, input_regs)?;
+                    self.emit(Instr::ab(Opcode::Move, dst, f_reg));
+                    let end_pc = self.cur_pc()?;
+                    self.code[jend].patch_jump(end_pc);
+                    Ok(dst)
+                }
+                MathIrBuiltin::Clamp => {
+                    let r0 = self.emit_math_ir_node(expr, arg0, input_regs)?;
+                    let r1 = self.emit_math_ir_node(expr, arg1, input_regs)?;
+                    let r2 = self.emit_math_ir_node(expr, arg2, input_regs)?;
+                    let dst = self.alloc_temp()?;
+                    let t_idx = self.push_ternary([r0, r1, r2])?;
+                    self.emit(Instr::ab(Opcode::ClampF64, dst, t_idx));
+                    Ok(dst)
+                }
+                MathIrBuiltin::Lerp => {
+                    let r0 = self.emit_math_ir_node(expr, arg0, input_regs)?;
+                    let r1 = self.emit_math_ir_node(expr, arg1, input_regs)?;
+                    let r2 = self.emit_math_ir_node(expr, arg2, input_regs)?;
+                    let dst = self.alloc_temp()?;
+                    let t_idx = self.push_ternary([r0, r1, r2])?;
+                    self.emit(Instr::ab(Opcode::LerpF64, dst, t_idx));
+                    Ok(dst)
+                }
+                _ => Err(Bail::Fallback),
+            },
+        }
+    }
+
+    /// 静态类型一致时零指令跳过转换；否则发射最窄的特化转换指令。
+    fn emit_cast_if_needed(
+        &mut self,
+        src: u16,
+        from: &ValueType,
+        to: &ValueType,
+    ) -> Result<u16, Bail> {
+        if from == to || *to == ValueType::Any {
+            return Ok(src);
+        }
+        let dst = self.alloc_temp()?;
+        match (from, to) {
+            (ValueType::Int, ValueType::Float) => {
+                self.emit(Instr::ab(Opcode::CastI64ToF64, dst, src));
+            }
+            (ValueType::Float, ValueType::Int) => {
+                self.emit(Instr::ab(Opcode::CastF64ToI64, dst, src));
+            }
+            (_, ValueType::Bool) => {
+                self.emit(Instr::ab(Opcode::CastToBool, dst, src));
+            }
+            _ => {
+                let ty_idx = self.intern_type(to.clone())?;
+                self.emit(Instr::abc(Opcode::Cast, dst, src, ty_idx));
+            }
+        }
+        Ok(dst)
+    }
+}

@@ -300,8 +300,8 @@ fn cached_and_effect_text_inputs_reserve_payload_before_copying() {
         graph.connect(source, "out", "compare", "lhs").unwrap();
         graph.connect(source, "out", "compare", "rhs").unwrap();
         let (program, key) = program(graph, "entry", vec![]);
-        let mut vm = ProgramInvocation::new(
-            Arc::new(program),
+        let mut vm = ProgramInvocation::new_prepared_legacy(
+            PreparedProgram::prepare(Arc::new(program)).unwrap(),
             key,
             scope(),
             NamedValues::new(),
@@ -819,7 +819,8 @@ fn call_frames_preserve_stable_ports_outputs_and_budget() {
         complete(&mut vm, &mut host, 1),
         InvocationState::Completed(BTreeMap::from([(port, Value::Int(23))]))
     );
-    assert!(vm.steps_used() > 5);
+    // 父图（BeginPlay + Const + CallFunction）与子图（Input + Return）共 5 个逻辑节点。
+    assert!(vm.steps_used() >= 5);
 }
 #[test]
 fn retained_and_single_value_limits_fail_before_publishing() {

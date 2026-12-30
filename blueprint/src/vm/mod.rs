@@ -6,11 +6,20 @@
 
 #![allow(dead_code, unused_imports)]
 
+pub(crate) mod chunk;
+pub(crate) mod compiler;
+pub(crate) mod exec_fast;
 pub(crate) mod opcode;
 pub(crate) mod value;
 
+pub(crate) use chunk::BytecodeModule;
+pub(crate) use compiler::compile_program;
+pub(crate) use exec_fast::FastVm;
 pub(crate) use opcode::{Instr, Opcode};
 pub(crate) use value::{VmHeapVal, VmVal};
+
+#[cfg(test)]
+mod diff_tests;
 
 #[cfg(test)]
 mod tests {

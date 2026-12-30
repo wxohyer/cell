@@ -340,6 +340,10 @@ pub struct ProgramInvocation {
     emitted_messages: usize,
     debug: Option<crate::debug::InvocationDebug>,
     capture: inspection::DebugCapture,
+    /// 入口标识（供快速 VM 延迟回退旧帧时重建使用）。
+    entry_key: EntryKey,
+    /// 非调试高速寄存器字节码 VM 实例；开启调试或运行不支持的节点时为 `None`。
+    fast_vm: Option<crate::vm::FastVm>,
 }
 
 mod eval_and_frames;

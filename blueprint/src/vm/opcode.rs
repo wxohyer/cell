@@ -4,7 +4,7 @@
 //! - `op: Opcode`（1 字节，最多 256 条指令）
 //! - `flags: u8`（1 字节，存放比较模式、内置数学函数编号或短标志）
 //! - `a: u16`（目标寄存器 / 条件寄存器 / 描述符索引）
-//! - `b: u16`（源寄存器 1 / 跳转目标低 16 位）
+//! - `b: u16`（源寄存器 1 / 跳转目标低 16 位 / 侧表索引）
 //! - `c: u16`（源寄存器 2 / 常量索引 / 跳转目标高 16 位）
 
 use blueprint_definition::CompareMode;
@@ -18,20 +18,20 @@ pub(crate) enum Opcode {
     ChargeBlock = 0,
     /// 无条件跳转到绝对 PC：`(b | (c << 16))`。
     Jump = 1,
-    /// 若 `regs[a]` 为假（Bool(false) 或转布尔为假）则跳转到 `(b | (c << 16))`。
+    /// 若 `regs[a]` 为假（`Bool(false)` 或转布尔为假）则跳转到 `(b | (c << 16))`。
     JumpIfFalse = 2,
     /// 若 `regs[a]` 为真则跳转到 `(b | (c << 16))`。
     JumpIfTrue = 3,
-    /// 整型 Switch 查表跳转：`a = val_reg`, `b = switch_desc_idx`。
+    /// 整型 Switch 查表跳转：`a = val_reg`, `b = switch_int_desc_idx`。
     SwitchInt = 4,
-    /// 字符串 Switch 匹配跳转：`a = val_reg`, `b = switch_desc_idx`。
+    /// 字符串 Switch 匹配跳转：`a = val_reg`, `b = switch_str_desc_idx`。
     SwitchStr = 5,
     /// 正常返回当前帧：`a = first_ret_reg`, `b = ret_count`。
     Return = 6,
     /// 主动让出执行切片（`NodeKind::Yield`）。
     Yield = 7,
-    /// 空操作 / 占位。
-    Nop = 8,
+    /// 结束当前执行支路并弹出续体栈顶；若续体栈为空则按 `flags` 决定是否允许隐式无输出结束帧。
+    EndBranch = 8,
 
     // ---- 常量与数据搬运 ----
     /// `regs[a] = consts[b]`。
@@ -50,6 +50,8 @@ pub(crate) enum Opcode {
     CastF64ToI64 = 16,
     /// 特化转换：`Any/Scalar -> Bool`。
     CastToBool = 17,
+    /// 写入图局部变量并执行非内联值校验：`a = local_reg`, `b = src_reg`, `c = type_idx`（若 `flags != 0` 则校验非内联值）。
+    SetLocal = 18,
 
     // ---- 特化整型算术与比较 ----
     /// `regs[a] = checked_add(regs[b] as i64, regs[c] as i64)`。
@@ -62,9 +64,6 @@ pub(crate) enum Opcode {
     AddI64Imm = 23,
     /// `regs[a] = cmp(regs[b] as i64, regs[c] as i64, flags as CompareMode)`。
     CmpI64 = 24,
-    /// `ForLoop` 快路径头：`regs[a]` 为循环变量 `i`，`regs[b]` 为 `last_index`，若 `i > last` 则跳至 `c`（相对偏移或由下一条 Jump 处理）。
-    /// 此处采用更通用的 `CmpLeI64` + `JumpIfFalse` 或 `ForLoopStep` 组合。
-    ForLoopCheck = 25,
 
     // ---- 特化浮点算术与比较 ----
     /// `regs[a] = checked_finite(regs[b] as f64 + regs[c] as f64)`。
@@ -87,20 +86,22 @@ pub(crate) enum Opcode {
     MathUnaryF64 = 38,
     /// 双参浮点数学内建函数：`regs[a] = math_binary(flags as MathBinaryOp, regs[b], regs[c])`。
     MathBinaryF64 = 39,
-    /// 三参浮点夹逼：`regs[a] = clamp(regs[b], regs[c], regs[c+1])`（或走描述符）。
+    /// 三参浮点夹逼：`a = dst_reg`, `b = ternary_desc_idx`（`[val, min, max]`）。
     ClampF64 = 40,
-    /// 三参浮点线性插值：`lerp(a, b, t)`，参数从连续寄存器或描述符读取。
+    /// 三参浮点线性插值：`a = dst_reg`, `b = ternary_desc_idx`（`[x, y, alpha]`）。
     LerpF64 = 41,
-    /// 浮点近似相等：`NearlyEqual(lhs, rhs, tolerance)`。
+    /// 三参浮点近似相等：`a = dst_reg`, `b = ternary_desc_idx`（`[lhs, rhs, tol]`）。
     NearlyEqF64 = 42,
+    /// 校验浮点有限性（用于 `MathExpression` 输入校验）：`a = dst_reg`, `b = src_reg`。
+    EnsureFiniteF64 = 43,
 
     // ---- 逻辑与向量运算 ----
     /// `regs[a] = !as_bool(regs[b])`。
     NotBool = 45,
     /// `regs[a] = as_bool(regs[b]) ^ as_bool(regs[c])`。
     XorBool = 46,
-    /// 向量运算（由 `flags` 指定加/减/数乘/数除/点积/叉积/长度/归一化/分量读取/构造）。
-    VecOp = 47,
+    /// 回退调用内置 `MathExpression`（含向量运算时兜底）：`a = dst_reg`, `b = math_desc_idx`。
+    EvalMathExpr = 47,
 
     // ---- 泛化算术与字符串（用于 Any/动态类型兜底） ----
     /// 通用数值加（支持 Int/Float 混合）。
@@ -119,28 +120,30 @@ pub(crate) enum Opcode {
     LessAny = 56,
     /// 字符串拼接：`regs[a] = append(regs[b], regs[c])`。
     AppendStr = 57,
-    /// 文本格式化：`regs[a] = format_text(desc[b])`。
+    /// 文本格式化：`regs[a] = format_text(format_desc[b])`。
     FormatText = 58,
 
-    // ---- 函数调用与宿主/外部边界 ----
+    // ---- 续体流控、函数调用与宿主变量 ----
+    /// 将 `Sequence` 后续分支 PC 逆序压入续体栈：`a = seq_desc_idx`。
+    PushSeqCont = 60,
+    /// 初始化 `ForLoop` / `ForLoopWithBreak` 续体并跳转到 `loop_body` 或 `completed`：`a = for_desc_idx`。
+    EnterForCont = 61,
+    /// 中断最近一层匹配的 `ForLoopWithBreak`：`a = loop_id`。
+    BreakFor = 62,
+    /// 进入 `WhileLoop`：若 `regs[a]` 为真则压入回跳续体并继续，否则跳至 `(b | (c << 16))`。
+    EnterWhileCont = 63,
     /// 同步调用同程序蓝图函数：`a = fn_call_desc_idx`。
-    CallFn = 60,
+    CallFn = 64,
     /// 读取实例变量：`a = dst_reg`, `b = var_desc_idx`。
-    GetVar = 61,
+    GetVar = 65,
     /// 写入实例变量：`a = src_reg`, `b = var_desc_idx`。
-    SetVar = 62,
+    SetVar = 66,
     /// 标记指定 Effect 槽位已执行：`a = effect_slot`。
-    MarkEffectReady = 63,
+    MarkEffectReady = 67,
     /// 校验指定 Effect 槽位已执行（未执行则报错）：`a = effect_slot`。
-    CheckEffectReady = 64,
-    /// 将 `Sequence` 后续分支压入续体栈：`a = cont_desc_idx`。
-    PushSeqCont = 65,
-    /// 结束当前执行支路并弹出下一个续体；若续体栈为空则自动结束当前帧。
-    EndBranch = 66,
-    /// `SelectInt` 多路下标选择：`a = dst_reg`, `b = select_int_desc_idx`。
-    SelectInt = 67,
-    /// 回退调用内置 `MathExpression`（用于复杂/含向量情况的兜底）：`a = dst_reg`, `b = math_desc_idx`。
-    EvalMathExpr = 68,
+    CheckEffectReady = 68,
+    /// 无参数/固定返回错误（编译期识别出的运行期必错点，如未连接必填输入引脚）：`a = err_idx`。
+    Trap = 69,
 }
 
 /// 数学表达式与蓝图共享的单参内建算子编号（存入 `Instr.flags`）。

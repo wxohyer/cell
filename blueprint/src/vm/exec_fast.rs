@@ -1973,7 +1973,6 @@ pub(super) fn read_f64(val: &VmVal) -> Result<f64, String> {
 }
 
 #[inline]
-#[inline]
 pub(super) fn push_cont_with_limit(
     cont_stack: &mut Vec<VmCont>,
     retained_limit: usize,

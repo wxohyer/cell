@@ -49,6 +49,11 @@ pub struct MockGraph {
     pub command_log: Vec<GraphCommand>,
     next_reroute_id: u64,
     next_wire_id: u64,
+    /// Indices of wires with `pulse_u.is_some()` so `advance_pulses` skips non-pulsing wires.
+    pulsing_wire_indices: Vec<usize>,
+    /// Cached world content bounds invalidated only when `revision` changes.
+    cached_content_bounds: Option<Rect>,
+    cached_bounds_revision: u64,
 }
 
 fn make_pin(
@@ -80,7 +85,8 @@ impl MockGraph {
     fn empty(id: u64) -> Self {
         Self {
             id: GraphId(id),
-            revision: 1,
+            // Seed revision uniquely per graph ID so switching graphs always invalidates caches.
+            revision: id.saturating_mul(1_000_000).saturating_add(1),
             nodes: Vec::new(),
             wires: Vec::new(),
             comments: Vec::new(),
@@ -88,6 +94,18 @@ impl MockGraph {
             command_log: Vec::new(),
             next_reroute_id: 100_000,
             next_wire_id: 100_000,
+            pulsing_wire_indices: Vec::new(),
+            cached_content_bounds: None,
+            cached_bounds_revision: 0,
+        }
+    }
+
+    fn rebuild_pulsing_index(&mut self) {
+        self.pulsing_wire_indices.clear();
+        for (i, w) in self.wires.iter().enumerate() {
+            if w.pulse_u.is_some() {
+                self.pulsing_wire_indices.push(i);
+            }
         }
     }
 
@@ -330,6 +348,7 @@ impl MockGraph {
             "DIAG-ERR",
             "Simulated error channel highlight",
         ));
+        g.rebuild_pulsing_index();
 
         g
     }
@@ -514,6 +533,7 @@ impl MockGraph {
                 reroutes: vec![],
             },
         ];
+        g.rebuild_pulsing_index();
 
         g
     }
@@ -704,6 +724,7 @@ impl MockGraph {
                 reroutes: vec![],
             },
         ];
+        g.rebuild_pulsing_index();
 
         g
     }
@@ -796,6 +817,7 @@ impl MockGraph {
                 w_id += 1;
             }
         }
+        g.rebuild_pulsing_index();
 
         g
     }
@@ -828,30 +850,59 @@ impl MockGraph {
         map
     }
 
-    /// Computes world-space bounding box of all nodes and comments.
-    pub fn content_bounds(&self) -> Option<Rect> {
-        if self.nodes.is_empty() && self.comments.is_empty() {
-            return None;
+    /// Computes world-space bounding box of all nodes and comments (cached per `revision`).
+    pub fn content_bounds(&mut self) -> Option<Rect> {
+        if self.cached_bounds_revision == self.revision {
+            return self.cached_content_bounds;
         }
-        let mut min = Vec2::new(f32::INFINITY, f32::INFINITY);
-        let mut max = Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY);
-        for n in &self.nodes {
-            let r = n.world_rect();
-            min = Vec2::new(min.x.min(r.min.x), min.y.min(r.min.y));
-            max = Vec2::new(max.x.max(r.max.x), max.y.max(r.max.y));
-        }
-        for c in &self.comments {
-            min = Vec2::new(min.x.min(c.rect.min.x), min.y.min(c.rect.min.y));
-            max = Vec2::new(max.x.max(c.rect.max.x), max.y.max(c.rect.max.y));
-        }
-        Some(Rect::from_min_max(min, max))
+        let bounds = if self.nodes.is_empty() && self.comments.is_empty() {
+            None
+        } else {
+            let mut min = Vec2::new(f32::INFINITY, f32::INFINITY);
+            let mut max = Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY);
+            for n in &self.nodes {
+                let r = n.world_rect();
+                min = Vec2::new(min.x.min(r.min.x), min.y.min(r.min.y));
+                max = Vec2::new(max.x.max(r.max.x), max.y.max(r.max.y));
+            }
+            for c in &self.comments {
+                min = Vec2::new(min.x.min(c.rect.min.x), min.y.min(c.rect.min.y));
+                max = Vec2::new(max.x.max(c.rect.max.x), max.y.max(c.rect.max.y));
+            }
+            Some(Rect::from_min_max(min, max))
+        };
+        self.cached_content_bounds = bounds;
+        self.cached_bounds_revision = self.revision;
+        bounds
     }
 
-    /// Advances animated pulse orbs at uniform normalized arc-length speed.
+    /// Updates hovered wire flag in `O(1)` when unchanged (or touches only previous/next wire)
+    /// and bumps `revision` only on actual visual change.
+    pub fn set_wire_hovered(&mut self, prev: Option<WireKey>, next: Option<WireKey>) -> bool {
+        if prev == next {
+            return false;
+        }
+        if let Some(pk) = prev
+            && let Some(w) = self.wires.iter_mut().find(|w| w.key == pk)
+        {
+            w.hovered = false;
+        }
+        if let Some(nk) = next
+            && let Some(w) = self.wires.iter_mut().find(|w| w.key == nk)
+        {
+            w.hovered = true;
+        }
+        self.revision += 1;
+        true
+    }
+
+    /// Advances animated pulse orbs at uniform normalized arc-length speed (touches ONLY pulsing wires).
     pub fn advance_pulses(&mut self, dt: f32) {
         let step = dt * 0.42;
-        for (i, wire) in self.wires.iter_mut().enumerate() {
-            if let Some(u) = wire.pulse_u.as_mut() {
+        for &i in &self.pulsing_wire_indices {
+            if let Some(wire) = self.wires.get_mut(i)
+                && let Some(u) = wire.pulse_u.as_mut()
+            {
                 let speed = 0.85 + (i % 3) as f32 * 0.15;
                 *u = (*u + step * speed) % 1.0;
             }
@@ -992,6 +1043,7 @@ impl GraphHostDelegate for MockGraph {
                 {
                     let id = self.next_wire_id;
                     self.next_wire_id += 1;
+                    let new_idx = self.wires.len();
                     self.wires.push(GraphWireView {
                         key: WireKey(id),
                         from_pin: a.key,
@@ -1011,11 +1063,13 @@ impl GraphHostDelegate for MockGraph {
                         pulse_u: Some(0.0),
                         reroutes: Vec::new(),
                     });
+                    self.pulsing_wire_indices.push(new_idx);
                     self.revision += 1;
                 }
             }
             GraphCommand::DisconnectWire(wire) => {
                 self.wires.retain(|w| w.key != wire);
+                self.rebuild_pulsing_index();
                 self.revision += 1;
             }
             GraphCommand::DeleteSelection { nodes, wires } => {
@@ -1025,14 +1079,27 @@ impl GraphHostDelegate for MockGraph {
                         && !nodes.contains(&w.to_node)
                 });
                 self.nodes.retain(|n| !nodes.contains(&n.key));
+                self.rebuild_pulsing_index();
                 self.revision += 1;
             }
             GraphCommand::Select { nodes, wires } => {
+                let mut changed = false;
                 for n in &mut self.nodes {
-                    n.selected = nodes.contains(&n.key);
+                    let sel = nodes.contains(&n.key);
+                    if n.selected != sel {
+                        n.selected = sel;
+                        changed = true;
+                    }
                 }
                 for w in &mut self.wires {
-                    w.selected = wires.contains(&w.key);
+                    let sel = wires.contains(&w.key);
+                    if w.selected != sel {
+                        w.selected = sel;
+                        changed = true;
+                    }
+                }
+                if changed {
+                    self.revision += 1;
                 }
             }
             GraphCommand::OpenContextMenu { .. } | GraphCommand::Undo | GraphCommand::Redo => {}

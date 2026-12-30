@@ -136,10 +136,13 @@ impl StudioCanvasWidget {
         }
     }
 
-    pub fn set_overlay(&mut self, overlay: StudioCanvasOverlay) {
+    pub fn set_overlay(&mut self, overlay: StudioCanvasOverlay) -> bool {
         if self.overlay != overlay {
             self.overlay = overlay;
             self.dirty = true;
+            true
+        } else {
+            false
         }
     }
 
@@ -411,13 +414,18 @@ impl Widget for StudioCanvasWidget {
         // 2. Crisp node header color bars (aligned to GPU node top edges).
         for hdr in &self.overlay.node_headers {
             let rect = Rect::from_min_max(origin + hdr.screen_rect.min, origin + hdr.screen_rect.max);
+            let fill = Self::color_with_opacity(hdr.color, hdr.opacity);
             let r = hdr.corner_radius;
-            renderer.draw_rounded_rect(
-                rect,
-                CornerRadii::new(r, r, 2.0, 2.0),
-                Some(Self::color_with_opacity(hdr.color, hdr.opacity)),
-                None,
-            );
+            if r < 2.5 || rect.size().y < 6.0 {
+                renderer.draw_rect(rect, Some(fill), None);
+            } else {
+                renderer.draw_rounded_rect(
+                    rect,
+                    CornerRadii::new(r, r, 2.0, 2.0),
+                    Some(fill),
+                    None,
+                );
+            }
         }
 
         // 3. Projected zoom-decoupled canvas text (Comment headers, Node titles, Pin labels, Live numbers).

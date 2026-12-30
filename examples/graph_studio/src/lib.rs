@@ -22,7 +22,7 @@ use eui::{
     Align, Button, FrameContainer, FrameRole, HBox, ItemLayout, Label, LinearSlot, Slider, Theme,
     UiActionKind, UiActionValue, UiFrame, UiRuntime, UiScene, VBox, Widget, WidgetId,
 };
-use eui_winit::{EuiApplication, FrameOutput, UiGpuFrame, WindowSpec, run_app};
+use eui_winit::{EuiApplication, FrameOutput, FramePolicy, UiGpuFrame, WindowSpec, run_app};
 use graph_canvas::{
     DEFAULT_MAGNETIC_SNAP_RADIUS_PX, DEFAULT_NODE_HEADER_HEIGHT, GraphCamera, GraphCommand,
     GraphFrameTelemetry, GraphHostDelegate, GraphViewModel, GridPattern, GridStyleTokens,
@@ -42,7 +42,7 @@ use crate::canvas_widget::{
 };
 use crate::mock_graphs::{MockDomain, MockGraph};
 
-const TELEMETRY_REFRESH_INTERVAL: Duration = Duration::from_millis(125); // ~8 Hz throttle
+const TELEMETRY_REFRESH_INTERVAL: Duration = Duration::from_millis(250); // 4 Hz throttle
 const DOUBLE_CLICK_MAX_INTERVAL: Duration = Duration::from_millis(350);
 const DOUBLE_CLICK_MAX_DIST_PX: f32 = 8.0;
 
@@ -53,6 +53,29 @@ pub enum StudioPage {
     MultiDomain(MockDomain),
     TextZoomCompare,
     StressBenchmark(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct NodeBatchCacheKey {
+    graph_revision: u64,
+    zoom_bits: u32,
+    pan_x_bits: u32,
+    pan_y_bits: u32,
+    vp_w_bits: u32,
+    vp_h_bits: u32,
+    dark_theme: bool,
+    interaction_rev: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct OverlayCacheKey {
+    batch: NodeBatchCacheKey,
+    page: StudioPage,
+    text_track: ZoomTextTrackMode,
+    settled_alpha8: bool,
+    tablet_mode: bool,
+    has_gpu_error: bool,
+    wire_full_rebuilds: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -270,6 +293,55 @@ impl AutoshotDriver {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+struct StressBenchDriver {
+    phase: usize,
+    frame_in_phase: usize,
+    phase_start: Instant,
+    frame_dts_ms: Vec<f64>,
+    cpu_ms: Vec<f64>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl StressBenchDriver {
+    const WARMUP: usize = 12;
+    const SAMPLES: usize = 60;
+
+    fn from_env() -> Option<Self> {
+        let val = std::env::var("GRAPH_STUDIO_BENCH_5000").ok()?;
+        if matches!(val.trim(), "1" | "true" | "TRUE") {
+            Some(Self {
+                phase: 0,
+                frame_in_phase: 0,
+                phase_start: Instant::now(),
+                frame_dts_ms: Vec::with_capacity(Self::SAMPLES),
+                cpu_ms: Vec::with_capacity(Self::SAMPLES),
+            })
+        } else {
+            None
+        }
+    }
+
+    fn phase_name(phase: usize) -> &'static str {
+        match phase {
+            0 => "S1_Stress5000_Steady",
+            1 => "S2_Stress5000_ContinuousPan",
+            2 => "S3_Stress5000_ContinuousDragNode",
+            3 => "S4_Stress5000_ZoomOut022_Pan",
+            _ => "Done",
+        }
+    }
+
+    fn percentile(mut vals: Vec<f64>, p: f64) -> f64 {
+        if vals.is_empty() {
+            return 0.0;
+        }
+        vals.sort_by(|a, b| a.total_cmp(b));
+        let idx = ((vals.len() - 1) as f64 * p).round() as usize;
+        vals[idx.min(vals.len() - 1)]
+    }
+}
+
 pub struct GraphStudioApp {
     runtime: UiRuntime,
     page: StudioPage,
@@ -296,6 +368,10 @@ pub struct GraphStudioApp {
     telemetry_dirty: bool,
     visible_labels_count: usize,
     active_gesture: Option<ActiveCanvasGesture>,
+    hovered_wire: Option<WireKey>,
+    interaction_rev: u64,
+    last_batch_key: Option<NodeBatchCacheKey>,
+    last_overlay_key: Option<OverlayCacheKey>,
     last_wire_click: Option<(WireKey, Vec2, Instant)>,
     last_pointer_local: Option<Vec2>,
     touchpad_scrolling: bool,
@@ -307,12 +383,18 @@ pub struct GraphStudioApp {
     toolbar: StudioToolbarWidgets,
     #[cfg(not(target_arch = "wasm32"))]
     autoshot: Option<AutoshotDriver>,
+    #[cfg(not(target_arch = "wasm32"))]
+    stress_bench: Option<StressBenchDriver>,
 }
 
 impl GraphStudioApp {
     pub fn switch_page(&mut self, page: StudioPage) {
         self.page = page;
         self.active_gesture = None;
+        self.hovered_wire = None;
+        self.interaction_rev = self.interaction_rev.wrapping_add(1);
+        self.last_batch_key = None;
+        self.last_overlay_key = None;
         self.touch_kit.cancel();
         self.clear_compatibility_highlights();
         match page {
@@ -489,9 +571,15 @@ impl GraphStudioApp {
     }
 
     fn clear_compatibility_highlights(&mut self) {
-        self.interaction.active_source_pin = None;
-        self.interaction.compatible_pins.clear();
-        self.interaction.incompatible_pins.clear();
+        if self.interaction.active_source_pin.is_some()
+            || !self.interaction.compatible_pins.is_empty()
+            || !self.interaction.incompatible_pins.is_empty()
+        {
+            self.interaction.active_source_pin = None;
+            self.interaction.compatible_pins.clear();
+            self.interaction.incompatible_pins.clear();
+            self.interaction_rev = self.interaction_rev.wrapping_add(1);
+        }
     }
 
     fn populate_compatibility_highlights(&mut self, source: PinKey) {
@@ -510,12 +598,23 @@ impl GraphStudioApp {
                 }
             }
         }
+        self.interaction_rev = self.interaction_rev.wrapping_add(1);
     }
 
     fn hit_test_pin_local(&self, local_screen: Vec2, radius_px: f32) -> Option<(PinKey, Color32)> {
         let r_sq = radius_px * radius_px;
+        let world_pt = self.camera.screen_to_world(local_screen);
+        let pad_world = (radius_px + 20.0) / self.camera.zoom.max(0.05);
         let mut best: Option<(PinKey, Color32, f32)> = None;
         for node in &self.graph.nodes {
+            let nr = node.world_rect();
+            if world_pt.x < nr.min.x - pad_world
+                || world_pt.x > nr.max.x + pad_world
+                || world_pt.y < nr.min.y - pad_world
+                || world_pt.y > nr.max.y + pad_world
+            {
+                continue;
+            }
             for pin in node.inputs.iter().chain(node.outputs.iter()) {
                 let Some(&world_pos) = self.node_layout.world_pin_positions().get(&pin.key) else {
                     continue;
@@ -548,23 +647,28 @@ impl GraphStudioApp {
 
     fn update_hover_state(&mut self, local_screen: Vec2) {
         let pin_hit = self.hit_test_pin_local(local_screen, 14.0).map(|(k, _)| k);
-        self.interaction.hovered_pin = pin_hit;
-        self.interaction.hovered_node = if pin_hit.is_none() {
+        let node_hit = if pin_hit.is_none() {
             self.hit_test_node_local(local_screen)
         } else {
             None
         };
+        if self.interaction.hovered_pin != pin_hit || self.interaction.hovered_node != node_hit {
+            self.interaction.hovered_pin = pin_hit;
+            self.interaction.hovered_node = node_hit;
+            self.interaction_rev = self.interaction_rev.wrapping_add(1);
+        }
 
         let world_pt = self.camera.screen_to_world(local_screen);
-        let wire_hit = if pin_hit.is_none() && self.interaction.hovered_node.is_none() {
+        let wire_hit = if pin_hit.is_none() && node_hit.is_none() {
             self.wire_cache
                 .hit_test(world_pt, 10.0 / self.camera.zoom.max(0.1))
                 .map(|h| h.wire)
         } else {
             None
         };
-        for w in &mut self.graph.wires {
-            w.hovered = wire_hit == Some(w.key);
+        if self.graph.set_wire_hovered(self.hovered_wire, wire_hit) {
+            self.hovered_wire = wire_hit;
+            self.interaction_rev = self.interaction_rev.wrapping_add(1);
         }
     }
 
@@ -625,6 +729,7 @@ impl GraphStudioApp {
                                 source_color,
                                 current_local: local,
                             });
+                            self.interaction_rev = self.interaction_rev.wrapping_add(1);
                             if self.tablet_mode {
                                 self.touch_kit.update_touch_drag(
                                     local,
@@ -640,9 +745,16 @@ impl GraphStudioApp {
                         None => {
                             if in_canvas {
                                 self.update_hover_state(local);
-                            } else {
+                            } else if self.interaction.hovered_pin.is_some()
+                                || self.interaction.hovered_node.is_some()
+                                || self.hovered_wire.is_some()
+                            {
                                 self.interaction.hovered_pin = None;
                                 self.interaction.hovered_node = None;
+                                if self.graph.set_wire_hovered(self.hovered_wire, None) {
+                                    self.hovered_wire = None;
+                                }
+                                self.interaction_rev = self.interaction_rev.wrapping_add(1);
                             }
                         }
                     }
@@ -674,10 +786,12 @@ impl GraphStudioApp {
                                 .touch_kit
                                 .pick_port_from_popup(hit.pin, &mut self.graph);
                             self.clear_compatibility_highlights();
+                            self.interaction_rev = self.interaction_rev.wrapping_add(1);
                             self.telemetry_dirty = true;
                             continue;
                         } else {
                             self.touch_kit.port_picker = None;
+                            self.interaction_rev = self.interaction_rev.wrapping_add(1);
                         }
                     }
 
@@ -703,6 +817,7 @@ impl GraphStudioApp {
                             source_color: pin_color,
                             current_local: local,
                         });
+                        self.interaction_rev = self.interaction_rev.wrapping_add(1);
                         continue;
                     }
 
@@ -815,6 +930,7 @@ impl GraphStudioApp {
                             if self.touch_kit.tap_armed_source.is_none() {
                                 self.clear_compatibility_highlights();
                             }
+                            self.interaction_rev = self.interaction_rev.wrapping_add(1);
                             self.telemetry_dirty = true;
                         }
                         None => {}
@@ -937,6 +1053,7 @@ impl GraphStudioApp {
                     self.active_gesture = None;
                     self.touch_kit.cancel();
                     self.clear_compatibility_highlights();
+                    self.interaction_rev = self.interaction_rev.wrapping_add(1);
                     self.telemetry_dirty = true;
                 }
                 _ => {}
@@ -1157,8 +1274,13 @@ impl GraphStudioApp {
                 driver.pending_capture = false;
                 driver.completed.store(false, std::sync::atomic::Ordering::Release);
                 driver.step += 1;
-                driver.wait_frames = 5;
-                match driver.step {
+                let step = driver.step;
+                driver.wait_frames = match step {
+                    5 => 45,
+                    6 => 2,
+                    _ => 5,
+                };
+                match step {
                     1 => {
                         // Switch to Light theme + Theme Contrast page
                         self.switch_page(StudioPage::ThemeContrast);
@@ -1187,16 +1309,20 @@ impl GraphStudioApp {
                         self.camera.zoom = 1.35;
                     }
                     5 => {
-                        // Stress 1000 wires + nudge 1 node
-                        self.switch_page(StudioPage::StressBenchmark(1000));
-                        let pos = self.graph.nodes[0].position + Vec2::new(14.0, 10.0);
+                        // Stress 5000 wires steady-state (run 45 frames to settle real FPS EMA)
+                        self.switch_page(StudioPage::StressBenchmark(5000));
+                    }
+                    6 => {
+                        // Stress 5000 wires + drag 1 node (verify 3/5000 incremental upload & >=60Hz)
+                        let pos = self.graph.nodes[0].position + Vec2::new(18.0, 12.0);
                         self.graph
                             .on_command(GraphCommand::MoveNodes(vec![(self.graph.nodes[0].key, pos)]));
                     }
                     _ => {
                         eprintln!(
-                            "[AUTOSHOT DONE] bounds={:?} gpu_err={:?} telemetry={}",
+                            "[AUTOSHOT DONE] bounds={:?} fps={:.1} gpu_err={:?} telemetry={}",
                             self.viewport_bounds,
+                            self.fps_ema,
                             self.last_gpu_error,
                             self.telemetry.format_summary()
                         );
@@ -1208,6 +1334,93 @@ impl GraphStudioApp {
         }
         if driver.wait_frames > 0 {
             driver.wait_frames -= 1;
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn step_stress_bench_before_frame(&mut self) {
+        let Some(bench) = self.stress_bench.as_mut() else {
+            return;
+        };
+        if bench.phase == 0 && bench.frame_in_phase == 0 {
+            self.switch_page(StudioPage::StressBenchmark(5000));
+            return;
+        }
+        let phase = bench.phase;
+        let f = bench.frame_in_phase;
+        match phase {
+            0 => {
+                // Steady state with live pulse orbs
+            }
+            1 => {
+                // Smooth continuous pan every single frame
+                let t = f as f32 * 0.08;
+                let pan = Vec2::new(-300.0 - t.sin() * 240.0, -180.0 - t.cos() * 140.0);
+                self.camera.raw_pan = pan;
+                self.camera.render_pan = pan;
+            }
+            2 => {
+                // Continuous single-node drag every single frame (k=3/5000 incremental upload)
+                let t = f as f32 * 0.14;
+                let base = Vec2::new(0.0, 0.0);
+                let pos = base + Vec2::new(t.sin() * 35.0, t.cos() * 25.0);
+                self.graph
+                    .on_command(GraphCommand::MoveNodes(vec![(self.graph.nodes[0].key, pos)]));
+            }
+            3 => {
+                // Macro zoom-out (zoom = 0.22, ~1500+ visible wires) + continuous pan
+                if f == 0 {
+                    self.camera.zoom = 0.22;
+                    self.wire_cache.notify_zoom_changed(0.22);
+                    self.pending_pointer_up = true;
+                }
+                let t = f as f32 * 0.06;
+                let pan = Vec2::new(40.0 - t * 6.0, 40.0 - t * 3.0);
+                self.camera.raw_pan = pan;
+                self.camera.render_pan = pan;
+            }
+            _ => {}
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn record_stress_bench_after_frame(&mut self, raw_dt_ms: f64, cpu_frame_ms: f64) {
+        let Some(bench) = self.stress_bench.as_mut() else {
+            return;
+        };
+        bench.frame_in_phase += 1;
+        if bench.frame_in_phase == StressBenchDriver::WARMUP {
+            bench.phase_start = Instant::now();
+            bench.frame_dts_ms.clear();
+            bench.cpu_ms.clear();
+        } else if bench.frame_in_phase > StressBenchDriver::WARMUP {
+            bench.frame_dts_ms.push(raw_dt_ms);
+            bench.cpu_ms.push(cpu_frame_ms);
+        }
+
+        if bench.frame_in_phase >= StressBenchDriver::WARMUP + StressBenchDriver::SAMPLES {
+            let elapsed_s = bench.phase_start.elapsed().as_secs_f64().max(1e-6);
+            let wall_fps = bench.frame_dts_ms.len() as f64 / elapsed_s;
+            let p50_dt = StressBenchDriver::percentile(bench.frame_dts_ms.clone(), 0.50);
+            let p95_dt = StressBenchDriver::percentile(bench.frame_dts_ms.clone(), 0.95);
+            let p50_cpu = StressBenchDriver::percentile(bench.cpu_ms.clone(), 0.50);
+            let p95_cpu = StressBenchDriver::percentile(bench.cpu_ms.clone(), 0.95);
+            let name = StressBenchDriver::phase_name(bench.phase);
+            eprintln!(
+                "[BENCH {name}] wall_fps={wall_fps:.1} | frame_ms p50={p50_dt:.2} p95={p95_dt:.2} | cpu_ms p50={p50_cpu:.2} p95={p95_cpu:.2} | {}",
+                self.telemetry.format_summary()
+            );
+            bench.phase += 1;
+            bench.frame_in_phase = 0;
+            bench.frame_dts_ms.clear();
+            bench.cpu_ms.clear();
+            if bench.phase >= 4 {
+                std::process::exit(if self.last_gpu_error.is_some() { 1 } else { 0 });
+            }
+            if bench.phase == 2 {
+                // Reset camera back to Stress 5000 default for node drag benchmark
+                self.reset_camera_for_current_page();
+            }
         }
     }
 }
@@ -1253,6 +1466,10 @@ impl EuiApplication for GraphStudioApp {
             telemetry_dirty: true,
             visible_labels_count: 0,
             active_gesture: None,
+            hovered_wire: None,
+            interaction_rev: 0,
+            last_batch_key: None,
+            last_overlay_key: None,
             last_wire_click: None,
             last_pointer_local: None,
             touchpad_scrolling: false,
@@ -1264,6 +1481,8 @@ impl EuiApplication for GraphStudioApp {
             toolbar,
             #[cfg(not(target_arch = "wasm32"))]
             autoshot: AutoshotDriver::from_env(),
+            #[cfg(not(target_arch = "wasm32"))]
+            stress_bench: StressBenchDriver::from_env(),
         }
     }
 
@@ -1279,9 +1498,18 @@ impl EuiApplication for GraphStudioApp {
         true
     }
 
+    fn frame_policy(&self) -> FramePolicy {
+        // Drive focused frames directly at Metal/display VSync cadence (60/120 Hz)
+        // without WaitUntil timer oversleep; unfocused windows remain background-throttled.
+        FramePolicy::Max
+    }
+
     fn update(&mut self, input: &UiInputFrame, size: Vec2) -> UiFrame {
         #[cfg(not(target_arch = "wasm32"))]
-        self.step_autoshot_before_frame();
+        {
+            self.step_autoshot_before_frame();
+            self.step_stress_bench_before_frame();
+        }
 
         // Dispatch canvas interactions inside the laid-out viewport rect before EUI update.
         self.handle_canvas_input(input);
@@ -1300,7 +1528,8 @@ impl EuiApplication for GraphStudioApp {
             2 => "03_shader_domain_sliders.png",
             3 => "04_geometry_domain_drag.png",
             4 => "05_text_zoom_compare.png",
-            5 => "06_stress_1000_drag.png",
+            5 => "06_stress_5000_steady.png",
+            6 => "07_stress_5000_drag.png",
             _ => return None,
         };
         let path = driver.output_dir.join(step_name);
@@ -1308,6 +1537,7 @@ impl EuiApplication for GraphStudioApp {
         let bounds = self.viewport_bounds;
         let telemetry_summary = self.telemetry.format_summary();
         let labels_n = self.visible_labels_count;
+        let fps = self.fps_ema;
         driver.pending_capture = true;
         Some(eui_winit::HostScreenshotRequest {
             on_complete: Box::new(move |res| {
@@ -1319,13 +1549,14 @@ impl EuiApplication for GraphStudioApp {
                             eprintln!("[AUTOSHOT ERR] save {step_name} failed: {err}");
                         } else {
                             eprintln!(
-                                "[AUTOSHOT SAVED] {} ({}x{} @{}x) canvas_bounds=({:.0}x{:.0}) labels={} {}",
+                                "[AUTOSHOT SAVED] {} ({}x{} @{}x) canvas_bounds=({:.0}x{:.0}) fps={:.1} labels={} {}",
                                 path.display(),
                                 shot.width,
                                 shot.height,
                                 shot.scale_factor,
                                 bounds.size().x,
                                 bounds.size().y,
+                                fps,
                                 labels_n,
                                 telemetry_summary
                             );
@@ -1342,13 +1573,15 @@ impl EuiApplication for GraphStudioApp {
 
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
         let now = Instant::now();
-        let dt = now
+        let raw_dt = now
             .saturating_duration_since(self.last_frame)
             .as_secs_f32()
-            .clamp(1.0 / 240.0, 0.05);
+            .max(1.0 / 1000.0);
+        let dt = raw_dt.clamp(1.0 / 240.0, 0.05);
         self.last_frame = now;
         self.elapsed_sec += dt;
-        self.fps_ema = self.fps_ema * 0.9 + (1.0 / dt).clamp(1.0, 240.0) * 0.1;
+        let inst_fps = (1.0 / raw_dt).clamp(1.0, 240.0);
+        self.fps_ema = self.fps_ema * 0.9 + inst_fps * 0.1;
 
         // Read the exact real laid-out canvas bounds from VBox LinearSlot — ZERO hardcoded fallback!
         let canvas_id = self.toolbar.canvas_widget_id;
@@ -1462,47 +1695,50 @@ impl EuiApplication for GraphStudioApp {
             .compute_pan_bounds(vp_size, self.graph.content_bounds());
         let _ = self.camera.step_bounce_back(dt, vp_size, bounds);
 
-        // 1. Sync cached `zoom = 1.0` node & pin geometry (position-only on drags).
-        self.node_layout.sync_nodes(self.graph.nodes());
+        let rev = self.graph.revision();
+
+        // 1. Sync cached `zoom = 1.0` node & pin geometry (`O(1)` skip when revision unchanged).
+        self.node_layout
+            .sync_nodes_with_revision(rev, self.graph.nodes());
         let visible_world = if vp_size.x > 1.0 && vp_size.y > 1.0 {
             self.camera.visible_world_rect(vp_size, 64.0)
         } else {
             Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
         };
 
-        // 2. Build culled 96B node surfaces + 32B pin instances + LOD slot widgets (`zoom >= 0.45`).
-        let mut null_slots = NullSlotWidgetBuilder;
-        self.node_layout.build_gpu_batch(
-            self.graph.nodes(),
-            self.graph.wires(),
-            self.graph.comments(),
-            &NodeBatchParams {
-                camera: &self.camera,
-                visible_world,
-                dark_theme: self.dark_theme,
-                interaction: &self.interaction,
-            },
-            &mut null_slots,
-            &mut self.node_batch,
-        );
+        // 2. Build culled 96B node surfaces + 32B pin instances only when camera/graph/interaction changed.
+        let batch_key = NodeBatchCacheKey {
+            graph_revision: rev,
+            zoom_bits: self.camera.zoom.to_bits(),
+            pan_x_bits: self.camera.render_pan.x.to_bits(),
+            pan_y_bits: self.camera.render_pan.y.to_bits(),
+            vp_w_bits: vp_size.x.to_bits(),
+            vp_h_bits: vp_size.y.to_bits(),
+            dark_theme: self.dark_theme,
+            interaction_rev: self.interaction_rev,
+        };
+        if self.last_batch_key != Some(batch_key) {
+            let mut null_slots = NullSlotWidgetBuilder;
+            self.node_layout.build_gpu_batch(
+                self.graph.nodes(),
+                self.graph.wires(),
+                self.graph.comments(),
+                &NodeBatchParams {
+                    camera: &self.camera,
+                    visible_world,
+                    dark_theme: self.dark_theme,
+                    interaction: &self.interaction,
+                },
+                &mut null_slots,
+                &mut self.node_batch,
+            );
+            self.last_batch_key = Some(batch_key);
+        }
 
-        // 3. Project zoom-decoupled MSDF / ALPHA8 labels and actually paint them onto StudioCanvasWidget!
-        let labels = self.text_cache.project_visible_labels(
-            self.graph.nodes(),
-            self.graph.comments(),
-            &TextProjectParams {
-                camera: &self.camera,
-                visible_world,
-                dark_theme: self.dark_theme,
-                config: &self.text_config,
-                now,
-            },
-        );
-        self.visible_labels_count = labels.len();
-
-        // 4. Sync adaptive wire geometry cache with incremental `k / N` dirty tracking.
+        // 3. Sync adaptive wire geometry cache with true GPU culling + revision-gated fast path.
         let pointer_up_now = std::mem::take(&mut self.pending_pointer_up);
-        self.wire_cache.sync(
+        self.wire_cache.sync_with_revision(
+            rev,
             self.graph.wires(),
             self.node_layout.world_pin_positions(),
             &WireSyncParams {
@@ -1515,28 +1751,63 @@ impl EuiApplication for GraphStudioApp {
             },
         );
 
-        // 5. Push live canvas text & interaction overlays into StudioCanvasWidget.
-        let overlay = self.build_canvas_overlay(visible_world, labels);
-        let mut canvas_overlay_changed = false;
+        // 4. Project zoom-decoupled MSDF / ALPHA8 labels & rebuild canvas overlay ONLY when inputs changed.
         let _ = self
-            .runtime
-            .scene_mut()
-            .with_widget_mut_preserving_structure(canvas_id, |w| {
-                if let Some(cw) = w.as_any_mut().downcast_mut::<StudioCanvasWidget>() {
-                    cw.set_overlay(overlay);
-                    canvas_overlay_changed = true;
-                }
-            });
+            .text_cache
+            .observe_zoom(self.camera.zoom, &self.text_config, now);
+        let overlay_key = OverlayCacheKey {
+            batch: batch_key,
+            page: self.page,
+            text_track: self.text_config.track_mode,
+            settled_alpha8: self.text_cache.is_settled_alpha8(),
+            tablet_mode: self.tablet_mode,
+            has_gpu_error: self.last_gpu_error.is_some(),
+            wire_full_rebuilds: self.wire_cache.stats().full_rebuilds,
+        };
+        let mut canvas_overlay_changed = false;
+        if self.last_overlay_key != Some(overlay_key) {
+            let labels = self.text_cache.project_visible_labels(
+                self.graph.nodes(),
+                self.graph.comments(),
+                &TextProjectParams {
+                    camera: &self.camera,
+                    visible_world,
+                    dark_theme: self.dark_theme,
+                    config: &self.text_config,
+                    now,
+                },
+            );
+            self.visible_labels_count = labels.len();
 
-        // 6. Refresh telemetry / GPU error status bar cleanly (throttled ~8 Hz or immediate on change).
+            let overlay = self.build_canvas_overlay(visible_world, labels);
+            let _ = self
+                .runtime
+                .scene_mut()
+                .with_widget_mut_preserving_structure(canvas_id, |w| {
+                    if let Some(cw) = w.as_any_mut().downcast_mut::<StudioCanvasWidget>() {
+                        canvas_overlay_changed = cw.set_overlay(overlay);
+                    }
+                });
+            self.last_overlay_key = Some(overlay_key);
+        }
+
+        // 5. Refresh telemetry / GPU error status bar cleanly (throttled ~8 Hz or immediate on change).
         let label_changed = self.update_telemetry_label_if_needed(now);
 
-        if ui_mutated || label_changed || canvas_overlay_changed {
+        let output = if ui_mutated || label_changed || canvas_overlay_changed {
             let (base, overlay_mesh) = self.runtime.render_split(size);
             FrameOutput::with_overlay(base, overlay_mesh, true)
         } else {
             FrameOutput::with_overlay(frame.mesh, frame.overlay_mesh, frame.mesh_changed)
+        };
+
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.stress_bench.is_some() {
+            let cpu_ms = now.elapsed().as_secs_f64() * 1_000.0;
+            self.record_stress_bench_after_frame(raw_dt as f64 * 1_000.0, cpu_ms);
         }
+
+        output
     }
 
     fn encode_gpu_frame(&mut self, frame: &mut UiGpuFrame<'_>) {

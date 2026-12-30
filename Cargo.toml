@@ -286,8 +286,14 @@ opt-level = 2
 [profile.web-dev.package.eui_declarative]
 opt-level = 2
 
-# 桌面开发构建也需在前台维持火焰固定步的 CPU 预算。
+# 桌面开发构建也需在前台维持火焰固定步与大规模节点图画布的 CPU 预算。
 [profile.dev.package.cell_fire]
+opt-level = 2
+
+[profile.dev.package.graph_canvas]
+opt-level = 2
+
+[profile.dev.package.graph_studio]
 opt-level = 2
 
 [profile.dev.package.cell_fluid]

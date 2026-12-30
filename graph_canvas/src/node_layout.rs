@@ -102,6 +102,7 @@ pub struct NodePinGpuBatch {
 pub struct NodeLayoutCache {
     cached: HashMap<NodeKey, CachedNodeGeometry>,
     world_pin_positions: HashMap<PinKey, Vec2>,
+    last_revision: Option<u64>,
     layout_rebuilds: u64,
     position_only_updates: u64,
 }
@@ -111,23 +112,43 @@ impl NodeLayoutCache {
         Self::default()
     }
 
+    /// Revision-gated fast-path variant of [`NodeLayoutCache::sync_nodes`].
+    /// Returns in `O(1)` when `graph_revision` and node count match the previous sync.
+    pub fn sync_nodes_with_revision(&mut self, revision: u64, nodes: &[GraphNodeView]) {
+        if self.last_revision == Some(revision) && self.cached.len() == nodes.len() {
+            return;
+        }
+        self.sync_nodes(nodes);
+        self.last_revision = Some(revision);
+    }
+
     /// Synchronizes cached local geometry at `zoom = 1.0`.
-    /// When a node only changes `(x, y)`, local pin offsets & slot rects are reused verbatim.
+    /// When a node only changes `(x, y)`, local pin offsets & slot rects are reused verbatim
+    /// and ONLY that moved node's entries in `world_pin_positions` are updated (zero allocations).
     pub fn sync_nodes(&mut self, nodes: &[GraphNodeView]) {
-        let mut live_keys = HashSet::with_capacity(nodes.len());
-        self.world_pin_positions.clear();
-        self.world_pin_positions.reserve(nodes.len() * 4);
+        self.last_revision = None;
+        let prev_len = self.cached.len();
+        let mut topology_dirty = prev_len != nodes.len();
+
+        if self.world_pin_positions.capacity() < nodes.len() * 4 {
+            self.world_pin_positions
+                .reserve(nodes.len() * 4 - self.world_pin_positions.capacity());
+        }
 
         for node in nodes {
-            live_keys.insert(node.key);
             let sig = (node.inputs.len(), node.outputs.len());
-            let needs_local_rebuild = match self.cached.get(&node.key) {
-                Some(entry) => {
+            let (is_new, needs_local_rebuild) = match self.cached.get(&node.key) {
+                Some(entry) => (
+                    false,
                     entry.pin_count_signature != sig
-                        || (entry.size - node.size).length_squared() > 1.0e-4
-                }
-                None => true,
+                        || (entry.size - node.size).length_squared() > 1.0e-4,
+                ),
+                None => (true, true),
             };
+
+            if is_new {
+                topology_dirty = true;
+            }
 
             if needs_local_rebuild {
                 let mut pins = Vec::with_capacity(node.inputs.len() + node.outputs.len());
@@ -163,7 +184,11 @@ impl NodeLayoutCache {
                         slot_local_rect: None,
                     });
                 }
-                self.cached.insert(
+                for p in &pins {
+                    self.world_pin_positions
+                        .insert(p.key, node.position + p.local_offset);
+                }
+                if let Some(old) = self.cached.insert(
                     node.key,
                     CachedNodeGeometry {
                         key: node.key,
@@ -172,16 +197,21 @@ impl NodeLayoutCache {
                         pins,
                         pin_count_signature: sig,
                     },
-                );
-                self.layout_rebuilds += 1;
-            } else if let Some(entry) = self.cached.get_mut(&node.key) {
-                if (entry.world_pos - node.position).length_squared() > 1.0e-5 {
-                    entry.world_pos = node.position;
-                    self.position_only_updates += 1;
+                ) {
+                    // Clean up any removed pin keys if pin signature changed on an existing node.
+                    let new_pins = &self.cached[&node.key].pins;
+                    for old_pin in &old.pins {
+                        if !new_pins.iter().any(|p| p.key == old_pin.key) {
+                            self.world_pin_positions.remove(&old_pin.key);
+                        }
+                    }
                 }
-            }
-
-            if let Some(entry) = self.cached.get(&node.key) {
+                self.layout_rebuilds += 1;
+            } else if let Some(entry) = self.cached.get_mut(&node.key)
+                && (entry.world_pos - node.position).length_squared() > 1.0e-5
+            {
+                entry.world_pos = node.position;
+                self.position_only_updates += 1;
                 for p in &entry.pins {
                     self.world_pin_positions
                         .insert(p.key, entry.world_pos + p.local_offset);
@@ -189,7 +219,22 @@ impl NodeLayoutCache {
             }
         }
 
-        self.cached.retain(|k, _| live_keys.contains(k));
+        if topology_dirty || self.cached.len() != nodes.len() {
+            let live_keys: HashSet<NodeKey> = nodes.iter().map(|n| n.key).collect();
+            let mut removed_pins = Vec::new();
+            self.cached.retain(|k, entry| {
+                let keep = live_keys.contains(k);
+                if !keep {
+                    for p in &entry.pins {
+                        removed_pins.push(p.key);
+                    }
+                }
+                keep
+            });
+            for pk in removed_pins {
+                self.world_pin_positions.remove(&pk);
+            }
+        }
     }
 
     /// World-space pin positions map (reused by `WireGeometryCache` and `TabletWireInteraction`).

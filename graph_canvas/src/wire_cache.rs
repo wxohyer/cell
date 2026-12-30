@@ -60,14 +60,21 @@ pub struct WireCacheStats {
 #[derive(Clone, Debug)]
 struct CachedWireEntry {
     key: WireKey,
+    source_wire_idx: usize,
     from_node: NodeKey,
     to_node: NodeKey,
     from_pos: Vec2,
     to_pos: Vec2,
     reroute_positions: Vec<Vec2>,
     aabb: Rect,
-    /// Slice inside `WireGeometryCache::core_segments` (when slot layout is stable).
-    seg_range: Range<usize>,
+    /// Slice inside `WireGeometryCache::pool_segments` (backing tessellation cache with headroom).
+    pool_range: Range<usize>,
+    /// Number of active (non-padding) segments at the head of `pool_range`.
+    active_seg_count: usize,
+    /// Precomputed OBB world-space area (for overdraw telemetry without per-frame `sqrt()`).
+    obb_area_world: f32,
+    /// Slice inside `WireGeometryCache::visible_core_segments` when currently visible on screen.
+    visible_range: Option<Range<usize>>,
     /// Span index per segment (for Reroute insertion).
     span_indices: Vec<usize>,
     selected: bool,
@@ -76,6 +83,7 @@ struct CachedWireEntry {
     dimmed: bool,
     kind: WireKind,
     color: Color32,
+    /// Decoupled pulse progress — ONLY consumed by `orb_segments`, never dirties `core_segments`.
     pulse_u: Option<f32>,
 }
 
@@ -87,6 +95,14 @@ fn rect_intersects(a: Rect, b: Rect) -> bool {
 #[inline]
 fn rect_contains(r: Rect, p: Vec2) -> bool {
     p.x >= r.min.x && p.x <= r.max.x && p.y >= r.min.y && p.y <= r.max.y
+}
+
+#[inline]
+fn rects_close(a: Rect, b: Rect) -> bool {
+    (a.min.x - b.min.x).abs() <= 1.0e-3
+        && (a.min.y - b.min.y).abs() <= 1.0e-3
+        && (a.max.x - b.max.x).abs() <= 1.0e-3
+        && (a.max.y - b.max.y).abs() <= 1.0e-3
 }
 
 /// Computes horizontal cubic Bezier control points for one span `(a -> b)` with curve tension.
@@ -103,7 +119,7 @@ pub fn wire_span_control_points(a: Vec2, b: Vec2, tension: f32) -> [Point2; 4] {
 }
 
 /// Tessellates a full wire (including any intermediate Reroute anchors) using De Casteljau
-/// flatness-adaptive subdivision, returning `(segments, span_indices, aabb)`.
+/// flatness-adaptive subdivision, returning `(aabb, obb_area_world)`.
 fn tessellate_wire_chain(
     wire: &GraphWireView,
     from_pos: Vec2,
@@ -114,7 +130,7 @@ fn tessellate_wire_chain(
     depth_z: f32,
     out_segs: &mut Vec<WireSegInstance>,
     out_spans: &mut Vec<usize>,
-) -> Rect {
+) -> (Rect, f32) {
     out_segs.clear();
     out_spans.clear();
 
@@ -148,7 +164,7 @@ fn tessellate_wire_chain(
     }
 
     if raw_points.len() < 2 {
-        return Rect::from_min_max(from_pos, to_pos);
+        return (Rect::from_min_max(from_pos, to_pos), 0.0);
     }
 
     // Recompute exact global normalized cumulative arc length across all Reroute spans
@@ -194,13 +210,15 @@ fn tessellate_wire_chain(
     } else {
         wire.color
     });
-    let pulse_u = wire.pulse_u.unwrap_or(-1.0);
-    let pulse_strength = if wire.pulse_u.is_some() { 1.0 } else { 0.0 };
     let half_w = style.base_half_width_px;
+    let obb_w = (half_w + style.feather_sigma_px * 2.5) * 2.0;
+    let mut obb_area_world = 0.0_f32;
 
     for i in 0..(raw_points.len() - 1) {
         let (a, _) = raw_points[i];
         let (b, span_idx) = raw_points[i + 1];
+        let seg_len = cum_len[i + 1] - cum_len[i];
+        obb_area_world += (seg_len + obb_w) * obb_w;
         let u0 = if inv_total > 0.0 {
             (cum_len[i] * inv_total).clamp(0.0, 1.0)
         } else {
@@ -218,7 +236,9 @@ fn tessellate_wire_chain(
             width_z: [half_w, depth_z],
             color_rgba8,
             glow_color_rgba8,
-            pulse_params: [pulse_u, pulse_strength],
+            // Pulse params are populated exclusively on the decoupled `orb_segments` buffer;
+            // `core_segments` stays static while pulse orbs glide along the wire!
+            pulse_params: [-1.0, 0.0],
             flags,
             wire_id_lo: wire.key.0 as u32,
             taper_and_alpha: [style.orb_tail_length, 1.0],
@@ -228,7 +248,10 @@ fn tessellate_wire_chain(
 
     let pad = (style.base_half_width_px * style.exec_width_multiplier + style.orb_radius_px)
         / zoom.max(0.1);
-    Rect::from_min_max(aabb_min - Vec2::splat(pad), aabb_max + Vec2::splat(pad))
+    (
+        Rect::from_min_max(aabb_min - Vec2::splat(pad), aabb_max + Vec2::splat(pad)),
+        obb_area_world,
+    )
 }
 
 /// Bundled per-frame viewport & style parameters for [`WireGeometryCache::sync`].
@@ -242,12 +265,20 @@ pub struct WireSyncParams<'a> {
     pub now: Instant,
 }
 
-/// Manages adaptive wire tessellation, viewport AABB culling, incremental dirty-slice uploads,
-/// decoupled orb wide-quad extraction, and exact `[A, B]` polyline hit-testing.
+/// Manages adaptive wire tessellation, true GPU viewport AABB culling, incremental dirty-slice
+/// uploads (`k / N`), decoupled orb wide-quad extraction, and exact `[A, B]` polyline hit-testing.
 pub struct WireGeometryCache {
     entries: Vec<CachedWireEntry>,
     index_by_wire: HashMap<WireKey, usize>,
-    core_segments: Vec<WireSegInstance>,
+    /// Full tessellated backing pool for all `N` wires (pan/zoom never re-tessellates).
+    pool_segments: Vec<WireSegInstance>,
+    /// Compact GPU-submitted draw buffer containing ONLY visible wires when culling is enabled.
+    visible_core_segments: Vec<WireSegInstance>,
+    /// Indices into `entries` currently packed inside `visible_core_segments`.
+    visible_entry_indices: Vec<usize>,
+    /// Reusable scratch list to detect visible-set changes with zero per-frame allocations.
+    scratch_visible_indices: Vec<usize>,
+    /// Decoupled wide-quad segments for only the 2–4 segments overlapping active pulse orbs.
     orb_segments: Vec<WireSegInstance>,
     dirty_ranges: Vec<Range<usize>>,
     dirty_mode_full: bool,
@@ -255,6 +286,8 @@ pub struct WireGeometryCache {
     last_quality: Option<WireQualityConfig>,
     last_tension: f32,
     last_base_half_width: f32,
+    last_visible_world: Option<Rect>,
+    last_revision: Option<u64>,
     last_zoom_rebuild: Option<Instant>,
     pending_zoom_rebuild: bool,
     stats: WireCacheStats,
@@ -273,7 +306,10 @@ impl WireGeometryCache {
         Self {
             entries: Vec::new(),
             index_by_wire: HashMap::new(),
-            core_segments: Vec::new(),
+            pool_segments: Vec::new(),
+            visible_core_segments: Vec::new(),
+            visible_entry_indices: Vec::new(),
+            scratch_visible_indices: Vec::new(),
             orb_segments: Vec::new(),
             dirty_ranges: Vec::new(),
             dirty_mode_full: true,
@@ -281,6 +317,8 @@ impl WireGeometryCache {
             last_quality: None,
             last_tension: 0.45,
             last_base_half_width: 1.65,
+            last_visible_world: None,
+            last_revision: None,
             last_zoom_rebuild: None,
             pending_zoom_rebuild: false,
             stats: WireCacheStats::default(),
@@ -305,12 +343,38 @@ impl WireGeometryCache {
 
     /// Synchronizes wire geometry with current pin positions, viewport, zoom, and tokens.
     ///
-    /// - When only a subset `k` of nodes moved (e.g. dragging 1 node with 3 connected wires out of
-    ///   5000), only those `k` wires are re-tessellated if their segment count fits their slot;
-    ///   otherwise a clean compacted rebuild is performed.
-    /// - Switching `WireThemeUniform` colors (Dark <-> Light) does NOT trigger buffer rebuilds!
+    /// - Off-screen wires are excluded from the GPU `core_segments` draw buffer when
+    ///   `quality.viewport_culling` is enabled, drastically cutting GPU vertex/fragment work.
+    /// - Moving pulse orbs updates ONLY the tiny `orb_segments` buffer (0 core dirty ranges).
+    /// - Switching `WireThemeUniform` colors (Dark <-> Light) does NOT trigger buffer rebuilds.
     pub fn sync(
         &mut self,
+        wires: &[GraphWireView],
+        pin_positions: &HashMap<PinKey, Vec2>,
+        params: &WireSyncParams<'_>,
+    ) {
+        self.sync_inner(None, wires, pin_positions, params);
+    }
+
+    /// Revision-gated fast-path variant of [`WireGeometryCache::sync`].
+    ///
+    /// When `graph_revision` matches the previous frame (e.g. steady-state pulse animation,
+    /// camera panning, or zooming), the `O(N)` endpoint/flags diff loop is skipped entirely.
+    /// Callers must bump `graph_revision` whenever node positions, wire topology, reroutes,
+    /// selection, hover, error, color, or kind change (pulse-only updates need NOT bump it).
+    pub fn sync_with_revision(
+        &mut self,
+        graph_revision: u64,
+        wires: &[GraphWireView],
+        pin_positions: &HashMap<PinKey, Vec2>,
+        params: &WireSyncParams<'_>,
+    ) {
+        self.sync_inner(Some(graph_revision), wires, pin_positions, params);
+    }
+
+    fn sync_inner(
+        &mut self,
+        graph_revision: Option<u64>,
         wires: &[GraphWireView],
         pin_positions: &HashMap<PinKey, Vec2>,
         params: &WireSyncParams<'_>,
@@ -324,8 +388,14 @@ impl WireGeometryCache {
         self.dirty_ranges.clear();
         self.dirty_mode_full = false;
 
-        let params_changed = self.last_quality != Some(*quality)
-            || (self.last_tension - style.curve_tension).abs() > 1.0e-4
+        let culling_changed = self
+            .last_quality
+            .is_none_or(|q| q.viewport_culling != quality.viewport_culling);
+        let tess_params_changed = self.last_quality.is_none_or(|q| {
+            (q.flatness_tol_px - quality.flatness_tol_px).abs() > 1.0e-5
+                || q.max_depth != quality.max_depth
+                || q.rebuild_debounce_ms != quality.rebuild_debounce_ms
+        }) || (self.last_tension - style.curve_tension).abs() > 1.0e-4
             || (self.last_base_half_width - style.base_half_width_px).abs() > 1.0e-4;
 
         let zoom_ratio = (zoom.max(0.05) / self.tessellated_zoom.max(0.05) - 1.0).abs();
@@ -340,26 +410,49 @@ impl WireGeometryCache {
             None
         };
 
-        // Check topology identity (same wire set & order).
-        let topology_changed = wires.len() != self.entries.len()
-            || wires
-                .iter()
-                .zip(self.entries.iter())
-                .any(|(w, e)| w.key != e.key);
+        let same_revision = graph_revision.is_some()
+            && self.last_revision == graph_revision
+            && wires.len() == self.entries.len();
+
+        let topology_changed = if same_revision {
+            false
+        } else {
+            wires.len() != self.entries.len()
+                || wires
+                    .iter()
+                    .zip(self.entries.iter())
+                    .any(|(w, e)| w.key != e.key)
+        };
 
         let full_rebuild_trigger = if topology_changed {
             Some(WireRebuildTrigger::TopologyChanged)
-        } else if params_changed {
+        } else if tess_params_changed {
             Some(WireRebuildTrigger::ParamsChanged)
         } else {
             zoom_trigger
         };
 
+        let mut visible_needs_repack = culling_changed;
+
         if let Some(trigger) = full_rebuild_trigger {
             self.rebuild_all(wires, pin_positions, params, trigger);
+            self.repack_visible_core_segments(visible_world, quality);
+            self.last_revision = graph_revision;
+            self.last_visible_world = Some(visible_world);
+            self.rebuild_orb_and_stats(wires, visible_world, style, quality);
+            return;
+        }
+
+        // Update cached quality flags (e.g. toggling orb_layer_split or viewport_culling
+        // without forcing full curve re-tessellation).
+        self.last_quality = Some(*quality);
+
+        if same_revision {
+            // Fast path: graph topology, endpoints, and visual flags are unchanged.
+            self.stats.dirty_wires = 0;
         } else {
             // Incremental `k / N` dirty update: only re-tessellate wires whose endpoints,
-            // reroutes, or visual flags changed.
+            // reroutes, or non-pulse visual flags changed.
             let mut dirty_wires = 0usize;
             let mut needs_compaction = false;
 
@@ -385,8 +478,7 @@ impl WireGeometryCache {
                     || entry.has_error != wire.has_error
                     || entry.dimmed != wire.dimmed
                     || entry.kind != wire.kind
-                    || entry.color != wire.color
-                    || entry.pulse_u != wire.pulse_u;
+                    || entry.color != wire.color;
 
                 if !geom_changed && !state_changed {
                     continue;
@@ -395,8 +487,9 @@ impl WireGeometryCache {
 
                 let depth_z = Self::wire_depth_z(idx, wires.len(), wire.selected, wire.has_error);
                 if !geom_changed && state_changed {
-                    // Pure state / pulse update in-place: zero tessellation!
-                    let range = entry.seg_range.clone();
+                    // Pure state update in-place: zero tessellation!
+                    let pool_start = entry.pool_range.start;
+                    let active = entry.active_seg_count;
                     let mut flags = 0u32;
                     if wire.selected {
                         flags |= WIRE_FLAG_SELECTED;
@@ -414,13 +507,31 @@ impl WireGeometryCache {
                         flags |= WIRE_FLAG_DIMMED;
                     }
                     let color_rgba8 = pack_graph_rgba8(wire.color);
-                    let pulse_u = wire.pulse_u.unwrap_or(-1.0);
-                    let pulse_strength = if wire.pulse_u.is_some() { 1.0 } else { 0.0 };
-                    for seg in &mut self.core_segments[range.clone()] {
+                    let glow_color_rgba8 = pack_graph_rgba8(if wire.has_error {
+                        Color32::from_rgba_unmultiplied(
+                            style.error_color[0],
+                            style.error_color[1],
+                            style.error_color[2],
+                            255,
+                        )
+                    } else {
+                        wire.color
+                    });
+                    for seg in &mut self.pool_segments[pool_start..pool_start + active] {
                         seg.flags = flags;
                         seg.width_z[1] = depth_z;
                         seg.color_rgba8 = color_rgba8;
-                        seg.pulse_params = [pulse_u, pulse_strength];
+                        seg.glow_color_rgba8 = glow_color_rgba8;
+                    }
+                    if let Some(vrange) = &entry.visible_range {
+                        let vend = (vrange.start + active).min(vrange.end);
+                        for seg in &mut self.visible_core_segments[vrange.start..vend] {
+                            seg.flags = flags;
+                            seg.width_z[1] = depth_z;
+                            seg.color_rgba8 = color_rgba8;
+                            seg.glow_color_rgba8 = glow_color_rgba8;
+                        }
+                        self.dirty_ranges.push(vrange.start..vend);
                     }
                     let entry_mut = &mut self.entries[idx];
                     entry_mut.selected = wire.selected;
@@ -429,13 +540,11 @@ impl WireGeometryCache {
                     entry_mut.dimmed = wire.dimmed;
                     entry_mut.kind = wire.kind;
                     entry_mut.color = wire.color;
-                    entry_mut.pulse_u = wire.pulse_u;
-                    self.dirty_ranges.push(range);
                     continue;
                 }
 
                 // Geometry changed: re-tessellate ONLY this wire.
-                let aabb = tessellate_wire_chain(
+                let (aabb, obb_area_world) = tessellate_wire_chain(
                     wire,
                     from_pos,
                     to_pos,
@@ -446,20 +555,42 @@ impl WireGeometryCache {
                     &mut self.scratch_segs,
                     &mut self.scratch_spans,
                 );
-                let old_range = entry.seg_range.clone();
-                if self.scratch_segs.len() <= old_range.len() {
-                    let write_end = old_range.start + self.scratch_segs.len();
-                    self.core_segments[old_range.start..write_end]
+                let old_pool = entry.pool_range.clone();
+                if self.scratch_segs.len() <= old_pool.len() {
+                    let active = self.scratch_segs.len();
+                    let write_end = old_pool.start + active;
+                    self.pool_segments[old_pool.start..write_end]
                         .copy_from_slice(&self.scratch_segs);
-                    for dead in &mut self.core_segments[write_end..old_range.end] {
+                    for dead in &mut self.pool_segments[write_end..old_pool.end] {
                         *dead = WireSegInstance::default();
                     }
+                    let now_visible =
+                        !quality.viewport_culling || rect_intersects(aabb, visible_world);
+                    let old_vrange = entry.visible_range.clone();
+                    match (old_vrange, now_visible) {
+                        (Some(vrange), true) if active <= vrange.len() => {
+                            let v_write_end = vrange.start + active;
+                            self.visible_core_segments[vrange.start..v_write_end]
+                                .copy_from_slice(&self.scratch_segs);
+                            for dead in &mut self.visible_core_segments[v_write_end..vrange.end] {
+                                *dead = WireSegInstance::default();
+                            }
+                            self.dirty_ranges.push(vrange);
+                        }
+                        (None, false) => {}
+                        _ => {
+                            visible_needs_repack = true;
+                        }
+                    }
+
                     let entry_mut = &mut self.entries[idx];
                     entry_mut.from_pos = from_pos;
                     entry_mut.to_pos = to_pos;
                     entry_mut.reroute_positions =
                         wire.reroutes.iter().map(|r| r.position).collect();
                     entry_mut.aabb = aabb;
+                    entry_mut.active_seg_count = active;
+                    entry_mut.obb_area_world = obb_area_world;
                     entry_mut.span_indices = self.scratch_spans.clone();
                     entry_mut.selected = wire.selected;
                     entry_mut.hovered = wire.hovered;
@@ -467,8 +598,6 @@ impl WireGeometryCache {
                     entry_mut.dimmed = wire.dimmed;
                     entry_mut.kind = wire.kind;
                     entry_mut.color = wire.color;
-                    entry_mut.pulse_u = wire.pulse_u;
-                    self.dirty_ranges.push(old_range);
                 } else {
                     needs_compaction = true;
                     break;
@@ -482,6 +611,11 @@ impl WireGeometryCache {
                     params,
                     WireRebuildTrigger::TopologyChanged,
                 );
+                self.repack_visible_core_segments(visible_world, quality);
+                self.last_revision = graph_revision;
+                self.last_visible_world = Some(visible_world);
+                self.rebuild_orb_and_stats(wires, visible_world, style, quality);
+                return;
             } else if dirty_wires > 0 {
                 self.stats.dirty_wires = dirty_wires;
                 self.stats.incremental_updates += 1;
@@ -489,11 +623,33 @@ impl WireGeometryCache {
             } else {
                 self.stats.dirty_wires = 0;
             }
+            self.last_revision = graph_revision;
         }
 
-        // Rebuild decoupled Orb wide-quad list (ONLY the 2–4 segments touched by each active orb)
-        // and compute viewport culling + estimated overdraw telemetry.
-        self.rebuild_visible_and_orb_stats(visible_world, style, quality);
+        // Check if viewport movement changed which wires are visible.
+        let viewport_changed = self
+            .last_visible_world
+            .is_none_or(|prev| !rects_close(prev, visible_world));
+        if visible_needs_repack {
+            self.repack_visible_core_segments(visible_world, quality);
+            self.last_visible_world = Some(visible_world);
+        } else if viewport_changed {
+            self.last_visible_world = Some(visible_world);
+            if quality.viewport_culling {
+                self.scratch_visible_indices.clear();
+                for (idx, entry) in self.entries.iter().enumerate() {
+                    if rect_intersects(entry.aabb, visible_world) {
+                        self.scratch_visible_indices.push(idx);
+                    }
+                }
+                if self.scratch_visible_indices != self.visible_entry_indices {
+                    self.repack_visible_from_scratch();
+                }
+            }
+        }
+
+        // Rebuild decoupled Orb wide-quad list ONLY across visible wires (zero core upload!).
+        self.rebuild_orb_and_stats(wires, visible_world, style, quality);
     }
 
     #[inline]
@@ -528,7 +684,7 @@ impl WireGeometryCache {
         let now = params.now;
         self.entries.clear();
         self.index_by_wire.clear();
-        self.core_segments.clear();
+        self.pool_segments.clear();
         self.entries.reserve(wires.len());
 
         let effective_zoom = zoom.max(0.05);
@@ -540,7 +696,7 @@ impl WireGeometryCache {
                 continue;
             };
             let depth_z = Self::wire_depth_z(idx, wires.len(), wire.selected, wire.has_error);
-            let aabb = tessellate_wire_chain(
+            let (aabb, obb_area_world) = tessellate_wire_chain(
                 wire,
                 from_pos,
                 to_pos,
@@ -551,28 +707,33 @@ impl WireGeometryCache {
                 &mut self.scratch_segs,
                 &mut self.scratch_spans,
             );
-            let start = self.core_segments.len();
-            self.core_segments.extend_from_slice(&self.scratch_segs);
-            // Reserve modest per-wire slot headroom so dragging a node whose wire bends from
-            // straight to curved stays 100% incremental (`k / N`) without full buffer compaction.
-            let slot_cap = (self.scratch_segs.len() + 8).max(16);
-            let pad_count = slot_cap.saturating_sub(self.scratch_segs.len());
+            let active = self.scratch_segs.len();
+            let start = self.pool_segments.len();
+            self.pool_segments.extend_from_slice(&self.scratch_segs);
+            // Reserve modest per-wire slot headroom in the CPU pool so dragging a node whose
+            // wire bends from straight to curved stays 100% incremental (`k / N`).
+            let slot_cap = (active + 8).max(16);
+            let pad_count = slot_cap.saturating_sub(active);
             for _ in 0..pad_count {
-                self.core_segments.push(WireSegInstance::default());
+                self.pool_segments.push(WireSegInstance::default());
             }
-            let end = self.core_segments.len();
+            let end = self.pool_segments.len();
 
             let entry_idx = self.entries.len();
             self.index_by_wire.insert(wire.key, entry_idx);
             self.entries.push(CachedWireEntry {
                 key: wire.key,
+                source_wire_idx: idx,
                 from_node: wire.from_node,
                 to_node: wire.to_node,
                 from_pos,
                 to_pos,
                 reroute_positions: wire.reroutes.iter().map(|r| r.position).collect(),
                 aabb,
-                seg_range: start..end,
+                pool_range: start..end,
+                active_seg_count: active,
+                obb_area_world,
+                visible_range: None,
                 span_indices: self.scratch_spans.clone(),
                 selected: wire.selected,
                 hovered: wire.hovered,
@@ -584,7 +745,6 @@ impl WireGeometryCache {
             });
         }
 
-        self.dirty_mode_full = true;
         self.tessellated_zoom = effective_zoom;
         self.last_quality = Some(*quality);
         self.last_tension = style.curve_tension;
@@ -596,55 +756,108 @@ impl WireGeometryCache {
         self.stats.last_trigger = Some(trigger);
     }
 
-    fn rebuild_visible_and_orb_stats(
+    fn repack_visible_core_segments(&mut self, visible_world: Rect, quality: &WireQualityConfig) {
+        self.scratch_visible_indices.clear();
+        if quality.viewport_culling {
+            for (idx, entry) in self.entries.iter().enumerate() {
+                if rect_intersects(entry.aabb, visible_world) {
+                    self.scratch_visible_indices.push(idx);
+                }
+            }
+        } else {
+            self.scratch_visible_indices.extend(0..self.entries.len());
+        }
+        self.repack_visible_from_scratch();
+    }
+
+    fn repack_visible_from_scratch(&mut self) {
+        // Clear previous visible_range markers in O(prev_visible).
+        for &old_idx in &self.visible_entry_indices {
+            if let Some(e) = self.entries.get_mut(old_idx) {
+                e.visible_range = None;
+            }
+        }
+        std::mem::swap(
+            &mut self.visible_entry_indices,
+            &mut self.scratch_visible_indices,
+        );
+        self.visible_core_segments.clear();
+
+        // Keep modest per-wire headroom when <= 512 visible wires so dragging a node stays
+        // 100% in-place incremental (`dirty_ranges`); pack tightly on macro zoom-out (> 512)
+        // so the GPU never processes dead padding slots.
+        let headroom = if self.visible_entry_indices.len() <= 512 {
+            4usize
+        } else {
+            0usize
+        };
+
+        let est_segs: usize = self
+            .visible_entry_indices
+            .iter()
+            .map(|&idx| self.entries[idx].active_seg_count + headroom)
+            .sum();
+        if self.visible_core_segments.capacity() < est_segs {
+            self.visible_core_segments
+                .reserve(est_segs - self.visible_core_segments.capacity());
+        }
+
+        for &idx in &self.visible_entry_indices {
+            let entry = &mut self.entries[idx];
+            let active = entry.active_seg_count;
+            let p_start = entry.pool_range.start;
+            let v_start = self.visible_core_segments.len();
+            self.visible_core_segments
+                .extend_from_slice(&self.pool_segments[p_start..p_start + active]);
+            for _ in 0..headroom {
+                self.visible_core_segments.push(WireSegInstance::default());
+            }
+            let v_end = self.visible_core_segments.len();
+            entry.visible_range = Some(v_start..v_end);
+        }
+
+        self.dirty_ranges.clear();
+        self.dirty_mode_full = true;
+    }
+
+    fn rebuild_orb_and_stats(
         &mut self,
+        wires: &[GraphWireView],
         visible_world: Rect,
         style: &WireStyleTokens,
         quality: &WireQualityConfig,
     ) {
         self.orb_segments.clear();
-        let mut visible_wires = 0usize;
-        let mut culled_wires = 0usize;
-        let mut active_core_segments = 0usize;
+        let mut active_visible_segments = 0usize;
         let mut total_obb_area_world = 0.0_f32;
 
         let tail_len = style.orb_tail_length.clamp(0.02, 0.65);
         let head_len = (tail_len * 0.18).min(0.03);
 
-        for entry in &self.entries {
-            let segs = &self.core_segments[entry.seg_range.clone()];
-            let entry_active = segs.iter().filter(|s| s.taper_and_alpha[1] > 0.0).count();
-            active_core_segments += entry_active;
+        for &idx in &self.visible_entry_indices {
+            let entry = &mut self.entries[idx];
+            active_visible_segments += entry.active_seg_count;
+            total_obb_area_world += entry.obb_area_world;
 
-            let is_visible = !quality.viewport_culling || rect_intersects(entry.aabb, visible_world);
-            if !is_visible {
-                culled_wires += 1;
-                continue;
-            }
-            visible_wires += 1;
+            // Read latest pulse_u directly from `wires` (supports revision-skipped frames!).
+            let pulse_u = wires
+                .get(entry.source_wire_idx)
+                .filter(|w| w.key == entry.key)
+                .map(|w| w.pulse_u)
+                .unwrap_or(entry.pulse_u);
+            entry.pulse_u = pulse_u;
 
-            for seg in segs {
-                if seg.taper_and_alpha[1] <= 0.0 {
-                    continue;
-                }
-                let dx = seg.b_pos[0] - seg.a_pos[0];
-                let dy = seg.b_pos[1] - seg.a_pos[1];
-                let len = (dx * dx + dy * dy).sqrt();
-                let w = (seg.width_z[0] + style.feather_sigma_px * 2.5) * 2.0;
-                total_obb_area_world += (len + w) * w;
-            }
-
-            if let Some(pulse_u) = entry.pulse_u {
-                let u_lo = (pulse_u - tail_len).max(0.0);
-                let u_hi = (pulse_u + head_len).min(1.0);
+            if let Some(pu) = pulse_u {
+                let u_lo = (pu - tail_len).max(0.0);
+                let u_hi = (pu + head_len).min(1.0);
+                let p_start = entry.pool_range.start;
+                let segs = &self.pool_segments[p_start..p_start + entry.active_seg_count];
                 for seg in segs {
-                    if seg.taper_and_alpha[1] <= 0.0 {
-                        continue;
-                    }
                     let overlaps_orb = !quality.orb_layer_split
                         || (seg.u_range[1] >= u_lo && seg.u_range[0] <= u_hi);
                     if overlaps_orb {
                         let mut orb_seg = *seg;
+                        orb_seg.pulse_params = [pu, 1.0];
                         orb_seg.flags |= WIRE_FLAG_ORB_LAYER;
                         // Slightly closer depth so orb glows cleanly above wire core.
                         orb_seg.width_z[1] = (orb_seg.width_z[1] - 0.002).max(0.49);
@@ -654,19 +867,21 @@ impl WireGeometryCache {
             }
         }
 
+        let visible_wires = self.visible_entry_indices.len();
+        let total_wires = self.entries.len();
         let vp_area = (visible_world.size().x.abs() * visible_world.size().y.abs()).max(1.0);
-        self.stats.total_wires = self.entries.len();
+        self.stats.total_wires = total_wires;
         self.stats.visible_wires = visible_wires;
-        self.stats.culled_wires = culled_wires;
-        self.stats.core_segments = active_core_segments;
+        self.stats.culled_wires = total_wires.saturating_sub(visible_wires);
+        self.stats.core_segments = active_visible_segments;
         self.stats.orb_segments = self.orb_segments.len();
         self.stats.estimated_overdraw = total_obb_area_world / vp_area;
     }
 
-    /// Returns core segments slice for GPU submission.
+    /// Returns compact visible core segments slice for GPU submission.
     #[inline]
     pub fn core_segments(&self) -> &[WireSegInstance] {
-        &self.core_segments
+        &self.visible_core_segments
     }
 
     /// Returns decoupled orb wide-quad segments slice (typically 2–4 segments per animated wire).
@@ -716,7 +931,8 @@ impl WireGeometryCache {
             } else {
                 0
             };
-            let segs = &self.core_segments[entry.seg_range.clone()];
+            let p_start = entry.pool_range.start;
+            let segs = &self.pool_segments[p_start..p_start + entry.active_seg_count];
             for (local_idx, seg) in segs.iter().enumerate() {
                 if seg.taper_and_alpha[1] <= 0.0 {
                     continue;
@@ -875,5 +1091,50 @@ mod tests {
         );
         assert_eq!(cache.stats().culled_wires, 1);
         assert_eq!(cache.stats().visible_wires, 0);
+        assert_eq!(
+            cache.core_segments().len(),
+            0,
+            "culled off-screen wires must be excluded from GPU core_segments"
+        );
+    }
+
+    #[test]
+    fn pulse_animation_does_not_dirty_core_segments() {
+        let mut cache = WireGeometryCache::new();
+        let style = WireStyleTokens::dark();
+        let quality = WireQualityConfig::high();
+        let visible = Rect::from_min_max(Vec2::new(-50.0, -50.0), Vec2::new(600.0, 400.0));
+        let mut wires = vec![make_wire(1, 1, 2, Some(0.25)), make_wire(2, 3, 4, None)];
+        let mut pins = HashMap::new();
+        pins.insert(PinKey(2), Vec2::new(0.0, 0.0));
+        pins.insert(PinKey(3), Vec2::new(260.0, 40.0));
+        pins.insert(PinKey(4), Vec2::new(0.0, 120.0));
+        pins.insert(PinKey(5), Vec2::new(260.0, 160.0));
+
+        let params = WireSyncParams {
+            visible_world: visible,
+            zoom: 1.0,
+            style: &style,
+            quality: &quality,
+            pointer_up_now: false,
+            now: Instant::now(),
+        };
+        cache.sync_with_revision(1, &wires, &pins, &params);
+        assert!(cache.dirty_core_ranges().is_none());
+        assert!(!cache.orb_segments().is_empty());
+
+        // Advance pulse_u without changing revision -> zero core dirty ranges, fresh orb_segments!
+        wires[0].pulse_u = Some(0.75);
+        cache.sync_with_revision(1, &wires, &pins, &params);
+        let dirty = cache.dirty_core_ranges().expect("pulse must not trigger full upload");
+        assert!(dirty.is_empty(), "pulse update must not dirty core_segments");
+        assert_eq!(cache.stats().dirty_wires, 0);
+        assert!(
+            cache
+                .orb_segments()
+                .iter()
+                .all(|s| (s.pulse_params[0] - 0.75).abs() < 1.0e-5),
+            "orb_segments must carry updated pulse_u"
+        );
     }
 }

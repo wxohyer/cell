@@ -363,6 +363,14 @@ impl ZoomDecoupledTextCache {
                     )
                     .lines
                     .clone();
+                let hc = node.header_color;
+                let header_luma =
+                    0.299 * f32::from(hc.r()) + 0.587 * f32::from(hc.g()) + 0.114 * f32::from(hc.b());
+                let node_title_col = if header_luma > 175.0 {
+                    Color32::from_rgb(22, 28, 38)
+                } else {
+                    Color32::from_rgb(246, 249, 255)
+                };
                 out.push(ProjectedGraphLabel {
                     owner: node.key,
                     kind: GraphLabelKind::NodeTitle,
@@ -370,7 +378,7 @@ impl ZoomDecoupledTextCache {
                     effective_font_px: title_eff,
                     scale_factor: zoom,
                     opacity: title_opacity * if node.dimmed { 0.45 } else { 1.0 },
-                    color: Color32::from_rgb(246, 249, 255),
+                    color: node_title_col,
                     glyph_mode: mode,
                     packed_sdf_params,
                     opentype_tnum: false,

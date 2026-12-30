@@ -141,6 +141,7 @@ pub struct PreparedProgram {
     scratch_bytes: usize,
     /// M1 寄存器字节码模块；若程序含尚未覆写的高级节点则为 `None`，自动回退旧图求值器。
     bytecode: Option<Arc<crate::vm::BytecodeModule>>,
+    bytecode_fallback: Option<crate::vm::BytecodeFallbackReason>,
 }
 impl PreparedProgram {
     pub fn prepare(program: Arc<CompiledProgram>) -> Result<Arc<Self>, String> {
@@ -419,7 +420,10 @@ impl PreparedProgram {
                     .push(index);
             }
         }
-        let bytecode = crate::vm::compile_program(&program)?;
+        let (bytecode, bytecode_fallback) = match crate::vm::compile_program(&program)? {
+            crate::vm::CompileOutcome::Compiled(module) => (Some(module), None),
+            crate::vm::CompileOutcome::Fallback(reason) => (None, Some(reason)),
+        };
         let bytecode_bytes = bytecode
             .as_deref()
             .map_or(0, crate::vm::BytecodeModule::estimated_bytes);
@@ -441,6 +445,7 @@ impl PreparedProgram {
             source_backing_bytes,
             scratch_bytes,
             bytecode,
+            bytecode_fallback,
         }))
     }
     fn pin_mapping(
@@ -500,6 +505,10 @@ impl PreparedProgram {
     /// 获取已编译的寄存器字节码模块（若程序满足当前里程碑编译资格）。
     pub(crate) fn bytecode(&self) -> Option<&Arc<crate::vm::BytecodeModule>> {
         self.bytecode.as_ref()
+    }
+    /// 若字节码编译回退到旧图求值器，返回结构化回退原因。
+    pub fn bytecode_fallback_reason(&self) -> Option<&crate::vm::BytecodeFallbackReason> {
+        self.bytecode_fallback.as_ref()
     }
     /// Shared reservation; excluded from ProgramInvocation::retained_bytes().
     pub fn source_backing_bytes(&self) -> usize {

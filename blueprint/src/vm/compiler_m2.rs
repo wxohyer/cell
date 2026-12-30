@@ -54,7 +54,7 @@ impl<'a> ChunkCompiler<'a> {
             FlowControl::DoOnce => vec![enqueue("completed")],
             FlowControl::FlipFlop => vec![enqueue("a"), enqueue("b")],
             FlowControl::MultiGate { outputs } => outputs.iter().map(|r| enqueue(r)).collect(),
-            _ => return Err(Bail::Fallback),
+            _ => return Err(Bail::unsupported("compiler_m2")),
         };
 
         let out_reg = match flow {
@@ -71,7 +71,7 @@ impl<'a> ChunkCompiler<'a> {
 
         let flow_state_slot = self.flow_state_slots[&node.id];
         let effect_slot = self.effect_slots[&node.id];
-        let desc_idx = u16::try_from(self.stateful_flows.len()).map_err(|_| Bail::Fallback)?;
+        let desc_idx = u16::try_from(self.stateful_flows.len()).map_err(|_| Bail::overflow("m2_table_u16"))?;
         self.stateful_flows.push(StatefulFlowDesc {
             node_id: node.id.clone(),
             flow: flow.clone(),
@@ -115,7 +115,7 @@ impl<'a> ChunkCompiler<'a> {
             }
             target
         });
-        let desc_idx = u16::try_from(self.delays.len()).map_err(|_| Bail::Fallback)?;
+        let desc_idx = u16::try_from(self.delays.len()).map_err(|_| Bail::overflow("m2_table_u16"))?;
         self.delays.push(DelayDesc {
             node_id: node.id.clone(),
             effect_slot: self.effect_slots[&node.id],
@@ -186,7 +186,7 @@ impl<'a> ChunkCompiler<'a> {
             .get(&(node.id.clone(), "direction".into()))
             .map(|(r, _)| *r);
 
-        let desc_idx = u16::try_from(self.timelines.len()).map_err(|_| Bail::Fallback)?;
+        let desc_idx = u16::try_from(self.timelines.len()).map_err(|_| Bail::overflow("m2_table_u16"))?;
         self.timelines.push(TimelineDesc {
             node_id: node.id.clone(),
             def: def.clone(),
@@ -258,7 +258,7 @@ impl<'a> ChunkCompiler<'a> {
         }
 
         let effect_slot = self.effect_slots.get(&node.id).copied().unwrap_or(u16::MAX);
-        let desc_idx = u16::try_from(self.host_ops.len()).map_err(|_| Bail::Fallback)?;
+        let desc_idx = u16::try_from(self.host_ops.len()).map_err(|_| Bail::overflow("m2_table_u16"))?;
         self.host_ops.push(HostOpDesc {
             node_id: node.id.clone(),
             operation,
@@ -359,7 +359,7 @@ impl<'a> ChunkCompiler<'a> {
                     self.demand_regions.push(DemandRegion { start_pc, end_pc });
                 }
 
-                let desc_idx = u16::try_from(self.events.len()).map_err(|_| Bail::Fallback)?;
+                let desc_idx = u16::try_from(self.events.len()).map_err(|_| Bail::overflow("m2_table_u16"))?;
                 self.events.push(EventDesc {
                     node_id: node.id.clone(),
                     event: *event,
@@ -395,7 +395,7 @@ impl<'a> ChunkCompiler<'a> {
                     compiled_outputs.push((pin.clone(), dst, ty.clone()));
                 }
                 let completed_target = enqueue("completed");
-                let desc_idx = u16::try_from(self.events.len()).map_err(|_| Bail::Fallback)?;
+                let desc_idx = u16::try_from(self.events.len()).map_err(|_| Bail::overflow("m2_table_u16"))?;
                 self.events.push(EventDesc {
                     node_id: node.id.clone(),
                     event: *event,
@@ -412,7 +412,7 @@ impl<'a> ChunkCompiler<'a> {
                 self.emit(Instr::ab(Opcode::WaitEvent, desc_idx, 0));
                 self.record_debug_point(&node.id, crate::DebugPhase::AfterEffect, slot)?;
             }
-            _ => return Err(Bail::Fallback),
+            _ => return Err(Bail::unsupported("compiler_m2")),
         }
         Ok(())
     }
@@ -434,12 +434,12 @@ impl<'a> ChunkCompiler<'a> {
         let mut state_dep = false;
 
         let callee_key = crate::EntryKey::Task(export);
-        let callee_chunk = *self.entry_index.get(&callee_key).ok_or(Bail::Fallback)?;
+        let callee_chunk = *self.entry_index.get(&callee_key).ok_or(Bail::unsupported("compiler_m2"))?;
         let callee_entry = self
             .program
             .entries
             .get(&callee_key)
-            .ok_or(Bail::Fallback)?;
+            .ok_or(Bail::unsupported("compiler_m2"))?;
 
         let mut arg_regs = Vec::with_capacity(callee_entry.inputs.len());
         let mut arg_types = Vec::with_capacity(callee_entry.inputs.len());
@@ -480,7 +480,7 @@ impl<'a> ChunkCompiler<'a> {
             self.demand_regions.push(DemandRegion { start_pc, end_pc });
         }
 
-        let desc_idx = u16::try_from(self.fn_calls.len()).map_err(|_| Bail::Fallback)?;
+        let desc_idx = u16::try_from(self.fn_calls.len()).map_err(|_| Bail::overflow("m2_table_u16"))?;
         self.fn_calls.push(FnCallDesc {
             callee_chunk,
             pure_call: false,
@@ -603,7 +603,7 @@ impl<'a> ChunkCompiler<'a> {
                     key_reg,
                 }
             }
-            _ => return Err(Bail::Fallback),
+            _ => return Err(Bail::unsupported("compiler_m2")),
         };
 
         // 计入所有已连接数据引脚（含上游 Effect 输出读取），保持与逻辑节点一致的步数权重。
@@ -619,7 +619,7 @@ impl<'a> ChunkCompiler<'a> {
             .effect_out_regs
             .get(&(node.id.clone(), "out".into()))
             .map(|(r, _)| *r);
-        let desc_idx = u16::try_from(self.messages.len()).map_err(|_| Bail::Fallback)?;
+        let desc_idx = u16::try_from(self.messages.len()).map_err(|_| Bail::overflow("m2_table_u16"))?;
         self.messages.push(MessageDesc {
             node_id: node.id.clone(),
             kind,
@@ -834,10 +834,10 @@ impl<'a> ChunkCompiler<'a> {
                     ValueType::Bool,
                 )
             }
-            _ => return Err(Bail::Fallback),
+            _ => return Err(Bail::unsupported("compiler_m2")),
         };
 
-        let desc_idx = u16::try_from(self.collections.len()).map_err(|_| Bail::Fallback)?;
+        let desc_idx = u16::try_from(self.collections.len()).map_err(|_| Bail::overflow("m2_table_u16"))?;
         self.collections.push(CollectionDesc {
             node_id: node.id.clone(),
             kind,
@@ -859,7 +859,7 @@ impl<'a> ChunkCompiler<'a> {
         if matches!(body, crate::EntryKey::Task(_)) {
             self.emit(Instr::new(Opcode::CheckSyncAsync, 0, 0, 0, 0));
         }
-        let body_chunk = *self.entry_index.get(&body).ok_or(Bail::Fallback)?;
+        let body_chunk = *self.entry_index.get(&body).ok_or(Bail::unsupported("compiler_m2"))?;
         let (arr_reg, _) =
             self.emit_effect_input(node, "array", &ValueType::Typed(ty.clone()), 1)?;
         let completed_target = node.execution_outputs.get("completed").map(|target_node| {
@@ -874,7 +874,7 @@ impl<'a> ChunkCompiler<'a> {
             .effect_out_regs
             .get(&(node.id.clone(), "count".into()))
             .map(|(r, _)| *r);
-        let desc_idx = u16::try_from(self.for_eaches.len()).map_err(|_| Bail::Fallback)?;
+        let desc_idx = u16::try_from(self.for_eaches.len()).map_err(|_| Bail::overflow("m2_table_u16"))?;
         self.for_eaches.push(ForEachDesc {
             node_id: node.id.clone(),
             ty: ty.clone(),
@@ -943,7 +943,7 @@ impl<'a> ChunkCompiler<'a> {
                 if state_dep && end_pc > start_pc {
                     self.demand_regions.push(DemandRegion { start_pc, end_pc });
                 }
-                let desc_idx = u16::try_from(self.public_subs.len()).map_err(|_| Bail::Fallback)?;
+                let desc_idx = u16::try_from(self.public_subs.len()).map_err(|_| Bail::overflow("m2_table_u16"))?;
                 self.public_subs.push(PublicSubDesc {
                     node_id: node.id.clone(),
                     import: *import,
@@ -1006,7 +1006,7 @@ impl<'a> ChunkCompiler<'a> {
                 }
                 let completed_target = enqueue("completed");
                 let desc_idx =
-                    u16::try_from(self.public_calls.len()).map_err(|_| Bail::Fallback)?;
+                    u16::try_from(self.public_calls.len()).map_err(|_| Bail::overflow("m2_table_u16"))?;
                 self.public_calls.push(PublicCallDesc {
                     node_id: node.id.clone(),
                     import: *import,
@@ -1023,7 +1023,7 @@ impl<'a> ChunkCompiler<'a> {
                 self.emit(Instr::ab(Opcode::PublicCall, desc_idx, 0));
                 self.record_debug_point(&node.id, crate::DebugPhase::AfterEffect, slot)?;
             }
-            _ => return Err(Bail::Fallback),
+            _ => return Err(Bail::unsupported("compiler_m2")),
         }
         Ok(())
     }
@@ -1098,7 +1098,7 @@ impl<'a> ChunkCompiler<'a> {
         }
 
         let effect_slot = self.effect_slots.get(&node.id).copied().unwrap_or(u16::MAX);
-        let desc_idx = u16::try_from(self.lib_calls.len()).map_err(|_| Bail::Fallback)?;
+        let desc_idx = u16::try_from(self.lib_calls.len()).map_err(|_| Bail::overflow("m2_table_u16"))?;
         self.lib_calls.push(LibraryCallDesc {
             node_id: node.id.clone(),
             call: call.clone(),
@@ -1180,7 +1180,7 @@ impl<'a> ChunkCompiler<'a> {
                 return Ok(false);
             }
         }
-        let ret_count = u16::try_from(implicit_regs.len()).map_err(|_| Bail::Fallback)?;
+        let ret_count = u16::try_from(implicit_regs.len()).map_err(|_| Bail::overflow("m2_table_u16"))?;
         let ret_base = self.alloc_temp_block(ret_count)?;
         for (i, reg) in implicit_regs.into_iter().enumerate() {
             self.emit(Instr::ab(Opcode::Move, ret_base + i as u16, reg));

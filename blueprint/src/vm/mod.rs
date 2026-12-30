@@ -17,7 +17,8 @@ pub(crate) mod opcode;
 pub(crate) mod value;
 
 pub(crate) use chunk::{BytecodeModule, estimate_bytecode_preflight_bytes};
-pub(crate) use compiler::compile_program;
+pub(crate) use compiler::{CompileOutcome, compile_program};
+pub use compiler::BytecodeFallbackReason;
 pub(crate) use exec_fast::FastVm;
 pub(crate) use opcode::{Instr, Opcode};
 pub(crate) use value::{VmHeapVal, VmVal};

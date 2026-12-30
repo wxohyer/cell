@@ -2799,3 +2799,935 @@ fn fast_vm_set_var_inline_scalar_does_not_charge_heap_budget() {
         InvocationState::Completed(BTreeMap::from([(out_port, Value::Int(199))]))
     );
 }
+
+#[test]
+fn effect_bitset_grows_beyond_64_and_128_slots_without_dropping_writes() {
+    let mut bs = crate::vm::chunk::EffectBitset::with_capacity(64);
+    assert!(!bs.is_ready(0));
+    assert!(!bs.is_ready(64));
+    assert!(!bs.is_ready(130));
+    bs.mark_ready(0);
+    bs.mark_ready(63);
+    bs.mark_ready(64);
+    bs.mark_ready(130);
+    assert!(bs.is_ready(0));
+    assert!(bs.is_ready(63));
+    assert!(bs.is_ready(64));
+    assert!(bs.is_ready(130));
+    bs.unmark_ready(64);
+    assert!(!bs.is_ready(64));
+    assert!(bs.is_ready(130));
+    bs.clear();
+    assert!(!bs.is_ready(0));
+    assert!(!bs.is_ready(130));
+}
+
+#[test]
+fn compile_program_reports_structured_fallback_reasons() {
+    let mut ids = SystemIdGenerator;
+    let owner = diff_owner();
+
+    // 1. EmptyEntries
+    let empty_prog = CompiledProgram::new(owner);
+    let empty_prep = PreparedProgram::prepare(Arc::new(empty_prog)).unwrap();
+    assert!(empty_prep.bytecode().is_none());
+    assert_eq!(
+        empty_prep.bytecode_fallback_reason(),
+        Some(&crate::BytecodeFallbackReason::EmptyEntries)
+    );
+
+    // 2. PureDataEntry
+    let mut pure_prog = CompiledProgram::new(owner);
+    let gid: GraphId = ids.generate();
+    let export = ids.generate();
+    let mut g = Graph::new();
+    g.add_node(Node::new("c1", NodeKind::Const { value: Value::Int(1) }));
+    pure_prog.graphs.insert(gid, Arc::new(g));
+    let entry = EntryKey::Function(export);
+    pure_prog.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: gid,
+            node: "c1".into(),
+            inputs: vec![],
+            outputs: vec![],
+        },
+    );
+    let pure_prep = PreparedProgram::prepare(Arc::new(pure_prog)).unwrap();
+    assert!(pure_prep.bytecode().is_none());
+    assert_eq!(
+        pure_prep.bytecode_fallback_reason(),
+        Some(&crate::BytecodeFallbackReason::PureDataEntry {
+            entry,
+            node: "c1".into(),
+        })
+    );
+
+    // 3. UnsupportedNodeKind (legacy NodeKind::Loop)
+    let mut legacy_prog = CompiledProgram::new(owner);
+    let gid2: GraphId = ids.generate();
+    let export2 = ids.generate();
+    let mut g2 = Graph::new();
+    g2.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g2.add_node(Node::new("legacy_loop", NodeKind::Loop));
+    legacy_prog.graphs.insert(gid2, Arc::new(g2));
+    legacy_prog.entries.insert(
+        EntryKey::Function(export2),
+        CompiledEntry {
+            graph: gid2,
+            node: "begin".into(),
+            inputs: vec![],
+            outputs: vec![],
+        },
+    );
+    let legacy_prep = PreparedProgram::prepare(Arc::new(legacy_prog)).unwrap();
+    assert!(legacy_prep.bytecode().is_none());
+    assert_eq!(
+        legacy_prep.bytecode_fallback_reason(),
+        Some(&crate::BytecodeFallbackReason::UnsupportedNodeKind {
+            node_id: "legacy_loop".into(),
+            kind: "Loop",
+        })
+    );
+
+    // 4. u16 slot overflow fallback via direct compile_program
+    let mut big_prog = CompiledProgram::new(owner);
+    let gid3: GraphId = ids.generate();
+    let export3 = ids.generate();
+    let mut g3 = Graph::new();
+    g3.add_node(Node::new("begin", NodeKind::BeginPlay));
+    let mut locals = BTreeMap::new();
+    for i in 0..=u16::MAX as usize {
+        let lid: LocalVariableId = ids.generate();
+        locals.insert(
+            lid,
+            crate::CompiledLocalVariable {
+                id: lid,
+                name: format!("l{i}"),
+                data_type: ValueType::Int,
+                default: Value::Int(0),
+            },
+        );
+    }
+    big_prog.graphs.insert(gid3, Arc::new(g3));
+    big_prog.locals.insert(gid3, locals);
+    big_prog.entries.insert(
+        EntryKey::Function(export3),
+        CompiledEntry {
+            graph: gid3,
+            node: "begin".into(),
+            inputs: vec![],
+            outputs: vec![],
+        },
+    );
+    match crate::vm::compile_program(&big_prog).unwrap() {
+        crate::vm::CompileOutcome::Fallback(crate::BytecodeFallbackReason::SlotOrTableOverflow(
+            what,
+        )) => {
+            assert_eq!(what, "register");
+        }
+        other => panic!("expected SlotOrTableOverflow(\"register\"), got {other:?}"),
+    }
+}
+
+#[test]
+fn diff_m2_timeline_reverse_loop_set_new_time_slice_preemption() {
+    use blueprint_definition::{
+        TimelineDefinition, TimelineFloatKey, TimelineTrack, TimelineTrackKind,
+    };
+
+    let mut ids = SystemIdGenerator;
+    let owner = diff_owner();
+    let mut program = CompiledProgram::new(owner);
+    let gid: GraphId = ids.generate();
+    let export = ids.generate();
+    let var_updates: VariableId = ids.generate();
+    let out_port: PortId = ids.generate();
+
+    let def = Arc::new(TimelineDefinition {
+        length: 0.05,
+        use_last_keyframe: false,
+        auto_play: false,
+        looping: true,
+        ignore_time_dilation: false,
+        tracks: vec![TimelineTrack {
+            id: "alpha".into(),
+            name: "alpha".into(),
+            kind: TimelineTrackKind::Float {
+                keys: vec![
+                    TimelineFloatKey::linear(0.0, 0.0),
+                    TimelineFloatKey::linear(0.05, 10.0),
+                ],
+            },
+        }],
+    });
+
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g.add_node(Node::new(
+        "seq",
+        NodeKind::FlowControl(FlowControl::Sequence {
+            outputs: vec!["out_0".into(), "out_1".into()],
+        }),
+    ));
+    g.add_node(Node::new("c_time", NodeKind::Const { value: Value::Float(0.03) }));
+    g.add_node(Node::new("tl", NodeKind::Timeline(def)));
+    g.add_node(Node::new("get_u", NodeKind::GetVariable { variable: var_updates, ty: ValueType::Int }));
+    g.add_node(Node::new("c1", NodeKind::Const { value: Value::Int(1) }));
+    g.add_node(Node::new("inc", NodeKind::Add));
+    g.add_node(Node::new("set_u", NodeKind::SetVariable { variable: var_updates, ty: ValueType::Int }));
+    g.add_node(Node::new("c3", NodeKind::Const { value: Value::Int(3) }));
+    g.add_node(Node::new("ge3", NodeKind::Equal));
+    g.add_node(Node::new("branch_stop", NodeKind::Branch));
+    g.add_node(Node::new("get_final", NodeKind::GetVariable { variable: var_updates, ty: ValueType::Int }));
+    g.add_node(Node::new(
+        "ret",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(out_port.to_string(), ValueType::Int)]),
+        },
+    ));
+
+    g.connect("c_time", "out", "tl", "new_time").unwrap();
+    g.connect("get_u", "out", "inc", "lhs").unwrap();
+    g.connect("c1", "out", "inc", "rhs").unwrap();
+    g.connect("inc", "sum", "set_u", "value").unwrap();
+    g.connect("set_u", "out", "ge3", "lhs").unwrap();
+    g.connect("c3", "out", "ge3", "rhs").unwrap();
+    g.connect("ge3", "out", "branch_stop", "condition").unwrap();
+    g.connect("get_final", "out", "ret", &out_port.to_string()).unwrap();
+
+    // 先 SetNewTime(0.03)，再 Reverse（配合 looping: true），更新 3 次后 Stop 并 Return
+    g.connect_execution("begin", "then", "seq").unwrap();
+    g.connect_execution_pin("seq", "out_0", "tl", "set_new_time").unwrap();
+    g.connect_execution_pin("seq", "out_1", "tl", "reverse").unwrap();
+    g.connect_execution("tl", "update", "set_u").unwrap();
+    g.connect_execution("set_u", "then", "branch_stop").unwrap();
+    g.add_node(Node::new(
+        "seq_stop",
+        NodeKind::FlowControl(FlowControl::Sequence {
+            outputs: vec!["out_0".into(), "out_1".into()],
+        }),
+    ));
+    g.connect_execution("branch_stop", "true", "seq_stop").unwrap();
+    g.connect_execution_pin("seq_stop", "out_0", "tl", "stop").unwrap();
+    g.connect_execution("seq_stop", "out_1", "ret").unwrap();
+
+    let entry = EntryKey::Task(export);
+    program.graphs.insert(gid, Arc::new(g));
+    program.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: gid,
+            node: "begin".into(),
+            inputs: vec![],
+            outputs: vec![EntryPort {
+                id: out_port,
+                name: "out".into(),
+                ty: ValueType::Int,
+            }],
+        },
+    );
+
+    let prepared = PreparedProgram::prepare(Arc::new(program)).unwrap();
+    assert!(prepared.bytecode().is_some());
+
+    // 极小步长分片抢占（slice=1）对拍 FastVm vs Legacy
+    let mut fast_host = DiffHost::default();
+    fast_host.vars.insert(var_updates, Value::Int(0));
+    let mut legacy_host = fast_host.clone();
+
+    let mut fast = ProgramInvocation::new_prepared(
+        prepared.clone(),
+        entry,
+        diff_scope(),
+        BTreeMap::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    let mut legacy = ProgramInvocation::new_prepared_legacy(
+        prepared.clone(),
+        entry,
+        diff_scope(),
+        BTreeMap::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+
+    let run_to_end = |inv: &mut ProgramInvocation, host: &mut DiffHost| -> InvocationState {
+        for _ in 0..5000 {
+            let sr = inv.step(host, 1);
+            match sr.state {
+                InvocationState::Yielded => continue,
+                InvocationState::Suspended(crate::Suspension::Delay(_)) => {
+                    inv.resume(ResumePayload::DelayElapsed).unwrap();
+                }
+                other => return other,
+            }
+        }
+        panic!("timeline did not finish in 5000 1-step slices");
+    };
+
+    let fast_st = run_to_end(&mut fast, &mut fast_host);
+    let legacy_st = run_to_end(&mut legacy, &mut legacy_host);
+    assert_eq!(fast_st, legacy_st);
+    assert_eq!(fast_host.vars.get(&var_updates), legacy_host.vars.get(&var_updates));
+}
+
+#[test]
+fn diff_m2_host_state_epoch_rollback_mid_demand() {
+    let mut ids = SystemIdGenerator;
+    let owner = diff_owner();
+    let mut program = CompiledProgram::new(owner);
+    let gid: GraphId = ids.generate();
+    let export = ids.generate();
+    let var_x: VariableId = ids.generate();
+    let out_port: PortId = ids.generate();
+
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g.add_node(Node::new("get_x1", NodeKind::GetVariable { variable: var_x, ty: ValueType::Int }));
+    g.add_node(Node::new("get_x2", NodeKind::GetVariable { variable: var_x, ty: ValueType::Int }));
+    g.add_node(Node::new("add1", NodeKind::Add));
+    g.add_node(Node::new("c10", NodeKind::Const { value: Value::Int(10) }));
+    g.add_node(Node::new("add2", NodeKind::Add));
+    g.add_node(Node::new(
+        "ret",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(out_port.to_string(), ValueType::Int)]),
+        },
+    ));
+    g.connect("get_x1", "out", "add1", "lhs").unwrap();
+    g.connect("get_x2", "out", "add1", "rhs").unwrap();
+    g.connect("add1", "sum", "add2", "lhs").unwrap();
+    g.connect("c10", "out", "add2", "rhs").unwrap();
+    g.connect("add2", "sum", "ret", &out_port.to_string()).unwrap();
+    g.connect_execution("begin", "then", "ret").unwrap();
+
+    let entry = EntryKey::Function(export);
+    program.graphs.insert(gid, Arc::new(g));
+    program.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: gid,
+            node: "begin".into(),
+            inputs: vec![],
+            outputs: vec![EntryPort {
+                id: out_port,
+                name: "out".into(),
+                ty: ValueType::Int,
+            }],
+        },
+    );
+
+    let prepared = PreparedProgram::prepare(Arc::new(program)).unwrap();
+    assert!(prepared.bytecode().is_some());
+
+    // 在第 1 个 1-step 切片后外部修改 var_x 并递增 epoch，验证双引擎均回滚重算并得到 2*50+10 = 110。
+    let run_with_epoch_bump = |use_legacy: bool| -> InvocationState {
+        let mut host = DiffHost::default();
+        host.vars.insert(var_x, Value::Int(5));
+        let mut inv = if use_legacy {
+            ProgramInvocation::new_prepared_legacy(
+                prepared.clone(),
+                entry,
+                diff_scope(),
+                BTreeMap::new(),
+                ExecutionLimits::default(),
+            )
+            .unwrap()
+        } else {
+            ProgramInvocation::new_prepared(
+                prepared.clone(),
+                entry,
+                diff_scope(),
+                BTreeMap::new(),
+                ExecutionLimits::default(),
+            )
+            .unwrap()
+        };
+        let mut bumped = false;
+        for _ in 0..200 {
+            let sr = inv.step(&mut host, 1);
+            if !bumped && sr.state == InvocationState::Yielded {
+                host.vars.insert(var_x, Value::Int(50));
+                host.epoch += 1;
+                bumped = true;
+                continue;
+            }
+            if sr.state != InvocationState::Yielded {
+                return sr.state;
+            }
+        }
+        panic!("did not finish");
+    };
+
+    let fast_st = run_with_epoch_bump(false);
+    let legacy_st = run_with_epoch_bump(true);
+    assert_eq!(fast_st, legacy_st);
+    assert_eq!(
+        fast_st,
+        InvocationState::Completed(BTreeMap::from([(out_port, Value::Int(110))]))
+    );
+}
+
+#[test]
+fn diff_m2_public_call_get_prop_and_subscribe_boundary() {
+    use blueprint_definition::{
+        EventId, ImportId, InterfaceKind, PinType, PortDeclaration, PublicInterfaceSignature,
+        QualifiedInterface,
+    };
+    use crate::{
+        CompiledInterfaceImport, HostOperation, HostOperationSpec, HostTaskHandle, HostValues,
+        InvocationScope, NamedValues, RuntimeHandle, Suspension,
+    };
+
+    #[derive(Clone, Default)]
+    struct PublicBoundaryHost {
+        prop_value: i64,
+        subscribed: Vec<(ImportId, EventId)>,
+        next_task: u64,
+        last_call_arg: Option<i64>,
+    }
+
+    impl Host for PublicBoundaryHost {
+        fn variable_get(&mut self, _: &InvocationScope, _: VariableId) -> Result<Value, String> {
+            Err("unused".into())
+        }
+        fn variable_set(&mut self, _: &InvocationScope, _: VariableId, _: Value) -> Result<(), String> {
+            Err("unused".into())
+        }
+        fn self_value(&mut self, scope: &InvocationScope) -> Result<Value, String> {
+            Ok(Value::Handle(RuntimeHandle::Instance(scope.instance)))
+        }
+        fn operation_spec(&self, _: HostOperation) -> Option<HostOperationSpec> {
+            None
+        }
+        fn state_epoch(&self, _: &InvocationScope) -> u64 {
+            0
+        }
+        fn query(&mut self, _: &InvocationScope, _: &EffectCallId, _: HostOperation, _: HostValues) -> Result<HostValues, String> {
+            Err("unused".into())
+        }
+        fn command(&mut self, _: &InvocationScope, _: &EffectCallId, _: HostOperation, _: HostValues) -> Result<HostValues, String> {
+            Err("unused".into())
+        }
+        fn begin_task(&mut self, _: &InvocationScope, _: &EffectCallId, _: HostOperation, _: HostValues) -> Result<HostTaskHandle, String> {
+            Err("unused".into())
+        }
+        fn get_public_property(
+            &mut self,
+            _scope: &InvocationScope,
+            _call: &EffectCallId,
+            _import: ImportId,
+            _target: RuntimeHandle,
+        ) -> Result<Value, String> {
+            Ok(Value::Int(self.prop_value))
+        }
+        fn subscribe_public_signal(
+            &mut self,
+            _scope: &InvocationScope,
+            _call: &EffectCallId,
+            import: ImportId,
+            _target: RuntimeHandle,
+            event: EventId,
+        ) -> Result<(), String> {
+            self.subscribed.push((import, event));
+            Ok(())
+        }
+        fn public_call_is_synchronous(
+            &self,
+            _scope: &InvocationScope,
+            _import: ImportId,
+            _target: RuntimeHandle,
+        ) -> Result<bool, String> {
+            Ok(false)
+        }
+        fn begin_public_call(
+            &mut self,
+            scope: &InvocationScope,
+            _call: &EffectCallId,
+            _import: ImportId,
+            _target: RuntimeHandle,
+            arguments: NamedValues,
+        ) -> Result<HostTaskHandle, String> {
+            self.last_call_arg = arguments.values().next().and_then(Value::as_i64);
+            self.next_task += 1;
+            Ok(HostTaskHandle {
+                instance: scope.instance,
+                task: SystemIdGenerator.generate(),
+                generation: 1,
+            })
+        }
+    }
+
+    let mut ids = SystemIdGenerator;
+    let owner = diff_owner();
+    let mut program = CompiledProgram::new(owner);
+    let gid: GraphId = ids.generate();
+    let export = ids.generate();
+    let out_port: PortId = ids.generate();
+    let prop_port: PortId = ids.generate();
+    let call_in_port: PortId = ids.generate();
+    let call_out_port: PortId = ids.generate();
+    let ev_id: EventId = ids.generate();
+    let import_prop: ImportId = ids.generate();
+    let import_sig: ImportId = ids.generate();
+    let import_call: ImportId = ids.generate();
+    use cell_id::IdGenerator;
+    let mut seq_ids = cell_id::SequenceIdGenerator::new(880_000);
+    let resource = crate::FrozenResourceRef {
+        project: owner.project,
+        resource: owner.resource,
+        kind: crate::ResourceKind::Scene,
+        version: crate::ResourceVersion::Published {
+            revision: seq_ids.next_raw(),
+        },
+    };
+
+    let make_import = |ids: &mut SystemIdGenerator,
+                       kind: InterfaceKind,
+                       inputs: Vec<PortDeclaration>,
+                       outputs: Vec<PortDeclaration>| {
+        CompiledInterfaceImport {
+            resource,
+            signature: PublicInterfaceSignature {
+                declaration_source: None,
+                required_types: vec![],
+                required_import_types: vec![],
+                required_library_types: vec![],
+                qualified: QualifiedInterface {
+                    project: owner.project,
+                    owner_asset: owner.resource,
+                    definition: owner.definition,
+                    export: ids.generate(),
+                },
+                kind,
+                inputs,
+                outputs,
+            },
+        }
+    };
+
+    program.imports.insert(
+        import_prop,
+        make_import(
+            &mut ids,
+            InterfaceKind::Property,
+            vec![],
+            vec![PortDeclaration {
+                id: prop_port,
+                name: "val".into(),
+                data_type: PinType::Integer,
+            }],
+        ),
+    );
+    program.event_schemas.insert(ev_id, vec![]);
+    program.imports.insert(
+        import_sig,
+        make_import(&mut ids, InterfaceKind::Event, vec![], vec![]),
+    );
+    program.imports.insert(
+        import_call,
+        make_import(
+            &mut ids,
+            InterfaceKind::Task,
+            vec![PortDeclaration {
+                id: call_in_port,
+                name: "in".into(),
+                data_type: PinType::Integer,
+            }],
+            vec![PortDeclaration {
+                id: call_out_port,
+                name: "out".into(),
+                data_type: PinType::Integer,
+            }],
+        ),
+    );
+
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g.add_node(Node::new("self_n", NodeKind::SelfValue));
+    g.add_node(Node::new(
+        "gprop",
+        NodeKind::GetPublicProperty {
+            import: import_prop,
+            port: prop_port,
+            ty: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new(
+        "sub",
+        NodeKind::SubscribePublicSignal {
+            import: import_sig,
+            event: ev_id,
+        },
+    ));
+    g.add_node(Node::new(
+        "pcall",
+        NodeKind::PublicCall {
+            import: import_call,
+            inputs: BTreeMap::from([
+                ("target".into(), ValueType::Handle),
+                (call_in_port.to_string(), ValueType::Int),
+            ]),
+            outputs: BTreeMap::from([(call_out_port.to_string(), ValueType::Int)]),
+        },
+    ));
+    g.add_node(Node::new("add", NodeKind::Add));
+    g.add_node(Node::new(
+        "ret",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(out_port.to_string(), ValueType::Int)]),
+        },
+    ));
+
+    g.connect("self_n", "out", "gprop", "target").unwrap();
+    g.connect("self_n", "out", "sub", "target").unwrap();
+    g.connect("self_n", "out", "pcall", "target").unwrap();
+    g.connect(
+        "gprop",
+        &prop_port.to_string(),
+        "pcall",
+        &call_in_port.to_string(),
+    )
+    .unwrap();
+    g.connect("gprop", &prop_port.to_string(), "add", "lhs")
+        .unwrap();
+    g.connect("pcall", &call_out_port.to_string(), "add", "rhs")
+        .unwrap();
+    g.connect("add", "sum", "ret", &out_port.to_string())
+        .unwrap();
+
+    g.connect_execution("begin", "then", "sub").unwrap();
+    g.connect_execution("sub", "then", "pcall").unwrap();
+    g.connect_execution("pcall", "completed", "ret").unwrap();
+
+    let entry = EntryKey::Task(export);
+    program.graphs.insert(gid, Arc::new(g));
+    program.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: gid,
+            node: "begin".into(),
+            inputs: vec![],
+            outputs: vec![EntryPort {
+                id: out_port,
+                name: "out".into(),
+                ty: ValueType::Int,
+            }],
+        },
+    );
+
+    let prepared = PreparedProgram::prepare(Arc::new(program)).unwrap();
+    assert!(prepared.bytecode().is_some());
+
+    for slice in [1u32, 3, 64] {
+        let mut f_host = PublicBoundaryHost {
+            prop_value: 7,
+            subscribed: Vec::new(),
+            next_task: 0,
+            last_call_arg: None,
+        };
+        let mut l_host = f_host.clone();
+        let mut f_inv = ProgramInvocation::new_prepared(
+            prepared.clone(),
+            entry,
+            diff_scope(),
+            BTreeMap::new(),
+            ExecutionLimits::default(),
+        )
+        .unwrap();
+        let mut l_inv = ProgramInvocation::new_prepared_legacy(
+            prepared.clone(),
+            entry,
+            diff_scope(),
+            BTreeMap::new(),
+            ExecutionLimits::default(),
+        )
+        .unwrap();
+        let drive = |inv: &mut ProgramInvocation, host: &mut PublicBoundaryHost| {
+            for _ in 0..500 {
+                let sr = inv.step(host, slice);
+                match sr.state {
+                    InvocationState::Yielded => continue,
+                    InvocationState::Suspended(Suspension::HostTask { ticket }) => {
+                        let arg = host.last_call_arg.unwrap_or(0);
+                        inv.resume(ResumePayload::HostTask {
+                            ticket,
+                            result: Ok(BTreeMap::from([(call_out_port.to_string(), Value::Int(arg * 3))])),
+                        })
+                        .unwrap();
+                    }
+                    other => return other,
+                }
+            }
+            panic!("public call boundary did not terminate");
+        };
+        let f_st = drive(&mut f_inv, &mut f_host);
+        let l_st = drive(&mut l_inv, &mut l_host);
+        assert_eq!(f_st, l_st);
+        assert_eq!(
+            f_st,
+            InvocationState::Completed(BTreeMap::from([(out_port, Value::Int(28))]))
+        );
+        assert_eq!(f_host.subscribed, vec![(import_sig, ev_id)]);
+        assert_eq!(f_host.subscribed, l_host.subscribed);
+    }
+}
+
+#[test]
+fn diff_m2_library_call_error_path_recovery() {
+    use blueprint_definition::function_library::{
+        CallableDeterminism, CallableEffect, CallableErrorSpec, CallableIdentity, CallableKind,
+        CallablePortSpec, CallableSpec, CallableStateModel, ExactCallableRef,
+        FUNCTION_LIBRARY_SCHEMA_ID, ImplementationRef, LibrarySpec, LibraryTarget, QueryEpoch,
+        ScalarConstraints, ScalarType,
+    };
+    use blueprint_definition::LibraryErrorMode;
+    use cell_id::IdGenerator;
+    use crate::{
+        CompiledLibraryCall, HostOperation, HostOperationSpec, HostTaskHandle, HostValues,
+        InvocationScope, LibraryCallError, LibraryCallErrorKind, NamedValues, RuntimeHandle,
+        Suspension,
+    };
+
+    #[derive(Clone)]
+    struct LibErrHost {
+        mode: i64, // 0 = ok, 1 = business error (recoverable), 2 = protocol error (fault)
+    }
+
+    impl Host for LibErrHost {
+        fn variable_get(&mut self, _: &InvocationScope, _: VariableId) -> Result<Value, String> {
+            Err("unused".into())
+        }
+        fn variable_set(&mut self, _: &InvocationScope, _: VariableId, _: Value) -> Result<(), String> {
+            Err("unused".into())
+        }
+        fn self_value(&mut self, scope: &InvocationScope) -> Result<Value, String> {
+            Ok(Value::Handle(RuntimeHandle::Instance(scope.instance)))
+        }
+        fn operation_spec(&self, _: HostOperation) -> Option<HostOperationSpec> {
+            None
+        }
+        fn state_epoch(&self, _: &InvocationScope) -> u64 {
+            0
+        }
+        fn query(&mut self, _: &InvocationScope, _: &EffectCallId, _: HostOperation, _: HostValues) -> Result<HostValues, String> {
+            Err("unused".into())
+        }
+        fn command(&mut self, _: &InvocationScope, _: &EffectCallId, _: HostOperation, _: HostValues) -> Result<HostValues, String> {
+            Err("unused".into())
+        }
+        fn begin_task(&mut self, _: &InvocationScope, _: &EffectCallId, _: HostOperation, _: HostValues) -> Result<HostTaskHandle, String> {
+            Err("unused".into())
+        }
+        fn begin_library_task(
+            &mut self,
+            scope: &InvocationScope,
+            _call: &EffectCallId,
+            _binding: &CompiledLibraryCall,
+            _arguments: NamedValues,
+        ) -> Result<HostTaskHandle, LibraryCallError> {
+            Ok(HostTaskHandle {
+                instance: scope.instance,
+                task: SystemIdGenerator.generate(),
+                generation: 1,
+            })
+        }
+    }
+
+    let mut ids = SystemIdGenerator;
+    let lib = LibrarySpec {
+        types: Default::default(),
+        schema_id: FUNCTION_LIBRARY_SCHEMA_ID.into(),
+        schema_version: 1,
+        id: "diff.recover".into(),
+        namespace: cell_id::SequenceIdGenerator::new(881_000).next_raw(),
+        version: "1.0.0".into(),
+        name: "recover".into(),
+        description: String::new(),
+        functions: vec![CallableSpec {
+            id: "op".into(),
+            version: "1.0.0".into(),
+            name: "op".into(),
+            category: "diff".into(),
+            description: String::new(),
+            effect: CallableEffect::Compute,
+            call_kind: CallableKind::Task,
+            determinism: CallableDeterminism::InputDeterministic,
+            query_epoch: QueryEpoch::None,
+            state_model: CallableStateModel::Invocation,
+            host_context: None,
+            inputs: vec![CallablePortSpec {
+                key: "x".into(),
+                name: "x".into(),
+                value_type: ScalarType::Integer,
+                default: None,
+                constraints: ScalarConstraints::None,
+            }],
+            parameters: vec![],
+            outputs: vec![CallablePortSpec {
+                key: "y".into(),
+                name: "y".into(),
+                value_type: ScalarType::Integer,
+                default: None,
+                constraints: ScalarConstraints::None,
+            }],
+            capabilities: vec![],
+            errors: vec![CallableErrorSpec {
+                code: "diff.recover.rejected".into(),
+                name: "rejected".into(),
+                description: String::new(),
+                retryable: false,
+            }],
+        }],
+    };
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let reference = ExactCallableRef {
+        identity: CallableIdentity {
+            library: lib.identity(),
+            function_id: "op".into(),
+            contract_version: "1.0.0".into(),
+            contract_digest: digest.clone(),
+        },
+        implementation: ImplementationRef::Builtin {
+            implementation_release: "r1".into(),
+            targets: vec![LibraryTarget::Native],
+        },
+    };
+    let call = Arc::new(
+        CompiledLibraryCall::new(reference, &lib, &digest, Default::default())
+            .unwrap()
+            .with_error_mode(LibraryErrorMode::CaptureBusiness)
+            .unwrap(),
+    );
+
+    let in_pin = call.inputs().keys().next().unwrap().to_string();
+    let out_pin = call.outputs().keys().next().unwrap().to_string();
+    let code_pin = blueprint_definition::library_error_port_id("code")
+        .unwrap()
+        .to_string();
+
+    let owner = diff_owner();
+    let mut program = CompiledProgram::new(owner);
+    let gid: GraphId = ids.generate();
+    let export = ids.generate();
+    let out_port: PortId = ids.generate();
+
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g.add_node(Node::new("c1", NodeKind::Const { value: Value::Int(1) }));
+    program.required_library_calls.push(call.clone());
+    g.add_node(Node::new("lib", NodeKind::LibraryTask { call }));
+    g.add_node(Node::new(
+        "c_ok",
+        NodeKind::Const {
+            value: Value::Text("ok".into()),
+        },
+    ));
+    g.add_node(Node::new(
+        "ret_ok",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(out_port.to_string(), ValueType::Text)]),
+        },
+    ));
+    g.add_node(Node::new(
+        "ret_err",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(out_port.to_string(), ValueType::Text)]),
+        },
+    ));
+    g.connect("c1", "out", "lib", &in_pin).unwrap();
+    g.connect("c_ok", "out", "ret_ok", &out_port.to_string())
+        .unwrap();
+    g.connect("lib", &code_pin, "ret_err", &out_port.to_string())
+        .unwrap();
+    g.connect_execution("begin", "then", "lib").unwrap();
+    g.connect_execution("lib", "completed", "ret_ok").unwrap();
+    g.connect_execution("lib", "failed", "ret_err").unwrap();
+
+    let entry = EntryKey::Task(export);
+    program.graphs.insert(gid, Arc::new(g));
+    program.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: gid,
+            node: "begin".into(),
+            inputs: vec![],
+            outputs: vec![EntryPort {
+                id: out_port,
+                name: "status".into(),
+                ty: ValueType::Text,
+            }],
+        },
+    );
+
+    let prepared = PreparedProgram::prepare(Arc::new(program)).unwrap();
+    assert!(prepared.bytecode().is_some());
+
+    for mode in [0i64, 1, 2] {
+        let mut f_host = LibErrHost { mode };
+        let mut l_host = f_host.clone();
+        let mut f_inv = ProgramInvocation::new_prepared(
+            prepared.clone(),
+            entry,
+            diff_scope(),
+            BTreeMap::new(),
+            ExecutionLimits::default(),
+        )
+        .unwrap();
+        let mut l_inv = ProgramInvocation::new_prepared_legacy(
+            prepared.clone(),
+            entry,
+            diff_scope(),
+            BTreeMap::new(),
+            ExecutionLimits::default(),
+        )
+        .unwrap();
+        let drive = |inv: &mut ProgramInvocation, host: &mut LibErrHost| {
+            for _ in 0..200 {
+                let sr = inv.step(host, 1);
+                match sr.state {
+                    InvocationState::Yielded => continue,
+                    InvocationState::Suspended(Suspension::HostTask { ticket }) => {
+                        let result = match host.mode {
+                            1 => Err(LibraryCallError::new(
+                                LibraryCallErrorKind::Business,
+                                "diff.recover.rejected",
+                                "business rejected",
+                            )),
+                            2 => Err(LibraryCallError::new(
+                                LibraryCallErrorKind::Protocol,
+                                "diff.recover.protocol",
+                                "protocol fault",
+                            )),
+                            _ => Ok(BTreeMap::from([(out_pin.clone(), Value::Int(42))])),
+                        };
+                        if let Err(err) = inv.resume(ResumePayload::LibraryTask { ticket, result }) {
+                            return InvocationState::Faulted(err);
+                        }
+                    }
+                    other => return other,
+                }
+            }
+            panic!("library call did not terminate");
+        };
+        let f_st = drive(&mut f_inv, &mut f_host);
+        let l_st = drive(&mut l_inv, &mut l_host);
+        assert_eq!(f_st, l_st, "mode={mode}");
+        match mode {
+            0 => assert_eq!(
+                f_st,
+                InvocationState::Completed(BTreeMap::from([(out_port, Value::Text("ok".into()))]))
+            ),
+            1 => assert_eq!(
+                f_st,
+                InvocationState::Completed(BTreeMap::from([(
+                    out_port,
+                    Value::Text("diff.recover.rejected".into())
+                )]))
+            ),
+            _ => assert!(matches!(f_st, InvocationState::Faulted(_))),
+        }
+    }
+}

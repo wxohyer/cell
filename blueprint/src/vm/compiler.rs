@@ -81,17 +81,47 @@ impl ExecEntryKind {
     }
 }
 
+/// 字节码编译回退到旧图求值器的结构化原因（便于诊断与可观测性追踪）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BytecodeFallbackReason {
+    /// 程序没有任何入口。
+    EmptyEntries,
+    /// 入口数量超过 `u16::MAX`。
+    EntryCountOverflow(usize),
+    /// 入口引用的图或起始节点缺失。
+    MissingEntryTarget,
+    /// 入口为旧式纯数据图（无执行流输入且非 `BeginPlay`）。
+    PureDataEntry { entry: EntryKey, node: String },
+    /// 包含仅由旧图求值器处理的遗留节点类型。
+    UnsupportedNodeKind { node_id: String, kind: &'static str },
+    /// 寄存器、常量、描述符表或字节码 PC 超出紧凑索引上限。
+    SlotOrTableOverflow(&'static str),
+    /// 其它无法结构化降低的内部回退（附具体原因标签）。
+    UnsupportedStructure(&'static str),
+}
+
+/// 字节码编译结果：成功产出 `BytecodeModule` 或携带结构化回退原因。
+#[derive(Debug)]
+pub(crate) enum CompileOutcome {
+    Compiled(Arc<BytecodeModule>),
+    Fallback(BytecodeFallbackReason),
+}
+
 /// 尝试将整个冻结 `CompiledProgram` 编译为不可变 `BytecodeModule`。
 ///
-/// 返回 `Ok(None)` 表示程序包含当前里程碑（M1）尚未覆盖的节点或超限，调用方透明回退旧解释器。
-pub(crate) fn compile_program(
-    program: &CompiledProgram,
-) -> Result<Option<Arc<BytecodeModule>>, String> {
-    if program.entries.is_empty() || program.entries.len() > u16::MAX as usize {
-        return Ok(None);
+/// 若程序包含遗留节点、旧式纯数据入口或超出紧凑索引上限，返回 `CompileOutcome::Fallback(reason)`，
+/// 由调用方记录原因并透明回退旧图求值器。
+pub(crate) fn compile_program(program: &CompiledProgram) -> Result<CompileOutcome, String> {
+    if program.entries.is_empty() {
+        return Ok(CompileOutcome::Fallback(BytecodeFallbackReason::EmptyEntries));
     }
-    if !is_program_m1_eligible(program) {
-        return Ok(None);
+    if program.entries.len() > u16::MAX as usize {
+        return Ok(CompileOutcome::Fallback(
+            BytecodeFallbackReason::EntryCountOverflow(program.entries.len()),
+        ));
+    }
+    if let Err(reason) = check_program_eligibility(program) {
+        return Ok(CompileOutcome::Fallback(reason));
     }
 
     // 为所有入口分配稳定 chunk 索引。
@@ -104,54 +134,56 @@ pub(crate) fn compile_program(
 
     let mut chunks = Vec::with_capacity(ordered_entries.len());
     for (key, entry) in ordered_entries {
-        let Some(chunk) = compile_entry(program, &entry_index, key, entry)? else {
-            return Ok(None);
-        };
-        chunks.push(chunk);
+        match compile_entry(program, &entry_index, key, entry)? {
+            Ok(chunk) => chunks.push(chunk),
+            Err(reason) => return Ok(CompileOutcome::Fallback(reason)),
+        }
     }
 
-    Ok(Some(Arc::new(BytecodeModule {
+    Ok(CompileOutcome::Compiled(Arc::new(BytecodeModule {
         chunks: chunks.into_boxed_slice(),
         entry_index,
     })))
 }
 
-/// 判断程序是否完全落在 M2 字节码 VM 支持的节点范围内（覆盖全部现代蓝图节点，仅保留旧式纯数据入口与 SubGraph/Loop/Event/AsyncWait 回退）。
-fn is_program_m1_eligible(program: &CompiledProgram) -> bool {
-    for (_key, entry) in &program.entries {
+/// 校验程序是否满足字节码 VM 编译资格，不满足时返回结构化回退原因。
+fn check_program_eligibility(program: &CompiledProgram) -> Result<(), BytecodeFallbackReason> {
+    for (&key, entry) in &program.entries {
         let Some(graph) = program.graphs.get(&entry.graph) else {
-            return false;
+            return Err(BytecodeFallbackReason::MissingEntryTarget);
         };
         let Some(entry_node) = graph.nodes.get(&entry.node) else {
-            return false;
+            return Err(BytecodeFallbackReason::MissingEntryTarget);
         };
-        // 旧式纯数据入口图在 M3 统一调试与退役旧帧前保留走旧求值器。
         if !entry_node.kind.has_execution_input() && !matches!(entry_node.kind, NodeKind::BeginPlay)
         {
-            return false;
+            return Err(BytecodeFallbackReason::PureDataEntry {
+                entry: key,
+                node: entry.node.clone(),
+            });
         }
-        if !is_graph_m1_eligible(graph) {
-            return false;
-        }
+        check_graph_eligibility(graph)?;
     }
-    true
+    Ok(())
 }
 
-fn is_graph_m1_eligible(graph: &Graph) -> bool {
+fn check_graph_eligibility(graph: &Graph) -> Result<(), BytecodeFallbackReason> {
     for node in graph.nodes.values() {
-        // 仅旧适配器遗留节点（SubGraph / Loop / Event / AsyncWait）留待旧引擎处理，其余全部纳入字节码 VM。
-        let legacy_only = matches!(
-            node.kind,
-            NodeKind::SubGraph { .. }
-                | NodeKind::Loop
-                | NodeKind::Event { .. }
-                | NodeKind::AsyncWait { .. }
-        );
-        if legacy_only {
-            return false;
+        let legacy_kind = match &node.kind {
+            NodeKind::SubGraph { .. } => Some("SubGraph"),
+            NodeKind::Loop => Some("Loop"),
+            NodeKind::Event { .. } => Some("Event"),
+            NodeKind::AsyncWait { .. } => Some("AsyncWait"),
+            _ => None,
+        };
+        if let Some(kind) = legacy_kind {
+            return Err(BytecodeFallbackReason::UnsupportedNodeKind {
+                node_id: node.id.clone(),
+                kind,
+            });
         }
     }
-    true
+    Ok(())
 }
 
 /// 单个入口编译上下文。
@@ -262,7 +294,19 @@ pub(super) struct ChunkCompiler<'a> {
 
 /// 标记当前编译因寄存器超 65535 等限制需要优雅回退旧解释器。
 pub(super) enum Bail {
-    Fallback,
+    Fallback(BytecodeFallbackReason),
+}
+
+impl Bail {
+    #[inline]
+    pub(super) fn overflow(what: &'static str) -> Self {
+        Self::Fallback(BytecodeFallbackReason::SlotOrTableOverflow(what))
+    }
+
+    #[inline]
+    pub(super) fn unsupported(what: &'static str) -> Self {
+        Self::Fallback(BytecodeFallbackReason::UnsupportedStructure(what))
+    }
 }
 
 fn compile_entry(
@@ -270,7 +314,7 @@ fn compile_entry(
     entry_index: &BTreeMap<EntryKey, u16>,
     entry_key: EntryKey,
     entry: &CompiledEntry,
-) -> Result<Option<CompiledChunk>, String> {
+) -> Result<Result<CompiledChunk, BytecodeFallbackReason>, String> {
     let graph = program
         .graphs
         .get(&entry.graph)
@@ -357,15 +401,15 @@ fn compile_entry(
     };
 
     match c.compile(entry_node) {
-        Ok(chunk) => Ok(Some(chunk)),
-        Err(Bail::Fallback) => Ok(None),
+        Ok(chunk) => Ok(Ok(chunk)),
+        Err(Bail::Fallback(reason)) => Ok(Err(reason)),
     }
 }
 
 impl<'a> ChunkCompiler<'a> {
     fn alloc_persistent(&mut self) -> Result<u16, Bail> {
         let reg = self.temp_base;
-        self.temp_base = self.temp_base.checked_add(1).ok_or(Bail::Fallback)?;
+        self.temp_base = self.temp_base.checked_add(1).ok_or_else(|| Bail::overflow("register"))?;
         self.next_temp = self.temp_base;
         self.max_regs = self.max_regs.max(self.temp_base);
         Ok(reg)
@@ -373,14 +417,14 @@ impl<'a> ChunkCompiler<'a> {
 
     pub(super) fn alloc_temp(&mut self) -> Result<u16, Bail> {
         let reg = self.next_temp;
-        self.next_temp = self.next_temp.checked_add(1).ok_or(Bail::Fallback)?;
+        self.next_temp = self.next_temp.checked_add(1).ok_or_else(|| Bail::overflow("register"))?;
         self.max_regs = self.max_regs.max(self.next_temp);
         Ok(reg)
     }
 
     pub(super) fn alloc_temp_block(&mut self, count: u16) -> Result<u16, Bail> {
         let base = self.next_temp;
-        self.next_temp = self.next_temp.checked_add(count).ok_or(Bail::Fallback)?;
+        self.next_temp = self.next_temp.checked_add(count).ok_or_else(|| Bail::overflow("register"))?;
         self.max_regs = self.max_regs.max(self.next_temp);
         Ok(base)
     }
@@ -397,7 +441,7 @@ impl<'a> ChunkCompiler<'a> {
         }) {
             return Ok(pos as u16);
         }
-        let idx = u16::try_from(self.consts.len()).map_err(|_| Bail::Fallback)?;
+        let idx = u16::try_from(self.consts.len()).map_err(|_| Bail::overflow("consts"))?;
         self.consts.push(val);
         Ok(idx)
     }
@@ -406,25 +450,25 @@ impl<'a> ChunkCompiler<'a> {
         if let Some(pos) = self.types.iter().position(|t| *t == ty) {
             return Ok(pos as u16);
         }
-        let idx = u16::try_from(self.types.len()).map_err(|_| Bail::Fallback)?;
+        let idx = u16::try_from(self.types.len()).map_err(|_| Bail::overflow("types"))?;
         self.types.push(ty);
         Ok(idx)
     }
 
     pub(super) fn intern_trap(&mut self, msg: String) -> Result<u16, Bail> {
-        let idx = u16::try_from(self.traps.len()).map_err(|_| Bail::Fallback)?;
+        let idx = u16::try_from(self.traps.len()).map_err(|_| Bail::overflow("traps"))?;
         self.traps.push(msg);
         Ok(idx)
     }
 
     fn push_ternary(&mut self, regs: [u16; 3]) -> Result<u16, Bail> {
-        let idx = u16::try_from(self.ternary_descs.len()).map_err(|_| Bail::Fallback)?;
+        let idx = u16::try_from(self.ternary_descs.len()).map_err(|_| Bail::overflow("ternary_descs"))?;
         self.ternary_descs.push(regs);
         Ok(idx)
     }
 
     pub(super) fn cur_pc(&self) -> Result<u32, Bail> {
-        u32::try_from(self.code.len()).map_err(|_| Bail::Fallback)
+        u32::try_from(self.code.len()).map_err(|_| Bail::overflow("code_pc"))
     }
 
     pub(super) fn emit(&mut self, instr: Instr) -> usize {
@@ -530,7 +574,7 @@ impl<'a> ChunkCompiler<'a> {
             {
                 // 保留 `u16::MAX` 作为“无 Effect 槽位”哨兵，禁止与真实槽位号碰撞。
                 if self.effect_slots.len() >= u16::MAX as usize {
-                    return Err(Bail::Fallback);
+                    return Err(Bail::unsupported("compiler"));
                 }
                 let slot = self.effect_slots.len() as u16;
                 self.effect_slots.insert((*id).clone(), slot);
@@ -552,14 +596,14 @@ impl<'a> ChunkCompiler<'a> {
                     let last_reg = self.alloc_persistent()?;
                     self.for_loop_regs
                         .insert((*id).clone(), (next_for_id, idx_reg, last_reg));
-                    next_for_id = next_for_id.checked_add(1).ok_or(Bail::Fallback)?;
+                    next_for_id = next_for_id.checked_add(1).ok_or_else(|| Bail::overflow("for_loop_id"))?;
                 }
 
                 let needs_flow_state = matches!(node.kind, NodeKind::Timeline(_))
                     || matches!(&node.kind, NodeKind::FlowControl(flow) if flow.stateful());
                 if needs_flow_state {
                     let fslot =
-                        u16::try_from(self.flow_state_slots.len()).map_err(|_| Bail::Fallback)?;
+                        u16::try_from(self.flow_state_slots.len()).map_err(|_| Bail::overflow("flow_state_slot"))?;
                     self.flow_state_slots.insert((*id).clone(), fslot);
                 }
             }
@@ -838,7 +882,7 @@ impl<'a> ChunkCompiler<'a> {
         if state_dep && end_pc > start_pc {
             self.demand_regions.push(DemandRegion { start_pc, end_pc });
         }
-        let ret_count = u16::try_from(self.entry.outputs.len()).map_err(|_| Bail::Fallback)?;
+        let ret_count = u16::try_from(self.entry.outputs.len()).map_err(|_| Bail::overflow("table_u16"))?;
         self.emit(Instr::ab(Opcode::Return, ret_reg, ret_count.min(1)));
         Ok(())
     }
@@ -967,7 +1011,7 @@ impl<'a> ChunkCompiler<'a> {
                         .get(&(node_id.clone(), "out".into()))
                         .map(|(r, _)| *r);
                     let effect_slot = self.effect_slots.get(&node_id).copied();
-                    let desc_idx = u16::try_from(self.vars.len()).map_err(|_| Bail::Fallback)?;
+                    let desc_idx = u16::try_from(self.vars.len()).map_err(|_| Bail::overflow("table_u16"))?;
                     self.vars.push(VarDesc {
                         variable: *variable,
                         ty: ty.clone(),
@@ -1015,7 +1059,7 @@ impl<'a> ChunkCompiler<'a> {
                     let mut active = HashSet::new();
                     let mut state_dep = false;
                     let ret_count =
-                        u16::try_from(self.entry.outputs.len()).map_err(|_| Bail::Fallback)?;
+                        u16::try_from(self.entry.outputs.len()).map_err(|_| Bail::overflow("table_u16"))?;
                     let ret_base = self.alloc_temp_block(ret_count)?;
                     for (offset, port) in self.entry.outputs.iter().enumerate() {
                         let pin_key = port.id.to_string();
@@ -1033,12 +1077,13 @@ impl<'a> ChunkCompiler<'a> {
                     }
                     let weight = 1u16.saturating_add(cache.len().min(u16::MAX as usize) as u16);
                     self.code[charge_idx].a = weight;
-                    self.emit(Instr::ab(Opcode::Return, ret_base, ret_count));
-                    // Return 无外部副作用，demand_region 覆盖至 Return 指令之后，确保中途 epoch 变更可回退重算纯调用。
+                    // Return 无外部副作用，demand_region 覆盖至 Return 指令本身（含 `pc == end_pc`），
+                    // 但不得越界覆盖紧随其后的下一块或 common_end_pc。
                     let end_pc = self.cur_pc()?;
                     if state_dep && end_pc > start_pc {
                         self.demand_regions.push(DemandRegion { start_pc, end_pc });
                     }
+                    self.emit(Instr::ab(Opcode::Return, ret_base, ret_count));
                 }
                 NodeKind::CallFunction { export, purity, .. } => {
                     let start_pc = self.cur_pc()?;
@@ -1098,7 +1143,7 @@ impl<'a> ChunkCompiler<'a> {
                         }
                         if matched_all {
                             let ret_count =
-                                u16::try_from(implicit_regs.len()).map_err(|_| Bail::Fallback)?;
+                                u16::try_from(implicit_regs.len()).map_err(|_| Bail::overflow("table_u16"))?;
                             let ret_base = self.alloc_temp_block(ret_count)?;
                             for (i, reg) in implicit_regs.into_iter().enumerate() {
                                 self.emit(Instr::ab(Opcode::Move, ret_base + i as u16, reg));
@@ -1294,7 +1339,7 @@ impl<'a> ChunkCompiler<'a> {
                         }
                     }
                 }
-                _ => return Err(Bail::Fallback),
+                _ => return Err(Bail::unsupported("compiler")),
             }
         }
 
@@ -1337,7 +1382,7 @@ impl<'a> ChunkCompiler<'a> {
                     .map(|role| enqueue(role, worklist, queued))
                     .collect();
                 let default_target = enqueue("default", worklist, queued);
-                let desc_idx = u16::try_from(self.switch_ints.len()).map_err(|_| Bail::Fallback)?;
+                let desc_idx = u16::try_from(self.switch_ints.len()).map_err(|_| Bail::overflow("table_u16"))?;
                 self.switch_ints.push(SwitchIntDesc {
                     start_index: *start_index,
                     case_pcs: vec![0; case_targets.len()].into_boxed_slice(),
@@ -1371,7 +1416,7 @@ impl<'a> ChunkCompiler<'a> {
                     targets.push(enqueue(role, worklist, queued));
                 }
                 let default_target = enqueue("default", worklist, queued);
-                let desc_idx = u16::try_from(self.switch_strs.len()).map_err(|_| Bail::Fallback)?;
+                let desc_idx = u16::try_from(self.switch_strs.len()).map_err(|_| Bail::overflow("table_u16"))?;
                 self.switch_strs.push(SwitchStrDesc {
                     case_sensitive: *case_sensitive,
                     cases: entries.into_boxed_slice(),
@@ -1390,7 +1435,7 @@ impl<'a> ChunkCompiler<'a> {
                 if targets.len() > 1 {
                     let remaining: Vec<_> = targets[1..].to_vec();
                     let desc_idx =
-                        u16::try_from(self.seq_conts.len()).map_err(|_| Bail::Fallback)?;
+                        u16::try_from(self.seq_conts.len()).map_err(|_| Bail::overflow("table_u16"))?;
                     self.seq_conts.push(SeqContDesc {
                         remaining_pcs: vec![0; remaining.len()].into_boxed_slice(),
                     });
@@ -1403,7 +1448,7 @@ impl<'a> ChunkCompiler<'a> {
             }
             FlowControl::ForLoop | FlowControl::ForLoopWithBreak => {
                 let &(loop_id, idx_reg, last_reg) =
-                    self.for_loop_regs.get(&node.id).ok_or(Bail::Fallback)?;
+                    self.for_loop_regs.get(&node.id).ok_or(Bail::unsupported("compiler"))?;
                 if kind == ExecEntryKind::Break {
                     self.emit(Instr::charge_block(1));
                     self.emit(Instr::ab(Opcode::BreakFor, loop_id, 0));
@@ -1442,7 +1487,7 @@ impl<'a> ChunkCompiler<'a> {
                 let &(eff_index_reg, _) = self
                     .effect_out_regs
                     .get(&(node.id.clone(), "index".into()))
-                    .ok_or(Bail::Fallback)?;
+                    .ok_or(Bail::unsupported("compiler"))?;
                 let effect_slot = self.effect_slots[&node.id];
 
                 let body_target = enqueue("loop_body", worklist, queued);
@@ -1495,7 +1540,7 @@ impl<'a> ChunkCompiler<'a> {
                     self.emit(Instr::ab(Opcode::Move, idx_reg, first_i));
                     self.emit(Instr::ab(Opcode::Move, last_reg, last_i));
                     let desc_idx =
-                        u16::try_from(self.for_conts.len()).map_err(|_| Bail::Fallback)?;
+                        u16::try_from(self.for_conts.len()).map_err(|_| Bail::overflow("table_u16"))?;
                     self.for_conts.push(ForContDesc {
                         loop_id,
                         first_reg: idx_reg,
@@ -1582,13 +1627,13 @@ impl<'a> ChunkCompiler<'a> {
                        labels: &HashMap<(String, ExecEntryKind), u32>|
          -> Result<u32, Bail> {
             match target {
-                Some(key) => labels.get(key).copied().ok_or(Bail::Fallback),
+                Some(key) => labels.get(key).copied().ok_or(Bail::unsupported("compiler")),
                 None => Ok(common_end_pc),
             }
         };
 
         for (instr_idx, target) in std::mem::take(&mut self.pending_jumps) {
-            let pc = self.labels.get(&target).copied().ok_or(Bail::Fallback)?;
+            let pc = self.labels.get(&target).copied().ok_or(Bail::unsupported("compiler"))?;
             self.code[instr_idx].patch_jump(pc);
         }
 
@@ -1597,7 +1642,7 @@ impl<'a> ChunkCompiler<'a> {
                 .flat_loop_step_labels
                 .get(&loop_id)
                 .copied()
-                .ok_or(Bail::Fallback)?;
+                .ok_or(Bail::unsupported("compiler"))?;
             self.code[instr_idx].patch_jump(pc);
         }
 
@@ -1709,12 +1754,12 @@ impl<'a> ChunkCompiler<'a> {
         state_dep: &mut bool,
     ) -> Result<Vec<(String, u16, ValueType)>, Bail> {
         let callee_key = EntryKey::Function(export);
-        let callee_chunk = *self.entry_index.get(&callee_key).ok_or(Bail::Fallback)?;
+        let callee_chunk = *self.entry_index.get(&callee_key).ok_or(Bail::unsupported("compiler"))?;
         let callee_entry = self
             .program
             .entries
             .get(&callee_key)
-            .ok_or(Bail::Fallback)?;
+            .ok_or(Bail::unsupported("compiler"))?;
 
         let mut arg_regs = Vec::with_capacity(callee_entry.inputs.len());
         let mut arg_types = Vec::with_capacity(callee_entry.inputs.len());
@@ -1747,7 +1792,7 @@ impl<'a> ChunkCompiler<'a> {
             out_pairs.push((port_key, dst, port.ty.clone()));
         }
 
-        let desc_idx = u16::try_from(self.fn_calls.len()).map_err(|_| Bail::Fallback)?;
+        let desc_idx = u16::try_from(self.fn_calls.len()).map_err(|_| Bail::overflow("table_u16"))?;
         self.fn_calls.push(FnCallDesc {
             callee_chunk,
             pure_call: purity == FunctionPurity::Pure,
@@ -1877,7 +1922,7 @@ impl<'a> ChunkCompiler<'a> {
 
         // 防止极端超深纯 DAG 触发编译期递归爆栈，超限时优雅回退旧解释器。
         if active.len() >= 128 {
-            return Err(Bail::Fallback);
+            return Err(Bail::unsupported("compiler"));
         }
         if !active.insert(node_id.to_owned()) {
             let err = self.intern_trap("data evaluation cycle".into())?;
@@ -1951,7 +1996,7 @@ impl<'a> ChunkCompiler<'a> {
             NodeKind::GetVariable { variable, ty } => {
                 *state_dep = true;
                 let dst = self.alloc_temp()?;
-                let desc_idx = u16::try_from(self.vars.len()).map_err(|_| Bail::Fallback)?;
+                let desc_idx = u16::try_from(self.vars.len()).map_err(|_| Bail::overflow("table_u16"))?;
                 self.vars.push(VarDesc {
                     variable: *variable,
                     ty: ty.clone(),
@@ -2301,7 +2346,7 @@ impl<'a> ChunkCompiler<'a> {
                     arg_regs.push(ar);
                 }
                 let desc_idx =
-                    u16::try_from(self.format_texts.len()).map_err(|_| Bail::Fallback)?;
+                    u16::try_from(self.format_texts.len()).map_err(|_| Bail::overflow("table_u16"))?;
                 self.format_texts.push(FormatTextDesc {
                     template_reg: tpl,
                     arg_regs: arg_regs.into_boxed_slice(),
@@ -2358,7 +2403,7 @@ impl<'a> ChunkCompiler<'a> {
             }
             NodeKind::GetBinding { binding, ty } => {
                 *state_dep = true;
-                let desc_idx = u16::try_from(self.bindings.len()).map_err(|_| Bail::Fallback)?;
+                let desc_idx = u16::try_from(self.bindings.len()).map_err(|_| Bail::overflow("table_u16"))?;
                 self.bindings.push(BindingDesc {
                     binding: *binding,
                     ty: ty.clone(),
@@ -2378,7 +2423,7 @@ impl<'a> ChunkCompiler<'a> {
                     state_dep,
                 )?;
                 let desc_idx =
-                    u16::try_from(self.public_props.len()).map_err(|_| Bail::Fallback)?;
+                    u16::try_from(self.public_props.len()).map_err(|_| Bail::overflow("table_u16"))?;
                 self.public_props.push(PublicPropDesc {
                     node_id: node.id.clone(),
                     import: *import,
@@ -2456,7 +2501,7 @@ impl<'a> ChunkCompiler<'a> {
             | NodeKind::EnumIs { .. } => {
                 self.compile_collection_pure_node(node, cache, active, state_dep)
             }
-            _ => Err(Bail::Fallback),
+            _ => Err(Bail::unsupported("compiler")),
         }
     }
 
@@ -2534,7 +2579,7 @@ impl<'a> ChunkCompiler<'a> {
         };
 
         if has_vector {
-            let desc_idx = u16::try_from(self.math_exprs.len()).map_err(|_| Bail::Fallback)?;
+            let desc_idx = u16::try_from(self.math_exprs.len()).map_err(|_| Bail::overflow("table_u16"))?;
             self.math_exprs.push(MathExprDesc {
                 expr: expr.clone(),
                 arg_regs: input_regs.into_boxed_slice(),
@@ -2557,7 +2602,7 @@ impl<'a> ChunkCompiler<'a> {
         idx: usize,
         input_regs: &[u16],
     ) -> Result<u16, Bail> {
-        let ir = expr.ir_node(idx).ok_or(Bail::Fallback)?;
+        let ir = expr.ir_node(idx).ok_or(Bail::unsupported("compiler"))?;
         match ir {
             MathIrNode::Number(v) => {
                 let dst = self.alloc_temp()?;
@@ -2570,7 +2615,7 @@ impl<'a> ChunkCompiler<'a> {
                 self.emit(Instr::new(Opcode::LoadBool, u8::from(b), dst, 0, 0));
                 Ok(dst)
             }
-            MathIrNode::Input(slot) => input_regs.get(slot).copied().ok_or(Bail::Fallback),
+            MathIrNode::Input(slot) => input_regs.get(slot).copied().ok_or(Bail::unsupported("compiler")),
             MathIrNode::Unary { op, operand } => {
                 let src = self.emit_math_ir_node(expr, operand, input_regs)?;
                 match op {
@@ -2723,7 +2768,7 @@ impl<'a> ChunkCompiler<'a> {
                     MathIrBuiltin::Log10 => MathUnaryOp::Log10,
                     MathIrBuiltin::Log2 => MathUnaryOp::Log2,
                     MathIrBuiltin::Saturate => MathUnaryOp::Saturate,
-                    _ => return Err(Bail::Fallback),
+                    _ => return Err(Bail::unsupported("compiler")),
                 };
                 self.emit(Instr::new(Opcode::MathUnaryF64, op as u8, dst, r0, 0));
                 Ok(dst)
@@ -2738,7 +2783,7 @@ impl<'a> ChunkCompiler<'a> {
                     MathIrBuiltin::Pow => MathBinaryOp::Pow,
                     MathIrBuiltin::Atan2 => MathBinaryOp::Atan2,
                     MathIrBuiltin::Fmod => MathBinaryOp::Fmod,
-                    _ => return Err(Bail::Fallback),
+                    _ => return Err(Bail::unsupported("compiler")),
                 };
                 self.emit(Instr::new(Opcode::MathBinaryF64, op as u8, dst, r0, r1));
                 Ok(dst)
@@ -2782,7 +2827,7 @@ impl<'a> ChunkCompiler<'a> {
                     self.emit(Instr::ab(Opcode::LerpF64, dst, t_idx));
                     Ok(dst)
                 }
-                _ => Err(Bail::Fallback),
+                _ => Err(Bail::unsupported("compiler")),
             },
         }
     }

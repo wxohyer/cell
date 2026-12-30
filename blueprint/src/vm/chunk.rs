@@ -15,6 +15,73 @@ use blueprint_definition::{
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+/// 帧内 Effect 执行就绪位图（前 64 个槽位内联于单个 `u64`，超出时自动按需扩展）。
+#[derive(Clone, Debug, Default)]
+pub(crate) struct EffectBitset {
+    inline: u64,
+    extra: Vec<u64>,
+}
+
+impl EffectBitset {
+    #[inline]
+    pub(crate) fn with_capacity(slots: u16) -> Self {
+        let extra = if slots > 64 {
+            vec![0u64; ((slots as usize) - 64).div_ceil(64)]
+        } else {
+            Vec::new()
+        };
+        Self { inline: 0, extra }
+    }
+
+    #[inline]
+    pub(crate) fn clear(&mut self) {
+        self.inline = 0;
+        for w in &mut self.extra {
+            *w = 0;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn mark_ready(&mut self, slot: u16) {
+        let idx = slot as usize;
+        if idx < 64 {
+            self.inline |= 1u64 << idx;
+        } else {
+            let word = (idx - 64) / 64;
+            if self.extra.len() <= word {
+                self.extra.resize(word + 1, 0);
+            }
+            self.extra[word] |= 1u64 << ((idx - 64) % 64);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn unmark_ready(&mut self, slot: u16) {
+        let idx = slot as usize;
+        if idx < 64 {
+            self.inline &= !(1u64 << idx);
+        } else {
+            let word = (idx - 64) / 64;
+            if let Some(w) = self.extra.get_mut(word) {
+                *w &= !(1u64 << ((idx - 64) % 64));
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_ready(&self, slot: u16) -> bool {
+        let idx = slot as usize;
+        if idx < 64 {
+            (self.inline >> idx) & 1 != 0
+        } else {
+            let word = (idx - 64) / 64;
+            self.extra
+                .get(word)
+                .is_some_and(|w| (*w >> ((idx - 64) % 64)) & 1 != 0)
+        }
+    }
+}
+
 /// 整型 `SwitchOnInt` 查表描述符。
 #[derive(Debug)]
 pub(crate) struct SwitchIntDesc {

@@ -7,7 +7,7 @@
 //! - 零 `ProgramInvocation` 重建、零 `BTreeMap` 拷贝、零 `RunBudget` 原子 CAS、零 `Value` 装箱；
 //! - 严格遵守每切片 `slice_steps` 公平抢占（支持在单样本内部任意基本块挂起续跑）与累计总步数预算。
 
-use super::chunk::{BytecodeModule, CompiledChunk};
+use super::chunk::{BytecodeModule, CompiledChunk, EffectBitset};
 use super::exec_fast::{cast_value_in, checked_f64, eval_math_binary, eval_math_unary, read_f64};
 use super::opcode::{MathBinaryOp, MathUnaryOp, Opcode, decode_compare_mode};
 use super::value::VmVal;
@@ -28,64 +28,36 @@ struct NumericFrame {
     pc: u32,
     base: usize,
     caller_call_desc: Option<u16>,
-    /// Effect 就绪位图（<= 64 时走内联 u64，超出时按需扩展）。
-    effect_bits_inline: u64,
-    effect_bits_extra: Vec<u64>,
+    /// Effect 就绪位图（共享 `EffectBitset`，越界自动扩展，避免静默丢弃）。
+    effect_bits: EffectBitset,
 }
 
 impl NumericFrame {
     #[inline]
     fn new(chunk_idx: u16, base: usize, caller_call_desc: Option<u16>, effect_slots: u16) -> Self {
-        let extra = if effect_slots > 64 {
-            vec![0u64; ((effect_slots as usize) - 64).div_ceil(64)]
-        } else {
-            Vec::new()
-        };
         Self {
             chunk_idx,
             pc: 0,
             base,
             caller_call_desc,
-            effect_bits_inline: 0,
-            effect_bits_extra: extra,
+            effect_bits: EffectBitset::with_capacity(effect_slots),
         }
     }
 
     #[inline]
     fn reset_in_place(&mut self) {
         self.pc = 0;
-        self.effect_bits_inline = 0;
-        for w in &mut self.effect_bits_extra {
-            *w = 0;
-        }
+        self.effect_bits.clear();
     }
 
     #[inline]
     fn mark_effect_ready(&mut self, slot: u16) {
-        let idx = slot as usize;
-        if idx < 64 {
-            self.effect_bits_inline |= 1u64 << idx;
-        } else {
-            let word = (idx - 64) / 64;
-            let bit = (idx - 64) % 64;
-            if word < self.effect_bits_extra.len() {
-                self.effect_bits_extra[word] |= 1u64 << bit;
-            }
-        }
+        self.effect_bits.mark_ready(slot);
     }
 
     #[inline]
     fn is_effect_ready(&self, slot: u16) -> bool {
-        let idx = slot as usize;
-        if idx < 64 {
-            (self.effect_bits_inline & (1u64 << idx)) != 0
-        } else {
-            let word = (idx - 64) / 64;
-            let bit = (idx - 64) % 64;
-            self.effect_bits_extra
-                .get(word)
-                .is_some_and(|w| (*w & (1u64 << bit)) != 0)
-        }
+        self.effect_bits.is_ready(slot)
     }
 }
 

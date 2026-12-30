@@ -41,6 +41,7 @@ pub use run_support::{MAX_BYTES_PROCESSING, MAX_SYNC_INITIALIZATION_WORK};
 mod value_compute;
 pub(crate) mod vm;
 pub use prepared_program::{MAX_PREPARED_INDEX_BYTES, PreparedProgram, PreparedProgramCost};
+pub use vm::BytecodeFallbackReason;
 
 #[cfg(test)]
 mod type_source_tests;

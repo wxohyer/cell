@@ -6,7 +6,7 @@
 //! - 仅在发生运行期错误时才查冷表 `pc_to_node` 还原 `SourceLocation`
 //! - 紧凑无堆分配续体栈 `cont_stack: Vec<VmCont>`
 
-use super::chunk::{BytecodeModule, CompiledChunk};
+use super::chunk::{BytecodeModule, CompiledChunk, EffectBitset};
 use super::exec_m2::M2Flow;
 use super::opcode::{MathBinaryOp, MathUnaryOp, Opcode, decode_compare_mode};
 use super::value::VmVal;
@@ -164,9 +164,8 @@ pub(super) struct VmFrame {
     pub trace_visit: Option<(u64, u8)>,
     /// 调试步进时当前 PC 上已处理的 `DebugPoint` 偏移（防止暂停恢复后重复命中同一点）。
     pub debug_point_cursor: Option<(u32, usize)>,
-    /// 本帧 Effect 执行就绪位图（前 64 个槽位使用单 u64，超出自动落入溢出 vec）。
-    pub effect_bits_inline: u64,
-    pub effect_bits_extra: Vec<u64>,
+    /// 本帧 Effect 执行就绪位图（前 64 个槽位内联于单个 u64，超出自动按需扩展）。
+    pub effect_bits: EffectBitset,
     /// 独立宿主下的帧私有有状态流控 / Timeline 状态槽（按需懒分配）。
     pub flow_states: Vec<Option<FlowNodeState>>,
     /// 同帧并发延迟分支优先队列。
@@ -193,42 +192,17 @@ impl VmFrame {
 
     #[inline]
     pub(super) fn mark_effect_ready(&mut self, slot: u16) {
-        let idx = slot as usize;
-        if idx < 64 {
-            self.effect_bits_inline |= 1u64 << idx;
-        } else {
-            let word = (idx - 64) / 64;
-            if self.effect_bits_extra.len() <= word {
-                self.effect_bits_extra.resize(word + 1, 0);
-            }
-            self.effect_bits_extra[word] |= 1u64 << ((idx - 64) % 64);
-        }
+        self.effect_bits.mark_ready(slot);
     }
 
     #[inline]
     pub(super) fn unmark_effect_ready(&mut self, slot: u16) {
-        let idx = slot as usize;
-        if idx < 64 {
-            self.effect_bits_inline &= !(1u64 << idx);
-        } else {
-            let word = (idx - 64) / 64;
-            if let Some(w) = self.effect_bits_extra.get_mut(word) {
-                *w &= !(1u64 << ((idx - 64) % 64));
-            }
-        }
+        self.effect_bits.unmark_ready(slot);
     }
 
     #[inline]
     pub(super) fn is_effect_ready(&self, slot: u16) -> bool {
-        let idx = slot as usize;
-        if idx < 64 {
-            (self.effect_bits_inline >> idx) & 1 != 0
-        } else {
-            let word = (idx - 64) / 64;
-            self.effect_bits_extra
-                .get(word)
-                .is_some_and(|w| (*w >> ((idx - 64) % 64)) & 1 != 0)
-        }
+        self.effect_bits.is_ready(slot)
     }
 }
 
@@ -321,8 +295,7 @@ impl FastVm {
             local_epoch: 0,
             trace_visit: None,
             debug_point_cursor: None,
-            effect_bits_inline: 0,
-            effect_bits_extra: Vec::new(),
+            effect_bits: EffectBitset::default(),
             flow_states: Vec::new(),
             delayed_paths: BinaryHeap::new(),
             delay_clock: Duration::ZERO,
@@ -1416,8 +1389,7 @@ impl FastVm {
                         local_epoch: 0,
                         trace_visit: None,
                         debug_point_cursor: None,
-                        effect_bits_inline: 0,
-                        effect_bits_extra: Vec::new(),
+                        effect_bits: EffectBitset::default(),
                         flow_states: Vec::new(),
                         delayed_paths: BinaryHeap::new(),
                         delay_clock: Duration::ZERO,

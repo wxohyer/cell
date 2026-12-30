@@ -345,7 +345,11 @@ impl ProgramInvocation {
         Ok(())
     }
     pub fn step(&mut self, host: &mut dyn Host, slice_steps: u32) -> StepResult {
-        if let Some(fast) = &mut self.fast_vm {
+        if self.fast_vm.is_some() {
+            if self.debug.is_some() || self.trace_enabled() {
+                return self.step_fast_debug(host, slice_steps);
+            }
+            let fast = self.fast_vm.as_mut().unwrap();
             let res = fast.step(host, slice_steps);
             self.state = res.state.clone();
             self.library_error = fast.library_error().cloned();
@@ -776,6 +780,266 @@ impl ProgramInvocation {
                     frame.push_eval(evaluation);
                 }
                 Err(error)
+            }
+        }
+    }
+
+    /// 寄存器字节码 VM 的调试轨步进循环（`exec_debug`）。
+    ///
+    /// 仅在运行中动态附加断点/单步/轨迹捕获后触发，零开销不影响 `exec_fast`；
+    /// 复用冷侧表 `DebugTable` 与 `FastVm::run_loop::<true>` 编译期单步特化，支持断点、
+    /// `StepInto`/`StepOver`/`StepOut`/`PauseNext`/`Continue`、`AwaitInstall` 与轨迹捕获。
+    fn step_fast_debug(&mut self, host: &mut dyn Host, slice_steps: u32) -> StepResult {
+        if self.is_terminal()
+            || matches!(
+                self.state,
+                InvocationState::Suspended(_) | InvocationState::DebugPaused(_)
+            )
+        {
+            return StepResult {
+                state: self.state.clone(),
+                steps_consumed: 0,
+            };
+        }
+        if host.safe_point_required() && self.debug.is_none() {
+            self.state = InvocationState::Yielded;
+            return StepResult {
+                state: self.state.clone(),
+                steps_consumed: 0,
+            };
+        }
+        if slice_steps == 0 {
+            self.state = InvocationState::Yielded;
+            return StepResult {
+                state: self.state.clone(),
+                steps_consumed: 0,
+            };
+        }
+
+        if let Some(fast) = self.fast_vm.as_mut() {
+            fast.enable_debug_tracking();
+            fast.sync_host_epoch_for_debug(host);
+        }
+
+        let mut total_consumed: u32 = 0;
+        let mut remaining_slice: u32 = slice_steps;
+
+        loop {
+            // 1. 检查当前 PC 挂载的全部冷调试检查点（BeforeNode / BeforeEffect / AfterEffect）
+            while let Some((fid, graph, ordinal, point)) = self
+                .fast_vm
+                .as_mut()
+                .and_then(|fast| fast.peek_next_debug_point())
+            {
+                let cursor =
+                    self.make_debug_cursor(fid, graph, &point.node_id, ordinal, point.phase);
+                let after = matches!(point.phase, crate::DebugPhase::AfterEffect);
+                match self.debug_checkpoint(cursor, after) {
+                    Ok(true) => {
+                        if let Some(fast) = self.fast_vm.as_mut() {
+                            fast.set_state(self.state.clone());
+                            fast.set_last_source(self.last_source.clone());
+                        }
+                        return StepResult {
+                            state: self.state.clone(),
+                            steps_consumed: total_consumed,
+                        };
+                    }
+                    Ok(false) => {
+                        if let Some(fast) = self.fast_vm.as_mut() {
+                            fast.consume_debug_point(point.phase);
+                        }
+                    }
+                    Err(msg) => {
+                        self.state = InvocationState::Faulted(msg);
+                        if let Some(fast) = self.fast_vm.as_mut() {
+                            fast.set_state(self.state.clone());
+                        }
+                        return StepResult {
+                            state: self.state.clone(),
+                            steps_consumed: total_consumed,
+                        };
+                    }
+                }
+            }
+
+            if remaining_slice == 0 {
+                self.state = InvocationState::Yielded;
+                if let Some(fast) = self.fast_vm.as_mut() {
+                    fast.set_state(InvocationState::Yielded);
+                }
+                return StepResult {
+                    state: self.state.clone(),
+                    steps_consumed: total_consumed,
+                };
+            }
+
+            // 2. 执行恰好 1 条字节码指令（编译期特化 run_loop::<true>）
+            let outcome = self
+                .fast_vm
+                .as_mut()
+                .unwrap()
+                .step_one_debug_instr(host, remaining_slice);
+            total_consumed = total_consumed.saturating_add(outcome.steps_consumed);
+            remaining_slice = remaining_slice.saturating_sub(outcome.steps_consumed);
+
+            {
+                let fast = self.fast_vm.as_ref().unwrap();
+                self.state = fast.state().clone();
+                self.library_error = fast.library_error().cloned();
+                self.suspended_library = fast.suspended_library_call().cloned();
+                if let Some(loc) = fast.source_location() {
+                    self.last_source = Some(loc.clone());
+                }
+            }
+
+            // 3. 处理挂起 / 完成 / 取消 / 故障 / 主动 Yield
+            if matches!(self.state, InvocationState::Suspended(_)) {
+                if let Some(call) = outcome.effect_call.as_ref()
+                    && let Err(msg) = self.capture_debug_wait(host, call)
+                {
+                    self.state = InvocationState::Faulted(msg);
+                }
+                return StepResult {
+                    state: self.state.clone(),
+                    steps_consumed: total_consumed,
+                };
+            }
+            if self.is_terminal() || matches!(self.state, InvocationState::Yielded) {
+                return StepResult {
+                    state: self.state.clone(),
+                    steps_consumed: total_consumed,
+                };
+            }
+
+            // 4. 若刚刚执行了外部副作用且宿主返回安装边界标识（AwaitInstall），立即暂停并等待精确确认
+            if let Some(call) = outcome.effect_call.as_ref() {
+                match host.debug_install_identity(&self.scope, call) {
+                    Ok(Some(identity)) => {
+                        if let Err(msg) = self.validate_debug_install(&identity, call) {
+                            self.state = InvocationState::Faulted(msg);
+                            return StepResult {
+                                state: self.state.clone(),
+                                steps_consumed: total_consumed,
+                            };
+                        }
+                        if let Some(debug) = self.debug.as_mut() {
+                            debug.install = Some(identity);
+                        }
+                        let (fid, graph) = outcome
+                            .top_frame_after
+                            .map(|(f, g, _, _)| (f, g))
+                            .unwrap_or((call.frame, self.program.entries[&self.entry_key].graph));
+                        let cursor = self.make_debug_cursor(
+                            fid,
+                            graph,
+                            &call.node,
+                            call.ordinal,
+                            crate::DebugPhase::AwaitInstall,
+                        );
+                        match self.debug_checkpoint(cursor, true) {
+                            Ok(true) => {
+                                if let Some(fast) = self.fast_vm.as_mut() {
+                                    fast.set_state(self.state.clone());
+                                }
+                                return StepResult {
+                                    state: self.state.clone(),
+                                    steps_consumed: total_consumed,
+                                };
+                            }
+                            Ok(false) => {}
+                            Err(msg) => {
+                                self.state = InvocationState::Faulted(msg);
+                                return StepResult {
+                                    state: self.state.clone(),
+                                    steps_consumed: total_consumed,
+                                };
+                            }
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(msg) => {
+                        self.state = InvocationState::Faulted(msg);
+                        return StepResult {
+                            state: self.state.clone(),
+                            steps_consumed: total_consumed,
+                        };
+                    }
+                }
+            }
+
+            // 5. 触发子帧进入（CallEnter）与子帧返回（CallReturn）检查点
+            if outcome.depth_after > outcome.depth_before
+                && let Some((fid, graph, _, ordinal)) = outcome.top_frame_after
+                && let Some(node_id) = self.fast_vm.as_ref().and_then(|fast| fast.top_node_id())
+            {
+                let cursor = self.make_debug_cursor(
+                    fid,
+                    graph,
+                    &node_id,
+                    ordinal.saturating_add(1),
+                    crate::DebugPhase::CallEnter,
+                );
+                match self.debug_checkpoint(cursor, false) {
+                    Ok(true) => {
+                        if let Some(fast) = self.fast_vm.as_mut() {
+                            fast.set_state(self.state.clone());
+                        }
+                        return StepResult {
+                            state: self.state.clone(),
+                            steps_consumed: total_consumed,
+                        };
+                    }
+                    Ok(false) => {}
+                    Err(msg) => {
+                        self.state = InvocationState::Faulted(msg);
+                        return StepResult {
+                            state: self.state.clone(),
+                            steps_consumed: total_consumed,
+                        };
+                    }
+                }
+            } else if outcome.depth_after < outcome.depth_before
+                && let Some((fid, graph, _, ordinal)) = outcome.top_frame_after
+                && let Some(node_id) = self.fast_vm.as_ref().and_then(|fast| fast.top_node_id())
+            {
+                let cursor = self.make_debug_cursor(
+                    fid,
+                    graph,
+                    &node_id,
+                    ordinal.max(1),
+                    crate::DebugPhase::CallReturn,
+                );
+                match self.debug_checkpoint(cursor, true) {
+                    Ok(true) => {
+                        if let Some(fast) = self.fast_vm.as_mut() {
+                            fast.set_state(self.state.clone());
+                        }
+                        return StepResult {
+                            state: self.state.clone(),
+                            steps_consumed: total_consumed,
+                        };
+                    }
+                    Ok(false) => {}
+                    Err(msg) => {
+                        self.state = InvocationState::Faulted(msg);
+                        return StepResult {
+                            state: self.state.clone(),
+                            steps_consumed: total_consumed,
+                        };
+                    }
+                }
+            }
+
+            if host.safe_point_required() {
+                self.state = InvocationState::Yielded;
+                if let Some(fast) = self.fast_vm.as_mut() {
+                    fast.set_state(InvocationState::Yielded);
+                }
+                return StepResult {
+                    state: self.state.clone(),
+                    steps_consumed: total_consumed,
+                };
             }
         }
     }

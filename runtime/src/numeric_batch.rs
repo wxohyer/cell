@@ -83,6 +83,10 @@ pub(crate) struct NumericBatch {
     parameters: NamedValues,
     xs: Vec<f64>,
     samples: Vec<NumericSample>,
+    /// 无装箱可复用标量字节码内核（优先启用，零逐点 ProgramInvocation 分配）。
+    kernel: Option<NumericBatchEvaluator>,
+    kernel_scope: Option<InvocationScope>,
+    kernel_fallback: bool,
     vm: Option<ProgramInvocation>,
     vm_bytes: usize,
     limits: NumericBatchLimits,
@@ -243,6 +247,9 @@ impl RunSession {
                 parameters,
                 xs,
                 samples,
+                kernel: None,
+                kernel_scope: None,
+                kernel_fallback: false,
                 vm: None,
                 vm_bytes: 0,
                 limits,
@@ -387,8 +394,148 @@ impl RunSession {
                 RuntimeErrorKind::Budget,
                 "numeric batch step budget exhausted",
             )));
+            job.kernel = None;
             job.vm = None;
             return 1;
+        }
+        // 优先走零分配可复用的无装箱标量字节码内核，避免为每个采样点重建 ProgramInvocation。
+        if !job.kernel_fallback && job.kernel.is_none() && job.vm.is_none() {
+            let limits = ExecutionLimits {
+                steps: job.limits.steps - job.steps,
+                retained_bytes: job.limits.retained_bytes.saturating_sub(job.allocated),
+                ..self.execution_limits
+            };
+            match NumericBatchEvaluator::try_new(
+                job.prepared.clone(),
+                job.plan.selector().clone(),
+                &job.parameters,
+                limits,
+            ) {
+                Ok(Some(eval)) => {
+                    let initial = eval.retained_bytes();
+                    if initial > allocation_remaining {
+                        job.result = Some(Err(failure(
+                            RuntimeErrorKind::Budget,
+                            "numeric invocation initial allocation exceeds current tick budget",
+                        )));
+                        return 1;
+                    }
+                    job.allocated = job.allocated.saturating_add(initial);
+                    job.vm_bytes = initial;
+                    if job.allocated > job.limits.retained_bytes {
+                        job.result = Some(Err(failure(
+                            RuntimeErrorKind::Budget,
+                            "numeric batch cumulative memory budget exhausted",
+                        )));
+                        return 1;
+                    }
+                    let scope = InvocationScope {
+                        run: self.run,
+                        owner: job.handle.instance.owner,
+                        instance: job.handle.instance,
+                        invocation: SystemIdGenerator.generate(),
+                        task: SystemIdGenerator.generate(),
+                    };
+                    job.kernel = Some(eval);
+                    job.kernel_scope = Some(scope);
+                }
+                Ok(None) => {
+                    job.kernel_fallback = true;
+                }
+                Err(e) => {
+                    job.result = Some(Err(crate::instance::invocation_constructor_error(e)));
+                    return 1;
+                }
+            }
+        }
+        if let Some(eval) = job.kernel.as_mut() {
+            let scope = job.kernel_scope.unwrap();
+            let step_budget = slice
+                .min((job.limits.steps - job.steps) as usize)
+                .min(u32::MAX as usize) as u32;
+            let start_idx = job.samples.len();
+            let samples_out = &mut job.samples;
+            let outcome = eval.eval_slice(
+                &job.xs,
+                start_idx,
+                &mut RuntimeHost {
+                    session: self,
+                    dispatcher: host,
+                },
+                &scope,
+                step_budget,
+                |s| {
+                    samples_out.push(NumericSample {
+                        x: s.x,
+                        y: s.y,
+                        valid: s.valid,
+                    });
+                },
+            );
+            let bytes = eval.retained_bytes();
+            job.allocated = job
+                .allocated
+                .saturating_add(bytes.saturating_sub(job.vm_bytes));
+            job.vm_bytes = bytes;
+            let raw_consumed = match &outcome {
+                NumericEvalSliceOutcome::Yielded { steps_consumed }
+                | NumericEvalSliceOutcome::Completed { steps_consumed }
+                | NumericEvalSliceOutcome::Faulted { steps_consumed, .. } => *steps_consumed,
+            };
+            let consumed = u64::from(raw_consumed.max(1));
+            job.steps = job.steps.saturating_add(consumed);
+            if job.allocated > job.limits.retained_bytes {
+                job.result = Some(Err(failure(
+                    RuntimeErrorKind::Budget,
+                    "numeric batch cumulative memory budget exhausted",
+                )));
+                job.kernel = None;
+                return consumed;
+            }
+            match outcome {
+                NumericEvalSliceOutcome::Yielded { .. } => {}
+                NumericEvalSliceOutcome::Completed { .. } => {
+                    job.kernel = None;
+                    job.result = Some(Ok(NumericBatchResult {
+                        samples: std::mem::take(&mut job.samples),
+                        steps: job.steps,
+                        retained_bytes: job.allocated,
+                    }));
+                }
+                NumericEvalSliceOutcome::Faulted {
+                    message,
+                    source,
+                    library_error,
+                    ..
+                } => {
+                    let storage_budget =
+                        crate::instance::invocation_constructor_error(message.clone()).kind
+                            == RuntimeErrorKind::Budget;
+                    let mut e = failure(
+                        if job.steps >= job.limits.steps
+                            || storage_budget
+                            || message == "execution step budget exhausted"
+                            || message == "execution call depth exhausted"
+                            || library_error
+                                .as_ref()
+                                .is_some_and(|err| err.kind == LibraryCallErrorKind::Budget)
+                        {
+                            RuntimeErrorKind::Budget
+                        } else if message.starts_with("numeric result ") {
+                            RuntimeErrorKind::TypeMismatch
+                        } else {
+                            RuntimeErrorKind::Host
+                        },
+                        message,
+                    );
+                    e.scope = Some(Box::new(scope));
+                    e.source = source.map(Box::new);
+                    e.library_error = library_error.map(Box::new);
+                    job.result = Some(Err(e));
+                    job.kernel = None;
+                }
+            }
+            return consumed;
         }
         if job.vm.is_none() {
             let initial = ProgramInvocation::base_control_bytes()

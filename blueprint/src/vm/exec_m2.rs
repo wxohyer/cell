@@ -89,12 +89,16 @@ impl FastVm {
             .checked_add(1)
             .ok_or("execution ordinal overflow")?;
         let fid = frame.ensure_frame_id();
-        Ok(EffectCallId {
+        let call = EffectCallId {
             invocation: self.scope.invocation,
             frame: fid,
             node: node_id.to_owned(),
             ordinal: frame.ordinal,
-        })
+        };
+        if self.debug_tracking {
+            self.last_effect_call = Some(call.clone());
+        }
+        Ok(call)
     }
 
     /// 规范化拥有所有权的复合值列表（`Array`/`Struct`/`Enum`）。
@@ -1530,6 +1534,9 @@ impl FastVm {
             pc: 0,
             cont_base,
             ordinal: 0,
+            local_epoch: 0,
+            trace_visit: None,
+            debug_point_cursor: None,
             effect_bits_inline: 0,
             effect_bits_extra: Vec::new(),
             flow_states: Vec::new(),

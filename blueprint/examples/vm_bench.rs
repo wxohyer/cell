@@ -791,6 +791,136 @@ fn main() {
             black_box(checksum);
             sum_steps
         });
+
+        let EntryKey::Function(export) = entry else {
+            unreachable!()
+        };
+        let selector = NumericFunctionSelector {
+            function: export,
+            x: x_port,
+            y: y_port,
+            valid: None,
+        };
+        let params = BTreeMap::from([
+            (a_port, Value::Float(1.5)),
+            (b_port, Value::Float(0.25)),
+            (c_port, Value::Float(2.0)),
+        ]);
+        let xs_1000: Vec<f64> = (0..1000).map(|i| (i as f64) * 0.01 - 5.0).collect();
+        let scope = dummy_scope();
+        bench("2b. numeric_kernel(x1000)", 200, || {
+            let mut eval =
+                NumericBatchEvaluator::try_new(prepared.clone(), selector.clone(), &params, limits)
+                    .unwrap()
+                    .unwrap();
+            let mut checksum = 0.0f64;
+            match eval.eval_slice(&xs_1000, 0, &mut host, &scope, 100_000, |s| {
+                checksum += s.y;
+            }) {
+                NumericEvalSliceOutcome::Completed { steps_consumed } => {
+                    black_box(checksum);
+                    steps_consumed
+                }
+                other => panic!("unexpected numeric kernel outcome: {other:?}"),
+            }
+        });
+    }
+
+    // 5. 4096 点标准函数曲线批量采样（模拟 Plot 曲线实时拖拽，单次切片在 100k 步预算内完成）
+    {
+        let mut ids = SystemIdGenerator;
+        let mut program = CompiledProgram::new(dummy_owner());
+        let gid: GraphId = ids.generate();
+        let export = ids.generate();
+        let x_port: PortId = ids.generate();
+        let a_port: PortId = ids.generate();
+        let b_port: PortId = ids.generate();
+        let y_port: PortId = ids.generate();
+        let expr = Arc::new(MathExpression::parse("a * sin(x) + b * x").unwrap());
+        let mut graph = Graph::new();
+        graph.add_node(Node::new("begin", NodeKind::BeginPlay));
+        for (nid, pid) in [("x", x_port), ("a", a_port), ("b", b_port)] {
+            graph.add_node(Node::new(
+                nid,
+                NodeKind::Input {
+                    name: pid.to_string(),
+                    ty: ValueType::Float,
+                },
+            ));
+        }
+        graph.add_node(Node::new("expr", NodeKind::MathExpression(expr)));
+        graph.add_node(Node::new(
+            "ret",
+            NodeKind::Return {
+                outputs: BTreeMap::from([(y_port.to_string(), ValueType::Float)]),
+            },
+        ));
+        graph.connect("x", "out", "expr", "x").unwrap();
+        graph.connect("a", "out", "expr", "a").unwrap();
+        graph.connect("b", "out", "expr", "b").unwrap();
+        graph
+            .connect("expr", "result", "ret", &y_port.to_string())
+            .unwrap();
+        graph.connect_execution("begin", "then", "ret").unwrap();
+        program.graphs.insert(gid, Arc::new(graph));
+        program.entries.insert(
+            EntryKey::Function(export),
+            CompiledEntry {
+                graph: gid,
+                node: "begin".into(),
+                inputs: vec![
+                    EntryPort {
+                        id: x_port,
+                        name: "x".into(),
+                        ty: ValueType::Float,
+                    },
+                    EntryPort {
+                        id: a_port,
+                        name: "a".into(),
+                        ty: ValueType::Float,
+                    },
+                    EntryPort {
+                        id: b_port,
+                        name: "b".into(),
+                        ty: ValueType::Float,
+                    },
+                ],
+                outputs: vec![EntryPort {
+                    id: y_port,
+                    name: "y".into(),
+                    ty: ValueType::Float,
+                }],
+            },
+        );
+        program
+            .function_purities
+            .insert(export, FunctionPurity::Pure);
+        let prepared = PreparedProgram::prepare(Arc::new(program)).unwrap();
+        let selector = NumericFunctionSelector {
+            function: export,
+            x: x_port,
+            y: y_port,
+            valid: None,
+        };
+        let params = BTreeMap::from([(a_port, Value::Float(2.0)), (b_port, Value::Float(0.5))]);
+        let xs_4096: Vec<f64> = (0..4096).map(|i| (i as f64) * 0.0025 - 5.0).collect();
+        let scope = dummy_scope();
+        bench("5. numeric_batch_4096", 100, || {
+            let mut eval =
+                NumericBatchEvaluator::try_new(prepared.clone(), selector.clone(), &params, limits)
+                    .unwrap()
+                    .unwrap();
+            let mut checksum = 0.0f64;
+            match eval.eval_slice(&xs_4096, 0, &mut host, &scope, 100_000, |s| {
+                checksum += s.y;
+            }) {
+                NumericEvalSliceOutcome::Completed { steps_consumed } => {
+                    black_box(checksum);
+                    steps_consumed
+                }
+                other => panic!("unexpected numeric_batch_4096 outcome: {other:?}"),
+            }
+        });
     }
 
     // 3. 菱形纯数据 DAG + Select/Clamp 循环 100 次

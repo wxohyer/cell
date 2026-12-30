@@ -1,0 +1,463 @@
+//! 寄存器字节码虚拟机的调试执行与检视支持（`exec_debug`）。
+//!
+//! 职责边界：
+//! - 复用 `CompiledChunk::debug`（冷侧表）与 `FastVm::run_loop::<true>`（编译期单步特化），
+//!   在不向 `exec_fast` 热循环注入任何调试分支的前提下，支持运行中动态附加断点/单步/轨迹捕获、
+//!   真实现场栈快照（`arguments`/`locals`/`local_epoch`/`outputs`/`temporaries`）、
+//!   引脚监视（`debug_watch`）与故障快照（`debug_failure_snapshot`）。
+
+use super::chunk::{DebugLocalMeta, DebugPoint, DebugPortMeta};
+use super::exec_fast::FastVm;
+use crate::{
+    DebugPause, DebugPhase, DebugPinState, EffectCallId, EntryKey, FrameId, Host, InvocationState,
+    NodeKind, Value, ValueType,
+};
+use blueprint_definition::GraphId;
+use cell_id::IdGeneratorExt;
+use std::sync::Arc;
+
+/// 供 `ProgramInvocation::snapshot_frames` 直接读取的单个 `FastVm` 帧调试视图。
+pub(crate) struct FastDebugFrameData {
+    pub frame: FrameId,
+    pub graph: GraphId,
+    pub entry: EntryKey,
+    pub node_id: Option<String>,
+    pub local_epoch: u64,
+    pub arguments: Vec<(
+        String,
+        Option<blueprint_definition::PortId>,
+        ValueType,
+        Value,
+    )>,
+    pub locals: Vec<(
+        blueprint_definition::LocalVariableId,
+        String,
+        ValueType,
+        Value,
+    )>,
+    pub outputs: Vec<(
+        String,
+        Option<blueprint_definition::PortId>,
+        ValueType,
+        Option<Value>,
+    )>,
+    pub temporaries: Vec<(String, ValueType, Value)>,
+}
+
+/// 单步推进一次 `FastVm` 调试指令后的事件摘要。
+pub(crate) struct FastDebugStepOutcome {
+    pub steps_consumed: u32,
+    pub depth_before: usize,
+    pub depth_after: usize,
+    pub top_frame_after: Option<(FrameId, GraphId, u32, u64)>,
+    pub effect_call: Option<EffectCallId>,
+    pub fault: Option<String>,
+}
+
+impl FastVm {
+    /// 启用调试追踪：为当前所有活跃帧补齐稳定 `FrameId` 并打开 `debug_tracking`。
+    pub(crate) fn enable_debug_tracking(&mut self) {
+        self.debug_tracking = true;
+        for frame in &mut self.frames {
+            let _ = frame.ensure_frame_id();
+        }
+    }
+
+    #[inline]
+    pub(crate) fn frame_depth(&self) -> usize {
+        self.frames.len()
+    }
+
+    #[inline]
+    pub(crate) fn set_state(&mut self, state: InvocationState) {
+        self.state = state;
+    }
+
+    #[inline]
+    pub(crate) fn set_last_source(&mut self, source: Option<crate::SourceLocation>) {
+        self.last_source = source;
+    }
+
+    /// 获取帧的轨迹去重槽位（供 `record_debug_trace` 复用）。
+    pub(crate) fn frame_trace_visit_mut(
+        &mut self,
+        frame_id: FrameId,
+    ) -> Option<&mut Option<(u64, u8)>> {
+        self.frames
+            .iter_mut()
+            .find(|f| f.id == Some(frame_id))
+            .map(|f| &mut f.trace_visit)
+    }
+
+    /// 查找当前栈顶帧当前 `pc` 下尚未处理的下一个 `DebugPoint`。
+    pub(crate) fn peek_next_debug_point(&mut self) -> Option<(FrameId, GraphId, u64, DebugPoint)> {
+        let frame = self.frames.last_mut()?;
+        let fid = frame.ensure_frame_id();
+        let pc = frame.pc;
+        let chunk = self.module.chunk(frame.chunk_idx);
+        let points = chunk.debug.points_at_pc(pc);
+        if points.is_empty() {
+            return None;
+        }
+        let next_idx = match frame.debug_point_cursor {
+            Some((cursor_pc, idx)) if cursor_pc == pc => idx,
+            _ => 0,
+        };
+        let point = points.get(next_idx)?.clone();
+        // `BeforeNode` 表示进入一次新的节点访问，递增当前帧访问序号以对齐断点/步进去重。
+        if point.phase == DebugPhase::BeforeNode {
+            let ordinal = frame.ordinal.saturating_add(1);
+            Some((fid, chunk.graph_id, ordinal, point))
+        } else {
+            Some((fid, chunk.graph_id, frame.ordinal.max(1), point))
+        }
+    }
+
+    /// 将当前栈顶帧的 `DebugPoint` 游标前移一位（仅在确认不暂停或已处理该点后调用）。
+    pub(crate) fn consume_debug_point(&mut self, phase: DebugPhase) {
+        let Some(frame) = self.frames.last_mut() else {
+            return;
+        };
+        let pc = frame.pc;
+        let next_idx = match frame.debug_point_cursor {
+            Some((cursor_pc, idx)) if cursor_pc == pc => idx + 1,
+            _ => 1,
+        };
+        if phase == DebugPhase::BeforeNode {
+            frame.ordinal = frame.ordinal.saturating_add(1);
+        }
+        frame.debug_point_cursor = Some((pc, next_idx));
+    }
+
+    /// 检查外部 `host.state_epoch` 并在变更时回退未提交的状态依赖纯序言。
+    pub(crate) fn sync_host_epoch_for_debug(&mut self, host: &dyn Host) {
+        let epoch = host.state_epoch(&self.scope);
+        if self.host_epoch != Some(epoch) {
+            self.rollback_provisional_pure();
+            self.host_epoch = Some(epoch);
+            if let Some(f) = self.frames.last_mut() {
+                f.debug_point_cursor = None;
+            }
+        }
+    }
+
+    /// 租借单次调试步进预算并执行恰好 1 条字节码指令（复用于 `run_loop::<true>`）。
+    pub(crate) fn step_one_debug_instr(
+        &mut self,
+        host: &mut dyn Host,
+        max_steps: u32,
+    ) -> FastDebugStepOutcome {
+        let depth_before = self.frames.len();
+        self.last_effect_call = None;
+        if max_steps == 0 {
+            self.state = InvocationState::Yielded;
+            return FastDebugStepOutcome {
+                steps_consumed: 0,
+                depth_before,
+                depth_after: depth_before,
+                top_frame_after: self.top_frame_meta(),
+                effect_call: None,
+                fault: None,
+            };
+        }
+
+        let leased = match self.budget.lease_steps(max_steps) {
+            Ok(n) => n,
+            Err(err) => {
+                self.state = if err.contains("cancelled") {
+                    InvocationState::Cancelled
+                } else {
+                    InvocationState::Faulted(err.clone())
+                };
+                return FastDebugStepOutcome {
+                    steps_consumed: 0,
+                    depth_before,
+                    depth_after: self.frames.len(),
+                    top_frame_after: self.top_frame_meta(),
+                    effect_call: None,
+                    fault: Some(err),
+                };
+            }
+        };
+
+        self.stepped = true;
+        self.state = InvocationState::Ready;
+        let mut remaining = leased;
+
+        // 优先清偿小切片欠款
+        if self.step_debt > 0 {
+            let pay = remaining.min(self.step_debt);
+            remaining -= pay;
+            self.step_debt -= pay;
+            if self.step_debt > 0 {
+                let consumed = leased.saturating_sub(remaining);
+                self.budget.refund_steps(remaining);
+                let fault = if self.budget.remaining_steps() == 0 {
+                    self.populate_fault_source();
+                    let msg = "execution step budget exhausted".to_owned();
+                    self.state = InvocationState::Faulted(msg.clone());
+                    Some(msg)
+                } else {
+                    self.state = InvocationState::Yielded;
+                    None
+                };
+                return FastDebugStepOutcome {
+                    steps_consumed: consumed,
+                    depth_before,
+                    depth_after: self.frames.len(),
+                    top_frame_after: self.top_frame_meta(),
+                    effect_call: None,
+                    fault,
+                };
+            }
+        }
+
+        let prev_pc = self.frames.last().map(|f| f.pc);
+        let result = self.run_loop::<true>(host, &mut remaining);
+        let consumed = leased.saturating_sub(remaining);
+        self.budget.refund_steps(remaining);
+
+        // 若指令推进了 PC 或切换了帧，重置新位置的调试点游标，确保目标 PC 的检查点正常触发。
+        let new_depth = self.frames.len();
+        if let Some(top) = self.frames.last_mut() {
+            let _ = top.ensure_frame_id();
+            if new_depth != depth_before || prev_pc != Some(top.pc) {
+                top.debug_point_cursor = None;
+            }
+        }
+
+        let fault = match result {
+            Ok(()) => None,
+            Err(err) => {
+                self.populate_fault_source();
+                self.state = if err.contains("cancelled") {
+                    InvocationState::Cancelled
+                } else {
+                    InvocationState::Faulted(err.clone())
+                };
+                Some(err)
+            }
+        };
+
+        FastDebugStepOutcome {
+            steps_consumed: consumed,
+            depth_before,
+            depth_after: self.frames.len(),
+            top_frame_after: self.top_frame_meta(),
+            effect_call: self.last_effect_call.take(),
+            fault,
+        }
+    }
+
+    fn top_frame_meta(&mut self) -> Option<(FrameId, GraphId, u32, u64)> {
+        let frame = self.frames.last_mut()?;
+        let fid = frame.ensure_frame_id();
+        let graph = self.module.chunk(frame.chunk_idx).graph_id;
+        Some((fid, graph, frame.pc, frame.ordinal))
+    }
+
+    /// 返回当前帧栈顶部对应的源码节点 ID（若存在）。
+    pub(crate) fn top_node_id(&self) -> Option<String> {
+        let frame = self.frames.last()?;
+        let chunk = self.module.chunk(frame.chunk_idx);
+        if let Some(pending) = &self.pending_suspend {
+            return Some(pending.node_id().to_owned());
+        }
+        chunk.node_at_pc(frame.pc).map(str::to_owned)
+    }
+
+    /// 为 `snapshot_frames` 提取按栈顶到栈底顺序的完整帧数据（读取真实寄存器值）。
+    pub(crate) fn collect_debug_frames(
+        &self,
+        pause: Option<&DebugPause>,
+    ) -> Vec<FastDebugFrameData> {
+        let mut out = Vec::with_capacity(self.frames.len());
+        for (idx, frame) in self.frames.iter().enumerate().rev() {
+            let chunk = self.module.chunk(frame.chunk_idx);
+            let is_top = idx + 1 == self.frames.len();
+            let fid = frame
+                .id
+                .unwrap_or_else(|| cell_id::SystemIdGenerator.generate());
+            let node_id = if is_top {
+                if let Some(p) = pause.filter(|p| p.cursor.frame == fid) {
+                    Some(p.cursor.runtime_node.clone())
+                } else if let Some(pending) = &self.pending_suspend {
+                    Some(pending.node_id().to_owned())
+                } else {
+                    chunk.node_at_pc(frame.pc).map(str::to_owned)
+                }
+            } else {
+                chunk
+                    .node_at_pc(frame.pc.saturating_sub(1))
+                    .or_else(|| chunk.node_at_pc(frame.pc))
+                    .map(str::to_owned)
+            };
+
+            // 1. 实参（寄存器 0..input_ports.len()）
+            let arguments = chunk
+                .debug
+                .input_ports
+                .iter()
+                .enumerate()
+                .map(|(i, port): (usize, &DebugPortMeta)| {
+                    let val = self
+                        .value_stack
+                        .get(frame.base + i)
+                        .map(|v| v.to_value_cloned())
+                        .unwrap_or(Value::None);
+                    (port.name.clone(), Some(port.id), port.ty.clone(), val)
+                })
+                .collect();
+
+            // 2. 图局部变量（寄存器 local_base..local_base + locals.len()）
+            let local_base = frame.base + chunk.local_base as usize;
+            let locals = chunk
+                .debug
+                .locals
+                .iter()
+                .enumerate()
+                .map(|(i, meta): (usize, &DebugLocalMeta)| {
+                    let val = self
+                        .value_stack
+                        .get(local_base + i)
+                        .map(|v| v.to_value_cloned())
+                        .unwrap_or(Value::None);
+                    (meta.id, meta.name.clone(), meta.ty.clone(), val)
+                })
+                .collect();
+
+            // 3. 声明输出（活跃帧通常尚未返回，标记为 None；若已在挂起或完成前存在则读）
+            let outputs = chunk
+                .debug
+                .output_ports
+                .iter()
+                .map(|port| (port.name.clone(), Some(port.id), port.ty.clone(), None))
+                .collect();
+
+            // 4. 当前节点的临时引脚值（输入 + 已就绪 Effect 输出）
+            let mut temporaries = Vec::new();
+            if let Some(nid) = node_id.as_deref() {
+                for binding in chunk.debug.pins_for_node(nid) {
+                    if binding.input {
+                        if let Some(val) = self.value_stack.get(frame.base + binding.reg as usize) {
+                            let pub_val = val.to_value_cloned();
+                            temporaries.push((binding.pin.clone(), pub_val.value_type(), pub_val));
+                        }
+                    } else if binding.effect_slot != u16::MAX
+                        && frame.is_effect_ready(binding.effect_slot)
+                        && pause.is_none_or(|p| {
+                            p.cursor.frame != fid
+                                || p.cursor.runtime_node != nid
+                                || !matches!(
+                                    p.cursor.phase,
+                                    DebugPhase::BeforeNode | DebugPhase::BeforeEffect
+                                )
+                        })
+                        && let Some(val) = self.value_stack.get(frame.base + binding.reg as usize)
+                    {
+                        let pub_val = val.to_value_cloned();
+                        temporaries.push((
+                            format!("output.{}", binding.pin),
+                            pub_val.value_type(),
+                            pub_val,
+                        ));
+                    }
+                }
+            }
+
+            out.push(FastDebugFrameData {
+                frame: fid,
+                graph: chunk.graph_id,
+                entry: chunk.entry_key,
+                node_id,
+                local_epoch: frame.local_epoch,
+                arguments,
+                locals,
+                outputs,
+                temporaries,
+            });
+        }
+        out
+    }
+
+    /// 供 `debug_watch` 从指定 `FastVm` 帧中直接读取引脚实时值（零求值、零副作用）。
+    pub(crate) fn read_debug_pin(
+        &self,
+        frame_id: FrameId,
+        graph_id: GraphId,
+        node_id: &str,
+        pin: &str,
+        input: bool,
+        pause: Option<&DebugPause>,
+    ) -> Result<(Option<Value>, DebugPinState), String> {
+        let frame = self
+            .frames
+            .iter()
+            .find(|f| f.id == Some(frame_id))
+            .ok_or("debug frame is stale or foreign")?;
+        let chunk = self.module.chunk(frame.chunk_idx);
+        if chunk.graph_id != graph_id {
+            return Err("debug pin has a foreign program or frame context".into());
+        }
+        let program = self.prepared.program();
+        let Some(graph) = program.graphs.get(&graph_id) else {
+            return Ok((None, DebugPinState::Unavailable));
+        };
+        let Some(node) = graph.nodes.get(node_id) else {
+            return Ok((None, DebugPinState::Unavailable));
+        };
+
+        // 入口 `Input` 节点直接从帧参数槽位读取。
+        if !input
+            && let NodeKind::Input { name, .. } = &node.kind
+            && let Some(slot) = chunk
+                .debug
+                .input_ports
+                .iter()
+                .position(|p| p.id.to_string() == *name || p.name == *name)
+            && let Some(v) = self.value_stack.get(frame.base + slot)
+        {
+            return Ok((Some(v.to_value_cloned()), DebugPinState::Cached));
+        }
+
+        let Some(binding) = chunk.debug.find_pin(node_id, pin, input) else {
+            return Ok((None, DebugPinState::NotEvaluated));
+        };
+
+        // Effect 输出引脚：必须该 Effect 槽位已就绪，且当前未停在该节点执行前阶段。
+        if !input && binding.effect_slot != u16::MAX {
+            let blocked_by_pause = pause.is_some_and(|p| {
+                p.cursor.frame == frame_id
+                    && p.cursor.runtime_node == node_id
+                    && matches!(
+                        p.cursor.phase,
+                        DebugPhase::BeforeNode | DebugPhase::BeforeEffect
+                    )
+            });
+            if !frame.is_effect_ready(binding.effect_slot) || blocked_by_pause {
+                return Ok((None, DebugPinState::NotEvaluated));
+            }
+        }
+
+        let Some(vm_val) = self.value_stack.get(frame.base + binding.reg as usize) else {
+            return Ok((None, DebugPinState::NotEvaluated));
+        };
+        Ok((Some(vm_val.to_value_cloned()), DebugPinState::Cached))
+    }
+
+    /// 供 `debug_failure_snapshot` 读取故障发生时各活跃帧对应源码节点的引脚快照。
+    pub(crate) fn fault_frame_graphs(&self) -> Vec<(FrameId, GraphId, Option<String>)> {
+        self.frames
+            .iter()
+            .rev()
+            .map(|frame| {
+                let chunk = self.module.chunk(frame.chunk_idx);
+                let fid = frame
+                    .id
+                    .unwrap_or_else(|| cell_id::SystemIdGenerator.generate());
+                let node = chunk.node_at_pc(frame.pc).map(str::to_owned);
+                (fid, chunk.graph_id, node)
+            })
+            .collect()
+    }
+}

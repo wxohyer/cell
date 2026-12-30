@@ -1,0 +1,1229 @@
+//! 无装箱、跨样本零分配复用的标量数值批处理内核（`NumericBatch` 高速通道）。
+//!
+//! 复用于 `PreparedProgram::prepare()` 编译出的不可变 `BytecodeModule`，针对
+//! `CheckedNumericFunction`（纯标量输入、局部变量、算术、比较、`MathExpression`、
+//! `Branch`/`Select`、非递归纯函数调用以及无状态内建 `LibraryFunction`）：
+//! - 整个批次（如 4096 点曲线采样）仅分配一次寄存器栈与轻量调用栈，样本间原位重置；
+//! - 零 `ProgramInvocation` 重建、零 `BTreeMap` 拷贝、零 `RunBudget` 原子 CAS、零 `Value` 装箱；
+//! - 严格遵守每切片 `slice_steps` 公平抢占（支持在单样本内部任意基本块挂起续跑）与累计总步数预算。
+
+use super::chunk::{BytecodeModule, CompiledChunk};
+use super::exec_fast::{cast_value_in, checked_f64, eval_math_binary, eval_math_unary, read_f64};
+use super::opcode::{MathBinaryOp, MathUnaryOp, Opcode, decode_compare_mode};
+use super::value::VmVal;
+use crate::{
+    EffectCallId, EntryKey, ExecutionLimits, Host, InvocationScope, LibraryCallError,
+    LibraryCallErrorKind, NamedValues, NumericEvalSliceOutcome, NumericFunctionSelector,
+    NumericScalarSample, PreparedProgram, SourceLocation, Value, ValueType,
+};
+use blueprint_definition::CompareMode;
+use cell_id::{IdGeneratorExt, SystemIdGenerator};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+/// 轻量标量调用帧（32 字节级，无 HashMap / 无续体 / 无延迟队列）。
+#[derive(Clone, Debug)]
+struct NumericFrame {
+    chunk_idx: u16,
+    pc: u32,
+    base: usize,
+    caller_call_desc: Option<u16>,
+    /// Effect 就绪位图（<= 64 时走内联 u64，超出时按需扩展）。
+    effect_bits_inline: u64,
+    effect_bits_extra: Vec<u64>,
+}
+
+impl NumericFrame {
+    #[inline]
+    fn new(chunk_idx: u16, base: usize, caller_call_desc: Option<u16>, effect_slots: u16) -> Self {
+        let extra = if effect_slots > 64 {
+            vec![0u64; ((effect_slots as usize) - 64).div_ceil(64)]
+        } else {
+            Vec::new()
+        };
+        Self {
+            chunk_idx,
+            pc: 0,
+            base,
+            caller_call_desc,
+            effect_bits_inline: 0,
+            effect_bits_extra: extra,
+        }
+    }
+
+    #[inline]
+    fn reset_in_place(&mut self) {
+        self.pc = 0;
+        self.effect_bits_inline = 0;
+        for w in &mut self.effect_bits_extra {
+            *w = 0;
+        }
+    }
+
+    #[inline]
+    fn mark_effect_ready(&mut self, slot: u16) {
+        let idx = slot as usize;
+        if idx < 64 {
+            self.effect_bits_inline |= 1u64 << idx;
+        } else {
+            let word = (idx - 64) / 64;
+            let bit = (idx - 64) % 64;
+            if word < self.effect_bits_extra.len() {
+                self.effect_bits_extra[word] |= 1u64 << bit;
+            }
+        }
+    }
+
+    #[inline]
+    fn is_effect_ready(&self, slot: u16) -> bool {
+        let idx = slot as usize;
+        if idx < 64 {
+            (self.effect_bits_inline & (1u64 << idx)) != 0
+        } else {
+            let word = (idx - 64) / 64;
+            let bit = (idx - 64) % 64;
+            self.effect_bits_extra
+                .get(word)
+                .is_some_and(|w| (*w & (1u64 << bit)) != 0)
+        }
+    }
+}
+
+/// 可跨样本零分配复用的无装箱标量字节码求值器内核。
+pub(crate) struct NumericKernel {
+    prepared: Arc<PreparedProgram>,
+    module: Arc<BytecodeModule>,
+    root_chunk_idx: u16,
+    x_slot: u16,
+    y_out_idx: usize,
+    valid_out_idx: Option<usize>,
+    limits: ExecutionLimits,
+    /// 跨样本共享的扁平寄存器栈（永不释放容量）。
+    value_stack: Vec<VmVal>,
+    /// 跨样本复用的调用栈。
+    frames: Vec<NumericFrame>,
+    /// 当前是否正处于一个尚未完成的样本内部。
+    sample_active: bool,
+    /// 当前正在求值的样本输入 `x`。
+    current_x: f64,
+    /// 跨切片未偿清的基本块步数欠账（确保小切片下绝不超发步数且总步数精确）。
+    step_debt: u32,
+    /// 批次累计已消耗步数。
+    total_steps: u64,
+    /// 批次累计占用逻辑字节数（构造时一次性计费，跨样本零重复增长）。
+    retained_bytes: usize,
+    /// 供极少数调用内建 `LibraryFunction` 的数值函数生成确定性 `EffectCallId`。
+    ordinal: u64,
+    /// 最近一次调用内建函数库产生的结构化错误。
+    last_library_error: Option<LibraryCallError>,
+}
+
+impl NumericKernel {
+    /// 尝试基于 `PreparedProgram` 的已编译字节码构造批处理标量内核。
+    ///
+    /// 若程序未编译出字节码模块（如旧式无执行流入口），返回 `Ok(None)` 交由调用方回退。
+    pub(crate) fn try_new(
+        prepared: Arc<PreparedProgram>,
+        selector: NumericFunctionSelector,
+        parameters: &NamedValues,
+        limits: ExecutionLimits,
+    ) -> Result<Option<Self>, String> {
+        if limits.steps == 0
+            || limits.steps > 100_000
+            || limits.depth == 0
+            || limits.depth > 64
+            || limits.retained_bytes > 16 * 1024 * 1024
+            || limits.value_bytes > 1024 * 1024
+        {
+            return Err("execution limits exceed the supported invocation bounds".into());
+        }
+        let Some(module) = prepared.bytecode().cloned() else {
+            return Ok(None);
+        };
+        let Some(root_chunk_idx) = module.chunk_index(EntryKey::Function(selector.function)) else {
+            return Ok(None);
+        };
+        let root_chunk = module.chunk(root_chunk_idx);
+
+        // 静态解析 x 输入槽位与 y / valid 输出偏移。
+        let Some(x_slot_usize) = root_chunk
+            .inputs
+            .iter()
+            .position(|(port, _)| *port == selector.x)
+        else {
+            return Ok(None);
+        };
+        let Some(y_out_idx) = root_chunk
+            .outputs
+            .iter()
+            .position(|(port, _)| *port == selector.y)
+        else {
+            return Ok(None);
+        };
+        let valid_out_idx = match selector.valid {
+            None => None,
+            Some(v_port) => match root_chunk.outputs.iter().position(|(p, _)| *p == v_port) {
+                Some(idx) => Some(idx),
+                None => return Ok(None),
+            },
+        };
+
+        // 一次性预分配根帧寄存器并写入固定参数快照（输入寄存器槽位只读，跨样本直接复用）。
+        let reg_count = root_chunk.reg_count as usize;
+        let initial_bytes = std::mem::size_of::<Self>()
+            .saturating_add(reg_count.saturating_mul(std::mem::size_of::<VmVal>()))
+            .saturating_add(std::mem::size_of::<NumericFrame>() * 4)
+            .saturating_add(128);
+        if initial_bytes > limits.retained_bytes {
+            return Err("invocation private control budget exhausted".into());
+        }
+
+        let mut value_stack = vec![VmVal::None; reg_count];
+        for (slot, (port_id, _)) in root_chunk.inputs.iter().enumerate() {
+            if *port_id == selector.x {
+                continue;
+            }
+            let Some(Value::Float(v)) = parameters.get(port_id) else {
+                return Err(
+                    "numeric function requires an exact finite Number parameter snapshot".into(),
+                );
+            };
+            if !v.is_finite() {
+                return Err(
+                    "numeric function requires an exact finite Number parameter snapshot".into(),
+                );
+            }
+            value_stack[slot] = VmVal::Float(*v);
+        }
+
+        let mut frames = Vec::with_capacity(4);
+        frames.push(NumericFrame::new(
+            root_chunk_idx,
+            0,
+            None,
+            root_chunk.effect_slot_count,
+        ));
+
+        Ok(Some(Self {
+            prepared,
+            module,
+            root_chunk_idx,
+            x_slot: x_slot_usize as u16,
+            y_out_idx,
+            valid_out_idx,
+            limits,
+            value_stack,
+            frames,
+            sample_active: false,
+            current_x: 0.0,
+            step_debt: 0,
+            total_steps: 0,
+            retained_bytes: initial_bytes,
+            ordinal: 0,
+            last_library_error: None,
+        }))
+    }
+
+    #[inline]
+    pub(crate) fn retained_bytes(&self) -> usize {
+        self.retained_bytes
+    }
+
+    /// 推进一个受 `slice_steps` 与累计 `limits.steps` 双重约束的批处理切片。
+    ///
+    /// - 从 `xs[start_index..]` 继续求值，每完成一个样本立即回调 `on_sample`；
+    /// - 单切片内可连续计算多个样本（零外部重入、零重分配），或在单样本内部任意基本块边界让出。
+    pub(crate) fn eval_slice<F: FnMut(NumericScalarSample)>(
+        &mut self,
+        xs: &[f64],
+        start_index: usize,
+        host: &mut dyn Host,
+        scope: &InvocationScope,
+        slice_steps: u32,
+        mut on_sample: F,
+    ) -> NumericEvalSliceOutcome {
+        if start_index >= xs.len() {
+            return NumericEvalSliceOutcome::Completed { steps_consumed: 0 };
+        }
+        if slice_steps == 0 {
+            return NumericEvalSliceOutcome::Yielded { steps_consumed: 0 };
+        }
+        if self.total_steps >= self.limits.steps {
+            return NumericEvalSliceOutcome::Faulted {
+                message: "execution step budget exhausted".into(),
+                source: None,
+                library_error: None,
+                steps_consumed: 0,
+            };
+        }
+
+        let total_remaining =
+            (self.limits.steps - self.total_steps).min(u64::from(u32::MAX)) as u32;
+        let mut remaining = slice_steps.min(total_remaining);
+        let mut consumed: u32 = 0;
+
+        // 先偿还上个小切片遗留的基本块步数欠账，确保绝不超出本切片步数上限。
+        if self.step_debt > 0 {
+            let pay = self.step_debt.min(remaining);
+            self.step_debt -= pay;
+            remaining -= pay;
+            consumed += pay;
+            self.total_steps = self.total_steps.saturating_add(u64::from(pay));
+            if self.step_debt > 0 {
+                if self.total_steps >= self.limits.steps {
+                    return NumericEvalSliceOutcome::Faulted {
+                        message: "execution step budget exhausted".into(),
+                        source: self.current_fault_source(),
+                        library_error: None,
+                        steps_consumed: consumed,
+                    };
+                }
+                return NumericEvalSliceOutcome::Yielded {
+                    steps_consumed: consumed,
+                };
+            }
+        }
+
+        // 若尚未启动当前样本，原位初始化根帧。
+        if !self.sample_active {
+            if remaining == 0 {
+                return NumericEvalSliceOutcome::Yielded {
+                    steps_consumed: consumed,
+                };
+            }
+            self.init_root_sample(xs[start_index]);
+        }
+
+        match self.run_loop(
+            xs,
+            start_index,
+            host,
+            scope,
+            &mut remaining,
+            &mut consumed,
+            &mut on_sample,
+        ) {
+            Ok(true) => NumericEvalSliceOutcome::Completed {
+                steps_consumed: consumed,
+            },
+            Ok(false) => NumericEvalSliceOutcome::Yielded {
+                steps_consumed: consumed,
+            },
+            Err(message) => {
+                let source = self.current_fault_source();
+                let library_error = self.last_library_error.take();
+                NumericEvalSliceOutcome::Faulted {
+                    message,
+                    source,
+                    library_error,
+                    steps_consumed: consumed,
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn init_root_sample(&mut self, x: f64) {
+        let root_chunk = self.module.chunk(self.root_chunk_idx);
+        let reg_count = root_chunk.reg_count as usize;
+        self.frames.truncate(1);
+        if self.frames.is_empty() {
+            self.frames.push(NumericFrame::new(
+                self.root_chunk_idx,
+                0,
+                None,
+                root_chunk.effect_slot_count,
+            ));
+        } else {
+            self.frames[0].chunk_idx = self.root_chunk_idx;
+            self.frames[0].base = 0;
+            self.frames[0].caller_call_desc = None;
+            self.frames[0].reset_in_place();
+        }
+        self.value_stack.truncate(reg_count);
+        // 仅当存在局部变量时重置局部变量默认值（无局部变量的纯数学公式零额外拷贝）。
+        if !root_chunk.local_defaults.is_empty() {
+            let local_base = root_chunk.local_base as usize;
+            for (i, default_val) in root_chunk.local_defaults.iter().enumerate() {
+                self.value_stack[local_base + i] = default_val.clone();
+            }
+        }
+        self.value_stack[self.x_slot as usize] = VmVal::Float(x);
+        self.current_x = x;
+        self.sample_active = true;
+    }
+
+    fn current_fault_source(&self) -> Option<SourceLocation> {
+        let frame = self.frames.last()?;
+        let chunk = self.module.chunk(frame.chunk_idx);
+        let node_id = chunk.node_at_pc(frame.pc)?;
+        self.prepared
+            .source_location(chunk.graph_id, node_id)
+            .cloned()
+    }
+
+    /// 核心热循环：返回 `Ok(true)` 表示全部样本完成，`Ok(false)` 表示当前切片让出。
+    #[allow(clippy::too_many_arguments)]
+    fn run_loop<F: FnMut(NumericScalarSample)>(
+        &mut self,
+        xs: &[f64],
+        mut cur_index: usize,
+        host: &mut dyn Host,
+        scope: &InvocationScope,
+        remaining: &mut u32,
+        consumed: &mut u32,
+        on_sample: &mut F,
+    ) -> Result<bool, String> {
+        let mut frame_idx = self.frames.len() - 1;
+        let mut chunk_idx = self.frames[frame_idx].chunk_idx;
+        let mut base = self.frames[frame_idx].base;
+        let mut pc = self.frames[frame_idx].pc as usize;
+
+        loop {
+            let chunk: &CompiledChunk = self.module.chunk(chunk_idx);
+            let instr = chunk.code[pc];
+            let cur_pc = pc as u32;
+            pc += 1;
+
+            match instr.op {
+                Opcode::ChargeBlock => {
+                    let cost = u32::from(instr.a);
+                    if cost > 0 {
+                        if *remaining >= cost {
+                            *remaining -= cost;
+                            *consumed = consumed.saturating_add(cost);
+                            self.total_steps = self.total_steps.saturating_add(u64::from(cost));
+                        } else {
+                            // 优先校验累计步数上限，若超出总限额则立即以 Budget 报错。
+                            let needed_total = self.total_steps.saturating_add(u64::from(cost));
+                            if needed_total > self.limits.steps {
+                                let avail = (self.limits.steps - self.total_steps)
+                                    .min(u64::from(*remaining))
+                                    as u32;
+                                *consumed = consumed.saturating_add(avail);
+                                self.total_steps =
+                                    self.total_steps.saturating_add(u64::from(avail));
+                                self.frames[frame_idx].pc = cur_pc;
+                                return Err("execution step budget exhausted".into());
+                            }
+                            // 切片步数不足以一次支付本块：吃光当前切片余额，差额记入 step_debt，
+                            // 停在下一条指令处等待下个切片偿清后继续执行。
+                            let paid = *remaining;
+                            self.step_debt = cost - paid;
+                            *consumed = consumed.saturating_add(paid);
+                            self.total_steps = self.total_steps.saturating_add(u64::from(paid));
+                            *remaining = 0;
+                            self.frames[frame_idx].pc = pc as u32;
+                            return Ok(false);
+                        }
+                    }
+                }
+                Opcode::Jump => {
+                    pc = instr.jump_target() as usize;
+                }
+                Opcode::JumpIfFalse => {
+                    let cond = self.value_stack[base + instr.a as usize]
+                        .as_bool()
+                        .unwrap_or(false);
+                    if !cond {
+                        pc = instr.jump_target() as usize;
+                    }
+                }
+                Opcode::JumpIfTrue => {
+                    let cond = self.value_stack[base + instr.a as usize]
+                        .as_bool()
+                        .unwrap_or(false);
+                    if cond {
+                        pc = instr.jump_target() as usize;
+                    }
+                }
+                Opcode::LoadConst => {
+                    let v = chunk.consts[instr.b as usize].clone();
+                    self.value_stack[base + instr.a as usize] = v;
+                }
+                Opcode::LoadNone => {
+                    self.value_stack[base + instr.a as usize] = VmVal::None;
+                }
+                Opcode::LoadBool => {
+                    self.value_stack[base + instr.a as usize] = VmVal::Bool(instr.flags != 0);
+                }
+                Opcode::Move => {
+                    let v = self.value_stack[base + instr.b as usize].clone();
+                    self.value_stack[base + instr.a as usize] = v;
+                }
+                Opcode::CastI64ToF64 => {
+                    let v = match &self.value_stack[base + instr.b as usize] {
+                        VmVal::Int(i) => *i as f64,
+                        VmVal::Float(f) => *f,
+                        _ => {
+                            self.frames[frame_idx].pc = cur_pc;
+                            return Err("runtime value conversion is incompatible".into());
+                        }
+                    };
+                    if !v.is_finite() {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("runtime number is not finite".into());
+                    }
+                    self.value_stack[base + instr.a as usize] = VmVal::Float(v);
+                }
+                Opcode::CastF64ToI64 => {
+                    let v = match &self.value_stack[base + instr.b as usize] {
+                        VmVal::Float(f) if f.is_finite() => *f as i64,
+                        VmVal::Int(i) => *i,
+                        _ => {
+                            self.frames[frame_idx].pc = cur_pc;
+                            return Err("runtime value conversion is incompatible".into());
+                        }
+                    };
+                    self.value_stack[base + instr.a as usize] = VmVal::Int(v);
+                }
+                Opcode::CastToBool => {
+                    let b = match self.value_stack[base + instr.b as usize].as_bool() {
+                        Some(b) => b,
+                        None => {
+                            self.frames[frame_idx].pc = cur_pc;
+                            return Err("runtime value conversion is incompatible".into());
+                        }
+                    };
+                    self.value_stack[base + instr.a as usize] = VmVal::Bool(b);
+                }
+                Opcode::Cast => {
+                    let target_ty = &chunk.types[instr.c as usize];
+                    let raw = self.value_stack[base + instr.b as usize].to_value_cloned();
+                    let converted = match cast_value_in(&raw, target_ty, self.limits.value_bytes) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            self.frames[frame_idx].pc = cur_pc;
+                            return Err(e);
+                        }
+                    };
+                    self.value_stack[base + instr.a as usize] = converted;
+                }
+                Opcode::SetLocal => {
+                    let val = self.value_stack[base + instr.b as usize].clone();
+                    if let VmVal::Float(f) = val
+                        && !f.is_finite()
+                    {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("runtime number is not finite".into());
+                    }
+                    self.value_stack[base + instr.a as usize] = val;
+                }
+
+                // ---- 特化整型算术与比较 ----
+                Opcode::AddI64 => {
+                    let (VmVal::Int(l), VmVal::Int(r)) = (
+                        &self.value_stack[base + instr.b as usize],
+                        &self.value_stack[base + instr.c as usize],
+                    ) else {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("expected integer operands".into());
+                    };
+                    let Some(sum) = l.checked_add(*r) else {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("integer addition overflow".into());
+                    };
+                    self.value_stack[base + instr.a as usize] = VmVal::Int(sum);
+                }
+                Opcode::SubI64 => {
+                    let (VmVal::Int(l), VmVal::Int(r)) = (
+                        &self.value_stack[base + instr.b as usize],
+                        &self.value_stack[base + instr.c as usize],
+                    ) else {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("expected integer operands".into());
+                    };
+                    let Some(diff) = l.checked_sub(*r) else {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("integer subtraction overflow".into());
+                    };
+                    self.value_stack[base + instr.a as usize] = VmVal::Int(diff);
+                }
+                Opcode::MulI64 => {
+                    let (VmVal::Int(l), VmVal::Int(r)) = (
+                        &self.value_stack[base + instr.b as usize],
+                        &self.value_stack[base + instr.c as usize],
+                    ) else {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("expected integer operands".into());
+                    };
+                    let Some(prod) = l.checked_mul(*r) else {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("integer multiplication overflow".into());
+                    };
+                    self.value_stack[base + instr.a as usize] = VmVal::Int(prod);
+                }
+                Opcode::AddI64Imm => {
+                    let VmVal::Int(l) = self.value_stack[base + instr.b as usize] else {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("expected integer operand".into());
+                    };
+                    let imm = instr.c as i16 as i64;
+                    let Some(sum) = l.checked_add(imm) else {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("integer addition overflow".into());
+                    };
+                    self.value_stack[base + instr.a as usize] = VmVal::Int(sum);
+                }
+                Opcode::CmpI64 => {
+                    let (VmVal::Int(l), VmVal::Int(r)) = (
+                        &self.value_stack[base + instr.b as usize],
+                        &self.value_stack[base + instr.c as usize],
+                    ) else {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("expected integer operands".into());
+                    };
+                    let res = match decode_compare_mode(instr.flags) {
+                        CompareMode::Equal => l == r,
+                        CompareMode::NotEqual => l != r,
+                        CompareMode::Less => l < r,
+                        CompareMode::LessEqual => l <= r,
+                        CompareMode::Greater => l > r,
+                        CompareMode::GreaterEqual => l >= r,
+                    };
+                    self.value_stack[base + instr.a as usize] = VmVal::Bool(res);
+                }
+
+                // ---- 特化浮点算术、比较与 MathExpression 内建函数 ----
+                Opcode::AddF64 => {
+                    let l = read_f64(&self.value_stack[base + instr.b as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    let r = read_f64(&self.value_stack[base + instr.c as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    let v = l + r;
+                    if !v.is_finite() {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("runtime number is not finite".into());
+                    }
+                    self.value_stack[base + instr.a as usize] = VmVal::Float(v);
+                }
+                Opcode::SubF64 => {
+                    let l = read_f64(&self.value_stack[base + instr.b as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    let r = read_f64(&self.value_stack[base + instr.c as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    let v = l - r;
+                    if !v.is_finite() {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("runtime number is not finite".into());
+                    }
+                    self.value_stack[base + instr.a as usize] = VmVal::Float(v);
+                }
+                Opcode::MulF64 => {
+                    let l = read_f64(&self.value_stack[base + instr.b as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    let r = read_f64(&self.value_stack[base + instr.c as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    let v = l * r;
+                    if !v.is_finite() {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("runtime number is not finite".into());
+                    }
+                    self.value_stack[base + instr.a as usize] = VmVal::Float(v);
+                }
+                Opcode::DivF64 => {
+                    let l = read_f64(&self.value_stack[base + instr.b as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    let r = read_f64(&self.value_stack[base + instr.c as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    if r == 0.0 {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("division by zero".into());
+                    }
+                    let v = l / r;
+                    if !v.is_finite() {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("runtime number is not finite".into());
+                    }
+                    self.value_stack[base + instr.a as usize] = VmVal::Float(v);
+                }
+                Opcode::RemF64 => {
+                    let l = read_f64(&self.value_stack[base + instr.b as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    let r = read_f64(&self.value_stack[base + instr.c as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    if r == 0.0 {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("数学表达式取模除数不能为 0".into());
+                    }
+                    let v =
+                        checked_f64(l % r).inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    self.value_stack[base + instr.a as usize] = VmVal::Float(v);
+                }
+                Opcode::PowF64 => {
+                    let l = read_f64(&self.value_stack[base + instr.b as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    let r = read_f64(&self.value_stack[base + instr.c as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    let v = checked_f64(l.powf(r))
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    self.value_stack[base + instr.a as usize] = VmVal::Float(v);
+                }
+                Opcode::NegF64 => {
+                    let x = read_f64(&self.value_stack[base + instr.b as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    let v = checked_f64(-x).inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    self.value_stack[base + instr.a as usize] = VmVal::Float(v);
+                }
+                Opcode::CmpF64 => {
+                    let l = read_f64(&self.value_stack[base + instr.b as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    let r = read_f64(&self.value_stack[base + instr.c as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    let res = match decode_compare_mode(instr.flags) {
+                        CompareMode::Equal => l == r,
+                        CompareMode::NotEqual => l != r,
+                        CompareMode::Less => l < r,
+                        CompareMode::LessEqual => l <= r,
+                        CompareMode::Greater => l > r,
+                        CompareMode::GreaterEqual => l >= r,
+                    };
+                    self.value_stack[base + instr.a as usize] = VmVal::Bool(res);
+                }
+                Opcode::MathUnaryF64 => {
+                    let x = read_f64(&self.value_stack[base + instr.b as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    let Some(op) = MathUnaryOp::from_u8(instr.flags) else {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("invalid math unary opcode".into());
+                    };
+                    let v = eval_math_unary(op, x)
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    self.value_stack[base + instr.a as usize] = VmVal::Float(v);
+                }
+                Opcode::MathBinaryF64 => {
+                    let l = read_f64(&self.value_stack[base + instr.b as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    let r = read_f64(&self.value_stack[base + instr.c as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    let Some(op) = MathBinaryOp::from_u8(instr.flags) else {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("invalid math binary opcode".into());
+                    };
+                    let v = eval_math_binary(op, l, r)
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    self.value_stack[base + instr.a as usize] = VmVal::Float(v);
+                }
+                Opcode::ClampF64 => {
+                    let [v_reg, min_reg, max_reg] = chunk.ternary_descs[instr.b as usize];
+                    let val = read_f64(&self.value_stack[base + v_reg as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    let lo = read_f64(&self.value_stack[base + min_reg as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    let hi = read_f64(&self.value_stack[base + max_reg as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    let (a, b) = if lo <= hi { (lo, hi) } else { (hi, lo) };
+                    let v = checked_f64(val.clamp(a, b))
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    self.value_stack[base + instr.a as usize] = VmVal::Float(v);
+                }
+                Opcode::LerpF64 => {
+                    let [x_reg, y_reg, a_reg] = chunk.ternary_descs[instr.b as usize];
+                    let x = read_f64(&self.value_stack[base + x_reg as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    let y = read_f64(&self.value_stack[base + y_reg as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    let alpha = read_f64(&self.value_stack[base + a_reg as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    let v = checked_f64(x + (y - x) * alpha)
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    self.value_stack[base + instr.a as usize] = VmVal::Float(v);
+                }
+                Opcode::NearlyEqF64 => {
+                    let [l_reg, r_reg, t_reg] = chunk.ternary_descs[instr.b as usize];
+                    let l = read_f64(&self.value_stack[base + l_reg as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    let r = read_f64(&self.value_stack[base + r_reg as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    let tol = read_f64(&self.value_stack[base + t_reg as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?
+                        .abs();
+                    self.value_stack[base + instr.a as usize] = VmVal::Bool((l - r).abs() <= tol);
+                }
+                Opcode::EnsureFiniteF64 => {
+                    let x = read_f64(&self.value_stack[base + instr.b as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    if !x.is_finite() {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("数学表达式输入包含非有限数值（NaN 或无穷大）".into());
+                    }
+                    self.value_stack[base + instr.a as usize] = VmVal::Float(x);
+                }
+                Opcode::NotBool => {
+                    let b = self.value_stack[base + instr.b as usize]
+                        .as_bool()
+                        .unwrap_or(false);
+                    self.value_stack[base + instr.a as usize] = VmVal::Bool(!b);
+                }
+                Opcode::XorBool => {
+                    let l = self.value_stack[base + instr.b as usize]
+                        .as_bool()
+                        .unwrap_or(false);
+                    let r = self.value_stack[base + instr.c as usize]
+                        .as_bool()
+                        .unwrap_or(false);
+                    self.value_stack[base + instr.a as usize] = VmVal::Bool(l ^ r);
+                }
+                Opcode::EvalMathExpr => {
+                    let desc = &chunk.math_exprs[instr.b as usize];
+                    let mut inputs = Vec::with_capacity(desc.arg_regs.len());
+                    for (meta, &reg) in desc.expr.inputs().iter().zip(desc.arg_regs.iter()) {
+                        let raw = &self.value_stack[base + reg as usize];
+                        let mv = match meta.data_type {
+                            blueprint_definition::MathExprType::Number => raw
+                                .as_f64()
+                                .filter(|v| v.is_finite())
+                                .map(blueprint_definition::MathValue::Number)
+                                .ok_or_else(|| {
+                                    self.frames[frame_idx].pc = cur_pc;
+                                    format!("Math Expression 引脚 {} 需要有限数值", meta.name)
+                                })?,
+                            blueprint_definition::MathExprType::Boolean => raw
+                                .as_bool()
+                                .map(blueprint_definition::MathValue::Boolean)
+                                .ok_or_else(|| {
+                                    self.frames[frame_idx].pc = cur_pc;
+                                    format!("Math Expression 引脚 {} 需要布尔值", meta.name)
+                                })?,
+                            blueprint_definition::MathExprType::Vector => {
+                                self.frames[frame_idx].pc = cur_pc;
+                                return Err(
+                                    "numeric function math expression must use scalar operands"
+                                        .into(),
+                                );
+                            }
+                        };
+                        inputs.push(mv);
+                    }
+                    let result = desc
+                        .expr
+                        .eval_with_values(&inputs, || {
+                            if *remaining == 0 {
+                                return Err("execution step budget exhausted".into());
+                            }
+                            *remaining -= 1;
+                            *consumed = consumed.saturating_add(1);
+                            self.total_steps = self.total_steps.saturating_add(1);
+                            Ok(())
+                        })
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    self.value_stack[base + instr.a as usize] = match result {
+                        blueprint_definition::MathValue::Number(f) => {
+                            if !f.is_finite() {
+                                self.frames[frame_idx].pc = cur_pc;
+                                return Err("runtime number is not finite".into());
+                            }
+                            VmVal::Float(f)
+                        }
+                        blueprint_definition::MathValue::Boolean(b) => VmVal::Bool(b),
+                        _ => {
+                            self.frames[frame_idx].pc = cur_pc;
+                            return Err(
+                                "numeric function math expression must return scalar".into()
+                            );
+                        }
+                    };
+                }
+
+                // ---- 泛化算术与比较兜底 ----
+                Opcode::AddAny => {
+                    let lhs = &self.value_stack[base + instr.b as usize];
+                    let rhs = &self.value_stack[base + instr.c as usize];
+                    let out = if let (Some(a), Some(b)) = (lhs.as_i64(), rhs.as_i64()) {
+                        let Some(sum) = a.checked_add(b) else {
+                            self.frames[frame_idx].pc = cur_pc;
+                            return Err("integer addition overflow".into());
+                        };
+                        VmVal::Int(sum)
+                    } else if let (Some(a), Some(b)) = (lhs.as_f64(), rhs.as_f64()) {
+                        let v = a + b;
+                        if !v.is_finite() {
+                            self.frames[frame_idx].pc = cur_pc;
+                            return Err("runtime number is not finite".into());
+                        }
+                        VmVal::Float(v)
+                    } else {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("Add expects numeric inputs".into());
+                    };
+                    self.value_stack[base + instr.a as usize] = out;
+                }
+                Opcode::SubAny => {
+                    let lhs = &self.value_stack[base + instr.b as usize];
+                    let rhs = &self.value_stack[base + instr.c as usize];
+                    let out = if let (Some(a), Some(b)) = (lhs.as_i64(), rhs.as_i64()) {
+                        let Some(diff) = a.checked_sub(b) else {
+                            self.frames[frame_idx].pc = cur_pc;
+                            return Err("integer subtraction overflow".into());
+                        };
+                        VmVal::Int(diff)
+                    } else {
+                        let Some(a) = lhs.as_f64() else {
+                            self.frames[frame_idx].pc = cur_pc;
+                            return Err("Subtract expects numeric lhs".into());
+                        };
+                        let Some(b) = rhs.as_f64() else {
+                            self.frames[frame_idx].pc = cur_pc;
+                            return Err("Subtract expects numeric rhs".into());
+                        };
+                        let v = a - b;
+                        if !v.is_finite() {
+                            self.frames[frame_idx].pc = cur_pc;
+                            return Err("nonfinite subtraction".into());
+                        }
+                        VmVal::Float(v)
+                    };
+                    self.value_stack[base + instr.a as usize] = out;
+                }
+                Opcode::MulAny => {
+                    let lhs = &self.value_stack[base + instr.b as usize];
+                    let rhs = &self.value_stack[base + instr.c as usize];
+                    let out = if let (Some(a), Some(b)) = (lhs.as_i64(), rhs.as_i64()) {
+                        let Some(prod) = a.checked_mul(b) else {
+                            self.frames[frame_idx].pc = cur_pc;
+                            return Err("integer multiplication overflow".into());
+                        };
+                        VmVal::Int(prod)
+                    } else if let (Some(a), Some(b)) = (lhs.as_f64(), rhs.as_f64()) {
+                        let v = a * b;
+                        if !v.is_finite() {
+                            self.frames[frame_idx].pc = cur_pc;
+                            return Err("runtime number is not finite".into());
+                        }
+                        VmVal::Float(v)
+                    } else {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("Mul expects numeric inputs".into());
+                    };
+                    self.value_stack[base + instr.a as usize] = out;
+                }
+                Opcode::DivAny => {
+                    let lhs = &self.value_stack[base + instr.b as usize];
+                    let rhs = &self.value_stack[base + instr.c as usize];
+                    let Some(denom) = rhs.as_f64() else {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("Divide expects numeric rhs".into());
+                    };
+                    if denom == 0.0 {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("division by zero".into());
+                    }
+                    let Some(num) = lhs.as_f64() else {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("Divide expects numeric lhs".into());
+                    };
+                    let v = num / denom;
+                    if !v.is_finite() {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("nonfinite division".into());
+                    }
+                    self.value_stack[base + instr.a as usize] = VmVal::Float(v);
+                }
+                Opcode::CmpAny => {
+                    let lhs = &self.value_stack[base + instr.b as usize];
+                    let rhs = &self.value_stack[base + instr.c as usize];
+                    let order = match (lhs, rhs) {
+                        (VmVal::Int(a), VmVal::Int(b)) => Some(a.cmp(b)),
+                        _ => match (lhs.as_f64(), rhs.as_f64()) {
+                            (Some(a), Some(b)) if a.is_finite() && b.is_finite() => {
+                                a.partial_cmp(&b)
+                            }
+                            _ => None,
+                        },
+                    };
+                    let eq = order.map_or_else(|| lhs == rhs, |o| o == std::cmp::Ordering::Equal);
+                    let res = match decode_compare_mode(instr.flags) {
+                        CompareMode::Equal => eq,
+                        CompareMode::NotEqual => !eq,
+                        CompareMode::Less => {
+                            order
+                                .ok_or("Compare order expects finite compatible numbers")
+                                .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?
+                                == std::cmp::Ordering::Less
+                        }
+                        CompareMode::LessEqual => {
+                            order
+                                .ok_or("Compare order expects finite compatible numbers")
+                                .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?
+                                != std::cmp::Ordering::Greater
+                        }
+                        CompareMode::Greater => {
+                            order
+                                .ok_or("Compare order expects finite compatible numbers")
+                                .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?
+                                == std::cmp::Ordering::Greater
+                        }
+                        CompareMode::GreaterEqual => {
+                            order
+                                .ok_or("Compare order expects finite compatible numbers")
+                                .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?
+                                != std::cmp::Ordering::Less
+                        }
+                    };
+                    self.value_stack[base + instr.a as usize] = VmVal::Bool(res);
+                }
+                Opcode::EqualAny => {
+                    let eq = self.value_stack[base + instr.b as usize]
+                        == self.value_stack[base + instr.c as usize];
+                    self.value_stack[base + instr.a as usize] = VmVal::Bool(eq);
+                }
+                Opcode::LessAny => {
+                    let Some(a) = self.value_stack[base + instr.b as usize].as_f64() else {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("Less expects numeric lhs".into());
+                    };
+                    let Some(b) = self.value_stack[base + instr.c as usize].as_f64() else {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("Less expects numeric rhs".into());
+                    };
+                    self.value_stack[base + instr.a as usize] = VmVal::Bool(a < b);
+                }
+
+                // ---- 同步子函数调用与返回 ----
+                Opcode::CallFn => {
+                    if self.frames.len() >= self.limits.depth {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("execution call depth exhausted".into());
+                    }
+                    let desc_idx = instr.a;
+                    let desc = &chunk.fn_calls[desc_idx as usize];
+                    let callee_idx = desc.callee_chunk;
+                    let callee = self.module.chunk(callee_idx);
+
+                    self.frames[frame_idx].pc = pc as u32;
+                    let new_base = self.value_stack.len();
+                    let new_end = new_base + callee.reg_count as usize;
+                    let extra_bytes = (callee.reg_count as usize)
+                        .saturating_mul(std::mem::size_of::<VmVal>())
+                        .saturating_add(std::mem::size_of::<NumericFrame>());
+                    if self.value_stack.capacity() < new_end {
+                        self.retained_bytes = self.retained_bytes.saturating_add(extra_bytes);
+                        if self.retained_bytes > self.limits.retained_bytes {
+                            self.frames[frame_idx].pc = cur_pc;
+                            return Err("invocation memory budget exhausted".into());
+                        }
+                    }
+                    self.value_stack.resize(new_end, VmVal::None);
+
+                    for (i, &arg_reg) in desc.arg_regs.iter().enumerate() {
+                        let arg_val = self.value_stack[base + arg_reg as usize].clone();
+                        let expected_ty = &desc.arg_types[i];
+                        let converted = match (&arg_val, expected_ty) {
+                            (VmVal::Float(f), ValueType::Float) if f.is_finite() => arg_val,
+                            (VmVal::Int(_), ValueType::Int) | (VmVal::Bool(_), ValueType::Bool) => {
+                                arg_val
+                            }
+                            (VmVal::Int(i_val), ValueType::Float) => VmVal::Float(*i_val as f64),
+                            _ => {
+                                let raw = arg_val.to_value();
+                                cast_value_in(&raw, expected_ty, self.limits.value_bytes)
+                                    .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?
+                            }
+                        };
+                        self.value_stack[new_base + i] = converted;
+                    }
+                    let local_base = new_base + callee.local_base as usize;
+                    for (i, default_val) in callee.local_defaults.iter().enumerate() {
+                        self.value_stack[local_base + i] = default_val.clone();
+                    }
+
+                    self.frames.push(NumericFrame::new(
+                        callee_idx,
+                        new_base,
+                        Some(desc_idx),
+                        callee.effect_slot_count,
+                    ));
+                    frame_idx = self.frames.len() - 1;
+                    chunk_idx = callee_idx;
+                    base = new_base;
+                    pc = 0;
+                }
+                Opcode::Return => {
+                    let ret_base = base + instr.a as usize;
+                    let ret_count = instr.b as usize;
+                    if frame_idx > 0 {
+                        let popped = self.frames.pop().unwrap();
+                        let caller = &self.frames[frame_idx - 1];
+                        if let Some(desc_idx) = popped.caller_call_desc {
+                            let caller_chunk = self.module.chunk(caller.chunk_idx);
+                            let call_desc = &caller_chunk.fn_calls[desc_idx as usize];
+                            let caller_base = caller.base;
+                            for (i, &dst_reg) in call_desc.dst_regs.iter().enumerate() {
+                                let val = if i < ret_count {
+                                    self.value_stack[ret_base + i].clone()
+                                } else {
+                                    VmVal::None
+                                };
+                                self.value_stack[caller_base + dst_reg as usize] = val;
+                            }
+                        }
+                        self.value_stack.truncate(popped.base);
+                        frame_idx = self.frames.len() - 1;
+                        chunk_idx = caller.chunk_idx;
+                        base = caller.base;
+                        pc = caller.pc as usize;
+                    } else {
+                        // 根帧完成一个样本！直接零装箱读取 y 和 valid。
+                        let y = if self.y_out_idx < ret_count {
+                            match self.value_stack[ret_base + self.y_out_idx] {
+                                VmVal::Float(v) if v.is_finite() => v,
+                                _ => {
+                                    self.frames[frame_idx].pc = cur_pc;
+                                    return Err("numeric result y must be finite Number".into());
+                                }
+                            }
+                        } else {
+                            self.frames[frame_idx].pc = cur_pc;
+                            return Err("numeric result y must be finite Number".into());
+                        };
+                        let valid = match self.valid_out_idx {
+                            None => true,
+                            Some(idx) if idx < ret_count => {
+                                match self.value_stack[ret_base + idx] {
+                                    VmVal::Bool(b) => b,
+                                    _ => {
+                                        self.frames[frame_idx].pc = cur_pc;
+                                        return Err("numeric result valid must be Boolean".into());
+                                    }
+                                }
+                            }
+                            Some(_) => {
+                                self.frames[frame_idx].pc = cur_pc;
+                                return Err("numeric result valid must be Boolean".into());
+                            }
+                        };
+                        on_sample(NumericScalarSample {
+                            x: self.current_x,
+                            y,
+                            valid,
+                        });
+                        cur_index += 1;
+                        if cur_index >= xs.len() {
+                            self.sample_active = false;
+                            return Ok(true);
+                        }
+                        if *remaining == 0 {
+                            self.sample_active = false;
+                            return Ok(false);
+                        }
+                        // 热路径：原位重置根帧并立刻进入下一个样本（零重分配、零重入）。
+                        let next_x = xs[cur_index];
+                        self.frames[0].reset_in_place();
+                        if !chunk.local_defaults.is_empty() {
+                            let local_base = chunk.local_base as usize;
+                            for (i, default_val) in chunk.local_defaults.iter().enumerate() {
+                                self.value_stack[local_base + i] = default_val.clone();
+                            }
+                        }
+                        self.value_stack[self.x_slot as usize] = VmVal::Float(next_x);
+                        self.current_x = next_x;
+                        pc = 0;
+                    }
+                }
+                Opcode::MarkEffectReady => {
+                    self.frames[frame_idx].mark_effect_ready(instr.a);
+                }
+                Opcode::CheckEffectReady => {
+                    if !self.frames[frame_idx].is_effect_ready(instr.a) {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("cannot read output of an unexecuted effect node".into());
+                    }
+                }
+                Opcode::LibraryCall => {
+                    self.frames[frame_idx].pc = cur_pc;
+                    self.exec_builtin_library(host, scope, frame_idx, chunk_idx, base, instr.a)?;
+                }
+                Opcode::Trap => {
+                    self.frames[frame_idx].pc = cur_pc;
+                    return Err(chunk.traps[instr.a as usize].clone());
+                }
+                Opcode::EndBranch => {
+                    self.frames[frame_idx].pc = cur_pc;
+                    return Err("execution frame ended without declared return output".into());
+                }
+                other => {
+                    self.frames[frame_idx].pc = cur_pc;
+                    return Err(format!(
+                        "unsupported opcode {other:?} in deterministic numeric kernel"
+                    ));
+                }
+            }
+        }
+    }
+
+    /// 执行 `CheckedNumericFunction` 允许的无状态内建标量 `LibraryFunction`。
+    fn exec_builtin_library(
+        &mut self,
+        host: &mut dyn Host,
+        scope: &InvocationScope,
+        frame_idx: usize,
+        chunk_idx: u16,
+        base: usize,
+        desc_idx: u16,
+    ) -> Result<(), String> {
+        self.last_library_error = None;
+        let module = self.module.clone();
+        let chunk = module.chunk(chunk_idx);
+        let desc = &chunk.lib_calls[desc_idx as usize];
+        let binding = &desc.call;
+        let program_types = &self.prepared.program().types;
+
+        let mut args = BTreeMap::new();
+        for (_, port_id, reg, _) in desc.args.iter() {
+            let id = port_id.ok_or("library input requires stable PortId")?;
+            let val = self.value_stack[base + *reg as usize].to_value_cloned();
+            args.insert(id, val);
+        }
+        let args = binding
+            .validate_inputs_in(program_types, args, self.limits.value_bytes)
+            .map_err(|e| {
+                self.last_library_error = Some(e.clone());
+                e.to_string()
+            })?;
+
+        self.ordinal = self.ordinal.saturating_add(1);
+        let call = EffectCallId {
+            invocation: scope.invocation,
+            frame: SystemIdGenerator.generate(),
+            node: desc.node_id.clone(),
+            ordinal: self.ordinal,
+        };
+        let outputs = host
+            .library_function(scope, &call, binding, args)
+            .map_err(|e| {
+                self.last_library_error = Some(e.clone());
+                e.to_string()
+            })?;
+        let outputs = binding
+            .validate_outputs_in(program_types, outputs, self.limits.value_bytes)
+            .map_err(|e| {
+                self.last_library_error = Some(e.clone());
+                e.to_string()
+            })?;
+
+        for (pin_name, reg, _) in desc.outputs.iter() {
+            let pid = binding
+                .outputs()
+                .keys()
+                .find(|id| id.to_string() == *pin_name)
+                .ok_or("library output port missing")?;
+            let val = outputs.get(pid).cloned().unwrap_or(Value::None);
+            if let Value::Float(f) = val
+                && !f.is_finite()
+            {
+                let err = LibraryCallError::new(
+                    LibraryCallErrorKind::Output,
+                    "cell.library.output_non_finite",
+                    "library output number is not finite",
+                );
+                self.last_library_error = Some(err.clone());
+                return Err(err.to_string());
+            }
+            self.value_stack[base + *reg as usize] = VmVal::from_value(val);
+        }
+        if desc.effect_slot != u16::MAX {
+            self.frames[frame_idx].mark_effect_ready(desc.effect_slot);
+        }
+        Ok(())
+    }
+}

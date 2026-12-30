@@ -63,6 +63,72 @@ impl CheckedNumericFunction {
         Ok(())
     }
 }
+
+/// 数值批量求值单点标量结果（零 `Value` 装箱）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NumericScalarSample {
+    pub x: f64,
+    pub y: f64,
+    pub valid: bool,
+}
+
+/// 单次切片批量求值推进结果。
+#[derive(Debug)]
+pub enum NumericEvalSliceOutcome {
+    /// 当前切片步数用尽，仍有待求值样本或停在样本内部，下个 tick 续跑。
+    Yielded { steps_consumed: u32 },
+    /// 全部样本求值完成。
+    Completed { steps_consumed: u32 },
+    /// 发生运行期错误（除零、非有限浮点、预算耗尽或内建函数库错误）。
+    Faulted {
+        message: String,
+        source: Option<SourceLocation>,
+        library_error: Option<LibraryCallError>,
+        steps_consumed: u32,
+    },
+}
+
+/// 可跨样本零分配复用的无装箱标量字节码求值器。
+///
+/// 由 `cell_runtime::NumericBatch` 与微基准共用，直接驱动 `PreparedProgram` 中已编译的
+/// 不可变字节码块，避免为每个采样点重建 `ProgramInvocation` 与 `BTreeMap`。
+pub struct NumericBatchEvaluator {
+    inner: crate::vm::numeric_kernel::NumericKernel,
+}
+
+impl NumericBatchEvaluator {
+    /// 尝试构造可复用的标量字节码批处理求值器。
+    ///
+    /// 返回 `Ok(None)` 表示该程序未启用字节码通道，调用方应回退到逐点 `ProgramInvocation`。
+    pub fn try_new(
+        prepared: Arc<PreparedProgram>,
+        selector: NumericFunctionSelector,
+        parameters: &NamedValues,
+        limits: ExecutionLimits,
+    ) -> Result<Option<Self>, String> {
+        crate::vm::numeric_kernel::NumericKernel::try_new(prepared, selector, parameters, limits)
+            .map(|opt| opt.map(|inner| Self { inner }))
+    }
+
+    /// 当前求值器累计占用的私有逻辑字节数。
+    pub fn retained_bytes(&self) -> usize {
+        self.inner.retained_bytes()
+    }
+
+    /// 按 `slice_steps` 上限推进一个批量采样切片，每完成一个样本立即回调 `on_sample`。
+    pub fn eval_slice<F: FnMut(NumericScalarSample)>(
+        &mut self,
+        xs: &[f64],
+        start_index: usize,
+        host: &mut dyn Host,
+        scope: &InvocationScope,
+        slice_steps: u32,
+        on_sample: F,
+    ) -> NumericEvalSliceOutcome {
+        self.inner
+            .eval_slice(xs, start_index, host, scope, slice_steps, on_sample)
+    }
+}
 pub fn checked_numeric_function(
     prepared: Arc<PreparedProgram>,
     selector: NumericFunctionSelector,

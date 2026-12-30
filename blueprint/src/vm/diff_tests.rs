@@ -1538,3 +1538,704 @@ fn diff_m2_controlled_collections_and_foreach() {
         InvocationState::Completed(BTreeMap::from([(out_port, Value::Int(76))]))
     );
 }
+
+#[test]
+fn diff_m3_numeric_kernel_matches_invocation_across_slices_and_faults() {
+    let mut ids = SystemIdGenerator;
+    let mut program = CompiledProgram::new(diff_owner());
+
+    // 子函数 helper(v) = v * v + 1.0
+    let helper_gid: GraphId = ids.generate();
+    let helper_export = ids.generate();
+    let hv_port: PortId = ids.generate();
+    let hout_port: PortId = ids.generate();
+    let mut hg = Graph::new();
+    hg.add_node(Node::new("begin", NodeKind::BeginPlay));
+    hg.add_node(Node::new(
+        "v",
+        NodeKind::Input {
+            name: hv_port.to_string(),
+            ty: ValueType::Float,
+        },
+    ));
+    hg.add_node(Node::new(
+        "expr",
+        NodeKind::MathExpression(Arc::new(MathExpression::parse("v * v + 1").unwrap())),
+    ));
+    hg.add_node(Node::new(
+        "ret",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(hout_port.to_string(), ValueType::Float)]),
+        },
+    ));
+    hg.connect("v", "out", "expr", "v").unwrap();
+    hg.connect("expr", "result", "ret", &hout_port.to_string())
+        .unwrap();
+    hg.connect_execution("begin", "then", "ret").unwrap();
+    program.graphs.insert(helper_gid, Arc::new(hg));
+    program.entries.insert(
+        EntryKey::Function(helper_export),
+        CompiledEntry {
+            graph: helper_gid,
+            node: "begin".into(),
+            inputs: vec![EntryPort {
+                id: hv_port,
+                name: "v".into(),
+                ty: ValueType::Float,
+            }],
+            outputs: vec![EntryPort {
+                id: hout_port,
+                name: "out".into(),
+                ty: ValueType::Float,
+            }],
+        },
+    );
+    program
+        .function_purities
+        .insert(helper_export, FunctionPurity::Pure);
+
+    // 主函数 f(x, a) -> (y: Float, valid: Bool)：
+    // 若 x >= 0，调用 helper(x) 并乘以 a，valid = true；否则 y = a / x（x == 0 走真分支，负分支测试除法与分支）
+    let root_gid: GraphId = ids.generate();
+    let root_export = ids.generate();
+    let x_port: PortId = ids.generate();
+    let a_port: PortId = ids.generate();
+    let y_port: PortId = ids.generate();
+    let valid_port: PortId = ids.generate();
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g.add_node(Node::new(
+        "x",
+        NodeKind::Input {
+            name: x_port.to_string(),
+            ty: ValueType::Float,
+        },
+    ));
+    g.add_node(Node::new(
+        "a",
+        NodeKind::Input {
+            name: a_port.to_string(),
+            ty: ValueType::Float,
+        },
+    ));
+    g.add_node(Node::new(
+        "zero",
+        NodeKind::Const {
+            value: Value::Float(0.0),
+        },
+    ));
+    g.add_node(Node::new(
+        "cmp",
+        NodeKind::Compare {
+            mode: CompareMode::GreaterEqual,
+        },
+    ));
+    g.add_node(Node::new("branch", NodeKind::Branch));
+    g.add_node(Node::new(
+        "call_h",
+        NodeKind::CallFunction {
+            export: helper_export,
+            purity: FunctionPurity::Pure,
+            inputs: BTreeMap::from([(hv_port.to_string(), ValueType::Float)]),
+            outputs: BTreeMap::from([(hout_port.to_string(), ValueType::Float)]),
+        },
+    ));
+    g.add_node(Node::new("mul", NodeKind::Mul));
+    g.add_node(Node::new(
+        "c_true",
+        NodeKind::Const {
+            value: Value::Bool(true),
+        },
+    ));
+    g.add_node(Node::new(
+        "ret_pos",
+        NodeKind::Return {
+            outputs: BTreeMap::from([
+                (y_port.to_string(), ValueType::Float),
+                (valid_port.to_string(), ValueType::Bool),
+            ]),
+        },
+    ));
+    g.add_node(Node::new("div", NodeKind::Divide));
+    g.add_node(Node::new(
+        "c_false",
+        NodeKind::Const {
+            value: Value::Bool(false),
+        },
+    ));
+    g.add_node(Node::new(
+        "ret_neg",
+        NodeKind::Return {
+            outputs: BTreeMap::from([
+                (y_port.to_string(), ValueType::Float),
+                (valid_port.to_string(), ValueType::Bool),
+            ]),
+        },
+    ));
+
+    g.connect("x", "out", "cmp", "lhs").unwrap();
+    g.connect("zero", "out", "cmp", "rhs").unwrap();
+    g.connect("cmp", "out", "branch", "condition").unwrap();
+    g.connect("x", "out", "call_h", &hv_port.to_string())
+        .unwrap();
+    g.connect("call_h", &hout_port.to_string(), "mul", "lhs")
+        .unwrap();
+    g.connect("a", "out", "mul", "rhs").unwrap();
+    g.connect("mul", "prod", "ret_pos", &y_port.to_string())
+        .unwrap();
+    g.connect("c_true", "out", "ret_pos", &valid_port.to_string())
+        .unwrap();
+
+    g.connect("a", "out", "div", "lhs").unwrap();
+    g.connect("x", "out", "div", "rhs").unwrap();
+    g.connect("div", "out", "ret_neg", &y_port.to_string())
+        .unwrap();
+    g.connect("c_false", "out", "ret_neg", &valid_port.to_string())
+        .unwrap();
+
+    g.connect_execution("begin", "then", "branch").unwrap();
+    g.connect_execution("branch", "true", "ret_pos").unwrap();
+    g.connect_execution("branch", "false", "ret_neg").unwrap();
+
+    program.graphs.insert(root_gid, Arc::new(g));
+    let entry = EntryKey::Function(root_export);
+    program.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: root_gid,
+            node: "begin".into(),
+            inputs: vec![
+                EntryPort {
+                    id: x_port,
+                    name: "x".into(),
+                    ty: ValueType::Float,
+                },
+                EntryPort {
+                    id: a_port,
+                    name: "a".into(),
+                    ty: ValueType::Float,
+                },
+            ],
+            outputs: vec![
+                EntryPort {
+                    id: y_port,
+                    name: "y".into(),
+                    ty: ValueType::Float,
+                },
+                EntryPort {
+                    id: valid_port,
+                    name: "valid".into(),
+                    ty: ValueType::Bool,
+                },
+            ],
+        },
+    );
+    program
+        .function_purities
+        .insert(root_export, FunctionPurity::Pure);
+
+    let prepared = PreparedProgram::prepare(Arc::new(program)).unwrap();
+    let selector = NumericFunctionSelector {
+        function: root_export,
+        x: x_port,
+        y: y_port,
+        valid: Some(valid_port),
+    };
+    checked_numeric_function(prepared.clone(), selector.clone()).unwrap();
+
+    let params = BTreeMap::from([(a_port, Value::Float(2.5))]);
+    let xs = vec![-2.0, -0.5, 0.0, 1.5, 3.0];
+
+    // 用旧/标准单点调用算出参考答案
+    let mut expected = Vec::new();
+    for &x in &xs {
+        let mut args = params.clone();
+        args.insert(x_port, Value::Float(x));
+        let (st, _) = assert_differential(
+            &prepared,
+            entry,
+            args,
+            ExecutionLimits::default(),
+            &DiffHost::default(),
+        );
+        let InvocationState::Completed(out) = st else {
+            panic!("expected completion");
+        };
+        let Value::Float(y) = out[&y_port] else {
+            panic!("y must be float");
+        };
+        let Value::Bool(valid) = out[&valid_port] else {
+            panic!("valid must be bool");
+        };
+        expected.push(NumericScalarSample { x, y, valid });
+    }
+
+    // 用 NumericBatchEvaluator 在极小切片（1/2/5/1000）下全量对拍
+    for slice in [1u32, 2, 5, 1000] {
+        let mut eval = NumericBatchEvaluator::try_new(
+            prepared.clone(),
+            selector.clone(),
+            &params,
+            ExecutionLimits::default(),
+        )
+        .unwrap()
+        .unwrap();
+        let mut host = DiffHost::default();
+        let scope = diff_scope();
+        let mut actual = Vec::new();
+        let mut total_steps = 0u64;
+        loop {
+            match eval.eval_slice(&xs, actual.len(), &mut host, &scope, slice, |s| {
+                actual.push(s);
+            }) {
+                NumericEvalSliceOutcome::Yielded { steps_consumed } => {
+                    assert!(
+                        steps_consumed <= slice,
+                        "切片 {slice} 不得超发步数: {steps_consumed}"
+                    );
+                    total_steps += u64::from(steps_consumed);
+                }
+                NumericEvalSliceOutcome::Completed { steps_consumed } => {
+                    assert!(steps_consumed <= slice);
+                    total_steps += u64::from(steps_consumed);
+                    break;
+                }
+                NumericEvalSliceOutcome::Faulted { message, .. } => {
+                    panic!("unexpected fault at slice={slice}: {message}");
+                }
+            }
+        }
+        assert_eq!(actual, expected, "切片 {slice} 批量求值结果与单点不一致");
+        assert!(total_steps >= xs.len() as u64);
+    }
+}
+
+#[test]
+fn m3_fast_vm_mid_run_debug_attach_breakpoint_step_snapshot_watch_and_fault_capture() {
+    let mut ids = SystemIdGenerator;
+    let owner = diff_owner();
+    let mut program = CompiledProgram::new(owner);
+
+    // 子函数 inc(v) = v + 1
+    let child_gid: GraphId = ids.generate();
+    let child_export = ids.generate();
+    let cv_port: PortId = ids.generate();
+    let cout_port: PortId = ids.generate();
+    let mut cg = Graph::new();
+    cg.add_node(Node::new("c_begin", NodeKind::BeginPlay));
+    cg.add_node(Node::new(
+        "c_in",
+        NodeKind::Input {
+            name: cv_port.to_string(),
+            ty: ValueType::Int,
+        },
+    ));
+    cg.add_node(Node::new(
+        "c_one",
+        NodeKind::Const {
+            value: Value::Int(1),
+        },
+    ));
+    cg.add_node(Node::new("c_add", NodeKind::Add));
+    cg.add_node(Node::new(
+        "c_ret",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(cout_port.to_string(), ValueType::Int)]),
+        },
+    ));
+    cg.connect("c_in", "out", "c_add", "lhs").unwrap();
+    cg.connect("c_one", "out", "c_add", "rhs").unwrap();
+    cg.connect("c_add", "sum", "c_ret", &cout_port.to_string())
+        .unwrap();
+    cg.connect_execution("c_begin", "then", "c_ret").unwrap();
+    program.graphs.insert(child_gid, Arc::new(cg));
+    program.entries.insert(
+        EntryKey::Function(child_export),
+        CompiledEntry {
+            graph: child_gid,
+            node: "c_begin".into(),
+            inputs: vec![EntryPort {
+                id: cv_port,
+                name: "v".into(),
+                ty: ValueType::Int,
+            }],
+            outputs: vec![EntryPort {
+                id: cout_port,
+                name: "out".into(),
+                ty: ValueType::Int,
+            }],
+        },
+    );
+
+    // 主图：begin -> set_acc(acc = x) -> call_inc(acc) -> set_acc2(acc = res) -> ret(acc)
+    let root_gid: GraphId = ids.generate();
+    let root_export = ids.generate();
+    let x_port: PortId = ids.generate();
+    let out_port: PortId = ids.generate();
+    let acc_local: LocalVariableId = ids.generate();
+    program.locals.insert(
+        root_gid,
+        BTreeMap::from([(
+            acc_local,
+            CompiledLocalVariable {
+                id: acc_local,
+                name: "acc".into(),
+                data_type: ValueType::Int,
+                default: Value::Int(0),
+            },
+        )]),
+    );
+
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g.add_node(Node::new(
+        "x_in",
+        NodeKind::Input {
+            name: x_port.to_string(),
+            ty: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new(
+        "set1",
+        NodeKind::SetLocal {
+            variable: acc_local,
+            ty: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new(
+        "get1",
+        NodeKind::GetLocal {
+            variable: acc_local,
+            ty: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new(
+        "call_inc",
+        NodeKind::CallFunction {
+            export: child_export,
+            purity: FunctionPurity::Impure,
+            inputs: BTreeMap::from([(cv_port.to_string(), ValueType::Int)]),
+            outputs: BTreeMap::from([(cout_port.to_string(), ValueType::Int)]),
+        },
+    ));
+    g.add_node(Node::new(
+        "set2",
+        NodeKind::SetLocal {
+            variable: acc_local,
+            ty: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new(
+        "get2",
+        NodeKind::GetLocal {
+            variable: acc_local,
+            ty: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new(
+        "ret",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(out_port.to_string(), ValueType::Int)]),
+        },
+    ));
+    g.connect("x_in", "out", "set1", "value").unwrap();
+    g.connect("get1", "out", "call_inc", &cv_port.to_string())
+        .unwrap();
+    g.connect("call_inc", &cout_port.to_string(), "set2", "value")
+        .unwrap();
+    g.connect("get2", "out", "ret", &out_port.to_string())
+        .unwrap();
+    g.connect_execution("begin", "then", "set1").unwrap();
+    g.connect_execution("set1", "then", "call_inc").unwrap();
+    g.connect_execution("call_inc", "then", "set2").unwrap();
+    g.connect_execution("set2", "then", "ret").unwrap();
+
+    let entry = EntryKey::Task(root_export);
+    program.graphs.insert(root_gid, Arc::new(g));
+    program.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: root_gid,
+            node: "begin".into(),
+            inputs: vec![EntryPort {
+                id: x_port,
+                name: "x".into(),
+                ty: ValueType::Int,
+            }],
+            outputs: vec![EntryPort {
+                id: out_port,
+                name: "out".into(),
+                ty: ValueType::Int,
+            }],
+        },
+    );
+
+    // 标记所有作者源码位置与引脚位置，模拟真实编辑器编译产物。
+    for (gid, graph) in &program.graphs {
+        for node in graph.nodes.values() {
+            let src = SourceLocation {
+                owner,
+                graph: *gid,
+                node: Some(ids.generate()),
+                pin: None,
+                port: None,
+            };
+            program
+                .sources
+                .nodes
+                .insert((*gid, node.id.clone()), src.clone());
+            program
+                .sources
+                .debug_sources
+                .insert((*gid, node.id.clone()), DebugSourceKind::Authored);
+            for pin in node.input_types.keys().chain(node.output_types.keys()) {
+                let mut pin_src = src.clone();
+                pin_src.pin = Some(ids.generate());
+                program
+                    .sources
+                    .pins
+                    .insert((*gid, node.id.clone(), pin.clone()), pin_src);
+            }
+        }
+    }
+
+    let bp_call = program.sources.nodes[&(root_gid, "call_inc".into())].clone();
+    let pin_x_out = program.sources.pins[&(root_gid, "x_in".into(), "out".into())].clone();
+    let prepared = PreparedProgram::prepare(Arc::new(program)).unwrap();
+
+    let mut vm = ProgramInvocation::new_prepared(
+        prepared.clone(),
+        entry,
+        diff_scope(),
+        BTreeMap::from([(x_port, Value::Int(41))]),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    let mut host = DiffHost::default();
+
+    // 1. 先在高速 FastVm 上执行 1 步（使其进入 has_stepped() == true 的 Yielded 状态）
+    let first = vm.step(&mut host, 1);
+    assert!(matches!(first.state, InvocationState::Yielded));
+
+    // 2. 运行中动态附加断点策略与轨迹捕获（此前会报错/panic，现应原地切换至 exec_debug）
+    vm.set_debug_policy(DebugPolicy {
+        breakpoints: vec![bp_call.clone()],
+        granularity: DebugGranularity::Node,
+        ..Default::default()
+    })
+    .unwrap();
+    vm.set_debug_capture_policy(DebugCapturePolicy::editor())
+        .unwrap();
+
+    // 3. 继续推进直至命中 `call_inc` 断点
+    let mut hit_pause = None;
+    for _ in 0..32 {
+        let r = vm.step(&mut host, 100);
+        if let InvocationState::DebugPaused(p) = r.state {
+            hit_pause = Some(*p);
+            break;
+        }
+    }
+    let pause = hit_pause.expect("running FastVm must hit dynamically attached breakpoint");
+    assert_eq!(pause.reason, DebugPauseReason::Breakpoint);
+    assert_eq!(pause.cursor.runtime_node, "call_inc");
+
+    // 4. 校验现场快照：包含真实实参 x=41、真实局部变量 acc=41、local_epoch=1
+    let snap = vm
+        .debug_snapshot(pause.generation, Default::default())
+        .unwrap();
+    assert_eq!(snap.frames.len(), 1);
+    assert_eq!(snap.frames[0].local_epoch, 1);
+    assert!(
+        snap.frames[0]
+            .arguments
+            .iter()
+            .any(|a| a.name == "x" && a.value == Some(Value::Int(41)))
+    );
+    assert!(
+        snap.frames[0]
+            .locals
+            .iter()
+            .any(|l| l.name == "acc" && l.value == Some(Value::Int(41)))
+    );
+
+    // 5. 校验 debug_watch 读取寄存器引脚值
+    let watched = vm
+        .debug_watch(
+            pause.generation,
+            pause.cursor.frame,
+            &pin_x_out,
+            Default::default(),
+        )
+        .unwrap();
+    assert_eq!(watched.state, DebugPinState::Cached);
+    assert_eq!(watched.value, Some(Value::Int(41)));
+
+    // 6. StepInto 依次经过上游纯节点 `get1` -> `call_inc(BeforeEffect)` -> 子帧 `c_begin`(深度 2)，再 StepOut 返回深度 1
+    vm.debug_resume(pause.generation, DebugCommand::StepInto)
+        .unwrap();
+    let next_pause = |vm: &mut ProgramInvocation, host: &mut DiffHost| {
+        for _ in 0..32 {
+            let r = vm.step(host, 100);
+            if let InvocationState::DebugPaused(p) = r.state {
+                return *p;
+            }
+        }
+        panic!("expected DebugPaused");
+    };
+    let pure_p = next_pause(&mut vm, &mut host);
+    assert_eq!(pure_p.cursor.runtime_node, "get1");
+
+    vm.debug_resume(pure_p.generation, DebugCommand::StepInto)
+        .unwrap();
+    let before_eff = next_pause(&mut vm, &mut host);
+    assert_eq!(before_eff.cursor.runtime_node, "call_inc");
+    assert_eq!(before_eff.cursor.phase, DebugPhase::BeforeEffect);
+
+    vm.debug_resume(before_eff.generation, DebugCommand::StepInto)
+        .unwrap();
+    let child_p = next_pause(&mut vm, &mut host);
+    let child_snap = vm
+        .debug_snapshot(child_p.generation, Default::default())
+        .unwrap();
+    assert_eq!(child_snap.frames.len(), 2);
+
+    vm.debug_resume(child_p.generation, DebugCommand::StepOut)
+        .unwrap();
+    let ret_p = next_pause(&mut vm, &mut host);
+    assert_eq!(ret_p.cursor.phase, DebugPhase::CallReturn);
+
+    vm.debug_resume(ret_p.generation, DebugCommand::Continue)
+        .unwrap();
+    let mut final_state = None;
+    for _ in 0..32 {
+        let r = vm.step(&mut host, 100);
+        if matches!(r.state, InvocationState::Completed(_)) {
+            final_state = Some(r.state);
+            break;
+        }
+    }
+    assert_eq!(
+        final_state,
+        Some(InvocationState::Completed(BTreeMap::from([(
+            out_port,
+            Value::Int(42)
+        )])))
+    );
+    let trace = vm.debug_trace(128, 32 * 1024).unwrap();
+    assert!(
+        !trace.events.is_empty(),
+        "trace must capture authored visits"
+    );
+}
+
+#[test]
+fn m3_fast_vm_mid_run_fault_capture_produces_real_stack_and_pins() {
+    let mut ids = SystemIdGenerator;
+    let owner = diff_owner();
+    let mut program = CompiledProgram::new(owner);
+    let gid: GraphId = ids.generate();
+    let export = ids.generate();
+    let out_port: PortId = ids.generate();
+
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g.add_node(Node::new("y", NodeKind::Yield));
+    g.add_node(Node::new(
+        "num",
+        NodeKind::Const {
+            value: Value::Int(10),
+        },
+    ));
+    g.add_node(Node::new(
+        "zero",
+        NodeKind::Const {
+            value: Value::Int(0),
+        },
+    ));
+    g.add_node(Node::new("div", NodeKind::Divide));
+    g.add_node(Node::new(
+        "ret",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(out_port.to_string(), ValueType::Float)]),
+        },
+    ));
+    g.connect("num", "out", "div", "lhs").unwrap();
+    g.connect("zero", "out", "div", "rhs").unwrap();
+    g.connect("div", "out", "ret", &out_port.to_string())
+        .unwrap();
+    g.connect_execution("begin", "then", "y").unwrap();
+    g.connect_execution("y", "then", "ret").unwrap();
+
+    let entry = EntryKey::Task(export);
+    program.graphs.insert(gid, Arc::new(g));
+    program.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: gid,
+            node: "begin".into(),
+            inputs: vec![],
+            outputs: vec![EntryPort {
+                id: out_port,
+                name: "out".into(),
+                ty: ValueType::Float,
+            }],
+        },
+    );
+    for node in program.graphs[&gid].nodes.values() {
+        let src = SourceLocation {
+            owner,
+            graph: gid,
+            node: Some(ids.generate()),
+            pin: None,
+            port: None,
+        };
+        program
+            .sources
+            .nodes
+            .insert((gid, node.id.clone()), src.clone());
+        program
+            .sources
+            .debug_sources
+            .insert((gid, node.id.clone()), DebugSourceKind::Authored);
+        for pin in node.input_types.keys().chain(node.output_types.keys()) {
+            let mut pin_src = src.clone();
+            pin_src.pin = Some(ids.generate());
+            program
+                .sources
+                .pins
+                .insert((gid, node.id.clone(), pin.clone()), pin_src);
+        }
+    }
+
+    let prepared = PreparedProgram::prepare(Arc::new(program)).unwrap();
+    let mut vm = ProgramInvocation::new_prepared(
+        prepared,
+        entry,
+        diff_scope(),
+        BTreeMap::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    let mut host = DiffHost::default();
+
+    // 在 FastVm 中执行到 Yield
+    let r1 = vm.step(&mut host, 100);
+    assert!(matches!(r1.state, InvocationState::Yielded));
+
+    // 运行中开启故障捕获，再继续运行触发除零故障
+    vm.set_debug_capture_policy(DebugCapturePolicy::editor())
+        .unwrap();
+    let r2 = vm.step(&mut host, 100);
+    let InvocationState::Faulted(msg) = r2.state else {
+        panic!("expected division by zero fault, got {:?}", r2.state);
+    };
+    assert!(msg.contains("division by zero"));
+
+    let fault = vm
+        .debug_failure_snapshot(&msg, Default::default())
+        .expect("mid-run fault snapshot must succeed on FastVm");
+    assert_eq!(fault.frames.len(), 1);
+    assert!(fault.source.is_some());
+    assert!(!fault.pins.is_empty());
+}

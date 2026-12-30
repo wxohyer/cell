@@ -184,14 +184,17 @@ impl ProgramInvocation {
         })
     }
 
-    /// 当调用方开启断点调试或故障/轨迹捕获时，若尚未开始步进则平滑回退至旧图求值器。
+    /// 当调用方开启断点调试或故障/轨迹捕获时：
+    /// - 若尚未开始步进，平滑切换至旧图求值器以保持全部既有细粒度测试契约；
+    /// - 若已在 `FastVm` 中步进（运行中动态附加断点/捕获），原地开启 `FastVm` 调试追踪并走 `exec_debug` 轨，永不报错或 panic。
     pub(super) fn ensure_legacy_for_debug(&mut self) -> Result<(), String> {
-        let Some(fast) = self.fast_vm.take() else {
+        let Some(mut fast) = self.fast_vm.take() else {
             return Ok(());
         };
         if fast.has_stepped() {
+            fast.enable_debug_tracking();
             self.fast_vm = Some(fast);
-            return Err("fast bytecode vm cannot attach debugger mid-execution".into());
+            return Ok(());
         }
         let args = fast.extract_root_args();
         // 退还 FastVm 根帧控制字节，避免与下面旧 Frame::new 重复计费。
@@ -491,7 +494,11 @@ impl ProgramInvocation {
         debug.skip = Some(cursor.clone());
         debug.candidate = None;
         debug.progress = false;
-        debug.origin = Some((cursor.frame, self.frames.len()));
+        let current_depth = self
+            .fast_vm
+            .as_ref()
+            .map_or(self.frames.len(), |fast| fast.frame_depth());
+        debug.origin = Some((cursor.frame, current_depth));
         debug.origin_cursor = Some(cursor.clone());
         debug.request = Some(command);
         debug.request_granularity = Some(granularity.unwrap_or(debug.policy.granularity));
@@ -499,6 +506,9 @@ impl ProgramInvocation {
         debug.pause = None;
         if matches!(self.state, InvocationState::DebugPaused(_)) {
             self.state = InvocationState::Ready;
+            if let Some(fast) = self.fast_vm.as_mut() {
+                fast.set_state(InvocationState::Ready);
+            }
         }
         Ok(())
     }
@@ -529,9 +539,23 @@ impl ProgramInvocation {
         Ok(())
     }
     pub(super) fn record_debug_wait(&mut self, call: &EffectCallId) {
-        if self.trace_enabled()
-            && let Some(frame) = self.frames.last()
+        if !self.trace_enabled() {
+            return;
+        }
+        if let Some((fid, graph, _, _)) = self
+            .fast_vm
+            .as_mut()
+            .and_then(|fast| fast.suspended_debug_meta())
         {
+            let cursor = self.make_debug_cursor(
+                fid,
+                graph,
+                &call.node,
+                call.ordinal,
+                crate::DebugPhase::AfterEffect,
+            );
+            self.record_debug_trace(&cursor);
+        } else if let Some(frame) = self.frames.last() {
             let cursor = self.make_debug_cursor(
                 frame.id,
                 frame.graph_id,
@@ -670,7 +694,11 @@ impl ProgramInvocation {
             return Ok(false);
         }
         self.record_debug_trace(&cursor);
-        let depth = self.frames.len();
+        let depth = self
+            .fast_vm
+            .as_ref()
+            .map_or(self.frames.len(), |fast| fast.frame_depth());
+        let is_fast_vm = self.fast_vm.is_some();
         let Some(debug) = &mut self.debug else {
             return Ok(false);
         };
@@ -737,10 +765,11 @@ impl ProgramInvocation {
                             && (cursor.frame != frame
                                 || after
                                 || cursor.phase == crate::DebugPhase::BeforeNode
-                                    && self
-                                        .frames
-                                        .last()
-                                        .is_some_and(|frame| frame.eval.is_empty()))
+                                    && (is_fast_vm
+                                        || self
+                                            .frames
+                                            .last()
+                                            .is_some_and(|frame| frame.eval.is_empty())))
                     })
                 }
                 Some(crate::DebugCommand::StepOut) => {

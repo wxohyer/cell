@@ -190,36 +190,52 @@ impl ProgramInvocation {
             return;
         }
         let mask = 1u8 << (cursor.phase as u8);
-        let Some(index) = self
-            .frames
-            .iter()
-            .position(|frame| frame.id == cursor.frame)
-        else {
-            return;
-        };
-        let duplicate = self.frames[index]
-            .trace_visit
-            .as_ref()
-            .is_some_and(|(ordinal, phases)| *ordinal == cursor.ordinal && phases & mask != 0);
-        let evaluation = self.frames[index]
-            .eval
-            .iter_mut()
-            .rev()
-            .find(|eval| eval.node.id == cursor.runtime_node && eval.ordinal == cursor.ordinal);
-        if duplicate
-            || evaluation
+        if let Some(fast) = self.fast_vm.as_mut() {
+            let Some(slot) = fast.frame_trace_visit_mut(cursor.frame) else {
+                return;
+            };
+            let duplicate = slot
                 .as_ref()
-                .is_some_and(|eval| eval.trace_phases & mask != 0)
-        {
-            return;
-        }
-        if let Some(eval) = evaluation {
-            eval.trace_phases |= mask;
-        }
-        let frame = &mut self.frames[index];
-        match &mut frame.trace_visit {
-            Some((ordinal, phases)) if *ordinal == cursor.ordinal => *phases |= mask,
-            slot => *slot = Some((cursor.ordinal, mask)),
+                .is_some_and(|(ordinal, phases)| *ordinal == cursor.ordinal && phases & mask != 0);
+            if duplicate {
+                return;
+            }
+            match slot {
+                Some((ordinal, phases)) if *ordinal == cursor.ordinal => *phases |= mask,
+                other => *other = Some((cursor.ordinal, mask)),
+            }
+        } else {
+            let Some(index) = self
+                .frames
+                .iter()
+                .position(|frame| frame.id == cursor.frame)
+            else {
+                return;
+            };
+            let duplicate = self.frames[index]
+                .trace_visit
+                .as_ref()
+                .is_some_and(|(ordinal, phases)| *ordinal == cursor.ordinal && phases & mask != 0);
+            let evaluation = self.frames[index]
+                .eval
+                .iter_mut()
+                .rev()
+                .find(|eval| eval.node.id == cursor.runtime_node && eval.ordinal == cursor.ordinal);
+            if duplicate
+                || evaluation
+                    .as_ref()
+                    .is_some_and(|eval| eval.trace_phases & mask != 0)
+            {
+                return;
+            }
+            if let Some(eval) = evaluation {
+                eval.trace_phases |= mask;
+            }
+            let frame = &mut self.frames[index];
+            match &mut frame.trace_visit {
+                Some((ordinal, phases)) if *ordinal == cursor.ordinal => *phases |= mask,
+                slot => *slot = Some((cursor.ordinal, mask)),
+            }
         }
         self.capture.total = self.capture.total.saturating_add(1);
         let cost =
@@ -416,6 +432,54 @@ impl ProgramInvocation {
             .filter(|pause| pause.generation == expected_pause)
             .ok_or("debug pause generation changed")?;
         valid_limits(limits)?;
+        if let Some(fast) = &self.fast_vm {
+            if pin.owner != self.program.owner {
+                return Err("debug pin has a foreign program or frame context".into());
+            }
+            let (key, input, ty) = self
+                .prepared
+                .pin_site(pin)
+                .ok_or("debug pin is not an actual author pin in this program")?;
+            let (raw_value, mut state) = fast.read_debug_pin(
+                frame,
+                pin.graph,
+                &key.1,
+                &key.2,
+                input,
+                self.debug_pause(),
+            )?;
+            let mut budget = SnapshotBudget::new(limits, 0)?;
+            if !budget.row(std::mem::size_of::<DebugPinSnapshot>()) {
+                return Err("debug pin header exceeds byte budget".into());
+            }
+            let value = match raw_value {
+                Some(v)
+                    if ty != ValueType::Any
+                        && ty != v.value_type()
+                        && !(v.value_type() == ValueType::None
+                            && matches!(
+                                ty,
+                                ValueType::Handle | ValueType::Resource | ValueType::Object
+                            )) =>
+                {
+                    state = DebugPinState::Unavailable;
+                    None
+                }
+                Some(v) if budget.take(value_bytes(&v)) => Some(v),
+                Some(_) => {
+                    state = DebugPinState::Truncated;
+                    None
+                }
+                None => None,
+            };
+            return Ok(DebugPinSnapshot {
+                source: pin.clone(),
+                frame,
+                ty,
+                value,
+                state,
+            });
+        }
         let frame = self
             .frames
             .iter()
@@ -476,29 +540,105 @@ impl ProgramInvocation {
     }
     fn snapshot_frames(&self, budget: &mut SnapshotBudget) -> Vec<DebugFrameSnapshot> {
         if let Some(fast) = &self.fast_vm {
-            let summaries = fast.debug_frame_summaries();
+            let raw_frames = fast.collect_debug_frames(self.debug_pause());
+            let total_frames = raw_frames.len();
             let header = std::mem::size_of::<DebugFrameSnapshot>();
-            let count = summaries
-                .len()
+            let count = total_frames
                 .min(budget.limits.frames)
                 .min(budget.limits.bytes.saturating_sub(budget.bytes) / header);
             budget.take(count * header);
             let mut frames = Vec::with_capacity(count);
-            for (fid, graph, entry, node_id, _) in summaries.into_iter().rev().take(count) {
-                let source = self.prepared.source_location(graph, &node_id).cloned();
+            for raw in raw_frames.into_iter().take(count) {
+                let start_rows = budget.rows;
+                let mut truncated = false;
+                let mut arguments = Vec::new();
+                for (name, port, ty, val) in &raw.arguments {
+                    match budget.value(name, *port, ty.clone(), Some(val)) {
+                        Some(row) => {
+                            truncated |= row.truncated;
+                            arguments.push(row);
+                        }
+                        None => {
+                            truncated = true;
+                            break;
+                        }
+                    }
+                }
+                let mut locals = Vec::new();
+                for (id, name, ty, val) in &raw.locals {
+                    if !budget.take(
+                        std::mem::size_of::<DebugLocalSnapshot>()
+                            .saturating_sub(std::mem::size_of::<DebugValueSnapshot>()),
+                    ) {
+                        truncated = true;
+                        break;
+                    }
+                    match budget.value(name, None, ty.clone(), Some(val)) {
+                        Some(row) => {
+                            truncated |= row.truncated;
+                            locals.push(DebugLocalSnapshot {
+                                id: *id,
+                                name: row.name,
+                                ty: row.ty,
+                                value: row.value,
+                                truncated: row.truncated,
+                            });
+                        }
+                        None => {
+                            truncated = true;
+                            break;
+                        }
+                    }
+                }
+                let mut outputs = Vec::new();
+                for (name, port, ty, val) in &raw.outputs {
+                    match budget.value(name, *port, ty.clone(), val.as_ref()) {
+                        Some(row) => {
+                            truncated |= row.truncated;
+                            outputs.push(row);
+                        }
+                        None => {
+                            truncated = true;
+                            break;
+                        }
+                    }
+                }
+                let mut temporaries = Vec::new();
+                for (name, ty, val) in &raw.temporaries {
+                    match budget.value(name, None, ty.clone(), Some(val)) {
+                        Some(row) => {
+                            truncated |= row.truncated;
+                            temporaries.push(row);
+                        }
+                        None => {
+                            truncated = true;
+                            break;
+                        }
+                    }
+                }
+                truncated |= budget.rows == start_rows
+                    && (!raw.arguments.is_empty()
+                        || !raw.locals.is_empty()
+                        || !raw.outputs.is_empty());
+                budget.truncated |= truncated;
+                let source = raw
+                    .node_id
+                    .as_deref()
+                    .and_then(|nid| self.prepared.source_location(raw.graph, nid).cloned());
                 frames.push(DebugFrameSnapshot {
-                    frame: fid.unwrap_or_else(|| cell_id::SystemIdGenerator.generate()),
-                    graph,
-                    entry: Some(entry),
+                    frame: raw.frame,
+                    graph: raw.graph,
+                    entry: Some(raw.entry),
                     source,
-                    arguments: Vec::new(),
-                    locals: Vec::new(),
-                    local_epoch: 0,
-                    outputs: Vec::new(),
-                    temporaries: Vec::new(),
-                    truncated: false,
+                    arguments,
+                    locals,
+                    local_epoch: raw.local_epoch,
+                    outputs,
+                    temporaries,
+                    truncated,
                 });
             }
+            budget.truncated |= frames.len() < total_frames;
             return frames;
         }
         let mut frames = Vec::new();
@@ -700,7 +840,11 @@ impl ProgramInvocation {
         if !self.capture.policy.capture_faults {
             return Err("debug fault capture is disabled".into());
         }
-        if self.frames.is_empty() {
+        let live_frame_count = self
+            .fast_vm
+            .as_ref()
+            .map_or(self.frames.len(), |fast| fast.frame_depth());
+        if live_frame_count == 0 {
             return Err("debug fault context has retired".into());
         }
         valid_limits(limits)?;
@@ -724,51 +868,83 @@ impl ProgramInvocation {
         // Pins first share the value-row budget with stack values. This ensures
         // fault source operands survive a stack with many declared arguments.
         let mut pins = Vec::new();
-        let frame_headers = self
-            .frames
-            .len()
+        let frame_headers = live_frame_count
             .min(limits.frames)
             .saturating_mul(std::mem::size_of::<DebugFrameSnapshot>());
         budget.limits.bytes = limits.bytes.saturating_sub(frame_headers);
         // Repeated call sites can exhaust the whole budget on pins alone.
         // Keep room for the selected frame's arguments and locals as well.
-        if self.frames.len() > 1 {
+        if live_frame_count > 1 {
             budget.limits.values = limits.values.div_ceil(2);
             budget.limits.bytes =
                 budget.bytes + budget.limits.bytes.saturating_sub(budget.bytes).div_ceil(2);
         }
-        for frame in self.frames.iter().rev().take(limits.frames) {
-            if !self
-                .program
-                .graphs
-                .get(&frame.graph_id)
-                .is_some_and(|graph| Arc::ptr_eq(graph, &frame.graph))
+        if let Some(fast) = &self.fast_vm {
+            for (fid, graph_id, node_id) in
+                fast.fault_frame_graphs().into_iter().take(limits.frames)
             {
-                continue;
-            }
-            let source = self.frame_source(frame);
-            for (key, pin_source, input, ty) in self.prepared.pins_for_node(
-                frame.graph_id,
-                source.as_ref().and_then(|source| source.node),
-            ) {
-                if let Some(row) = self.pin_snapshot(frame, key, pin_source, input, ty, &mut budget)
+                let source = node_id
+                    .as_deref()
+                    .and_then(|nid| self.prepared.source_location(graph_id, nid));
+                for (key, pin_source, input, ty) in self
+                    .prepared
+                    .pins_for_node(graph_id, source.and_then(|s| s.node))
                 {
-                    pins.push(row);
-                } else {
-                    break;
+                    if !budget.row(std::mem::size_of::<DebugPinSnapshot>()) {
+                        break;
+                    }
+                    let (raw_value, mut state) = fast
+                        .read_debug_pin(fid, graph_id, &key.1, &key.2, input, None)
+                        .unwrap_or((None, DebugPinState::Unavailable));
+                    let value = match raw_value {
+                        Some(v) if budget.take(value_bytes(&v)) => Some(v),
+                        Some(_) => {
+                            state = DebugPinState::Truncated;
+                            None
+                        }
+                        None => None,
+                    };
+                    pins.push(DebugPinSnapshot {
+                        source: pin_source.clone(),
+                        frame: fid,
+                        ty,
+                        value,
+                        state,
+                    });
+                }
+            }
+        } else {
+            for frame in self.frames.iter().rev().take(limits.frames) {
+                if !self
+                    .program
+                    .graphs
+                    .get(&frame.graph_id)
+                    .is_some_and(|graph| Arc::ptr_eq(graph, &frame.graph))
+                {
+                    continue;
+                }
+                let source = self.frame_source(frame);
+                for (key, pin_source, input, ty) in self.prepared.pins_for_node(
+                    frame.graph_id,
+                    source.as_ref().and_then(|source| source.node),
+                ) {
+                    if let Some(row) =
+                        self.pin_snapshot(frame, key, pin_source, input, ty, &mut budget)
+                    {
+                        pins.push(row);
+                    } else {
+                        break;
+                    }
                 }
             }
         }
         budget.limits = limits;
         let frames = self.snapshot_frames(&mut budget);
+        let fallback_source = frames.first().and_then(|f| f.source.clone());
         Ok(DebugFaultSnapshot {
             scope: self.scope,
             definition_source: self.program.definition_source,
-            source: self.last_source.clone().or_else(|| {
-                self.frames
-                    .last()
-                    .and_then(|frame| self.frame_source(frame))
-            }),
+            source: self.last_source.clone().or(fallback_source),
             frames,
             pins,
             message,

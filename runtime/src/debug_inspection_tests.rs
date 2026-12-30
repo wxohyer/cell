@@ -1243,3 +1243,85 @@ fn execution_limit_pause_is_opt_in_and_resume_never_replays_the_fault() {
         }
     }
 }
+
+#[test]
+fn mid_run_debug_policy_and_capture_attach_succeed_on_live_fast_vm_task() {
+    // 关闭初始 capture，使任务直接在 FastVm 高速轨上启动并步进至 Yielded。
+    let mut fixture = Fixture::new(
+        false,
+        1,
+        RunLimits {
+            frame_steps: 1,
+            owner_slice_steps: 1,
+            ..Default::default()
+        },
+    );
+    let _task = fixture.start();
+    fixture
+        .session
+        .tick(Duration::ZERO, &mut fixture.host)
+        .unwrap();
+    assert_eq!(fixture.session.observe().tasks, 1);
+
+    // 在 FastVm 已经步进后动态下发断点策略与轨迹捕获策略，验证绝不 panic 且成功命中断点。
+    let log_site = fixture
+        .session
+        .debug_sites(fixture.instance)
+        .unwrap()
+        .into_iter()
+        .find(|site| site.runtime_node == "log")
+        .expect("log site must exist")
+        .source;
+    fixture
+        .session
+        .set_debug_policy(
+            fixture.instance,
+            DebugPolicy {
+                breakpoints: vec![log_site],
+                granularity: DebugGranularity::Node,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    fixture
+        .session
+        .set_debug_capture_policy(DebugCapturePolicy::editor(), Default::default())
+        .unwrap();
+
+    // 放宽单帧步数并推进直到命中动态附加的断点。
+    fixture.session.limits.frame_steps = 100;
+    fixture.session.limits.owner_slice_steps = 100;
+    for _ in 0..16 {
+        if fixture.session.state() == RunState::Paused {
+            break;
+        }
+        fixture
+            .session
+            .tick(Duration::ZERO, &mut fixture.host)
+            .unwrap();
+    }
+    assert_eq!(fixture.session.state(), RunState::Paused);
+    let lease = fixture
+        .session
+        .debug_selection()
+        .expect("dynamic breakpoint on live FastVm must pause and select task");
+    let snap = fixture
+        .session
+        .debug_frames(&lease, Default::default())
+        .unwrap();
+    assert_eq!(snap.pause.reason, DebugPauseReason::Breakpoint);
+    assert_eq!(snap.pause.cursor.runtime_node, "log");
+    assert_eq!(snap.frames.len(), 1);
+    assert_eq!(fixture.host.calls, 0);
+
+    // 继续执行直至完成，确认宿主调用只执行一次且终端轨迹已留存。
+    fixture
+        .session
+        .debug_control(&lease, DebugCommand::Continue, &mut fixture.host)
+        .unwrap();
+    fixture.drain();
+    assert_eq!(fixture.host.calls, 1);
+    assert_eq!(fixture.session.observe().tasks, 0);
+    let history = fixture.session.debug_history(1).unwrap();
+    assert_eq!(history.len(), 1);
+}

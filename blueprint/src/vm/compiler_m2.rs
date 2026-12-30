@@ -84,6 +84,8 @@ impl<'a> ChunkCompiler<'a> {
         });
         self.pending_stateful_patches
             .push((desc_idx as usize, output_targets));
+        let slot = self.effect_slots.get(&node.id).copied().unwrap_or(u16::MAX);
+        self.record_debug_point(&node.id, crate::DebugPhase::BeforeEffect, slot)?;
         self.emit(Instr::new(
             Opcode::StatefulFlow,
             kind.as_u8(),
@@ -91,6 +93,7 @@ impl<'a> ChunkCompiler<'a> {
             0,
             0,
         ));
+        self.record_debug_point(&node.id, crate::DebugPhase::AfterEffect, slot)?;
         Ok(())
     }
 
@@ -120,7 +123,10 @@ impl<'a> ChunkCompiler<'a> {
         });
         self.pending_delay_patches
             .push((desc_idx as usize, completed_target));
+        let slot = self.effect_slots.get(&node.id).copied().unwrap_or(u16::MAX);
+        self.record_debug_point(&node.id, crate::DebugPhase::BeforeEffect, slot)?;
         self.emit(Instr::ab(Opcode::Delay, dur_f, desc_idx));
+        self.record_debug_point(&node.id, crate::DebugPhase::AfterEffect, slot)?;
         Ok(())
     }
 
@@ -203,6 +209,8 @@ impl<'a> ChunkCompiler<'a> {
             finished_target,
             event_targets,
         ));
+        let slot = self.effect_slots.get(&node.id).copied().unwrap_or(u16::MAX);
+        self.record_debug_point(&node.id, crate::DebugPhase::BeforeEffect, slot)?;
         self.emit(Instr::new(
             Opcode::TimelineOp,
             kind.as_u8(),
@@ -210,6 +218,7 @@ impl<'a> ChunkCompiler<'a> {
             new_time_reg,
             0,
         ));
+        self.record_debug_point(&node.id, crate::DebugPhase::AfterEffect, slot)?;
         Ok(())
     }
 
@@ -269,6 +278,10 @@ impl<'a> ChunkCompiler<'a> {
         }
         self.record_pc_node(&node.id)?;
         // `flags = 1` 表示按执行节点方式跳转至 `next_pc`；`flags = 0` 表示纯求值顺序落到下条指令。
+        let slot = self.effect_slots.get(&node.id).copied().unwrap_or(u16::MAX);
+        if as_exec {
+            self.record_debug_point(&node.id, crate::DebugPhase::BeforeEffect, slot)?;
+        }
         self.emit(Instr::new(
             Opcode::HostOp,
             u8::from(as_exec),
@@ -276,6 +289,9 @@ impl<'a> ChunkCompiler<'a> {
             0,
             0,
         ));
+        if as_exec {
+            self.record_debug_point(&node.id, crate::DebugPhase::AfterEffect, slot)?;
+        }
         *state_dep = true;
         Ok(out_pairs)
     }
@@ -353,7 +369,10 @@ impl<'a> ChunkCompiler<'a> {
                     effect_slot: self.effect_slots[&node.id],
                     next_pc: 0,
                 });
+                let slot = self.effect_slots.get(&node.id).copied().unwrap_or(u16::MAX);
+                self.record_debug_point(&node.id, crate::DebugPhase::BeforeEffect, slot)?;
                 self.emit(Instr::ab(Opcode::EmitEvent, desc_idx, 0));
+                self.record_debug_point(&node.id, crate::DebugPhase::AfterEffect, slot)?;
                 let next = enqueue("then");
                 self.emit_branch_or_end(next, flat_owner)?;
             }
@@ -388,7 +407,10 @@ impl<'a> ChunkCompiler<'a> {
                 });
                 self.pending_event_patches
                     .push((desc_idx as usize, completed_target));
+                let slot = self.effect_slots.get(&node.id).copied().unwrap_or(u16::MAX);
+                self.record_debug_point(&node.id, crate::DebugPhase::BeforeEffect, slot)?;
                 self.emit(Instr::ab(Opcode::WaitEvent, desc_idx, 0));
+                self.record_debug_point(&node.id, crate::DebugPhase::AfterEffect, slot)?;
             }
             _ => return Err(Bail::Fallback),
         }
@@ -466,7 +488,10 @@ impl<'a> ChunkCompiler<'a> {
             arg_types: arg_types.into_boxed_slice(),
             dst_regs: dst_regs.into_boxed_slice(),
         });
+        let slot = self.effect_slots.get(&node.id).copied().unwrap_or(u16::MAX);
+        self.record_debug_point(&node.id, crate::DebugPhase::BeforeEffect, slot)?;
         self.emit(Instr::ab(Opcode::CallTask, desc_idx, 0));
+        self.record_debug_point(&node.id, crate::DebugPhase::AfterEffect, slot)?;
         if let Some(&slot) = self.effect_slots.get(&node.id) {
             self.emit(Instr::ab(Opcode::MarkEffectReady, slot, 0));
         }
@@ -597,7 +622,10 @@ impl<'a> ChunkCompiler<'a> {
             effect_slot: self.effect_slots[&node.id],
         });
         self.record_pc_node(&node.id)?;
+        let slot = self.effect_slots.get(&node.id).copied().unwrap_or(u16::MAX);
+        self.record_debug_point(&node.id, crate::DebugPhase::BeforeEffect, slot)?;
         self.emit(Instr::ab(Opcode::EmitMessage, desc_idx, 0));
+        self.record_debug_point(&node.id, crate::DebugPhase::AfterEffect, slot)?;
 
         let next = node.execution_outputs.get("then").map(|target_node| {
             let target_kind = ExecEntryKind::from_pin(node.execution_input_pins.get("then"));
@@ -850,7 +878,10 @@ impl<'a> ChunkCompiler<'a> {
         });
         self.pending_foreach_patches
             .push((desc_idx as usize, completed_target));
+        let slot = self.effect_slots.get(&node.id).copied().unwrap_or(u16::MAX);
+        self.record_debug_point(&node.id, crate::DebugPhase::BeforeEffect, slot)?;
         self.emit(Instr::ab(Opcode::ForEachEnter, desc_idx, 0));
+        self.record_debug_point(&node.id, crate::DebugPhase::AfterEffect, slot)?;
         Ok(())
     }
 
@@ -910,7 +941,10 @@ impl<'a> ChunkCompiler<'a> {
                     target_reg,
                     effect_slot: self.effect_slots[&node.id],
                 });
+                let slot = self.effect_slots.get(&node.id).copied().unwrap_or(u16::MAX);
+                self.record_debug_point(&node.id, crate::DebugPhase::BeforeEffect, slot)?;
                 self.emit(Instr::ab(Opcode::PublicSubscribe, desc_idx, 0));
+                self.record_debug_point(&node.id, crate::DebugPhase::AfterEffect, slot)?;
                 let next = enqueue("then");
                 self.emit_branch_or_end(next, flat_owner)?;
             }
@@ -974,7 +1008,10 @@ impl<'a> ChunkCompiler<'a> {
                 });
                 self.pending_public_call_patches
                     .push((desc_idx as usize, completed_target));
+                let slot = self.effect_slots.get(&node.id).copied().unwrap_or(u16::MAX);
+                self.record_debug_point(&node.id, crate::DebugPhase::BeforeEffect, slot)?;
                 self.emit(Instr::ab(Opcode::PublicCall, desc_idx, 0));
+                self.record_debug_point(&node.id, crate::DebugPhase::AfterEffect, slot)?;
             }
             _ => return Err(Bail::Fallback),
         }
@@ -1072,6 +1109,10 @@ impl<'a> ChunkCompiler<'a> {
             self.emit(Instr::charge_block(1));
         }
         self.record_pc_node(&node.id)?;
+        let slot = self.effect_slots.get(&node.id).copied().unwrap_or(u16::MAX);
+        if as_exec {
+            self.record_debug_point(&node.id, crate::DebugPhase::BeforeEffect, slot)?;
+        }
         self.emit(Instr::new(
             Opcode::LibraryCall,
             u8::from(as_exec),
@@ -1079,6 +1120,9 @@ impl<'a> ChunkCompiler<'a> {
             0,
             0,
         ));
+        if as_exec {
+            self.record_debug_point(&node.id, crate::DebugPhase::AfterEffect, slot)?;
+        }
         *state_dep = true;
         Ok(out_pairs)
     }

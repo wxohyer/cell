@@ -9,8 +9,8 @@ use crate::{
     ValueType,
 };
 use blueprint_definition::{
-    BindingId, EventId, FieldId, GraphId, ImportId, MathExpression, PortId, TimelineDefinition,
-    VariableId, VariantId,
+    BindingId, EventId, FieldId, GraphId, ImportId, LocalVariableId, MathExpression, PortId,
+    TimelineDefinition, VariableId, VariantId,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -306,6 +306,102 @@ pub(crate) struct DemandRegion {
     pub end_pc: u32,
 }
 
+/// 指令级冷调试检查点（仅在开启调试或轨迹捕获时读取，`exec_fast` 零访问）。
+#[derive(Clone, Debug)]
+pub(crate) struct DebugPoint {
+    pub pc: u32,
+    pub node_id: String,
+    pub phase: crate::DebugPhase,
+    /// 关联 Effect 槽位（仅对 Effect 节点有效，纯节点为 `u16::MAX`）。
+    pub effect_slot: u16,
+}
+
+/// 节点引脚到寄存器槽位的冷映射（供 `debug_watch`、`debug_snapshot` 与 `debug_failure_snapshot` 直读）。
+#[derive(Clone, Debug)]
+pub(crate) struct DebugPinBinding {
+    pub node_id: String,
+    pub pin: String,
+    pub input: bool,
+    pub reg: u16,
+    /// 若属于 Effect 节点则为对应 `effect_slot`，否则为 `u16::MAX`。
+    pub effect_slot: u16,
+}
+
+/// 局部变量调试元信息（与帧内 `local_base + i` 一一对应）。
+#[derive(Clone, Debug)]
+pub(crate) struct DebugLocalMeta {
+    pub id: LocalVariableId,
+    pub name: String,
+    pub ty: ValueType,
+}
+
+/// 入口输入/输出端口调试元信息。
+#[derive(Clone, Debug)]
+pub(crate) struct DebugPortMeta {
+    pub id: PortId,
+    pub name: String,
+    pub ty: ValueType,
+}
+
+/// 不可变冷调试元数据表（与 `CompiledChunk` 一同缓存于 `Arc<PreparedProgram>`）。
+#[derive(Clone, Debug, Default)]
+pub(crate) struct DebugTable {
+    /// 按 `pc` 升序排列的调试检查点（允许同一 PC 关联多个阶段点）。
+    pub points: Box<[DebugPoint]>,
+    /// 按 `(node_id, pin, input)` 排序的引脚寄存器绑定表。
+    pub pins: Box<[DebugPinBinding]>,
+    /// 图局部变量元信息（索引与 `local_defaults` 一致）。
+    pub locals: Box<[DebugLocalMeta]>,
+    /// 入口输入端口元信息（索引对应寄存器 `0..input_ports.len()`）。
+    pub input_ports: Box<[DebugPortMeta]>,
+    /// 入口输出端口元信息（索引对应 `Return` 寄存器区间）。
+    pub output_ports: Box<[DebugPortMeta]>,
+}
+
+impl DebugTable {
+    /// 二分查找指定 PC 上的所有调试检查点。
+    pub(crate) fn points_at_pc(&self, pc: u32) -> &[DebugPoint] {
+        let start = self.points.partition_point(|p| p.pc < pc);
+        if start >= self.points.len() || self.points[start].pc != pc {
+            return &[];
+        }
+        let mut end = start + 1;
+        while end < self.points.len() && self.points[end].pc == pc {
+            end += 1;
+        }
+        &self.points[start..end]
+    }
+
+    /// 二分查找指定节点引脚的寄存器绑定。
+    pub(crate) fn find_pin(
+        &self,
+        node_id: &str,
+        pin: &str,
+        input: bool,
+    ) -> Option<&DebugPinBinding> {
+        let idx = self
+            .pins
+            .binary_search_by(|entry| {
+                (entry.node_id.as_str(), entry.pin.as_str(), entry.input)
+                    .cmp(&(node_id, pin, input))
+            })
+            .ok()?;
+        Some(&self.pins[idx])
+    }
+
+    /// 返回指定节点的全部引脚绑定切片。
+    pub(crate) fn pins_for_node(&self, node_id: &str) -> &[DebugPinBinding] {
+        let start = self
+            .pins
+            .partition_point(|entry| entry.node_id.as_str() < node_id);
+        let mut end = start;
+        while end < self.pins.len() && self.pins[end].node_id == node_id {
+            end += 1;
+        }
+        &self.pins[start..end]
+    }
+}
+
 /// 单个入口（`EntryKey`）对应的不可变字节码块。
 #[derive(Debug)]
 pub(crate) struct CompiledChunk {
@@ -360,6 +456,8 @@ pub(crate) struct CompiledChunk {
     pub demand_regions: Box<[DemandRegion]>,
     /// 冷错误定位表：按 `start_pc` 升序映射回 `(start_pc, node_id)`，仅在 Fault 时二分查找。
     pub pc_to_node: Box<[(u32, String)]>,
+    /// 冷调试元数据表（`exec_fast` 永不访问，供 `exec_debug`/动态附加调试器/故障快照直读）。
+    pub debug: DebugTable,
 }
 
 impl CompiledChunk {

@@ -215,6 +215,9 @@ pub(super) struct ChunkCompiler<'a> {
     pub(super) traps: Vec<String>,
     pub(super) demand_regions: Vec<DemandRegion>,
     pub(super) pc_to_node: Vec<(u32, String)>,
+    pub(super) debug_points: Vec<DebugPoint>,
+    pub(super) debug_pins: Vec<DebugPinBinding>,
+    pub(super) debug_locals: Vec<DebugLocalMeta>,
 
     // 跳转回填表
     pub(super) labels: HashMap<(String, ExecEntryKind), u32>,
@@ -332,6 +335,9 @@ fn compile_entry(
         traps: Vec::new(),
         demand_regions: Vec::new(),
         pc_to_node: Vec::new(),
+        debug_points: Vec::new(),
+        debug_pins: Vec::new(),
+        debug_locals: Vec::new(),
         labels: HashMap::new(),
         pending_jumps: Vec::new(),
         pending_for_patches: Vec::new(),
@@ -439,6 +445,47 @@ impl<'a> ChunkCompiler<'a> {
         Ok(())
     }
 
+    /// 记录冷调试检查点（不向主指令流添加任何字节，对 `exec_fast` 零开销）。
+    pub(super) fn record_debug_point(
+        &mut self,
+        node_id: &str,
+        phase: crate::DebugPhase,
+        effect_slot: u16,
+    ) -> Result<(), Bail> {
+        let pc = self.cur_pc()?;
+        let duplicate = self
+            .debug_points
+            .last()
+            .is_some_and(|last| last.pc == pc && last.node_id == node_id && last.phase == phase);
+        if !duplicate {
+            self.debug_points.push(DebugPoint {
+                pc,
+                node_id: node_id.to_owned(),
+                phase,
+                effect_slot,
+            });
+        }
+        Ok(())
+    }
+
+    /// 记录节点数据引脚到寄存器槽位的冷映射。
+    pub(super) fn record_debug_pin(
+        &mut self,
+        node_id: &str,
+        pin: &str,
+        input: bool,
+        reg: u16,
+        effect_slot: u16,
+    ) {
+        self.debug_pins.push(DebugPinBinding {
+            node_id: node_id.to_owned(),
+            pin: pin.to_owned(),
+            input,
+            reg,
+            effect_slot,
+        });
+    }
+
     fn compile(&mut self, entry_node: &Node) -> Result<CompiledChunk, Bail> {
         // 1. 分配入口输入参数寄存器 `0 .. inputs.len()`。
         for port in &self.entry.inputs {
@@ -459,6 +506,11 @@ impl<'a> ChunkCompiler<'a> {
                     .insert(local_id, (reg, local.data_type.clone()));
                 self.local_defaults
                     .push(VmVal::from_value(local.default.clone()));
+                self.debug_locals.push(DebugLocalMeta {
+                    id: local_id,
+                    name: local.name.clone(),
+                    ty: local.data_type.clone(),
+                });
             }
         }
 
@@ -540,6 +592,56 @@ impl<'a> ChunkCompiler<'a> {
             .saturating_add(locals_bytes)
             .saturating_add(128);
 
+        // 汇总冷调试表：补充所有 Effect 持久输出引脚，排序去重以支持 O(log N) 二分查找。
+        for ((nid, pin), &(reg, _)) in &self.effect_out_regs {
+            let slot = self.effect_slots.get(nid).copied().unwrap_or(u16::MAX);
+            self.debug_pins.push(DebugPinBinding {
+                node_id: nid.clone(),
+                pin: pin.clone(),
+                input: false,
+                reg,
+                effect_slot: slot,
+            });
+        }
+        let mut debug_points = std::mem::take(&mut self.debug_points);
+        debug_points.sort_by_key(|p| p.pc);
+        let mut debug_pins = std::mem::take(&mut self.debug_pins);
+        debug_pins.sort_by(|a, b| {
+            (a.node_id.as_str(), a.pin.as_str(), a.input).cmp(&(
+                b.node_id.as_str(),
+                b.pin.as_str(),
+                b.input,
+            ))
+        });
+        debug_pins.dedup_by(|a, b| a.node_id == b.node_id && a.pin == b.pin && a.input == b.input);
+        let debug_table = DebugTable {
+            points: debug_points.into_boxed_slice(),
+            pins: debug_pins.into_boxed_slice(),
+            locals: std::mem::take(&mut self.debug_locals).into_boxed_slice(),
+            input_ports: self
+                .entry
+                .inputs
+                .iter()
+                .map(|p| DebugPortMeta {
+                    id: p.id,
+                    name: p.name.clone(),
+                    ty: p.ty.clone(),
+                })
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+            output_ports: self
+                .entry
+                .outputs
+                .iter()
+                .map(|p| DebugPortMeta {
+                    id: p.id,
+                    name: p.name.clone(),
+                    ty: p.ty.clone(),
+                })
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+        };
+
         Ok(CompiledChunk {
             graph_id: self.graph_id,
             entry_key: self.entry_key,
@@ -581,6 +683,7 @@ impl<'a> ChunkCompiler<'a> {
             frame_retained_bytes,
             demand_regions: std::mem::take(&mut self.demand_regions).into_boxed_slice(),
             pc_to_node: std::mem::take(&mut self.pc_to_node).into_boxed_slice(),
+            debug: debug_table,
         })
     }
 
@@ -726,6 +829,8 @@ impl<'a> ChunkCompiler<'a> {
             self.labels.insert((node_id.clone(), kind), pc);
             self.reset_temps();
             self.record_pc_node(&node_id)?;
+            let node_effect_slot = self.effect_slots.get(&node_id).copied().unwrap_or(u16::MAX);
+            self.record_debug_point(&node_id, crate::DebugPhase::BeforeNode, node_effect_slot)?;
 
             let Some(node) = self.graph.nodes.get(&node_id) else {
                 let err = self.intern_trap("execution node is missing".into())?;
@@ -782,6 +887,11 @@ impl<'a> ChunkCompiler<'a> {
                             local_ty,
                             ValueType::Int | ValueType::Float | ValueType::Bool | ValueType::None
                         ));
+                        self.record_debug_point(
+                            &node_id,
+                            crate::DebugPhase::BeforeEffect,
+                            node_effect_slot,
+                        )?;
                         self.emit(Instr::new(
                             Opcode::SetLocal,
                             needs_validate,
@@ -789,6 +899,11 @@ impl<'a> ChunkCompiler<'a> {
                             casted,
                             ty_idx,
                         ));
+                        self.record_debug_point(
+                            &node_id,
+                            crate::DebugPhase::AfterEffect,
+                            node_effect_slot,
+                        )?;
                         let eff_reg = self
                             .effect_out_regs
                             .get(&(node_id.clone(), "out".into()))
@@ -833,7 +948,17 @@ impl<'a> ChunkCompiler<'a> {
                         effect_slot,
                     });
                     self.record_pc_node(&node_id)?;
+                    self.record_debug_point(
+                        &node_id,
+                        crate::DebugPhase::BeforeEffect,
+                        node_effect_slot,
+                    )?;
                     self.emit(Instr::ab(Opcode::SetVar, casted, desc_idx));
+                    self.record_debug_point(
+                        &node_id,
+                        crate::DebugPhase::AfterEffect,
+                        node_effect_slot,
+                    )?;
                     let next = enqueue_edge("then", &mut worklist, &mut queued);
                     if next.is_none()
                         && flat_owner.is_none()
@@ -1590,7 +1715,10 @@ impl<'a> ChunkCompiler<'a> {
             arg_types: arg_types.into_boxed_slice(),
             dst_regs: dst_regs.into_boxed_slice(),
         });
+        let fn_effect_slot = self.effect_slots.get(&node.id).copied().unwrap_or(u16::MAX);
+        self.record_debug_point(&node.id, crate::DebugPhase::BeforeEffect, fn_effect_slot)?;
         self.emit(Instr::ab(Opcode::CallFn, desc_idx, 0));
+        self.record_debug_point(&node.id, crate::DebugPhase::AfterEffect, fn_effect_slot)?;
 
         if let Some(&slot) = self.effect_slots.get(&node.id) {
             self.emit(Instr::ab(Opcode::MarkEffectReady, slot, 0));
@@ -1610,7 +1738,10 @@ impl<'a> ChunkCompiler<'a> {
         state_dep: &mut bool,
     ) -> Result<(u16, ValueType), Bail> {
         if let Some((src_id, src_pin)) = node.inputs.get(pin) {
-            return self.emit_pure_node(src_id, src_pin, cache, active, state_dep);
+            let (reg, ty) = self.emit_pure_node(src_id, src_pin, cache, active, state_dep)?;
+            let slot = self.effect_slots.get(&node.id).copied().unwrap_or(u16::MAX);
+            self.record_debug_pin(&node.id, pin, true, reg, slot);
+            return Ok((reg, ty));
         }
 
         // 处理与旧执行器一致的未连接默认引脚语义。
@@ -1710,7 +1841,9 @@ impl<'a> ChunkCompiler<'a> {
         }
 
         self.record_pc_node(node_id)?;
+        self.record_debug_point(node_id, crate::DebugPhase::BeforeNode, u16::MAX)?;
         let res = self.emit_pure_node_inner(node, out_pin, cache, active, state_dep)?;
+        self.record_debug_pin(node_id, out_pin, false, res.0, u16::MAX);
         active.remove(node_id);
         cache.insert(cache_key, res.clone());
         Ok(res)

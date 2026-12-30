@@ -156,6 +156,12 @@ pub(super) struct VmFrame {
     pub cont_base: usize,
     /// 本帧单调递增的操作序号（用于 `EffectCallId`、`MultiGate`、`DelayedPath`）。
     pub ordinal: u64,
+    /// 本帧局部变量写入纪元（每次 `SetLocal` 自增，供调试快照与监视面板观测）。
+    pub local_epoch: u64,
+    /// 调试轨迹去重掩码（仅在开启轨迹捕获时更新）。
+    pub trace_visit: Option<(u64, u8)>,
+    /// 调试步进时当前 PC 上已处理的 `DebugPoint` 偏移（防止暂停恢复后重复命中同一点）。
+    pub debug_point_cursor: Option<(u32, usize)>,
     /// 本帧 Effect 执行就绪位图（前 64 个槽位使用单 u64，超出自动落入溢出 vec）。
     pub effect_bits_inline: u64,
     pub effect_bits_extra: Vec<u64>,
@@ -248,6 +254,10 @@ pub(crate) struct FastVm {
     pub(super) library_error: Option<LibraryCallError>,
     pub(super) suspended_library: Option<Arc<CompiledLibraryCall>>,
     pub(super) emitted_messages: usize,
+    /// 是否处于调试/轨迹追踪模式（仅在运行中附加调试器后置位，`exec_fast` 永不分支）。
+    pub(super) debug_tracking: bool,
+    /// 调试模式下最近一次外部副作用调用的标识（供 `AwaitInstall` 宿主页签校验）。
+    pub(super) last_effect_call: Option<crate::EffectCallId>,
 }
 
 impl FastVm {
@@ -305,6 +315,9 @@ impl FastVm {
             pc: 0,
             cont_base: 0,
             ordinal: 0,
+            local_epoch: 0,
+            trace_visit: None,
+            debug_point_cursor: None,
             effect_bits_inline: 0,
             effect_bits_extra: Vec::new(),
             flow_states: Vec::new(),
@@ -338,6 +351,8 @@ impl FastVm {
             library_error: None,
             suspended_library: None,
             emitted_messages: 0,
+            debug_tracking: false,
+            last_effect_call: None,
         })
     }
 
@@ -549,7 +564,7 @@ impl FastVm {
             }
         }
 
-        let result = self.run_loop(host, &mut remaining);
+        let result = self.run_loop::<false>(host, &mut remaining);
         let consumed = leased.saturating_sub(remaining);
         self.budget.refund_steps(remaining);
 
@@ -571,7 +586,7 @@ impl FastVm {
     }
 
     /// 当 `host_epoch` 变更时，将当前尚未提交的纯求值（含纯子函数帧）回退至序言起点。
-    fn rollback_provisional_pure(&mut self) {
+    pub(super) fn rollback_provisional_pure(&mut self) {
         let mut rolled_back = false;
         if let Some(first_pure) = self.frames.iter().position(|f| f.is_pure_call) {
             let cont_base = self.frames[first_pure].cont_base;
@@ -608,7 +623,11 @@ impl FastVm {
     }
 
     /// 核心寄存器字节码分发紧循环。
-    fn run_loop(&mut self, host: &mut dyn Host, remaining: &mut u32) -> Result<(), String> {
+    pub(super) fn run_loop<const SINGLE_STEP: bool>(
+        &mut self,
+        host: &mut dyn Host,
+        remaining: &mut u32,
+    ) -> Result<(), String> {
         // 缓存当前帧高频变量到 CPU 寄存器，仅在跨帧切换（CallFn / Return）时刷新。
         let mut frame_idx = self.frames.len() - 1;
         let mut chunk_idx = self.frames[frame_idx].chunk_idx;
@@ -632,6 +651,10 @@ impl FastVm {
                     return Ok(());
                 }
                 frame_idx = self.frames.len() - 1;
+                if SINGLE_STEP {
+                    self.frames[frame_idx].pc = pc as u32;
+                    return Ok(());
+                }
                 continue;
             };
             pc += 1;
@@ -706,6 +729,8 @@ impl FastVm {
                         self.budget.retain(val.byte_size())?;
                     }
                     self.value_stack[base + instr.a as usize] = val;
+                    self.frames[frame_idx].local_epoch =
+                        self.frames[frame_idx].local_epoch.saturating_add(1);
                 }
 
                 Opcode::CastI64ToF64 => {
@@ -1347,6 +1372,9 @@ impl FastVm {
                         pc: 0,
                         cont_base,
                         ordinal: 0,
+                        local_epoch: 0,
+                        trace_visit: None,
+                        debug_point_cursor: None,
                         effect_bits_inline: 0,
                         effect_bits_extra: Vec::new(),
                         flow_states: Vec::new(),
@@ -1694,6 +1722,12 @@ impl FastVm {
                     }
                 }
             }
+            if SINGLE_STEP {
+                if let Some(frame) = self.frames.get_mut(frame_idx) {
+                    frame.pc = pc as u32;
+                }
+                return Ok(());
+            }
         }
     }
 
@@ -1907,7 +1941,7 @@ impl FastVm {
 }
 
 #[inline]
-fn read_f64(val: &VmVal) -> Result<f64, String> {
+pub(super) fn read_f64(val: &VmVal) -> Result<f64, String> {
     match val {
         VmVal::Float(f) => Ok(*f),
         VmVal::Int(i) => Ok(*i as f64),
@@ -1945,7 +1979,7 @@ pub(super) fn cast_value_in(
 }
 
 #[inline]
-fn checked_f64(v: f64) -> Result<f64, String> {
+pub(super) fn checked_f64(v: f64) -> Result<f64, String> {
     if v.is_finite() {
         Ok(v)
     } else {
@@ -1953,7 +1987,7 @@ fn checked_f64(v: f64) -> Result<f64, String> {
     }
 }
 
-fn eval_math_unary(op: MathUnaryOp, x: f64) -> Result<f64, String> {
+pub(super) fn eval_math_unary(op: MathUnaryOp, x: f64) -> Result<f64, String> {
     match op {
         MathUnaryOp::Sin => checked_f64(x.sin()),
         MathUnaryOp::Cos => checked_f64(x.cos()),
@@ -2019,7 +2053,7 @@ fn eval_math_unary(op: MathUnaryOp, x: f64) -> Result<f64, String> {
     }
 }
 
-fn eval_math_binary(op: MathBinaryOp, x: f64, y: f64) -> Result<f64, String> {
+pub(super) fn eval_math_binary(op: MathBinaryOp, x: f64, y: f64) -> Result<f64, String> {
     match op {
         MathBinaryOp::Min => checked_f64(x.min(y)),
         MathBinaryOp::Max => checked_f64(x.max(y)),

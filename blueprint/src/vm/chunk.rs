@@ -491,6 +491,239 @@ pub(crate) struct BytecodeModule {
     pub entry_index: BTreeMap<EntryKey, u16>,
 }
 
+impl DebugTable {
+    pub(crate) fn estimated_bytes(&self) -> usize {
+        use std::mem::size_of;
+        let mut total = self.points.len().saturating_mul(size_of::<DebugPoint>())
+            .saturating_add(self.pins.len().saturating_mul(size_of::<DebugPinBinding>()))
+            .saturating_add(self.locals.len().saturating_mul(size_of::<DebugLocalMeta>()))
+            .saturating_add(
+                (self.input_ports.len() + self.output_ports.len())
+                    .saturating_mul(size_of::<DebugPortMeta>()),
+            );
+        for p in &self.points {
+            total = total.saturating_add(p.node_id.len());
+        }
+        for pin in &self.pins {
+            total = total
+                .saturating_add(pin.node_id.len())
+                .saturating_add(pin.pin.len());
+        }
+        for local in &self.locals {
+            total = total.saturating_add(local.name.len());
+        }
+        for port in self.input_ports.iter().chain(self.output_ports.iter()) {
+            total = total.saturating_add(port.name.len());
+        }
+        total
+    }
+}
+
+impl CompiledChunk {
+    pub(crate) fn estimated_bytes(&self) -> usize {
+        use std::mem::size_of;
+        let mut total = size_of::<Self>()
+            .saturating_add(self.code.len().saturating_mul(size_of::<Instr>()))
+            .saturating_add(self.consts.len().saturating_mul(size_of::<VmVal>()))
+            .saturating_add(self.types.len().saturating_mul(size_of::<ValueType>()))
+            .saturating_add(self.ternary_descs.len().saturating_mul(size_of::<[u16; 3]>()))
+            .saturating_add(self.switch_ints.len().saturating_mul(size_of::<SwitchIntDesc>()))
+            .saturating_add(self.switch_strs.len().saturating_mul(size_of::<SwitchStrDesc>()))
+            .saturating_add(self.seq_conts.len().saturating_mul(size_of::<SeqContDesc>()))
+            .saturating_add(self.for_conts.len().saturating_mul(size_of::<ForContDesc>()))
+            .saturating_add(self.fn_calls.len().saturating_mul(size_of::<FnCallDesc>()))
+            .saturating_add(self.vars.len().saturating_mul(size_of::<VarDesc>()))
+            .saturating_add(self.format_texts.len().saturating_mul(size_of::<FormatTextDesc>()))
+            .saturating_add(self.math_exprs.len().saturating_mul(size_of::<MathExprDesc>()))
+            .saturating_add(self.stateful_flows.len().saturating_mul(size_of::<StatefulFlowDesc>()))
+            .saturating_add(self.delays.len().saturating_mul(size_of::<DelayDesc>()))
+            .saturating_add(self.timelines.len().saturating_mul(size_of::<TimelineDesc>()))
+            .saturating_add(self.bindings.len().saturating_mul(size_of::<BindingDesc>()))
+            .saturating_add(self.host_ops.len().saturating_mul(size_of::<HostOpDesc>()))
+            .saturating_add(self.events.len().saturating_mul(size_of::<EventDesc>()))
+            .saturating_add(self.messages.len().saturating_mul(size_of::<MessageDesc>()))
+            .saturating_add(self.collections.len().saturating_mul(size_of::<CollectionDesc>()))
+            .saturating_add(self.for_eaches.len().saturating_mul(size_of::<ForEachDesc>()))
+            .saturating_add(self.public_props.len().saturating_mul(size_of::<PublicPropDesc>()))
+            .saturating_add(self.public_subs.len().saturating_mul(size_of::<PublicSubDesc>()))
+            .saturating_add(self.public_calls.len().saturating_mul(size_of::<PublicCallDesc>()))
+            .saturating_add(self.lib_calls.len().saturating_mul(size_of::<LibraryCallDesc>()))
+            .saturating_add(self.traps.len().saturating_mul(size_of::<String>()))
+            .saturating_add(
+                (self.inputs.len() + self.outputs.len())
+                    .saturating_mul(size_of::<(PortId, ValueType)>()),
+            )
+            .saturating_add(self.local_defaults.len().saturating_mul(size_of::<VmVal>()))
+            .saturating_add(self.demand_regions.len().saturating_mul(size_of::<DemandRegion>()))
+            .saturating_add(self.pc_to_node.len().saturating_mul(size_of::<(u32, String)>()))
+            .saturating_add(self.debug.estimated_bytes());
+
+        for v in self.consts.iter().chain(self.local_defaults.iter()) {
+            if !v.is_inline() {
+                total = total.saturating_add(v.byte_size());
+            }
+        }
+        for d in &self.switch_ints {
+            total = total.saturating_add(d.case_pcs.len().saturating_mul(size_of::<u32>()));
+        }
+        for d in &self.switch_strs {
+            total = total.saturating_add(d.cases.len().saturating_mul(size_of::<(String, u32)>()));
+            for (label, _) in &d.cases {
+                total = total.saturating_add(label.len());
+            }
+        }
+        for d in &self.seq_conts {
+            total = total.saturating_add(d.remaining_pcs.len().saturating_mul(size_of::<u32>()));
+        }
+        for d in &self.fn_calls {
+            total = total
+                .saturating_add(
+                    (d.arg_regs.len() + d.dst_regs.len()).saturating_mul(size_of::<u16>()),
+                )
+                .saturating_add(d.arg_types.len().saturating_mul(size_of::<ValueType>()));
+        }
+        for d in &self.format_texts {
+            total = total.saturating_add(d.arg_regs.len().saturating_mul(size_of::<u16>()));
+        }
+        for d in &self.math_exprs {
+            total = total.saturating_add(d.arg_regs.len().saturating_mul(size_of::<u16>()));
+        }
+        for d in &self.stateful_flows {
+            total = total
+                .saturating_add(d.node_id.len())
+                .saturating_add(d.arg_regs.len().saturating_mul(size_of::<u16>()))
+                .saturating_add(d.output_pcs.len().saturating_mul(size_of::<u32>()));
+        }
+        for d in &self.delays {
+            total = total.saturating_add(d.node_id.len());
+        }
+        for d in &self.timelines {
+            total = total
+                .saturating_add(d.node_id.len())
+                .saturating_add(d.track_regs.len().saturating_mul(size_of::<(String, u16)>()))
+                .saturating_add(d.event_pcs.len().saturating_mul(size_of::<(String, u32)>()));
+            for (k, _) in &d.track_regs {
+                total = total.saturating_add(k.len());
+            }
+            for (k, _) in &d.event_pcs {
+                total = total.saturating_add(k.len());
+            }
+        }
+        for d in &self.host_ops {
+            total = total
+                .saturating_add(d.node_id.len())
+                .saturating_add(
+                    (d.inputs.len() + d.outputs.len())
+                        .saturating_mul(size_of::<(String, u16, ValueType)>()),
+                );
+            for (k, _, _) in d.inputs.iter().chain(d.outputs.iter()) {
+                total = total.saturating_add(k.len());
+            }
+        }
+        for d in &self.events {
+            total = total
+                .saturating_add(d.node_id.len())
+                .saturating_add(
+                    (d.inputs.len() + d.outputs.len())
+                        .saturating_mul(size_of::<(String, u16, ValueType)>()),
+                );
+            for (k, _, _) in d.inputs.iter().chain(d.outputs.iter()) {
+                total = total.saturating_add(k.len());
+            }
+        }
+        for d in &self.messages {
+            total = total.saturating_add(d.node_id.len());
+            if let MessageKindDesc::ConsoleLog {
+                prefix: Some(prefix),
+                ..
+            } = &d.kind
+            {
+                total = total.saturating_add(prefix.len());
+            }
+        }
+        for d in &self.collections {
+            total = total.saturating_add(d.node_id.len());
+            match &d.kind {
+                CollectionOpKind::ArrayMake { item_regs, .. } => {
+                    total = total.saturating_add(item_regs.len().saturating_mul(size_of::<u16>()));
+                }
+                CollectionOpKind::StructMake { field_regs, .. } => {
+                    total = total.saturating_add(
+                        field_regs
+                            .len()
+                            .saturating_mul(size_of::<(FieldId, u16)>()),
+                    );
+                }
+                _ => {}
+            }
+        }
+        for d in &self.for_eaches {
+            total = total.saturating_add(d.node_id.len());
+        }
+        for d in &self.public_props {
+            total = total.saturating_add(d.node_id.len());
+        }
+        for d in &self.public_subs {
+            total = total.saturating_add(d.node_id.len());
+        }
+        for d in &self.public_calls {
+            total = total
+                .saturating_add(d.node_id.len())
+                .saturating_add(
+                    d.args
+                        .len()
+                        .saturating_mul(size_of::<(String, Option<PortId>, u16, ValueType)>()),
+                )
+                .saturating_add(
+                    d.outputs
+                        .len()
+                        .saturating_mul(size_of::<(String, u16, ValueType)>()),
+                );
+            for (k, _, _, _) in &d.args {
+                total = total.saturating_add(k.len());
+            }
+            for (k, _, _) in &d.outputs {
+                total = total.saturating_add(k.len());
+            }
+        }
+        for d in &self.lib_calls {
+            total = total
+                .saturating_add(d.node_id.len())
+                .saturating_add(
+                    d.args
+                        .len()
+                        .saturating_mul(size_of::<(String, Option<PortId>, u16, ValueType)>()),
+                )
+                .saturating_add(
+                    d.outputs
+                        .len()
+                        .saturating_mul(size_of::<(String, u16, ValueType)>()),
+                )
+                .saturating_add(
+                    d.error_outputs
+                        .len()
+                        .saturating_mul(size_of::<(String, u16)>()),
+                );
+            for (k, _, _, _) in &d.args {
+                total = total.saturating_add(k.len());
+            }
+            for (k, _, _) in &d.outputs {
+                total = total.saturating_add(k.len());
+            }
+            for (k, _) in &d.error_outputs {
+                total = total.saturating_add(k.len());
+            }
+        }
+        for msg in &self.traps {
+            total = total.saturating_add(msg.len());
+        }
+        for (_, node_id) in &self.pc_to_node {
+            total = total.saturating_add(node_id.len());
+        }
+        total
+    }
+}
+
 impl BytecodeModule {
     #[inline]
     pub(crate) fn chunk_index(&self, entry: EntryKey) -> Option<u16> {
@@ -501,4 +734,68 @@ impl BytecodeModule {
     pub(crate) fn chunk(&self, idx: u16) -> &CompiledChunk {
         &self.chunks[idx as usize]
     }
+
+    /// 估算整个字节码模块（指令、常量、描述符侧表与冷调试表）的常驻字节数。
+    pub(crate) fn estimated_bytes(&self) -> usize {
+        use std::mem::size_of;
+        let mut total = size_of::<Self>()
+            .saturating_add(
+                self.entry_index
+                    .len()
+                    .saturating_mul(size_of::<(EntryKey, u16)>().saturating_add(24)),
+            );
+        for chunk in &self.chunks {
+            total = total.saturating_add(chunk.estimated_bytes());
+        }
+        total
+    }
+}
+
+/// 无堆分配的字节码常驻预算预估（供 `PreparedProgram::preflight_cost` 预约上限使用）。
+pub(crate) fn estimate_bytecode_preflight_bytes(program: &crate::CompiledProgram) -> usize {
+    use std::mem::size_of;
+    if program.entries.is_empty() {
+        return 0;
+    }
+    let mut total = size_of::<BytecodeModule>().saturating_add(
+        program
+            .entries
+            .len()
+            .saturating_mul(size_of::<(EntryKey, u16)>().saturating_add(24)),
+    );
+    for entry in program.entries.values() {
+        total = total.saturating_add(size_of::<CompiledChunk>().saturating_add(256));
+        for port in entry.inputs.iter().chain(&entry.outputs) {
+            total = total.saturating_add(
+                size_of::<(PortId, ValueType)>()
+                    .saturating_add(size_of::<DebugPortMeta>())
+                    .saturating_add(port.name.len())
+                    .saturating_add(64),
+            );
+        }
+        if let Some(graph) = program.graphs.get(&entry.graph) {
+            for (node_id, node) in &graph.nodes {
+                let pins = node.input_types.len().saturating_add(node.output_types.len());
+                total = total
+                    .saturating_add(512)
+                    .saturating_add(node_id.len().saturating_mul(8))
+                    .saturating_add(pins.saturating_mul(size_of::<DebugPinBinding>() + 64));
+                for key in node.input_types.keys().chain(node.output_types.keys()) {
+                    total = total.saturating_add(key.len().saturating_mul(4));
+                }
+                if let crate::NodeKind::Const { value } = &node.kind {
+                    total = total.saturating_add(crate::run_support::value_bytes(value));
+                }
+            }
+            if let Some(locals) = program.locals.get(&entry.graph) {
+                for local in locals.values() {
+                    total = total
+                        .saturating_add(size_of::<DebugLocalMeta>() + size_of::<VmVal>() + 32)
+                        .saturating_add(local.name.len())
+                        .saturating_add(crate::run_support::value_bytes(&local.default));
+                }
+            }
+        }
+    }
+    total
 }

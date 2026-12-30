@@ -2475,3 +2475,327 @@ fn diff_unboxed_f64_numeric_plan_matches_invocation_and_fault_source() {
         other => panic!("expected division by zero fault, got {other:?}"),
     }
 }
+
+#[test]
+fn fast_vm_fault_writes_back_pc_and_reports_exact_fault_node() {
+    let mut ids = SystemIdGenerator;
+    let owner = diff_owner();
+    let mut program = CompiledProgram::new(owner);
+    let gid: GraphId = ids.generate();
+    let export = ids.generate();
+    let out_port: PortId = ids.generate();
+
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g.add_node(Node::new("c10", NodeKind::Const { value: Value::Int(10) }));
+    g.add_node(Node::new("c1", NodeKind::Const { value: Value::Int(1) }));
+    g.add_node(Node::new("c0", NodeKind::Const { value: Value::Int(0) }));
+    g.add_node(Node::new("add", NodeKind::Add));
+    g.add_node(Node::new("div_fault", NodeKind::Divide));
+    g.add_node(Node::new(
+        "ret",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(out_port.to_string(), ValueType::Int)]),
+        },
+    ));
+    g.connect("c10", "out", "add", "lhs").unwrap();
+    g.connect("c1", "out", "add", "rhs").unwrap();
+    g.connect("add", "sum", "div_fault", "lhs").unwrap();
+    g.connect("c0", "out", "div_fault", "rhs").unwrap();
+    g.connect("div_fault", "out", "ret", &out_port.to_string())
+        .unwrap();
+    g.connect_execution("begin", "then", "ret").unwrap();
+
+    let begin_loc = SourceLocation {
+        owner,
+        graph: gid,
+        node: Some(ids.generate()),
+        pin: None,
+        port: None,
+    };
+    let add_loc = SourceLocation {
+        owner,
+        graph: gid,
+        node: Some(ids.generate()),
+        pin: None,
+        port: None,
+    };
+    let div_loc = SourceLocation {
+        owner,
+        graph: gid,
+        node: Some(ids.generate()),
+        pin: None,
+        port: None,
+    };
+    program.sources.nodes.insert((gid, "begin".into()), begin_loc);
+    program.sources.nodes.insert((gid, "add".into()), add_loc);
+    program
+        .sources
+        .nodes
+        .insert((gid, "div_fault".into()), div_loc.clone());
+
+    let entry = EntryKey::Function(export);
+    program.graphs.insert(gid, Arc::new(g));
+    program.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: gid,
+            node: "begin".into(),
+            inputs: vec![],
+            outputs: vec![EntryPort {
+                id: out_port,
+                name: "out".into(),
+                ty: ValueType::Int,
+            }],
+        },
+    );
+
+    let prepared = PreparedProgram::prepare(Arc::new(program)).unwrap();
+    assert!(prepared.bytecode().is_some());
+    let mut host = DiffHost::default();
+    let mut inv = ProgramInvocation::new_prepared(
+        prepared,
+        entry,
+        diff_scope(),
+        BTreeMap::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    let step = inv.step(&mut host, 64);
+    match step.state {
+        InvocationState::Faulted(err) => {
+            assert!(err.contains("division by zero"), "unexpected err: {err}");
+        }
+        other => panic!("expected Faulted, got {other:?}"),
+    }
+    assert_eq!(inv.source_location(), Some(div_loc));
+}
+
+#[test]
+fn fast_vm_untracked_debug_frames_keep_stable_frame_id_for_read_debug_pin() {
+    let mut ids = SystemIdGenerator;
+    let owner = diff_owner();
+    let mut program = CompiledProgram::new(owner);
+    let gid: GraphId = ids.generate();
+    let export = ids.generate();
+    let in_port: PortId = ids.generate();
+    let out_port: PortId = ids.generate();
+
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g.add_node(Node::new(
+        "in_x",
+        NodeKind::Input {
+            name: in_port.to_string(),
+            ty: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new("c1", NodeKind::Const { value: Value::Int(1) }));
+    g.add_node(Node::new("add", NodeKind::Add));
+    g.add_node(Node::new(
+        "ret",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(out_port.to_string(), ValueType::Int)]),
+        },
+    ));
+    g.connect("in_x", "out", "add", "lhs").unwrap();
+    g.connect("c1", "out", "add", "rhs").unwrap();
+    g.connect("add", "sum", "ret", &out_port.to_string())
+        .unwrap();
+    g.connect_execution("begin", "then", "ret").unwrap();
+
+    let entry = EntryKey::Function(export);
+    program.graphs.insert(gid, Arc::new(g));
+    program.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: gid,
+            node: "begin".into(),
+            inputs: vec![EntryPort {
+                id: in_port,
+                name: "x".into(),
+                ty: ValueType::Int,
+            }],
+            outputs: vec![EntryPort {
+                id: out_port,
+                name: "out".into(),
+                ty: ValueType::Int,
+            }],
+        },
+    );
+
+    let prepared = PreparedProgram::prepare(Arc::new(program)).unwrap();
+    let module = prepared.bytecode().expect("bytecode compiled").clone();
+    let limits = ExecutionLimits::default();
+    let budget = crate::run_support::RunBudget::with_limits(limits.clone());
+    let fast = crate::vm::FastVm::new(
+        prepared,
+        module,
+        entry,
+        diff_scope(),
+        BTreeMap::from([(in_port, Value::Int(42))]),
+        limits,
+        budget,
+        0,
+    )
+    .unwrap();
+
+    // 未调用 enable_debug_tracking() 时连续两次查询，FrameId 必须一致且可回查 read_debug_pin。
+    let frames1 = fast.collect_debug_frames(None);
+    let frames2 = fast.collect_debug_frames(None);
+    let fault_frames = fast.fault_frame_graphs();
+    assert_eq!(frames1.len(), 1);
+    assert_eq!(frames1[0].frame, frames2[0].frame);
+    assert_eq!(frames1[0].frame, fault_frames[0].0);
+
+    let (val, state) = fast
+        .read_debug_pin(frames1[0].frame, gid, "in_x", "out", false, None)
+        .expect("read_debug_pin must not fail with stale/foreign frame");
+    assert_eq!(state, DebugPinState::Cached);
+    assert_eq!(val, Some(Value::Int(42)));
+}
+
+#[test]
+fn prepared_program_charges_bytecode_bytes_into_index_budget_and_preflight() {
+    let mut ids = SystemIdGenerator;
+    let owner = diff_owner();
+    let mut program = CompiledProgram::new(owner);
+    let gid: GraphId = ids.generate();
+    let export = ids.generate();
+    let out_port: PortId = ids.generate();
+
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g.add_node(Node::new("c7", NodeKind::Const { value: Value::Int(7) }));
+    g.add_node(Node::new(
+        "ret",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(out_port.to_string(), ValueType::Int)]),
+        },
+    ));
+    g.connect("c7", "out", "ret", &out_port.to_string()).unwrap();
+    g.connect_execution("begin", "then", "ret").unwrap();
+
+    let entry = EntryKey::Function(export);
+    program.graphs.insert(gid, Arc::new(g));
+    program.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: gid,
+            node: "begin".into(),
+            inputs: vec![],
+            outputs: vec![EntryPort {
+                id: out_port,
+                name: "out".into(),
+                ty: ValueType::Int,
+            }],
+        },
+    );
+
+    let cost = PreparedProgram::preflight_cost(
+        &program,
+        crate::MAX_PREPARED_INDEX_BYTES,
+        crate::MAX_PREPARED_SCRATCH_BYTES,
+    )
+    .unwrap();
+    let prepared = PreparedProgram::prepare(Arc::new(program.clone())).unwrap();
+    assert!(prepared.bytecode().is_some());
+    assert!(prepared.bytecode_bytes() > 0);
+    assert!(cost.bytecode_bytes >= prepared.bytecode_bytes());
+    assert!(
+        cost.index_bytes >= prepared.index_bytes(),
+        "preflight index_bytes {} < actual {}",
+        cost.index_bytes,
+        prepared.index_bytes()
+    );
+    // 低于含字节码的 index_bytes 上限时必须被预算拒绝。
+    assert!(
+        PreparedProgram::prepare_with_index_budget(
+            Arc::new(program),
+            prepared.index_bytes() - 1
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn fast_vm_set_var_inline_scalar_does_not_charge_heap_budget() {
+    let mut ids = SystemIdGenerator;
+    let owner = diff_owner();
+    let mut program = CompiledProgram::new(owner);
+    let gid: GraphId = ids.generate();
+    let export = ids.generate();
+    let var_id: VariableId = ids.generate();
+    let out_port: PortId = ids.generate();
+
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g.add_node(Node::new("c0", NodeKind::Const { value: Value::Int(0) }));
+    g.add_node(Node::new("c99", NodeKind::Const { value: Value::Int(199) }));
+    g.add_node(Node::new("loop", NodeKind::FlowControl(FlowControl::ForLoop)));
+    g.add_node(Node::new(
+        "set_v",
+        NodeKind::SetVariable {
+            variable: var_id,
+            ty: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new(
+        "get_v",
+        NodeKind::GetVariable {
+            variable: var_id,
+            ty: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new(
+        "ret",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(out_port.to_string(), ValueType::Int)]),
+        },
+    ));
+    g.connect("c0", "out", "loop", "first_index").unwrap();
+    g.connect("c99", "out", "loop", "last_index").unwrap();
+    g.connect("loop", "index", "set_v", "value").unwrap();
+    g.connect("get_v", "out", "ret", &out_port.to_string())
+        .unwrap();
+    g.connect_execution("begin", "then", "loop").unwrap();
+    g.connect_execution("loop", "loop_body", "set_v").unwrap();
+    g.connect_execution("loop", "completed", "ret").unwrap();
+
+    let entry = EntryKey::Function(export);
+    program.graphs.insert(gid, Arc::new(g));
+    program.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: gid,
+            node: "begin".into(),
+            inputs: vec![],
+            outputs: vec![EntryPort {
+                id: out_port,
+                name: "out".into(),
+                ty: ValueType::Int,
+            }],
+        },
+    );
+
+    let prepared = PreparedProgram::prepare(Arc::new(program)).unwrap();
+    // 100 次标量 SetVar 若按 160B/次计费将耗尽 4KB 预算；对齐 SetLocal 后不应耗尽。
+    let limits = ExecutionLimits {
+        retained_bytes: 16_384,
+        ..ExecutionLimits::default()
+    };
+    let mut host = DiffHost::default();
+    let mut inv = ProgramInvocation::new_prepared(
+        prepared,
+        entry,
+        diff_scope(),
+        BTreeMap::new(),
+        limits,
+    )
+    .unwrap();
+    let step = inv.step(&mut host, 10_000);
+    assert_eq!(
+        step.state,
+        InvocationState::Completed(BTreeMap::from([(out_port, Value::Int(199))]))
+    );
+}

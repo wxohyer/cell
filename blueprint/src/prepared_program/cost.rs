@@ -3,6 +3,7 @@ use super::*;
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PreparedProgramCost {
     pub index_bytes: usize,
+    pub bytecode_bytes: usize,
     pub scratch_bytes: usize,
     pub source_backing_bytes: usize,
 }
@@ -66,8 +67,11 @@ impl PreparedProgram {
                 .map(|k| k.1.len() + k.2.len())
                 .sum(),
         )?;
+        let bytecode_bytes = crate::vm::estimate_bytecode_preflight_bytes(program);
+        budget.charge(bytecode_bytes)?;
         Ok(PreparedProgramCost {
             index_bytes: budget.bytes,
+            bytecode_bytes,
             scratch_bytes,
             source_backing_bytes,
         })

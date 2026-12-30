@@ -1531,7 +1531,7 @@ impl FastVm {
         let parent_pure = self.frames[parent_idx].is_pure_context;
         let cont_base = self.cont_stack.len();
         self.frames.push(VmFrame {
-            id: None,
+            id: std::sync::OnceLock::new(),
             chunk_idx: body_chunk,
             base: new_base,
             pc: 0,

@@ -85,7 +85,7 @@ impl FastVm {
     ) -> Option<&mut Option<(u64, u8)>> {
         self.frames
             .iter_mut()
-            .find(|f| f.id == Some(frame_id))
+            .find(|f| f.id.get() == Some(&frame_id))
             .map(|f| &mut f.trace_visit)
     }
 
@@ -275,9 +275,7 @@ impl FastVm {
         for (idx, frame) in self.frames.iter().enumerate().rev() {
             let chunk = self.module.chunk(frame.chunk_idx);
             let is_top = idx + 1 == self.frames.len();
-            let fid = frame
-                .id
-                .unwrap_or_else(|| cell_id::SystemIdGenerator.generate());
+            let fid = frame.ensure_frame_id();
             let node_id = if is_top {
                 if let Some(p) = pause.filter(|p| p.cursor.frame == fid) {
                     Some(p.cursor.runtime_node.clone())
@@ -393,7 +391,7 @@ impl FastVm {
         let frame = self
             .frames
             .iter()
-            .find(|f| f.id == Some(frame_id))
+            .find(|f| f.id.get() == Some(&frame_id))
             .ok_or("debug frame is stale or foreign")?;
         let chunk = self.module.chunk(frame.chunk_idx);
         if chunk.graph_id != graph_id {
@@ -452,9 +450,7 @@ impl FastVm {
             .rev()
             .map(|frame| {
                 let chunk = self.module.chunk(frame.chunk_idx);
-                let fid = frame
-                    .id
-                    .unwrap_or_else(|| cell_id::SystemIdGenerator.generate());
+                let fid = frame.ensure_frame_id();
                 let node = chunk.node_at_pc(frame.pc).map(str::to_owned);
                 (fid, chunk.graph_id, node)
             })

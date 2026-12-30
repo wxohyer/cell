@@ -136,6 +136,7 @@ pub struct PreparedProgram {
     pins_by_source: HashMap<SourceLocation, usize>,
     pins_by_node: HashMap<(GraphId, AuthorNodeId), Vec<usize>>,
     index_bytes: usize,
+    bytecode_bytes: usize,
     source_backing_bytes: usize,
     scratch_bytes: usize,
     /// M1 寄存器字节码模块；若程序含尚未覆写的高级节点则为 `None`，自动回退旧图求值器。
@@ -419,6 +420,10 @@ impl PreparedProgram {
             }
         }
         let bytecode = crate::vm::compile_program(&program)?;
+        let bytecode_bytes = bytecode
+            .as_deref()
+            .map_or(0, crate::vm::BytecodeModule::estimated_bytes);
+        budget.charge(bytecode_bytes)?;
         Ok(Arc::new(Self {
             program,
             graphs,
@@ -432,6 +437,7 @@ impl PreparedProgram {
             pins_by_source,
             pins_by_node,
             index_bytes: budget.bytes,
+            bytecode_bytes,
             source_backing_bytes,
             scratch_bytes,
             bytecode,
@@ -501,6 +507,9 @@ impl PreparedProgram {
     }
     pub fn index_bytes(&self) -> usize {
         self.index_bytes
+    }
+    pub fn bytecode_bytes(&self) -> usize {
+        self.bytecode_bytes
     }
     /// Transient validation reservation; not retained by the final plan or VM.
     pub fn scratch_bytes(&self) -> usize {

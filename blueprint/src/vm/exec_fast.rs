@@ -146,7 +146,7 @@ impl PendingSuspend {
 
 /// 轻量调用帧（不含任何 `HashMap` / `BTreeMap`）。
 pub(super) struct VmFrame {
-    pub id: Option<FrameId>,
+    pub id: std::sync::OnceLock<FrameId>,
     pub chunk_idx: u16,
     /// 本帧在共享 `value_stack` 中的基址。
     pub base: usize,
@@ -187,8 +187,8 @@ pub(super) struct VmFrame {
 
 impl VmFrame {
     #[inline]
-    pub(super) fn ensure_frame_id(&mut self) -> FrameId {
-        *self.id.get_or_insert_with(|| SystemIdGenerator.generate())
+    pub(super) fn ensure_frame_id(&self) -> FrameId {
+        *self.id.get_or_init(|| SystemIdGenerator.generate())
     }
 
     #[inline]
@@ -311,7 +311,7 @@ impl FastVm {
         }
 
         let root_frame = VmFrame {
-            id: None,
+            id: std::sync::OnceLock::new(),
             chunk_idx,
             base: 0,
             pc: 0,
@@ -452,7 +452,7 @@ impl FastVm {
                         .unwrap_or("")
                         .to_owned()
                 };
-                (f.id, chunk.graph_id, chunk.entry_key, node_id, f.ordinal)
+                (f.id.get().copied(), chunk.graph_id, chunk.entry_key, node_id, f.ordinal)
             })
             .collect()
     }
@@ -637,6 +637,7 @@ impl FastVm {
         let mut base = self.frames[frame_idx].base;
         let mut pc = self.frames[frame_idx].pc as usize;
 
+        let res: Result<(), String> = (|| {
         loop {
             let chunk: &CompiledChunk = self.module.chunk(chunk_idx);
             let Some(&instr) = chunk.code.get(pc) else {
@@ -666,7 +667,7 @@ impl FastVm {
                 Opcode::ChargeBlock => {
                     // 在基本块与循环回边周期性响应取消与宿主安全点，避免大 slice_steps 下迟迟无法中断。
                     if self.budget.is_cancelled() {
-                        self.frames[frame_idx].pc = (pc - 1) as u32;
+                        pc -= 1;
                         return Err("execution cancelled".into());
                     }
                     if host.safe_point_required() {
@@ -1405,7 +1406,7 @@ impl FastVm {
                     let parent_pure = self.frames[frame_idx].is_pure_context;
                     let cont_base = self.cont_stack.len();
                     self.frames.push(VmFrame {
-                        id: None,
+                        id: std::sync::OnceLock::new(),
                         chunk_idx: callee_idx,
                         base: new_base,
                         pc: 0,
@@ -1511,7 +1512,9 @@ impl FastVm {
                     let desc = &chunk.vars[instr.b as usize];
                     let val = self.value_stack[base + instr.a as usize].clone();
                     let public_val = val.to_value_cloned();
-                    self.budget.retain(val.byte_size())?;
+                    if !val.is_inline() {
+                        self.budget.retain(val.byte_size())?;
+                    }
                     host.variable_set(&self.scope, desc.variable, public_val)?;
                     self.host_epoch = Some(host.state_epoch(&self.scope));
                     if let Some(eff_reg) = desc.eff_reg {
@@ -1773,6 +1776,13 @@ impl FastVm {
                 return Ok(());
             }
         }
+        })();
+        if res.is_err()
+            && let Some(frame) = self.frames.get_mut(frame_idx)
+        {
+            frame.pc = pc as u32;
+        }
+        res
     }
 
     /// 处理支路结束：优先弹出本帧续体，再检查延迟队列，最后完成当前帧。返回 `true` 表示整个调用已完成或挂起。

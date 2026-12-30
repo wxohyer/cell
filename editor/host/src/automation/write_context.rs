@@ -86,7 +86,7 @@ pub struct NormalizedChange {
     pub bounds: Option<Value>,
 }
 
-fn compact_pins(pins: &[Value]) -> Vec<Value> {
+pub fn compact_pins(pins: &[Value]) -> Vec<Value> {
     pins.iter()
         .map(|pin| {
             let Some(obj) = pin.as_object() else {

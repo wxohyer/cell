@@ -11,7 +11,7 @@ use std::path::Path;
 use cell_editor_host::automation::protocol::{MAX_RESULT_BYTES, encode_bounded};
 use cell_editor_host::automation::write_context::{
     DEFAULT_RETURN_PROJECTION, IdempotencyRegistry, IgnoredWriteNotice, NormalizedChange,
-    ReturnProjection, derive_idempotent_uuid, extract_normalized_changes_from_result,
+    ReturnProjection, compact_pins, derive_idempotent_uuid, extract_normalized_changes_from_result,
     filter_changes_by_intent_and_fields, fingerprint_request_payload, fold_diff_entries_for_range,
     fold_normalized_changes,
 };
@@ -539,7 +539,7 @@ pub(crate) fn command_batch_input_schema() -> Value {
                 "type": ["string", "null"],
                 "enum": ["minimal", "standard", "bounds", null],
                 "default": DEFAULT_RETURN_PROJECTION,
-                "description": "Controls write-context detail: minimal (compact refs + minimal `{id, name, direction}` pins for zero-query wiring, omits created_by_kind/fields/author_name), standard (default, full created+pins/affected/ignored), or bounds (standard + UI widget bounds)."
+                "description": "Controls write-context detail: minimal (compact refs + minimal `{id, name, direction}` pins on both top-level and `steps[].created/affected`, omits created_by_kind/fields/author_name/label), standard (default, full created+pins/affected/ignored), or bounds (standard + UI widget bounds)."
             },
             "steps": {
                 "type": "array",
@@ -1150,6 +1150,41 @@ fn normalize_ui_semantic_command_value(cmd_val: &mut Value) -> Result<(), Bridge
 /// the canonical semantic property keys persisted by `ui.property_set`.
 /// Compress `aliases` from full `SemanticRef` JSON objects into bare `"uinode:<uuid>"`
 /// strings for `response_mode: "minimal"` (typically cuts ~80 KB -> < 6 KB on 100+ nodes).
+/// Strip verbose metadata and full pin schemas from a per-step summary for `return_projection: "minimal"`,
+/// keeping `{id, name, direction}` on `created[].pins` and `affected[].pins`.
+fn compact_step_summary_for_minimal(summary: &mut Value) {
+    let Some(obj) = summary.as_object_mut() else {
+        return;
+    };
+    obj.remove("created_by_kind");
+    if let Some(arr) = obj.get_mut("created").and_then(Value::as_array_mut) {
+        for entry in arr.iter_mut() {
+            if let Some(eobj) = entry.as_object_mut() {
+                eobj.remove("author_name");
+                eobj.remove("label");
+                eobj.remove("parent_ref");
+                if let Some(pins) = eobj.get("pins").and_then(Value::as_array) {
+                    let compacted = compact_pins(pins);
+                    eobj.insert("pins".into(), Value::Array(compacted));
+                }
+            }
+        }
+    }
+    if let Some(arr) = obj.get_mut("affected").and_then(Value::as_array_mut) {
+        for entry in arr.iter_mut() {
+            if let Some(eobj) = entry.as_object_mut() {
+                eobj.remove("fields");
+                eobj.remove("author_name");
+                eobj.remove("parent_ref");
+                if let Some(pins) = eobj.get("pins").and_then(Value::as_array) {
+                    let compacted = compact_pins(pins);
+                    eobj.insert("pins".into(), Value::Array(compacted));
+                }
+            }
+        }
+    }
+}
+
 fn compact_aliases_for_minimal(aliases: &Map<String, Value>) -> Map<String, Value> {
     aliases
         .iter()
@@ -3317,17 +3352,8 @@ async fn execute_command_batch(
         if let Some(id) = steps[idx].id.clone() {
             outputs.insert(id, summary.clone());
         }
-        if return_projection == ReturnProjection::Minimal
-            && let Some(obj) = summary.as_object_mut()
-        {
-            obj.remove("created_by_kind");
-            if let Some(arr) = obj.get_mut("affected").and_then(Value::as_array_mut) {
-                for entry in arr.iter_mut() {
-                    if let Some(eobj) = entry.as_object_mut() {
-                        eobj.remove("fields");
-                    }
-                }
-            }
+        if return_projection == ReturnProjection::Minimal {
+            compact_step_summary_for_minimal(&mut summary);
         }
         step_summaries.push(summary);
         idx += 1;
@@ -3656,7 +3682,7 @@ async fn execute_document_diff(
         } => Err(BridgeError::new(
             "revision_too_old",
             format!(
-                "requested since_revision {requested_revision} is outside retained diff window [{earliest_available_revision}..={current_document_revision}] (project_revision={}); re-fetch full document snapshot",
+                "requested since_revision {requested_revision} is outside retained diff window [{earliest_available_revision}..={current_document_revision}] (project_revision={}). Recovery: call `document.tree_summary` (or `agent.query` for targeted scope) to re-sync at revision {current_document_revision}, then resume `document.diff` from that watermark.",
                 current_project_revision.value()
             ),
         )),
@@ -4892,6 +4918,76 @@ mod v6_followup_tests {
         );
         let nodes2 = vec![mk_node(label_ref, "Label", vec![]), root_with_witness];
         assert_eq!(pick_ui_root_ref(&nodes2), Some(root_ref));
+    }
+
+    #[test]
+    fn compact_step_summary_for_minimal_trims_nested_pins_and_verbose_fields() {
+        let mut step = json!({
+            "id": "add_node",
+            "status": "applied",
+            "created_by_kind": { "blueprint.node": [{ "id": "bpnode:1" }] },
+            "created": [{
+                "id": "bpnode:1",
+                "kind": "blueprint.node",
+                "author_name": "Add",
+                "label": "Add",
+                "parent_ref": { "kind": "blueprint.graph" },
+                "pins": [
+                    {
+                        "direction": "input",
+                        "id": "bppin:10",
+                        "label": "A",
+                        "name": "a",
+                        "port_key": "a",
+                        "ref": { "kind": "blueprint.pin", "id": "bppin:10" },
+                        "type": "number",
+                        "wire_type": "Float64"
+                    },
+                    {
+                        "direction": "output",
+                        "id": "bppin:11",
+                        "label": "Result",
+                        "name": "result",
+                        "port_key": "result",
+                        "ref": { "kind": "blueprint.pin", "id": "bppin:11" },
+                        "type": "number",
+                        "wire_type": "Float64"
+                    }
+                ]
+            }],
+            "affected": [{
+                "id": "bpnode:2",
+                "fields": ["pins"],
+                "author_name": "Out",
+                "pins": [{
+                    "direction": "input",
+                    "id": "bppin:12",
+                    "label": "Value",
+                    "name": "value",
+                    "port_key": "value",
+                    "ref": { "kind": "blueprint.pin", "id": "bppin:12" },
+                    "type": "number",
+                    "wire_type": "Float64"
+                }]
+            }]
+        });
+        let full_bytes = serde_json::to_vec(&step).unwrap().len();
+        compact_step_summary_for_minimal(&mut step);
+        let minimal_bytes = serde_json::to_vec(&step).unwrap().len();
+        println!("step summary bytes: full={full_bytes} B -> minimal={minimal_bytes} B");
+        assert!(step.get("created_by_kind").is_none());
+        let created_pins = step["created"][0]["pins"].as_array().unwrap();
+        assert_eq!(created_pins.len(), 2);
+        assert_eq!(
+            created_pins[0],
+            json!({ "id": "bppin:10", "name": "a", "direction": "input" })
+        );
+        assert_eq!(
+            step["affected"][0]["pins"][0],
+            json!({ "id": "bppin:12", "name": "value", "direction": "input" })
+        );
+        assert!(step["affected"][0].get("fields").is_none());
+        assert!(minimal_bytes < full_bytes, "expected byte shrink: {full_bytes} -> {minimal_bytes}");
     }
 
     #[test]

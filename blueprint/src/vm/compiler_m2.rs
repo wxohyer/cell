@@ -496,8 +496,13 @@ impl<'a> ChunkCompiler<'a> {
             self.emit(Instr::ab(Opcode::MarkEffectReady, slot, 0));
         }
 
-        let next = node.execution_outputs.get("then").map(|target_node| {
-            let target_kind = ExecEntryKind::from_pin(node.execution_input_pins.get("then"));
+        let next_pin = if node.execution_outputs.contains_key("completed") {
+            "completed"
+        } else {
+            "then"
+        };
+        let next = node.execution_outputs.get(next_pin).map(|target_node| {
+            let target_kind = ExecEntryKind::from_pin(node.execution_input_pins.get(next_pin));
             let target = (target_node.clone(), target_kind);
             if queued.insert(target.clone()) {
                 worklist.push_back(target.clone());
@@ -627,8 +632,13 @@ impl<'a> ChunkCompiler<'a> {
         self.emit(Instr::ab(Opcode::EmitMessage, desc_idx, 0));
         self.record_debug_point(&node.id, crate::DebugPhase::AfterEffect, slot)?;
 
-        let next = node.execution_outputs.get("then").map(|target_node| {
-            let target_kind = ExecEntryKind::from_pin(node.execution_input_pins.get("then"));
+        let next_pin = if node.execution_outputs.contains_key("completed") {
+            "completed"
+        } else {
+            "then"
+        };
+        let next = node.execution_outputs.get(next_pin).map(|target_node| {
+            let target_kind = ExecEntryKind::from_pin(node.execution_input_pins.get(next_pin));
             let target = (target_node.clone(), target_kind);
             if queued.insert(target.clone()) {
                 worklist.push_back(target.clone());

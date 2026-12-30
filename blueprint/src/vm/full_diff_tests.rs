@@ -1,0 +1,2959 @@
+//! 蓝图执行器全量双引擎 / 三引擎对拍测试套件。
+//!
+//! 系统性对比：
+//! - 旧图求值器（`ProgramInvocation::new_prepared_legacy`）
+//! - 寄存器字节码 VM（`FastVm` / `exec_fast`）
+//! - 无装箱数值批处理内核（`NumericBatchEvaluator` / `UnboxedF64Plan`）
+//!
+//! 覆盖范围：
+//! 1. `Timeline` 60Hz 采样、事件轨、反向/定位/停止及与 `Sequence + Delay` 并发交错；
+//! 2. `HostQuery`/`HostCommand`/`HostTask`、`EmitEvent`/`WaitEvent`、`CallTask`、`PrintString` 及跨切片 `host.state_epoch` 变更回滚；
+//! 3. `GetPublicProperty`/`SubscribePublicSignal`/`PublicCall` 与 `synchronous`/`public_synchronous` 边界；
+//! 4. 未执行 Effect 输出禁读、纯函数分支限制、`SelfValue`/`OwnerValue`/`GetBinding`、`EnumConst`/`EnumIs` 与数组越界；
+//! 5. 外部函数库 `LibraryFunction`/`LibraryTask` 正常返回与 `CaptureBusiness` 业务错误捕获；
+//! 6. 100 组确定性随机数值程序三引擎对拍（Legacy vs FastVm vs NumericBatchEvaluator，共 1600 点）；
+//! 7. 100 组确定性随机控制流与状态机程序双引擎对拍（含多切片 `1 / 3 / 1000`）。
+
+use crate::program::{
+    CompiledEntry, CompiledProgram, EffectCallId, EntryKey, EntryPort, ExecutionLimits, Host,
+    HostOperation, HostOperationKind, HostOperationSpec, HostParameter, HostTaskHandle, HostValues,
+    InstanceHandle, InvocationScope, InvocationState, NamedValues, OwnerHandle, ResumePayload,
+    RunId, RuntimeHandle, RuntimeMessage, SourceOwner, Suspension,
+};
+use crate::{
+    CompiledLibraryCall, CompiledLocalVariable, CompiledTypeDeclaration, FlowControl, Graph,
+    LibraryCallError, LibraryCallErrorKind, Node, NodeKind, NumericBatchEvaluator,
+    NumericEvalSliceOutcome, NumericFunctionSelector, NumericScalarSample, PreparedProgram,
+    ProgramInvocation, TypeKey, TypeSource, Value, ValueType, checked_numeric_function,
+};
+use blueprint_definition::function_library::{
+    CallableDeterminism, CallableEffect, CallableErrorSpec, CallableIdentity, CallableKind,
+    CallablePortSpec, CallableSpec, CallableStateModel, ExactCallableRef,
+    FUNCTION_LIBRARY_SCHEMA_ID, ImplementationRef, LibrarySpec, LibraryTarget, QueryEpoch,
+    ScalarConstraints, ScalarType,
+};
+use blueprint_definition::{
+    BindingId, CompareMode, EventId, FunctionPurity, GraphId, ImportId, LibraryErrorMode,
+    LocalVariableId, MathExpression, PortId, TimelineDefinition, TimelineEventKey,
+    TimelineFloatKey, TimelineTrack, TimelineTrackKind, VariableId, VariantId,
+};
+use cell_id::{IdGenerator, IdGeneratorExt, SequenceIdGenerator, SystemIdGenerator};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// 全功能确定性对拍宿主：记录全部副作用日志以严格比对旧引擎与新字节码 VM 的行为轨迹。
+#[derive(Clone, Debug, Default)]
+struct FullDiffHost {
+    vars: BTreeMap<VariableId, Value>,
+    bindings: BTreeMap<BindingId, Value>,
+    public_props: BTreeMap<ImportId, Value>,
+    specs: Vec<HostOperationSpec>,
+    epoch: u64,
+    /// 若为 `Some(n)`，第 `n` 次 `query` 后自动递增 `epoch`，用于测试跨切片纯求值回滚。
+    bump_epoch_after_query: Option<usize>,
+    query_count: usize,
+    command_log: Vec<(HostOperation, HostValues)>,
+    event_log: Vec<(EventId, InstanceHandle, NamedValues)>,
+    sub_log: Vec<(ImportId, EventId)>,
+    messages: Vec<(String, String, [f32; 4], Duration, Option<String>)>,
+    public_call_sync: bool,
+    next_ticket_raw: u64,
+    /// 外部函数库回调模式：`0=正常`、`1=业务错误`、`2=非业务致命错误`。
+    library_mode: u8,
+}
+
+impl FullDiffHost {
+    fn next_ticket(&mut self, scope: &InvocationScope) -> HostTaskHandle {
+        self.next_ticket_raw += 1;
+        let mut id_gen = SequenceIdGenerator::new((900_000 + self.next_ticket_raw).into());
+        HostTaskHandle {
+            instance: scope.instance,
+            task: id_gen.generate(),
+            generation: 1,
+        }
+    }
+}
+
+impl Host for FullDiffHost {
+    fn operation_spec(&self, operation: HostOperation) -> Option<HostOperationSpec> {
+        self.specs
+            .iter()
+            .find(|s| s.operation == operation)
+            .cloned()
+    }
+
+    fn state_epoch(&self, _scope: &InvocationScope) -> u64 {
+        self.epoch
+    }
+
+    fn query(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _operation: HostOperation,
+        arguments: HostValues,
+    ) -> Result<HostValues, String> {
+        self.query_count += 1;
+        let cur = self.epoch as i64;
+        let bonus = match arguments.get("add") {
+            Some(Value::Int(v)) => *v,
+            _ => 0,
+        };
+        if self.bump_epoch_after_query == Some(self.query_count) {
+            self.epoch += 1;
+        }
+        Ok(BTreeMap::from([(
+            "out".into(),
+            Value::Int(cur * 10 + bonus),
+        )]))
+    }
+
+    fn command(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        operation: HostOperation,
+        arguments: HostValues,
+    ) -> Result<HostValues, String> {
+        self.command_log.push((operation, arguments.clone()));
+        self.epoch += 1;
+        let v = match arguments.get("value") {
+            Some(Value::Int(i)) => *i + 1,
+            _ => self.command_log.len() as i64,
+        };
+        Ok(BTreeMap::from([("out".into(), Value::Int(v))]))
+    }
+
+    fn begin_task(
+        &mut self,
+        scope: &InvocationScope,
+        _call: &EffectCallId,
+        operation: HostOperation,
+        arguments: HostValues,
+    ) -> Result<HostTaskHandle, String> {
+        self.command_log.push((operation, arguments));
+        Ok(self.next_ticket(scope))
+    }
+
+    fn variable_get(
+        &mut self,
+        _scope: &InvocationScope,
+        variable: VariableId,
+    ) -> Result<Value, String> {
+        self.vars
+            .get(&variable)
+            .cloned()
+            .ok_or_else(|| "missing variable".into())
+    }
+
+    fn variable_set(
+        &mut self,
+        _scope: &InvocationScope,
+        variable: VariableId,
+        value: Value,
+    ) -> Result<(), String> {
+        self.vars.insert(variable, value);
+        self.epoch += 1;
+        Ok(())
+    }
+
+    fn self_value(&mut self, scope: &InvocationScope) -> Result<Value, String> {
+        Ok(Value::Handle(RuntimeHandle::Instance(scope.instance)))
+    }
+
+    fn owner_value(&mut self, scope: &InvocationScope) -> Result<Value, String> {
+        Ok(Value::Handle(RuntimeHandle::Owner(scope.owner)))
+    }
+
+    fn binding_get(
+        &mut self,
+        _scope: &InvocationScope,
+        binding: BindingId,
+    ) -> Result<Value, String> {
+        self.bindings
+            .get(&binding)
+            .cloned()
+            .ok_or_else(|| "missing binding".into())
+    }
+
+    fn emit_event(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        event: EventId,
+        target: InstanceHandle,
+        arguments: NamedValues,
+    ) -> Result<(), String> {
+        self.event_log.push((event, target, arguments));
+        self.epoch += 1;
+        Ok(())
+    }
+
+    fn publish_messages(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        messages: Vec<RuntimeMessage>,
+    ) -> Result<(), String> {
+        for m in messages {
+            let chan = match m.channel {
+                crate::RuntimeMessageChannel::Console => "console",
+                crate::RuntimeMessageChannel::Screen => "screen",
+            };
+            self.messages
+                .push((chan.into(), m.text, m.color, m.duration, m.key));
+        }
+        Ok(())
+    }
+
+    fn get_public_property(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        import: ImportId,
+        _target: RuntimeHandle,
+    ) -> Result<Value, String> {
+        self.public_props
+            .get(&import)
+            .cloned()
+            .ok_or_else(|| "missing public property".into())
+    }
+
+    fn subscribe_public_signal(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        import: ImportId,
+        _target: RuntimeHandle,
+        event: EventId,
+    ) -> Result<(), String> {
+        self.sub_log.push((import, event));
+        self.epoch += 1;
+        Ok(())
+    }
+
+    fn public_call_is_synchronous(
+        &self,
+        _scope: &InvocationScope,
+        _import: ImportId,
+        _target: RuntimeHandle,
+    ) -> Result<bool, String> {
+        Ok(self.public_call_sync)
+    }
+
+    fn begin_public_call(
+        &mut self,
+        scope: &InvocationScope,
+        _call: &EffectCallId,
+        _import: ImportId,
+        _target: RuntimeHandle,
+        _arguments: NamedValues,
+    ) -> Result<HostTaskHandle, String> {
+        Ok(self.next_ticket(scope))
+    }
+
+    fn begin_synchronous_public_call(
+        &mut self,
+        scope: &InvocationScope,
+        _call: &EffectCallId,
+        _import: ImportId,
+        _target: RuntimeHandle,
+        _arguments: NamedValues,
+    ) -> Result<HostTaskHandle, String> {
+        Ok(self.next_ticket(scope))
+    }
+
+    fn library_function(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        binding: &CompiledLibraryCall,
+        arguments: NamedValues,
+    ) -> Result<NamedValues, LibraryCallError> {
+        match self.library_mode {
+            1 => Err(LibraryCallError::new(
+                LibraryCallErrorKind::Business,
+                "diff.library.rejected",
+                "business rejected",
+            )),
+            2 => Err(LibraryCallError::new(
+                LibraryCallErrorKind::Protocol,
+                "test.library.fatal",
+                "fatal host error",
+            )),
+            _ => {
+                let input = match arguments.values().next() {
+                    Some(Value::Int(v)) => *v,
+                    _ => 0,
+                };
+                let mut out = BTreeMap::new();
+                for (pid, spec) in binding.outputs() {
+                    let val = if spec.key == "first" {
+                        input + 10
+                    } else {
+                        input * 3
+                    };
+                    out.insert(*pid, Value::Int(val));
+                }
+                Ok(out)
+            }
+        }
+    }
+
+    fn begin_library_task(
+        &mut self,
+        scope: &InvocationScope,
+        _call: &EffectCallId,
+        _binding: &CompiledLibraryCall,
+        _arguments: NamedValues,
+    ) -> Result<HostTaskHandle, LibraryCallError> {
+        Ok(self.next_ticket(scope))
+    }
+}
+
+fn fixed_scope() -> InvocationScope {
+    let mut ids = SequenceIdGenerator::new(700_000);
+    let run: RunId = ids.generate();
+    let owner = OwnerHandle {
+        run,
+        owner: ids.generate(),
+        generation: 1,
+    };
+    let instance = InstanceHandle {
+        owner,
+        instance: ids.generate(),
+        generation: 1,
+    };
+    InvocationScope {
+        run,
+        owner,
+        instance,
+        invocation: ids.generate(),
+        task: ids.generate(),
+    }
+}
+
+fn fixed_owner() -> SourceOwner {
+    let mut ids = SequenceIdGenerator::new(710_000);
+    SourceOwner {
+        project: ids.generate::<crate::OwnerId>().into_raw(),
+        resource: ids.generate::<crate::OwnerId>().into_raw(),
+        definition: ids.generate(),
+    }
+}
+
+fn values_equiv(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Float(x), Value::Float(y)) => {
+            if x.is_nan() && y.is_nan() {
+                true
+            } else {
+                (x - y).abs() <= 1e-11 || x.to_bits() == y.to_bits()
+            }
+        }
+        (Value::Vector(x), Value::Vector(y)) => x
+            .iter()
+            .zip(y.iter())
+            .all(|(l, r)| (l - r).abs() <= 1e-11 || l.to_bits() == r.to_bits()),
+        _ => a == b,
+    }
+}
+
+fn assert_states_match(legacy: &InvocationState, fast: &InvocationState, ctx: &str) {
+    match (legacy, fast) {
+        (InvocationState::Completed(l), InvocationState::Completed(f)) => {
+            assert_eq!(l.len(), f.len(), "{ctx}: 输出数量不一致");
+            for (k, lv) in l {
+                let fv = f
+                    .get(k)
+                    .unwrap_or_else(|| panic!("{ctx}: 缺少输出端口 {k:?}"));
+                assert!(
+                    values_equiv(lv, fv),
+                    "{ctx}: 输出端口 {k:?} 不一致: legacy={lv:?}, fast={fv:?}"
+                );
+            }
+        }
+        (InvocationState::Faulted(_), InvocationState::Faulted(_)) => {}
+        (InvocationState::Cancelled, InvocationState::Cancelled) => {}
+        (l, f) => panic!("{ctx}: 状态不一致: legacy={l:?}, fast={f:?}"),
+    }
+}
+
+fn assert_hosts_match(legacy: &FullDiffHost, fast: &FullDiffHost, ctx: &str) {
+    assert_eq!(legacy.vars, fast.vars, "{ctx}: 实例变量结果不一致");
+    assert_eq!(
+        legacy.command_log, fast.command_log,
+        "{ctx}: HostCommand 轨迹不一致"
+    );
+    assert_eq!(
+        legacy.event_log, fast.event_log,
+        "{ctx}: EmitEvent 轨迹不一致"
+    );
+    assert_eq!(
+        legacy.sub_log, fast.sub_log,
+        "{ctx}: SubscribePublicSignal 轨迹不一致"
+    );
+    assert_eq!(
+        legacy.messages, fast.messages,
+        "{ctx}: RuntimeMessage 轨迹不一致"
+    );
+}
+
+/// 驱动 VM 执行至结束，自动推进所有 Delay 挂起并记录精确延时序列。
+fn drive_with_delays(
+    mut vm: ProgramInvocation,
+    host: &mut FullDiffHost,
+    slice: u32,
+) -> (InvocationState, Vec<Duration>) {
+    let mut delays = Vec::new();
+    for _ in 0..200_000 {
+        let res = vm.step(host, slice);
+        match res.state {
+            InvocationState::Yielded | InvocationState::Ready => continue,
+            InvocationState::Suspended(Suspension::Delay(d)) => {
+                delays.push(d);
+                vm.resume(ResumePayload::DelayElapsed).unwrap();
+            }
+            other => return (other, delays),
+        }
+    }
+    panic!("VM 未在 200_000 轮内结束 (slice={slice})");
+}
+
+fn assert_full_diff(
+    prepared: &Arc<PreparedProgram>,
+    entry: EntryKey,
+    args: NamedValues,
+    limits: ExecutionLimits,
+    init_host: &FullDiffHost,
+    slices: &[u32],
+    ctx: &str,
+) -> (InvocationState, FullDiffHost, Vec<Duration>) {
+    assert!(
+        prepared.bytecode().is_some(),
+        "{ctx}: 预期程序应编译为字节码 VM"
+    );
+    let mut last = None;
+    for &slice in slices {
+        let scope = fixed_scope();
+        let mut l_host = init_host.clone();
+        let mut f_host = init_host.clone();
+        let l_vm = ProgramInvocation::new_prepared_legacy(
+            prepared.clone(),
+            entry,
+            scope,
+            args.clone(),
+            limits,
+        )
+        .unwrap();
+        let f_vm =
+            ProgramInvocation::new_prepared(prepared.clone(), entry, scope, args.clone(), limits)
+                .unwrap();
+        let (l_st, l_delays) = drive_with_delays(l_vm, &mut l_host, slice);
+        let (f_st, f_delays) = drive_with_delays(f_vm, &mut f_host, slice);
+        let label = format!("{ctx} [slice={slice}]");
+        assert_states_match(&l_st, &f_st, &label);
+        assert_eq!(l_delays, f_delays, "{label}: Delay 序列不一致");
+        assert_hosts_match(&l_host, &f_host, &label);
+        last = Some((f_st, f_host, f_delays));
+    }
+    last.unwrap()
+}
+
+// ============================================================================
+// 1. Timeline 60Hz 完整对拍（PlayFromStart + Reverse + SetNewTime + 并发 Delay）
+// ============================================================================
+
+#[test]
+fn full_diff_timeline_60hz_play_reverse_set_time_and_concurrent_delay() {
+    let mut ids = SequenceIdGenerator::new(720_000);
+    let mut program = CompiledProgram::new(fixed_owner());
+    let gid: GraphId = ids.generate();
+    let export = ids.generate();
+    let out_port: PortId = ids.generate();
+
+    let def = Arc::new(TimelineDefinition {
+        length: 0.05,
+        use_last_keyframe: false,
+        auto_play: false,
+        looping: false,
+        ignore_time_dilation: false,
+        tracks: vec![
+            TimelineTrack {
+                id: "curve".into(),
+                name: "Curve".into(),
+                kind: TimelineTrackKind::Float {
+                    keys: vec![
+                        TimelineFloatKey::linear(0.0, 10.0),
+                        TimelineFloatKey::linear(0.05, 60.0),
+                    ],
+                },
+            },
+            TimelineTrack {
+                id: "ev_start".into(),
+                name: "Start".into(),
+                kind: TimelineTrackKind::Event {
+                    keys: vec![TimelineEventKey { time: 0.0 }],
+                },
+            },
+            TimelineTrack {
+                id: "ev_end".into(),
+                name: "End".into(),
+                kind: TimelineTrackKind::Event {
+                    keys: vec![TimelineEventKey { time: 0.05 }],
+                },
+            },
+        ],
+    });
+
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g.add_node(Node::new(
+        "seq",
+        NodeKind::FlowControl(FlowControl::Sequence {
+            outputs: vec!["out_0".into(), "out_1".into()],
+        }),
+    ));
+    g.add_node(Node::new("tl", NodeKind::Timeline(def)));
+    g.add_node(Node::new(
+        "log_upd",
+        NodeKind::ConsoleLog {
+            prefix: Some("upd:".into()),
+        },
+    ));
+    g.add_node(Node::new(
+        "c_ev_s",
+        NodeKind::Const {
+            value: Value::Str("ev_start".into()),
+        },
+    ));
+    g.add_node(Node::new("log_ev_s", NodeKind::ConsoleLog { prefix: None }));
+    g.add_node(Node::new(
+        "c_ev_e",
+        NodeKind::Const {
+            value: Value::Str("ev_end".into()),
+        },
+    ));
+    g.add_node(Node::new("log_ev_e", NodeKind::ConsoleLog { prefix: None }));
+    g.add_node(Node::new(
+        "c_fin",
+        NodeKind::Const {
+            value: Value::Str("finished".into()),
+        },
+    ));
+    g.add_node(Node::new("log_fin", NodeKind::ConsoleLog { prefix: None }));
+    // 第二支路：并发延迟 0.02s 后打印 side
+    g.add_node(Node::new(
+        "d_val",
+        NodeKind::Const {
+            value: Value::Float(0.02),
+        },
+    ));
+    g.add_node(Node::new("delay", NodeKind::Delay));
+    g.add_node(Node::new(
+        "c_side",
+        NodeKind::Const {
+            value: Value::Str("side_delay".into()),
+        },
+    ));
+    g.add_node(Node::new("log_side", NodeKind::ConsoleLog { prefix: None }));
+    g.add_node(Node::new(
+        "ret",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(out_port.to_string(), ValueType::Float)]),
+        },
+    ));
+
+    g.connect("tl", "curve", "log_upd", "in").unwrap();
+    g.connect("c_ev_s", "out", "log_ev_s", "in").unwrap();
+    g.connect("c_ev_e", "out", "log_ev_e", "in").unwrap();
+    g.connect("c_fin", "out", "log_fin", "in").unwrap();
+    g.connect("d_val", "out", "delay", "duration").unwrap();
+    g.connect("c_side", "out", "log_side", "in").unwrap();
+    g.connect("tl", "curve", "ret", &out_port.to_string())
+        .unwrap();
+
+    g.connect_execution("begin", "then", "seq").unwrap();
+    g.connect_execution_pin("seq", "out_0", "tl", "play_from_start")
+        .unwrap();
+    g.connect_execution("seq", "out_1", "delay").unwrap();
+    g.connect_execution("tl", "update", "log_upd").unwrap();
+    g.connect_execution("tl", "ev_start", "log_ev_s").unwrap();
+    g.connect_execution("tl", "ev_end", "log_ev_e").unwrap();
+    g.connect_execution("tl", "finished", "log_fin").unwrap();
+    g.connect_execution("log_fin", "then", "ret").unwrap();
+    g.connect_execution("delay", "completed", "log_side")
+        .unwrap();
+
+    let entry = EntryKey::Task(export);
+    program.graphs.insert(gid, Arc::new(g));
+    program.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: gid,
+            node: "begin".into(),
+            inputs: vec![],
+            outputs: vec![EntryPort {
+                id: out_port,
+                name: "final_curve".into(),
+                ty: ValueType::Float,
+            }],
+        },
+    );
+
+    let prepared = PreparedProgram::prepare(Arc::new(program)).unwrap();
+    let (st, host, delays) = assert_full_diff(
+        &prepared,
+        entry,
+        BTreeMap::new(),
+        ExecutionLimits::default(),
+        &FullDiffHost::default(),
+        &[1, 2, 5, 1000],
+        "timeline_60hz_concurrent_delay",
+    );
+    assert!(matches!(st, InvocationState::Completed(_)));
+    assert!(!delays.is_empty());
+    assert!(host.messages.iter().any(|(_, t, ..)| t == "ev_start"));
+    assert!(host.messages.iter().any(|(_, t, ..)| t == "ev_end"));
+    assert!(host.messages.iter().any(|(_, t, ..)| t == "side_delay"));
+    assert!(host.messages.iter().any(|(_, t, ..)| t == "finished"));
+}
+
+// ============================================================================
+// 2. HostQuery/Command/Task + Emit/WaitEvent + CallTask + PrintString + Epoch 回滚对拍
+// ============================================================================
+
+#[test]
+fn full_diff_host_ops_events_call_task_print_string_and_epoch_rollback() {
+    let mut ids = SequenceIdGenerator::new(730_000);
+    let mut program = CompiledProgram::new(fixed_owner());
+
+    let query_spec = HostOperationSpec {
+        operation: HostOperation::UiGetValue,
+        version: 1,
+        kind: HostOperationKind::Query,
+        inputs: vec![HostParameter {
+            name: "add".into(),
+            ty: ValueType::Int,
+            object_kind: None,
+        }],
+        outputs: vec![HostParameter {
+            name: "out".into(),
+            ty: ValueType::Int,
+            object_kind: None,
+        }],
+    };
+    let cmd_spec = HostOperationSpec {
+        operation: HostOperation::UiSetText,
+        version: 1,
+        kind: HostOperationKind::Command,
+        inputs: vec![HostParameter {
+            name: "value".into(),
+            ty: ValueType::Int,
+            object_kind: None,
+        }],
+        outputs: vec![HostParameter {
+            name: "out".into(),
+            ty: ValueType::Int,
+            object_kind: None,
+        }],
+    };
+    let task_spec = HostOperationSpec {
+        operation: HostOperation::UiCreate,
+        version: 1,
+        kind: HostOperationKind::Task,
+        inputs: vec![HostParameter {
+            name: "value".into(),
+            ty: ValueType::Int,
+            object_kind: None,
+        }],
+        outputs: vec![HostParameter {
+            name: "out".into(),
+            ty: ValueType::Int,
+            object_kind: None,
+        }],
+    };
+    program
+        .required_specs
+        .extend([query_spec.clone(), cmd_spec.clone(), task_spec.clone()]);
+
+    let ev_id: EventId = ids.generate();
+    let ev_port: PortId = ids.generate();
+    program.event_schemas.insert(
+        ev_id,
+        vec![EntryPort {
+            id: ev_port,
+            name: "payload".into(),
+            ty: ValueType::Int,
+        }],
+    );
+
+    // 可挂起子任务：HostTask -> Return(out + 100)
+    let child_gid: GraphId = ids.generate();
+    let child_export = ids.generate();
+    let cin_port: PortId = ids.generate();
+    let cout_port: PortId = ids.generate();
+    let mut cg = Graph::new();
+    cg.add_node(Node::new("begin", NodeKind::BeginPlay));
+    cg.add_node(Node::new(
+        "cin",
+        NodeKind::Input {
+            name: cin_port.to_string(),
+            ty: ValueType::Int,
+        },
+    ));
+    cg.add_node(Node::new(
+        "htask",
+        NodeKind::HostTask {
+            operation: HostOperation::UiCreate,
+            inputs: BTreeMap::from([("value".into(), ValueType::Int)]),
+            outputs: BTreeMap::from([("out".into(), ValueType::Int)]),
+        },
+    ));
+    cg.add_node(Node::new(
+        "c100",
+        NodeKind::Const {
+            value: Value::Int(100),
+        },
+    ));
+    cg.add_node(Node::new("add", NodeKind::Add));
+    cg.add_node(Node::new(
+        "ret",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(cout_port.to_string(), ValueType::Int)]),
+        },
+    ));
+    cg.connect("cin", "out", "htask", "value").unwrap();
+    cg.connect("htask", "out", "add", "lhs").unwrap();
+    cg.connect("c100", "out", "add", "rhs").unwrap();
+    cg.connect("add", "sum", "ret", &cout_port.to_string())
+        .unwrap();
+    cg.connect_execution("begin", "then", "htask").unwrap();
+    cg.connect_execution("htask", "completed", "ret").unwrap();
+
+    let child_key = EntryKey::Task(child_export);
+    program.graphs.insert(child_gid, Arc::new(cg));
+    program.entries.insert(
+        child_key,
+        CompiledEntry {
+            graph: child_gid,
+            node: "begin".into(),
+            inputs: vec![EntryPort {
+                id: cin_port,
+                name: "x".into(),
+                ty: ValueType::Int,
+            }],
+            outputs: vec![EntryPort {
+                id: cout_port,
+                name: "y".into(),
+                ty: ValueType::Int,
+            }],
+        },
+    );
+
+    // 主任务：HostQuery -> HostCommand -> EmitEvent -> PrintString -> CallTask -> WaitEvent -> Return
+    let root_gid: GraphId = ids.generate();
+    let root_export = ids.generate();
+    let out_port: PortId = ids.generate();
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g.add_node(Node::new(
+        "c5",
+        NodeKind::Const {
+            value: Value::Int(5),
+        },
+    ));
+    g.add_node(Node::new(
+        "q",
+        NodeKind::HostQuery {
+            operation: HostOperation::UiGetValue,
+            inputs: BTreeMap::from([("add".into(), ValueType::Int)]),
+            outputs: BTreeMap::from([("out".into(), ValueType::Int)]),
+        },
+    ));
+    g.add_node(Node::new(
+        "cmd",
+        NodeKind::HostCommand {
+            operation: HostOperation::UiSetText,
+            inputs: BTreeMap::from([("value".into(), ValueType::Int)]),
+            outputs: BTreeMap::from([("out".into(), ValueType::Int)]),
+        },
+    ));
+    g.add_node(Node::new(
+        "emit",
+        NodeKind::EmitEvent {
+            event: ev_id,
+            inputs: BTreeMap::from([(ev_port.to_string(), ValueType::Int)]),
+        },
+    ));
+    g.add_node(Node::new("ps", NodeKind::PrintString));
+    g.add_node(Node::new(
+        "ps_scr",
+        NodeKind::Const {
+            value: Value::Bool(true),
+        },
+    ));
+    g.add_node(Node::new(
+        "ps_log",
+        NodeKind::Const {
+            value: Value::Bool(true),
+        },
+    ));
+    g.add_node(Node::new(
+        "ps_col",
+        NodeKind::Const {
+            value: Value::Color([1.0, 0.5, 0.25, 1.0]),
+        },
+    ));
+    g.add_node(Node::new(
+        "ps_dur",
+        NodeKind::Const {
+            value: Value::Float(1.5),
+        },
+    ));
+    g.add_node(Node::new(
+        "ps_key",
+        NodeKind::Const {
+            value: Value::Name("hud".into()),
+        },
+    ));
+    g.add_node(Node::new(
+        "call_t",
+        NodeKind::CallTask {
+            export: child_export,
+            inputs: BTreeMap::from([(cin_port.to_string(), ValueType::Int)]),
+            outputs: BTreeMap::from([(cout_port.to_string(), ValueType::Int)]),
+        },
+    ));
+    g.add_node(Node::new(
+        "wait",
+        NodeKind::WaitEvent {
+            event: ev_id,
+            outputs: BTreeMap::from([(ev_port.to_string(), ValueType::Int)]),
+        },
+    ));
+    g.add_node(Node::new("sum", NodeKind::Add));
+    g.add_node(Node::new(
+        "ret",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(out_port.to_string(), ValueType::Int)]),
+        },
+    ));
+
+    g.connect("c5", "out", "q", "add").unwrap();
+    g.connect("q", "out", "cmd", "value").unwrap();
+    g.connect("cmd", "out", "emit", &ev_port.to_string())
+        .unwrap();
+    g.connect("cmd", "out", "ps", "in").unwrap();
+    g.connect("ps_scr", "out", "ps", "print_to_screen").unwrap();
+    g.connect("ps_log", "out", "ps", "print_to_log").unwrap();
+    g.connect("ps_col", "out", "ps", "text_color").unwrap();
+    g.connect("ps_dur", "out", "ps", "duration").unwrap();
+    g.connect("ps_key", "out", "ps", "key").unwrap();
+    g.connect("cmd", "out", "call_t", &cin_port.to_string())
+        .unwrap();
+    g.connect("call_t", &cout_port.to_string(), "sum", "lhs")
+        .unwrap();
+    g.connect("wait", &ev_port.to_string(), "sum", "rhs")
+        .unwrap();
+    g.connect("sum", "sum", "ret", &out_port.to_string())
+        .unwrap();
+
+    g.connect_execution("begin", "then", "cmd").unwrap();
+    g.connect_execution("cmd", "then", "emit").unwrap();
+    g.connect_execution("emit", "then", "ps").unwrap();
+    g.connect_execution("ps", "then", "call_t").unwrap();
+    g.connect_execution("call_t", "completed", "wait").unwrap();
+    g.connect_execution("wait", "completed", "ret").unwrap();
+
+    let entry = EntryKey::Task(root_export);
+    program.graphs.insert(root_gid, Arc::new(g));
+    program.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: root_gid,
+            node: "begin".into(),
+            inputs: vec![],
+            outputs: vec![EntryPort {
+                id: out_port,
+                name: "out".into(),
+                ty: ValueType::Int,
+            }],
+        },
+    );
+    let prepared = PreparedProgram::prepare(Arc::new(program)).unwrap();
+
+    let init_host = FullDiffHost {
+        specs: vec![query_spec, cmd_spec, task_spec],
+        epoch: 3,
+        ..Default::default()
+    };
+
+    for slice in [1u32, 2, 5, 1000] {
+        let scope = fixed_scope();
+        let mut l_host = init_host.clone();
+        let mut f_host = init_host.clone();
+        let mut l_vm = ProgramInvocation::new_prepared_legacy(
+            prepared.clone(),
+            entry,
+            scope,
+            BTreeMap::new(),
+            ExecutionLimits::default(),
+        )
+        .unwrap();
+        let mut f_vm = ProgramInvocation::new_prepared(
+            prepared.clone(),
+            entry,
+            scope,
+            BTreeMap::new(),
+            ExecutionLimits::default(),
+        )
+        .unwrap();
+
+        let drive_async =
+            |vm: &mut ProgramInvocation, host: &mut FullDiffHost| -> InvocationState {
+                for _ in 0..10_000 {
+                    let r = vm.step(host, slice);
+                    match r.state {
+                        InvocationState::Ready | InvocationState::Yielded => continue,
+                        InvocationState::Suspended(Suspension::HostTask { ticket }) => {
+                            // 先传错误票据，验证两边均报错且保留原挂起态！
+                            let wrong_ticket = HostTaskHandle {
+                                instance: scope.instance,
+                                task: SystemIdGenerator.generate(),
+                                generation: 99,
+                            };
+                            assert!(
+                                vm.resume(ResumePayload::HostTask {
+                                    ticket: wrong_ticket,
+                                    result: Ok(BTreeMap::from([("out".into(), Value::Int(1))])),
+                                })
+                                .is_err()
+                            );
+                            vm.resume(ResumePayload::HostTask {
+                                ticket,
+                                result: Ok(BTreeMap::from([("out".into(), Value::Int(77))])),
+                            })
+                            .unwrap();
+                        }
+                        InvocationState::Suspended(Suspension::WaitEvent { event, target }) => {
+                            assert_eq!(event, ev_id);
+                            // 先传错误事件 ID，验证两边均报错且保留原挂起态！
+                            assert!(
+                                vm.resume(ResumePayload::Event {
+                                    event: SystemIdGenerator.generate(),
+                                    target,
+                                    values: BTreeMap::new(),
+                                })
+                                .is_err()
+                            );
+                            vm.resume(ResumePayload::Event {
+                                event,
+                                target,
+                                values: BTreeMap::from([(ev_port, Value::Int(23))]),
+                            })
+                            .unwrap();
+                        }
+                        other => return other,
+                    }
+                }
+                panic!("async drive did not finish");
+            };
+
+        let l_st = drive_async(&mut l_vm, &mut l_host);
+        let f_st = drive_async(&mut f_vm, &mut f_host);
+        let label = format!("host_events_calltask_print [slice={slice}]");
+        assert_states_match(&l_st, &f_st, &label);
+        assert_hosts_match(&l_host, &f_host, &label);
+        // 77 + 100 + 23 = 200
+        assert_eq!(
+            f_st,
+            InvocationState::Completed(BTreeMap::from([(out_port, Value::Int(200))]))
+        );
+    }
+
+    // 额外测试跨切片 host.state_epoch 变更回滚（slice=1）：
+    // 第一次 HostQuery 返回 epoch=3 -> 30，随后 epoch 增至 4，下切片必须回滚重算读到 epoch=4 -> 40！
+    {
+        let mut ep_prog = CompiledProgram::new(fixed_owner());
+        let q_spec = init_host.specs[0].clone();
+        ep_prog.required_specs.push(q_spec.clone());
+        let egid: GraphId = ids.generate();
+        let eexp = ids.generate();
+        let eout: PortId = ids.generate();
+        let mut eg = Graph::new();
+        eg.add_node(Node::new("begin", NodeKind::BeginPlay));
+        eg.add_node(Node::new(
+            "c0",
+            NodeKind::Const {
+                value: Value::Int(0),
+            },
+        ));
+        eg.add_node(Node::new(
+            "q",
+            NodeKind::HostQuery {
+                operation: HostOperation::UiGetValue,
+                inputs: BTreeMap::from([("add".into(), ValueType::Int)]),
+                outputs: BTreeMap::from([("out".into(), ValueType::Int)]),
+            },
+        ));
+        eg.add_node(Node::new(
+            "ret",
+            NodeKind::Return {
+                outputs: BTreeMap::from([(eout.to_string(), ValueType::Int)]),
+            },
+        ));
+        eg.connect("c0", "out", "q", "add").unwrap();
+        eg.connect("q", "out", "ret", &eout.to_string()).unwrap();
+        eg.connect_execution("begin", "then", "ret").unwrap();
+        let ekey = EntryKey::Function(eexp);
+        ep_prog.graphs.insert(egid, Arc::new(eg));
+        ep_prog.entries.insert(
+            ekey,
+            CompiledEntry {
+                graph: egid,
+                node: "begin".into(),
+                inputs: vec![],
+                outputs: vec![EntryPort {
+                    id: eout,
+                    name: "out".into(),
+                    ty: ValueType::Int,
+                }],
+            },
+        );
+        let ep_prep = PreparedProgram::prepare(Arc::new(ep_prog)).unwrap();
+        let ep_host = FullDiffHost {
+            specs: vec![q_spec],
+            epoch: 3,
+            bump_epoch_after_query: Some(1),
+            ..Default::default()
+        };
+        let (st, _, _) = assert_full_diff(
+            &ep_prep,
+            ekey,
+            BTreeMap::new(),
+            ExecutionLimits::default(),
+            &ep_host,
+            &[1],
+            "cross_slice_epoch_rollback",
+        );
+        assert_eq!(
+            st,
+            InvocationState::Completed(BTreeMap::from([(eout, Value::Int(40))]))
+        );
+    }
+}
+
+// ============================================================================
+// 3. Public Interface + Synchronous / PublicSynchronous 边界对拍
+// ============================================================================
+
+#[test]
+fn full_diff_public_interface_and_synchronous_boundaries() {
+    let mut ids = SequenceIdGenerator::new(740_000);
+    let mut program = CompiledProgram::new(fixed_owner());
+    let import_prop: ImportId = ids.generate();
+    let import_sig: ImportId = ids.generate();
+    let import_call: ImportId = ids.generate();
+    let ev_id: EventId = ids.generate();
+    let call_in_port: PortId = ids.generate();
+    let call_out_port: PortId = ids.generate();
+    let out_port: PortId = ids.generate();
+
+    program.event_schemas.insert(ev_id, vec![]);
+    let gid: GraphId = ids.generate();
+    let export = ids.generate();
+
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g.add_node(Node::new("self_n", NodeKind::SelfValue));
+    let prop_port: PortId = ids.generate();
+    let owner = fixed_owner();
+    let resource = crate::FrozenResourceRef {
+        project: owner.project,
+        resource: owner.resource,
+        kind: crate::ResourceKind::Scene,
+        version: crate::ResourceVersion::Published {
+            revision: ids.next_raw(),
+        },
+    };
+    let make_import = |ids: &mut SequenceIdGenerator,
+                       kind: blueprint_definition::InterfaceKind,
+                       inputs: Vec<blueprint_definition::PortDeclaration>,
+                       outputs: Vec<blueprint_definition::PortDeclaration>| {
+        crate::CompiledInterfaceImport {
+            resource,
+            signature: blueprint_definition::PublicInterfaceSignature {
+                declaration_source: None,
+                required_types: vec![],
+                required_import_types: vec![],
+                required_library_types: vec![],
+                qualified: blueprint_definition::QualifiedInterface {
+                    project: owner.project,
+                    owner_asset: owner.resource,
+                    definition: owner.definition,
+                    export: ids.generate(),
+                },
+                kind,
+                inputs,
+                outputs,
+            },
+        }
+    };
+    program.imports.insert(
+        import_prop,
+        make_import(
+            &mut ids,
+            blueprint_definition::InterfaceKind::Property,
+            vec![],
+            vec![blueprint_definition::PortDeclaration {
+                id: prop_port,
+                name: "val".into(),
+                data_type: blueprint_definition::PinType::Integer,
+            }],
+        ),
+    );
+    program.imports.insert(
+        import_sig,
+        make_import(
+            &mut ids,
+            blueprint_definition::InterfaceKind::Event,
+            vec![],
+            vec![],
+        ),
+    );
+    program.imports.insert(
+        import_call,
+        make_import(
+            &mut ids,
+            blueprint_definition::InterfaceKind::Task,
+            vec![blueprint_definition::PortDeclaration {
+                id: call_in_port,
+                name: "in".into(),
+                data_type: blueprint_definition::PinType::Integer,
+            }],
+            vec![blueprint_definition::PortDeclaration {
+                id: call_out_port,
+                name: "out".into(),
+                data_type: blueprint_definition::PinType::Integer,
+            }],
+        ),
+    );
+
+    g.add_node(Node::new(
+        "gprop",
+        NodeKind::GetPublicProperty {
+            import: import_prop,
+            port: prop_port,
+            ty: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new(
+        "sub",
+        NodeKind::SubscribePublicSignal {
+            import: import_sig,
+            event: ev_id,
+        },
+    ));
+    g.add_node(Node::new(
+        "pcall",
+        NodeKind::PublicCall {
+            import: import_call,
+            inputs: BTreeMap::from([
+                ("target".into(), ValueType::Handle),
+                (call_in_port.to_string(), ValueType::Int),
+            ]),
+            outputs: BTreeMap::from([(call_out_port.to_string(), ValueType::Int)]),
+        },
+    ));
+    g.add_node(Node::new("add", NodeKind::Add));
+    g.add_node(Node::new(
+        "ret",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(out_port.to_string(), ValueType::Int)]),
+        },
+    ));
+
+    g.connect("self_n", "out", "gprop", "target").unwrap();
+    g.connect("self_n", "out", "sub", "target").unwrap();
+    g.connect("self_n", "out", "pcall", "target").unwrap();
+    g.connect(
+        "gprop",
+        &prop_port.to_string(),
+        "pcall",
+        &call_in_port.to_string(),
+    )
+    .unwrap();
+    g.connect("gprop", &prop_port.to_string(), "add", "lhs")
+        .unwrap();
+    g.connect("pcall", &call_out_port.to_string(), "add", "rhs")
+        .unwrap();
+    g.connect("add", "sum", "ret", &out_port.to_string())
+        .unwrap();
+
+    g.connect_execution("begin", "then", "sub").unwrap();
+    g.connect_execution("sub", "then", "pcall").unwrap();
+    g.connect_execution("pcall", "completed", "ret").unwrap();
+
+    let entry = EntryKey::Task(export);
+    program.graphs.insert(gid, Arc::new(g));
+    program.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: gid,
+            node: "begin".into(),
+            inputs: vec![],
+            outputs: vec![EntryPort {
+                id: out_port,
+                name: "out".into(),
+                ty: ValueType::Int,
+            }],
+        },
+    );
+    let prepared = PreparedProgram::prepare(Arc::new(program)).unwrap();
+
+    for sync_call in [false, true] {
+        let mut init_host = FullDiffHost {
+            public_call_sync: sync_call,
+            ..Default::default()
+        };
+        init_host.public_props.insert(import_prop, Value::Int(12));
+        for slice in [1u32, 4, 1000] {
+            let scope = fixed_scope();
+            let mut l_host = init_host.clone();
+            let mut f_host = init_host.clone();
+            let mut l_vm = ProgramInvocation::new_prepared_legacy(
+                prepared.clone(),
+                entry,
+                scope,
+                BTreeMap::new(),
+                ExecutionLimits::default(),
+            )
+            .unwrap();
+            let mut f_vm = ProgramInvocation::new_prepared(
+                prepared.clone(),
+                entry,
+                scope,
+                BTreeMap::new(),
+                ExecutionLimits::default(),
+            )
+            .unwrap();
+
+            let run_pub = |vm: &mut ProgramInvocation, host: &mut FullDiffHost| {
+                for _ in 0..10_000 {
+                    let r = vm.step(host, slice);
+                    match r.state {
+                        InvocationState::Ready | InvocationState::Yielded => continue,
+                        InvocationState::Suspended(Suspension::HostTask { ticket }) => {
+                            vm.resume(ResumePayload::HostTask {
+                                ticket,
+                                result: Ok(BTreeMap::from([(
+                                    call_out_port.to_string(),
+                                    Value::Int(30),
+                                )])),
+                            })
+                            .unwrap();
+                        }
+                        other => return other,
+                    }
+                }
+                panic!("public call did not finish");
+            };
+            let l_st = run_pub(&mut l_vm, &mut l_host);
+            let f_st = run_pub(&mut f_vm, &mut f_host);
+            let label = format!("public_interface sync={sync_call} slice={slice}");
+            assert_states_match(&l_st, &f_st, &label);
+            assert_hosts_match(&l_host, &f_host, &label);
+            assert_eq!(
+                f_st,
+                InvocationState::Completed(BTreeMap::from([(out_port, Value::Int(42))]))
+            );
+        }
+    }
+
+    // 同步模式前置拦截对拍：synchronous 模式下 Delay 必须在求值上游 HostQuery 前就拒绝！
+    {
+        let mut sync_prog = CompiledProgram::new(fixed_owner());
+        let q_spec = HostOperationSpec {
+            operation: HostOperation::UiGetValue,
+            version: 1,
+            kind: HostOperationKind::Query,
+            inputs: vec![],
+            outputs: vec![HostParameter {
+                name: "out".into(),
+                ty: ValueType::Int,
+                object_kind: None,
+            }],
+        };
+        sync_prog.required_specs.push(q_spec.clone());
+        let sgid: GraphId = ids.generate();
+        let sexp = ids.generate();
+        let mut sg = Graph::new();
+        sg.add_node(Node::new("begin", NodeKind::BeginPlay));
+        sg.add_node(Node::new(
+            "q",
+            NodeKind::HostQuery {
+                operation: HostOperation::UiGetValue,
+                inputs: Default::default(),
+                outputs: BTreeMap::from([("out".into(), ValueType::Int)]),
+            },
+        ));
+        sg.add_node(Node::new("delay", NodeKind::Delay));
+        sg.connect("q", "out", "delay", "duration").unwrap();
+        sg.connect_execution("begin", "then", "delay").unwrap();
+        let skey = EntryKey::Task(sexp);
+        sync_prog.graphs.insert(sgid, Arc::new(sg));
+        sync_prog.entries.insert(
+            skey,
+            CompiledEntry {
+                graph: sgid,
+                node: "begin".into(),
+                inputs: vec![],
+                outputs: vec![],
+            },
+        );
+        let sprep = PreparedProgram::prepare(Arc::new(sync_prog)).unwrap();
+        let mut f_host = FullDiffHost {
+            specs: vec![q_spec],
+            ..Default::default()
+        };
+        let mut f_vm = ProgramInvocation::new_synchronous_prepared(
+            sprep,
+            skey,
+            fixed_scope(),
+            BTreeMap::new(),
+            ExecutionLimits::default(),
+        )
+        .unwrap();
+        let r = f_vm.step(&mut f_host, 100);
+        assert!(matches!(r.state, InvocationState::Faulted(_)));
+        assert_eq!(
+            f_host.query_count, 0,
+            "synchronous 模式必须在求值上游 HostQuery 前拦截异步 Delay"
+        );
+    }
+}
+
+// ============================================================================
+// 4. 未执行 Effect 输出禁读、纯函数分支限制、Binding/Self/Owner、Enum 与数组越界对拍
+// ============================================================================
+
+#[test]
+fn full_diff_purity_unexecuted_effect_read_bindings_and_enum_bounds() {
+    let mut ids = SequenceIdGenerator::new(750_000);
+    let owner = fixed_owner();
+    let def_source = crate::DefinitionSourceKey {
+        resource: crate::FrozenResourceRef {
+            project: owner.project,
+            resource: owner.resource,
+            kind: crate::ResourceKind::Scene,
+            version: crate::ResourceVersion::Published {
+                revision: ids.next_raw(),
+            },
+        },
+        definition: owner.definition,
+    };
+    let enum_ty = TypeKey {
+        source: TypeSource::Definition(def_source),
+        id: ids.generate(),
+    };
+    let var_a: VariantId = ids.generate();
+    let var_b: VariantId = ids.generate();
+    let arr_ty = TypeKey {
+        source: TypeSource::Definition(def_source),
+        id: ids.generate(),
+    };
+    let binding_id: BindingId = ids.generate();
+
+    // (a) 未执行 Effect 输出禁读：Branch 走 false 分支跳过 set_local，随后 Return 读取 set_local.out -> 双引擎均报错
+    {
+        let mut p = CompiledProgram::new(owner);
+        let gid: GraphId = ids.generate();
+        let exp = ids.generate();
+        let out_p: PortId = ids.generate();
+        let loc_id: LocalVariableId = ids.generate();
+        p.locals.insert(
+            gid,
+            BTreeMap::from([(
+                loc_id,
+                CompiledLocalVariable {
+                    id: loc_id,
+                    name: "v".into(),
+                    data_type: ValueType::Int,
+                    default: Value::Int(0),
+                },
+            )]),
+        );
+        let mut g = Graph::new();
+        g.add_node(Node::new("begin", NodeKind::BeginPlay));
+        g.add_node(Node::new(
+            "cond",
+            NodeKind::Const {
+                value: Value::Bool(false),
+            },
+        ));
+        g.add_node(Node::new("br", NodeKind::Branch));
+        g.add_node(Node::new(
+            "c9",
+            NodeKind::Const {
+                value: Value::Int(9),
+            },
+        ));
+        g.add_node(Node::new(
+            "set",
+            NodeKind::SetLocal {
+                variable: loc_id,
+                ty: ValueType::Int,
+            },
+        ));
+        g.add_node(Node::new(
+            "ret",
+            NodeKind::Return {
+                outputs: BTreeMap::from([(out_p.to_string(), ValueType::Int)]),
+            },
+        ));
+        g.connect("cond", "out", "br", "condition").unwrap();
+        g.connect("c9", "out", "set", "value").unwrap();
+        g.connect("set", "out", "ret", &out_p.to_string()).unwrap();
+        g.connect_execution("begin", "then", "br").unwrap();
+        g.connect_execution("br", "true", "set").unwrap();
+        g.connect_execution("set", "then", "ret").unwrap();
+        g.connect_execution("br", "false", "ret").unwrap();
+
+        let entry = EntryKey::Function(exp);
+        p.graphs.insert(gid, Arc::new(g));
+        p.entries.insert(
+            entry,
+            CompiledEntry {
+                graph: gid,
+                node: "begin".into(),
+                inputs: vec![],
+                outputs: vec![EntryPort {
+                    id: out_p,
+                    name: "out".into(),
+                    ty: ValueType::Int,
+                }],
+            },
+        );
+        let prep = PreparedProgram::prepare(Arc::new(p)).unwrap();
+        let (st, _, _) = assert_full_diff(
+            &prep,
+            entry,
+            BTreeMap::new(),
+            ExecutionLimits::default(),
+            &FullDiffHost::default(),
+            &[1, 100],
+            "unexecuted_effect_output_read",
+        );
+        assert!(matches!(st, InvocationState::Faulted(_)));
+    }
+
+    // (b) 同步 Function 入口中死分支含 Delay（不触发 -> 成功）vs 活分支含 Delay（触发 -> 双引擎均报错）
+    for take_suspend in [false, true] {
+        let mut p = CompiledProgram::new(owner);
+        let gid: GraphId = ids.generate();
+        let exp = ids.generate();
+        let out_p: PortId = ids.generate();
+        let mut g = Graph::new();
+        g.add_node(Node::new("begin", NodeKind::BeginPlay));
+        g.add_node(Node::new(
+            "cond",
+            NodeKind::Const {
+                value: Value::Bool(take_suspend),
+            },
+        ));
+        g.add_node(Node::new("br", NodeKind::Branch));
+        g.add_node(Node::new(
+            "d_dur",
+            NodeKind::Const {
+                value: Value::Float(0.1),
+            },
+        ));
+        g.add_node(Node::new("delay", NodeKind::Delay));
+        g.add_node(Node::new(
+            "c7",
+            NodeKind::Const {
+                value: Value::Int(7),
+            },
+        ));
+        g.add_node(Node::new(
+            "ret",
+            NodeKind::Return {
+                outputs: BTreeMap::from([(out_p.to_string(), ValueType::Int)]),
+            },
+        ));
+        g.connect("cond", "out", "br", "condition").unwrap();
+        g.connect("d_dur", "out", "delay", "duration").unwrap();
+        g.connect("c7", "out", "ret", &out_p.to_string()).unwrap();
+        g.connect_execution("begin", "then", "br").unwrap();
+        g.connect_execution("br", "true", "delay").unwrap();
+        g.connect_execution("delay", "completed", "ret").unwrap();
+        g.connect_execution("br", "false", "ret").unwrap();
+
+        let entry = EntryKey::Function(exp);
+        p.graphs.insert(gid, Arc::new(g));
+        p.entries.insert(
+            entry,
+            CompiledEntry {
+                graph: gid,
+                node: "begin".into(),
+                inputs: vec![],
+                outputs: vec![EntryPort {
+                    id: out_p,
+                    name: "out".into(),
+                    ty: ValueType::Int,
+                }],
+            },
+        );
+        let prep = PreparedProgram::prepare(Arc::new(p)).unwrap();
+        let (st, _, _) = assert_full_diff(
+            &prep,
+            entry,
+            BTreeMap::new(),
+            ExecutionLimits::default(),
+            &FullDiffHost::default(),
+            &[1, 100],
+            &format!("function_branch_delay_{take_suspend}"),
+        );
+        if take_suspend {
+            assert!(matches!(st, InvocationState::Faulted(_)));
+        } else {
+            assert_eq!(
+                st,
+                InvocationState::Completed(BTreeMap::from([(out_p, Value::Int(7))]))
+            );
+        }
+    }
+
+    // (c) SelfValue / OwnerValue / GetBinding + EnumConst / EnumIs + 数组越界故障对拍
+    for oob in [false, true] {
+        let mut p = CompiledProgram::new(owner);
+        p.definition_source = Some(def_source);
+        p.types.insert(
+            enum_ty.clone(),
+            CompiledTypeDeclaration::Enum {
+                variants: BTreeMap::from([(var_a, "Alpha".into()), (var_b, "Beta".into())]),
+            },
+        );
+        p.types.insert(
+            arr_ty.clone(),
+            CompiledTypeDeclaration::Array {
+                element: ValueType::Int,
+                max_items: 4,
+                element_numeric: None,
+            },
+        );
+        let gid: GraphId = ids.generate();
+        let exp = ids.generate();
+        let out_p: PortId = ids.generate();
+        let mut g = Graph::new();
+        g.add_node(Node::new("begin", NodeKind::BeginPlay));
+        g.add_node(Node::new("s_val", NodeKind::SelfValue));
+        g.add_node(Node::new("o_val", NodeKind::OwnerValue));
+        g.add_node(Node::new(
+            "bind",
+            NodeKind::GetBinding {
+                binding: binding_id,
+                ty: ValueType::Int,
+            },
+        ));
+        g.add_node(Node::new(
+            "ec",
+            NodeKind::EnumConst {
+                ty: enum_ty.clone(),
+                variant: var_a,
+            },
+        ));
+        g.add_node(Node::new(
+            "eis",
+            NodeKind::EnumIs {
+                ty: enum_ty.clone(),
+                variant: var_a,
+            },
+        ));
+        g.add_node(Node::new(
+            "amake",
+            NodeKind::ArrayMake {
+                ty: arr_ty.clone(),
+                element: ValueType::Int,
+                count: 2,
+            },
+        ));
+        g.add_node(Node::new(
+            "c100",
+            NodeKind::Const {
+                value: Value::Int(100),
+            },
+        ));
+        g.add_node(Node::new(
+            "idx",
+            NodeKind::Const {
+                value: Value::Int(if oob { 5 } else { 1 }),
+            },
+        ));
+        g.add_node(Node::new(
+            "aget",
+            NodeKind::ArrayGet {
+                ty: arr_ty.clone(),
+                element: ValueType::Int,
+            },
+        ));
+        g.add_node(Node::new("sel", NodeKind::Select));
+        g.add_node(Node::new("eq", NodeKind::Equal));
+        g.add_node(Node::new("ret_add", NodeKind::Add));
+        g.add_node(Node::new(
+            "c1",
+            NodeKind::Const {
+                value: Value::Int(1),
+            },
+        ));
+        g.add_node(Node::new(
+            "ret",
+            NodeKind::Return {
+                outputs: BTreeMap::from([(out_p.to_string(), ValueType::Int)]),
+            },
+        ));
+
+        g.connect("ec", "out", "eis", "in").unwrap();
+        g.connect("bind", "out", "amake", "item0").unwrap();
+        g.connect("c100", "out", "amake", "item1").unwrap();
+        g.connect("amake", "out", "aget", "array").unwrap();
+        g.connect("idx", "out", "aget", "index").unwrap();
+        g.connect("s_val", "out", "eq", "lhs").unwrap();
+        g.connect("o_val", "out", "eq", "rhs").unwrap();
+        g.connect("eis", "out", "sel", "condition").unwrap();
+        g.connect("aget", "out", "sel", "true_value").unwrap();
+        g.connect("c1", "out", "sel", "false_value").unwrap();
+        g.connect("sel", "out", "ret_add", "lhs").unwrap();
+        g.connect("bind", "out", "ret_add", "rhs").unwrap();
+        g.connect("ret_add", "sum", "ret", &out_p.to_string())
+            .unwrap();
+        g.connect_execution("begin", "then", "ret").unwrap();
+
+        let entry = EntryKey::Function(exp);
+        p.graphs.insert(gid, Arc::new(g));
+        p.entries.insert(
+            entry,
+            CompiledEntry {
+                graph: gid,
+                node: "begin".into(),
+                inputs: vec![],
+                outputs: vec![EntryPort {
+                    id: out_p,
+                    name: "out".into(),
+                    ty: ValueType::Int,
+                }],
+            },
+        );
+        let prep = PreparedProgram::prepare(Arc::new(p)).unwrap();
+        let mut h = FullDiffHost::default();
+        h.bindings.insert(binding_id, Value::Int(25));
+        let (st, _, _) = assert_full_diff(
+            &prep,
+            entry,
+            BTreeMap::new(),
+            ExecutionLimits::default(),
+            &h,
+            &[1, 100],
+            &format!("binding_enum_array_oob_{oob}"),
+        );
+        if oob {
+            assert!(matches!(st, InvocationState::Faulted(_)));
+        } else {
+            assert_eq!(
+                st,
+                InvocationState::Completed(BTreeMap::from([(out_p, Value::Int(125))]))
+            );
+        }
+    }
+}
+
+// ============================================================================
+// 5. 外部函数库 LibraryFunction / LibraryTask + CaptureBusiness 对拍
+// ============================================================================
+
+fn build_test_library_call(kind: CallableKind, capture: bool) -> Arc<CompiledLibraryCall> {
+    let field = |key: &str| CallablePortSpec {
+        key: key.into(),
+        name: key.into(),
+        value_type: ScalarType::Integer,
+        default: None,
+        constraints: ScalarConstraints::None,
+    };
+    let mut ids = SequenceIdGenerator::new(760_000);
+    let lib = LibrarySpec {
+        types: Default::default(),
+        schema_id: FUNCTION_LIBRARY_SCHEMA_ID.into(),
+        schema_version: 1,
+        id: "diff.library".into(),
+        namespace: ids.next_raw(),
+        version: "1.0.0".into(),
+        name: "diff".into(),
+        description: String::new(),
+        functions: vec![CallableSpec {
+            id: "calc".into(),
+            version: "1.0.0".into(),
+            name: "calc".into(),
+            category: "diff".into(),
+            description: String::new(),
+            effect: CallableEffect::Compute,
+            call_kind: kind,
+            determinism: CallableDeterminism::InputDeterministic,
+            query_epoch: QueryEpoch::None,
+            state_model: CallableStateModel::Invocation,
+            host_context: None,
+            inputs: vec![field("input")],
+            parameters: vec![],
+            outputs: vec![field("first"), field("second")],
+            capabilities: vec![],
+            errors: vec![CallableErrorSpec {
+                code: "diff.library.rejected".into(),
+                name: "rejected".into(),
+                description: String::new(),
+                retryable: false,
+            }],
+        }],
+    };
+    let digest = format!("sha256:{}", "b".repeat(64));
+    let reference = ExactCallableRef {
+        identity: CallableIdentity {
+            library: lib.identity(),
+            function_id: "calc".into(),
+            contract_version: "1.0.0".into(),
+            contract_digest: digest.clone(),
+        },
+        implementation: ImplementationRef::Builtin {
+            implementation_release: "diff-1".into(),
+            targets: vec![LibraryTarget::Native],
+        },
+    };
+    let mut call = CompiledLibraryCall::new(reference, &lib, &digest, Default::default()).unwrap();
+    if capture {
+        call = call
+            .with_error_mode(LibraryErrorMode::CaptureBusiness)
+            .unwrap();
+    }
+    Arc::new(call)
+}
+
+#[test]
+fn full_diff_library_function_task_and_capture_business() {
+    let mut ids = SequenceIdGenerator::new(761_000);
+    // (a) LibraryFunction（纯计算内置函数）：测试 0=正常返回、1=业务错误 Fault、2=协议错误 Fault
+    let fn_call = build_test_library_call(CallableKind::Function, false);
+    let in_pin = fn_call.inputs().keys().next().unwrap().to_string();
+    let first_pin = fn_call
+        .outputs()
+        .iter()
+        .find(|(_, p)| p.key == "first")
+        .unwrap()
+        .0
+        .to_string();
+    let second_pin = fn_call
+        .outputs()
+        .iter()
+        .find(|(_, p)| p.key == "second")
+        .unwrap()
+        .0
+        .to_string();
+    let code_pin = blueprint_definition::library_error_port_id("code")
+        .unwrap()
+        .to_string();
+
+    let mut p = CompiledProgram::new(fixed_owner());
+    p.required_library_calls.push(fn_call.clone());
+    let gid: GraphId = ids.generate();
+    let exp = ids.generate();
+    let out_p: PortId = ids.generate();
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g.add_node(Node::new(
+        "c7",
+        NodeKind::Const {
+            value: Value::Int(7),
+        },
+    ));
+    g.add_node(Node::new(
+        "lib",
+        NodeKind::LibraryFunction {
+            call: fn_call.clone(),
+        },
+    ));
+    g.add_node(Node::new("add", NodeKind::Add));
+    g.add_node(Node::new(
+        "ret_ok",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(out_p.to_string(), ValueType::Int)]),
+        },
+    ));
+
+    g.connect("c7", "out", "lib", &in_pin).unwrap();
+    g.connect("lib", &first_pin, "add", "lhs").unwrap();
+    g.connect("lib", &second_pin, "add", "rhs").unwrap();
+    g.connect("add", "sum", "ret_ok", &out_p.to_string())
+        .unwrap();
+    g.connect_execution("begin", "then", "ret_ok").unwrap();
+
+    let entry = EntryKey::Task(exp);
+    p.graphs.insert(gid, Arc::new(g));
+    p.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: gid,
+            node: "begin".into(),
+            inputs: vec![],
+            outputs: vec![EntryPort {
+                id: out_p,
+                name: "out".into(),
+                ty: ValueType::Int,
+            }],
+        },
+    );
+    let prep = PreparedProgram::prepare(Arc::new(p)).unwrap();
+
+    for mode in [0u8, 1, 2] {
+        let host = FullDiffHost {
+            library_mode: mode,
+            ..Default::default()
+        };
+        let (st, _, _) = assert_full_diff(
+            &prep,
+            entry,
+            BTreeMap::new(),
+            ExecutionLimits::default(),
+            &host,
+            &[1, 3, 100],
+            &format!("library_fn_mode_{mode}"),
+        );
+        match mode {
+            // (7 + 10) + (7 * 3) = 17 + 21 = 38
+            0 => assert_eq!(
+                st,
+                InvocationState::Completed(BTreeMap::from([(out_p, Value::Int(38))]))
+            ),
+            _ => assert!(matches!(st, InvocationState::Faulted(_))),
+        }
+    }
+
+    // (b) LibraryTask + CaptureBusiness：挂起后分别测试正常恢复与业务错误恢复
+    let task_call = build_test_library_call(CallableKind::Task, true);
+    let t_in_pin = task_call.inputs().keys().next().unwrap().to_string();
+    let t_first_pin = task_call
+        .outputs()
+        .iter()
+        .find(|(_, p)| p.key == "first")
+        .unwrap()
+        .0
+        .to_string();
+    let t_second_pin = task_call
+        .outputs()
+        .iter()
+        .find(|(_, p)| p.key == "second")
+        .unwrap()
+        .0
+        .to_string();
+    let mut tp = CompiledProgram::new(fixed_owner());
+    tp.required_library_calls.push(task_call.clone());
+    let tgid: GraphId = ids.generate();
+    let texp = ids.generate();
+    let tout: PortId = ids.generate();
+    let mut tg = Graph::new();
+    tg.add_node(Node::new("begin", NodeKind::BeginPlay));
+    tg.add_node(Node::new(
+        "c3",
+        NodeKind::Const {
+            value: Value::Int(3),
+        },
+    ));
+    tg.add_node(Node::new(
+        "lt",
+        NodeKind::LibraryTask {
+            call: task_call.clone(),
+        },
+    ));
+    tg.add_node(Node::new("add", NodeKind::Add));
+    tg.add_node(Node::new(
+        "ret_ok",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(tout.to_string(), ValueType::Int)]),
+        },
+    ));
+    tg.add_node(Node::new("log_err", NodeKind::ConsoleLog { prefix: None }));
+    tg.add_node(Node::new(
+        "c_err",
+        NodeKind::Const {
+            value: Value::Int(-55),
+        },
+    ));
+    tg.add_node(Node::new(
+        "ret_err",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(tout.to_string(), ValueType::Int)]),
+        },
+    ));
+    tg.connect("c3", "out", "lt", &t_in_pin).unwrap();
+    tg.connect("lt", &t_first_pin, "add", "lhs").unwrap();
+    tg.connect("lt", &t_second_pin, "add", "rhs").unwrap();
+    tg.connect("add", "sum", "ret_ok", &tout.to_string())
+        .unwrap();
+    tg.connect("lt", &code_pin, "log_err", "in").unwrap();
+    tg.connect("c_err", "out", "ret_err", &tout.to_string())
+        .unwrap();
+    tg.connect_execution("begin", "then", "lt").unwrap();
+    tg.connect_execution("lt", "completed", "ret_ok").unwrap();
+    tg.connect_execution("lt", "failed", "log_err").unwrap();
+    tg.connect_execution("log_err", "then", "ret_err").unwrap();
+
+    let tentry = EntryKey::Task(texp);
+    tp.graphs.insert(tgid, Arc::new(tg));
+    tp.entries.insert(
+        tentry,
+        CompiledEntry {
+            graph: tgid,
+            node: "begin".into(),
+            inputs: vec![],
+            outputs: vec![EntryPort {
+                id: tout,
+                name: "out".into(),
+                ty: ValueType::Int,
+            }],
+        },
+    );
+    let tprep = PreparedProgram::prepare(Arc::new(tp)).unwrap();
+
+    for resume_business_err in [false, true] {
+        for slice in [1u32, 4, 100] {
+            let scope = fixed_scope();
+            let mut l_host = FullDiffHost::default();
+            let mut f_host = FullDiffHost::default();
+            let mut l_vm = ProgramInvocation::new_prepared_legacy(
+                tprep.clone(),
+                tentry,
+                scope,
+                BTreeMap::new(),
+                ExecutionLimits::default(),
+            )
+            .unwrap();
+            let mut f_vm = ProgramInvocation::new_prepared(
+                tprep.clone(),
+                tentry,
+                scope,
+                BTreeMap::new(),
+                ExecutionLimits::default(),
+            )
+            .unwrap();
+
+            let run_lt = |vm: &mut ProgramInvocation, host: &mut FullDiffHost| {
+                for _ in 0..10_000 {
+                    let r = vm.step(host, slice);
+                    match r.state {
+                        InvocationState::Ready | InvocationState::Yielded => continue,
+                        InvocationState::Suspended(Suspension::HostTask { ticket }) => {
+                            let result = if resume_business_err {
+                                Err(LibraryCallError::new(
+                                    LibraryCallErrorKind::Business,
+                                    "diff.library.rejected",
+                                    "async rejected",
+                                ))
+                            } else {
+                                Ok(BTreeMap::from([
+                                    (t_first_pin.clone(), Value::Int(11)),
+                                    (t_second_pin.clone(), Value::Int(22)),
+                                ]))
+                            };
+                            vm.resume(ResumePayload::LibraryTask { ticket, result })
+                                .unwrap();
+                        }
+                        other => return other,
+                    }
+                }
+                panic!("library task did not finish");
+            };
+
+            let l_st = run_lt(&mut l_vm, &mut l_host);
+            let f_st = run_lt(&mut f_vm, &mut f_host);
+            let label = format!("library_task err={resume_business_err} slice={slice}");
+            assert_states_match(&l_st, &f_st, &label);
+            assert_hosts_match(&l_host, &f_host, &label);
+            let expected = if resume_business_err { -55 } else { 33 };
+            assert_eq!(
+                f_st,
+                InvocationState::Completed(BTreeMap::from([(tout, Value::Int(expected))]))
+            );
+        }
+    }
+}
+
+// ============================================================================
+// 6. 100 组确定性随机数值程序三引擎对拍（Legacy vs FastVm vs NumericBatchEvaluator）
+// ============================================================================
+
+struct XorShift64(u64);
+impl XorShift64 {
+    fn next_u64(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+    fn range(&mut self, upper: usize) -> usize {
+        (self.next_u64() as usize) % upper
+    }
+    fn f64_small(&mut self) -> f64 {
+        // 生成 [-4.0, 4.0] 的干净十进制小数，便于稳定复现
+        let raw = (self.next_u64() % 81) as i64 - 40;
+        (raw as f64) * 0.1
+    }
+}
+
+fn random_math_formula(rng: &mut XorShift64) -> String {
+    let terms = [
+        "sin(x) * a",
+        "cos(x * b)",
+        "x**2 * a",
+        "x**1 * b",
+        "abs(x - a)",
+        "clamp(x, -1.5, 1.5)",
+        "min(x, a) + max(x, b)",
+        "sqrt(abs(x) + 0.25)",
+        "atan(x * a)",
+        "floor(x) + frac(a)",
+        "lerp(a, b, saturate(x))",
+        "(x + a) / (abs(x) + 1.0)",
+    ];
+    let n = 2 + rng.range(3);
+    let mut expr = terms[rng.range(terms.len())].to_owned();
+    for _ in 1..n {
+        let op = match rng.range(3) {
+            0 => " + ",
+            1 => " - ",
+            _ => " + 0.25 * ",
+        };
+        expr.push_str(op);
+        expr.push_str(terms[rng.range(terms.len())]);
+    }
+    expr
+}
+
+#[test]
+fn full_diff_fuzz_100_random_numeric_programs_three_way() {
+    let mut rng = XorShift64(0xC311_2026_F022_0001);
+    let mut ids = SequenceIdGenerator::new(770_000);
+    let xs: Vec<f64> = vec![
+        -3.5, -2.0, -1.25, -0.5, -0.1, -0.0, 0.0, 0.1, 0.5, 1.0, 1.5, 2.0, 2.75, 3.25, 4.0, 5.0,
+    ];
+
+    let mut total_three_way_samples = 0usize;
+
+    for case in 0..100 {
+        let owner = fixed_owner();
+        let mut program = CompiledProgram::new(owner);
+        let gid: GraphId = ids.generate();
+        let export = ids.generate();
+        let x_port: PortId = ids.generate();
+        let a_port: PortId = ids.generate();
+        let b_port: PortId = ids.generate();
+        let y_port: PortId = ids.generate();
+        let has_valid = rng.range(2) == 1;
+        let valid_port = has_valid.then(|| ids.generate::<PortId>());
+
+        let mut g = Graph::new();
+        g.add_node(Node::new("begin", NodeKind::BeginPlay));
+        for (nid, pid) in [("x", x_port), ("a", a_port), ("b", b_port)] {
+            g.add_node(Node::new(
+                nid,
+                NodeKind::Input {
+                    name: pid.to_string(),
+                    ty: ValueType::Float,
+                },
+            ));
+        }
+
+        // 50% 生成直线型纯 f64 公式（命中 UnboxedF64Plan），50% 加入 Branch / Select / 局部变量 / 子函数（命中通用 NumericKernel）
+        let use_branch = case % 2 == 1;
+        let formula = random_math_formula(&mut rng);
+        let math_expr = Arc::new(MathExpression::parse(&formula).unwrap());
+        g.add_node(Node::new("math", NodeKind::MathExpression(math_expr)));
+        g.connect("x", "out", "math", "x").unwrap();
+        if g.nodes["math"].input_types.contains_key("a") {
+            g.connect("a", "out", "math", "a").unwrap();
+        }
+        if g.nodes["math"].input_types.contains_key("b") {
+            g.connect("b", "out", "math", "b").unwrap();
+        }
+
+        // 可选 valid 输出：x >= threshold
+        let threshold = rng.f64_small();
+        if valid_port.is_some() {
+            g.add_node(Node::new(
+                "thresh",
+                NodeKind::Const {
+                    value: Value::Float(threshold),
+                },
+            ));
+            g.add_node(Node::new(
+                "vcmp",
+                NodeKind::Compare {
+                    mode: CompareMode::GreaterEqual,
+                },
+            ));
+            g.connect("x", "out", "vcmp", "lhs").unwrap();
+            g.connect("thresh", "out", "vcmp", "rhs").unwrap();
+        }
+
+        let mut ret_outputs = BTreeMap::from([(y_port.to_string(), ValueType::Float)]);
+        if let Some(vp) = valid_port {
+            ret_outputs.insert(vp.to_string(), ValueType::Bool);
+        }
+
+        if !use_branch {
+            // 直线型纯 f64 算术链（确保命中 UnboxedF64Plan）
+            g.add_node(Node::new(
+                "c_scale",
+                NodeKind::Const {
+                    value: Value::Float(rng.f64_small() + 0.5),
+                },
+            ));
+            g.add_node(Node::new("mul", NodeKind::Mul));
+            g.add_node(Node::new("add", NodeKind::Add));
+            g.add_node(Node::new(
+                "ret",
+                NodeKind::Return {
+                    outputs: ret_outputs,
+                },
+            ));
+            g.connect("math", "result", "mul", "lhs").unwrap();
+            g.connect("c_scale", "out", "mul", "rhs").unwrap();
+            g.connect("mul", "prod", "add", "lhs").unwrap();
+            g.connect("b", "out", "add", "rhs").unwrap();
+            g.connect("add", "sum", "ret", &y_port.to_string()).unwrap();
+            if let Some(vp) = valid_port {
+                g.connect("vcmp", "out", "ret", &vp.to_string()).unwrap();
+            }
+            g.connect_execution("begin", "then", "ret").unwrap();
+        } else {
+            // 带 Branch + SetLocal + GetLocal + Select 的复杂标量函数
+            let loc: LocalVariableId = ids.generate();
+            program.locals.insert(
+                gid,
+                BTreeMap::from([(
+                    loc,
+                    CompiledLocalVariable {
+                        id: loc,
+                        name: "tmp".into(),
+                        data_type: ValueType::Float,
+                        default: Value::Float(0.0),
+                    },
+                )]),
+            );
+            g.add_node(Node::new(
+                "c0",
+                NodeKind::Const {
+                    value: Value::Float(0.0),
+                },
+            ));
+            g.add_node(Node::new(
+                "cmp_br",
+                NodeKind::Compare {
+                    mode: CompareMode::Greater,
+                },
+            ));
+            g.add_node(Node::new("br", NodeKind::Branch));
+            g.add_node(Node::new(
+                "set_pos",
+                NodeKind::SetLocal {
+                    variable: loc,
+                    ty: ValueType::Float,
+                },
+            ));
+            g.add_node(Node::new("sub_neg", NodeKind::Subtract));
+            g.add_node(Node::new(
+                "set_neg",
+                NodeKind::SetLocal {
+                    variable: loc,
+                    ty: ValueType::Float,
+                },
+            ));
+            g.add_node(Node::new(
+                "get_fin",
+                NodeKind::GetLocal {
+                    variable: loc,
+                    ty: ValueType::Float,
+                },
+            ));
+            g.add_node(Node::new(
+                "ret",
+                NodeKind::Return {
+                    outputs: ret_outputs,
+                },
+            ));
+
+            g.connect("x", "out", "cmp_br", "lhs").unwrap();
+            g.connect("c0", "out", "cmp_br", "rhs").unwrap();
+            g.connect("cmp_br", "out", "br", "condition").unwrap();
+            g.connect("math", "result", "set_pos", "value").unwrap();
+            g.connect("a", "out", "sub_neg", "lhs").unwrap();
+            g.connect("math", "result", "sub_neg", "rhs").unwrap();
+            g.connect("sub_neg", "out", "set_neg", "value").unwrap();
+            g.connect("get_fin", "out", "ret", &y_port.to_string())
+                .unwrap();
+            if let Some(vp) = valid_port {
+                g.connect("vcmp", "out", "ret", &vp.to_string()).unwrap();
+            }
+            g.connect_execution("begin", "then", "br").unwrap();
+            g.connect_execution("br", "true", "set_pos").unwrap();
+            g.connect_execution("set_pos", "then", "ret").unwrap();
+            g.connect_execution("br", "false", "set_neg").unwrap();
+            g.connect_execution("set_neg", "then", "ret").unwrap();
+        }
+
+        let mut out_ports = vec![EntryPort {
+            id: y_port,
+            name: "y".into(),
+            ty: ValueType::Float,
+        }];
+        if let Some(vp) = valid_port {
+            out_ports.push(EntryPort {
+                id: vp,
+                name: "valid".into(),
+                ty: ValueType::Bool,
+            });
+        }
+        let entry = EntryKey::Function(export);
+        program.graphs.insert(gid, Arc::new(g));
+        program.entries.insert(
+            entry,
+            CompiledEntry {
+                graph: gid,
+                node: "begin".into(),
+                inputs: vec![
+                    EntryPort {
+                        id: x_port,
+                        name: "x".into(),
+                        ty: ValueType::Float,
+                    },
+                    EntryPort {
+                        id: a_port,
+                        name: "a".into(),
+                        ty: ValueType::Float,
+                    },
+                    EntryPort {
+                        id: b_port,
+                        name: "b".into(),
+                        ty: ValueType::Float,
+                    },
+                ],
+                outputs: out_ports,
+            },
+        );
+        program
+            .function_purities
+            .insert(export, FunctionPurity::Pure);
+
+        let prepared = PreparedProgram::prepare(Arc::new(program)).unwrap();
+        let selector = NumericFunctionSelector {
+            function: export,
+            x: x_port,
+            y: y_port,
+            valid: valid_port,
+        };
+        checked_numeric_function(prepared.clone(), selector.clone()).unwrap();
+
+        let params = BTreeMap::from([
+            (a_port, Value::Float(rng.f64_small() + 0.3)),
+            (b_port, Value::Float(rng.f64_small() - 0.2)),
+        ]);
+
+        // 1. Legacy 与 FastVm 逐点对拍
+        let mut ref_samples = Vec::with_capacity(xs.len());
+        for &x in &xs {
+            let mut args = params.clone();
+            args.insert(x_port, Value::Float(x));
+            let (st, _, _) = assert_full_diff(
+                &prepared,
+                entry,
+                args,
+                ExecutionLimits::default(),
+                &FullDiffHost::default(),
+                &[1, 1000],
+                &format!("fuzz_num[{case}] x={x} formula={formula}"),
+            );
+            let InvocationState::Completed(out) = st else {
+                panic!("fuzz_num[{case}] x={x} 预期完成: {st:?}");
+            };
+            let Value::Float(y) = out[&y_port] else {
+                panic!("y must be float");
+            };
+            let valid = match valid_port {
+                None => true,
+                Some(vp) => match out[&vp] {
+                    Value::Bool(v) => v,
+                    _ => panic!("valid must be bool"),
+                },
+            };
+            ref_samples.push(NumericScalarSample { x, y, valid });
+        }
+
+        // 2. 与 NumericBatchEvaluator（含 UnboxedF64Plan 与通用内核）在多切片下三方对拍
+        for slice in [1u32, 7, 1000] {
+            let mut eval = NumericBatchEvaluator::try_new(
+                prepared.clone(),
+                selector.clone(),
+                &params,
+                ExecutionLimits::default(),
+            )
+            .unwrap()
+            .unwrap();
+            let mut host = FullDiffHost::default();
+            let scope = fixed_scope();
+            let mut got = Vec::with_capacity(xs.len());
+            loop {
+                match eval.eval_slice(&xs, got.len(), &mut host, &scope, slice, |s| {
+                    got.push(s);
+                }) {
+                    NumericEvalSliceOutcome::Yielded { steps_consumed } => {
+                        assert!(steps_consumed <= slice);
+                    }
+                    NumericEvalSliceOutcome::Completed { steps_consumed } => {
+                        assert!(steps_consumed <= slice);
+                        break;
+                    }
+                    NumericEvalSliceOutcome::Faulted { message, .. } => {
+                        panic!("fuzz_num[{case}] slice={slice} 批处理意外报错: {message}");
+                    }
+                }
+            }
+            assert_eq!(got.len(), ref_samples.len());
+            for (g_s, r_s) in got.iter().zip(ref_samples.iter()) {
+                assert_eq!(g_s.x.to_bits(), r_s.x.to_bits());
+                assert_eq!(g_s.valid, r_s.valid);
+                assert!(
+                    (g_s.y - r_s.y).abs() <= 1e-11 || g_s.y.to_bits() == r_s.y.to_bits(),
+                    "fuzz_num[{case}] slice={slice} x={}: kernel={}, ref={}",
+                    g_s.x,
+                    g_s.y,
+                    r_s.y
+                );
+            }
+        }
+        total_three_way_samples += xs.len();
+    }
+
+    assert_eq!(total_three_way_samples, 1600);
+}
+
+// ============================================================================
+// 7. 100 组确定性随机控制流与状态机程序双引擎对拍（Legacy vs FastVm）
+// ============================================================================
+
+#[test]
+fn full_diff_fuzz_100_random_control_flow_and_state_programs() {
+    let mut rng = XorShift64(0xC311_2026_C7F1_0099);
+    let mut ids = SequenceIdGenerator::new(790_000);
+
+    let cmd_spec = HostOperationSpec {
+        operation: HostOperation::UiSetText,
+        version: 1,
+        kind: HostOperationKind::Command,
+        inputs: vec![HostParameter {
+            name: "value".into(),
+            ty: ValueType::Int,
+            object_kind: None,
+        }],
+        outputs: vec![HostParameter {
+            name: "out".into(),
+            ty: ValueType::Int,
+            object_kind: None,
+        }],
+    };
+    let query_spec = HostOperationSpec {
+        operation: HostOperation::UiGetValue,
+        version: 1,
+        kind: HostOperationKind::Query,
+        inputs: vec![HostParameter {
+            name: "add".into(),
+            ty: ValueType::Int,
+            object_kind: None,
+        }],
+        outputs: vec![HostParameter {
+            name: "out".into(),
+            ty: ValueType::Int,
+            object_kind: None,
+        }],
+    };
+
+    for case in 0..100 {
+        let mut p = CompiledProgram::new(fixed_owner());
+        p.required_specs
+            .extend([cmd_spec.clone(), query_spec.clone()]);
+        let gid: GraphId = ids.generate();
+        let exp = ids.generate();
+        let out_p: PortId = ids.generate();
+        let acc_loc: LocalVariableId = ids.generate();
+        let v_var: VariableId = ids.generate();
+
+        p.locals.insert(
+            gid,
+            BTreeMap::from([(
+                acc_loc,
+                CompiledLocalVariable {
+                    id: acc_loc,
+                    name: "acc".into(),
+                    data_type: ValueType::Int,
+                    default: Value::Int(rng.range(10) as i64),
+                },
+            )]),
+        );
+        p.variables.insert(v_var, (ValueType::Int, Value::Int(1)));
+
+        let mut g = Graph::new();
+        g.add_node(Node::new("begin", NodeKind::BeginPlay));
+        let mut prev_node = "begin".to_owned();
+        let mut prev_pin = "then".to_owned();
+
+        // 随机拼装 3~6 段控制流片段（ForLoop / ForLoopWithBreak / SwitchOnInt / FlipFlop / DoN / Gate / Sequence+Delay / HostCommand / Variable）
+        let stages = 3 + rng.range(4);
+        for st_idx in 0..stages {
+            let tag = format!("s{st_idx}");
+            match rng.range(7) {
+                0 => {
+                    // 平坦 ForLoop：acc += index * k + 1
+                    let bound = (1 + rng.range(6)) as i64;
+                    let k = (1 + rng.range(4)) as i64;
+                    g.add_node(Node::new(
+                        format!("{tag}_c0"),
+                        NodeKind::Const {
+                            value: Value::Int(0),
+                        },
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_cn"),
+                        NodeKind::Const {
+                            value: Value::Int(bound),
+                        },
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_ck"),
+                        NodeKind::Const {
+                            value: Value::Int(k),
+                        },
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_loop"),
+                        NodeKind::FlowControl(FlowControl::ForLoop),
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_get"),
+                        NodeKind::GetLocal {
+                            variable: acc_loc,
+                            ty: ValueType::Int,
+                        },
+                    ));
+                    g.add_node(Node::new(format!("{tag}_mul"), NodeKind::Mul));
+                    g.add_node(Node::new(format!("{tag}_add"), NodeKind::Add));
+                    g.add_node(Node::new(
+                        format!("{tag}_set"),
+                        NodeKind::SetLocal {
+                            variable: acc_loc,
+                            ty: ValueType::Int,
+                        },
+                    ));
+                    g.connect(
+                        &format!("{tag}_c0"),
+                        "out",
+                        &format!("{tag}_loop"),
+                        "first_index",
+                    )
+                    .unwrap();
+                    g.connect(
+                        &format!("{tag}_cn"),
+                        "out",
+                        &format!("{tag}_loop"),
+                        "last_index",
+                    )
+                    .unwrap();
+                    g.connect(
+                        &format!("{tag}_loop"),
+                        "index",
+                        &format!("{tag}_mul"),
+                        "lhs",
+                    )
+                    .unwrap();
+                    g.connect(&format!("{tag}_ck"), "out", &format!("{tag}_mul"), "rhs")
+                        .unwrap();
+                    g.connect(&format!("{tag}_get"), "out", &format!("{tag}_add"), "lhs")
+                        .unwrap();
+                    g.connect(&format!("{tag}_mul"), "prod", &format!("{tag}_add"), "rhs")
+                        .unwrap();
+                    g.connect(&format!("{tag}_add"), "sum", &format!("{tag}_set"), "value")
+                        .unwrap();
+                    g.connect_execution(&prev_node, &prev_pin, &format!("{tag}_loop"))
+                        .unwrap();
+                    g.connect_execution(&format!("{tag}_loop"), "loop_body", &format!("{tag}_set"))
+                        .unwrap();
+                    prev_node = format!("{tag}_loop");
+                    prev_pin = "completed".into();
+                }
+                1 => {
+                    // ForLoopWithBreak：index >= brk 时中断并更新 var
+                    let bound = (4 + rng.range(5)) as i64;
+                    let brk = (1 + rng.range(4)) as i64;
+                    g.add_node(Node::new(
+                        format!("{tag}_c0"),
+                        NodeKind::Const {
+                            value: Value::Int(0),
+                        },
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_cn"),
+                        NodeKind::Const {
+                            value: Value::Int(bound),
+                        },
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_cb"),
+                        NodeKind::Const {
+                            value: Value::Int(brk),
+                        },
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_loop"),
+                        NodeKind::FlowControl(FlowControl::ForLoopWithBreak),
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_cmp"),
+                        NodeKind::Compare {
+                            mode: CompareMode::GreaterEqual,
+                        },
+                    ));
+                    g.add_node(Node::new(format!("{tag}_br"), NodeKind::Branch));
+                    g.add_node(Node::new(
+                        format!("{tag}_get"),
+                        NodeKind::GetLocal {
+                            variable: acc_loc,
+                            ty: ValueType::Int,
+                        },
+                    ));
+                    g.add_node(Node::new(format!("{tag}_add"), NodeKind::Add));
+                    g.add_node(Node::new(
+                        format!("{tag}_set"),
+                        NodeKind::SetLocal {
+                            variable: acc_loc,
+                            ty: ValueType::Int,
+                        },
+                    ));
+                    g.connect(
+                        &format!("{tag}_c0"),
+                        "out",
+                        &format!("{tag}_loop"),
+                        "first_index",
+                    )
+                    .unwrap();
+                    g.connect(
+                        &format!("{tag}_cn"),
+                        "out",
+                        &format!("{tag}_loop"),
+                        "last_index",
+                    )
+                    .unwrap();
+                    g.connect(
+                        &format!("{tag}_loop"),
+                        "index",
+                        &format!("{tag}_cmp"),
+                        "lhs",
+                    )
+                    .unwrap();
+                    g.connect(&format!("{tag}_cb"), "out", &format!("{tag}_cmp"), "rhs")
+                        .unwrap();
+                    g.connect(
+                        &format!("{tag}_cmp"),
+                        "out",
+                        &format!("{tag}_br"),
+                        "condition",
+                    )
+                    .unwrap();
+                    g.connect(&format!("{tag}_get"), "out", &format!("{tag}_add"), "lhs")
+                        .unwrap();
+                    g.connect(
+                        &format!("{tag}_loop"),
+                        "index",
+                        &format!("{tag}_add"),
+                        "rhs",
+                    )
+                    .unwrap();
+                    g.connect(&format!("{tag}_add"), "sum", &format!("{tag}_set"), "value")
+                        .unwrap();
+                    g.connect_execution(&prev_node, &prev_pin, &format!("{tag}_loop"))
+                        .unwrap();
+                    g.connect_execution(&format!("{tag}_loop"), "loop_body", &format!("{tag}_br"))
+                        .unwrap();
+                    g.connect_execution_pin(
+                        &format!("{tag}_br"),
+                        "true",
+                        &format!("{tag}_loop"),
+                        "break",
+                    )
+                    .unwrap();
+                    g.connect_execution(&format!("{tag}_br"), "false", &format!("{tag}_set"))
+                        .unwrap();
+                    prev_node = format!("{tag}_loop");
+                    prev_pin = "completed".into();
+                }
+                2 => {
+                    // ForLoop + FlipFlop + DoN 组合状态流控
+                    g.add_node(Node::new(
+                        format!("{tag}_c0"),
+                        NodeKind::Const {
+                            value: Value::Int(0),
+                        },
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_c3"),
+                        NodeKind::Const {
+                            value: Value::Int(3),
+                        },
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_c2"),
+                        NodeKind::Const {
+                            value: Value::Int(2),
+                        },
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_loop"),
+                        NodeKind::FlowControl(FlowControl::ForLoop),
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_ff"),
+                        NodeKind::FlowControl(FlowControl::FlipFlop),
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_don"),
+                        NodeKind::FlowControl(FlowControl::DoN),
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_log"),
+                        NodeKind::ConsoleLog {
+                            prefix: Some(format!("{tag}:")),
+                        },
+                    ));
+                    g.connect(
+                        &format!("{tag}_c0"),
+                        "out",
+                        &format!("{tag}_loop"),
+                        "first_index",
+                    )
+                    .unwrap();
+                    g.connect(
+                        &format!("{tag}_c3"),
+                        "out",
+                        &format!("{tag}_loop"),
+                        "last_index",
+                    )
+                    .unwrap();
+                    g.connect(&format!("{tag}_c2"), "out", &format!("{tag}_don"), "n")
+                        .unwrap();
+                    g.connect(
+                        &format!("{tag}_don"),
+                        "counter",
+                        &format!("{tag}_log"),
+                        "in",
+                    )
+                    .unwrap();
+                    g.connect_execution(&prev_node, &prev_pin, &format!("{tag}_loop"))
+                        .unwrap();
+                    g.connect_execution(&format!("{tag}_loop"), "loop_body", &format!("{tag}_ff"))
+                        .unwrap();
+                    g.connect_execution(&format!("{tag}_ff"), "a", &format!("{tag}_don"))
+                        .unwrap();
+                    g.connect_execution(&format!("{tag}_don"), "exit", &format!("{tag}_log"))
+                        .unwrap();
+                    prev_node = format!("{tag}_loop");
+                    prev_pin = "completed".into();
+                }
+                3 => {
+                    // SwitchOnInt：按 acc % 3 分流修改局部变量或发 HostCommand
+                    g.add_node(Node::new(
+                        format!("{tag}_get"),
+                        NodeKind::GetLocal {
+                            variable: acc_loc,
+                            ty: ValueType::Int,
+                        },
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_sw"),
+                        NodeKind::FlowControl(FlowControl::SwitchOnInt {
+                            start_index: 0,
+                            cases: vec!["case_0".into(), "case_1".into(), "case_2".into()],
+                            has_default: true,
+                        }),
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_cmd"),
+                        NodeKind::HostCommand {
+                            operation: HostOperation::UiSetText,
+                            inputs: BTreeMap::from([("value".into(), ValueType::Int)]),
+                            outputs: BTreeMap::from([("out".into(), ValueType::Int)]),
+                        },
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_setv"),
+                        NodeKind::SetVariable {
+                            variable: v_var,
+                            ty: ValueType::Int,
+                        },
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_seq_join"),
+                        NodeKind::FlowControl(FlowControl::Sequence {
+                            outputs: vec!["out_0".into()],
+                        }),
+                    ));
+                    g.connect(
+                        &format!("{tag}_get"),
+                        "out",
+                        &format!("{tag}_sw"),
+                        "selection",
+                    )
+                    .unwrap();
+                    g.connect(&format!("{tag}_get"), "out", &format!("{tag}_cmd"), "value")
+                        .unwrap();
+                    g.connect(
+                        &format!("{tag}_get"),
+                        "out",
+                        &format!("{tag}_setv"),
+                        "value",
+                    )
+                    .unwrap();
+                    g.connect_execution(&prev_node, &prev_pin, &format!("{tag}_sw"))
+                        .unwrap();
+                    g.connect_execution(&format!("{tag}_sw"), "case_0", &format!("{tag}_cmd"))
+                        .unwrap();
+                    g.connect_execution(&format!("{tag}_cmd"), "then", &format!("{tag}_seq_join"))
+                        .unwrap();
+                    g.connect_execution(&format!("{tag}_sw"), "case_1", &format!("{tag}_setv"))
+                        .unwrap();
+                    g.connect_execution(&format!("{tag}_setv"), "then", &format!("{tag}_seq_join"))
+                        .unwrap();
+                    g.connect_execution(&format!("{tag}_sw"), "case_2", &format!("{tag}_seq_join"))
+                        .unwrap();
+                    g.connect_execution(
+                        &format!("{tag}_sw"),
+                        "default",
+                        &format!("{tag}_seq_join"),
+                    )
+                    .unwrap();
+                    prev_node = format!("{tag}_seq_join");
+                    prev_pin = "out_0".into();
+                }
+                4 => {
+                    // HostQuery + SetLocal
+                    g.add_node(Node::new(
+                        format!("{tag}_get"),
+                        NodeKind::GetLocal {
+                            variable: acc_loc,
+                            ty: ValueType::Int,
+                        },
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_q"),
+                        NodeKind::HostQuery {
+                            operation: HostOperation::UiGetValue,
+                            inputs: BTreeMap::from([("add".into(), ValueType::Int)]),
+                            outputs: BTreeMap::from([("out".into(), ValueType::Int)]),
+                        },
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_set"),
+                        NodeKind::SetLocal {
+                            variable: acc_loc,
+                            ty: ValueType::Int,
+                        },
+                    ));
+                    g.connect(&format!("{tag}_get"), "out", &format!("{tag}_q"), "add")
+                        .unwrap();
+                    g.connect(&format!("{tag}_q"), "out", &format!("{tag}_set"), "value")
+                        .unwrap();
+                    g.connect_execution(&prev_node, &prev_pin, &format!("{tag}_set"))
+                        .unwrap();
+                    prev_node = format!("{tag}_set");
+                    prev_pin = "then".into();
+                }
+                5 => {
+                    // Sequence + 并发 Delay（一条支路快、一条支路慢）+ ConsoleLog
+                    let d1 = 0.05 * ((1 + rng.range(3)) as f64);
+                    let d2 = 0.05 * ((1 + rng.range(3)) as f64);
+                    g.add_node(Node::new(
+                        format!("{tag}_seq"),
+                        NodeKind::FlowControl(FlowControl::Sequence {
+                            outputs: vec!["out_0".into(), "out_1".into()],
+                        }),
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_d1v"),
+                        NodeKind::Const {
+                            value: Value::Float(d1),
+                        },
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_d2v"),
+                        NodeKind::Const {
+                            value: Value::Float(d2),
+                        },
+                    ));
+                    g.add_node(Node::new(format!("{tag}_d1"), NodeKind::Delay));
+                    g.add_node(Node::new(format!("{tag}_d2"), NodeKind::Delay));
+                    g.add_node(Node::new(
+                        format!("{tag}_m1"),
+                        NodeKind::Const {
+                            value: Value::Str(format!("{tag}_a")),
+                        },
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_m2"),
+                        NodeKind::Const {
+                            value: Value::Str(format!("{tag}_b")),
+                        },
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_l1"),
+                        NodeKind::ConsoleLog { prefix: None },
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_l2"),
+                        NodeKind::ConsoleLog { prefix: None },
+                    ));
+                    g.connect(
+                        &format!("{tag}_d1v"),
+                        "out",
+                        &format!("{tag}_d1"),
+                        "duration",
+                    )
+                    .unwrap();
+                    g.connect(
+                        &format!("{tag}_d2v"),
+                        "out",
+                        &format!("{tag}_d2"),
+                        "duration",
+                    )
+                    .unwrap();
+                    g.connect(&format!("{tag}_m1"), "out", &format!("{tag}_l1"), "in")
+                        .unwrap();
+                    g.connect(&format!("{tag}_m2"), "out", &format!("{tag}_l2"), "in")
+                        .unwrap();
+                    g.connect_execution(&prev_node, &prev_pin, &format!("{tag}_seq"))
+                        .unwrap();
+                    g.connect_execution(&format!("{tag}_seq"), "out_0", &format!("{tag}_d1"))
+                        .unwrap();
+                    g.connect_execution(&format!("{tag}_d1"), "completed", &format!("{tag}_l1"))
+                        .unwrap();
+                    g.connect_execution(&format!("{tag}_seq"), "out_1", &format!("{tag}_d2"))
+                        .unwrap();
+                    g.connect_execution(&format!("{tag}_d2"), "completed", &format!("{tag}_l2"))
+                        .unwrap();
+                    prev_node = format!("{tag}_l2");
+                    prev_pin = "then".into();
+                }
+                _ => {
+                    // GetVariable + SetVariable + Gate(toggle)
+                    g.add_node(Node::new(
+                        format!("{tag}_gv"),
+                        NodeKind::GetVariable {
+                            variable: v_var,
+                            ty: ValueType::Int,
+                        },
+                    ));
+                    g.add_node(Node::new(
+                        format!("{tag}_gl"),
+                        NodeKind::GetLocal {
+                            variable: acc_loc,
+                            ty: ValueType::Int,
+                        },
+                    ));
+                    g.add_node(Node::new(format!("{tag}_add"), NodeKind::Add));
+                    g.add_node(Node::new(
+                        format!("{tag}_sv"),
+                        NodeKind::SetVariable {
+                            variable: v_var,
+                            ty: ValueType::Int,
+                        },
+                    ));
+                    g.connect(&format!("{tag}_gv"), "out", &format!("{tag}_add"), "lhs")
+                        .unwrap();
+                    g.connect(&format!("{tag}_gl"), "out", &format!("{tag}_add"), "rhs")
+                        .unwrap();
+                    g.connect(&format!("{tag}_add"), "sum", &format!("{tag}_sv"), "value")
+                        .unwrap();
+                    g.connect_execution(&prev_node, &prev_pin, &format!("{tag}_sv"))
+                        .unwrap();
+                    prev_node = format!("{tag}_sv");
+                    prev_pin = "then".into();
+                }
+            }
+        }
+
+        // 收尾：Return(acc + var)
+        g.add_node(Node::new(
+            "end_gl",
+            NodeKind::GetLocal {
+                variable: acc_loc,
+                ty: ValueType::Int,
+            },
+        ));
+        g.add_node(Node::new(
+            "end_gv",
+            NodeKind::GetVariable {
+                variable: v_var,
+                ty: ValueType::Int,
+            },
+        ));
+        g.add_node(Node::new("end_add", NodeKind::Add));
+        g.add_node(Node::new(
+            "ret",
+            NodeKind::Return {
+                outputs: BTreeMap::from([(out_p.to_string(), ValueType::Int)]),
+            },
+        ));
+        g.connect("end_gl", "out", "end_add", "lhs").unwrap();
+        g.connect("end_gv", "out", "end_add", "rhs").unwrap();
+        g.connect("end_add", "sum", "ret", &out_p.to_string())
+            .unwrap();
+        g.connect_execution(&prev_node, &prev_pin, "ret").unwrap();
+
+        let entry = EntryKey::Task(exp);
+        p.graphs.insert(gid, Arc::new(g));
+        p.entries.insert(
+            entry,
+            CompiledEntry {
+                graph: gid,
+                node: "begin".into(),
+                inputs: vec![],
+                outputs: vec![EntryPort {
+                    id: out_p,
+                    name: "out".into(),
+                    ty: ValueType::Int,
+                }],
+            },
+        );
+        let prep = PreparedProgram::prepare(Arc::new(p)).unwrap();
+        let mut init_host = FullDiffHost {
+            specs: vec![cmd_spec.clone(), query_spec.clone()],
+            epoch: (case % 5) as u64,
+            ..Default::default()
+        };
+        init_host.vars.insert(v_var, Value::Int(1));
+
+        assert_full_diff(
+            &prep,
+            entry,
+            BTreeMap::new(),
+            ExecutionLimits::default(),
+            &init_host,
+            &[1, 3, 1000],
+            &format!("fuzz_cfg[{case}]"),
+        );
+    }
+}

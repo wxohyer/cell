@@ -24,6 +24,8 @@ pub(crate) use value::{VmHeapVal, VmVal};
 
 #[cfg(test)]
 mod diff_tests;
+#[cfg(test)]
+mod full_diff_tests;
 
 #[cfg(test)]
 mod tests {

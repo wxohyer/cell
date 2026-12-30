@@ -160,6 +160,7 @@ fn input_edge(event: &UiInputEvent) -> Option<(Source, BlueprintInput, bool, boo
         let gesture = match gesture {
             input::UiGesture::Pinch => BlueprintGesture::Pinch,
             input::UiGesture::Rotate => BlueprintGesture::Rotate,
+            input::UiGesture::Scroll | input::UiGesture::ScrollMomentum => return None,
         };
         return Some((
             Source::Gesture(gesture),

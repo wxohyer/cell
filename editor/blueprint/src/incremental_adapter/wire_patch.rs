@@ -666,6 +666,11 @@ impl<'a> WireFeeRequest<'a> {
                 )
             }
             "blueprint.pin_disconnect" if request.arguments.is_empty() => None,
+            "blueprint.pin_disconnect" => {
+                return Err(invalid(
+                    "blueprint.pin_disconnect expects empty `arguments: {}` (it disconnects all wires on the `target` pin; do not pass `blueprint.target_pin`)",
+                ));
+            }
             _ => return Err(invalid("wire fee request shape")),
         };
         Ok(Self {
@@ -709,6 +714,11 @@ impl<'a> WireFeeRequest<'a> {
                 )
             }
             "blueprint.pin_disconnect" if arguments.is_empty() => None,
+            "blueprint.pin_disconnect" => {
+                return Err(invalid(
+                    "blueprint.pin_disconnect expects empty `arguments: {}` (it disconnects all wires on the `target` pin; do not pass `blueprint.target_pin`)",
+                ));
+            }
             _ => return Err(invalid("wire fee request shape")),
         };
         Ok(Self {

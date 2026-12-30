@@ -73,6 +73,15 @@ pub struct NodePinInteractionState {
     pub error_pins: HashSet<PinKey>,
 }
 
+/// Bundled per-frame viewport & interaction context for [`NodeLayoutCache::build_gpu_batch`].
+#[derive(Clone, Copy, Debug)]
+pub struct NodeBatchParams<'a> {
+    pub camera: &'a GraphCamera,
+    pub visible_world: Rect,
+    pub dark_theme: bool,
+    pub interaction: &'a NodePinInteractionState,
+}
+
 /// Output frame batches ready for [`render::GraphCanvasGpuTarget`].
 #[derive(Clone, Debug, Default)]
 pub struct NodePinGpuBatch {
@@ -201,19 +210,19 @@ impl NodeLayoutCache {
 
     /// Builds culled GPU batches (`SurfaceInstance` shells/comments + 32B `GraphPinInstance` pins)
     /// and mounts inline `eui` slot widgets ONLY when node is inside viewport and `zoom >= 0.45`.
-    #[allow(clippy::too_many_arguments)]
     pub fn build_gpu_batch(
         &self,
         nodes: &[GraphNodeView],
         wires: &[GraphWireView],
         comments: &[GraphCommentView],
-        camera: &GraphCamera,
-        visible_world: Rect,
-        dark_theme: bool,
-        interaction: &NodePinInteractionState,
+        params: &NodeBatchParams<'_>,
         slot_builder: &mut dyn SlotWidgetBuilder,
         out: &mut NodePinGpuBatch,
     ) {
+        let camera = params.camera;
+        let visible_world = params.visible_world;
+        let dark_theme = params.dark_theme;
+        let interaction = params.interaction;
         out.comment_surfaces.clear();
         out.node_surfaces.clear();
         out.node_depths.clear();
@@ -506,10 +515,12 @@ mod tests {
             &[node.clone()],
             &[],
             &[],
-            &cam,
-            visible,
-            true,
-            &interaction,
+            &NodeBatchParams {
+                camera: &cam,
+                visible_world: visible,
+                dark_theme: true,
+                interaction: &interaction,
+            },
             &mut builder,
             &mut batch,
         );
@@ -522,10 +533,12 @@ mod tests {
             &[node],
             &[],
             &[],
-            &cam,
-            visible,
-            true,
-            &interaction,
+            &NodeBatchParams {
+                camera: &cam,
+                visible_world: visible,
+                dark_theme: true,
+                interaction: &interaction,
+            },
             &mut builder,
             &mut batch,
         );

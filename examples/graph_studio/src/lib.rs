@@ -21,9 +21,10 @@ use eui::{
 use eui_winit::{EuiApplication, FrameOutput, UiGpuFrame, WindowSpec, run_app};
 use graph_canvas::{
     GraphCamera, GraphFrameTelemetry, GraphHostDelegate, GraphViewModel, GridPattern,
-    GridStyleTokens, NodeLayoutCache, NodePinGpuBatch, NodePinInteractionState,
-    NullSlotWidgetBuilder, TabletWireInteraction, WireGeometryCache, WireQualityConfig,
-    WireStyleTokens, ZoomDecoupledTextCache, ZoomTextConfig, ZoomTextTrackMode,
+    GridStyleTokens, NodeBatchParams, NodeLayoutCache, NodePinGpuBatch, NodePinInteractionState,
+    NullSlotWidgetBuilder, TabletWireInteraction, TextProjectParams, WireGeometryCache,
+    WireQualityConfig, WireStyleTokens, WireSyncParams, ZoomDecoupledTextCache, ZoomTextConfig,
+    ZoomTextTrackMode,
 };
 use math::{Rect, Vec2};
 use render::{GraphCanvasDrawData, GraphCanvasGpuTarget};
@@ -38,6 +39,96 @@ pub enum StudioPage {
     MultiDomain(MockDomain),
     TextZoomCompare,
     StressBenchmark(usize),
+}
+
+/// Grouped toolbar, telemetry label, and canvas viewport widget IDs for [`GraphStudioApp`].
+struct StudioToolbarWidgets {
+    btn_page_wire_lab: WidgetId,
+    btn_page_theme: WidgetId,
+    btn_page_domain: WidgetId,
+    btn_page_text_zoom: WidgetId,
+    btn_stress_200: WidgetId,
+    btn_stress_1000: WidgetId,
+    btn_stress_5000: WidgetId,
+    btn_toggle_theme: WidgetId,
+    btn_cycle_grid: WidgetId,
+    btn_cycle_quality: WidgetId,
+    btn_cycle_text_track: WidgetId,
+    btn_toggle_orb_split: WidgetId,
+    btn_toggle_culling: WidgetId,
+    btn_toggle_error: WidgetId,
+    btn_test_bounce: WidgetId,
+    btn_nudge_node: WidgetId,
+    lbl_telemetry: WidgetId,
+    canvas_widget_id: WidgetId,
+}
+
+impl StudioToolbarWidgets {
+    fn build(canvas_image_id: ExternalImageId) -> (Self, VBox) {
+        let mut row1 = HBox::new();
+        row1.set_spacing(6.0);
+        let push_btn = |row: &mut HBox, title: &str| -> WidgetId {
+            let b = Button::new(title);
+            let id = b.id();
+            row.push(b);
+            id
+        };
+
+        let btn_page_wire_lab = push_btn(&mut row1, "Wire Lab");
+        let btn_page_theme = push_btn(&mut row1, "Theme Contrast");
+        let btn_page_domain = push_btn(&mut row1, "Domain: BP/Shader/Geo");
+        let btn_page_text_zoom = push_btn(&mut row1, "Text: ALPHA8/MSDF");
+        let btn_stress_200 = push_btn(&mut row1, "Stress 200");
+        let btn_stress_1000 = push_btn(&mut row1, "Stress 1000");
+        let btn_stress_5000 = push_btn(&mut row1, "Stress 5000");
+
+        let mut row2 = HBox::new();
+        row2.set_spacing(6.0);
+        let btn_toggle_theme = push_btn(&mut row2, "Light / Dark");
+        let btn_cycle_grid = push_btn(&mut row2, "Grid Mode");
+        let btn_cycle_quality = push_btn(&mut row2, "Quality Tier");
+        let btn_cycle_text_track = push_btn(&mut row2, "Text Track");
+        let btn_toggle_orb_split = push_btn(&mut row2, "Orb Split");
+        let btn_toggle_culling = push_btn(&mut row2, "AABB Cull");
+        let btn_toggle_error = push_btn(&mut row2, "Error Wire");
+        let btn_test_bounce = push_btn(&mut row2, "Spring Bounce");
+        let btn_nudge_node = push_btn(&mut row2, "Nudge Node (k/N)");
+
+        let telemetry_label = Label::new("Graph Studio — initializing...");
+        let lbl_telemetry = telemetry_label.id();
+
+        let canvas_widget = ExternalImage::new(canvas_image_id);
+        let canvas_widget_id = canvas_widget.id();
+
+        let mut root = VBox::new();
+        root.set_spacing(5.0);
+        root.push(row1);
+        root.push(row2);
+        root.push(telemetry_label);
+        root.push(canvas_widget);
+
+        let widgets = Self {
+            btn_page_wire_lab,
+            btn_page_theme,
+            btn_page_domain,
+            btn_page_text_zoom,
+            btn_stress_200,
+            btn_stress_1000,
+            btn_stress_5000,
+            btn_toggle_theme,
+            btn_cycle_grid,
+            btn_cycle_quality,
+            btn_cycle_text_track,
+            btn_toggle_orb_split,
+            btn_toggle_culling,
+            btn_toggle_error,
+            btn_test_bounce,
+            btn_nudge_node,
+            lbl_telemetry,
+            canvas_widget_id,
+        };
+        (widgets, root)
+    }
 }
 
 pub struct GraphStudioApp {
@@ -63,25 +154,7 @@ pub struct GraphStudioApp {
     last_frame: Instant,
     elapsed_sec: f32,
     viewport_bounds: Rect,
-    // Toolbar widget IDs
-    btn_page_wire_lab: WidgetId,
-    btn_page_theme: WidgetId,
-    btn_page_domain: WidgetId,
-    btn_page_text_zoom: WidgetId,
-    btn_stress_200: WidgetId,
-    btn_stress_1000: WidgetId,
-    btn_stress_5000: WidgetId,
-    btn_toggle_theme: WidgetId,
-    btn_cycle_grid: WidgetId,
-    btn_cycle_quality: WidgetId,
-    btn_cycle_text_track: WidgetId,
-    btn_toggle_orb_split: WidgetId,
-    btn_toggle_culling: WidgetId,
-    btn_toggle_error: WidgetId,
-    btn_test_bounce: WidgetId,
-    btn_nudge_node: WidgetId,
-    lbl_telemetry: WidgetId,
-    canvas_widget_id: WidgetId,
+    toolbar: StudioToolbarWidgets,
 }
 
 impl GraphStudioApp {
@@ -212,7 +285,7 @@ impl GraphStudioApp {
             self.text_cache.shape_invocations(),
             self.telemetry.format_summary()
         );
-        let id = self.lbl_telemetry;
+        let id = self.toolbar.lbl_telemetry;
         let _ = self
             .runtime
             .scene_mut()
@@ -227,47 +300,7 @@ impl GraphStudioApp {
 impl EuiApplication for GraphStudioApp {
     fn init() -> Self {
         let canvas_image_id = ExternalImageId::new();
-        let mut row1 = HBox::new();
-        row1.set_spacing(6.0);
-        let push_btn = |row: &mut HBox, title: &str| -> WidgetId {
-            let b = Button::new(title);
-            let id = b.id();
-            row.push(b);
-            id
-        };
-
-        let btn_page_wire_lab = push_btn(&mut row1, "Wire Lab");
-        let btn_page_theme = push_btn(&mut row1, "Theme Contrast");
-        let btn_page_domain = push_btn(&mut row1, "Domain: BP/Shader/Geo");
-        let btn_page_text_zoom = push_btn(&mut row1, "Text: ALPHA8/MSDF");
-        let btn_stress_200 = push_btn(&mut row1, "Stress 200");
-        let btn_stress_1000 = push_btn(&mut row1, "Stress 1000");
-        let btn_stress_5000 = push_btn(&mut row1, "Stress 5000");
-
-        let mut row2 = HBox::new();
-        row2.set_spacing(6.0);
-        let btn_toggle_theme = push_btn(&mut row2, "Light / Dark");
-        let btn_cycle_grid = push_btn(&mut row2, "Grid Mode");
-        let btn_cycle_quality = push_btn(&mut row2, "Quality Tier");
-        let btn_cycle_text_track = push_btn(&mut row2, "Text Track");
-        let btn_toggle_orb_split = push_btn(&mut row2, "Orb Split");
-        let btn_toggle_culling = push_btn(&mut row2, "AABB Cull");
-        let btn_toggle_error = push_btn(&mut row2, "Error Wire");
-        let btn_test_bounce = push_btn(&mut row2, "Spring Bounce");
-        let btn_nudge_node = push_btn(&mut row2, "Nudge Node (k/N)");
-
-        let telemetry_label = Label::new("Graph Studio — initializing...");
-        let lbl_telemetry = telemetry_label.id();
-
-        let canvas_widget = ExternalImage::new(canvas_image_id);
-        let canvas_widget_id = canvas_widget.id();
-
-        let mut root = VBox::new();
-        root.set_spacing(5.0);
-        root.push(row1);
-        root.push(row2);
-        root.push(telemetry_label);
-        root.push(canvas_widget);
+        let (toolbar, root) = StudioToolbarWidgets::build(canvas_image_id);
 
         let mut scene = UiScene::new(root);
         let _ = scene.set_theme(Theme::dark());
@@ -300,24 +333,7 @@ impl EuiApplication for GraphStudioApp {
             last_frame: Instant::now(),
             elapsed_sec: 0.0,
             viewport_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::new(1280.0, 720.0)),
-            btn_page_wire_lab,
-            btn_page_theme,
-            btn_page_domain,
-            btn_page_text_zoom,
-            btn_stress_200,
-            btn_stress_1000,
-            btn_stress_5000,
-            btn_toggle_theme,
-            btn_cycle_grid,
-            btn_cycle_quality,
-            btn_cycle_text_track,
-            btn_toggle_orb_split,
-            btn_toggle_culling,
-            btn_toggle_error,
-            btn_test_bounce,
-            btn_nudge_node,
-            lbl_telemetry,
-            canvas_widget_id,
+            toolbar,
         }
     }
 
@@ -342,7 +358,7 @@ impl EuiApplication for GraphStudioApp {
         self.last_frame = now;
         self.elapsed_sec += dt;
 
-        let canvas_id = self.canvas_widget_id;
+        let canvas_id = self.toolbar.canvas_widget_id;
         if let Ok(bounds) = self.runtime.scene().with_widget_bounded(
             canvas_id,
             eui::SemanticsLimits::default(),
@@ -363,56 +379,57 @@ impl EuiApplication for GraphStudioApp {
             if action.kind != UiActionKind::Activated {
                 continue;
             }
-            if action.source == self.btn_page_wire_lab {
+            let src = action.source;
+            if src == self.toolbar.btn_page_wire_lab {
                 self.switch_page(StudioPage::WireLab);
                 actions_handled = true;
-            } else if action.source == self.btn_page_theme {
+            } else if src == self.toolbar.btn_page_theme {
                 self.switch_page(StudioPage::ThemeContrast);
                 actions_handled = true;
-            } else if action.source == self.btn_page_domain {
+            } else if src == self.toolbar.btn_page_domain {
                 let next = match self.page {
                     StudioPage::MultiDomain(d) => d.next(),
                     _ => MockDomain::ShaderMaterial,
                 };
                 self.switch_page(StudioPage::MultiDomain(next));
                 actions_handled = true;
-            } else if action.source == self.btn_page_text_zoom {
+            } else if src == self.toolbar.btn_page_text_zoom {
                 self.switch_page(StudioPage::TextZoomCompare);
                 actions_handled = true;
-            } else if action.source == self.btn_stress_200 {
+            } else if src == self.toolbar.btn_stress_200 {
                 self.switch_page(StudioPage::StressBenchmark(200));
                 actions_handled = true;
-            } else if action.source == self.btn_stress_1000 {
+            } else if src == self.toolbar.btn_stress_1000 {
                 self.switch_page(StudioPage::StressBenchmark(1000));
                 actions_handled = true;
-            } else if action.source == self.btn_stress_5000 {
+            } else if src == self.toolbar.btn_stress_5000 {
                 self.switch_page(StudioPage::StressBenchmark(5000));
                 actions_handled = true;
-            } else if action.source == self.btn_toggle_theme {
+            } else if src == self.toolbar.btn_toggle_theme {
                 self.toggle_theme();
                 actions_handled = true;
-            } else if action.source == self.btn_cycle_grid {
+            } else if src == self.toolbar.btn_cycle_grid {
                 self.cycle_grid_pattern();
                 actions_handled = true;
-            } else if action.source == self.btn_cycle_quality {
+            } else if src == self.toolbar.btn_cycle_quality {
                 self.cycle_quality();
                 actions_handled = true;
-            } else if action.source == self.btn_cycle_text_track {
+            } else if src == self.toolbar.btn_cycle_text_track {
                 self.cycle_text_track();
                 actions_handled = true;
-            } else if action.source == self.btn_toggle_orb_split {
+            } else if src == self.toolbar.btn_toggle_orb_split {
                 self.wire_quality.orb_layer_split = !self.wire_quality.orb_layer_split;
                 actions_handled = true;
-            } else if action.source == self.btn_toggle_culling {
+            } else if src == self.toolbar.btn_toggle_culling {
                 self.wire_quality.viewport_culling = !self.wire_quality.viewport_culling;
                 actions_handled = true;
-            } else if action.source == self.btn_toggle_error {
+            } else if src == self.toolbar.btn_toggle_error {
                 self.graph.toggle_error_demo();
                 actions_handled = true;
-            } else if action.source == self.btn_test_bounce {
+            } else if src == self.toolbar.btn_test_bounce {
                 self.trigger_bounce_demo();
                 actions_handled = true;
-            } else if action.source == self.btn_nudge_node {
+            } else if src == self.toolbar.btn_nudge_node {
                 self.nudge_selected_node();
                 actions_handled = true;
             }
@@ -441,10 +458,12 @@ impl EuiApplication for GraphStudioApp {
             self.graph.nodes(),
             self.graph.wires(),
             self.graph.comments(),
-            &self.camera,
-            visible_world,
-            self.dark_theme,
-            &self.interaction,
+            &NodeBatchParams {
+                camera: &self.camera,
+                visible_world,
+                dark_theme: self.dark_theme,
+                interaction: &self.interaction,
+            },
             &mut null_slots,
             &mut self.node_batch,
         );
@@ -453,11 +472,13 @@ impl EuiApplication for GraphStudioApp {
         let labels = self.text_cache.project_visible_labels(
             self.graph.nodes(),
             self.graph.comments(),
-            &self.camera,
-            visible_world,
-            self.dark_theme,
-            &self.text_config,
-            now,
+            &TextProjectParams {
+                camera: &self.camera,
+                visible_world,
+                dark_theme: self.dark_theme,
+                config: &self.text_config,
+                now,
+            },
         );
         self.visible_labels_count = labels.len();
 
@@ -465,12 +486,14 @@ impl EuiApplication for GraphStudioApp {
         self.wire_cache.sync(
             self.graph.wires(),
             self.node_layout.world_pin_positions(),
-            visible_world,
-            self.camera.zoom,
-            &self.wire_style,
-            &self.wire_quality,
-            false,
-            now,
+            &WireSyncParams {
+                visible_world,
+                zoom: self.camera.zoom,
+                style: &self.wire_style,
+                quality: &self.wire_quality,
+                pointer_up_now: false,
+                now,
+            },
         );
 
         self.update_telemetry_label();
@@ -558,12 +581,34 @@ mod tests {
         let now = Instant::now();
 
         let dark = WireStyleTokens::dark();
-        cache.sync(graph.wires(), &pins, visible, 1.0, &dark, &quality, false, now);
+        cache.sync(
+            graph.wires(),
+            &pins,
+            &WireSyncParams {
+                visible_world: visible,
+                zoom: 1.0,
+                style: &dark,
+                quality: &quality,
+                pointer_up_now: false,
+                now,
+            },
+        );
         assert_eq!(cache.stats().full_rebuilds, 1);
 
         let mut light = WireStyleTokens::light();
         light.base_half_width_px = dark.base_half_width_px;
-        cache.sync(graph.wires(), &pins, visible, 1.0, &light, &quality, false, now);
+        cache.sync(
+            graph.wires(),
+            &pins,
+            &WireSyncParams {
+                visible_world: visible,
+                zoom: 1.0,
+                style: &light,
+                quality: &quality,
+                pointer_up_now: false,
+                now,
+            },
+        );
         assert_eq!(cache.stats().full_rebuilds, 1);
         assert_eq!(cache.stats().dirty_wires, 0);
     }
@@ -582,14 +627,17 @@ mod tests {
             let cam = GraphCamera::default();
             let visible = Rect::from_min_max(Vec2::new(-200.0, -200.0), Vec2::new(1400.0, 900.0));
             let mut slots = NullSlotWidgetBuilder;
+            let interaction = NodePinInteractionState::default();
             layout.build_gpu_batch(
                 graph.nodes(),
                 graph.wires(),
                 graph.comments(),
-                &cam,
-                visible,
-                true,
-                &NodePinInteractionState::default(),
+                &NodeBatchParams {
+                    camera: &cam,
+                    visible_world: visible,
+                    dark_theme: true,
+                    interaction: &interaction,
+                },
                 &mut slots,
                 &mut batch,
             );
@@ -611,27 +659,32 @@ mod tests {
             let mut batch = NodePinGpuBatch::default();
             let cam = GraphCamera::default();
             let mut slots = NullSlotWidgetBuilder;
+            let interaction = NodePinInteractionState::default();
 
             let t0 = Instant::now();
             layout.sync_nodes(graph.nodes());
             cache.sync(
                 graph.wires(),
                 layout.world_pin_positions(),
-                visible,
-                cam.zoom,
-                &style,
-                &quality,
-                false,
-                t0,
+                &WireSyncParams {
+                    visible_world: visible,
+                    zoom: cam.zoom,
+                    style: &style,
+                    quality: &quality,
+                    pointer_up_now: false,
+                    now: t0,
+                },
             );
             layout.build_gpu_batch(
                 graph.nodes(),
                 graph.wires(),
                 graph.comments(),
-                &cam,
-                visible,
-                true,
-                &NodePinInteractionState::default(),
+                &NodeBatchParams {
+                    camera: &cam,
+                    visible_world: visible,
+                    dark_theme: true,
+                    interaction: &interaction,
+                },
                 &mut slots,
                 &mut batch,
             );
@@ -646,12 +699,14 @@ mod tests {
             cache.sync(
                 graph.wires(),
                 layout.world_pin_positions(),
-                visible,
-                cam.zoom,
-                &style,
-                &quality,
-                false,
-                t1,
+                &WireSyncParams {
+                    visible_world: visible,
+                    zoom: cam.zoom,
+                    style: &style,
+                    quality: &quality,
+                    pointer_up_now: false,
+                    now: t1,
+                },
             );
             let inc_us = t1.elapsed().as_secs_f64() * 1_000_000.0;
             let inc_stats = cache.stats();

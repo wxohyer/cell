@@ -1,7 +1,7 @@
 //! Zoom-decoupled graph text layout, MSDF/SDF primary track, `< 8-9px` smooth fade-out,
 //! optional `150ms` settle dual-track (`MSDF -> ALPHA8`), and OpenType `tnum` tabular numerals.
 
-use std::collections::HashMap;
+use std::collections::hash_map::{Entry, HashMap};
 
 use cell_graphics::{
     GLYPH_MODE_ALPHA8, GLYPH_MODE_MSDF, GLYPH_MODE_SDF, pack_glyph_sdf_params,
@@ -98,6 +98,16 @@ pub struct ProjectedGraphLabel {
     pub lines: Vec<String>,
 }
 
+/// Bundled per-frame viewport & style inputs for [`ZoomDecoupledTextCache::project_visible_labels`].
+#[derive(Clone, Copy, Debug)]
+pub struct TextProjectParams<'a> {
+    pub camera: &'a GraphCamera,
+    pub visible_world: Rect,
+    pub dark_theme: bool,
+    pub config: &'a ZoomTextConfig,
+    pub now: Instant,
+}
+
 /// Cache decoupling shaping/line-breaking from `zoom` and driving `MSDF` vs `ALPHA8` dual-track.
 pub struct ZoomDecoupledTextCache {
     shaped: HashMap<(NodeKey, u32), ShapedLabelRun>,
@@ -175,42 +185,30 @@ impl ZoomDecoupledTextCache {
         opentype_tnum: bool,
     ) -> &ShapedLabelRun {
         let key = (owner, slot_hash);
-        let hit = self.shaped.get(&key).is_some_and(|existing| {
-            existing.text == text
-                && (existing.base_font_size - base_font_size).abs() < 1.0e-4
-                && (existing.max_width_world - max_width_world).abs() < 1.0e-2
-                && existing.opentype_tnum == opentype_tnum
-        });
-        if hit {
-            self.cache_hits += 1;
-            return self.shaped.get(&key).unwrap();
-        }
-
-        self.shape_invocations += 1;
-        let avg_char_w = (base_font_size * if opentype_tnum { 0.62 } else { 0.56 }).max(1.0);
-        let max_chars = ((max_width_world / avg_char_w).floor() as usize).max(4);
-        let mut lines = Vec::new();
-        let mut current = String::new();
-        for word in text.split_whitespace() {
-            if !current.is_empty() && current.chars().count() + 1 + word.chars().count() > max_chars {
-                lines.push(std::mem::take(&mut current));
+        let build_run = || {
+            let avg_char_w = (base_font_size * if opentype_tnum { 0.62 } else { 0.56 }).max(1.0);
+            let max_chars = ((max_width_world / avg_char_w).floor() as usize).max(4);
+            let mut lines = Vec::new();
+            let mut current = String::new();
+            for word in text.split_whitespace() {
+                if !current.is_empty()
+                    && current.chars().count() + 1 + word.chars().count() > max_chars
+                {
+                    lines.push(std::mem::take(&mut current));
+                }
+                if !current.is_empty() {
+                    current.push(' ');
+                }
+                current.push_str(word);
             }
-            if !current.is_empty() {
-                current.push(' ');
+            if !current.is_empty() || lines.is_empty() {
+                lines.push(current);
             }
-            current.push_str(word);
-        }
-        if !current.is_empty() || lines.is_empty() {
-            lines.push(current);
-        }
-        let max_line_chars = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
-        let logical_size = Vec2::new(
-            (max_line_chars as f32 * avg_char_w).min(max_width_world),
-            lines.len() as f32 * base_font_size * 1.25,
-        );
-
-        self.shaped.insert(
-            key,
+            let max_line_chars = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+            let logical_size = Vec2::new(
+                (max_line_chars as f32 * avg_char_w).min(max_width_world),
+                lines.len() as f32 * base_font_size * 1.25,
+            );
             ShapedLabelRun {
                 text: text.to_owned(),
                 base_font_size,
@@ -218,9 +216,29 @@ impl ZoomDecoupledTextCache {
                 lines,
                 logical_size,
                 opentype_tnum,
-            },
-        );
-        self.shaped.get(&key).unwrap()
+            }
+        };
+
+        match self.shaped.entry(key) {
+            Entry::Occupied(mut occupied) => {
+                let existing = occupied.get();
+                let is_hit = existing.text == text
+                    && (existing.base_font_size - base_font_size).abs() < 1.0e-4
+                    && (existing.max_width_world - max_width_world).abs() < 1.0e-2
+                    && existing.opentype_tnum == opentype_tnum;
+                if is_hit {
+                    self.cache_hits += 1;
+                } else {
+                    self.shape_invocations += 1;
+                    occupied.insert(build_run());
+                }
+                occupied.into_mut()
+            }
+            Entry::Vacant(vacant) => {
+                self.shape_invocations += 1;
+                vacant.insert(build_run())
+            }
+        }
     }
 
     /// Computes smooth fade-out opacity for effective screen pixel size (`< 8-9px`).
@@ -247,17 +265,17 @@ impl ZoomDecoupledTextCache {
     }
 
     /// Projects visible node & group labels using cached `zoom = 1.0` shaping and active glyph mode.
-    #[allow(clippy::too_many_arguments)]
     pub fn project_visible_labels(
         &mut self,
         nodes: &[GraphNodeView],
         comments: &[GraphCommentView],
-        camera: &GraphCamera,
-        visible_world: Rect,
-        dark_theme: bool,
-        config: &ZoomTextConfig,
-        now: Instant,
+        params: &TextProjectParams<'_>,
     ) -> Vec<ProjectedGraphLabel> {
+        let camera = params.camera;
+        let visible_world = params.visible_world;
+        let dark_theme = params.dark_theme;
+        let config = params.config;
+        let now = params.now;
         let mode = self.observe_zoom(camera.zoom, config, now);
         let packed_sdf_params = pack_glyph_sdf_params(
             mode,
@@ -461,11 +479,13 @@ mod tests {
         let labels_1x = text_cache.project_visible_labels(
             &[node.clone()],
             &[comment.clone()],
-            &cam,
-            visible,
-            true,
-            &config,
-            now,
+            &TextProjectParams {
+                camera: &cam,
+                visible_world: visible,
+                dark_theme: true,
+                config: &config,
+                now,
+            },
         );
         let shapes_after_first = text_cache.shape_invocations();
         assert!(labels_1x.iter().any(|l| l.kind == GraphLabelKind::NodeTitle));
@@ -477,11 +497,13 @@ mod tests {
         let _ = text_cache.project_visible_labels(
             &[node.clone()],
             &[comment.clone()],
-            &cam,
-            visible,
-            true,
-            &config,
-            now,
+            &TextProjectParams {
+                camera: &cam,
+                visible_world: visible,
+                dark_theme: true,
+                config: &config,
+                now,
+            },
         );
         assert_eq!(
             text_cache.shape_invocations(),
@@ -494,11 +516,13 @@ mod tests {
         let labels_macro = text_cache.project_visible_labels(
             &[node],
             &[comment],
-            &cam,
-            visible,
-            true,
-            &config,
-            now,
+            &TextProjectParams {
+                camera: &cam,
+                visible_world: visible,
+                dark_theme: true,
+                config: &config,
+                now,
+            },
         );
         assert!(
             !labels_macro.iter().any(|l| l.kind == GraphLabelKind::NodeTitle),

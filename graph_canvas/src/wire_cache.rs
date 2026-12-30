@@ -231,6 +231,17 @@ fn tessellate_wire_chain(
     Rect::from_min_max(aabb_min - Vec2::splat(pad), aabb_max + Vec2::splat(pad))
 }
 
+/// Bundled per-frame viewport & style parameters for [`WireGeometryCache::sync`].
+#[derive(Clone, Copy, Debug)]
+pub struct WireSyncParams<'a> {
+    pub visible_world: Rect,
+    pub zoom: f32,
+    pub style: &'a WireStyleTokens,
+    pub quality: &'a WireQualityConfig,
+    pub pointer_up_now: bool,
+    pub now: Instant,
+}
+
 /// Manages adaptive wire tessellation, viewport AABB culling, incremental dirty-slice uploads,
 /// decoupled orb wide-quad extraction, and exact `[A, B]` polyline hit-testing.
 pub struct WireGeometryCache {
@@ -298,18 +309,18 @@ impl WireGeometryCache {
     ///   5000), only those `k` wires are re-tessellated if their segment count fits their slot;
     ///   otherwise a clean compacted rebuild is performed.
     /// - Switching `WireThemeUniform` colors (Dark <-> Light) does NOT trigger buffer rebuilds!
-    #[allow(clippy::too_many_arguments)]
     pub fn sync(
         &mut self,
         wires: &[GraphWireView],
         pin_positions: &HashMap<PinKey, Vec2>,
-        visible_world: Rect,
-        zoom: f32,
-        style: &WireStyleTokens,
-        quality: &WireQualityConfig,
-        pointer_up_now: bool,
-        now: Instant,
+        params: &WireSyncParams<'_>,
     ) {
+        let visible_world = params.visible_world;
+        let zoom = params.zoom;
+        let style = params.style;
+        let quality = params.quality;
+        let pointer_up_now = params.pointer_up_now;
+        let now = params.now;
         self.dirty_ranges.clear();
         self.dirty_mode_full = false;
 
@@ -345,7 +356,7 @@ impl WireGeometryCache {
         };
 
         if let Some(trigger) = full_rebuild_trigger {
-            self.rebuild_all(wires, pin_positions, zoom, style, quality, trigger, now);
+            self.rebuild_all(wires, pin_positions, params, trigger);
         } else {
             // Incremental `k / N` dirty update: only re-tessellate wires whose endpoints,
             // reroutes, or visual flags changed.
@@ -468,11 +479,8 @@ impl WireGeometryCache {
                 self.rebuild_all(
                     wires,
                     pin_positions,
-                    zoom,
-                    style,
-                    quality,
+                    params,
                     WireRebuildTrigger::TopologyChanged,
-                    now,
                 );
             } else if dirty_wires > 0 {
                 self.stats.dirty_wires = dirty_wires;
@@ -507,17 +515,17 @@ impl WireGeometryCache {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn rebuild_all(
         &mut self,
         wires: &[GraphWireView],
         pin_positions: &HashMap<PinKey, Vec2>,
-        zoom: f32,
-        style: &WireStyleTokens,
-        quality: &WireQualityConfig,
+        params: &WireSyncParams<'_>,
         trigger: WireRebuildTrigger,
-        now: Instant,
     ) {
+        let zoom = params.zoom;
+        let style = params.style;
+        let quality = params.quality;
+        let now = params.now;
         self.entries.clear();
         self.index_by_wire.clear();
         self.core_segments.clear();
@@ -790,7 +798,15 @@ mod tests {
         }
 
         let t0 = Instant::now();
-        cache.sync(&wires, &pins, visible, 1.0, &style, &quality, false, t0);
+        let params = WireSyncParams {
+            visible_world: visible,
+            zoom: 1.0,
+            style: &style,
+            quality: &quality,
+            pointer_up_now: false,
+            now: t0,
+        };
+        cache.sync(&wires, &pins, &params);
         assert!(cache.dirty_core_ranges().is_none(), "initial sync is full upload");
         assert_eq!(cache.stats().total_wires, 20);
         // Orb layer split submits only a small fraction of segments for the 1 animated wire.
@@ -802,7 +818,7 @@ mod tests {
 
         // Toggle state on 1 wire (zero geometry rebuild, 1/20 dirty range).
         wires[3].selected = true;
-        cache.sync(&wires, &pins, visible, 1.0, &style, &quality, false, t0);
+        cache.sync(&wires, &pins, &params);
         let dirty = cache.dirty_core_ranges().expect("should be incremental");
         assert_eq!(dirty.len(), 1);
         assert_eq!(cache.stats().dirty_wires, 1);
@@ -824,7 +840,18 @@ mod tests {
         pins.insert(PinKey(3), Vec2::new(300.0, 0.0));
 
         let visible = Rect::from_min_max(Vec2::new(-50.0, -50.0), Vec2::new(400.0, 200.0));
-        cache.sync(&[w.clone()], &pins, visible, 1.0, &style, &quality, false, Instant::now());
+        cache.sync(
+            &[w.clone()],
+            &pins,
+            &WireSyncParams {
+                visible_world: visible,
+                zoom: 1.0,
+                style: &style,
+                quality: &quality,
+                pointer_up_now: false,
+                now: Instant::now(),
+            },
+        );
 
         let hit = cache
             .hit_test(Vec2::new(150.0, 120.0), 12.0)
@@ -834,7 +861,18 @@ mod tests {
 
         // Far-off viewport culls the wire.
         let offscreen = Rect::from_min_max(Vec2::new(5000.0, 5000.0), Vec2::new(6000.0, 6000.0));
-        cache.sync(&[w], &pins, offscreen, 1.0, &style, &quality, false, Instant::now());
+        cache.sync(
+            &[w],
+            &pins,
+            &WireSyncParams {
+                visible_world: offscreen,
+                zoom: 1.0,
+                style: &style,
+                quality: &quality,
+                pointer_up_now: false,
+                now: Instant::now(),
+            },
+        );
         assert_eq!(cache.stats().culled_wires, 1);
         assert_eq!(cache.stats().visible_wires, 0);
     }

@@ -17,10 +17,10 @@ use blueprint_editor::{
 use graph_canvas::{
     ConnectDecision, DiagnosticSeverity, GraphCamera, GraphCommand, GraphCommentView,
     GraphDiagnosticBadge, GraphHostDelegate, GraphId, GraphNodeView, GraphPinView, GraphViewModel,
-    GraphWireView, GridStyleTokens, NodeKey, NodeLayoutCache, NodePinGpuBatch,
+    GraphWireView, GridStyleTokens, NodeBatchParams, NodeKey, NodeLayoutCache, NodePinGpuBatch,
     NodePinInteractionState, NullSlotWidgetBuilder, PinDirection, PinKey, PinShape, RerouteAnchor,
     RerouteKey, TabletWireInteraction, WireGeometryCache, WireKey, WireKind, WireQualityConfig,
-    WireStyleTokens, ZoomDecoupledTextCache, ZoomTextConfig,
+    WireStyleTokens, WireSyncParams, ZoomDecoupledTextCache, ZoomTextConfig,
 };
 use math::{Color32, Rect, Vec2};
 use render::{GraphCanvasDrawData, GraphCanvasGpuTarget, GraphGpuFrameStats};
@@ -635,6 +635,15 @@ impl Default for BlueprintGraphCanvasRuntime {
     }
 }
 
+/// Per-frame viewport, timing, and interaction inputs for [`BlueprintGraphCanvasRuntime::encode_gpu`].
+#[derive(Clone, Copy, Debug)]
+pub struct BlueprintCanvasEncodeParams<'a> {
+    pub projection: &'a BlueprintProjectionContext,
+    pub bounds: Rect,
+    pub time_sec: f32,
+    pub interaction: &'a NodePinInteractionState,
+}
+
 impl BlueprintGraphCanvasRuntime {
     pub fn new(config: BlueprintCanvasAdapterConfig) -> Self {
         Self {
@@ -660,16 +669,16 @@ impl BlueprintGraphCanvasRuntime {
     }
 
     /// Encodes the `graph_canvas` GPU pipeline into `self.image_id` when `GraphCanvas` backend is active.
-    #[allow(clippy::too_many_arguments)]
     pub fn encode_gpu(
         &mut self,
         frame: &mut BlueprintGpuFrame<'_, '_>,
         editor: &BlueprintEditor,
-        ctx: &BlueprintProjectionContext,
-        bounds: Rect,
-        time_sec: f32,
-        interaction: &NodePinInteractionState,
+        params: &BlueprintCanvasEncodeParams<'_>,
     ) -> Result<Option<GraphGpuFrameStats>, String> {
+        let ctx = params.projection;
+        let bounds = params.bounds;
+        let time_sec = params.time_sec;
+        let interaction = params.interaction;
         if !self.is_graph_canvas_active() {
             return Ok(None);
         }
@@ -688,22 +697,26 @@ impl BlueprintGraphCanvasRuntime {
             projection.nodes(),
             projection.wires(),
             projection.comments(),
-            &self.camera,
-            visible_world,
-            ctx.dark_theme,
-            interaction,
+            &NodeBatchParams {
+                camera: &self.camera,
+                visible_world,
+                dark_theme: ctx.dark_theme,
+                interaction,
+            },
             &mut null_slots,
             &mut self.node_batch,
         );
         self.wire_cache.sync(
             projection.wires(),
             self.node_layout.world_pin_positions(),
-            visible_world,
-            self.camera.zoom,
-            &self.config.wire_style,
-            &self.config.wire_quality,
-            false,
-            now,
+            &WireSyncParams {
+                visible_world,
+                zoom: self.camera.zoom,
+                style: &self.config.wire_style,
+                quality: &self.config.wire_quality,
+                pointer_up_now: false,
+                now,
+            },
         );
 
         let camera_uniform = self.camera.to_gpu_uniform(vp_size, frame.scale_factor);

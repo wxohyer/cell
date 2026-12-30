@@ -228,3 +228,29 @@ impl GraphPinPipeline {
         1
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::GRAPH_PIN_WGSL_SOURCE;
+
+    #[test]
+    fn pin_wgsl_passes_naga_validation() {
+        let module = wgpu::naga::front::wgsl::parse_str(GRAPH_PIN_WGSL_SOURCE)
+            .expect("pin.wgsl must parse cleanly");
+        let mut validator = wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::empty(),
+        );
+        validator
+            .validate(&module)
+            .expect("pin.wgsl must pass full Naga validation");
+
+        let names: Vec<&str> = module.entry_points.iter().map(|e| e.name.as_str()).collect();
+        for expected in ["vs_main", "fs_main"] {
+            assert!(
+                names.contains(&expected),
+                "pin.wgsl missing entry point {expected}"
+            );
+        }
+    }
+}

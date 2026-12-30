@@ -461,3 +461,44 @@ impl GraphWirePipeline {
         draws
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::GRAPH_WIRE_WGSL_SOURCE;
+
+    #[test]
+    fn wire_wgsl_passes_naga_validation_and_guards_ub() {
+        let module = wgpu::naga::front::wgsl::parse_str(GRAPH_WIRE_WGSL_SOURCE)
+            .expect("wire.wgsl must parse cleanly");
+        let mut validator = wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::empty(),
+        );
+        validator
+            .validate(&module)
+            .expect("wire.wgsl must pass full Naga validation");
+
+        // Verify all 4 entry points exist.
+        let names: Vec<&str> = module.entry_points.iter().map(|e| e.name.as_str()).collect();
+        for expected in ["vs_core", "vs_feather_orb", "fs_core", "fs_feather_orb"] {
+            assert!(
+                names.contains(&expected),
+                "wire.wgsl missing entry point {expected}"
+            );
+        }
+
+        // Static regression guards for Metal/DXC UB fixes.
+        assert!(
+            !GRAPH_WIRE_WGSL_SOURCE.contains("smoothstep(half_w * 0.6, orb_r * 0.58"),
+            "hot_core smoothstep must enforce edge1 > edge0"
+        );
+        assert!(
+            GRAPH_WIRE_WGSL_SOURCE.contains("max(1.0 - delta_u / tail_len, 1e-4)"),
+            "orb tail pow() input must be clamped >= 1e-4"
+        );
+        assert!(
+            GRAPH_WIRE_WGSL_SOURCE.contains("max(1.0 - (-delta_u) / head_len, 1e-4)"),
+            "orb head pow() input must be clamped >= 1e-4"
+        );
+    }
+}

@@ -272,51 +272,48 @@ pub struct GraphCanvasDrawData<'a> {
     pub pins: &'a [GraphPinInstance],
 }
 
-/// Self-contained offscreen GPU target for rendering a `graph_canvas` viewport to an [`ExternalImageId`].
-#[derive(Default)]
-pub struct GraphCanvasGpuTarget {
-    device: Option<Arc<wgpu::Device>>,
-    format: Option<wgpu::TextureFormat>,
-    depth_size: (u32, u32),
-    depth_texture: Option<wgpu::Texture>,
-    depth_view: Option<wgpu::TextureView>,
-    grid: Option<GraphGridPipeline>,
-    wires: Option<GraphWirePipeline>,
-    pins: Option<GraphPinPipeline>,
-    surfaces: Option<SurfacePipeline>,
-    node_depth_prepass: Option<NodeDepthPrepass>,
-    surface_scratch: Vec<SurfaceInstance>,
-    surface_depths_scratch: Vec<f32>,
-    surface_clips_scratch: Vec<Option<[f32; 4]>>,
+struct GraphCanvasPipelines {
+    device: Arc<wgpu::Device>,
+    format: wgpu::TextureFormat,
+    grid: GraphGridPipeline,
+    wires: GraphWirePipeline,
+    pins: GraphPinPipeline,
+    surfaces: SurfacePipeline,
+    node_depth_prepass: NodeDepthPrepass,
 }
 
-impl GraphCanvasGpuTarget {
-    fn ensure_pipelines(&mut self, device: &Arc<wgpu::Device>, format: wgpu::TextureFormat) {
-        let needs_init = self
-            .device
-            .as_ref()
-            .is_none_or(|old| !Arc::ptr_eq(old, device))
-            || self.format != Some(format);
-        if !needs_init {
-            return;
+impl GraphCanvasPipelines {
+    fn new(device: Arc<wgpu::Device>, format: wgpu::TextureFormat) -> Self {
+        let grid = GraphGridPipeline::new(&device, format);
+        let wires = GraphWirePipeline::new(&device, format);
+        let pins = GraphPinPipeline::new(&device, format);
+        let surfaces = SurfacePipeline::new(&device, format);
+        let node_depth_prepass = NodeDepthPrepass::new(&device, format);
+        Self {
+            device,
+            format,
+            grid,
+            wires,
+            pins,
+            surfaces,
+            node_depth_prepass,
         }
-        self.grid = Some(GraphGridPipeline::new(device, format));
-        self.wires = Some(GraphWirePipeline::new(device, format));
-        self.pins = Some(GraphPinPipeline::new(device, format));
-        self.surfaces = Some(SurfacePipeline::new(device, format));
-        self.node_depth_prepass = Some(NodeDepthPrepass::new(device, format));
-        self.depth_texture = None;
-        self.depth_view = None;
-        self.depth_size = (0, 0);
-        self.device = Some(device.clone());
-        self.format = Some(format);
     }
 
-    fn ensure_depth_view(&mut self, device: &wgpu::Device, width: u32, height: u32) {
-        if self.depth_size == (width, height) && self.depth_view.is_some() {
-            return;
-        }
-        let tex = device.create_texture(&wgpu::TextureDescriptor {
+    fn matches(&self, device: &Arc<wgpu::Device>, format: wgpu::TextureFormat) -> bool {
+        Arc::ptr_eq(&self.device, device) && self.format == format
+    }
+}
+
+struct GraphDepthAttachment {
+    size: (u32, u32),
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+}
+
+impl GraphDepthAttachment {
+    fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("render.ui.graph.depth24plus"),
             size: wgpu::Extent3d {
                 width,
@@ -330,10 +327,46 @@ impl GraphCanvasGpuTarget {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
         });
-        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-        self.depth_texture = Some(tex);
-        self.depth_view = Some(view);
-        self.depth_size = (width, height);
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        Self {
+            size: (width, height),
+            _texture: texture,
+            view,
+        }
+    }
+}
+
+/// Self-contained offscreen GPU target for rendering a `graph_canvas` viewport to an [`ExternalImageId`].
+#[derive(Default)]
+pub struct GraphCanvasGpuTarget {
+    pipelines: Option<GraphCanvasPipelines>,
+    depth: Option<GraphDepthAttachment>,
+    surface_scratch: Vec<SurfaceInstance>,
+    surface_depths_scratch: Vec<f32>,
+    surface_clips_scratch: Vec<Option<[f32; 4]>>,
+}
+
+impl GraphCanvasGpuTarget {
+    fn ensure_pipelines(&mut self, device: &Arc<wgpu::Device>, format: wgpu::TextureFormat) {
+        let needs_init = self
+            .pipelines
+            .as_ref()
+            .is_none_or(|pipes| !pipes.matches(device, format));
+        if !needs_init {
+            return;
+        }
+        self.pipelines = Some(GraphCanvasPipelines::new(device.clone(), format));
+        self.depth = None;
+    }
+
+    fn ensure_depth_view(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+        let needs_resize = self
+            .depth
+            .as_ref()
+            .is_none_or(|att| att.size != (width, height));
+        if needs_resize {
+            self.depth = Some(GraphDepthAttachment::new(device, width, height));
+        }
     }
 
     /// Encodes the full Early-Z graph canvas frame into `image_id`.
@@ -385,6 +418,13 @@ impl GraphCanvasGpuTarget {
         };
         self.ensure_depth_view(&device, width, height);
 
+        let Some(pipes) = self.pipelines.as_mut() else {
+            return Err("GraphCanvasGpuTarget pipelines not initialized".into());
+        };
+        let Some(depth_att) = self.depth.as_ref() else {
+            return Err("GraphCanvasGpuTarget depth attachment not initialized".into());
+        };
+
         let mut camera = data.camera;
         camera.viewport[0] = size.x;
         camera.viewport[1] = size.y;
@@ -397,13 +437,11 @@ impl GraphCanvasGpuTarget {
         grid_uniform.camera[3] = scale;
         grid_uniform.line_params[3] = srgb_flag;
 
-        let grid = self.grid.as_mut().unwrap();
-        grid.write_uniform(queue, &grid_uniform);
+        pipes.grid.write_uniform(queue, &grid_uniform);
 
-        let wires = self.wires.as_mut().unwrap();
-        wires.write_camera(queue, &camera);
-        wires.write_theme(queue, &data.wire_theme);
-        let wire_upload = wires.upload_segments(
+        pipes.wires.write_camera(queue, &camera);
+        pipes.wires.write_theme(queue, &data.wire_theme);
+        let wire_upload = pipes.wires.upload_segments(
             &device,
             queue,
             data.core_wire_segments,
@@ -411,8 +449,7 @@ impl GraphCanvasGpuTarget {
             data.orb_wire_segments,
         );
 
-        let prepass = self.node_depth_prepass.as_mut().unwrap();
-        let prepass_bytes = prepass.upload(
+        let prepass_bytes = pipes.node_depth_prepass.upload(
             &device,
             queue,
             data.node_surfaces,
@@ -444,13 +481,13 @@ impl GraphCanvasGpuTarget {
             self.surface_clips_scratch.push(None);
         }
 
-        let pin_pipe = self.pins.as_mut().unwrap();
-        pin_pipe.write_camera(queue, &camera);
-        let pin_upload_bytes = pin_pipe.upload_pins(&device, queue, data.pins);
+        pipes.pins.write_camera(queue, &camera);
+        let pin_upload_bytes = pipes.pins.upload_pins(&device, queue, data.pins);
 
-        let surfaces = self.surfaces.as_mut().unwrap();
-        surfaces.write_globals(queue, [size.x, size.y], scale, data.time_sec, [0.0, 0.0], false);
-        let surface_upload_bytes = surfaces.upload_instances(
+        pipes
+            .surfaces
+            .write_globals(queue, [size.x, size.y], scale, data.time_sec, [0.0, 0.0], false);
+        let surface_upload_bytes = pipes.surfaces.upload_instances(
             &device,
             queue,
             &self.surface_scratch,
@@ -459,7 +496,6 @@ impl GraphCanvasGpuTarget {
         ) + prepass_bytes
             + pin_upload_bytes;
 
-        let depth_view = self.depth_view.as_ref().unwrap();
         let mut draw_calls = 0u32;
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -474,7 +510,7 @@ impl GraphCanvasGpuTarget {
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: depth_view,
+                    view: &depth_att.view,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
                         store: wgpu::StoreOp::Store,
@@ -487,36 +523,40 @@ impl GraphCanvasGpuTarget {
             });
 
             // 1. Opaque node Early-Z depth prepass (color write disabled, depth write enabled).
-            draw_calls += prepass.draw(&mut pass);
+            draw_calls += pipes.node_depth_prepass.draw(&mut pass);
 
             // 2. Infinite fwidth grid (3-vertex fullscreen triangle, Early-Z tested against opaque nodes).
-            draw_calls += grid.draw_depth(&mut pass);
+            draw_calls += pipes.grid.draw_depth(&mut pass);
 
             // 3. Comment / group frames (behind wires and nodes).
             if comment_count > 0 {
-                surfaces.draw_range_with_depth(&mut pass, 0..comment_count as u32);
+                pipes
+                    .surfaces
+                    .draw_range_with_depth(&mut pass, 0..comment_count as u32);
                 draw_calls += 1;
             }
 
             // 4. Wires: Sub-pass A core (depthWrite: true) + Sub-pass B feather & orb wide-quads.
-            draw_calls += wires.draw_depth(&mut pass);
+            draw_calls += pipes.wires.draw_depth(&mut pass);
 
             // 5. Node shells & erf() shadows via 96B SurfaceInstanceCompact.
             if node_count > 0 {
                 let start = comment_count as u32;
-                surfaces.draw_range_with_depth(&mut pass, start..(start + node_count as u32));
+                pipes
+                    .surfaces
+                    .draw_range_with_depth(&mut pass, start..(start + node_count as u32));
                 draw_calls += 1;
             }
 
             // 6. Pins & reroute dots via 32B GraphPinInstance single-batch SDF pass.
-            draw_calls += pin_pipe.draw_depth(&mut pass);
+            draw_calls += pipes.pins.draw_depth(&mut pass);
         }
 
         Ok(GraphGpuFrameStats {
             draw_calls,
             wire_upload,
             surface_upload_bytes,
-            node_depth_prepass_count: prepass.count,
+            node_depth_prepass_count: pipes.node_depth_prepass.count,
             comment_surface_count: comment_count as u32,
             node_surface_count: node_count as u32,
             pin_count: data.pins.len() as u32,

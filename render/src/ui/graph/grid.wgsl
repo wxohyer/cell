@@ -40,7 +40,7 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
 
 fn linear_to_srgb(color: vec3<f32>) -> vec3<f32> {
     let low = color * 12.92;
-    let high = 1.055 * pow(max(color, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055;
+    let high = 1.055 * pow(max(color, vec3<f32>(1e-4)), vec3<f32>(1.0 / 2.4)) - 0.055;
     return select(high, low, color <= vec3<f32>(0.0031308));
 }
 

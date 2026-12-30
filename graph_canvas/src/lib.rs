@@ -30,14 +30,14 @@ pub use model::{
 };
 pub use node_layout::{
     CachedNodeGeometry, CachedPinLocal, DEFAULT_NODE_HEADER_HEIGHT, DEFAULT_PIN_RADIUS_WORLD,
-    DEFAULT_PIN_ROW_GAP, LOD_WIDGET_MIN_ZOOM, NodeLayoutCache, NodePinGpuBatch,
+    DEFAULT_PIN_ROW_GAP, LOD_WIDGET_MIN_ZOOM, NodeBatchParams, NodeLayoutCache, NodePinGpuBatch,
     NodePinInteractionState,
 };
 pub use telemetry::GraphFrameTelemetry;
 pub use text::{
     GraphLabelKind, ProjectedGraphLabel, ShapedLabelRun, TEXT_FADE_FULL_PX, TEXT_FADE_MIN_PX,
-    TEXT_SETTLE_REBAKE_MS, ZoomDecoupledTextCache, ZoomTextConfig, ZoomTextTrackMode,
-    format_tabular_numeric,
+    TEXT_SETTLE_REBAKE_MS, TextProjectParams, ZoomDecoupledTextCache, ZoomTextConfig,
+    ZoomTextTrackMode, format_tabular_numeric,
 };
 pub use tokens::{GridPattern, GridStyleTokens, WireQualityConfig, WireStyleTokens};
 pub use touch::{
@@ -45,5 +45,6 @@ pub use touch::{
     PortPickerCandidate, PortPickerPopup, TabletTouchConfig, TabletWireInteraction,
 };
 pub use wire_cache::{
-    WireCacheStats, WireGeometryCache, WireHit, WireRebuildTrigger, wire_span_control_points,
+    WireCacheStats, WireGeometryCache, WireHit, WireRebuildTrigger, WireSyncParams,
+    wire_span_control_points,
 };

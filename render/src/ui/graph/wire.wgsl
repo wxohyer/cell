@@ -67,7 +67,7 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
 
 fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     let low = c * 12.92;
-    let high = 1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055;
+    let high = 1.055 * pow(max(c, vec3<f32>(1e-4)), vec3<f32>(1.0 / 2.4)) - 0.055;
     return select(high, low, c <= vec3<f32>(0.0031308));
 }
 
@@ -285,11 +285,11 @@ fn fs_feather_orb(inp: VsOut) -> @location(0) vec4<f32> {
     var radial_scale = 1.0;
     if (delta_u >= 0.0 && delta_u <= tail_len) {
         // Teardrop taper behind orb head: widest near head, smoothly narrowing to 0 at tail end.
-        let t = 1.0 - delta_u / tail_len;
+        let t = max(1.0 - delta_u / tail_len, 1e-4);
         longitudinal = pow(t, 1.65);
         radial_scale = 0.25 + 0.85 * pow(t, 0.75);
     } else if (delta_u < 0.0 && -delta_u <= head_len) {
-        let t = 1.0 - (-delta_u) / head_len;
+        let t = max(1.0 - (-delta_u) / head_len, 1e-4);
         longitudinal = pow(t, 1.2);
         radial_scale = 0.65 + 0.35 * t;
     } else {
@@ -299,7 +299,9 @@ fn fs_feather_orb(inp: VsOut) -> @location(0) vec4<f32> {
     let zoom = max(camera.viewport.w, 1e-4);
     let orb_r = max(theme.metrics.z * clamp(sqrt(zoom), 0.6, 1.6), 2.0) * radial_scale;
     let radial = exp(-(dist * dist) / max(orb_r * orb_r * 0.42, 0.25));
-    let hot_core = 1.0 - smoothstep(half_w * 0.6, orb_r * 0.58, dist);
+    let e0 = half_w * 0.6;
+    let e1 = max(orb_r * 0.58, e0 + 0.25);
+    let hot_core = 1.0 - smoothstep(e0, e1, dist);
     let glow_a = clamp((radial * 0.68 + hot_core * 0.55) * longitudinal * pulse_strength * base_alpha, 0.0, 1.0);
     if (glow_a <= 0.003) {
         discard;

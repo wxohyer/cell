@@ -510,9 +510,9 @@ impl RunSession {
                     let storage_budget =
                         crate::instance::invocation_constructor_error(message.clone()).kind
                             == RuntimeErrorKind::Budget;
+                    // 仅按结构化预算错误归类，严禁用 `job.steps >= job.limits.steps` 反推覆盖最后一步发生的除零等真实运行错误。
                     let mut e = failure(
-                        if job.steps >= job.limits.steps
-                            || storage_budget
+                        if storage_budget
                             || message == "execution step budget exhausted"
                             || message == "execution call depth exhausted"
                             || library_error
@@ -653,9 +653,10 @@ impl RunSession {
                 let storage_budget = crate::instance::invocation_constructor_error(message.clone())
                     .kind
                     == RuntimeErrorKind::Budget;
+                // 仅按结构化预算错误归类，避免最后一步发生的真实运行错误被误判为 Budget。
                 let mut e = failure(
-                    if job.steps >= job.limits.steps
-                        || storage_budget
+                    if storage_budget
+                        || message == "execution step budget exhausted"
                         || message == "execution call depth exhausted"
                         || vm
                             .library_error()

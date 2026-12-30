@@ -150,4 +150,119 @@ mod tests {
             assert!(opcode::decode_compare_mode(bits).is_none());
         }
     }
+
+    fn minimal_chunk_for_verify(code: Vec<Instr>, reg_count: u16) -> chunk::CompiledChunk {
+        use cell_id::{IdGeneratorExt, SystemIdGenerator};
+        let mut ids = SystemIdGenerator;
+        chunk::CompiledChunk {
+            graph_id: ids.generate(),
+            entry_key: crate::EntryKey::Function(ids.generate()),
+            code: code.into_boxed_slice(),
+            consts: Box::new([]),
+            types: Box::new([]),
+            ternary_descs: Box::new([]),
+            switch_ints: Box::new([]),
+            switch_strs: Box::new([]),
+            seq_conts: Box::new([]),
+            for_conts: Box::new([]),
+            fn_calls: Box::new([]),
+            vars: Box::new([]),
+            format_texts: Box::new([]),
+            math_exprs: Box::new([]),
+            stateful_flows: Box::new([]),
+            delays: Box::new([]),
+            timelines: Box::new([]),
+            bindings: Box::new([]),
+            host_ops: Box::new([]),
+            events: Box::new([]),
+            messages: Box::new([]),
+            collections: Box::new([]),
+            for_eaches: Box::new([]),
+            public_props: Box::new([]),
+            public_subs: Box::new([]),
+            public_calls: Box::new([]),
+            lib_calls: Box::new([]),
+            traps: Box::new([]),
+            inputs: Box::new([]),
+            outputs: Box::new([]),
+            local_base: 0,
+            local_defaults: Box::new([]),
+            reg_count,
+            effect_slot_count: 0,
+            pure_context: false,
+            is_function: false,
+            frame_retained_bytes: 0,
+            demand_regions: Box::new([]),
+            pc_to_node: Box::new([]),
+            debug: chunk::DebugTable::default(),
+        }
+    }
+
+    #[test]
+    fn verifier_rejects_uncharged_cycles_and_zero_weight_charge() {
+        // 1. 直接无收费自跳转 Jump 0 必须被 CFG 闭环检测拒绝
+        let c1 = minimal_chunk_for_verify(vec![Instr::jump(0)], 1);
+        assert_eq!(c1.verify(), Err("uncharged control-flow cycle detected"));
+
+        // 2. 零权重 ChargeBlock(0) 必须被拒绝
+        let c2 = minimal_chunk_for_verify(vec![Instr::charge_block(0), Instr::jump(0)], 1);
+        assert_eq!(c2.verify(), Err("zero-weight charge block"));
+
+        // 3. 多节点无收费环 Jump(1) <-> Jump(0) 必须被拒绝
+        let c3 = minimal_chunk_for_verify(vec![Instr::jump(1), Instr::jump(0)], 1);
+        assert_eq!(c3.verify(), Err("uncharged control-flow cycle detected"));
+
+        // 4. 经过正成本 ChargeBlock(1) 的合法循环必须通过
+        let c4 = minimal_chunk_for_verify(vec![Instr::charge_block(1), Instr::jump(0)], 1);
+        assert_eq!(c4.verify(), Ok(()));
+    }
+
+    #[test]
+    fn verifier_rejects_oob_descriptor_regs_return_mismatch_and_bad_cross_chunk_call() {
+        // 1. FormatTextDesc 内部 template_reg 越界必须被拒绝
+        let mut c_fmt = minimal_chunk_for_verify(
+            vec![
+                Instr::charge_block(1),
+                Instr::ab(Opcode::FormatText, 0, 0),
+                Instr::ab(Opcode::EndBranch, 0, 0),
+            ],
+            2,
+        );
+        c_fmt.format_texts = Box::new([chunk::FormatTextDesc {
+            template_reg: 2, // == reg_count，越界
+            arg_regs: Box::new([]),
+        }]);
+        assert_eq!(c_fmt.verify(), Err("register out of bounds"));
+
+        // 2. Return 数量与 chunk.outputs 不一致必须被拒绝
+        let c_ret = minimal_chunk_for_verify(
+            vec![Instr::charge_block(1), Instr::ab(Opcode::Return, 0, 1)],
+            2,
+        );
+        assert_eq!(c_ret.verify(), Err("return count mismatches chunk outputs"));
+
+        // 3. 模块级验证必须拒绝越界 callee_chunk
+        let mut c_call = minimal_chunk_for_verify(
+            vec![
+                Instr::charge_block(1),
+                Instr::ab(Opcode::CallFn, 0, 0),
+                Instr::ab(Opcode::EndBranch, 0, 0),
+            ],
+            2,
+        );
+        c_call.fn_calls = Box::new([chunk::FnCallDesc {
+            callee_chunk: 99,
+            pure_call: true,
+            arg_regs: Box::new([]),
+            arg_types: Box::new([]),
+            dst_regs: Box::new([]),
+        }]);
+        let mut entry_index = std::collections::BTreeMap::new();
+        entry_index.insert(c_call.entry_key, 0);
+        let module = chunk::BytecodeModule {
+            chunks: Box::new([c_call]),
+            entry_index,
+        };
+        assert_eq!(module.verify(), Err("fn_call callee_chunk out of bounds"));
+    }
 }

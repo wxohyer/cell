@@ -96,8 +96,51 @@ pub enum BytecodeFallbackReason {
     UnsupportedNodeKind { node_id: String, kind: &'static str },
     /// 寄存器、常量、描述符表或字节码 PC 超出紧凑索引上限。
     SlotOrTableOverflow(&'static str),
+    /// 编译阶段累计指令数或工作量超过模块级安全预算。
+    CompileBudgetExceeded(&'static str),
+    /// 编译产物未通过静态字节码验证器（应视为编译器内部缺陷而非普通不支持节点）。
+    VerificationFailed(&'static str),
     /// 其它无法结构化降低的内部回退（附具体原因标签）。
     UnsupportedStructure(&'static str),
+}
+
+/// 模块级编译工作量与产物规模硬预算（防止多入口重复展开或共享 Select DAG 指数放大导致编译期卡顿）。
+pub(super) struct CompileBudget {
+    /// 整个模块允许发射的最大指令总数。
+    pub(super) instrs_remaining: usize,
+    /// 整个模块允许消耗的最大编译工作量（执行块、纯节点展开、循环分析边遍历）。
+    pub(super) work_remaining: usize,
+}
+
+impl CompileBudget {
+    fn default_module() -> Self {
+        Self {
+            instrs_remaining: 262_144,
+            work_remaining: 1_048_576,
+        }
+    }
+
+    #[inline]
+    pub(super) fn charge_work(&mut self, units: usize) -> Result<(), Bail> {
+        if units > self.work_remaining {
+            self.work_remaining = 0;
+            return Err(Bail::Fallback(BytecodeFallbackReason::CompileBudgetExceeded(
+                "compile_work",
+            )));
+        }
+        self.work_remaining -= units;
+        Ok(())
+    }
+
+    #[inline]
+    pub(super) fn check_chunk_instrs(&self, chunk_instrs: usize) -> Result<(), Bail> {
+        if chunk_instrs > self.instrs_remaining {
+            return Err(Bail::Fallback(BytecodeFallbackReason::CompileBudgetExceeded(
+                "module_instrs",
+            )));
+        }
+        Ok(())
+    }
 }
 
 /// 字节码编译结果：成功产出 `BytecodeModule` 或携带结构化回退原因。
@@ -132,18 +175,29 @@ pub(crate) fn compile_program(program: &CompiledProgram) -> Result<CompileOutcom
         ordered_entries.push((key, entry));
     }
 
+    let mut budget = CompileBudget::default_module();
     let mut chunks = Vec::with_capacity(ordered_entries.len());
     for (key, entry) in ordered_entries {
-        match compile_entry(program, &entry_index, key, entry)? {
-            Ok(chunk) => chunks.push(chunk),
+        match compile_entry(program, &entry_index, key, entry, &mut budget)? {
+            Ok(chunk) => {
+                budget.instrs_remaining = budget.instrs_remaining.saturating_sub(chunk.code.len());
+                chunks.push(chunk);
+            }
             Err(reason) => return Ok(CompileOutcome::Fallback(reason)),
         }
     }
 
-    Ok(CompileOutcome::Compiled(Arc::new(BytecodeModule {
+    let module = BytecodeModule {
         chunks: chunks.into_boxed_slice(),
         entry_index,
-    })))
+    };
+    if let Err(err) = module.verify() {
+        return Ok(CompileOutcome::Fallback(
+            BytecodeFallbackReason::VerificationFailed(err),
+        ));
+    }
+
+    Ok(CompileOutcome::Compiled(Arc::new(module)))
 }
 
 /// 校验程序是否满足字节码 VM 编译资格，不满足时返回结构化回退原因。
@@ -210,6 +264,7 @@ pub(super) struct ChunkCompiler<'a> {
     pub(super) graph_id: GraphId,
     pub(super) entry_key: EntryKey,
     pub(super) entry: &'a CompiledEntry,
+    pub(super) budget: &'a mut CompileBudget,
     pub(super) pure_context: bool,
     /// 整张图是否包含显式 `Return` 或循环/序列/Timeline 续体（编译期预计算一次，避免隐式返回反复全图扫描）。
     pub(super) has_explicit_return_or_cont: bool,
@@ -241,6 +296,8 @@ pub(super) struct ChunkCompiler<'a> {
     pub(super) consts: Vec<VmVal>,
     /// 标量常量反向索引（O(1) 去重，消除常量池线性扫描二次复杂度）。
     pub(super) scalar_const_index: HashMap<ScalarConstKey, u16>,
+    /// 字符串常量反向索引（O(1) 去重，消除非标量字符串常量二次扫描）。
+    pub(super) str_const_index: HashMap<String, u16>,
     pub(super) types: Vec<ValueType>,
     pub(super) ternary_descs: Vec<[u16; 3]>,
     pub(super) switch_ints: Vec<SwitchIntDesc>,
@@ -330,6 +387,7 @@ fn compile_entry(
     entry_index: &BTreeMap<EntryKey, u16>,
     entry_key: EntryKey,
     entry: &CompiledEntry,
+    budget: &mut CompileBudget,
 ) -> Result<Result<CompiledChunk, BytecodeFallbackReason>, String> {
     let graph = program
         .graphs
@@ -365,6 +423,7 @@ fn compile_entry(
         graph_id: entry.graph,
         entry_key,
         entry,
+        budget,
         pure_context,
         has_explicit_return_or_cont,
         input_regs_by_port: HashMap::new(),
@@ -384,6 +443,7 @@ fn compile_entry(
         code: Vec::new(),
         consts: Vec::new(),
         scalar_const_index: HashMap::new(),
+        str_const_index: HashMap::new(),
         types: Vec::new(),
         ternary_descs: Vec::new(),
         switch_ints: Vec::new(),
@@ -481,12 +541,41 @@ impl<'a> ChunkCompiler<'a> {
             self.scalar_const_index.insert(key, idx);
             return Ok(idx);
         }
-        if let Some(pos) = self.consts.iter().position(|c| *c == val) {
+        if let Some(s) = val.as_str() {
+            if let Some(&idx) = self.str_const_index.get(s) {
+                return Ok(idx);
+            }
+            let idx = u16::try_from(self.consts.len()).map_err(|_| Bail::overflow("consts"))?;
+            let owned = s.to_owned();
+            self.consts.push(val);
+            self.str_const_index.insert(owned, idx);
+            return Ok(idx);
+        }
+        // 其余复杂复合常量仅在小常量池时做线性去重，大常量池直接追加以避免 O(N²) 编译放大。
+        if self.consts.len() <= 256
+            && let Some(pos) = self.consts.iter().position(|c| *c == val)
+        {
             return Ok(pos as u16);
         }
         let idx = u16::try_from(self.consts.len()).map_err(|_| Bail::overflow("consts"))?;
         self.consts.push(val);
         Ok(idx)
+    }
+
+    /// 安全获取必需的 Effect 槽位号（缺失时返回 Bail 而非 HashMap 索引 panic）。
+    pub(super) fn required_effect_slot(&self, node_id: &str) -> Result<u16, Bail> {
+        self.effect_slots
+            .get(node_id)
+            .copied()
+            .ok_or_else(|| Bail::unsupported("missing_effect_slot"))
+    }
+
+    /// 安全获取必需的有状态流控 / Timeline 槽位号（缺失时返回 Bail 而非 HashMap 索引 panic）。
+    pub(super) fn required_flow_slot(&self, node_id: &str) -> Result<u16, Bail> {
+        self.flow_state_slots
+            .get(node_id)
+            .copied()
+            .ok_or_else(|| Bail::unsupported("missing_flow_state_slot"))
     }
 
     fn intern_type(&mut self, ty: ValueType) -> Result<u16, Bail> {
@@ -511,6 +600,7 @@ impl<'a> ChunkCompiler<'a> {
     }
 
     pub(super) fn cur_pc(&self) -> Result<u32, Bail> {
+        self.budget.check_chunk_instrs(self.code.len())?;
         u32::try_from(self.code.len()).map_err(|_| Bail::overflow("code_pc"))
     }
 
@@ -778,7 +868,9 @@ impl<'a> ChunkCompiler<'a> {
             pc_to_node: std::mem::take(&mut self.pc_to_node).into_boxed_slice(),
             debug: debug_table,
         };
-        chunk.verify().map_err(Bail::unsupported)?;
+        chunk
+            .verify()
+            .map_err(|err| Bail::Fallback(BytecodeFallbackReason::VerificationFailed(err)))?;
         Ok(chunk)
     }
 
@@ -786,55 +878,65 @@ impl<'a> ChunkCompiler<'a> {
     /// 循环体不含嵌套循环、`Sequence` 或跨出共享节点，所有体尾均直接回跳步进块，零续体压弹栈。
     fn analyze_flat_for_loops(&mut self) {
         // 先统计每个执行节点的入边来源 `(src_id, from_pin)`，便于判断循环体是否与 completed 或外部节点汇合。
-        let mut incoming: HashMap<String, Vec<(String, String)>> = HashMap::new();
+        const MAX_FLAT_LOOP_VISITS: usize = 65_536;
+        let mut total_visits = 0usize;
+        let mut incoming: HashMap<&str, Vec<(&str, &str)>> = HashMap::new();
         for (src_id, node) in &self.graph.nodes {
+            total_visits = total_visits.saturating_add(1 + node.execution_outputs.len());
+            if total_visits >= MAX_FLAT_LOOP_VISITS {
+                return;
+            }
             for (from_pin, dst_id) in &node.execution_outputs {
                 incoming
-                    .entry(dst_id.clone())
+                    .entry(dst_id.as_str())
                     .or_default()
-                    .push((src_id.clone(), from_pin.clone()));
+                    .push((src_id.as_str(), from_pin.as_str()));
             }
         }
 
-        let mut candidates: Vec<String> = self
+        let mut candidates: Vec<&str> = self
             .graph
             .nodes
             .iter()
             .filter(|(_, n)| matches!(n.kind, NodeKind::FlowControl(FlowControl::ForLoop)))
-            .map(|(id, _)| id.clone())
+            .map(|(id, _)| id.as_str())
             .collect();
-        candidates.sort();
-
-        // 限制平坦循环优化的总遍历工作量，防止串联大量循环时触发 O(L*(V+E)) 卡顿；超限仅放弃剩余平坦化，走通用续体。
-        const MAX_FLAT_LOOP_VISITS: usize = 65_536;
-        let mut total_visits = 0usize;
+        candidates.sort_unstable();
 
         for loop_id in candidates {
             if total_visits >= MAX_FLAT_LOOP_VISITS {
                 break;
             }
-            let loop_node = &self.graph.nodes[&loop_id];
+            let loop_node = &self.graph.nodes[loop_id];
             let Some(body_start) = loop_node.execution_outputs.get("loop_body") else {
                 continue;
             };
-            // 收集从 `completed` 出口可达的全部下游节点，禁止平坦循环体与 `completed` 出口汇合。
-            let mut completed_reachable = HashSet::new();
+            // 收集从 `completed` 出口可达的全部下游节点（入队即去重并对每条边计入工作量）。
+            let mut completed_reachable: HashSet<&str> = HashSet::new();
             let mut budget_exceeded = false;
             if let Some(comp_start) = loop_node.execution_outputs.get("completed") {
                 let mut cq = VecDeque::new();
-                cq.push_back(comp_start.clone());
+                completed_reachable.insert(comp_start.as_str());
+                cq.push_back(comp_start.as_str());
                 while let Some(cid) = cq.pop_front() {
-                    total_visits += 1;
+                    total_visits = total_visits.saturating_add(1);
                     if total_visits >= MAX_FLAT_LOOP_VISITS {
                         budget_exceeded = true;
                         break;
                     }
-                    if !completed_reachable.insert(cid.clone()) {
-                        continue;
-                    }
-                    if let Some(cn) = self.graph.nodes.get(&cid) {
+                    if let Some(cn) = self.graph.nodes.get(cid) {
                         for next in cn.execution_outputs.values() {
-                            cq.push_back(next.clone());
+                            total_visits = total_visits.saturating_add(1);
+                            if total_visits >= MAX_FLAT_LOOP_VISITS {
+                                budget_exceeded = true;
+                                break;
+                            }
+                            if completed_reachable.insert(next.as_str()) {
+                                cq.push_back(next.as_str());
+                            }
+                        }
+                        if budget_exceeded {
+                            break;
                         }
                     }
                 }
@@ -842,29 +944,26 @@ impl<'a> ChunkCompiler<'a> {
             if budget_exceeded {
                 break;
             }
-            // BFS 收集循环体可达节点。
-            let mut body_nodes = HashSet::new();
+            // BFS 收集循环体可达节点（入队即去重，限制边遍历与队列内存）。
+            let mut body_nodes: HashSet<&str> = HashSet::new();
             let mut queue = VecDeque::new();
-            queue.push_back(body_start.clone());
             let mut eligible = true;
+            if body_start.as_str() == loop_id
+                || body_start.as_str() == self.entry.node.as_str()
+                || self.flat_for_owner.contains_key(body_start.as_str())
+                || completed_reachable.contains(body_start.as_str())
+            {
+                continue;
+            }
+            body_nodes.insert(body_start.as_str());
+            queue.push_back(body_start.as_str());
             while let Some(nid) = queue.pop_front() {
-                total_visits += 1;
+                total_visits = total_visits.saturating_add(1);
                 if total_visits >= MAX_FLAT_LOOP_VISITS {
                     eligible = false;
                     break;
                 }
-                if nid == loop_id
-                    || nid == self.entry.node
-                    || self.flat_for_owner.contains_key(&nid)
-                    || completed_reachable.contains(&nid)
-                {
-                    eligible = false;
-                    break;
-                }
-                if !body_nodes.insert(nid.clone()) {
-                    continue;
-                }
-                let Some(n) = self.graph.nodes.get(&nid) else {
+                let Some(n) = self.graph.nodes.get(nid) else {
                     eligible = false;
                     break;
                 };
@@ -896,7 +995,25 @@ impl<'a> ChunkCompiler<'a> {
                     break;
                 }
                 for next in n.execution_outputs.values() {
-                    queue.push_back(next.clone());
+                    total_visits = total_visits.saturating_add(1);
+                    if total_visits >= MAX_FLAT_LOOP_VISITS {
+                        eligible = false;
+                        break;
+                    }
+                    if next.as_str() == loop_id
+                        || next.as_str() == self.entry.node.as_str()
+                        || self.flat_for_owner.contains_key(next.as_str())
+                        || completed_reachable.contains(next.as_str())
+                    {
+                        eligible = false;
+                        break;
+                    }
+                    if body_nodes.insert(next.as_str()) {
+                        queue.push_back(next.as_str());
+                    }
+                }
+                if !eligible {
+                    break;
                 }
             }
             if !eligible || body_nodes.is_empty() {
@@ -906,16 +1023,17 @@ impl<'a> ChunkCompiler<'a> {
             let isolated = body_nodes.iter().all(|nid| {
                 incoming.get(nid).is_none_or(|preds| {
                     preds.iter().all(|(p, pin)| {
-                        (p == &loop_id && pin == "loop_body") || body_nodes.contains(p)
+                        (*p == loop_id && *pin == "loop_body") || body_nodes.contains(p)
                     })
                 })
             });
             if !isolated {
                 continue;
             }
-            self.flat_for_loops.insert(loop_id.clone());
+            self.flat_for_loops.insert(loop_id.to_owned());
             for nid in body_nodes {
-                self.flat_for_owner.insert(nid, loop_id.clone());
+                self.flat_for_owner
+                    .insert(nid.to_owned(), loop_id.to_owned());
             }
         }
     }
@@ -963,6 +1081,7 @@ impl<'a> ChunkCompiler<'a> {
         queued.insert(start_key);
 
         while let Some((node_id, kind)) = worklist.pop_front() {
+            self.budget.charge_work(1)?;
             let pc = self.cur_pc()?;
             self.labels.insert((node_id.clone(), kind), pc);
             self.reset_temps();
@@ -1528,7 +1647,7 @@ impl<'a> ChunkCompiler<'a> {
                     .effect_out_regs
                     .get(&(node.id.clone(), "index".into()))
                     .ok_or(Bail::unsupported("compiler"))?;
-                let effect_slot = self.effect_slots[&node.id];
+                let effect_slot = self.required_effect_slot(&node.id)?;
 
                 let body_target = enqueue("loop_body", worklist, queued);
                 let completed_target = enqueue("completed", worklist, queued);
@@ -1962,7 +2081,7 @@ impl<'a> ChunkCompiler<'a> {
                 .get(&(node_id.to_owned(), out_pin.to_owned()))
                 .cloned()
             {
-                let slot = self.effect_slots[node_id];
+                let slot = self.required_effect_slot(node_id)?;
                 self.emit(Instr::ab(Opcode::CheckEffectReady, slot, 0));
                 return Ok((eff_reg, eff_ty));
             }
@@ -1971,6 +2090,10 @@ impl<'a> ChunkCompiler<'a> {
             let dummy = self.alloc_temp()?;
             return Ok((dummy, ValueType::Any));
         }
+
+        // 模块级编译工作量计数，防止共享 Select DAG 在多分支下指数级重复展开。
+        self.budget.charge_work(1)?;
+        self.budget.check_chunk_instrs(self.code.len())?;
 
         // 防止极端超深纯 DAG 触发编译期递归爆栈，超限时优雅回退旧解释器。
         if active.len() >= 128 {
@@ -2150,20 +2273,20 @@ impl<'a> ChunkCompiler<'a> {
                 let (rr, rt) =
                     self.emit_pin_input(node, "rhs", &ValueType::Any, cache, active, state_dep)?;
                 let dst = self.alloc_temp()?;
-                if matches!(lt, ValueType::Float | ValueType::Int)
-                    && matches!(rt, ValueType::Float | ValueType::Int)
-                {
-                    let lf = self.emit_cast_if_needed(lr, &lt, &ValueType::Float)?;
-                    let rf = self.emit_cast_if_needed(rr, &rt, &ValueType::Float)?;
-                    self.emit(Instr::new(
-                        Opcode::CmpF64,
-                        encode_compare_mode(blueprint_definition::CompareMode::Less),
-                        dst,
-                        lf,
-                        rf,
-                    ));
-                } else {
-                    self.emit(Instr::abc(Opcode::LessAny, dst, lr, rr));
+                let bits = encode_compare_mode(blueprint_definition::CompareMode::Less);
+                match (&lt, &rt) {
+                    (ValueType::Int, ValueType::Int) => {
+                        // 双整数走精确 i64 比较，消除 2^53+1 附近转 f64 的精度丢失，与 Compare(Less) 对齐。
+                        self.emit(Instr::new(Opcode::CmpI64, bits, dst, lr, rr));
+                    }
+                    (ValueType::Float | ValueType::Int, ValueType::Float | ValueType::Int) => {
+                        let lf = self.emit_cast_if_needed(lr, &lt, &ValueType::Float)?;
+                        let rf = self.emit_cast_if_needed(rr, &rt, &ValueType::Float)?;
+                        self.emit(Instr::new(Opcode::CmpF64, bits, dst, lf, rf));
+                    }
+                    _ => {
+                        self.emit(Instr::abc(Opcode::LessAny, dst, lr, rr));
+                    }
                 }
                 Ok((dst, ValueType::Bool))
             }

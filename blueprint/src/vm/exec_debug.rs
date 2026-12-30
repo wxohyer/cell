@@ -53,10 +53,22 @@ pub(crate) struct FastDebugStepOutcome {
 
 impl FastVm {
     /// 启用调试追踪：为当前所有活跃帧补齐稳定 `FrameId` 并打开 `debug_tracking`。
+    /// 若在首步执行前即开启调试，同时初始化根帧已写寄存器位图（参数与局部变量槽），避免未求值寄存器被误报为 Cached。
     pub(crate) fn enable_debug_tracking(&mut self) {
         self.debug_tracking = true;
+        let pre_step = !self.stepped;
         for frame in &mut self.frames {
             let _ = frame.ensure_frame_id();
+            if pre_step && !frame.reg_written_tracked {
+                let chunk = self.module.chunk(frame.chunk_idx);
+                for slot in 0..chunk.inputs.len() {
+                    frame.reg_written.mark_ready(slot as u16);
+                }
+                for i in 0..chunk.local_defaults.len() {
+                    frame.reg_written.mark_ready(chunk.local_base + i as u16);
+                }
+                frame.reg_written_tracked = true;
+            }
         }
     }
 
@@ -209,7 +221,7 @@ impl FastVm {
 
         let prev_pc = self.frames.last().map(|f| f.pc);
         let result = self.run_loop::<true>(host, &mut remaining);
-        let consumed = leased.saturating_sub(remaining);
+        let mut consumed = leased.saturating_sub(remaining);
         self.budget.refund_steps(remaining);
 
         // 若指令推进了 PC 或切换了帧，重置新位置的调试点游标，确保目标 PC 的检查点正常触发。
@@ -228,6 +240,11 @@ impl FastVm {
             } else {
                 InvocationState::Faulted(err)
             };
+        }
+        // 终态同样结算已执行动态操作超额欠款，确保调试模式与快速模式步数口径完全一致。
+        if self.is_terminal() && self.executed_step_debt > 0 {
+            let settled = self.settle_executed_debt_on_terminal();
+            consumed = consumed.saturating_add(settled);
         }
 
         FastDebugStepOutcome {
@@ -395,20 +412,26 @@ impl FastVm {
             return Ok((None, DebugPinState::Unavailable));
         };
 
-        // 入口 `Input` 节点直接从帧参数槽位读取。
-        if !input
-            && let NodeKind::Input { name, .. } = &node.kind
-            && let Some(slot) = {
+        // 入口 `Input` 节点直接从帧参数槽位读取，但须先校验请求的输出引脚合法，拒绝不存在的引脚名。
+        if !input && let NodeKind::Input { name, .. } = &node.kind {
+            let valid_pin = pin == "out"
+                || pin == "value"
+                || pin == *name
+                || node.output_types.contains_key(pin);
+            if !valid_pin {
+                return Ok((None, DebugPinState::Unavailable));
+            }
+            if let Some(slot) = {
                 let parsed_id = name.parse::<blueprint_definition::PortId>().ok();
                 chunk
                     .debug
                     .input_ports
                     .iter()
                     .position(|p| parsed_id == Some(p.id) || p.name == *name)
+            } && let Some(v) = self.value_stack.get(frame.base + slot)
+            {
+                return Ok((Some(v.to_value_cloned()), DebugPinState::Cached));
             }
-            && let Some(v) = self.value_stack.get(frame.base + slot)
-        {
-            return Ok((Some(v.to_value_cloned()), DebugPinState::Cached));
         }
 
         let Some(binding) = chunk.debug.find_pin(node_id, pin, input) else {
@@ -428,6 +451,9 @@ impl FastVm {
             if !frame.is_effect_ready(binding.effect_slot) || blocked_by_pause {
                 return Ok((None, DebugPinState::NotEvaluated));
             }
+        } else if frame.reg_written_tracked && !frame.reg_written.is_ready(binding.reg) {
+            // 非 Effect 寄存器在开启写入追踪时，尚未写入或回滚清除的寄存器不得误报 Cached。
+            return Ok((None, DebugPinState::NotEvaluated));
         }
 
         let Some(vm_val) = self.value_stack.get(frame.base + binding.reg as usize) else {
@@ -436,15 +462,25 @@ impl FastVm {
         Ok((Some(vm_val.to_value_cloned()), DebugPinState::Cached))
     }
 
-    /// 供 `debug_failure_snapshot` 读取故障发生时各活跃帧对应源码节点的引脚快照。
+    /// 供 `debug_failure_snapshot` 读取故障发生时各活跃帧对应源码节点的引脚快照（与普通快照调用点定位口径一致）。
     pub(crate) fn fault_frame_graphs(&self) -> Vec<(FrameId, GraphId, Option<String>)> {
+        let len = self.frames.len();
         self.frames
             .iter()
+            .enumerate()
             .rev()
-            .map(|frame| {
+            .map(|(idx, frame)| {
                 let chunk = self.module.chunk(frame.chunk_idx);
                 let fid = frame.ensure_frame_id();
-                let node = chunk.node_at_pc(frame.pc).map(str::to_owned);
+                let is_top = idx + 1 == len;
+                let node = if is_top {
+                    chunk.node_at_pc(frame.pc.saturating_sub(1)).or_else(|| chunk.node_at_pc(frame.pc))
+                } else {
+                    chunk
+                        .node_at_pc(frame.pc.saturating_sub(1))
+                        .or_else(|| chunk.node_at_pc(frame.pc))
+                }
+                .map(str::to_owned);
                 (fid, chunk.graph_id, node)
             })
             .collect()

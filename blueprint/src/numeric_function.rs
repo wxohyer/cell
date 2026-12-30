@@ -351,3 +351,145 @@ fn validate_closure(
     memo_height.insert(function, height);
     Ok(height)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CompiledEntry, EntryPort, Graph, Node};
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+
+    /// 构造独立 Graph 的纯函数 DAG 调用链（无任何共享 Graph、无循环），
+    /// 分别验证 depth=64 通过、depth=65 即使短路径先访问共享中段节点也精确因深度超限被拒绝，且结果与遍历顺序无关。
+    fn build_independent_dag_program(
+        depth: usize,
+        short_first: bool,
+    ) -> (CompiledProgram, ExportId) {
+        let mut ids = SystemIdGenerator;
+        let owner = crate::SourceOwner {
+            project: ids.generate::<crate::OwnerId>().into_raw(),
+            resource: ids.generate::<crate::OwnerId>().into_raw(),
+            definition: ids.generate(),
+        };
+        let mut p = CompiledProgram::new(owner);
+        let x_port: PortId = ids.generate();
+        let y_port: PortId = ids.generate();
+        let fns: Vec<ExportId> = (0..depth).map(|_| ids.generate()).collect();
+        let mid = depth / 2;
+
+        for i in 0..depth {
+            let gid: blueprint_definition::GraphId = ids.generate();
+            let mut g = Graph::new();
+            g.add_node(Node::new("begin", NodeKind::BeginPlay));
+            g.add_node(Node::new(
+                "x",
+                NodeKind::Input {
+                    name: x_port.to_string(),
+                    ty: ValueType::Float,
+                },
+            ));
+            g.add_node(Node::new(
+                "ret",
+                NodeKind::Return {
+                    outputs: BTreeMap::from([(y_port.to_string(), ValueType::Float)]),
+                },
+            ));
+            if i + 1 == depth {
+                g.connect("x", "out", "ret", &y_port.to_string()).unwrap();
+            } else if i == 0 {
+                let (short_name, long_name) = if short_first {
+                    ("a_call_short", "z_call_long")
+                } else {
+                    ("z_call_short", "a_call_long")
+                };
+                g.add_node(Node::new(
+                    short_name,
+                    NodeKind::CallFunction {
+                        export: fns[mid],
+                        purity: FunctionPurity::Pure,
+                        inputs: BTreeMap::from([(x_port.to_string(), ValueType::Float)]),
+                        outputs: BTreeMap::from([(y_port.to_string(), ValueType::Float)]),
+                    },
+                ));
+                g.add_node(Node::new(
+                    long_name,
+                    NodeKind::CallFunction {
+                        export: fns[1],
+                        purity: FunctionPurity::Pure,
+                        inputs: BTreeMap::from([(x_port.to_string(), ValueType::Float)]),
+                        outputs: BTreeMap::from([(y_port.to_string(), ValueType::Float)]),
+                    },
+                ));
+                g.add_node(Node::new("add", NodeKind::Add));
+                g.connect("x", "out", short_name, &x_port.to_string())
+                    .unwrap();
+                g.connect("x", "out", long_name, &x_port.to_string())
+                    .unwrap();
+                g.connect(short_name, &y_port.to_string(), "add", "lhs")
+                    .unwrap();
+                g.connect(long_name, &y_port.to_string(), "add", "rhs")
+                    .unwrap();
+                g.connect("add", "sum", "ret", &y_port.to_string()).unwrap();
+            } else {
+                g.add_node(Node::new(
+                    "call",
+                    NodeKind::CallFunction {
+                        export: fns[i + 1],
+                        purity: FunctionPurity::Pure,
+                        inputs: BTreeMap::from([(x_port.to_string(), ValueType::Float)]),
+                        outputs: BTreeMap::from([(y_port.to_string(), ValueType::Float)]),
+                    },
+                ));
+                g.connect("x", "out", "call", &x_port.to_string()).unwrap();
+                g.connect("call", &y_port.to_string(), "ret", &y_port.to_string())
+                    .unwrap();
+            }
+            g.connect_execution("begin", "then", "ret").unwrap();
+            p.graphs.insert(gid, Arc::new(g));
+            p.entries.insert(
+                EntryKey::Function(fns[i]),
+                CompiledEntry {
+                    graph: gid,
+                    node: "begin".into(),
+                    inputs: vec![EntryPort {
+                        id: x_port,
+                        name: "x".into(),
+                        ty: ValueType::Float,
+                    }],
+                    outputs: vec![EntryPort {
+                        id: y_port,
+                        name: "y".into(),
+                        ty: ValueType::Float,
+                    }],
+                },
+            );
+            p.function_purities.insert(fns[i], FunctionPurity::Pure);
+        }
+        (p, fns[0])
+    }
+
+    #[test]
+    fn numeric_closure_dfs_depth_64_ok_and_65_rejected_order_independent() {
+        // 64 层独立图共享 DAG 必须通过（短路径先访问不误报、也不超限）
+        let (p64, root64) = build_independent_dag_program(64, true);
+        let mut stack = Vec::new();
+        let mut memo = BTreeMap::new();
+        let mut nodes = 0;
+        let h = validate_closure(&p64, root64, &mut stack, &mut memo, &mut nodes)
+            .expect("64-deep independent DAG must pass");
+        assert_eq!(h, 64);
+
+        // 65 层独立图共享 DAG：无论先走短路径还是先走长路径，都必须精确因深度超限被拒绝
+        for short_first in [true, false] {
+            let (p65, root65) = build_independent_dag_program(65, short_first);
+            let mut stack = Vec::new();
+            let mut memo = BTreeMap::new();
+            let mut nodes = 0;
+            let err = validate_closure(&p65, root65, &mut stack, &mut memo, &mut nodes)
+                .expect_err("65-deep independent DAG must fail depth limit");
+            assert_eq!(
+                err.message, "numeric function recursion or call depth limit",
+                "short_first={short_first}"
+            );
+        }
+    }
+}

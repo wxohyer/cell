@@ -69,8 +69,8 @@ impl<'a> ChunkCompiler<'a> {
             _ => None,
         };
 
-        let flow_state_slot = self.flow_state_slots[&node.id];
-        let effect_slot = self.effect_slots[&node.id];
+        let flow_state_slot = self.required_flow_slot(&node.id)?;
+        let effect_slot = self.required_effect_slot(&node.id)?;
         let desc_idx = u16::try_from(self.stateful_flows.len()).map_err(|_| Bail::overflow("m2_table_u16"))?;
         self.stateful_flows.push(StatefulFlowDesc {
             node_id: node.id.clone(),
@@ -118,7 +118,7 @@ impl<'a> ChunkCompiler<'a> {
         let desc_idx = u16::try_from(self.delays.len()).map_err(|_| Bail::overflow("m2_table_u16"))?;
         self.delays.push(DelayDesc {
             node_id: node.id.clone(),
-            effect_slot: self.effect_slots[&node.id],
+            effect_slot: self.required_effect_slot(&node.id)?,
             completed_pc: 0,
         });
         self.pending_delay_patches
@@ -162,24 +162,25 @@ impl<'a> ChunkCompiler<'a> {
         let finished_target = enqueue("finished");
 
         let mut track_regs = Vec::new();
-        let mut event_pins = Vec::new();
-        let mut event_targets = Vec::new();
-        for track in &def.tracks {
+        let mut event_pairs: Vec<(String, Option<(String, ExecEntryKind)>)> = Vec::new();
+        for (track_idx, track) in def.tracks.iter().enumerate() {
             match &track.kind {
                 blueprint_definition::TimelineTrackKind::Event { .. } => {
-                    event_pins.push(track.id.clone());
-                    event_targets.push(enqueue(&track.id));
+                    event_pairs.push((track.id.clone(), enqueue(&track.id)));
                 }
                 _ => {
                     if let Some(&(reg, _)) = self
                         .effect_out_regs
                         .get(&(node.id.clone(), track.id.clone()))
                     {
-                        track_regs.push((track.id.clone(), reg));
+                        track_regs.push((track_idx, reg));
                     }
                 }
             }
         }
+        // 按事件引脚名排序，使运行期可 O(log E) 二分查找，消除 O(E²) 线性扫描。
+        event_pairs.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        let (event_pins, event_targets): (Vec<_>, Vec<_>) = event_pairs.into_iter().unzip();
 
         let direction_reg = self
             .effect_out_regs
@@ -190,8 +191,8 @@ impl<'a> ChunkCompiler<'a> {
         self.timelines.push(TimelineDesc {
             node_id: node.id.clone(),
             def: def.clone(),
-            flow_state_slot: self.flow_state_slots[&node.id],
-            effect_slot: self.effect_slots[&node.id],
+            flow_state_slot: self.required_flow_slot(&node.id)?,
+            effect_slot: self.required_effect_slot(&node.id)?,
             direction_reg,
             track_regs: track_regs.into_boxed_slice(),
             event_pcs: event_pins
@@ -366,7 +367,7 @@ impl<'a> ChunkCompiler<'a> {
                     target_reg,
                     inputs: compiled_inputs.into_boxed_slice(),
                     outputs: Box::new([]),
-                    effect_slot: self.effect_slots[&node.id],
+                    effect_slot: self.required_effect_slot(&node.id)?,
                     next_pc: 0,
                 });
                 let slot = self.effect_slots.get(&node.id).copied().unwrap_or(u16::MAX);
@@ -402,7 +403,7 @@ impl<'a> ChunkCompiler<'a> {
                     target_reg,
                     inputs: Box::new([]),
                     outputs: compiled_outputs.into_boxed_slice(),
-                    effect_slot: self.effect_slots[&node.id],
+                    effect_slot: self.required_effect_slot(&node.id)?,
                     next_pc: 0,
                 });
                 self.pending_event_patches
@@ -624,7 +625,7 @@ impl<'a> ChunkCompiler<'a> {
             node_id: node.id.clone(),
             kind,
             eff_reg,
-            effect_slot: self.effect_slots[&node.id],
+            effect_slot: self.required_effect_slot(&node.id)?,
         });
         self.record_pc_node(&node.id)?;
         let slot = self.effect_slots.get(&node.id).copied().unwrap_or(u16::MAX);
@@ -883,7 +884,7 @@ impl<'a> ChunkCompiler<'a> {
             body_is_task: matches!(body, crate::EntryKey::Task(_)),
             array_reg: arr_reg,
             count_reg,
-            effect_slot: self.effect_slots[&node.id],
+            effect_slot: self.required_effect_slot(&node.id)?,
             completed_pc: 0,
         });
         self.pending_foreach_patches
@@ -949,7 +950,7 @@ impl<'a> ChunkCompiler<'a> {
                     import: *import,
                     event: *event,
                     target_reg,
-                    effect_slot: self.effect_slots[&node.id],
+                    effect_slot: self.required_effect_slot(&node.id)?,
                 });
                 let slot = self.effect_slots.get(&node.id).copied().unwrap_or(u16::MAX);
                 self.record_debug_point(&node.id, crate::DebugPhase::BeforeEffect, slot)?;
@@ -1013,7 +1014,7 @@ impl<'a> ChunkCompiler<'a> {
                     target_reg,
                     args: args.into_boxed_slice(),
                     outputs: compiled_outputs.into_boxed_slice(),
-                    effect_slot: self.effect_slots[&node.id],
+                    effect_slot: self.required_effect_slot(&node.id)?,
                     completed_pc: 0,
                 });
                 self.pending_public_call_patches
@@ -1159,9 +1160,11 @@ impl<'a> ChunkCompiler<'a> {
             Vec::with_capacity(self.entry.outputs.len());
         for port in &self.entry.outputs {
             let port_key = port.id.to_string();
+            // 严格优先精确 PortId 匹配，其次按端口名匹配，避免名称靠前遮蔽精确 ID。
             let found = node_outputs
                 .iter()
-                .find(|(pin, _, _)| *pin == port_key || *pin == port.name)
+                .find(|(pin, _, _)| *pin == port_key)
+                .or_else(|| node_outputs.iter().find(|(pin, _, _)| *pin == port.name))
                 .or_else(|| {
                     (self.entry.outputs.len() == 1)
                         .then(|| node_outputs.first())

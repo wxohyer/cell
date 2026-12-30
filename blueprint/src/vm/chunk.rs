@@ -186,9 +186,9 @@ pub(crate) struct TimelineDesc {
     pub effect_slot: u16,
     /// `direction` 输出寄存器。
     pub direction_reg: Option<u16>,
-    /// 非事件轨道输出寄存器（与 `def.tracks` 中对应轨道的 `(track_id, reg)` 映射）。
-    pub track_regs: Box<[(String, u16)]>,
-    /// 事件轨道引脚名 -> 目标 PC 映射。
+    /// 非事件轨道输出寄存器（编译期预解析为 `(track_index_in_def_tracks, reg)`，消除运行期 O(T²) 线性查找）。
+    pub track_regs: Box<[(usize, u16)]>,
+    /// 事件轨道引脚名 -> 目标 PC 映射（按引脚名升序排列，运行期二分查找）。
     pub event_pcs: Box<[(String, u32)]>,
     pub update_pc: u32,
     pub finished_pc: u32,
@@ -546,12 +546,30 @@ impl CompiledChunk {
         (pc <= region.end_pc).then_some(region.start_pc)
     }
 
-    /// 冻结后轻量字节码静态验证器：校验寄存器边界、侧表索引、跳转目标、编码 flags 与 `DemandRegion` 不重叠不变量。
+    /// 冻结后完整字节码静态验证器：校验帧布局、寄存器边界、侧表内部字段、flags、调试/定位表排序、
+    /// `DemandRegion` 不重叠不变量，以及控制流图不存在无正成本计费的零成本闭环。
     pub(crate) fn verify(&self) -> Result<(), &'static str> {
         use super::opcode::{MathBinaryOp, MathUnaryOp, Opcode, decode_compare_mode};
 
         let code_len = u32::try_from(self.code.len()).map_err(|_| "code len overflow")?;
         let reg_count = self.reg_count;
+        if self.effect_slot_count == u16::MAX {
+            return Err("effect slot count collides with sentinel");
+        }
+        // 0. 校验帧寄存器静态布局（输入区、局部变量区不越界且不重叠）。
+        if self.inputs.len() > reg_count as usize {
+            return Err("inputs exceed reg_count");
+        }
+        let local_len = u16::try_from(self.local_defaults.len())
+            .map_err(|_| "local defaults len overflow")?;
+        let local_end = self
+            .local_base
+            .checked_add(local_len)
+            .ok_or("local register range overflow")?;
+        if (self.local_base as usize) < self.inputs.len() || local_end > reg_count {
+            return Err("local register range invalid or overlaps inputs");
+        }
+
         let check_reg = |r: u16| {
             if r < reg_count {
                 Ok(())
@@ -566,8 +584,22 @@ impl CompiledChunk {
                 Err("jump target out of bounds")
             }
         };
+        let check_effect_slot = |slot: u16| {
+            if slot < self.effect_slot_count && slot != u16::MAX {
+                Ok(())
+            } else {
+                Err("effect slot out of bounds")
+            }
+        };
+        let check_opt_effect_slot = |slot: u16| {
+            if slot == u16::MAX || slot < self.effect_slot_count {
+                Ok(())
+            } else {
+                Err("optional effect slot out of bounds")
+            }
+        };
 
-        // 1. 校验 DemandRegion 严格有序且互不重叠。
+        // 1. 校验 DemandRegion 严格有序且互不重叠，以及冷定位表/调试表排序与绑定合法。
         for region in &self.demand_regions {
             if region.start_pc > region.end_pc || region.end_pc > code_len {
                 return Err("invalid demand region bounds");
@@ -576,6 +608,33 @@ impl CompiledChunk {
         for w in self.demand_regions.windows(2) {
             if w[0].end_pc >= w[1].start_pc {
                 return Err("overlapping demand regions");
+            }
+        }
+        for &(start_pc, _) in &self.pc_to_node {
+            check_pc(start_pc)?;
+        }
+        for w in self.pc_to_node.windows(2) {
+            if w[0].0 > w[1].0 {
+                return Err("pc_to_node table is not sorted");
+            }
+        }
+        for p in &self.debug.points {
+            check_pc(p.pc)?;
+        }
+        for w in self.debug.points.windows(2) {
+            if w[0].pc > w[1].pc {
+                return Err("debug points table is not sorted");
+            }
+        }
+        for pin in &self.debug.pins {
+            check_reg(pin.reg)?;
+            check_opt_effect_slot(pin.effect_slot)?;
+        }
+        for w in self.debug.pins.windows(2) {
+            let k0 = (w[0].node_id.as_str(), w[0].pin.as_str(), w[0].input);
+            let k1 = (w[1].node_id.as_str(), w[1].pin.as_str(), w[1].input);
+            if k0 > k1 {
+                return Err("debug pins table is not sorted");
             }
         }
 
@@ -591,10 +650,22 @@ impl CompiledChunk {
                     check_reg(instr.a)?;
                     check_pc(instr.jump_target())?;
                 }
-                Opcode::ChargeBlock
-                | Opcode::EndBranch
-                | Opcode::CheckSyncAsync
-                | Opcode::Yield => {}
+                Opcode::ChargeBlock => {
+                    if instr.a == 0 {
+                        return Err("zero-weight charge block");
+                    }
+                }
+                Opcode::EndBranch => {
+                    if instr.flags > 1 {
+                        return Err("invalid end_branch flags");
+                    }
+                }
+                Opcode::CheckSyncAsync => {
+                    if instr.flags > 1 {
+                        return Err("invalid check_sync_async flags");
+                    }
+                }
+                Opcode::Yield => {}
                 Opcode::Return => {
                     let end = instr
                         .a
@@ -603,15 +674,22 @@ impl CompiledChunk {
                     if end > reg_count {
                         return Err("return register range out of bounds");
                     }
+                    if instr.b as usize != self.outputs.len() {
+                        return Err("return count mismatches chunk outputs");
+                    }
                 }
                 Opcode::Trap => {
                     if (instr.a as usize) >= self.traps.len() {
                         return Err("trap index out of bounds");
                     }
                 }
-                Opcode::LoadNone | Opcode::LoadBool | Opcode::SelfVal | Opcode::OwnerVal => {
-                    check_reg(instr.a)?
+                Opcode::LoadBool => {
+                    if instr.flags > 1 {
+                        return Err("invalid load_bool flags");
+                    }
+                    check_reg(instr.a)?;
                 }
+                Opcode::LoadNone | Opcode::SelfVal | Opcode::OwnerVal => check_reg(instr.a)?,
                 Opcode::LoadConst => {
                     check_reg(instr.a)?;
                     if (instr.b as usize) >= self.consts.len() {
@@ -645,7 +723,9 @@ impl CompiledChunk {
                     }
                 }
                 Opcode::SetLocal => {
-                    check_reg(instr.a)?;
+                    if instr.a < self.local_base || instr.a >= local_end {
+                        return Err("set_local target outside local register range");
+                    }
                     check_reg(instr.b)?;
                     if instr.flags != 0 && (instr.c as usize) >= self.types.len() {
                         return Err("set_local type index out of bounds");
@@ -658,9 +738,7 @@ impl CompiledChunk {
                     }
                 }
                 Opcode::CheckEffectReady | Opcode::MarkEffectReady => {
-                    if instr.a >= self.effect_slot_count || instr.a == u16::MAX {
-                        return Err("effect slot out of bounds");
-                    }
+                    check_effect_slot(instr.a)?;
                 }
                 Opcode::AddI64
                 | Opcode::SubI64
@@ -756,8 +834,16 @@ impl CompiledChunk {
                     }
                 }
                 Opcode::StatefulFlow => {
-                    if (instr.a as usize) >= self.stateful_flows.len() {
+                    if instr.flags > 5 {
+                        return Err("invalid stateful_flow entry flags");
+                    }
+                    let Some(desc) = self.stateful_flows.get(instr.a as usize) else {
                         return Err("stateful_flow desc index out of bounds");
+                    };
+                    // 校验需要数据输入的入口模式具有足够的 arg_regs。
+                    let needs_data = matches!(instr.flags, 0 | 4);
+                    if needs_data && desc.arg_regs.len() < desc.flow.data_inputs().len() {
+                        return Err("stateful_flow arg_regs shorter than required data inputs");
                     }
                 }
                 Opcode::Delay => {
@@ -767,8 +853,14 @@ impl CompiledChunk {
                     }
                 }
                 Opcode::TimelineOp => {
+                    if instr.flags > 11 {
+                        return Err("invalid timeline_op entry flags");
+                    }
                     if (instr.a as usize) >= self.timelines.len() {
                         return Err("timeline desc index out of bounds");
+                    }
+                    if instr.flags == 11 {
+                        check_reg(instr.b)?;
                     }
                 }
                 Opcode::GetBinding => {
@@ -778,6 +870,9 @@ impl CompiledChunk {
                     }
                 }
                 Opcode::HostOp => {
+                    if instr.flags > 1 {
+                        return Err("invalid host_op flags");
+                    }
                     if (instr.a as usize) >= self.host_ops.len() {
                         return Err("host_op desc index out of bounds");
                     }
@@ -820,6 +915,9 @@ impl CompiledChunk {
                     }
                 }
                 Opcode::LibraryCall => {
+                    if instr.flags > 1 {
+                        return Err("invalid library_call flags");
+                    }
                     if (instr.a as usize) >= self.lib_calls.len() {
                         return Err("lib_call desc index out of bounds");
                     }
@@ -827,7 +925,7 @@ impl CompiledChunk {
             }
         }
 
-        // 3. 校验侧表描述符中的跳转目标 PC 合法。
+        // 3. 深度校验全部侧表描述符内部的寄存器、Effect 槽位、数组长度与跳转目标 PC。
         for d in &self.switch_ints {
             check_pc(d.default_pc)?;
             for &tpc in &d.case_pcs {
@@ -849,43 +947,359 @@ impl CompiledChunk {
             check_reg(d.first_reg)?;
             check_reg(d.last_reg)?;
             check_reg(d.index_reg)?;
+            check_effect_slot(d.effect_slot)?;
             check_pc(d.body_pc)?;
             check_pc(d.completed_pc)?;
         }
+        for d in &self.fn_calls {
+            if d.arg_regs.len() != d.arg_types.len() {
+                return Err("fn_call arg_regs/arg_types length mismatch");
+            }
+            for &r in &d.arg_regs {
+                check_reg(r)?;
+            }
+            for &r in &d.dst_regs {
+                check_reg(r)?;
+            }
+        }
+        for d in &self.vars {
+            if let Some(r) = d.eff_reg {
+                check_reg(r)?;
+            }
+            if let Some(slot) = d.effect_slot {
+                check_effect_slot(slot)?;
+            }
+        }
+        for d in &self.format_texts {
+            check_reg(d.template_reg)?;
+            for &r in &d.arg_regs {
+                check_reg(r)?;
+            }
+        }
+        for d in &self.math_exprs {
+            for &r in &d.arg_regs {
+                check_reg(r)?;
+            }
+        }
         for d in &self.stateful_flows {
+            check_effect_slot(d.effect_slot)?;
+            if let Some(r) = d.out_reg {
+                check_reg(r)?;
+            }
+            for &r in &d.arg_regs {
+                check_reg(r)?;
+            }
+            let expected_outs = match &d.flow {
+                FlowControl::DoN | FlowControl::DoOnce | FlowControl::Gate => 1,
+                FlowControl::FlipFlop => 2,
+                FlowControl::MultiGate { outputs } => outputs.len(),
+                _ => return Err("unexpected non-stateful flow in StatefulFlowDesc"),
+            };
+            if d.output_pcs.len() != expected_outs {
+                return Err("stateful_flow output_pcs length mismatch");
+            }
             check_pc(d.fallthrough_pc)?;
             for &tpc in &d.output_pcs {
                 check_pc(tpc)?;
             }
         }
         for d in &self.delays {
+            check_effect_slot(d.effect_slot)?;
             check_pc(d.completed_pc)?;
         }
         for d in &self.timelines {
+            check_effect_slot(d.effect_slot)?;
+            if let Some(r) = d.direction_reg {
+                check_reg(r)?;
+            }
+            for &(track_idx, r) in &d.track_regs {
+                if track_idx >= d.def.tracks.len() {
+                    return Err("timeline track_idx out of bounds");
+                }
+                check_reg(r)?;
+            }
             check_pc(d.update_pc)?;
             check_pc(d.finished_pc)?;
             check_pc(d.fallthrough_pc)?;
             for &(_, tpc) in &d.event_pcs {
                 check_pc(tpc)?;
             }
+            for w in d.event_pcs.windows(2) {
+                if w[0].0 > w[1].0 {
+                    return Err("timeline event_pcs not sorted");
+                }
+            }
         }
         for d in &self.host_ops {
+            check_opt_effect_slot(d.effect_slot)?;
+            for &(_, r, _) in &d.inputs {
+                check_reg(r)?;
+            }
+            for &(_, r, _) in &d.outputs {
+                check_reg(r)?;
+            }
             check_pc(d.next_pc)?;
         }
         for d in &self.events {
+            check_effect_slot(d.effect_slot)?;
+            if let Some(r) = d.target_reg {
+                check_reg(r)?;
+            }
+            for &(_, r, _) in &d.inputs {
+                check_reg(r)?;
+            }
+            for &(_, r, _) in &d.outputs {
+                check_reg(r)?;
+            }
             check_pc(d.next_pc)?;
         }
+        for d in &self.messages {
+            check_effect_slot(d.effect_slot)?;
+            if let Some(r) = d.eff_reg {
+                check_reg(r)?;
+            }
+            match &d.kind {
+                MessageKindDesc::ConsoleLog { in_reg, .. } => check_reg(*in_reg)?,
+                MessageKindDesc::PrintString {
+                    in_reg,
+                    print_to_screen_reg,
+                    print_to_log_reg,
+                    text_color_reg,
+                    duration_reg,
+                    key_reg,
+                } => {
+                    check_reg(*in_reg)?;
+                    check_reg(*print_to_screen_reg)?;
+                    check_reg(*print_to_log_reg)?;
+                    check_reg(*text_color_reg)?;
+                    check_reg(*duration_reg)?;
+                    check_reg(*key_reg)?;
+                }
+            }
+        }
+        for d in &self.collections {
+            match &d.kind {
+                CollectionOpKind::ArrayMake { item_regs, .. } => {
+                    for &r in item_regs {
+                        check_reg(r)?;
+                    }
+                }
+                CollectionOpKind::ArrayGet {
+                    array_reg,
+                    index_reg,
+                    ..
+                } => {
+                    check_reg(*array_reg)?;
+                    check_reg(*index_reg)?;
+                }
+                CollectionOpKind::ArraySet {
+                    array_reg,
+                    index_reg,
+                    value_reg,
+                    ..
+                } => {
+                    check_reg(*array_reg)?;
+                    check_reg(*index_reg)?;
+                    check_reg(*value_reg)?;
+                }
+                CollectionOpKind::StructMake { field_regs, .. } => {
+                    for &(_, r) in field_regs {
+                        check_reg(r)?;
+                    }
+                }
+                CollectionOpKind::StructGet { struct_reg, .. } => {
+                    check_reg(*struct_reg)?;
+                }
+                CollectionOpKind::StructSet {
+                    struct_reg,
+                    value_reg,
+                    ..
+                } => {
+                    check_reg(*struct_reg)?;
+                    check_reg(*value_reg)?;
+                }
+                CollectionOpKind::EnumConst { .. } => {}
+                CollectionOpKind::EnumIs { in_reg, .. } => check_reg(*in_reg)?,
+            }
+        }
         for d in &self.for_eaches {
+            check_effect_slot(d.effect_slot)?;
+            check_reg(d.array_reg)?;
+            if let Some(r) = d.count_reg {
+                check_reg(r)?;
+            }
             check_pc(d.completed_pc)?;
         }
+        for d in &self.public_props {
+            check_reg(d.target_reg)?;
+        }
+        for d in &self.public_subs {
+            check_effect_slot(d.effect_slot)?;
+            check_reg(d.target_reg)?;
+        }
         for d in &self.public_calls {
+            check_effect_slot(d.effect_slot)?;
+            check_reg(d.target_reg)?;
+            for &(_, _, r, _) in &d.args {
+                check_reg(r)?;
+            }
+            for &(_, r, _) in &d.outputs {
+                check_reg(r)?;
+            }
             check_pc(d.completed_pc)?;
         }
         for d in &self.lib_calls {
+            check_opt_effect_slot(d.effect_slot)?;
+            if let Some(r) = d.public_target_reg {
+                check_reg(r)?;
+            }
+            for &(_, _, r, _) in &d.args {
+                check_reg(r)?;
+            }
+            for &(_, r, _) in &d.outputs {
+                check_reg(r)?;
+            }
+            for &(_, r) in &d.error_outputs {
+                check_reg(r)?;
+            }
             check_pc(d.then_pc)?;
             check_pc(d.failed_pc)?;
         }
+
+        // 4. CFG 零成本闭环检测：移除全部正成本计费点（ChargeBlock，前文已强制 a > 0）及终止/让出指令后，
+        // 若仍存在任何零成本控制流环（如 `Jump 0`），立即拒绝该字节码块。
+        self.verify_no_uncharged_cycles()?;
         Ok(())
+    }
+
+    /// 迭代三色 DFS 检测零成本控制流图是否存在环。
+    fn verify_no_uncharged_cycles(&self) -> Result<(), &'static str> {
+        let n = self.code.len();
+        // 0 = 未访问, 1 = 当前栈中, 2 = 已完成
+        let mut color = vec![0u8; n];
+        let mut edges: Vec<u32> = Vec::new();
+        let mut stack: Vec<(usize, Vec<u32>, usize)> = Vec::new();
+
+        for start in 0..n {
+            if color[start] != 0 {
+                continue;
+            }
+            color[start] = 1;
+            edges.clear();
+            self.collect_zero_cost_succs(start, &mut edges);
+            stack.push((start, std::mem::take(&mut edges), 0));
+
+            while let Some((node, succs, idx)) = stack.last_mut() {
+                if *idx < succs.len() {
+                    let next_pc = succs[*idx] as usize;
+                    *idx += 1;
+                    if next_pc >= n {
+                        // `pc == code_len` 为虚拟退出汇点，无出边。
+                        continue;
+                    }
+                    match color[next_pc] {
+                        1 => return Err("uncharged control-flow cycle detected"),
+                        0 => {
+                            color[next_pc] = 1;
+                            let mut next_edges = Vec::new();
+                            self.collect_zero_cost_succs(next_pc, &mut next_edges);
+                            stack.push((next_pc, next_edges, 0));
+                        }
+                        _ => {}
+                    }
+                } else {
+                    color[*node] = 2;
+                    stack.pop();
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 收集单条指令在不经过正成本 `ChargeBlock` 时的全部零成本直接后继 PC。
+    fn collect_zero_cost_succs(&self, pc: usize, out: &mut Vec<u32>) {
+        use super::opcode::Opcode;
+        let instr = self.code[pc];
+        let fallthrough = (pc + 1) as u32;
+        match instr.op {
+            // 计费屏障、主动让出或终止点：无零成本出边。
+            Opcode::ChargeBlock
+            | Opcode::Yield
+            | Opcode::Return
+            | Opcode::Trap
+            | Opcode::EndBranch => {}
+            Opcode::Jump => out.push(instr.jump_target()),
+            Opcode::JumpIfFalse | Opcode::JumpIfTrue | Opcode::EnterWhileCont => {
+                out.push(fallthrough);
+                out.push(instr.jump_target());
+            }
+            Opcode::SwitchInt => {
+                let d = &self.switch_ints[instr.b as usize];
+                out.push(d.default_pc);
+                out.extend_from_slice(&d.case_pcs);
+            }
+            Opcode::SwitchStr => {
+                let d = &self.switch_strs[instr.b as usize];
+                out.push(d.default_pc);
+                for &(_, tpc) in &d.cases {
+                    out.push(tpc);
+                }
+            }
+            Opcode::PushSeqCont => {
+                out.push(fallthrough);
+                let d = &self.seq_conts[instr.a as usize];
+                out.extend_from_slice(&d.remaining_pcs);
+            }
+            Opcode::EnterForCont => {
+                let d = &self.for_conts[instr.a as usize];
+                out.push(d.body_pc);
+                out.push(d.completed_pc);
+            }
+            Opcode::StatefulFlow => {
+                let d = &self.stateful_flows[instr.a as usize];
+                out.push(d.fallthrough_pc);
+                out.extend_from_slice(&d.output_pcs);
+            }
+            Opcode::Delay => {
+                let d = &self.delays[instr.b as usize];
+                out.push(d.completed_pc);
+            }
+            Opcode::TimelineOp => {
+                let d = &self.timelines[instr.a as usize];
+                out.push(d.update_pc);
+                out.push(d.finished_pc);
+                out.push(d.fallthrough_pc);
+                for &(_, tpc) in &d.event_pcs {
+                    out.push(tpc);
+                }
+            }
+            Opcode::HostOp => {
+                if instr.flags == 0 {
+                    out.push(fallthrough);
+                } else {
+                    out.push(self.host_ops[instr.a as usize].next_pc);
+                }
+            }
+            Opcode::EmitEvent | Opcode::WaitEvent => {
+                out.push(self.events[instr.a as usize].next_pc);
+            }
+            Opcode::ForEachEnter => {
+                out.push(self.for_eaches[instr.a as usize].completed_pc);
+            }
+            Opcode::PublicCall => {
+                out.push(self.public_calls[instr.a as usize].completed_pc);
+            }
+            Opcode::LibraryCall => {
+                if instr.flags == 0 {
+                    out.push(fallthrough);
+                } else {
+                    let d = &self.lib_calls[instr.a as usize];
+                    out.push(d.then_pc);
+                    out.push(d.failed_pc);
+                }
+            }
+            _ => out.push(fallthrough),
+        }
     }
 }
 
@@ -1005,11 +1419,8 @@ impl CompiledChunk {
         for d in &self.timelines {
             total = total
                 .saturating_add(d.node_id.len())
-                .saturating_add(d.track_regs.len().saturating_mul(size_of::<(String, u16)>()))
+                .saturating_add(d.track_regs.len().saturating_mul(size_of::<(usize, u16)>()))
                 .saturating_add(d.event_pcs.len().saturating_mul(size_of::<(String, u32)>()));
-            for (k, _) in &d.track_regs {
-                total = total.saturating_add(k.len());
-            }
             for (k, _) in &d.event_pcs {
                 total = total.saturating_add(k.len());
             }
@@ -1130,6 +1541,43 @@ impl CompiledChunk {
 }
 
 impl BytecodeModule {
+    /// 模块级静态验证：校验全部 Chunk、入口索引映射以及跨 Chunk 调用/ForEach 签名契约。
+    pub(crate) fn verify(&self) -> Result<(), &'static str> {
+        for chunk in &self.chunks {
+            chunk.verify()?;
+        }
+        for (&entry_key, &idx) in &self.entry_index {
+            let Some(chunk) = self.chunks.get(idx as usize) else {
+                return Err("entry_index chunk out of bounds");
+            };
+            if chunk.entry_key != entry_key {
+                return Err("entry_index key mismatches chunk entry_key");
+            }
+        }
+        for chunk in &self.chunks {
+            for d in &chunk.fn_calls {
+                let Some(callee) = self.chunks.get(d.callee_chunk as usize) else {
+                    return Err("fn_call callee_chunk out of bounds");
+                };
+                if d.arg_regs.len() != callee.inputs.len() {
+                    return Err("fn_call arg count mismatches callee inputs");
+                }
+                if d.dst_regs.len() != callee.outputs.len() {
+                    return Err("fn_call dst count mismatches callee outputs");
+                }
+            }
+            for d in &chunk.for_eaches {
+                let Some(body) = self.chunks.get(d.body_chunk as usize) else {
+                    return Err("foreach body_chunk out of bounds");
+                };
+                if body.entry_key != d.body_entry {
+                    return Err("foreach body_chunk entry_key mismatch");
+                }
+            }
+        }
+        Ok(())
+    }
+
     #[inline]
     pub(crate) fn chunk_index(&self, entry: EntryKey) -> Option<u16> {
         self.entry_index.get(&entry).copied()

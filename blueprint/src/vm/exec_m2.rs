@@ -186,6 +186,7 @@ impl FastVm {
         desc_idx: u16,
         entry_flags: u8,
     ) -> Result<M2Flow, String> {
+        self.check_not_pure(frame_idx)?;
         let module = self.module.clone();
         let chunk = module.chunk(chunk_idx);
         let desc = &chunk.stateful_flows[desc_idx as usize];
@@ -198,21 +199,17 @@ impl FastVm {
             .ok_or("execution ordinal overflow")?;
         let ordinal = self.frames[frame_idx].ordinal;
 
-        // 优先从宿主读取持久化实例流控状态；独立宿主回退到帧内私有状态槽。
+        // 优先从宿主读取持久化实例流控状态；独立宿主回退到帧内私有状态槽（先预检预算再扩容）。
         let mut host_state = host.flow_state(&self.scope, graph_id, &desc.node_id)?;
         let state: &mut FlowNodeState = if let Some(s) = host_state.as_deref_mut() {
             s
         } else {
-            let slot = desc.flow_state_slot as usize;
-            let frame = &mut self.frames[frame_idx];
-            if frame.flow_states.len() <= slot {
-                frame.flow_states.resize(slot + 1, None);
-            }
-            if frame.flow_states[slot].is_none() {
-                self.budget
-                    .retain(std::mem::size_of::<FlowNodeState>() + 64)?;
-            }
-            frame.flow_states[slot].get_or_insert_with(FlowNodeState::default)
+            ensure_frame_flow_state_slot(
+                &mut self.frames,
+                frame_idx,
+                desc.flow_state_slot as usize,
+                &self.budget,
+            )?
         };
 
         let mut target_pc = desc.fallthrough_pc;
@@ -421,7 +418,7 @@ impl FastVm {
         let new_time_raw = if entry_kind == ExecEntryKind::SetNewTime {
             let v = self.value_stack[base + new_time_reg as usize]
                 .as_f64()
-                .unwrap_or(0.0);
+                .ok_or("Timeline New Time requires a finite number")?;
             if !v.is_finite() {
                 return Err("Timeline New Time requires a finite number".into());
             }
@@ -437,23 +434,20 @@ impl FastVm {
         let state: &mut FlowNodeState = if let Some(s) = host_state.as_deref_mut() {
             s
         } else {
-            let slot = desc.flow_state_slot as usize;
-            let frame = &mut self.frames[frame_idx];
-            if frame.flow_states.len() <= slot {
-                frame.flow_states.resize(slot + 1, None);
-            }
-            if frame.flow_states[slot].is_none() {
-                self.budget
-                    .retain(std::mem::size_of::<FlowNodeState>() + 64)?;
-            }
-            frame.flow_states[slot].get_or_insert_with(FlowNodeState::default)
+            ensure_frame_flow_state_slot(
+                &mut self.frames,
+                frame_idx,
+                desc.flow_state_slot as usize,
+                &self.budget,
+            )?
         };
 
+        // 预先校验播放分支将要压入的续体预算与采样有限性，避免修改播放状态后在续体压栈处半途失败。
         let (sample_t, forward, next_pc, push_wait, crossed_pins) = match entry_kind {
             ExecEntryKind::Stop => {
+                let t = state.timeline_time().clamp(0.0, length);
                 state.timeline_playing = false;
                 state.timeline_generation = state.timeline_generation.wrapping_add(1);
-                let t = state.timeline_time().clamp(0.0, length);
                 (
                     t,
                     state.timeline_forward,
@@ -481,12 +475,23 @@ impl FastVm {
                     ExecEntryKind::ReverseFromEnd => length,
                     _ => state.timeline_time().clamp(0.0, length),
                 };
+                let crossed = desc.def.crossed_events(t, t, forward, true);
+                let needed_conts = 1usize.saturating_add(crossed.len());
+                let needed_bytes = self
+                    .cont_stack
+                    .len()
+                    .saturating_add(needed_conts)
+                    .saturating_mul(std::mem::size_of::<VmCont>());
+                if needed_bytes > self.cont_charged_bytes {
+                    let delta = needed_bytes - self.cont_charged_bytes;
+                    self.budget.retain(delta)?;
+                    self.cont_charged_bytes = needed_bytes;
+                }
                 state.set_timeline_time(t);
                 state.timeline_forward = forward;
                 state.timeline_playing = true;
                 state.timeline_generation = state.timeline_generation.wrapping_add(1);
                 let generation = state.timeline_generation;
-                let crossed = desc.def.crossed_events(t, t, forward, true);
                 (t, forward, desc.update_pc, Some(generation), crossed)
             }
             _ => {
@@ -502,8 +507,8 @@ impl FastVm {
         };
         drop(host_state);
 
-        // 将采样结果直接写入 Timeline 的持久化寄存器，零 HashMap 构造！
-        self.write_timeline_samples(desc, base, sample_t, forward);
+        // 将采样结果直接写入 Timeline 的持久化寄存器（预解析轨道索引，零 HashMap 构造与 O(1) 采样）。
+        self.write_timeline_samples(desc, base, sample_t, forward)?;
         self.frames[frame_idx].mark_effect_ready(desc.effect_slot);
 
         if let Some(generation) = push_wait {
@@ -513,10 +518,13 @@ impl FastVm {
                 sample_at,
                 phase: 0,
             })?;
-            // 逆序压入事件轨道触发 PC，使 Update 完成后按正序逐一触发事件引脚。
+            // 逆序压入事件轨道触发 PC（按排序后的 event_pcs 二分查找），使 Update 完成后按正序逐一触发事件引脚。
             for pin in crossed_pins.iter().rev() {
-                if let Some((_, ev_pc)) = desc.event_pcs.iter().find(|(p, _)| p == pin) {
-                    self.push_cont_checked(VmCont::Jump(*ev_pc))?;
+                if let Ok(idx) = desc
+                    .event_pcs
+                    .binary_search_by(|(p, _)| p.as_str().cmp(pin.as_str()))
+                {
+                    self.push_cont_checked(VmCont::Jump(desc.event_pcs[idx].1))?;
                 }
             }
         }
@@ -547,12 +555,12 @@ impl FastVm {
         let state: &mut FlowNodeState = if let Some(s) = host_state.as_deref_mut() {
             s
         } else {
-            let slot = desc.flow_state_slot as usize;
-            let frame = &mut self.frames[frame_idx];
-            if frame.flow_states.len() <= slot {
-                frame.flow_states.resize(slot + 1, None);
-            }
-            frame.flow_states[slot].get_or_insert_with(FlowNodeState::default)
+            ensure_frame_flow_state_slot(
+                &mut self.frames,
+                frame_idx,
+                desc.flow_state_slot as usize,
+                &self.budget,
+            )?
         };
 
         if !state.timeline_playing || state.timeline_generation != generation {
@@ -636,16 +644,20 @@ impl FastVm {
         }
         let graph_id = chunk.graph_id;
 
+        let next_ordinal = self.frames[frame_idx]
+            .ordinal
+            .checked_add(1)
+            .ok_or("execution ordinal overflow")?;
         let mut host_state = host.flow_state(&self.scope, graph_id, &desc.node_id)?;
         let state: &mut FlowNodeState = if let Some(s) = host_state.as_deref_mut() {
             s
         } else {
-            let slot = desc.flow_state_slot as usize;
-            let frame = &mut self.frames[frame_idx];
-            if frame.flow_states.len() <= slot {
-                frame.flow_states.resize(slot + 1, None);
-            }
-            frame.flow_states[slot].get_or_insert_with(FlowNodeState::default)
+            ensure_frame_flow_state_slot(
+                &mut self.frames,
+                frame_idx,
+                desc.flow_state_slot as usize,
+                &self.budget,
+            )?
         };
 
         if !state.timeline_playing || state.timeline_generation != generation {
@@ -671,23 +683,34 @@ impl FastVm {
                     candidate
                 }
             };
+            // 防护极大时间（如 2^49 秒）下 f64 精度不足导致单拍推进被舍入回 prev 的逻辑活锁。
+            if !st.duration.is_zero() && next_time == prev {
+                return Err("Timeline position cannot advance at extreme time precision".into());
+            }
             (prev, next_time)
         } else {
             let wrapped = if forward { 0.0 } else { length };
             (wrapped, wrapped)
         };
-        state.set_timeline_time(next_time);
-        drop(host_state);
-
-        self.frames[frame_idx].ordinal = self.frames[frame_idx]
-            .ordinal
-            .checked_add(1)
-            .ok_or("execution ordinal overflow")?;
-
         let crossed = desc
             .def
             .crossed_events(prev, next_time, forward, step.is_none());
-        self.write_timeline_samples(desc, base, next_time, forward);
+        let needed_conts = 1usize.saturating_add(crossed.len());
+        let needed_bytes = self
+            .cont_stack
+            .len()
+            .saturating_add(needed_conts)
+            .saturating_mul(std::mem::size_of::<VmCont>());
+        if needed_bytes > self.cont_charged_bytes {
+            let delta = needed_bytes - self.cont_charged_bytes;
+            self.budget.retain(delta)?;
+            self.cont_charged_bytes = needed_bytes;
+        }
+        state.set_timeline_time(next_time);
+        drop(host_state);
+
+        self.frames[frame_idx].ordinal = next_ordinal;
+        self.write_timeline_samples(desc, base, next_time, forward)?;
         self.frames[frame_idx].mark_effect_ready(desc.effect_slot);
 
         self.push_cont_checked(VmCont::TimelineWait {
@@ -697,12 +720,17 @@ impl FastVm {
             phase: step.map_or(0, |s| s.next_phase),
         })?;
         for pin in crossed.iter().rev() {
-            if let Some((_, ev_pc)) = desc.event_pcs.iter().find(|(p, _)| p == pin) {
-                self.push_cont_checked(VmCont::Jump(*ev_pc))?;
+            if let Ok(idx) = desc
+                .event_pcs
+                .binary_search_by(|(p, _)| p.as_str().cmp(pin.as_str()))
+            {
+                self.push_cont_checked(VmCont::Jump(desc.event_pcs[idx].1))?;
             }
         }
         Ok(Some(desc.update_pc as usize))
     }
+
+
 
     /// 弹出当前帧最早到期的延迟路径；若尚未到期则挂起 `Suspension::Delay`。
     pub(super) fn pop_delayed_path(
@@ -780,18 +808,21 @@ impl FastVm {
         base: usize,
         time: f64,
         forward: bool,
-    ) {
+    ) -> Result<(), String> {
+        let mut staged = Vec::with_capacity(desc.track_regs.len());
+        for &(track_idx, reg) in desc.track_regs.iter() {
+            let val = sample_timeline_track(&desc.def.tracks[track_idx], time)?;
+            staged.push((reg, val));
+        }
         if let Some(reg) = desc.direction_reg {
             self.value_stack[base + reg as usize] = VmVal::from_value(Value::Name(
                 if forward { "Forward" } else { "Backward" }.into(),
             ));
         }
-        for (track_id, reg) in desc.track_regs.iter() {
-            if let Some(track) = desc.def.tracks.iter().find(|t| t.id == *track_id) {
-                let val = sample_timeline_track(track, time);
-                self.value_stack[base + *reg as usize] = val;
-            }
+        for (reg, val) in staged {
+            self.value_stack[base + reg as usize] = val;
         }
+        Ok(())
     }
 
     /// 执行 `HostQuery` / `HostCommand` / `HostTask`。
@@ -1201,12 +1232,16 @@ impl FastVm {
         let mut charge = |cost: crate::ValueVisitCost,
                           constructor: Option<&crate::TypeKey>|
          -> Result<(), String> {
-            let steps = cost.nodes as u32;
+            let steps = u32::try_from(cost.nodes)
+                .map_err(|_| "execution step budget exhausted".to_owned())?;
             if *remaining >= steps {
                 *remaining -= steps;
             } else {
                 let extra = steps - *remaining;
-                if (extra as usize) > self.budget.remaining_steps() {
+                let total_pending = (self.step_debt as usize)
+                    .saturating_add(self.executed_step_debt as usize)
+                    .saturating_add(extra as usize);
+                if total_pending > self.budget.remaining_steps() {
                     return Err("execution step budget exhausted".into());
                 }
                 *remaining = 0;
@@ -1519,17 +1554,28 @@ impl FastVm {
             .resize(new_base + new_reg_count, VmVal::None);
 
         for (slot, port) in entry.inputs.iter().enumerate() {
-            self.budget.retain(value_bytes(&item))?;
-            let val = match port.name.as_str() {
-                "item" => VmVal::from_value(item.clone()),
-                "index" => VmVal::Int(ordinal as i64),
+            let (val, charge_bytes) = match port.name.as_str() {
+                "item" => (VmVal::from_value(item.clone()), value_bytes(&item)),
+                "index" => (VmVal::Int(ordinal as i64), std::mem::size_of::<i64>()),
                 _ => return Err("ForEach body needs item/index ports".into()),
             };
+            self.budget.retain(charge_bytes)?;
             self.value_stack[new_base + slot] = val;
         }
         let local_base = new_base + callee.local_base as usize;
         for (i, default_val) in callee.local_defaults.iter().enumerate() {
             self.value_stack[local_base + i] = default_val.clone();
+        }
+
+        let mut body_written = EffectBitset::default();
+        let track_written = self.debug_tracking;
+        if track_written {
+            for slot in 0..entry.inputs.len() {
+                body_written.mark_ready(slot as u16);
+            }
+            for i in 0..callee.local_defaults.len() {
+                body_written.mark_ready(callee.local_base + i as u16);
+            }
         }
 
         let parent_is_fn = self.frames[parent_idx].is_function;
@@ -1547,6 +1593,8 @@ impl FastVm {
             trace_visit: None,
             debug_point_cursor: None,
             effect_bits: EffectBitset::default(),
+            reg_written: body_written,
+            reg_written_tracked: track_written,
             flow_states: Vec::new(),
             delayed_paths: std::collections::BinaryHeap::new(),
             delay_clock: Duration::ZERO,
@@ -1979,10 +2027,24 @@ impl FastVm {
                     .map(|(id, v)| (id.to_string(), v))
                     .collect();
                 let by_pin = self.canonicalize_host_outputs(by_pin, &desc.outputs)?;
+                let mut staged_writes = Vec::with_capacity(desc.outputs.len());
                 for (pin, reg, ty) in desc.outputs.iter() {
                     if let Some(val) = by_pin.get(pin) {
                         let vm_val = cast_value_in(val, ty, self.limits.value_bytes)?;
-                        self.value_stack[base + *reg as usize] = vm_val;
+                        staged_writes.push((*reg, vm_val));
+                    }
+                }
+                // 正常返回时清空非活动的业务错误输出寄存器，避免循环中暴露历史错误输出。
+                for &(_, err_reg) in desc.error_outputs.iter() {
+                    self.value_stack[base + err_reg as usize] = VmVal::None;
+                    if self.frames[frame_idx].reg_written_tracked {
+                        self.frames[frame_idx].reg_written.unmark_ready(err_reg);
+                    }
+                }
+                for (reg, vm_val) in staged_writes {
+                    self.value_stack[base + reg as usize] = vm_val;
+                    if self.frames[frame_idx].reg_written_tracked {
+                        self.frames[frame_idx].reg_written.mark_ready(reg);
                     }
                 }
             }
@@ -2020,6 +2082,13 @@ impl FastVm {
                         Err("captured business error exceeds single-value budget".into()),
                     );
                 }
+                // 业务错误分支清空非活动的正常输出寄存器，避免循环中暴露上轮成功结果。
+                for &(_, out_reg, _) in desc.outputs.iter() {
+                    self.value_stack[base + out_reg as usize] = VmVal::None;
+                    if self.frames[frame_idx].reg_written_tracked {
+                        self.frames[frame_idx].reg_written.unmark_ready(out_reg);
+                    }
+                }
                 let err_map = [
                     ("code", error.code),
                     ("message", error.message),
@@ -2031,6 +2100,9 @@ impl FastVm {
                         .to_string();
                     if let Some((_, reg)) = desc.error_outputs.iter().find(|(p, _)| p == &pin) {
                         self.value_stack[base + *reg as usize] = VmVal::str(text);
+                        if self.frames[frame_idx].reg_written_tracked {
+                            self.frames[frame_idx].reg_written.mark_ready(*reg);
+                        }
                     }
                 }
                 target_pc = desc.failed_pc;
@@ -2143,10 +2215,10 @@ impl FastVm {
                     .event_schemas
                     .get(event)
                     .ok_or("wait event signature is missing")?;
-                if values
-                    .keys()
-                    .any(|id| !schema.iter().any(|port| port.id == *id))
-                {
+                // 使用集合 O(N) 校验未声明端口，消除 O(N²) 扫描。
+                let declared_ids: std::collections::HashSet<PortId> =
+                    schema.iter().map(|port| port.id).collect();
+                if values.keys().any(|id| !declared_ids.contains(id)) {
                     return Err("event resume contains an undeclared port".into());
                 }
                 let values = canonical_owned_arguments(
@@ -2156,6 +2228,34 @@ impl FastVm {
                     &self.budget,
                     self.limits.value_bytes,
                 )?;
+                // 阶段 1（Prepare）：完整校验、分离 PortId/名称命名空间、暂存全部目标写集与预算。
+                let mut by_id: std::collections::HashMap<String, &Value> =
+                    std::collections::HashMap::with_capacity(schema.len());
+                let mut by_name: std::collections::HashMap<&str, &Value> =
+                    std::collections::HashMap::with_capacity(schema.len());
+                let mut total_val_bytes = 0usize;
+                for port in schema {
+                    let v = values
+                        .get(&port.id)
+                        .ok_or("event resume is missing a declared port")?;
+                    validate_vm_public_value(v, self.limits.value_bytes)?;
+                    total_val_bytes = total_val_bytes
+                        .checked_add(value_bytes(v))
+                        .ok_or("event value reservation overflow")?;
+                    by_id.insert(port.id.to_string(), v);
+                    by_name.entry(port.name.as_str()).or_insert(v);
+                }
+                let desc = &chunk.events[*desc_idx as usize];
+                let mut staged_writes = Vec::with_capacity(desc.outputs.len());
+                for (pin, reg, ty) in desc.outputs.iter() {
+                    let raw = by_id
+                        .get(pin)
+                        .copied()
+                        .or_else(|| by_name.get(pin.as_str()).copied())
+                        .ok_or("resume result is missing a declared output")?;
+                    let vm_val = cast_value_in(raw, ty, self.limits.value_bytes)?;
+                    staged_writes.push((*reg, vm_val));
+                }
                 let alias_copy = values.values().try_fold(0usize, |sum, value| {
                     sum.checked_add(
                         clone_payload_bytes(value)
@@ -2164,35 +2264,30 @@ impl FastVm {
                     )
                     .ok_or("event alias copy overflow")
                 })?;
-                self.budget.retain(
-                    alias_copy
-                        .checked_add(private_rows_bytes::<(String, Value)>(
-                            schema.len() * 2,
-                            schema.iter().map(|p| p.name.len() + 64).sum(),
-                        )?)
-                        .ok_or("event alias reservation overflow")?,
-                )?;
-                let mut by_pin = HostValues::new();
+                let total_retain = alias_copy
+                    .checked_add(private_rows_bytes::<(String, Value)>(
+                        schema.len() * 2,
+                        schema.iter().map(|p| p.name.len() + 64).sum(),
+                    )?)
+                    .and_then(|b| b.checked_add(total_val_bytes))
+                    .ok_or("event alias reservation overflow")?;
                 for port in schema {
-                    let v = values
-                        .get(&port.id)
-                        .ok_or("event resume is missing a declared port")?;
-                    validate_vm_public_value(v, self.limits.value_bytes)?;
-                    self.budget.process_value(v)?;
-                    self.budget.retain(value_bytes(v))?;
-                    by_pin.insert(port.id.to_string(), v.clone());
-                    by_pin.insert(port.name.clone(), v.clone());
+                    if let Some(v) = values.get(&port.id) {
+                        self.budget.process_value(v)?;
+                    }
                 }
-                let desc = &chunk.events[*desc_idx as usize];
-                for (pin, reg, ty) in desc.outputs.iter() {
-                    let raw = by_pin
-                        .get(pin)
-                        .ok_or("resume result is missing a declared output")?;
-                    let vm_val = cast_value_in(raw, ty, self.limits.value_bytes)?;
-                    self.value_stack[base + *reg as usize] = vm_val;
+                self.budget.retain(total_retain)?;
+
+                // 阶段 2（Commit）：无失败地原子写入寄存器、就绪位与 PC。
+                let frame = &mut self.frames[frame_idx];
+                for (reg, vm_val) in staged_writes {
+                    self.value_stack[base + reg as usize] = vm_val;
+                    if frame.reg_written_tracked {
+                        frame.reg_written.mark_ready(reg);
+                    }
                 }
-                self.frames[frame_idx].mark_effect_ready(desc.effect_slot);
-                self.frames[frame_idx].pc = desc.next_pc;
+                frame.mark_effect_ready(desc.effect_slot);
+                frame.pc = desc.next_pc;
                 self.host_epoch = None;
                 self.state = InvocationState::Ready;
                 Ok(())
@@ -2216,20 +2311,35 @@ impl FastVm {
                 )?;
                 let desc = &chunk.host_ops[*desc_idx as usize];
                 let values = self.canonicalize_host_outputs(values, &desc.outputs)?;
+                let mut total_retain = 0usize;
                 for value in values.values() {
                     validate_vm_public_value(value, self.limits.value_bytes)?;
-                    self.budget.process_value(value)?;
-                    self.budget.retain(value_bytes(value))?;
+                    total_retain = total_retain
+                        .checked_add(value_bytes(value))
+                        .ok_or("host task output budget overflow")?;
                 }
+                let mut staged_writes = Vec::with_capacity(desc.outputs.len());
                 for (pin, reg, ty) in desc.outputs.iter() {
                     let raw = values
                         .get(pin)
                         .ok_or("resume result is missing a declared output")?;
                     let vm_val = cast_value_in(raw, ty, self.limits.value_bytes)?;
-                    self.value_stack[base + *reg as usize] = vm_val;
+                    staged_writes.push((*reg, vm_val));
                 }
-                self.frames[frame_idx].mark_effect_ready(desc.effect_slot);
-                self.frames[frame_idx].pc = desc.next_pc;
+                for value in values.values() {
+                    self.budget.process_value(value)?;
+                }
+                self.budget.retain(total_retain)?;
+
+                let frame = &mut self.frames[frame_idx];
+                for (reg, vm_val) in staged_writes {
+                    self.value_stack[base + reg as usize] = vm_val;
+                    if frame.reg_written_tracked {
+                        frame.reg_written.mark_ready(reg);
+                    }
+                }
+                frame.mark_effect_ready(desc.effect_slot);
+                frame.pc = desc.next_pc;
                 self.host_epoch = None;
                 self.state = InvocationState::Ready;
                 Ok(())
@@ -2253,20 +2363,35 @@ impl FastVm {
                 validate_parameters(&values, expected_outputs, self.limits.value_bytes)?;
                 let desc = &chunk.public_calls[*desc_idx as usize];
                 let values = self.canonicalize_host_outputs(values, &desc.outputs)?;
+                let mut total_retain = 0usize;
                 for value in values.values() {
                     validate_vm_public_value(value, self.limits.value_bytes)?;
-                    self.budget.process_value(value)?;
-                    self.budget.retain(value_bytes(value))?;
+                    total_retain = total_retain
+                        .checked_add(value_bytes(value))
+                        .ok_or("public call output budget overflow")?;
                 }
+                let mut staged_writes = Vec::with_capacity(desc.outputs.len());
                 for (pin, reg, ty) in desc.outputs.iter() {
                     let raw = values
                         .get(pin)
                         .ok_or("resume result is missing a declared output")?;
                     let vm_val = cast_value_in(raw, ty, self.limits.value_bytes)?;
-                    self.value_stack[base + *reg as usize] = vm_val;
+                    staged_writes.push((*reg, vm_val));
                 }
-                self.frames[frame_idx].mark_effect_ready(desc.effect_slot);
-                self.frames[frame_idx].pc = desc.completed_pc;
+                for value in values.values() {
+                    self.budget.process_value(value)?;
+                }
+                self.budget.retain(total_retain)?;
+
+                let frame = &mut self.frames[frame_idx];
+                for (reg, vm_val) in staged_writes {
+                    self.value_stack[base + reg as usize] = vm_val;
+                    if frame.reg_written_tracked {
+                        frame.reg_written.mark_ready(reg);
+                    }
+                }
+                frame.mark_effect_ready(desc.effect_slot);
+                frame.pc = desc.completed_pc;
                 self.host_epoch = None;
                 self.state = InvocationState::Ready;
                 Ok(())
@@ -2288,8 +2413,8 @@ impl FastVm {
                 let desc = &chunk.lib_calls[*desc_idx as usize];
                 let res = match result {
                     Ok(values) => (|| {
-                        self.budget
-                            .retain(private_rows_bytes::<(PortId, Value)>(values.len(), 0)?)?;
+                        let rows_bytes =
+                            private_rows_bytes::<(PortId, Value)>(values.len(), 0)?;
                         let named = library_named_values(values)
                             .map_err(|e| self.record_library_error(&call, e))?;
                         let checked = call
@@ -2305,31 +2430,53 @@ impl FastVm {
                             .collect();
                         validate_parameters(&by_pin, expected_outputs, self.limits.value_bytes)?;
                         let by_pin = self.canonicalize_host_outputs(by_pin, &desc.outputs)?;
+                        let mut total_retain = rows_bytes;
                         for value in by_pin.values() {
                             validate_vm_public_value(value, self.limits.value_bytes)?;
-                            self.budget.process_value(value)?;
-                            self.budget.retain(value_bytes(value))?;
+                            total_retain = total_retain
+                                .checked_add(value_bytes(value))
+                                .ok_or("library task output budget overflow")?;
                         }
+                        let mut staged_writes = Vec::with_capacity(desc.outputs.len());
                         for (pin, reg, ty) in desc.outputs.iter() {
                             let raw = by_pin
                                 .get(pin)
                                 .ok_or("resume result is missing a declared output")?;
                             let vm_val = cast_value_in(raw, ty, self.limits.value_bytes)?;
-                            self.value_stack[base + *reg as usize] = vm_val;
+                            staged_writes.push((*reg, vm_val));
                         }
-                        self.frames[frame_idx].mark_effect_ready(desc.effect_slot);
-                        self.frames[frame_idx].pc = desc.then_pc;
+                        for value in by_pin.values() {
+                            self.budget.process_value(value)?;
+                        }
+                        self.budget.retain(total_retain)?;
+
+                        // 阶段 2（Commit）：清空非活动错误输出并原子提交正常输出。
+                        let frame = &mut self.frames[frame_idx];
+                        for &(_, err_reg) in desc.error_outputs.iter() {
+                            self.value_stack[base + err_reg as usize] = VmVal::None;
+                            if frame.reg_written_tracked {
+                                frame.reg_written.unmark_ready(err_reg);
+                            }
+                        }
+                        for (reg, vm_val) in staged_writes {
+                            self.value_stack[base + reg as usize] = vm_val;
+                            if frame.reg_written_tracked {
+                                frame.reg_written.mark_ready(reg);
+                            }
+                        }
+                        frame.mark_effect_ready(desc.effect_slot);
+                        frame.pc = desc.then_pc;
                         Ok(())
                     })(),
                     Err(error) => (|| {
-                        self.capture_budget_result(
-                            &call,
-                            self.budget.retain(call.error_attribution_bytes()),
-                        )?;
                         let error = error.attributed(&call, self.last_source.clone());
                         if call.error_mode() != LibraryErrorMode::CaptureBusiness
                             || error.kind != LibraryCallErrorKind::Business
                         {
+                            self.capture_budget_result(
+                                &call,
+                                self.budget.retain(call.error_attribution_bytes()),
+                            )?;
                             return Err(self.record_library_error(&call, error));
                         }
                         let text_len = error.code.len()
@@ -2352,9 +2499,21 @@ impl FastVm {
                                 b.checked_add(private_rows_bytes::<(String, ValueType)>(3, 3 * 64)?)
                                     .ok_or_else(|| "captured business error overflow".into())
                             })
+                            .and_then(|b| {
+                                b.checked_add(call.error_attribution_bytes())
+                                    .ok_or_else(|| "captured business error overflow".into())
+                            })
                             .and_then(|b| self.budget.retain(b));
                         self.capture_budget_result(&call, resv)?;
 
+                        // 阶段 2（Commit）：清空非活动正常输出并原子提交错误输出。
+                        let frame = &mut self.frames[frame_idx];
+                        for &(_, out_reg, _) in desc.outputs.iter() {
+                            self.value_stack[base + out_reg as usize] = VmVal::None;
+                            if frame.reg_written_tracked {
+                                frame.reg_written.unmark_ready(out_reg);
+                            }
+                        }
                         for (key, text) in [
                             ("code", error.code),
                             ("message", error.message),
@@ -2367,10 +2526,13 @@ impl FastVm {
                                 desc.error_outputs.iter().find(|(p, _)| p == &pin)
                             {
                                 self.value_stack[base + *reg as usize] = VmVal::str(text);
+                                if frame.reg_written_tracked {
+                                    frame.reg_written.mark_ready(*reg);
+                                }
                             }
                         }
-                        self.frames[frame_idx].mark_effect_ready(desc.effect_slot);
-                        self.frames[frame_idx].pc = desc.failed_pc;
+                        frame.mark_effect_ready(desc.effect_slot);
+                        frame.pc = desc.failed_pc;
                         Ok(())
                     })(),
                 };
@@ -2390,6 +2552,34 @@ impl FastVm {
         }
         result
     }
+}
+
+/// 统一帧私有流控状态槽访问（独立函数以允许同时借用 `budget`/`cont_stack`）：先按扩容槽位增量与状态大小向统一预算预留，再执行 `resize`。
+fn ensure_frame_flow_state_slot<'a>(
+    frames: &'a mut [VmFrame],
+    frame_idx: usize,
+    slot: usize,
+    budget: &crate::run_support::RunBudget,
+) -> Result<&'a mut FlowNodeState, String> {
+    let cur_len = frames[frame_idx].flow_states.len();
+    let slot_delta = (slot + 1).saturating_sub(cur_len);
+    let needs_init = cur_len <= slot || frames[frame_idx].flow_states[slot].is_none();
+    let mut reserve_bytes = slot_delta
+        .checked_mul(std::mem::size_of::<Option<FlowNodeState>>())
+        .ok_or("flow state slot reservation overflow")?;
+    if needs_init {
+        reserve_bytes = reserve_bytes
+            .checked_add(std::mem::size_of::<FlowNodeState>() + 64)
+            .ok_or("flow state slot reservation overflow")?;
+    }
+    if reserve_bytes > 0 {
+        budget.retain(reserve_bytes)?;
+    }
+    let frame = &mut frames[frame_idx];
+    if frame.flow_states.len() <= slot {
+        frame.flow_states.resize(slot + 1, None);
+    }
+    Ok(frame.flow_states[slot].get_or_insert_with(FlowNodeState::default))
 }
 
 fn validate_vm_public_value(value: &Value, limit: usize) -> Result<(), String> {
@@ -2416,21 +2606,42 @@ fn extract_public_target(val: &VmVal) -> Result<RuntimeHandle, String> {
     }
 }
 
-fn sample_timeline_track(track: &blueprint_definition::TimelineTrack, time: f64) -> VmVal {
+fn sample_timeline_track(
+    track: &blueprint_definition::TimelineTrack,
+    time: f64,
+) -> Result<VmVal, String> {
     match &track.kind {
-        TimelineTrackKind::Float { keys } => VmVal::Float(sample_float_keys(keys, time)),
-        TimelineTrackKind::Vector { x, y, z } => VmVal::vector([
-            sample_float_keys(x, time),
-            sample_float_keys(y, time),
-            sample_float_keys(z, time),
-        ]),
-        TimelineTrackKind::Color { r, g, b, a } => VmVal::from_value(Value::Color([
-            sample_float_keys(r, time) as f32,
-            sample_float_keys(g, time) as f32,
-            sample_float_keys(b, time) as f32,
-            sample_float_keys(a, time) as f32,
-        ])),
-        TimelineTrackKind::Event { .. } => VmVal::None,
+        TimelineTrackKind::Float { keys } => {
+            let v = sample_float_keys(keys, time);
+            if !v.is_finite() {
+                return Err("timeline float track sample is not finite".into());
+            }
+            Ok(VmVal::Float(v))
+        }
+        TimelineTrackKind::Vector { x, y, z } => {
+            let v = [
+                sample_float_keys(x, time),
+                sample_float_keys(y, time),
+                sample_float_keys(z, time),
+            ];
+            if v.iter().any(|c| !c.is_finite()) {
+                return Err("timeline vector track sample is not finite".into());
+            }
+            Ok(VmVal::vector(v))
+        }
+        TimelineTrackKind::Color { r, g, b, a } => {
+            let c = [
+                sample_float_keys(r, time) as f32,
+                sample_float_keys(g, time) as f32,
+                sample_float_keys(b, time) as f32,
+                sample_float_keys(a, time) as f32,
+            ];
+            if c.iter().any(|x| !x.is_finite()) {
+                return Err("timeline color track sample is not finite".into());
+            }
+            Ok(VmVal::from_value(Value::Color(c)))
+        }
+        TimelineTrackKind::Event { .. } => Ok(VmVal::None),
     }
 }
 

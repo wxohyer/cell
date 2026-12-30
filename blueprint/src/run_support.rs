@@ -185,6 +185,24 @@ impl RunBudget {
                 .fetch_add(unused as usize, Ordering::Relaxed);
         }
     }
+    /// 在终态（Faulted/Cancelled/Completed）强制结算已执行动态操作的超额欠款，不受取消标志阻断。
+    #[allow(dead_code)]
+    pub(crate) fn consume_steps_best_effort(&self, steps: u32) -> u32 {
+        if steps == 0 {
+            return 0;
+        }
+        let want = steps as usize;
+        let mut taken = 0usize;
+        let _ = self
+            .inner
+            .steps
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |avail| {
+                let take = avail.min(want);
+                taken = take;
+                Some(avail - take)
+            });
+        taken as u32
+    }
     pub(crate) fn retain(&self, bytes: usize) -> Result<(), String> {
         self.inner
             .retained

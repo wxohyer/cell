@@ -122,8 +122,22 @@ impl UnboxedF64Plan {
         x_slot: u16,
         y_out_idx: usize,
         valid_out_idx: Option<usize>,
+        budget_remaining: usize,
     ) -> Option<Self> {
         let reg_count = chunk.reg_count as usize;
+        // 构造前先估算计划与分析表保守上界并校验剩余私有预算，防止先分配后检查造成内存峰值超限。
+        let est_plan_bytes = std::mem::size_of::<UnboxedF64Plan>()
+            .saturating_add(chunk.code.len().saturating_mul(std::mem::size_of::<F64Op>()))
+            .saturating_add(reg_count.saturating_mul(std::mem::size_of::<f64>()))
+            .saturating_add(
+                chunk
+                    .local_defaults
+                    .len()
+                    .saturating_mul(std::mem::size_of::<(usize, f64)>()),
+            );
+        if est_plan_bytes > budget_remaining {
+            return None;
+        }
         // 1. 预扫线性路径（跟随无条件 Jump，拦截环或任意分支/调用）并统计寄存器写入次数。
         let mut linear_pcs = Vec::with_capacity(chunk.code.len());
         let mut visited = vec![false; chunk.code.len()];
@@ -221,6 +235,7 @@ impl UnboxedF64Plan {
         let mut local_resets = Vec::with_capacity(chunk.local_defaults.len());
         let local_base = chunk.local_base as usize;
         for (i, default_val) in chunk.local_defaults.iter().enumerate() {
+            // 遇到 None 局部默认值直接回退通用内核，禁止静默将未初始化 None 强制转成 0.0。
             let v = match default_val {
                 VmVal::Float(f) if f.is_finite() => *f,
                 VmVal::Bool(b) => {
@@ -230,7 +245,6 @@ impl UnboxedF64Plan {
                         0.0
                     }
                 }
-                VmVal::None => 0.0,
                 _ => return None,
             };
             regs[local_base + i] = v;
@@ -471,7 +485,7 @@ impl UnboxedF64Plan {
         })
     }
 
-    /// 极速直线批量循环：直接操作 `&mut [f64]`，返回 `(next_index, completed_all)` 或 `(fault_pc, err)`。
+    /// 极速直线批量循环：直接操作 `&mut [f64]`，返回 `(next_index, completed_all)` 或 `(Option<fault_pc>, err)`。
     #[inline]
     fn eval_batch<F: FnMut(NumericScalarSample)>(
         &mut self,
@@ -481,7 +495,7 @@ impl UnboxedF64Plan {
         consumed: &mut u32,
         total_steps: &mut u64,
         on_sample: &mut F,
-    ) -> Result<(usize, bool), (u32, String)> {
+    ) -> Result<(usize, bool), (Option<u32>, String)> {
         let fixed_steps = self.fixed_steps;
         let x_slot = self.x_slot;
         let y_reg = self.y_reg;
@@ -491,14 +505,15 @@ impl UnboxedF64Plan {
         let regs = &mut self.regs;
 
         while cur_index < xs.len() && *remaining >= fixed_steps {
+            // 输入有限性校验严格先于整样本步数预扣，保证与通用内核故障计费口径一致。
+            let x = xs[cur_index];
+            if !x.is_finite() {
+                return Err((None, "numeric sample input x must be finite Number".into()));
+            }
             *remaining -= fixed_steps;
             *consumed = consumed.saturating_add(fixed_steps);
             *total_steps = total_steps.saturating_add(u64::from(fixed_steps));
 
-            let x = xs[cur_index];
-            if !x.is_finite() {
-                return Err((0, "数学表达式输入包含非有限数值（NaN 或无穷大）".into()));
-            }
             if !local_resets.is_empty() {
                 for &(slot, val) in local_resets.iter() {
                     regs[slot] = val;
@@ -513,7 +528,7 @@ impl UnboxedF64Plan {
                         let v = regs[op.a as usize] + regs[op.b as usize];
                         if require_finite && !v.is_finite() {
                             return Err((
-                                op.src_pc,
+                                Some(op.src_pc),
                                 "数学表达式产生非有限数值（NaN 或无穷大）".into(),
                             ));
                         }
@@ -522,7 +537,7 @@ impl UnboxedF64Plan {
                     F64OpKind::Sub => {
                         let v = regs[op.a as usize] - regs[op.b as usize];
                         if !v.is_finite() {
-                            return Err((op.src_pc, "nonfinite subtraction".into()));
+                            return Err((Some(op.src_pc), "nonfinite subtraction".into()));
                         }
                         v
                     }
@@ -530,7 +545,7 @@ impl UnboxedF64Plan {
                         let v = regs[op.a as usize] * regs[op.b as usize];
                         if require_finite && !v.is_finite() {
                             return Err((
-                                op.src_pc,
+                                Some(op.src_pc),
                                 "数学表达式产生非有限数值（NaN 或无穷大）".into(),
                             ));
                         }
@@ -539,48 +554,48 @@ impl UnboxedF64Plan {
                     F64OpKind::Div => {
                         let r = regs[op.b as usize];
                         if r == 0.0 {
-                            return Err((op.src_pc, "division by zero".into()));
+                            return Err((Some(op.src_pc), "division by zero".into()));
                         }
                         let v = regs[op.a as usize] / r;
                         if !v.is_finite() {
-                            return Err((op.src_pc, "nonfinite division".into()));
+                            return Err((Some(op.src_pc), "nonfinite division".into()));
                         }
                         v
                     }
                     F64OpKind::Rem => {
                         let r = regs[op.b as usize];
                         if r == 0.0 {
-                            return Err((op.src_pc, "数学表达式取模除数为 0".into()));
+                            return Err((Some(op.src_pc), "数学表达式取模除数为 0".into()));
                         }
-                        checked_f64(regs[op.a as usize] % r).map_err(|e| (op.src_pc, e))?
+                        checked_f64(regs[op.a as usize] % r).map_err(|e| (Some(op.src_pc), e))?
                     }
                     F64OpKind::Pow => checked_f64(regs[op.a as usize].powf(regs[op.b as usize]))
-                        .map_err(|e| (op.src_pc, e))?,
+                        .map_err(|e| (Some(op.src_pc), e))?,
                     F64OpKind::Neg => {
-                        checked_f64(-regs[op.a as usize]).map_err(|e| (op.src_pc, e))?
+                        checked_f64(-regs[op.a as usize]).map_err(|e| (Some(op.src_pc), e))?
                     }
                     F64OpKind::Square => {
                         let x0 = regs[op.a as usize];
                         let v = x0 * x0;
                         if !v.is_finite() {
                             return Err((
-                                op.src_pc,
+                                Some(op.src_pc),
                                 "数学表达式产生非有限数值（NaN 或无穷大）".into(),
                             ));
                         }
                         v
                     }
                     F64OpKind::Unary(uop) => {
-                        eval_math_unary(uop, regs[op.a as usize]).map_err(|e| (op.src_pc, e))?
+                        eval_math_unary(uop, regs[op.a as usize]).map_err(|e| (Some(op.src_pc), e))?
                     }
                     F64OpKind::Binary(bop) => {
                         eval_math_binary(bop, regs[op.a as usize], regs[op.b as usize])
-                            .map_err(|e| (op.src_pc, e))?
+                            .map_err(|e| (Some(op.src_pc), e))?
                     }
                     F64OpKind::Clamp => {
                         let v = regs[op.a as usize];
                         if !v.is_finite() {
-                            return Err((op.src_pc, "Clamp expects finite value".into()));
+                            return Err((Some(op.src_pc), "Clamp expects finite value".into()));
                         }
                         let lo = regs[op.b as usize];
                         let hi = regs[op.c as usize];
@@ -593,7 +608,7 @@ impl UnboxedF64Plan {
                         let x0 = regs[op.a as usize];
                         let y0 = regs[op.b as usize];
                         let alpha = regs[op.c as usize];
-                        checked_f64(x0 + (y0 - x0) * alpha).map_err(|e| (op.src_pc, e))?
+                        checked_f64(x0 + (y0 - x0) * alpha).map_err(|e| (Some(op.src_pc), e))?
                     }
                     F64OpKind::NearlyEq => {
                         let l = regs[op.a as usize];
@@ -614,7 +629,7 @@ impl UnboxedF64Plan {
                         let v = regs[op.a as usize];
                         if !v.is_finite() {
                             return Err((
-                                op.src_pc,
+                                Some(op.src_pc),
                                 "数学表达式输入包含非有限数值（NaN 或无穷大）".into(),
                             ));
                         }
@@ -629,7 +644,7 @@ impl UnboxedF64Plan {
                             _ => {
                                 if !l.is_finite() || !r.is_finite() {
                                     return Err((
-                                        op.src_pc,
+                                        Some(op.src_pc),
                                         "Compare order expects finite compatible numbers".into(),
                                     ));
                                 }
@@ -669,7 +684,7 @@ impl UnboxedF64Plan {
 
             let y = regs[y_reg];
             if !y.is_finite() {
-                return Err((0, "numeric result y must be finite Number".into()));
+                return Err((None, "numeric result y must be finite Number".into()));
             }
             let valid = valid_reg.is_none_or(|r| regs[r] != 0.0);
             on_sample(NumericScalarSample { x, y, valid });
@@ -696,6 +711,8 @@ pub(crate) struct NumericKernel {
     frames: Vec<NumericFrame>,
     /// 当前是否正处于一个尚未完成的样本内部。
     sample_active: bool,
+    /// 当前挂起样本对应的批次游标（续跑时强校验绑定，防止错位续跑）。
+    sample_index: usize,
     /// 当前正在求值的样本输入 `x`。
     current_x: f64,
     /// 跨切片未偿清的基本块步数欠账（确保小切片下绝不超发步数且总步数精确）。
@@ -790,12 +807,14 @@ impl NumericKernel {
             value_stack[slot] = VmVal::Float(*v);
         }
 
+        let plan_budget_remaining = limits.retained_bytes.saturating_sub(initial_bytes);
         let mut unboxed_plan = UnboxedF64Plan::try_build(
             root_chunk,
             &value_stack,
             x_slot_usize as u16,
             y_out_idx,
             valid_out_idx,
+            plan_budget_remaining,
         );
         let mut retained_bytes = initial_bytes;
         if let Some(plan) = &unboxed_plan {
@@ -836,6 +855,7 @@ impl NumericKernel {
             value_stack,
             frames,
             sample_active: false,
+            sample_index: 0,
             current_x: 0.0,
             step_debt: 0,
             total_steps: 0,
@@ -863,7 +883,20 @@ impl NumericKernel {
         slice_steps: u32,
         mut on_sample: F,
     ) -> NumericEvalSliceOutcome {
-        if start_index >= xs.len() {
+        // 若当前仍有挂起样本未完成，强校验续跑游标与输入 x 位模式一致，防止调用方错位续跑。
+        if self.sample_active {
+            if start_index >= xs.len()
+                || start_index != self.sample_index
+                || xs[start_index].to_bits() != self.current_x.to_bits()
+            {
+                return NumericEvalSliceOutcome::Faulted {
+                    message: "numeric resume cursor or input x mismatches suspended sample".into(),
+                    source: None,
+                    library_error: None,
+                    steps_consumed: 0,
+                };
+            }
+        } else if start_index >= xs.len() {
             return NumericEvalSliceOutcome::Completed { steps_consumed: 0 };
         }
         if slice_steps == 0 {
@@ -935,11 +968,13 @@ impl NumericKernel {
                     // 若剩余步数不足 1 个样本，落回下方通用字节码循环按单条 ChargeBlock 精确抢占/扣至耗尽。
                 }
                 Err((fault_pc, message)) => {
-                    let chunk = self.module.chunk(self.root_chunk_idx);
-                    let source = chunk
-                        .node_at_pc(fault_pc)
-                        .and_then(|nid| self.prepared.source_location(chunk.graph_id, nid))
-                        .cloned();
+                    let source = fault_pc.and_then(|pc| {
+                        let chunk = self.module.chunk(self.root_chunk_idx);
+                        chunk
+                            .node_at_pc(pc)
+                            .and_then(|nid| self.prepared.source_location(chunk.graph_id, nid))
+                            .cloned()
+                    });
                     return NumericEvalSliceOutcome::Faulted {
                         message,
                         source,
@@ -966,7 +1001,7 @@ impl NumericKernel {
                     steps_consumed: consumed,
                 };
             }
-            self.init_root_sample(x);
+            self.init_root_sample(effective_start, x);
         }
 
         match self.run_loop(
@@ -998,7 +1033,7 @@ impl NumericKernel {
     }
 
     #[inline]
-    fn init_root_sample(&mut self, x: f64) {
+    fn init_root_sample(&mut self, index: usize, x: f64) {
         let root_chunk = self.module.chunk(self.root_chunk_idx);
         let reg_count = root_chunk.reg_count as usize;
         self.frames.truncate(1);
@@ -1024,6 +1059,7 @@ impl NumericKernel {
             }
         }
         self.value_stack[self.x_slot as usize] = VmVal::Float(x);
+        self.sample_index = index;
         self.current_x = x;
         self.sample_active = true;
     }
@@ -1544,12 +1580,8 @@ impl NumericKernel {
                         };
                         VmVal::Int(sum)
                     } else if let (Some(a), Some(b)) = (lhs.as_f64(), rhs.as_f64()) {
-                        let v = a + b;
-                        if !v.is_finite() {
-                            self.frames[frame_idx].pc = cur_pc;
-                            return Err("runtime number is not finite".into());
-                        }
-                        VmVal::Float(v)
+                        // 与 FastVm AddAny 及旧引擎普通 Add 语义对齐。
+                        VmVal::Float(a + b)
                     } else {
                         self.frames[frame_idx].pc = cur_pc;
                         return Err("Add expects numeric inputs".into());
@@ -1593,12 +1625,8 @@ impl NumericKernel {
                         };
                         VmVal::Int(prod)
                     } else if let (Some(a), Some(b)) = (lhs.as_f64(), rhs.as_f64()) {
-                        let v = a * b;
-                        if !v.is_finite() {
-                            self.frames[frame_idx].pc = cur_pc;
-                            return Err("runtime number is not finite".into());
-                        }
-                        VmVal::Float(v)
+                        // 与 FastVm MulAny 及旧引擎普通 Multiply 语义对齐。
+                        VmVal::Float(a * b)
                     } else {
                         self.frames[frame_idx].pc = cur_pc;
                         return Err("Mul expects numeric inputs".into());
@@ -1679,15 +1707,22 @@ impl NumericKernel {
                     self.value_stack[base + instr.a as usize] = VmVal::Bool(eq);
                 }
                 Opcode::LessAny => {
-                    let Some(a) = self.value_stack[base + instr.b as usize].as_f64() else {
-                        self.frames[frame_idx].pc = cur_pc;
-                        return Err("Less expects numeric lhs".into());
+                    let lhs = &self.value_stack[base + instr.b as usize];
+                    let rhs = &self.value_stack[base + instr.c as usize];
+                    let res = if let (Some(a), Some(b)) = (lhs.as_i64(), rhs.as_i64()) {
+                        a < b
+                    } else {
+                        let Some(a) = lhs.as_f64() else {
+                            self.frames[frame_idx].pc = cur_pc;
+                            return Err("Less expects numeric lhs".into());
+                        };
+                        let Some(b) = rhs.as_f64() else {
+                            self.frames[frame_idx].pc = cur_pc;
+                            return Err("Less expects numeric rhs".into());
+                        };
+                        a < b
                     };
-                    let Some(b) = self.value_stack[base + instr.c as usize].as_f64() else {
-                        self.frames[frame_idx].pc = cur_pc;
-                        return Err("Less expects numeric rhs".into());
-                    };
-                    self.value_stack[base + instr.a as usize] = VmVal::Bool(a < b);
+                    self.value_stack[base + instr.a as usize] = VmVal::Bool(res);
                 }
 
                 // ---- 同步子函数调用与返回 ----
@@ -1701,21 +1736,8 @@ impl NumericKernel {
                     let callee_idx = desc.callee_chunk;
                     let callee = self.module.chunk(callee_idx);
 
-                    self.frames[frame_idx].pc = pc as u32;
-                    let new_base = self.value_stack.len();
-                    let new_end = new_base + callee.reg_count as usize;
-                    let extra_bytes = (callee.reg_count as usize)
-                        .saturating_mul(std::mem::size_of::<VmVal>())
-                        .saturating_add(std::mem::size_of::<NumericFrame>());
-                    if self.value_stack.capacity() < new_end {
-                        self.retained_bytes = self.retained_bytes.saturating_add(extra_bytes);
-                        if self.retained_bytes > self.limits.retained_bytes {
-                            self.frames[frame_idx].pc = cur_pc;
-                            return Err("invocation memory budget exhausted".into());
-                        }
-                    }
-                    self.value_stack.resize(new_end, VmVal::None);
-
+                    // 阶段 1（Prepare）：先完成全部实参校验转换及容量预算预检，失败时不污染栈或 retained_bytes。
+                    let mut staged_args = Vec::with_capacity(desc.arg_regs.len());
                     for (i, &arg_reg) in desc.arg_regs.iter().enumerate() {
                         let arg_val = self.value_stack[base + arg_reg as usize].clone();
                         let expected_ty = &desc.arg_types[i];
@@ -1731,6 +1753,32 @@ impl NumericKernel {
                                     .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?
                             }
                         };
+                        staged_args.push(converted);
+                    }
+
+                    let new_base = self.value_stack.len();
+                    let new_end = new_base + callee.reg_count as usize;
+                    let mut extra_bytes = 0usize;
+                    if self.value_stack.capacity() < new_end {
+                        extra_bytes = extra_bytes.saturating_add(
+                            (new_end - self.value_stack.capacity())
+                                .saturating_mul(std::mem::size_of::<VmVal>()),
+                        );
+                    }
+                    if self.frames.capacity() <= self.frames.len() {
+                        extra_bytes = extra_bytes.saturating_add(std::mem::size_of::<NumericFrame>());
+                    }
+                    let next_retained = self.retained_bytes.saturating_add(extra_bytes);
+                    if next_retained > self.limits.retained_bytes {
+                        self.frames[frame_idx].pc = cur_pc;
+                        return Err("invocation memory budget exhausted".into());
+                    }
+
+                    // 阶段 2（Commit）：提交预算、扩容并压入新调用帧。
+                    self.retained_bytes = next_retained;
+                    self.frames[frame_idx].pc = pc as u32;
+                    self.value_stack.resize(new_end, VmVal::None);
+                    for (i, converted) in staged_args.into_iter().enumerate() {
                         self.value_stack[new_base + i] = converted;
                     }
                     let local_base = new_base + callee.local_base as usize;
@@ -1831,6 +1879,7 @@ impl NumericKernel {
                             }
                         }
                         self.value_stack[self.x_slot as usize] = VmVal::Float(next_x);
+                        self.sample_index = cur_index;
                         self.current_x = next_x;
                         pc = 0;
                     }
@@ -2020,7 +2069,7 @@ mod tests {
         ];
         let chunk = make_chunk(code, 6, 5, 1, vec![VmVal::Float(1.0)]);
         let init_stack = vec![VmVal::None; 6];
-        let mut plan = UnboxedF64Plan::try_build(&chunk, &init_stack, 0, 0, None)
+        let mut plan = UnboxedF64Plan::try_build(&chunk, &init_stack, 0, 0, None, usize::MAX)
             .expect("plan should build");
         let mut rem = 100u32;
         let mut cons = 0u32;
@@ -2042,7 +2091,7 @@ mod tests {
         ];
         let chunk = make_chunk(code, 3, 3, 0, vec![]);
         let init_stack = vec![VmVal::None; 3];
-        let mut plan = UnboxedF64Plan::try_build(&chunk, &init_stack, 0, 0, None)
+        let mut plan = UnboxedF64Plan::try_build(&chunk, &init_stack, 0, 0, None, usize::MAX)
             .expect("plan should build");
         let mut rem = 100u32;
         let mut cons = 0u32;
@@ -2060,5 +2109,44 @@ mod tests {
         assert_eq!(cast_vm_val_to_i64(&VmVal::Float(3.9)).unwrap(), 3);
         assert!(cast_vm_val_to_i64(&VmVal::Float(f64::NAN)).is_err());
         assert!(cast_vm_val_to_i64(&VmVal::Float(f64::INFINITY)).is_err());
+    }
+
+    #[test]
+    fn unboxed_plan_rejects_nan_input_before_charging_steps_and_respects_budget_cap() {
+        let code = vec![
+            Instr::charge_block(10),
+            Instr::abc(Opcode::AddF64, 1, 0, 0),
+            Instr::ab(Opcode::Return, 1, 1),
+        ];
+        let chunk = make_chunk(code, 2, 2, 0, vec![]);
+        let init_stack = vec![VmVal::None; 2];
+
+        // 预算不足时构造前即返回 None，不强行分配
+        assert!(UnboxedF64Plan::try_build(&chunk, &init_stack, 0, 0, None, 16).is_none());
+
+        let mut plan = UnboxedF64Plan::try_build(&chunk, &init_stack, 0, 0, None, usize::MAX)
+            .expect("plan should build");
+        let mut rem = 100u32;
+        let mut cons = 0u32;
+        let mut tot = 0u64;
+        let err = plan
+            .eval_batch(&[f64::NAN], 0, &mut rem, &mut cons, &mut tot, &mut |_| {})
+            .expect_err("NaN input must fail");
+        assert!(err.0.is_none(), "输入非法不应归因到 PC 0 节点");
+        assert_eq!(cons, 0, "输入非法在扣步前拦截，不得预扣样本步数");
+        assert_eq!(tot, 0);
+        assert_eq!(rem, 100);
+    }
+
+    #[test]
+    fn unboxed_plan_declines_none_local_default() {
+        let code = vec![Instr::charge_block(1), Instr::ab(Opcode::Return, 0, 1)];
+        let mut chunk = make_chunk(code, 2, 1, 1, vec![]);
+        chunk.local_defaults = Box::new([VmVal::None]);
+        let init_stack = vec![VmVal::None; 2];
+        assert!(
+            UnboxedF64Plan::try_build(&chunk, &init_stack, 0, 0, None, usize::MAX).is_none(),
+            "含 None 默认局部变量时应回退通用内核，不得静默转为 0.0"
+        );
     }
 }

@@ -229,3 +229,117 @@ fn oversized_backing_capacity_is_rejected_even_for_a_single_visible_sample() {
         .unwrap();
     assert_eq!(finish(&mut run, valid).unwrap().samples[0].y, 4.);
 }
+
+#[test]
+fn division_by_zero_on_exact_last_budget_step_is_not_masked_as_budget() {
+    use blueprint::{CompiledEntry, CompiledProgram, EntryKey, EntryPort, Graph, Node, NodeKind};
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+
+    let mut ids = SystemIdGenerator;
+    let gid = ids.generate();
+    let func = ids.generate();
+    let x_port: blueprint_definition::PortId = ids.generate();
+    let y_port: blueprint_definition::PortId = ids.generate();
+
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g.add_node(Node::new(
+        "in_x",
+        NodeKind::Input {
+            name: x_port.to_string(),
+            ty: ValueType::Float,
+        },
+    ));
+    g.add_node(Node::new(
+        "one",
+        NodeKind::Const {
+            value: Value::Float(1.0),
+        },
+    ));
+    g.add_node(Node::new("div", NodeKind::Divide));
+    g.add_node(Node::new(
+        "ret",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(y_port.to_string(), ValueType::Float)]),
+        },
+    ));
+    g.connect("one", "out", "div", "lhs").unwrap();
+    g.connect("in_x", "out", "div", "rhs").unwrap();
+    g.connect("div", "out", "ret", &y_port.to_string()).unwrap();
+    g.connect_execution("begin", "then", "ret").unwrap();
+
+    let mut run = RunSession::new(Default::default(), Default::default()).unwrap();
+    let owner = run.create_owner(OwnerKind::Application, None).unwrap();
+    let src_owner = blueprint::SourceOwner {
+        project: ids.generate::<OwnerId>().into_raw(),
+        resource: ids.generate::<OwnerId>().into_raw(),
+        definition: ids.generate(),
+    };
+    let mut program = CompiledProgram::new(src_owner);
+    program.graphs.insert(gid, Arc::new(g));
+    program.entries.insert(
+        EntryKey::Function(func),
+        CompiledEntry {
+            graph: gid,
+            node: "begin".into(),
+            inputs: vec![EntryPort {
+                id: x_port,
+                name: "x".into(),
+                ty: ValueType::Float,
+            }],
+            outputs: vec![EntryPort {
+                id: y_port,
+                name: "y".into(),
+                ty: ValueType::Float,
+            }],
+        },
+    );
+    program
+        .function_purities
+        .insert(func, blueprint_definition::FunctionPurity::Pure);
+
+    let i = run
+        .register_instance(owner, Arc::new(program), Default::default(), &NullHost)
+        .unwrap();
+    run.mount_owner(owner, &mut NullHost).unwrap();
+    let plan = run
+        .numeric_function(
+            i,
+            NumericFunctionSelector {
+                function: func,
+                x: x_port,
+                y: y_port,
+                valid: None,
+            },
+        )
+        .unwrap();
+    // 先跑一次正常单样本测出精确步数，再将 limits.steps 设为恰好等于该步数并传入 x=0.0 触发除零。
+    let probe = run
+        .begin_numeric_batch(i, plan.clone(), BTreeMap::new(), vec![2.0], Default::default())
+        .unwrap();
+    let exact_steps = finish(&mut run, probe).unwrap().steps;
+
+    let job = run
+        .begin_numeric_batch(
+            i,
+            plan,
+            BTreeMap::new(),
+            vec![0.0],
+            NumericBatchLimits {
+                steps: exact_steps,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let err = finish(&mut run, job).expect_err("x=0.0 必须触发除零错误");
+    assert_eq!(
+        err.kind,
+        RuntimeErrorKind::Host,
+        "最后一步发生的除零真实故障不得被误归类为 Budget: {err:?}"
+    );
+    assert!(
+        err.message.contains("division by zero"),
+        "unexpected error message: {}",
+        err.message
+    );
+}

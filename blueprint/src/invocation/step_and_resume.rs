@@ -440,7 +440,7 @@ impl ProgramInvocation {
         {
             consumed += 1;
             if let Err(error) = self.budget.step() {
-                self.state = if error.contains("cancelled") {
+                self.state = if self.budget.is_cancelled() {
                     InvocationState::Cancelled
                 } else {
                     InvocationState::Faulted(error)

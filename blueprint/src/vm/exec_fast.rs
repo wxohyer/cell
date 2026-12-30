@@ -166,6 +166,10 @@ pub(super) struct VmFrame {
     pub debug_point_cursor: Option<(u32, usize)>,
     /// 本帧 Effect 执行就绪位图（前 64 个槽位内联于单个 u64，超出自动按需扩展）。
     pub effect_bits: EffectBitset,
+    /// 调试模式专用寄存器已写位图（仅在 `reg_written_tracked == true` 且 `SINGLE_STEP == true` 时维护，`exec_fast` 零成本）。
+    pub reg_written: EffectBitset,
+    /// 本帧是否从入帧起即追踪寄存器写入有效性（用于区分启动即调试 vs 中途热附加）。
+    pub reg_written_tracked: bool,
     /// 独立宿主下的帧私有有状态流控 / Timeline 状态槽（按需懒分配）。
     pub flow_states: Vec<Option<FlowNodeState>>,
     /// 同帧并发延迟分支优先队列。
@@ -216,6 +220,8 @@ pub(crate) struct FastVm {
     pub(super) frames: Vec<VmFrame>,
     pub(super) value_stack: Vec<VmVal>,
     pub(super) cont_stack: Vec<VmCont>,
+    /// 续体栈已向统一 `budget.retain` 缴纳的高水位字节数（防止续体栈独享独立内存池）。
+    pub(super) cont_charged_bytes: usize,
     pub(super) state: InvocationState,
     pub(super) host_epoch: Option<u64>,
     pub(super) last_source: Option<SourceLocation>,
@@ -266,8 +272,7 @@ impl FastVm {
             return Err("invocation received an undeclared input port".into());
         }
 
-        let initial_frame_bytes = chunk.frame_retained_bytes.max(min_frame_bytes);
-        budget.retain(initial_frame_bytes)?;
+        // 先完整校验与转换所有入口参数，通过后再向共享预算预留根帧内存，避免构造失败泄漏共享保留额度。
         let reg_count = chunk.reg_count as usize;
         let mut value_stack = Vec::with_capacity(reg_count.max(32));
         value_stack.resize(reg_count, VmVal::None);
@@ -286,6 +291,9 @@ impl FastVm {
             value_stack[local_base + i] = default_val.clone();
         }
 
+        let initial_frame_bytes = chunk.frame_retained_bytes.max(min_frame_bytes);
+        budget.retain(initial_frame_bytes)?;
+
         let root_frame = VmFrame {
             id: std::sync::OnceLock::new(),
             chunk_idx,
@@ -298,6 +306,8 @@ impl FastVm {
             trace_visit: None,
             debug_point_cursor: None,
             effect_bits: EffectBitset::default(),
+            reg_written: EffectBitset::default(),
+            reg_written_tracked: false,
             flow_states: Vec::new(),
             delayed_paths: BinaryHeap::new(),
             delay_clock: Duration::ZERO,
@@ -317,6 +327,7 @@ impl FastVm {
             frames: vec![root_frame],
             value_stack,
             cont_stack: Vec::new(),
+            cont_charged_bytes: 0,
             state: InvocationState::Ready,
             host_epoch: None,
             last_source: None,
@@ -516,7 +527,7 @@ impl FastVm {
         }
 
         let result = self.run_loop::<false>(host, &mut remaining);
-        let consumed = leased.saturating_sub(remaining);
+        let mut consumed = leased.saturating_sub(remaining);
         self.budget.refund_steps(remaining);
 
         if let Err(err) = result {
@@ -529,11 +540,25 @@ impl FastVm {
         } else if matches!(self.state, InvocationState::Ready) {
             self.state = InvocationState::Yielded;
         }
+        // 进入终态（Faulted / Cancelled / Completed）时强制结算已执行的动态超额步数，防止故障终态永久漏计。
+        if self.is_terminal() && self.executed_step_debt > 0 {
+            let settled = self.settle_executed_debt_on_terminal();
+            consumed = consumed.saturating_add(settled);
+        }
 
         StepResult {
             state: self.state.clone(),
             steps_consumed: consumed,
         }
+    }
+
+    /// 在终态强制将 `executed_step_debt` 结算入全局 `budget`，返回实际结算的步数。
+    pub(super) fn settle_executed_debt_on_terminal(&mut self) -> u32 {
+        let debt = std::mem::take(&mut self.executed_step_debt);
+        if debt == 0 {
+            return 0;
+        }
+        self.budget.consume_steps_best_effort(debt)
     }
 
     /// 当 `host_epoch` 变更时，将当前尚未提交的纯求值（含纯子函数帧）回退至序言起点。
@@ -551,6 +576,13 @@ impl FastVm {
             let chunk = self.module.chunk(frame.chunk_idx);
             if let Some(start_pc) = chunk.demand_region_start(frame.pc) {
                 frame.pc = start_pc;
+                // 回退纯求值序言时同步清除临时寄存器的调试已写标记，防止监视面板读到回退前旧值报 Cached。
+                if frame.reg_written_tracked {
+                    let persistent_end = chunk.local_base as usize + chunk.local_defaults.len();
+                    for r in persistent_end..(chunk.reg_count as usize) {
+                        frame.reg_written.unmark_ready(r as u16);
+                    }
+                }
                 rolled_back = true;
             }
         }
@@ -559,10 +591,15 @@ impl FastVm {
         }
     }
 
-    /// 在 `limits.retained_bytes` 上限内安全压入续体栈（避免深嵌套续体绕过内存预算）。
+    /// 统一向 `self.budget.retain` 缴纳续体栈高水位增量，确保续体与帧共享同一 `retained_bytes` 总账。
     #[inline]
     pub(super) fn push_cont_checked(&mut self, cont: VmCont) -> Result<(), String> {
-        push_cont_with_limit(&mut self.cont_stack, self.limits.retained_bytes, cont)
+        push_cont_with_budget(
+            &mut self.cont_stack,
+            &mut self.cont_charged_bytes,
+            &self.budget,
+            cont,
+        )
     }
 
     /// 仅在报错时查冷表还原 `SourceLocation`。
@@ -1031,12 +1068,21 @@ impl FastVm {
                         inputs.push(mv);
                     }
                     let mut extra_steps = 0u32;
+                    let mut total_eval_steps = 0u32;
                     let remaining_budget = self.budget.remaining_steps();
                     let eval_res = desc.expr.eval_with_values(&inputs, || {
+                        // 每 64 步轮询一次取消状态，确保大表达式也能及时响应外部取消。
+                        if total_eval_steps & 63 == 0 && self.budget.is_cancelled() {
+                            return Err("execution cancelled".into());
+                        }
+                        total_eval_steps = total_eval_steps.saturating_add(1);
                         if *remaining > 0 {
                             *remaining -= 1;
                             Ok(())
                         } else if (extra_steps as usize) < remaining_budget {
+                            if extra_steps == 0 && self.budget.is_cancelled() {
+                                return Err("execution cancelled".into());
+                            }
                             extra_steps = extra_steps.saturating_add(1);
                             Ok(())
                         } else {
@@ -1167,13 +1213,16 @@ impl FastVm {
                 }
 
                 Opcode::LessAny => {
-                    let a = self.value_stack[base + instr.b as usize]
-                        .as_f64()
-                        .ok_or("Less expects numeric lhs")?;
-                    let b = self.value_stack[base + instr.c as usize]
-                        .as_f64()
-                        .ok_or("Less expects numeric rhs")?;
-                    self.value_stack[base + instr.a as usize] = VmVal::Bool(a < b);
+                    let lhs = &self.value_stack[base + instr.b as usize];
+                    let rhs = &self.value_stack[base + instr.c as usize];
+                    let res = if let (Some(a), Some(b)) = (lhs.as_i64(), rhs.as_i64()) {
+                        a < b
+                    } else {
+                        let a = lhs.as_f64().ok_or("Less expects numeric lhs")?;
+                        let b = rhs.as_f64().ok_or("Less expects numeric rhs")?;
+                        a < b
+                    };
+                    self.value_stack[base + instr.a as usize] = VmVal::Bool(res);
                 }
 
                 Opcode::AppendStr => {
@@ -1196,11 +1245,13 @@ impl FastVm {
                     let max_bytes = self.limits.value_bytes.min(MAX_VALUE_BYTES);
                     let tpl = self.value_stack[base + desc.template_reg as usize].to_string_lossy();
                     check_value_size(tpl.len())?;
-                    let mut replacements = Vec::with_capacity(desc.arg_regs.len());
-                    for &reg in desc.arg_regs.iter() {
-                        replacements.push(self.value_stack[base + reg as usize].to_string_lossy());
-                    }
-                    let formatted = format_text_fast(&tpl, &replacements, max_bytes)?;
+                    // 按模板占位符惰性物化并缓存参数字符串，避免模板未引用的大字符串被提前全量克隆。
+                    let formatted = format_text_fast(
+                        &tpl,
+                        &desc.arg_regs,
+                        &self.value_stack[base..],
+                        max_bytes,
+                    )?;
                     self.budget.retain(formatted.len())?;
                     self.value_stack[base + instr.a as usize] = VmVal::str(formatted);
                 }
@@ -1239,7 +1290,12 @@ impl FastVm {
                 Opcode::PushSeqCont => {
                     let desc = &chunk.seq_conts[instr.a as usize];
                     for &next_pc in desc.remaining_pcs.iter().rev() {
-                        push_cont_with_limit(&mut self.cont_stack, self.limits.retained_bytes, VmCont::Jump(next_pc))?;
+                        push_cont_with_budget(
+                            &mut self.cont_stack,
+                            &mut self.cont_charged_bytes,
+                            &self.budget,
+                            VmCont::Jump(next_pc),
+                        )?;
                     }
                 }
 
@@ -1256,15 +1312,20 @@ impl FastVm {
                     if first > last {
                         pc = desc.completed_pc as usize;
                     } else {
-                        push_cont_with_limit(&mut self.cont_stack, self.limits.retained_bytes, VmCont::For {
-                            loop_id: desc.loop_id,
-                            cur: first,
-                            last,
-                            eff_reg: desc.index_reg,
-                            body_pc: desc.body_pc,
-                            completed_pc: desc.completed_pc,
-                            broken: false,
-                        })?;
+                        push_cont_with_budget(
+                            &mut self.cont_stack,
+                            &mut self.cont_charged_bytes,
+                            &self.budget,
+                            VmCont::For {
+                                loop_id: desc.loop_id,
+                                cur: first,
+                                last,
+                                eff_reg: desc.index_reg,
+                                body_pc: desc.body_pc,
+                                completed_pc: desc.completed_pc,
+                                broken: false,
+                            },
+                        )?;
                         pc = desc.body_pc as usize;
                     }
                 }
@@ -1290,7 +1351,12 @@ impl FastVm {
                         .unwrap_or(false);
                     if cond {
                         let head_pc = instr.jump_target();
-                        push_cont_with_limit(&mut self.cont_stack, self.limits.retained_bytes, VmCont::While { head_pc })?;
+                        push_cont_with_budget(
+                            &mut self.cont_stack,
+                            &mut self.cont_charged_bytes,
+                            &self.budget,
+                            VmCont::While { head_pc },
+                        )?;
                     }
                 }
 
@@ -1354,6 +1420,17 @@ impl FastVm {
                         self.value_stack[local_base + i] = default_val.clone();
                     }
 
+                    let mut callee_written = EffectBitset::default();
+                    let track_written = self.debug_tracking;
+                    if track_written {
+                        for slot in 0..callee.inputs.len() {
+                            callee_written.mark_ready(slot as u16);
+                        }
+                        for i in 0..callee.local_defaults.len() {
+                            callee_written.mark_ready(callee.local_base + i as u16);
+                        }
+                    }
+
                     let parent_is_fn = self.frames[frame_idx].is_function;
                     let parent_pure = self.frames[frame_idx].is_pure_context;
                     let cont_base = self.cont_stack.len();
@@ -1369,6 +1446,8 @@ impl FastVm {
                         trace_visit: None,
                         debug_point_cursor: None,
                         effect_bits: EffectBitset::default(),
+                        reg_written: callee_written,
+                        reg_written_tracked: track_written,
                         flow_states: Vec::new(),
                         delayed_paths: BinaryHeap::new(),
                         delay_clock: Duration::ZERO,
@@ -1391,13 +1470,15 @@ impl FastVm {
                     let popped = self.frames.pop().ok_or("missing active frame on return")?;
                     self.cont_stack.truncate(popped.cont_base);
 
-                    if let Some(caller) = self.frames.last() {
+                    if let Some(caller) = self.frames.last_mut() {
+                        let caller_chunk_idx = caller.chunk_idx;
+                        let caller_base = caller.base;
+                        let caller_pc = caller.pc as usize;
                         if !popped.is_foreach_body
                             && let Some(desc_idx) = popped.caller_call_desc
                         {
-                            let caller_chunk = self.module.chunk(caller.chunk_idx);
+                            let caller_chunk = self.module.chunk(caller_chunk_idx);
                             let call_desc = &caller_chunk.fn_calls[desc_idx as usize];
-                            let caller_base = caller.base;
                             for (i, &dst_reg) in call_desc.dst_regs.iter().enumerate() {
                                 let val = if i < ret_count {
                                     std::mem::replace(
@@ -1408,13 +1489,16 @@ impl FastVm {
                                     VmVal::None
                                 };
                                 self.value_stack[caller_base + dst_reg as usize] = val;
+                                if SINGLE_STEP && caller.reg_written_tracked {
+                                    caller.reg_written.mark_ready(dst_reg);
+                                }
                             }
                         }
                         self.value_stack.truncate(popped.base);
                         frame_idx = self.frames.len() - 1;
-                        chunk_idx = caller.chunk_idx;
-                        base = caller.base;
-                        pc = caller.pc as usize;
+                        chunk_idx = caller_chunk_idx;
+                        base = caller_base;
+                        pc = caller_pc;
                         // 纯函数子调用返回时若本切片步数已用尽，立即让出以便外部 epoch 变化能在提交前生效。
                         if popped.is_pure_call && *remaining == 0 {
                             self.state = InvocationState::Yielded;
@@ -1722,6 +1806,13 @@ impl FastVm {
             }
             if SINGLE_STEP {
                 if let Some(frame) = self.frames.get_mut(frame_idx) {
+                    if frame.reg_written_tracked && frame.chunk_idx == chunk_idx {
+                        mark_instr_written_regs(
+                            &mut frame.reg_written,
+                            self.module.chunk(chunk_idx),
+                            instr,
+                        );
+                    }
                     frame.pc = pc as u32;
                 }
                 return Ok(());
@@ -1819,6 +1910,21 @@ impl FastVm {
                         sample_at,
                         phase,
                     } => {
+                        if self.budget.is_cancelled() {
+                            return Err("execution cancelled".into());
+                        }
+                        if host.safe_point_required() {
+                            self.cont_stack.push(VmCont::TimelineWait {
+                                desc_idx,
+                                generation,
+                                sample_at,
+                                phase,
+                            });
+                            self.frames[frame_idx].pc =
+                                self.module.chunk(*chunk_idx).code.len() as u32;
+                            self.state = InvocationState::Yielded;
+                            return Ok(true);
+                        }
                         if let Some(next) = self.advance_timeline_wait(
                             host, frame_idx, *chunk_idx, desc_idx, generation, sample_at, phase,
                         )? {
@@ -1832,15 +1938,18 @@ impl FastVm {
                         sample_at,
                         step,
                     } => {
-                        // 推进一次 Timeline 采样消耗 1 步预算，防止 backlog 在小切片内越界推进。
-                        if *remaining == 0 {
+                        if self.budget.is_cancelled() {
+                            return Err("execution cancelled".into());
+                        }
+                        // 推进一次 Timeline 采样受安全点与 1 步预算约束，防止 backlog 在小切片内越界推进。
+                        if host.safe_point_required() || *remaining == 0 {
                             self.cont_stack.push(VmCont::TimelineAdvance {
                                 desc_idx,
                                 generation,
                                 sample_at,
                                 step,
                             });
-                            if self.budget.remaining_steps() == 0 {
+                            if !host.safe_point_required() && self.budget.remaining_steps() == 0 {
                                 return Err("execution step budget exhausted".into());
                             }
                             self.frames[frame_idx].pc =
@@ -1866,8 +1975,11 @@ impl FastVm {
                         effect_slot,
                         completed_pc,
                     } => {
-                        // 每次迭代推进计费 1 步，确保跨挂起不重置且严格受 ExecutionLimits.steps 约束。
-                        if *remaining == 0 {
+                        if self.budget.is_cancelled() {
+                            return Err("execution cancelled".into());
+                        }
+                        // 每次迭代推进受安全点与 1 步预算约束，确保跨挂起不重置且严格受 ExecutionLimits.steps 约束。
+                        if host.safe_point_required() || *remaining == 0 {
                             self.cont_stack.push(VmCont::ForEach {
                                 array,
                                 body_entry,
@@ -1877,7 +1989,7 @@ impl FastVm {
                                 effect_slot,
                                 completed_pc,
                             });
-                            if self.budget.remaining_steps() == 0 {
+                            if !host.safe_point_required() && self.budget.remaining_steps() == 0 {
                                 return Err("execution step budget exhausted".into());
                             }
                             self.frames[frame_idx].pc =
@@ -1922,6 +2034,14 @@ impl FastVm {
             }
 
             // 本帧续体清空后，弹出最早到期的延迟路径（Delay / Timeline）。
+            if self.budget.is_cancelled() {
+                return Err("execution cancelled".into());
+            }
+            if host.safe_point_required() && !self.frames[frame_idx].delayed_paths.is_empty() {
+                self.frames[frame_idx].pc = self.module.chunk(*chunk_idx).code.len() as u32;
+                self.state = InvocationState::Yielded;
+                return Ok(true);
+            }
             if let Some(flow) = self.pop_delayed_path(host, frame_idx, *chunk_idx)? {
                 match flow {
                     M2Flow::Jump(target) => {
@@ -1936,7 +2056,7 @@ impl FastVm {
             break;
         }
 
-        if !allow_implicit_void {
+        if !allow_implicit_void || !self.module.chunk(*chunk_idx).outputs.is_empty() {
             return Err("execution frame ended without declared return output".into());
         }
 
@@ -1974,20 +2094,124 @@ pub(super) fn read_f64(val: &VmVal) -> Result<f64, String> {
 }
 
 #[inline]
-pub(super) fn push_cont_with_limit(
+pub(super) fn push_cont_with_budget(
     cont_stack: &mut Vec<VmCont>,
-    retained_limit: usize,
+    charged_bytes: &mut usize,
+    budget: &RunBudget,
     cont: VmCont,
 ) -> Result<(), String> {
-    let cont_bytes = cont_stack
+    let needed = cont_stack
         .len()
         .saturating_add(1)
         .saturating_mul(std::mem::size_of::<VmCont>());
-    if cont_bytes > retained_limit {
-        return Err("execution retained memory budget exhausted".into());
+    if needed > *charged_bytes {
+        let delta = needed - *charged_bytes;
+        budget.retain(delta)?;
+        *charged_bytes = needed;
     }
     cont_stack.push(cont);
     Ok(())
+}
+
+/// 仅在调试单步模式下记录当前指令写入的目标寄存器，用于区分“未求值”与“已缓存”，对 `exec_fast` 零开销。
+fn mark_instr_written_regs(
+    written: &mut EffectBitset,
+    chunk: &CompiledChunk,
+    instr: super::opcode::Instr,
+) {
+    match instr.op {
+        Opcode::LoadConst
+        | Opcode::LoadNone
+        | Opcode::LoadBool
+        | Opcode::LoadTypedConst
+        | Opcode::Move
+        | Opcode::Cast
+        | Opcode::CastI64ToF64
+        | Opcode::CastF64ToI64
+        | Opcode::CastToBool
+        | Opcode::SetLocal
+        | Opcode::AddI64
+        | Opcode::SubI64
+        | Opcode::MulI64
+        | Opcode::AddI64Imm
+        | Opcode::CmpI64
+        | Opcode::AddF64
+        | Opcode::SubF64
+        | Opcode::MulF64
+        | Opcode::DivF64
+        | Opcode::RemF64
+        | Opcode::PowF64
+        | Opcode::NegF64
+        | Opcode::CmpF64
+        | Opcode::MathUnaryF64
+        | Opcode::MathBinaryF64
+        | Opcode::ClampF64
+        | Opcode::LerpF64
+        | Opcode::NearlyEqF64
+        | Opcode::EnsureFiniteF64
+        | Opcode::NotBool
+        | Opcode::XorBool
+        | Opcode::EvalMathExpr
+        | Opcode::AddAny
+        | Opcode::SubAny
+        | Opcode::MulAny
+        | Opcode::DivAny
+        | Opcode::CmpAny
+        | Opcode::EqualAny
+        | Opcode::LessAny
+        | Opcode::AppendStr
+        | Opcode::FormatText
+        | Opcode::GetVar
+        | Opcode::SelfVal
+        | Opcode::OwnerVal
+        | Opcode::GetBinding
+        | Opcode::CollectionOp
+        | Opcode::PublicGetProp => {
+            written.mark_ready(instr.a);
+        }
+        Opcode::SetVar => {
+            if let Some(r) = chunk.vars[instr.b as usize].eff_reg {
+                written.mark_ready(r);
+            }
+        }
+        Opcode::EnterForCont => {
+            written.mark_ready(chunk.for_conts[instr.a as usize].index_reg);
+        }
+        Opcode::StatefulFlow => {
+            if let Some(r) = chunk.stateful_flows[instr.a as usize].out_reg {
+                written.mark_ready(r);
+            }
+        }
+        Opcode::TimelineOp => {
+            let desc = &chunk.timelines[instr.a as usize];
+            if let Some(r) = desc.direction_reg {
+                written.mark_ready(r);
+            }
+            for &(_, r) in &desc.track_regs {
+                written.mark_ready(r);
+            }
+        }
+        Opcode::HostOp => {
+            for &(_, r, _) in &chunk.host_ops[instr.a as usize].outputs {
+                written.mark_ready(r);
+            }
+        }
+        Opcode::EmitMessage => {
+            if let Some(r) = chunk.messages[instr.a as usize].eff_reg {
+                written.mark_ready(r);
+            }
+        }
+        Opcode::LibraryCall => {
+            let desc = &chunk.lib_calls[instr.a as usize];
+            for &(_, r, _) in &desc.outputs {
+                written.mark_ready(r);
+            }
+            for &(_, r) in &desc.error_outputs {
+                written.mark_ready(r);
+            }
+        }
+        _ => {}
+    }
 }
 
 pub(super) fn cast_vm_val_to_i64(val: &VmVal) -> Result<i64, String> {
@@ -2119,14 +2343,16 @@ pub(super) fn eval_math_binary(op: MathBinaryOp, x: f64, y: f64) -> Result<f64, 
 }
 
 /// 精简文本格式化，与 `value_compute::format_text` 语义保持一致；
-/// 按需缓存参数浮点解析结果、实时校验 `max_bytes` 上限并避免超大有限浮点缩放溢出成 `inf`。
+/// 按模板实际引用惰性物化并缓存参数字符串及浮点解析结果、实时校验 `max_bytes` 上限并避免超大有限浮点缩放溢出成 `inf`。
 fn format_text_fast(
     template: &str,
-    replacements: &[String],
+    arg_regs: &[u16],
+    frame_regs: &[VmVal],
     max_bytes: usize,
 ) -> Result<String, String> {
     let mut result = String::with_capacity(template.len().min(max_bytes));
-    let mut parsed_floats: Vec<Option<Option<f64>>> = vec![None; replacements.len()];
+    let mut cached_strs: Vec<Option<String>> = vec![None; arg_regs.len()];
+    let mut parsed_floats: Vec<Option<Option<f64>>> = vec![None; arg_regs.len()];
     let mut literal_start = 0;
     for (start, _) in template.match_indices('{') {
         if start < literal_start {
@@ -2161,9 +2387,14 @@ fn format_text_fast(
         if let Some(index) = tail[..digits]
             .parse::<usize>()
             .ok()
-            .filter(|&i| i < replacements.len())
+            .filter(|&i| i < arg_regs.len())
         {
-            let replacement = &replacements[index];
+            if cached_strs[index].is_none() {
+                let s = frame_regs[arg_regs[index] as usize].to_string_lossy();
+                check_value_size(s.len())?;
+                cached_strs[index] = Some(s);
+            }
+            let replacement = cached_strs[index].as_deref().unwrap_or("");
             push_checked(&mut result, &template[literal_start..start], max_bytes)?;
             if let Some(prec) = precision {
                 let parsed = *parsed_floats[index].get_or_insert_with(|| {

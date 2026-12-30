@@ -182,10 +182,16 @@ fn compute_numeric(node: &Node, machine: &mut dyn ValueMachine) -> Result<Value,
             let rhs = machine.read_input(node, "rhs")?;
             match node.kind {
                 NodeKind::Equal => Ok(Value::Bool(lhs == rhs)),
-                NodeKind::Less => Ok(Value::Bool(
-                    lhs.as_f64().ok_or("Less expects numeric lhs")?
-                        < rhs.as_f64().ok_or("Less expects numeric rhs")?,
-                )),
+                NodeKind::Less => {
+                    if let (Some(a), Some(b)) = (lhs.as_i64(), rhs.as_i64()) {
+                        Ok(Value::Bool(a < b))
+                    } else {
+                        Ok(Value::Bool(
+                            lhs.as_f64().ok_or("Less expects numeric lhs")?
+                                < rhs.as_f64().ok_or("Less expects numeric rhs")?,
+                        ))
+                    }
+                }
                 NodeKind::Subtract => {
                     if let (Some(a), Some(b)) = (lhs.as_i64(), rhs.as_i64()) {
                         a.checked_sub(b)

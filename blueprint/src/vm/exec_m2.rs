@@ -413,6 +413,9 @@ impl FastVm {
         let desc = &chunk.timelines[desc_idx as usize];
         let entry_kind = ExecEntryKind::from_u8(entry_flags);
         let length = desc.def.effective_length();
+        if !length.is_finite() || length < 0.0 {
+            return Err("timeline length must be finite and non-negative".into());
+        }
         let graph_id = chunk.graph_id;
 
         let new_time_raw = if entry_kind == ExecEntryKind::SetNewTime {
@@ -535,6 +538,9 @@ impl FastVm {
         let chunk = module.chunk(chunk_idx);
         let desc = &chunk.timelines[desc_idx as usize];
         let length = desc.def.effective_length();
+        if !length.is_finite() || length < 0.0 {
+            return Err("timeline length must be finite and non-negative".into());
+        }
         let graph_id = chunk.graph_id;
 
         let mut host_state = host.flow_state(&self.scope, graph_id, &desc.node_id)?;
@@ -625,6 +631,9 @@ impl FastVm {
         let chunk = module.chunk(chunk_idx);
         let desc = &chunk.timelines[desc_idx as usize];
         let length = desc.def.effective_length();
+        if !length.is_finite() || length < 0.0 {
+            return Err("timeline length must be finite and non-negative".into());
+        }
         let graph_id = chunk.graph_id;
 
         let mut host_state = host.flow_state(&self.scope, graph_id, &desc.node_id)?;
@@ -1472,7 +1481,7 @@ impl FastVm {
             completed_pc: desc.completed_pc,
         })?;
         // 返回父帧后应落在 common_end_pc（触发 EndBranch 继续弹出 ForEach 续体推进下个元素）。
-        let parent_resume_pc = self.module.chunk(chunk_idx).code.len().saturating_sub(1) as u32;
+        let parent_resume_pc = self.module.chunk(chunk_idx).code.len() as u32;
         self.frames[frame_idx].pc = parent_resume_pc;
 
         let item = match self.cont_stack.last() {

@@ -160,7 +160,7 @@ impl FastVm {
         let leased = match self.budget.lease_steps(max_steps) {
             Ok(n) => n,
             Err(err) => {
-                self.state = if err.contains("cancelled") {
+                self.state = if self.budget.is_cancelled() {
                     InvocationState::Cancelled
                 } else {
                     InvocationState::Faulted(err.clone())
@@ -179,12 +179,15 @@ impl FastVm {
         self.state = InvocationState::Ready;
         let mut remaining = leased;
 
-        // 优先清偿小切片欠款
-        if self.step_debt > 0 {
-            let pay = remaining.min(self.step_debt);
-            remaining -= pay;
-            self.step_debt -= pay;
-            if self.step_debt > 0 {
+        // 优先清偿已执行动态操作欠款与小切片块欠款
+        if self.executed_step_debt > 0 || self.step_debt > 0 {
+            let pay_exec = remaining.min(self.executed_step_debt);
+            remaining -= pay_exec;
+            self.executed_step_debt -= pay_exec;
+            let pay_block = remaining.min(self.step_debt);
+            remaining -= pay_block;
+            self.step_debt -= pay_block;
+            if self.executed_step_debt > 0 || self.step_debt > 0 {
                 let consumed = leased.saturating_sub(remaining);
                 self.budget.refund_steps(remaining);
                 if self.budget.remaining_steps() == 0 {
@@ -220,7 +223,7 @@ impl FastVm {
 
         if let Err(err) = result {
             self.populate_fault_source();
-            self.state = if err.contains("cancelled") {
+            self.state = if self.budget.is_cancelled() {
                 InvocationState::Cancelled
             } else {
                 InvocationState::Faulted(err)

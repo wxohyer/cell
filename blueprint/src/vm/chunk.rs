@@ -509,7 +509,6 @@ pub(crate) struct CompiledChunk {
     pub reg_count: u16,
     /// 本帧 Effect 槽位总数（用于运行期位图校验未执行 Effect 输出禁读）。
     pub effect_slot_count: u16,
-    /// 本帧有状态流控 / Timeline 节点私有状态槽位数。
     /// 本入口是否默认处于纯函数上下文。
     pub pure_context: bool,
     /// 本入口是否为 Function（与 `EntryKey::Function(_)` 对应，用于禁止函数内挂起）。
@@ -545,6 +544,348 @@ impl CompiledChunk {
         }
         let region = self.demand_regions[idx - 1];
         (pc <= region.end_pc).then_some(region.start_pc)
+    }
+
+    /// 冻结后轻量字节码静态验证器：校验寄存器边界、侧表索引、跳转目标、编码 flags 与 `DemandRegion` 不重叠不变量。
+    pub(crate) fn verify(&self) -> Result<(), &'static str> {
+        use super::opcode::{MathBinaryOp, MathUnaryOp, Opcode, decode_compare_mode};
+
+        let code_len = u32::try_from(self.code.len()).map_err(|_| "code len overflow")?;
+        let reg_count = self.reg_count;
+        let check_reg = |r: u16| {
+            if r < reg_count {
+                Ok(())
+            } else {
+                Err("register out of bounds")
+            }
+        };
+        let check_pc = |pc: u32| {
+            if pc <= code_len {
+                Ok(())
+            } else {
+                Err("jump target out of bounds")
+            }
+        };
+
+        // 1. 校验 DemandRegion 严格有序且互不重叠。
+        for region in &self.demand_regions {
+            if region.start_pc > region.end_pc || region.end_pc > code_len {
+                return Err("invalid demand region bounds");
+            }
+        }
+        for w in self.demand_regions.windows(2) {
+            if w[0].end_pc >= w[1].start_pc {
+                return Err("overlapping demand regions");
+            }
+        }
+
+        // 2. 校验主指令流。
+        for instr in &self.code {
+            match instr.op {
+                Opcode::Jump => check_pc(instr.jump_target())?,
+                Opcode::JumpIfFalse | Opcode::JumpIfTrue => {
+                    check_reg(instr.a)?;
+                    check_pc(instr.jump_target())?;
+                }
+                Opcode::EnterWhileCont => {
+                    check_reg(instr.a)?;
+                    check_pc(instr.jump_target())?;
+                }
+                Opcode::ChargeBlock
+                | Opcode::EndBranch
+                | Opcode::CheckSyncAsync
+                | Opcode::Yield => {}
+                Opcode::Return => {
+                    let end = instr
+                        .a
+                        .checked_add(instr.b)
+                        .ok_or("return range overflow")?;
+                    if end > reg_count {
+                        return Err("return register range out of bounds");
+                    }
+                }
+                Opcode::Trap => {
+                    if (instr.a as usize) >= self.traps.len() {
+                        return Err("trap index out of bounds");
+                    }
+                }
+                Opcode::LoadNone | Opcode::LoadBool | Opcode::SelfVal | Opcode::OwnerVal => {
+                    check_reg(instr.a)?
+                }
+                Opcode::LoadConst => {
+                    check_reg(instr.a)?;
+                    if (instr.b as usize) >= self.consts.len() {
+                        return Err("const index out of bounds");
+                    }
+                }
+                Opcode::LoadTypedConst => {
+                    check_reg(instr.a)?;
+                    if (instr.b as usize) >= self.consts.len()
+                        || (instr.c as usize) >= self.types.len()
+                    {
+                        return Err("typed const index out of bounds");
+                    }
+                }
+                Opcode::Move
+                | Opcode::AddI64Imm
+                | Opcode::NegF64
+                | Opcode::NotBool
+                | Opcode::EnsureFiniteF64
+                | Opcode::CastI64ToF64
+                | Opcode::CastF64ToI64
+                | Opcode::CastToBool => {
+                    check_reg(instr.a)?;
+                    check_reg(instr.b)?;
+                }
+                Opcode::Cast => {
+                    check_reg(instr.a)?;
+                    check_reg(instr.b)?;
+                    if (instr.c as usize) >= self.types.len() {
+                        return Err("cast type index out of bounds");
+                    }
+                }
+                Opcode::SetLocal => {
+                    check_reg(instr.a)?;
+                    check_reg(instr.b)?;
+                    if instr.flags != 0 && (instr.c as usize) >= self.types.len() {
+                        return Err("set_local type index out of bounds");
+                    }
+                }
+                Opcode::GetVar | Opcode::SetVar => {
+                    check_reg(instr.a)?;
+                    if (instr.b as usize) >= self.vars.len() {
+                        return Err("var desc index out of bounds");
+                    }
+                }
+                Opcode::CheckEffectReady | Opcode::MarkEffectReady => {
+                    if instr.a >= self.effect_slot_count || instr.a == u16::MAX {
+                        return Err("effect slot out of bounds");
+                    }
+                }
+                Opcode::AddI64
+                | Opcode::SubI64
+                | Opcode::MulI64
+                | Opcode::AddF64
+                | Opcode::SubF64
+                | Opcode::MulF64
+                | Opcode::DivF64
+                | Opcode::RemF64
+                | Opcode::PowF64
+                | Opcode::XorBool
+                | Opcode::AddAny
+                | Opcode::SubAny
+                | Opcode::MulAny
+                | Opcode::DivAny
+                | Opcode::EqualAny
+                | Opcode::LessAny
+                | Opcode::AppendStr => {
+                    check_reg(instr.a)?;
+                    check_reg(instr.b)?;
+                    check_reg(instr.c)?;
+                }
+                Opcode::CmpI64 | Opcode::CmpF64 | Opcode::CmpAny => {
+                    if decode_compare_mode(instr.flags).is_none() {
+                        return Err("invalid compare mode flags");
+                    }
+                    check_reg(instr.a)?;
+                    check_reg(instr.b)?;
+                    check_reg(instr.c)?;
+                }
+                Opcode::MathUnaryF64 => {
+                    if MathUnaryOp::from_u8(instr.flags).is_none() {
+                        return Err("invalid math unary op flags");
+                    }
+                    check_reg(instr.a)?;
+                    check_reg(instr.b)?;
+                }
+                Opcode::MathBinaryF64 => {
+                    if MathBinaryOp::from_u8(instr.flags).is_none() {
+                        return Err("invalid math binary op flags");
+                    }
+                    check_reg(instr.a)?;
+                    check_reg(instr.b)?;
+                    check_reg(instr.c)?;
+                }
+                Opcode::ClampF64 | Opcode::LerpF64 | Opcode::NearlyEqF64 => {
+                    check_reg(instr.a)?;
+                    let Some(&[r0, r1, r2]) = self.ternary_descs.get(instr.b as usize) else {
+                        return Err("ternary desc index out of bounds");
+                    };
+                    check_reg(r0)?;
+                    check_reg(r1)?;
+                    check_reg(r2)?;
+                }
+                Opcode::EvalMathExpr => {
+                    check_reg(instr.a)?;
+                    if (instr.b as usize) >= self.math_exprs.len() {
+                        return Err("math_expr desc index out of bounds");
+                    }
+                }
+                Opcode::FormatText => {
+                    check_reg(instr.a)?;
+                    if (instr.b as usize) >= self.format_texts.len() {
+                        return Err("format_text desc index out of bounds");
+                    }
+                }
+                Opcode::SwitchInt => {
+                    check_reg(instr.a)?;
+                    if (instr.b as usize) >= self.switch_ints.len() {
+                        return Err("switch_int desc index out of bounds");
+                    }
+                }
+                Opcode::SwitchStr => {
+                    check_reg(instr.a)?;
+                    if (instr.b as usize) >= self.switch_strs.len() {
+                        return Err("switch_str desc index out of bounds");
+                    }
+                }
+                Opcode::PushSeqCont => {
+                    if (instr.a as usize) >= self.seq_conts.len() {
+                        return Err("seq_cont desc index out of bounds");
+                    }
+                }
+                Opcode::EnterForCont => {
+                    if (instr.a as usize) >= self.for_conts.len() {
+                        return Err("for_cont desc index out of bounds");
+                    }
+                }
+                Opcode::BreakFor => {}
+                Opcode::CallFn | Opcode::CallTask => {
+                    if (instr.a as usize) >= self.fn_calls.len() {
+                        return Err("fn_call desc index out of bounds");
+                    }
+                }
+                Opcode::StatefulFlow => {
+                    if (instr.a as usize) >= self.stateful_flows.len() {
+                        return Err("stateful_flow desc index out of bounds");
+                    }
+                }
+                Opcode::Delay => {
+                    check_reg(instr.a)?;
+                    if (instr.b as usize) >= self.delays.len() {
+                        return Err("delay desc index out of bounds");
+                    }
+                }
+                Opcode::TimelineOp => {
+                    if (instr.a as usize) >= self.timelines.len() {
+                        return Err("timeline desc index out of bounds");
+                    }
+                }
+                Opcode::GetBinding => {
+                    check_reg(instr.a)?;
+                    if (instr.b as usize) >= self.bindings.len() {
+                        return Err("binding desc index out of bounds");
+                    }
+                }
+                Opcode::HostOp => {
+                    if (instr.a as usize) >= self.host_ops.len() {
+                        return Err("host_op desc index out of bounds");
+                    }
+                }
+                Opcode::EmitEvent | Opcode::WaitEvent => {
+                    if (instr.a as usize) >= self.events.len() {
+                        return Err("event desc index out of bounds");
+                    }
+                }
+                Opcode::EmitMessage => {
+                    if (instr.a as usize) >= self.messages.len() {
+                        return Err("message desc index out of bounds");
+                    }
+                }
+                Opcode::CollectionOp => {
+                    check_reg(instr.a)?;
+                    if (instr.b as usize) >= self.collections.len() {
+                        return Err("collection desc index out of bounds");
+                    }
+                }
+                Opcode::ForEachEnter => {
+                    if (instr.a as usize) >= self.for_eaches.len() {
+                        return Err("foreach desc index out of bounds");
+                    }
+                }
+                Opcode::PublicGetProp => {
+                    check_reg(instr.a)?;
+                    if (instr.b as usize) >= self.public_props.len() {
+                        return Err("public_prop desc index out of bounds");
+                    }
+                }
+                Opcode::PublicSubscribe => {
+                    if (instr.a as usize) >= self.public_subs.len() {
+                        return Err("public_sub desc index out of bounds");
+                    }
+                }
+                Opcode::PublicCall => {
+                    if (instr.a as usize) >= self.public_calls.len() {
+                        return Err("public_call desc index out of bounds");
+                    }
+                }
+                Opcode::LibraryCall => {
+                    if (instr.a as usize) >= self.lib_calls.len() {
+                        return Err("lib_call desc index out of bounds");
+                    }
+                }
+            }
+        }
+
+        // 3. 校验侧表描述符中的跳转目标 PC 合法。
+        for d in &self.switch_ints {
+            check_pc(d.default_pc)?;
+            for &tpc in &d.case_pcs {
+                check_pc(tpc)?;
+            }
+        }
+        for d in &self.switch_strs {
+            check_pc(d.default_pc)?;
+            for &(_, tpc) in &d.cases {
+                check_pc(tpc)?;
+            }
+        }
+        for d in &self.seq_conts {
+            for &tpc in &d.remaining_pcs {
+                check_pc(tpc)?;
+            }
+        }
+        for d in &self.for_conts {
+            check_reg(d.first_reg)?;
+            check_reg(d.last_reg)?;
+            check_reg(d.index_reg)?;
+            check_pc(d.body_pc)?;
+            check_pc(d.completed_pc)?;
+        }
+        for d in &self.stateful_flows {
+            check_pc(d.fallthrough_pc)?;
+            for &tpc in &d.output_pcs {
+                check_pc(tpc)?;
+            }
+        }
+        for d in &self.delays {
+            check_pc(d.completed_pc)?;
+        }
+        for d in &self.timelines {
+            check_pc(d.update_pc)?;
+            check_pc(d.finished_pc)?;
+            check_pc(d.fallthrough_pc)?;
+            for &(_, tpc) in &d.event_pcs {
+                check_pc(tpc)?;
+            }
+        }
+        for d in &self.host_ops {
+            check_pc(d.next_pc)?;
+        }
+        for d in &self.events {
+            check_pc(d.next_pc)?;
+        }
+        for d in &self.for_eaches {
+            check_pc(d.completed_pc)?;
+        }
+        for d in &self.public_calls {
+            check_pc(d.completed_pc)?;
+        }
+        for d in &self.lib_calls {
+            check_pc(d.then_pc)?;
+            check_pc(d.failed_pc)?;
+        }
+        Ok(())
     }
 }
 
@@ -842,13 +1183,39 @@ pub(crate) fn estimate_bytecode_preflight_bytes(program: &crate::CompiledProgram
                 let pins = node.input_types.len().saturating_add(node.output_types.len());
                 total = total
                     .saturating_add(512)
-                    .saturating_add(node_id.len().saturating_mul(8))
+                    .saturating_add(node_id.len().saturating_mul(pins.saturating_add(8)))
                     .saturating_add(pins.saturating_mul(size_of::<DebugPinBinding>() + 64));
                 for key in node.input_types.keys().chain(node.output_types.keys()) {
                     total = total.saturating_add(key.len().saturating_mul(4));
                 }
-                if let crate::NodeKind::Const { value } = &node.kind {
-                    total = total.saturating_add(crate::run_support::value_bytes(value));
+                match &node.kind {
+                    crate::NodeKind::Const { value } => {
+                        total = total.saturating_add(crate::run_support::value_bytes(value));
+                    }
+                    crate::NodeKind::ConsoleLog {
+                        prefix: Some(prefix),
+                    } => {
+                        total = total.saturating_add(prefix.len());
+                    }
+                    crate::NodeKind::FlowControl(crate::FlowControl::SwitchOnString {
+                        cases,
+                        ..
+                    }) => {
+                        total = total.saturating_add(
+                            cases.len().saturating_mul(size_of::<(String, u32)>()),
+                        );
+                        for (_, label) in cases {
+                            total = total.saturating_add(label.len());
+                        }
+                    }
+                    crate::NodeKind::Timeline(def) => {
+                        for track in &def.tracks {
+                            total = total
+                                .saturating_add(size_of::<(String, u32)>())
+                                .saturating_add(track.id.len());
+                        }
+                    }
+                    _ => {}
                 }
             }
             if let Some(locals) = program.locals.get(&entry.graph) {

@@ -586,8 +586,15 @@ fn format_text(template: &str, replacements: &[String]) -> Result<String, String
                 if let Ok(num) = replacement.trim().parse::<f64>() {
                     if num.is_finite() {
                         let factor = 10f64.powi(prec as i32);
-                        let rounded = (num * factor).round() / factor;
-                        let clean = if rounded == 0.0 { 0.0 } else { rounded };
+                        let scaled = num * factor;
+                        let clean = if scaled.is_finite() {
+                            let rounded = scaled.round() / factor;
+                            if rounded == 0.0 { 0.0 } else { rounded }
+                        } else if num == 0.0 {
+                            0.0
+                        } else {
+                            num
+                        };
                         let formatted = format!("{clean:.prec$}");
                         append_format_text(&mut result, &formatted)?;
                     } else {

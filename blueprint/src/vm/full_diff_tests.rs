@@ -3563,3 +3563,271 @@ fn full_diff_p0_nearly_eq_negative_tol_and_neg_zero_const() {
     );
     assert!(matches!(nan_res, NumericEvalSliceOutcome::Faulted { .. }));
 }
+
+#[test]
+fn full_diff_astra_for_loop_with_dangling_switch_and_format_text_edge() {
+    let mut ids = SystemIdGenerator;
+    let owner = fixed_owner();
+    let gid: GraphId = ids.generate();
+    let exp = ids.generate();
+    let sum_local: LocalVariableId = ids.generate();
+    let out_sum: PortId = ids.generate();
+    let out_fmt: PortId = ids.generate();
+
+    // 构造 ForLoop(0..4) + 循环体内 SwitchOnInt（case 1/default 故意不连接），
+    // 验证 Switch 未连接分支不会提前终止外层 ForLoop，且 FormatText(1e308, {:.2f}) 不溢出成 inf。
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g.add_node(Node::new("c0", NodeKind::Const { value: Value::Int(0) }));
+    g.add_node(Node::new("c4", NodeKind::Const { value: Value::Int(4) }));
+    g.add_node(Node::new("c10", NodeKind::Const { value: Value::Int(10) }));
+    g.add_node(Node::new(
+        "for_n",
+        NodeKind::FlowControl(FlowControl::ForLoop),
+    ));
+    g.add_node(Node::new(
+        "sw",
+        NodeKind::FlowControl(FlowControl::SwitchOnInt {
+            start_index: 0,
+            cases: vec!["case_0".into(), "case_1".into(), "case_2".into()],
+            has_default: true,
+        }),
+    ));
+    g.add_node(Node::new(
+        "get_s",
+        NodeKind::GetLocal {
+            variable: sum_local,
+            ty: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new("add_s", NodeKind::Add));
+    g.add_node(Node::new(
+        "set_s",
+        NodeKind::SetLocal {
+            variable: sum_local,
+            ty: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new(
+        "get_s_end",
+        NodeKind::GetLocal {
+            variable: sum_local,
+            ty: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new(
+        "tpl",
+        NodeKind::Const {
+            value: Value::Str("{0:.2f}".into()),
+        },
+    ));
+    g.add_node(Node::new(
+        "big",
+        NodeKind::Const {
+            value: Value::Float(1e308),
+        },
+    ));
+    g.add_node(Node::new("fmt", NodeKind::FormatText { arguments: 1 }));
+    g.add_node(Node::new(
+        "ret",
+        NodeKind::Return {
+            outputs: BTreeMap::from([
+                (out_sum.to_string(), ValueType::Int),
+                (out_fmt.to_string(), ValueType::Str),
+            ]),
+        },
+    ));
+
+    g.connect("c0", "out", "for_n", "first_index").unwrap();
+    g.connect("c4", "out", "for_n", "last_index").unwrap();
+    g.connect("for_n", "index", "sw", "selection").unwrap();
+    g.connect("get_s", "out", "add_s", "lhs").unwrap();
+    g.connect("c10", "out", "add_s", "rhs").unwrap();
+    g.connect("add_s", "sum", "set_s", "value").unwrap();
+    g.connect("tpl", "out", "fmt", "format").unwrap();
+    g.connect("big", "out", "fmt", "arg0").unwrap();
+    g.connect("get_s_end", "out", "ret", &out_sum.to_string())
+        .unwrap();
+    g.connect("fmt", "out", "ret", &out_fmt.to_string())
+        .unwrap();
+
+    g.connect_execution("begin", "then", "for_n").unwrap();
+    g.connect_execution("for_n", "loop_body", "sw").unwrap();
+    // 仅连接 case_0 和 case_2；case_1 与 default 悬空。
+    g.connect_execution("sw", "case_0", "set_s").unwrap();
+    g.connect_execution("sw", "case_2", "set_s").unwrap();
+    g.connect_execution("for_n", "completed", "ret").unwrap();
+
+    let mut p = CompiledProgram::new(owner);
+    p.graphs.insert(gid, Arc::new(g));
+    p.locals.insert(
+        gid,
+        BTreeMap::from([(
+            sum_local,
+            CompiledLocalVariable {
+                id: sum_local,
+                name: "sum".into(),
+                data_type: ValueType::Int,
+                default: Value::Int(0),
+            },
+        )]),
+    );
+    let entry = EntryKey::Function(exp);
+    p.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: gid,
+            node: "begin".into(),
+            inputs: vec![],
+            outputs: vec![
+                EntryPort {
+                    id: out_sum,
+                    name: "sum".into(),
+                    ty: ValueType::Int,
+                },
+                EntryPort {
+                    id: out_fmt,
+                    name: "fmt".into(),
+                    ty: ValueType::Str,
+                },
+            ],
+        },
+    );
+    let prep = PreparedProgram::prepare(Arc::new(p)).unwrap();
+    let (st, _, _) = assert_full_diff(
+        &prep,
+        entry,
+        BTreeMap::new(),
+        ExecutionLimits::default(),
+        &FullDiffHost::default(),
+        &[1, 3, 100],
+        "for_loop_dangling_switch_and_format_1e308",
+    );
+    let InvocationState::Completed(out) = st else {
+        panic!("expected completion, got {st:?}");
+    };
+    assert_eq!(out[&out_sum], Value::Int(20));
+    let Value::Str(formatted) = &out[&out_fmt] else {
+        panic!("expected formatted string");
+    };
+    assert!(
+        !formatted.contains("inf"),
+        "FormatText 对 1e308 缩放舍入不应溢出为 inf: {formatted}"
+    );
+}
+
+#[test]
+fn astra_numeric_closure_dfs_depth_dag_order_independent() {
+    // 构造 65 层调用链：entry -> mid(短路径先访问 depth=33 节点) 且 entry -> chain_0..chain_32 -> mid，
+    // 验证即使短路径先将 mid 缓存，长路径仍能准确检出总深度 > 64。
+    let mut ids = SystemIdGenerator;
+    let owner = fixed_owner();
+    let mut p = CompiledProgram::new(owner);
+    let x_port: PortId = ids.generate();
+    let y_port: PortId = ids.generate();
+
+    // 构造 66 个纯函数 f[0] -> f[1] -> ... -> f[65]（共享单张图以保持紧凑），并在 f[0] 中先调 f[33] 再调 f[1]。
+    let gid: GraphId = ids.generate();
+    let mut g = Graph::new();
+    let fns: Vec<blueprint_definition::ExportId> = (0..66).map(|_| ids.generate()).collect();
+    for i in 0..66 {
+        let begin_id = format!("b{i}");
+        let in_id = format!("x{i}");
+        let ret_id = format!("r{i}");
+        g.add_node(Node::new(&begin_id, NodeKind::BeginPlay));
+        g.add_node(Node::new(
+            &in_id,
+            NodeKind::Input {
+                name: x_port.to_string(),
+                ty: ValueType::Float,
+            },
+        ));
+        g.add_node(Node::new(
+            &ret_id,
+            NodeKind::Return {
+                outputs: BTreeMap::from([(y_port.to_string(), ValueType::Float)]),
+            },
+        ));
+        if i == 65 {
+            g.connect(&in_id, "out", &ret_id, &y_port.to_string()).unwrap();
+            g.connect_execution(&begin_id, "then", &ret_id).unwrap();
+        } else if i == 0 {
+            // 先声明按字典序靠前的节点 `a_short` 调 f[33]，再声明 `z_long` 调 f[1]。
+            g.add_node(Node::new(
+                "a_short",
+                NodeKind::CallFunction {
+                    export: fns[33],
+                    purity: FunctionPurity::Pure,
+                    inputs: BTreeMap::from([(x_port.to_string(), ValueType::Float)]),
+                    outputs: BTreeMap::from([(y_port.to_string(), ValueType::Float)]),
+                },
+            ));
+            g.add_node(Node::new(
+                "z_long",
+                NodeKind::CallFunction {
+                    export: fns[1],
+                    purity: FunctionPurity::Pure,
+                    inputs: BTreeMap::from([(x_port.to_string(), ValueType::Float)]),
+                    outputs: BTreeMap::from([(y_port.to_string(), ValueType::Float)]),
+                },
+            ));
+            g.add_node(Node::new("add0", NodeKind::Add));
+            g.connect(&in_id, "out", "a_short", &x_port.to_string()).unwrap();
+            g.connect(&in_id, "out", "z_long", &x_port.to_string()).unwrap();
+            g.connect("a_short", &y_port.to_string(), "add0", "lhs").unwrap();
+            g.connect("z_long", &y_port.to_string(), "add0", "rhs").unwrap();
+            g.connect("add0", "sum", &ret_id, &y_port.to_string()).unwrap();
+            g.connect_execution(&begin_id, "then", &ret_id).unwrap();
+        } else {
+            let call_id = format!("c{i}");
+            g.add_node(Node::new(
+                &call_id,
+                NodeKind::CallFunction {
+                    export: fns[i + 1],
+                    purity: FunctionPurity::Pure,
+                    inputs: BTreeMap::from([(x_port.to_string(), ValueType::Float)]),
+                    outputs: BTreeMap::from([(y_port.to_string(), ValueType::Float)]),
+                },
+            ));
+            g.connect(&in_id, "out", &call_id, &x_port.to_string())
+                .unwrap();
+            g.connect(&call_id, &y_port.to_string(), &ret_id, &y_port.to_string())
+                .unwrap();
+            g.connect_execution(&begin_id, "then", &ret_id).unwrap();
+        }
+        p.entries.insert(
+            EntryKey::Function(fns[i]),
+            CompiledEntry {
+                graph: gid,
+                node: begin_id,
+                inputs: vec![EntryPort {
+                    id: x_port,
+                    name: "x".into(),
+                    ty: ValueType::Float,
+                }],
+                outputs: vec![EntryPort {
+                    id: y_port,
+                    name: "y".into(),
+                    ty: ValueType::Float,
+                }],
+            },
+        );
+        p.function_purities.insert(fns[i], FunctionPurity::Pure);
+    }
+    p.graphs.insert(gid, Arc::new(g));
+
+    let prep = PreparedProgram::prepare(Arc::new(p)).unwrap();
+    let res = checked_numeric_function(
+        prep,
+        NumericFunctionSelector {
+            function: fns[0],
+            x: x_port,
+            y: y_port,
+            valid: None,
+        },
+    );
+    assert!(
+        res.is_err(),
+        "66 层 DAG 调用链即使先由短路径访问子节点也必须被拒绝"
+    );
+}

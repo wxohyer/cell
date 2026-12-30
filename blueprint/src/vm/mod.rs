@@ -124,4 +124,30 @@ mod tests {
         let err = budget.lease_steps(5).unwrap_err();
         assert!(err.contains("cancelled"));
     }
+
+    #[test]
+    fn heap_equality_is_independent_of_arc_identity() {
+        // 含 NaN 的 Vector/Color 不得因 Arc 指针相等短路而产生依赖共享关系的比较结果。
+        let v1 = VmVal::vector([f64::NAN, 1.0, 2.0]);
+        let v_shared = v1.clone();
+        let v_indep = VmVal::vector([f64::NAN, 1.0, 2.0]);
+        assert_eq!(v1 == v_shared, v1 == v_indep);
+        assert!(v1 != v_shared);
+
+        let c1 = VmVal::from_value(Value::Color([f32::NAN, 0.5, 0.5, 1.0]));
+        let c_shared = c1.clone();
+        let c_indep = VmVal::from_value(Value::Color([f32::NAN, 0.5, 0.5, 1.0]));
+        assert_eq!(c1 == c_shared, c1 == c_indep);
+        assert!(c1 != c_shared);
+    }
+
+    #[test]
+    fn decode_compare_mode_rejects_invalid_flags() {
+        for bits in 0..=5u8 {
+            assert!(opcode::decode_compare_mode(bits).is_some());
+        }
+        for bits in 6..=255u8 {
+            assert!(opcode::decode_compare_mode(bits).is_none());
+        }
+    }
 }

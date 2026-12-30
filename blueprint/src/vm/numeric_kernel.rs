@@ -414,8 +414,9 @@ impl UnboxedF64Plan {
                 Opcode::CmpF64 => {
                     let a = alias[instr.b as usize];
                     let b = alias[instr.c as usize];
+                    let mode = decode_compare_mode(instr.flags)?;
                     ops.push(F64Op {
-                        kind: F64OpKind::Cmp(decode_compare_mode(instr.flags)),
+                        kind: F64OpKind::Cmp(mode),
                         dst,
                         a,
                         b,
@@ -789,13 +790,31 @@ impl NumericKernel {
             value_stack[slot] = VmVal::Float(*v);
         }
 
-        let unboxed_plan = UnboxedF64Plan::try_build(
+        let mut unboxed_plan = UnboxedF64Plan::try_build(
             root_chunk,
             &value_stack,
             x_slot_usize as u16,
             y_out_idx,
             valid_out_idx,
         );
+        let mut retained_bytes = initial_bytes;
+        if let Some(plan) = &unboxed_plan {
+            let plan_bytes = std::mem::size_of::<UnboxedF64Plan>()
+                .saturating_add(plan.ops.len().saturating_mul(std::mem::size_of::<F64Op>()))
+                .saturating_add(plan.regs.len().saturating_mul(std::mem::size_of::<f64>()))
+                .saturating_add(
+                    plan.local_resets
+                        .len()
+                        .saturating_mul(std::mem::size_of::<(usize, f64)>()),
+                );
+            let with_plan = retained_bytes.saturating_add(plan_bytes);
+            if with_plan <= limits.retained_bytes {
+                retained_bytes = with_plan;
+            } else {
+                // 特化计划本身超私有预算时降级回通用字节码内核，确保总占用严格不突破上限。
+                unboxed_plan = None;
+            }
+        }
 
         let mut frames = Vec::with_capacity(4);
         frames.push(NumericFrame::new(
@@ -820,7 +839,7 @@ impl NumericKernel {
             current_x: 0.0,
             step_debt: 0,
             total_steps: 0,
-            retained_bytes: initial_bytes,
+            retained_bytes,
             ordinal: 0,
             last_library_error: None,
         }))
@@ -1234,7 +1253,10 @@ impl NumericKernel {
                         self.frames[frame_idx].pc = cur_pc;
                         return Err("expected integer operands".into());
                     };
-                    let res = match decode_compare_mode(instr.flags) {
+                    let res = match decode_compare_mode(instr.flags).ok_or_else(|| {
+                        self.frames[frame_idx].pc = cur_pc;
+                        "invalid compare mode".to_owned()
+                    })? {
                         CompareMode::Equal => l == r,
                         CompareMode::NotEqual => l != r,
                         CompareMode::Less => l < r,
@@ -1331,7 +1353,10 @@ impl NumericKernel {
                         .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
                     let r = read_f64(&self.value_stack[base + instr.c as usize])
                         .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
-                    let mode = decode_compare_mode(instr.flags);
+                    let mode = decode_compare_mode(instr.flags).ok_or_else(|| {
+                        self.frames[frame_idx].pc = cur_pc;
+                        "invalid compare mode".to_owned()
+                    })?;
                     let res = match mode {
                         CompareMode::Equal => l == r,
                         CompareMode::NotEqual => l != r,
@@ -1615,7 +1640,10 @@ impl NumericKernel {
                         },
                     };
                     let eq = order.map_or_else(|| lhs == rhs, |o| o == std::cmp::Ordering::Equal);
-                    let res = match decode_compare_mode(instr.flags) {
+                    let res = match decode_compare_mode(instr.flags).ok_or_else(|| {
+                        self.frames[frame_idx].pc = cur_pc;
+                        "invalid compare mode".to_owned()
+                    })? {
                         CompareMode::Equal => eq,
                         CompareMode::NotEqual => !eq,
                         CompareMode::Less => {

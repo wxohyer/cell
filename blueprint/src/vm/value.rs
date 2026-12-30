@@ -46,7 +46,12 @@ impl PartialEq for VmVal {
             (Self::Array(a), Self::Array(b)) => a == b,
             (Self::Struct(a), Self::Struct(b)) => a == b,
             (Self::Enum(a), Self::Enum(b)) => a == b,
-            (Self::Heap(a), Self::Heap(b)) => Arc::ptr_eq(a, b) || a == b,
+            (Self::Heap(a), Self::Heap(b)) => match (a.as_ref(), b.as_ref()) {
+                // Vector 与 Color 含浮点元素（可能含 NaN），禁止按 Arc 指针短路以免相等性依赖共享关系。
+                (VmHeapVal::Vector(x), VmHeapVal::Vector(y)) => x == y,
+                (VmHeapVal::Color(x), VmHeapVal::Color(y)) => x == y,
+                _ => Arc::ptr_eq(a, b) || a == b,
+            },
             _ => false,
         }
     }
@@ -261,6 +266,9 @@ impl VmVal {
                 _ => None,
             },
             ValueType::Bool => self.as_bool().map(Self::Bool),
+            ValueType::Str if matches!(self, Self::Heap(h) if matches!(h.as_ref(), VmHeapVal::Str(_))) => {
+                Some(self.clone())
+            }
             ValueType::Str => Some(Self::str(self.to_string_lossy())),
             ValueType::Text => match self {
                 Self::Heap(h) => match h.as_ref() {

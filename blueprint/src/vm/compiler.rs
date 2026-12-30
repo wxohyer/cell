@@ -186,6 +186,22 @@ fn check_graph_eligibility(graph: &Graph) -> Result<(), BytecodeFallbackReason> 
     Ok(())
 }
 
+/// 标量常量池哈希去重键（浮点按位模式编码以严格保留 `-0.0` 与 NaN 差异）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum ScalarConstKey {
+    Bool(bool),
+    Int(i64),
+    FloatBits(u64),
+}
+
+/// `LibraryCall` 跳转回填目标（避免用字符串哨兵与合法节点 ID 碰撞）。
+#[derive(Clone, Debug)]
+pub(super) enum LibPatchTarget {
+    Unconnected,
+    Label((String, ExecEntryKind)),
+    Resolved,
+}
+
 /// 单个入口编译上下文。
 pub(super) struct ChunkCompiler<'a> {
     pub(super) program: &'a CompiledProgram,
@@ -195,6 +211,8 @@ pub(super) struct ChunkCompiler<'a> {
     pub(super) entry_key: EntryKey,
     pub(super) entry: &'a CompiledEntry,
     pub(super) pure_context: bool,
+    /// 整张图是否包含显式 `Return` 或循环/序列/Timeline 续体（编译期预计算一次，避免隐式返回反复全图扫描）。
+    pub(super) has_explicit_return_or_cont: bool,
 
     // 寄存器分配状态
     pub(super) input_regs_by_port: HashMap<String, (u16, ValueType)>,
@@ -221,6 +239,8 @@ pub(super) struct ChunkCompiler<'a> {
     // 字节码与侧表缓冲
     pub(super) code: Vec<Instr>,
     pub(super) consts: Vec<VmVal>,
+    /// 标量常量反向索引（O(1) 去重，消除常量池线性扫描二次复杂度）。
+    pub(super) scalar_const_index: HashMap<ScalarConstKey, u16>,
     pub(super) types: Vec<ValueType>,
     pub(super) ternary_descs: Vec<[u16; 3]>,
     pub(super) switch_ints: Vec<SwitchIntDesc>,
@@ -282,11 +302,7 @@ pub(super) struct ChunkCompiler<'a> {
     pub(super) pending_event_patches: Vec<(usize, Option<(String, ExecEntryKind)>)>,
     pub(super) pending_foreach_patches: Vec<(usize, Option<(String, ExecEntryKind)>)>,
     pub(super) pending_public_call_patches: Vec<(usize, Option<(String, ExecEntryKind)>)>,
-    pub(super) pending_lib_call_patches: Vec<(
-        usize,
-        Option<(String, ExecEntryKind)>,
-        Option<(String, ExecEntryKind)>,
-    )>,
+    pub(super) pending_lib_call_patches: Vec<(usize, LibPatchTarget, LibPatchTarget)>,
     /// 平坦循环体结束后跳回步进块的待回填跳转列表。
     pub(super) flat_loop_step_labels: HashMap<String, u32>,
     pub(super) pending_flat_step_jumps: Vec<(usize, String)>,
@@ -328,6 +344,19 @@ fn compile_entry(
         entry_key,
         EntryKey::Function(id) if program.function_purity(id) == FunctionPurity::Pure
     );
+    let has_explicit_return_or_cont = graph.nodes.values().any(|n| {
+        matches!(
+            n.kind,
+            NodeKind::Return { .. }
+                | NodeKind::Timeline(_)
+                | NodeKind::FlowControl(
+                    FlowControl::ForLoop
+                        | FlowControl::ForLoopWithBreak
+                        | FlowControl::WhileLoop
+                        | FlowControl::Sequence { .. }
+                )
+        )
+    });
 
     let mut c = ChunkCompiler {
         program,
@@ -337,6 +366,7 @@ fn compile_entry(
         entry_key,
         entry,
         pure_context,
+        has_explicit_return_or_cont,
         input_regs_by_port: HashMap::new(),
         input_regs_by_name: HashMap::new(),
         local_regs: HashMap::new(),
@@ -353,6 +383,7 @@ fn compile_entry(
         max_regs: 0,
         code: Vec::new(),
         consts: Vec::new(),
+        scalar_const_index: HashMap::new(),
         types: Vec::new(),
         ternary_descs: Vec::new(),
         switch_ints: Vec::new(),
@@ -434,11 +465,23 @@ impl<'a> ChunkCompiler<'a> {
     }
 
     fn intern_const(&mut self, val: VmVal) -> Result<u16, Bail> {
-        // 浮点常量按 `f64::to_bits()` 去重，防止 `-0.0` 与 `+0.0` 折叠丢失符号位。
-        if let Some(pos) = self.consts.iter().position(|c| match (c, &val) {
-            (VmVal::Float(a), VmVal::Float(b)) => a.to_bits() == b.to_bits(),
-            _ => *c == val,
-        }) {
+        let scalar_key = match &val {
+            VmVal::Bool(b) => Some(ScalarConstKey::Bool(*b)),
+            VmVal::Int(i) => Some(ScalarConstKey::Int(*i)),
+            // 浮点常量按 `f64::to_bits()` 去重，防止 `-0.0` 与 `+0.0` 折叠丢失符号位。
+            VmVal::Float(f) => Some(ScalarConstKey::FloatBits(f.to_bits())),
+            _ => None,
+        };
+        if let Some(key) = scalar_key {
+            if let Some(&idx) = self.scalar_const_index.get(&key) {
+                return Ok(idx);
+            }
+            let idx = u16::try_from(self.consts.len()).map_err(|_| Bail::overflow("consts"))?;
+            self.consts.push(val);
+            self.scalar_const_index.insert(key, idx);
+            return Ok(idx);
+        }
+        if let Some(pos) = self.consts.iter().position(|c| *c == val) {
             return Ok(pos as u16);
         }
         let idx = u16::try_from(self.consts.len()).map_err(|_| Bail::overflow("consts"))?;
@@ -693,7 +736,7 @@ impl<'a> ChunkCompiler<'a> {
                 .into_boxed_slice(),
         };
 
-        Ok(CompiledChunk {
+        let chunk = CompiledChunk {
             graph_id: self.graph_id,
             entry_key: self.entry_key,
             code: std::mem::take(&mut self.code).into_boxed_slice(),
@@ -734,7 +777,9 @@ impl<'a> ChunkCompiler<'a> {
             demand_regions: std::mem::take(&mut self.demand_regions).into_boxed_slice(),
             pc_to_node: std::mem::take(&mut self.pc_to_node).into_boxed_slice(),
             debug: debug_table,
-        })
+        };
+        chunk.verify().map_err(Bail::unsupported)?;
+        Ok(chunk)
     }
 
     /// 识别满足“平坦循环快路径”条件的 `ForLoop`：
@@ -760,17 +805,30 @@ impl<'a> ChunkCompiler<'a> {
             .collect();
         candidates.sort();
 
+        // 限制平坦循环优化的总遍历工作量，防止串联大量循环时触发 O(L*(V+E)) 卡顿；超限仅放弃剩余平坦化，走通用续体。
+        const MAX_FLAT_LOOP_VISITS: usize = 65_536;
+        let mut total_visits = 0usize;
+
         for loop_id in candidates {
+            if total_visits >= MAX_FLAT_LOOP_VISITS {
+                break;
+            }
             let loop_node = &self.graph.nodes[&loop_id];
             let Some(body_start) = loop_node.execution_outputs.get("loop_body") else {
                 continue;
             };
             // 收集从 `completed` 出口可达的全部下游节点，禁止平坦循环体与 `completed` 出口汇合。
             let mut completed_reachable = HashSet::new();
+            let mut budget_exceeded = false;
             if let Some(comp_start) = loop_node.execution_outputs.get("completed") {
                 let mut cq = VecDeque::new();
                 cq.push_back(comp_start.clone());
                 while let Some(cid) = cq.pop_front() {
+                    total_visits += 1;
+                    if total_visits >= MAX_FLAT_LOOP_VISITS {
+                        budget_exceeded = true;
+                        break;
+                    }
                     if !completed_reachable.insert(cid.clone()) {
                         continue;
                     }
@@ -781,13 +839,22 @@ impl<'a> ChunkCompiler<'a> {
                     }
                 }
             }
+            if budget_exceeded {
+                break;
+            }
             // BFS 收集循环体可达节点。
             let mut body_nodes = HashSet::new();
             let mut queue = VecDeque::new();
             queue.push_back(body_start.clone());
             let mut eligible = true;
             while let Some(nid) = queue.pop_front() {
+                total_visits += 1;
+                if total_visits >= MAX_FLAT_LOOP_VISITS {
+                    eligible = false;
+                    break;
+                }
                 if nid == loop_id
+                    || nid == self.entry.node
                     || self.flat_for_owner.contains_key(&nid)
                     || completed_reachable.contains(&nid)
                 {
@@ -801,7 +868,7 @@ impl<'a> ChunkCompiler<'a> {
                     eligible = false;
                     break;
                 };
-                // 若循环体内含子循环、Sequence、Delay、Timeline、ForEach 或带控制分支的状态流控，则走通用续体栈。
+                // 若循环体内含子循环、Switch（未连接分支走公共 EndBranch）、Sequence、Delay、Timeline、ForEach 或带控制分支的状态流控，则走通用续体栈。
                 if matches!(
                     n.kind,
                     NodeKind::Delay
@@ -815,6 +882,8 @@ impl<'a> ChunkCompiler<'a> {
                             FlowControl::ForLoop
                                 | FlowControl::ForLoopWithBreak
                                 | FlowControl::WhileLoop
+                                | FlowControl::SwitchOnInt { .. }
+                                | FlowControl::SwitchOnString { .. }
                                 | FlowControl::Sequence { .. }
                                 | FlowControl::DoN
                                 | FlowControl::DoOnce
@@ -968,11 +1037,6 @@ impl<'a> ChunkCompiler<'a> {
                             casted,
                             ty_idx,
                         ));
-                        self.record_debug_point(
-                            &node_id,
-                            crate::DebugPhase::AfterEffect,
-                            node_effect_slot,
-                        )?;
                         let eff_reg = self
                             .effect_out_regs
                             .get(&(node_id.clone(), "out".into()))
@@ -983,6 +1047,11 @@ impl<'a> ChunkCompiler<'a> {
                         if let Some(&slot) = self.effect_slots.get(&node_id) {
                             self.emit(Instr::ab(Opcode::MarkEffectReady, slot, 0));
                         }
+                        self.record_debug_point(
+                            &node_id,
+                            crate::DebugPhase::AfterEffect,
+                            node_effect_slot,
+                        )?;
                         let next = enqueue_edge("then", &mut worklist, &mut queued);
                         if next.is_none()
                             && flat_owner.is_none()
@@ -1115,38 +1184,11 @@ impl<'a> ChunkCompiler<'a> {
                         self.demand_regions.push(DemandRegion { start_pc, end_pc });
                     }
                     let next = enqueue_edge("then", &mut worklist, &mut queued);
-                    if next.is_none() && flat_owner.is_none() && !self.entry.outputs.is_empty() {
-                        // 兼容无显式 Return 节点时以最后一个执行节点的同名/单输出引脚作为隐式返回值。
-                        let mut implicit_regs = Vec::with_capacity(self.entry.outputs.len());
-                        let mut matched_all = true;
-                        for port in &self.entry.outputs {
-                            let port_key = port.id.to_string();
-                            let found = call_outputs
-                                .iter()
-                                .find(|(pin, _, _)| *pin == port_key || *pin == port.name)
-                                .or_else(|| {
-                                    (self.entry.outputs.len() == 1)
-                                        .then(|| call_outputs.first())
-                                        .flatten()
-                                });
-                            if let Some((_, reg, ty)) = found {
-                                let casted = self.emit_cast_if_needed(*reg, ty, &port.ty)?;
-                                implicit_regs.push(casted);
-                            } else {
-                                matched_all = false;
-                                break;
-                            }
-                        }
-                        if matched_all {
-                            let ret_count =
-                                u16::try_from(implicit_regs.len()).map_err(|_| Bail::overflow("table_u16"))?;
-                            let ret_base = self.alloc_temp_block(ret_count)?;
-                            for (i, reg) in implicit_regs.into_iter().enumerate() {
-                                self.emit(Instr::ab(Opcode::Move, ret_base + i as u16, reg));
-                            }
-                            self.emit(Instr::ab(Opcode::Return, ret_base, ret_count));
-                            continue;
-                        }
+                    if next.is_none()
+                        && flat_owner.is_none()
+                        && self.try_emit_implicit_return(&call_outputs)?
+                    {
+                        continue;
                     }
                     self.emit_branch_or_end(next, flat_owner.as_deref())?;
                 }
@@ -1314,7 +1356,7 @@ impl<'a> ChunkCompiler<'a> {
                             if let Some((d, _, f)) = self.pending_lib_call_patches.pop() {
                                 self.pending_lib_call_patches.push((
                                     d,
-                                    Some(("__RESOLVED__".into(), ExecEntryKind::Main)),
+                                    LibPatchTarget::Resolved,
                                     f,
                                 ));
                             }
@@ -1329,7 +1371,7 @@ impl<'a> ChunkCompiler<'a> {
                         if let Some((d, _, f)) = self.pending_lib_call_patches.pop() {
                             self.pending_lib_call_patches.push((
                                 d,
-                                Some(("__RESOLVED__".into(), ExecEntryKind::Main)),
+                                LibPatchTarget::Resolved,
                                 f,
                             ));
                         }
@@ -1453,7 +1495,7 @@ impl<'a> ChunkCompiler<'a> {
                 }
 
                 let start_pc = self.cur_pc()?;
-                self.emit(Instr::charge_block(1));
+                let charge_idx = self.emit(Instr::charge_block(1));
                 let mut cache = HashMap::new();
                 let mut active = HashSet::new();
                 let mut state_dep = false;
@@ -1475,6 +1517,8 @@ impl<'a> ChunkCompiler<'a> {
                 )?;
                 let first_i = self.emit_cast_if_needed(first_r, &first_ty, &ValueType::Int)?;
                 let last_i = self.emit_cast_if_needed(last_r, &last_ty, &ValueType::Int)?;
+                let weight = 1u16.saturating_add(cache.len().min(u16::MAX as usize) as u16);
+                self.code[charge_idx].a = weight;
                 let end_pc = self.cur_pc()?;
                 if state_dep && end_pc > start_pc {
                     self.demand_regions.push(DemandRegion { start_pc, end_pc });
@@ -1706,10 +1750,22 @@ impl<'a> ChunkCompiler<'a> {
         }
 
         for (desc_idx, then_t, failed_t) in std::mem::take(&mut self.pending_lib_call_patches) {
-            if !matches!(&then_t, Some((name, _)) if name == "__RESOLVED__") {
-                self.lib_calls[desc_idx].then_pc = resolve(&then_t, &self.labels)?;
+            match then_t {
+                LibPatchTarget::Resolved => {}
+                LibPatchTarget::Unconnected => self.lib_calls[desc_idx].then_pc = common_end_pc,
+                LibPatchTarget::Label(key) => {
+                    self.lib_calls[desc_idx].then_pc =
+                        self.labels.get(&key).copied().ok_or(Bail::unsupported("compiler"))?;
+                }
             }
-            self.lib_calls[desc_idx].failed_pc = resolve(&failed_t, &self.labels)?;
+            match failed_t {
+                LibPatchTarget::Resolved => {}
+                LibPatchTarget::Unconnected => self.lib_calls[desc_idx].failed_pc = common_end_pc,
+                LibPatchTarget::Label(key) => {
+                    self.lib_calls[desc_idx].failed_pc =
+                        self.labels.get(&key).copied().ok_or(Bail::unsupported("compiler"))?;
+                }
+            }
         }
 
         Ok(())
@@ -1799,11 +1855,11 @@ impl<'a> ChunkCompiler<'a> {
         let fn_effect_slot = self.effect_slots.get(&node.id).copied().unwrap_or(u16::MAX);
         self.record_debug_point(&node.id, crate::DebugPhase::BeforeEffect, fn_effect_slot)?;
         self.emit(Instr::ab(Opcode::CallFn, desc_idx, 0));
-        self.record_debug_point(&node.id, crate::DebugPhase::AfterEffect, fn_effect_slot)?;
 
         if let Some(&slot) = self.effect_slots.get(&node.id) {
             self.emit(Instr::ab(Opcode::MarkEffectReady, slot, 0));
         }
+        self.record_debug_point(&node.id, crate::DebugPhase::AfterEffect, fn_effect_slot)?;
         *state_dep = true;
         Ok(out_pairs)
     }
@@ -2126,7 +2182,9 @@ impl<'a> ChunkCompiler<'a> {
                 let dst = self.alloc_temp()?;
                 self.emit(Instr::ab(Opcode::Move, dst, lb));
                 let skip = self.emit(Instr::jump_if_false(dst, 0));
-                // 短路右侧在局部缓存快照内求值，避免污染外层公共缓存。
+                // 短路右侧在局部缓存快照内求值，并按分支新增纯节点数独立计费。
+                let branch_charge = self.emit(Instr::charge_block(0));
+                let base_cached = cache.len();
                 let mut rhs_cache = cache.clone();
                 let (rr, rt) = self.emit_pin_input(
                     node,
@@ -2136,6 +2194,8 @@ impl<'a> ChunkCompiler<'a> {
                     active,
                     state_dep,
                 )?;
+                let added = rhs_cache.len().saturating_sub(base_cached).min(u16::MAX as usize) as u16;
+                self.code[branch_charge].a = added;
                 let rb = self.emit_cast_if_needed(rr, &rt, &ValueType::Bool)?;
                 self.emit(Instr::ab(Opcode::Move, dst, rb));
                 let end_pc = self.cur_pc()?;
@@ -2149,6 +2209,8 @@ impl<'a> ChunkCompiler<'a> {
                 let dst = self.alloc_temp()?;
                 self.emit(Instr::ab(Opcode::Move, dst, lb));
                 let skip = self.emit(Instr::jump_if_true(dst, 0));
+                let branch_charge = self.emit(Instr::charge_block(0));
+                let base_cached = cache.len();
                 let mut rhs_cache = cache.clone();
                 let (rr, rt) = self.emit_pin_input(
                     node,
@@ -2158,6 +2220,8 @@ impl<'a> ChunkCompiler<'a> {
                     active,
                     state_dep,
                 )?;
+                let added = rhs_cache.len().saturating_sub(base_cached).min(u16::MAX as usize) as u16;
+                self.code[branch_charge].a = added;
                 let rb = self.emit_cast_if_needed(rr, &rt, &ValueType::Bool)?;
                 self.emit(Instr::ab(Opcode::Move, dst, rb));
                 let end_pc = self.cur_pc()?;
@@ -2180,7 +2244,9 @@ impl<'a> ChunkCompiler<'a> {
                 } else {
                     ("true", "false")
                 };
+                let base_cached = cache.len();
                 let jif = self.emit(Instr::jump_if_false(cb, 0));
+                let t_charge = self.emit(Instr::charge_block(0));
                 let mut true_cache = cache.clone();
                 let (tr, tt) = self.emit_pin_input(
                     node,
@@ -2190,11 +2256,14 @@ impl<'a> ChunkCompiler<'a> {
                     active,
                     state_dep,
                 )?;
+                self.code[t_charge].a =
+                    true_cache.len().saturating_sub(base_cached).min(u16::MAX as usize) as u16;
                 self.emit(Instr::ab(Opcode::Move, dst, tr));
                 let jend = self.emit(Instr::jump(0));
 
                 let false_pc = self.cur_pc()?;
                 self.code[jif].patch_jump(false_pc);
+                let f_charge = self.emit(Instr::charge_block(0));
                 let mut false_cache = cache.clone();
                 let (fr, ft) = self.emit_pin_input(
                     node,
@@ -2204,6 +2273,8 @@ impl<'a> ChunkCompiler<'a> {
                     active,
                     state_dep,
                 )?;
+                self.code[f_charge].a =
+                    false_cache.len().saturating_sub(base_cached).min(u16::MAX as usize) as u16;
                 self.emit(Instr::ab(Opcode::Move, dst, fr));
 
                 let end_pc = self.cur_pc()?;
@@ -2218,6 +2289,7 @@ impl<'a> ChunkCompiler<'a> {
                 let dst = self.alloc_temp()?;
                 let mut end_jumps = Vec::new();
                 let mut common_ty: Option<ValueType> = None;
+                let base_cached = cache.len();
 
                 // 仅对实际连接了的 option_0..option_3 生成比较与短路分支，未命中落入 default。
                 for opt_idx in 0..4i64 {
@@ -2240,6 +2312,7 @@ impl<'a> ChunkCompiler<'a> {
                         k_reg,
                     ));
                     let skip = self.emit(Instr::jump_if_false(cmp_reg, 0));
+                    let b_charge = self.emit(Instr::charge_block(0));
                     let mut branch_cache = cache.clone();
                     let (vr, vt) = self.emit_pin_input(
                         node,
@@ -2249,6 +2322,8 @@ impl<'a> ChunkCompiler<'a> {
                         active,
                         state_dep,
                     )?;
+                    self.code[b_charge].a =
+                        branch_cache.len().saturating_sub(base_cached).min(u16::MAX as usize) as u16;
                     self.emit(Instr::ab(Opcode::Move, dst, vr));
                     end_jumps.push(self.emit(Instr::jump(0)));
                     common_ty = Some(match common_ty {
@@ -2259,6 +2334,7 @@ impl<'a> ChunkCompiler<'a> {
                     let next_pc = self.cur_pc()?;
                     self.code[skip].patch_jump(next_pc);
                 }
+                let def_charge = self.emit(Instr::charge_block(0));
                 let mut def_cache = cache.clone();
                 let (dr, dt) = self.emit_pin_input(
                     node,
@@ -2268,6 +2344,8 @@ impl<'a> ChunkCompiler<'a> {
                     active,
                     state_dep,
                 )?;
+                self.code[def_charge].a =
+                    def_cache.len().saturating_sub(base_cached).min(u16::MAX as usize) as u16;
                 self.emit(Instr::ab(Opcode::Move, dst, dr));
                 let out_ty = match common_ty {
                     None => dt,
@@ -2327,6 +2405,10 @@ impl<'a> ChunkCompiler<'a> {
                 Ok((dst, ValueType::Str))
             }
             NodeKind::FormatText { arguments } => {
+                // 限制最大占位参数数，防止未校验的超大参数计数触发编译期内存放大。
+                if *arguments > 256 {
+                    return Err(Bail::unsupported("format_text_arguments_bound"));
+                }
                 let (tpl, _) =
                     self.emit_pin_input(node, "format", &ValueType::Any, cache, active, state_dep)?;
                 let mut arg_regs = Vec::with_capacity(*arguments);
@@ -2588,7 +2670,7 @@ impl<'a> ChunkCompiler<'a> {
         // 纯标量表达式：直接按表达式节点权重一次扣步，随后零递归扁平执行！
         let weight = u16::try_from(expr.node_count().max(1)).unwrap_or(u16::MAX);
         self.emit(Instr::charge_block(weight));
-        let reg = self.emit_math_ir_node(expr, expr.ir_root(), &input_regs)?;
+        let reg = self.emit_math_ir_node(expr, expr.ir_root(), &input_regs, 0)?;
         Ok((reg, out_ty))
     }
 
@@ -2597,7 +2679,12 @@ impl<'a> ChunkCompiler<'a> {
         expr: &MathExpression,
         idx: usize,
         input_regs: &[u16],
+        depth: usize,
     ) -> Result<u16, Bail> {
+        // 限制表达式 AST 递归深度，防止极端深嵌套表达式引发编译期栈溢出。
+        if depth >= 128 {
+            return Err(Bail::unsupported("math_ir_depth"));
+        }
         let ir = expr.ir_node(idx).ok_or(Bail::unsupported("compiler"))?;
         match ir {
             MathIrNode::Number(v) => {
@@ -2613,7 +2700,7 @@ impl<'a> ChunkCompiler<'a> {
             }
             MathIrNode::Input(slot) => input_regs.get(slot).copied().ok_or(Bail::unsupported("compiler")),
             MathIrNode::Unary { op, operand } => {
-                let src = self.emit_math_ir_node(expr, operand, input_regs)?;
+                let src = self.emit_math_ir_node(expr, operand, input_regs, depth + 1)?;
                 match op {
                     MathIrUnaryOp::Pos => Ok(src),
                     MathIrUnaryOp::Neg => {
@@ -2630,22 +2717,22 @@ impl<'a> ChunkCompiler<'a> {
             }
             MathIrNode::Binary { op, lhs, rhs } => match op {
                 MathIrBinaryOp::And => {
-                    let lr = self.emit_math_ir_node(expr, lhs, input_regs)?;
+                    let lr = self.emit_math_ir_node(expr, lhs, input_regs, depth + 1)?;
                     let dst = self.alloc_temp()?;
                     self.emit(Instr::ab(Opcode::Move, dst, lr));
                     let skip = self.emit(Instr::jump_if_false(dst, 0));
-                    let rr = self.emit_math_ir_node(expr, rhs, input_regs)?;
+                    let rr = self.emit_math_ir_node(expr, rhs, input_regs, depth + 1)?;
                     self.emit(Instr::ab(Opcode::Move, dst, rr));
                     let end_pc = self.cur_pc()?;
                     self.code[skip].patch_jump(end_pc);
                     Ok(dst)
                 }
                 MathIrBinaryOp::Or => {
-                    let lr = self.emit_math_ir_node(expr, lhs, input_regs)?;
+                    let lr = self.emit_math_ir_node(expr, lhs, input_regs, depth + 1)?;
                     let dst = self.alloc_temp()?;
                     self.emit(Instr::ab(Opcode::Move, dst, lr));
                     let skip = self.emit(Instr::jump_if_true(dst, 0));
-                    let rr = self.emit_math_ir_node(expr, rhs, input_regs)?;
+                    let rr = self.emit_math_ir_node(expr, rhs, input_regs, depth + 1)?;
                     self.emit(Instr::ab(Opcode::Move, dst, rr));
                     let end_pc = self.cur_pc()?;
                     self.code[skip].patch_jump(end_pc);
@@ -2657,10 +2744,10 @@ impl<'a> ChunkCompiler<'a> {
                         && let Some(MathIrNode::Number(exp)) = expr.ir_node(rhs)
                     {
                         if exp == 1.0 {
-                            return self.emit_math_ir_node(expr, lhs, input_regs);
+                            return self.emit_math_ir_node(expr, lhs, input_regs, depth + 1);
                         }
                         if exp == 2.0 {
-                            let lr = self.emit_math_ir_node(expr, lhs, input_regs)?;
+                            let lr = self.emit_math_ir_node(expr, lhs, input_regs, depth + 1)?;
                             let dst = self.alloc_temp()?;
                             self.emit(Instr::new(
                                 Opcode::MathUnaryF64,
@@ -2672,8 +2759,8 @@ impl<'a> ChunkCompiler<'a> {
                             return Ok(dst);
                         }
                     }
-                    let lr = self.emit_math_ir_node(expr, lhs, input_regs)?;
-                    let rr = self.emit_math_ir_node(expr, rhs, input_regs)?;
+                    let lr = self.emit_math_ir_node(expr, lhs, input_regs, depth + 1)?;
+                    let rr = self.emit_math_ir_node(expr, rhs, input_regs, depth + 1)?;
                     let dst = self.alloc_temp()?;
                     match op {
                         // `flags = 1` 表示来自 MathExpression，要求输出保持有限浮点。
@@ -2736,7 +2823,7 @@ impl<'a> ChunkCompiler<'a> {
                 }
             },
             MathIrNode::Call1 { func, arg0 } => {
-                let r0 = self.emit_math_ir_node(expr, arg0, input_regs)?;
+                let r0 = self.emit_math_ir_node(expr, arg0, input_regs, depth + 1)?;
                 let dst = self.alloc_temp()?;
                 let op = match func {
                     MathIrBuiltin::Sin => MathUnaryOp::Sin,
@@ -2770,8 +2857,8 @@ impl<'a> ChunkCompiler<'a> {
                 Ok(dst)
             }
             MathIrNode::Call2 { func, arg0, arg1 } => {
-                let r0 = self.emit_math_ir_node(expr, arg0, input_regs)?;
-                let r1 = self.emit_math_ir_node(expr, arg1, input_regs)?;
+                let r0 = self.emit_math_ir_node(expr, arg0, input_regs, depth + 1)?;
+                let r1 = self.emit_math_ir_node(expr, arg1, input_regs, depth + 1)?;
                 let dst = self.alloc_temp()?;
                 let op = match func {
                     MathIrBuiltin::Min => MathBinaryOp::Min,
@@ -2791,33 +2878,33 @@ impl<'a> ChunkCompiler<'a> {
                 arg2,
             } => match func {
                 MathIrBuiltin::Select => {
-                    let cond = self.emit_math_ir_node(expr, arg0, input_regs)?;
+                    let cond = self.emit_math_ir_node(expr, arg0, input_regs, depth + 1)?;
                     let dst = self.alloc_temp()?;
                     let jif = self.emit(Instr::jump_if_false(cond, 0));
-                    let t_reg = self.emit_math_ir_node(expr, arg1, input_regs)?;
+                    let t_reg = self.emit_math_ir_node(expr, arg1, input_regs, depth + 1)?;
                     self.emit(Instr::ab(Opcode::Move, dst, t_reg));
                     let jend = self.emit(Instr::jump(0));
                     let f_pc = self.cur_pc()?;
                     self.code[jif].patch_jump(f_pc);
-                    let f_reg = self.emit_math_ir_node(expr, arg2, input_regs)?;
+                    let f_reg = self.emit_math_ir_node(expr, arg2, input_regs, depth + 1)?;
                     self.emit(Instr::ab(Opcode::Move, dst, f_reg));
                     let end_pc = self.cur_pc()?;
                     self.code[jend].patch_jump(end_pc);
                     Ok(dst)
                 }
                 MathIrBuiltin::Clamp => {
-                    let r0 = self.emit_math_ir_node(expr, arg0, input_regs)?;
-                    let r1 = self.emit_math_ir_node(expr, arg1, input_regs)?;
-                    let r2 = self.emit_math_ir_node(expr, arg2, input_regs)?;
+                    let r0 = self.emit_math_ir_node(expr, arg0, input_regs, depth + 1)?;
+                    let r1 = self.emit_math_ir_node(expr, arg1, input_regs, depth + 1)?;
+                    let r2 = self.emit_math_ir_node(expr, arg2, input_regs, depth + 1)?;
                     let dst = self.alloc_temp()?;
                     let t_idx = self.push_ternary([r0, r1, r2])?;
                     self.emit(Instr::ab(Opcode::ClampF64, dst, t_idx));
                     Ok(dst)
                 }
                 MathIrBuiltin::Lerp => {
-                    let r0 = self.emit_math_ir_node(expr, arg0, input_regs)?;
-                    let r1 = self.emit_math_ir_node(expr, arg1, input_regs)?;
-                    let r2 = self.emit_math_ir_node(expr, arg2, input_regs)?;
+                    let r0 = self.emit_math_ir_node(expr, arg0, input_regs, depth + 1)?;
+                    let r1 = self.emit_math_ir_node(expr, arg1, input_regs, depth + 1)?;
+                    let r2 = self.emit_math_ir_node(expr, arg2, input_regs, depth + 1)?;
                     let dst = self.alloc_temp()?;
                     let t_idx = self.push_ternary([r0, r1, r2])?;
                     self.emit(Instr::ab(Opcode::LerpF64, dst, t_idx));

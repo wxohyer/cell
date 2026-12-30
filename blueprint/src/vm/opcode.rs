@@ -1,6 +1,6 @@
 //! 64 位定长寄存器字节码指令集定义。
 //!
-//! 编码布局（严格 8 字节对齐）：
+//! 编码布局（定长 8 字节）：
 //! - `op: Opcode`（1 字节，最多 256 条指令）
 //! - `flags: u8`（1 字节，存放比较模式、内置数学函数编号或短标志）
 //! - `a: u16`（目标寄存器 / 条件寄存器 / 描述符索引）
@@ -289,16 +289,17 @@ pub(crate) const fn encode_compare_mode(mode: CompareMode) -> u8 {
     }
 }
 
-/// 从 `Instr.flags` 还原 `CompareMode`。
+/// 从 `Instr.flags` 还原 `CompareMode`（非法编码返回 `None`，避免静默误解码）。
 #[inline]
-pub(crate) const fn decode_compare_mode(bits: u8) -> CompareMode {
+pub(crate) const fn decode_compare_mode(bits: u8) -> Option<CompareMode> {
     match bits {
-        0 => CompareMode::Equal,
-        1 => CompareMode::NotEqual,
-        2 => CompareMode::Less,
-        3 => CompareMode::LessEqual,
-        4 => CompareMode::Greater,
-        _ => CompareMode::GreaterEqual,
+        0 => Some(CompareMode::Equal),
+        1 => Some(CompareMode::NotEqual),
+        2 => Some(CompareMode::Less),
+        3 => Some(CompareMode::LessEqual),
+        4 => Some(CompareMode::Greater),
+        5 => Some(CompareMode::GreaterEqual),
+        _ => None,
     }
 }
 

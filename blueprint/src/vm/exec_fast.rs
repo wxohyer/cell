@@ -58,11 +58,11 @@ pub(super) struct VmDelayedPath {
 pub(super) enum VmCont {
     /// `Sequence` 或 `Timeline` 事件轨道后续分支 PC。
     Jump(u32),
-    /// `ForLoop` / `ForLoopWithBreak` 通用续体。
+    /// `ForLoop` / `ForLoopWithBreak` 通用续体（直接持有迭代值与上界，避免输入寄存器别名污染）。
     For {
         loop_id: u16,
-        idx_reg: u16,
-        last_reg: u16,
+        cur: i64,
+        last: i64,
         eff_reg: u16,
         body_pc: u32,
         completed_pc: u32,
@@ -222,8 +222,10 @@ pub(crate) struct FastVm {
     pub(super) synchronous: bool,
     pub(super) public_synchronous: bool,
     pub(super) stepped: bool,
-    /// 当单次 `slice_steps` 小于基本块步数权重时暂存未缴清的余量，防止小切片死循环让出。
+    /// 当单次 `slice_steps` 小于基本块步数权重时暂存未缴清的预扣余量（未执行，epoch 回滚时可清零）。
     pub(super) step_debt: u32,
+    /// 已执行完成的动态操作（如 `EvalMathExpr` 跨切片超额步数）欠款，epoch 回滚时不得清零。
+    pub(super) executed_step_debt: u32,
     /// 根帧初始化时保留的字节数（仅用于未步进前切换旧帧时退还，防止双重计费）。
     pub(super) initial_frame_bytes: usize,
     pub(super) pending_suspend: Option<PendingSuspend>,
@@ -322,6 +324,7 @@ impl FastVm {
             public_synchronous: false,
             stepped: false,
             step_debt: 0,
+            executed_step_debt: 0,
             initial_frame_bytes,
             pending_suspend: None,
             library_error: None,
@@ -472,7 +475,7 @@ impl FastVm {
         let leased = match self.budget.lease_steps(slice_steps) {
             Ok(n) => n,
             Err(err) => {
-                self.state = if err.contains("cancelled") {
+                self.state = if self.budget.is_cancelled() {
                     InvocationState::Cancelled
                 } else {
                     InvocationState::Faulted(err)
@@ -488,12 +491,15 @@ impl FastVm {
         self.state = InvocationState::Ready;
         let mut remaining = leased;
 
-        // 优先清偿上一次小切片遗留的基本块步数欠款，保证 `slice_steps = 1` 也能稳定推进。
-        if self.step_debt > 0 {
-            let pay = remaining.min(self.step_debt);
-            remaining -= pay;
-            self.step_debt -= pay;
-            if self.step_debt > 0 {
+        // 优先清偿已执行动态操作欠款与上一次小切片遗留的基本块步数欠款，保证 `slice_steps = 1` 也能稳定推进。
+        if self.executed_step_debt > 0 || self.step_debt > 0 {
+            let pay_exec = remaining.min(self.executed_step_debt);
+            remaining -= pay_exec;
+            self.executed_step_debt -= pay_exec;
+            let pay_block = remaining.min(self.step_debt);
+            remaining -= pay_block;
+            self.step_debt -= pay_block;
+            if self.executed_step_debt > 0 || self.step_debt > 0 {
                 let consumed = leased.saturating_sub(remaining);
                 self.budget.refund_steps(remaining);
                 if self.budget.remaining_steps() == 0 {
@@ -515,7 +521,7 @@ impl FastVm {
 
         if let Err(err) = result {
             self.populate_fault_source();
-            self.state = if err.contains("cancelled") {
+            self.state = if self.budget.is_cancelled() {
                 InvocationState::Cancelled
             } else {
                 InvocationState::Faulted(err)
@@ -792,7 +798,9 @@ impl FastVm {
                         VmVal::Int(v) => v,
                         _ => return Err("CmpI64 expects integer".into()),
                     };
-                    let res = match decode_compare_mode(instr.flags) {
+                    let res = match decode_compare_mode(instr.flags)
+                        .ok_or("invalid compare mode")?
+                    {
                         CompareMode::Equal => a == b,
                         CompareMode::NotEqual => a != b,
                         CompareMode::Less => a < b,
@@ -891,7 +899,8 @@ impl FastVm {
                 Opcode::CmpF64 => {
                     let a = read_f64(&self.value_stack[base + instr.b as usize])?;
                     let b = read_f64(&self.value_stack[base + instr.c as usize])?;
-                    let mode = decode_compare_mode(instr.flags);
+                    let mode = decode_compare_mode(instr.flags)
+                        .ok_or("invalid compare mode")?;
                     let res = match mode {
                         CompareMode::Equal => a == b,
                         CompareMode::NotEqual => a != b,
@@ -1023,7 +1032,7 @@ impl FastVm {
                     }
                     let mut extra_steps = 0u32;
                     let remaining_budget = self.budget.remaining_steps();
-                    let result = desc.expr.eval_with_values(&inputs, || {
+                    let eval_res = desc.expr.eval_with_values(&inputs, || {
                         if *remaining > 0 {
                             *remaining -= 1;
                             Ok(())
@@ -1033,14 +1042,19 @@ impl FastVm {
                         } else {
                             Err("execution step budget exhausted".into())
                         }
-                    })?;
+                    });
+                    if extra_steps > 0 {
+                        // 无论求值成功还是中途报错，已消耗的超额步数均计入不可回滚欠款。
+                        self.executed_step_debt =
+                            self.executed_step_debt.saturating_add(extra_steps);
+                    }
+                    let result = eval_res?;
                     self.value_stack[base + instr.a as usize] = match result {
                         blueprint_definition::MathValue::Number(v) => VmVal::Float(v),
                         blueprint_definition::MathValue::Boolean(b) => VmVal::Bool(b),
                         blueprint_definition::MathValue::Vector(v) => VmVal::vector(v),
                     };
                     if extra_steps > 0 {
-                        self.step_debt = self.step_debt.saturating_add(extra_steps);
                         self.frames[frame_idx].pc = pc as u32;
                         self.state = InvocationState::Yielded;
                         return Ok(());
@@ -1054,11 +1068,8 @@ impl FastVm {
                     let out = if let (Some(a), Some(b)) = (lhs.as_i64(), rhs.as_i64()) {
                         VmVal::Int(a.checked_add(b).ok_or("integer addition overflow")?)
                     } else if let (Some(a), Some(b)) = (lhs.as_f64(), rhs.as_f64()) {
-                        let v = a + b;
-                        if !v.is_finite() {
-                            return Err("runtime number is not finite".into());
-                        }
-                        VmVal::Float(v)
+                        // 与 `AddF64(flags=0)` 及旧引擎普通 Add 节点对齐，允许产出 IEEE 浮点。
+                        VmVal::Float(a + b)
                     } else {
                         return Err("Add expects numeric inputs".into());
                     };
@@ -1088,11 +1099,8 @@ impl FastVm {
                     let out = if let (Some(a), Some(b)) = (lhs.as_i64(), rhs.as_i64()) {
                         VmVal::Int(a.checked_mul(b).ok_or("integer multiplication overflow")?)
                     } else if let (Some(a), Some(b)) = (lhs.as_f64(), rhs.as_f64()) {
-                        let v = a * b;
-                        if !v.is_finite() {
-                            return Err("runtime number is not finite".into());
-                        }
-                        VmVal::Float(v)
+                        // 与 `MulF64(flags=0)` 及旧引擎普通 Multiply 节点对齐，允许产出 IEEE 浮点。
+                        VmVal::Float(a * b)
                     } else {
                         return Err("Mul expects numeric inputs".into());
                     };
@@ -1127,7 +1135,9 @@ impl FastVm {
                         },
                     };
                     let eq = order.map_or_else(|| lhs == rhs, |o| o == std::cmp::Ordering::Equal);
-                    let res = match decode_compare_mode(instr.flags) {
+                    let res = match decode_compare_mode(instr.flags)
+                        .ok_or("invalid compare mode")?
+                    {
                         CompareMode::Equal => eq,
                         CompareMode::NotEqual => !eq,
                         CompareMode::Less => {
@@ -1183,16 +1193,14 @@ impl FastVm {
 
                 Opcode::FormatText => {
                     let desc = &chunk.format_texts[instr.b as usize];
+                    let max_bytes = self.limits.value_bytes.min(MAX_VALUE_BYTES);
                     let tpl = self.value_stack[base + desc.template_reg as usize].to_string_lossy();
                     check_value_size(tpl.len())?;
                     let mut replacements = Vec::with_capacity(desc.arg_regs.len());
                     for &reg in desc.arg_regs.iter() {
                         replacements.push(self.value_stack[base + reg as usize].to_string_lossy());
                     }
-                    let formatted = format_text_fast(&tpl, &replacements)?;
-                    if formatted.len() > self.limits.value_bytes {
-                        return Err("execution value size budget exhausted".into());
-                    }
+                    let formatted = format_text_fast(&tpl, &replacements, max_bytes)?;
                     self.budget.retain(formatted.len())?;
                     self.value_stack[base + instr.a as usize] = VmVal::str(formatted);
                 }
@@ -1250,8 +1258,8 @@ impl FastVm {
                     } else {
                         push_cont_with_limit(&mut self.cont_stack, self.limits.retained_bytes, VmCont::For {
                             loop_id: desc.loop_id,
-                            idx_reg: desc.first_reg,
-                            last_reg: desc.last_reg,
+                            cur: first,
+                            last,
                             eff_reg: desc.index_reg,
                             body_pc: desc.body_pc,
                             completed_pc: desc.completed_pc,
@@ -1757,19 +1765,13 @@ impl FastVm {
                     }
                     VmCont::For {
                         loop_id,
-                        idx_reg,
-                        last_reg,
+                        cur,
+                        last,
                         eff_reg,
                         body_pc,
                         completed_pc,
                         broken,
                     } => {
-                        let cur = self.value_stack[*base + idx_reg as usize]
-                            .as_i64()
-                            .unwrap_or(0);
-                        let last = self.value_stack[*base + last_reg as usize]
-                            .as_i64()
-                            .unwrap_or(-1);
                         if broken || cur >= last {
                             *pc = completed_pc as usize;
                             return Ok(false);
@@ -1781,8 +1783,8 @@ impl FastVm {
                         if host.safe_point_required() || *remaining == 0 {
                             self.cont_stack.push(VmCont::For {
                                 loop_id,
-                                idx_reg,
-                                last_reg,
+                                cur,
+                                last,
                                 eff_reg,
                                 body_pc,
                                 completed_pc,
@@ -1798,12 +1800,11 @@ impl FastVm {
                         }
                         *remaining -= 1;
                         let next_i = cur.checked_add(1).ok_or("integer addition overflow")?;
-                        self.value_stack[*base + idx_reg as usize] = VmVal::Int(next_i);
                         self.value_stack[*base + eff_reg as usize] = VmVal::Int(next_i);
                         self.cont_stack.push(VmCont::For {
                             loop_id,
-                            idx_reg,
-                            last_reg,
+                            cur: next_i,
+                            last,
                             eff_reg,
                             body_pc,
                             completed_pc,
@@ -1843,7 +1844,7 @@ impl FastVm {
                                 return Err("execution step budget exhausted".into());
                             }
                             self.frames[frame_idx].pc =
-                                self.module.chunk(*chunk_idx).code.len().saturating_sub(1) as u32;
+                                self.module.chunk(*chunk_idx).code.len() as u32;
                             self.state = InvocationState::Yielded;
                             return Ok(true);
                         }
@@ -1880,7 +1881,7 @@ impl FastVm {
                                 return Err("execution step budget exhausted".into());
                             }
                             self.frames[frame_idx].pc =
-                                self.module.chunk(*chunk_idx).code.len().saturating_sub(1) as u32;
+                                self.module.chunk(*chunk_idx).code.len() as u32;
                             self.state = InvocationState::Yielded;
                             return Ok(true);
                         }
@@ -1897,7 +1898,7 @@ impl FastVm {
                                 completed_pc,
                             });
                             let parent_resume_pc =
-                                self.module.chunk(*chunk_idx).code.len().saturating_sub(1) as u32;
+                                self.module.chunk(*chunk_idx).code.len() as u32;
                             self.frames[frame_idx].pc = parent_resume_pc;
                             self.push_foreach_body_frame(
                                 frame_idx, body_entry, body_chunk, item, next_index,
@@ -2117,9 +2118,15 @@ pub(super) fn eval_math_binary(op: MathBinaryOp, x: f64, y: f64) -> Result<f64, 
     }
 }
 
-/// 精简文本格式化，与 `value_compute::format_text` 语义保持一致。
-fn format_text_fast(template: &str, replacements: &[String]) -> Result<String, String> {
-    let mut result = String::with_capacity(template.len());
+/// 精简文本格式化，与 `value_compute::format_text` 语义保持一致；
+/// 按需缓存参数浮点解析结果、实时校验 `max_bytes` 上限并避免超大有限浮点缩放溢出成 `inf`。
+fn format_text_fast(
+    template: &str,
+    replacements: &[String],
+    max_bytes: usize,
+) -> Result<String, String> {
+    let mut result = String::with_capacity(template.len().min(max_bytes));
+    let mut parsed_floats: Vec<Option<Option<f64>>> = vec![None; replacements.len()];
     let mut literal_start = 0;
     for (start, _) in template.match_indices('{') {
         if start < literal_start {
@@ -2151,38 +2158,51 @@ fn format_text_fast(template: &str, replacements: &[String]) -> Result<String, S
         } else {
             continue;
         };
-        if let Some(replacement) = tail[..digits]
+        if let Some(index) = tail[..digits]
             .parse::<usize>()
             .ok()
-            .and_then(|index| replacements.get(index))
+            .filter(|&i| i < replacements.len())
         {
-            push_checked(&mut result, &template[literal_start..start])?;
+            let replacement = &replacements[index];
+            push_checked(&mut result, &template[literal_start..start], max_bytes)?;
             if let Some(prec) = precision {
-                if let Ok(num) = replacement.trim().parse::<f64>()
-                    && num.is_finite()
-                {
+                let parsed = *parsed_floats[index].get_or_insert_with(|| {
+                    replacement
+                        .trim()
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|v| v.is_finite())
+                });
+                if let Some(num) = parsed {
                     let factor = 10f64.powi(prec as i32);
-                    let rounded = (num * factor).round() / factor;
-                    let clean = if rounded == 0.0 { 0.0 } else { rounded };
+                    let scaled = num * factor;
+                    let clean = if scaled.is_finite() {
+                        let rounded = scaled.round() / factor;
+                        if rounded == 0.0 { 0.0 } else { rounded }
+                    } else if num == 0.0 {
+                        0.0
+                    } else {
+                        num
+                    };
                     let formatted = format!("{clean:.prec$}");
-                    push_checked(&mut result, &formatted)?;
+                    push_checked(&mut result, &formatted, max_bytes)?;
                 } else {
-                    push_checked(&mut result, replacement)?;
+                    push_checked(&mut result, replacement, max_bytes)?;
                 }
             } else {
-                push_checked(&mut result, replacement)?;
+                push_checked(&mut result, replacement, max_bytes)?;
             }
             literal_start = start + 1 + closing_offset;
         }
     }
-    push_checked(&mut result, &template[literal_start..])?;
+    push_checked(&mut result, &template[literal_start..], max_bytes)?;
     Ok(result)
 }
 
-fn push_checked(buf: &mut String, part: &str) -> Result<(), String> {
+fn push_checked(buf: &mut String, part: &str, max_bytes: usize) -> Result<(), String> {
     let len = buf.len().saturating_add(part.len());
     check_value_size(len)?;
-    if len > MAX_VALUE_BYTES {
+    if len > max_bytes {
         return Err("execution value size budget exhausted".into());
     }
     buf.push_str(part);

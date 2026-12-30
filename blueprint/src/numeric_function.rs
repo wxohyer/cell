@@ -5,7 +5,7 @@ use blueprint_definition::function_library::{
     CallableDeterminism, CallableEffect, CallableKind, ImplementationRef, QueryEpoch,
 };
 use blueprint_definition::{ExportId, FunctionPurity, PortId};
-use std::{collections::BTreeSet, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NumericFunctionSelector {
     pub function: ExportId,
@@ -166,13 +166,13 @@ pub fn checked_numeric_function(
         ));
     }
     let mut stack = Vec::new();
-    let mut done = BTreeSet::new();
+    let mut memo_height = BTreeMap::new();
     let mut nodes = 0usize;
     validate_closure(
         program,
         selector.function,
         &mut stack,
-        &mut done,
+        &mut memo_height,
         &mut nodes,
     )?;
     let parameters = entry
@@ -191,13 +191,20 @@ fn validate_closure(
     program: &CompiledProgram,
     function: ExportId,
     stack: &mut Vec<ExportId>,
-    done: &mut BTreeSet<ExportId>,
+    memo_height: &mut BTreeMap<ExportId, usize>,
     nodes: &mut usize,
-) -> Result<(), NumericFunctionError> {
+) -> Result<usize, NumericFunctionError> {
     let fail =
         |message: String, source: Option<SourceLocation>| NumericFunctionError { message, source };
-    if done.contains(&function) {
-        return Ok(());
+    // 记录每个已验证函数的最大子树调用高度，避免 DAG 中先经短路径访问后再经长路径调用时漏检总深度 > 64。
+    if let Some(&height) = memo_height.get(&function) {
+        if stack.len().saturating_add(height) > 64 {
+            return Err(fail(
+                "numeric function recursion or call depth limit".into(),
+                None,
+            ));
+        }
+        return Ok(height);
     }
     if stack.contains(&function) || stack.len() >= 64 {
         return Err(fail(
@@ -230,6 +237,7 @@ fn validate_closure(
         ));
     }
     stack.push(function);
+    let mut max_child_height = 0usize;
     for node in graph.nodes.values() {
         // Count the expression tree as well as the Blueprint node. Evaluation
         // still charges each operation through the ordinary VM step budget.
@@ -283,7 +291,9 @@ fn validate_closure(
                 .values()
                 .all(|t| matches!(t, ValueType::Float | ValueType::Int | ValueType::Bool)),
             NodeKind::CallFunction { export, .. } => {
-                validate_closure(program, *export, stack, done, nodes)?;
+                let child_height =
+                    validate_closure(program, *export, stack, memo_height, nodes)?;
+                max_child_height = max_child_height.max(child_height);
                 true
             }
             NodeKind::LibraryFunction { call } => {
@@ -337,6 +347,7 @@ fn validate_closure(
         }
     }
     stack.pop();
-    done.insert(function);
-    Ok(())
+    let height = max_child_height.saturating_add(1);
+    memo_height.insert(function, height);
+    Ok(height)
 }

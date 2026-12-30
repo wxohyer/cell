@@ -1,7 +1,7 @@
 //! M2 字节码编译器扩展：覆盖有状态流控、Delay/Timeline、受控集合、宿主操作、事件、公开接口与外部函数库。
 
 use super::chunk::*;
-use super::compiler::{Bail, ChunkCompiler, ExecEntryKind};
+use super::compiler::{Bail, ChunkCompiler, ExecEntryKind, LibPatchTarget};
 use super::opcode::*;
 use crate::{FlowControl, HostOperationKind, Node, NodeKind, ValueType};
 use blueprint_definition::{FunctionPurity, LibraryErrorMode, PortId};
@@ -491,10 +491,10 @@ impl<'a> ChunkCompiler<'a> {
         let slot = self.effect_slots.get(&node.id).copied().unwrap_or(u16::MAX);
         self.record_debug_point(&node.id, crate::DebugPhase::BeforeEffect, slot)?;
         self.emit(Instr::ab(Opcode::CallTask, desc_idx, 0));
-        self.record_debug_point(&node.id, crate::DebugPhase::AfterEffect, slot)?;
         if let Some(&slot) = self.effect_slots.get(&node.id) {
             self.emit(Instr::ab(Opcode::MarkEffectReady, slot, 0));
         }
+        self.record_debug_point(&node.id, crate::DebugPhase::AfterEffect, slot)?;
 
         let next_pin = if node.execution_outputs.contains_key("completed") {
             "completed"
@@ -1111,8 +1111,16 @@ impl<'a> ChunkCompiler<'a> {
             failed_pc: 0,
         });
         if as_exec {
+            let then_patch = match then_target {
+                Some(t) => LibPatchTarget::Label(t),
+                None => LibPatchTarget::Unconnected,
+            };
+            let failed_patch = match failed_target {
+                Some(t) => LibPatchTarget::Label(t),
+                None => LibPatchTarget::Unconnected,
+            };
             self.pending_lib_call_patches
-                .push((desc_idx as usize, then_target, failed_target));
+                .push((desc_idx as usize, then_patch, failed_patch));
         }
         if !as_exec {
             // 纯求值阶段的 LibraryFunction 前插入单独步数检查，确保小切片下能在两次库查询间让出并触发 epoch 重算。
@@ -1139,30 +1147,16 @@ impl<'a> ChunkCompiler<'a> {
 
     /// 辅助：仅当整张图没有显式 `Return` 节点且无循环/序列续体时，才为末端执行节点发出隐式返回指令；
     /// 否则必须走 `EndBranch` 弹出续体栈，避免循环体内的 `SetLocal`/`SetVariable` 提前结束函数。
+    /// 采用两阶段事务性匹配：先确认所有声明输出均匹配后再发射转换与返回指令，失败时零指令残留。
     pub(super) fn try_emit_implicit_return(
         &mut self,
         node_outputs: &[(String, u16, ValueType)],
     ) -> Result<bool, Bail> {
-        if self.entry.outputs.is_empty() {
+        if self.entry.outputs.is_empty() || self.has_explicit_return_or_cont {
             return Ok(false);
         }
-        let has_explicit_return_or_cont = self.graph.nodes.values().any(|n| {
-            matches!(
-                n.kind,
-                NodeKind::Return { .. }
-                    | NodeKind::Timeline(_)
-                    | NodeKind::FlowControl(
-                        FlowControl::ForLoop
-                            | FlowControl::ForLoopWithBreak
-                            | FlowControl::WhileLoop
-                            | FlowControl::Sequence { .. }
-                    )
-            )
-        });
-        if has_explicit_return_or_cont {
-            return Ok(false);
-        }
-        let mut implicit_regs = Vec::with_capacity(self.entry.outputs.len());
+        let mut matched: Vec<(u16, ValueType, ValueType)> =
+            Vec::with_capacity(self.entry.outputs.len());
         for port in &self.entry.outputs {
             let port_key = port.id.to_string();
             let found = node_outputs
@@ -1174,11 +1168,15 @@ impl<'a> ChunkCompiler<'a> {
                         .flatten()
                 });
             if let Some((_, reg, ty)) = found {
-                let casted = self.emit_cast_if_needed(*reg, ty, &port.ty)?;
-                implicit_regs.push(casted);
+                matched.push((*reg, ty.clone(), port.ty.clone()));
             } else {
                 return Ok(false);
             }
+        }
+        let mut implicit_regs = Vec::with_capacity(matched.len());
+        for (reg, src_ty, dst_ty) in matched {
+            let casted = self.emit_cast_if_needed(reg, &src_ty, &dst_ty)?;
+            implicit_regs.push(casted);
         }
         let ret_count = u16::try_from(implicit_regs.len()).map_err(|_| Bail::overflow("m2_table_u16"))?;
         let ret_base = self.alloc_temp_block(ret_count)?;

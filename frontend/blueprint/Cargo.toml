@@ -18,9 +18,11 @@ cell_semantics = { workspace = true }
 db = { path = "../../db" }
 eui = { path = "../../eui", default-features = false, features = ["color-picker", "math-formula"] }
 eui_components = { workspace = true }
+graph_canvas = { workspace = true }
 math = { path = "../../math" }
 render = { path = "../../render" }
 log = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 web-time = { workspace = true }
 wgpu = { workspace = true }

@@ -23,6 +23,7 @@ pub mod document;
 mod form_projection;
 pub mod geometry_receipt;
 mod geometry_snapshot;
+pub mod graph_canvas_adapter;
 pub mod hierarchy;
 pub mod input_intent;
 pub mod inspector;

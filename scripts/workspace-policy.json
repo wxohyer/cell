@@ -144,6 +144,7 @@
       "eui",
       "eui_components",
       "eui_winit",
+      "graph_canvas",
       "math",
       "render",
       "input"

@@ -51,6 +51,18 @@ impl ProgramInvocation {
         Self::new_prepared_internal(prepared, entry, scope, args, limits, false)
     }
 
+    /// 仅供微基准示例（`examples/vm_bench.rs`）同机对照旧图求值器基线，非正式公开 API。
+    #[doc(hidden)]
+    pub fn new_prepared_legacy_for_bench(
+        prepared: Arc<PreparedProgram>,
+        entry: EntryKey,
+        scope: InvocationScope,
+        args: NamedValues,
+        limits: ExecutionLimits,
+    ) -> Result<Self, String> {
+        Self::new_prepared_internal(prepared, entry, scope, args, limits, false)
+    }
+
     fn new_prepared_internal(
         prepared: Arc<PreparedProgram>,
         entry: EntryKey,

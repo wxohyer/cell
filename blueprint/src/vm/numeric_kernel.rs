@@ -12,8 +12,8 @@ use super::exec_fast::{cast_value_in, checked_f64, eval_math_binary, eval_math_u
 use super::opcode::{MathBinaryOp, MathUnaryOp, Opcode, decode_compare_mode};
 use super::value::VmVal;
 use crate::{
-    EffectCallId, EntryKey, ExecutionLimits, Host, InvocationScope, LibraryCallError,
-    LibraryCallErrorKind, NamedValues, NumericEvalSliceOutcome, NumericFunctionSelector,
+    CheckedNumericFunction, EffectCallId, EntryKey, ExecutionLimits, Host, InvocationScope,
+    LibraryCallError, LibraryCallErrorKind, NamedValues, NumericEvalSliceOutcome,
     NumericScalarSample, PreparedProgram, SourceLocation, Value, ValueType,
 };
 use blueprint_definition::CompareMode;
@@ -93,9 +93,10 @@ impl NumericFrame {
 #[derive(Clone, Copy, Debug)]
 enum F64OpKind {
     Move,
-    Add,
+    /// `bool` 标志表示是否来自 MathExpression（要求结果有限）。
+    Add(bool),
     Sub,
-    Mul,
+    Mul(bool),
     Div,
     Rem,
     Pow,
@@ -355,9 +356,9 @@ impl UnboxedF64Plan {
                     let a = alias[instr.b as usize];
                     let b = alias[instr.c as usize];
                     let kind = match instr.op {
-                        Opcode::AddF64 => F64OpKind::Add,
+                        Opcode::AddF64 => F64OpKind::Add(instr.flags != 0),
                         Opcode::SubF64 => F64OpKind::Sub,
-                        Opcode::MulF64 => F64OpKind::Mul,
+                        Opcode::MulF64 => F64OpKind::Mul(instr.flags != 0),
                         Opcode::DivF64 => F64OpKind::Div,
                         Opcode::RemF64 => F64OpKind::Rem,
                         _ => F64OpKind::Pow,
@@ -525,24 +526,30 @@ impl UnboxedF64Plan {
             for op in ops.iter() {
                 let val = match op.kind {
                     F64OpKind::Move => regs[op.a as usize],
-                    F64OpKind::Add => {
+                    F64OpKind::Add(require_finite) => {
                         let v = regs[op.a as usize] + regs[op.b as usize];
-                        if !v.is_finite() {
-                            return Err((op.src_pc, "runtime number is not finite".into()));
+                        if require_finite && !v.is_finite() {
+                            return Err((
+                                op.src_pc,
+                                "数学表达式产生非有限数值（NaN 或无穷大）".into(),
+                            ));
                         }
                         v
                     }
                     F64OpKind::Sub => {
                         let v = regs[op.a as usize] - regs[op.b as usize];
                         if !v.is_finite() {
-                            return Err((op.src_pc, "runtime number is not finite".into()));
+                            return Err((op.src_pc, "nonfinite subtraction".into()));
                         }
                         v
                     }
-                    F64OpKind::Mul => {
+                    F64OpKind::Mul(require_finite) => {
                         let v = regs[op.a as usize] * regs[op.b as usize];
-                        if !v.is_finite() {
-                            return Err((op.src_pc, "runtime number is not finite".into()));
+                        if require_finite && !v.is_finite() {
+                            return Err((
+                                op.src_pc,
+                                "数学表达式产生非有限数值（NaN 或无穷大）".into(),
+                            ));
                         }
                         v
                     }
@@ -588,10 +595,16 @@ impl UnboxedF64Plan {
                             .map_err(|e| (op.src_pc, e))?
                     }
                     F64OpKind::Clamp => {
+                        let v = regs[op.a as usize];
+                        if !v.is_finite() {
+                            return Err((op.src_pc, "Clamp expects finite value".into()));
+                        }
                         let lo = regs[op.b as usize];
                         let hi = regs[op.c as usize];
+                        let lo = if lo.is_finite() { lo } else { 0.0 };
+                        let hi = if hi.is_finite() { hi } else { 1.0 };
                         let (a, b) = if lo <= hi { (lo, hi) } else { (hi, lo) };
-                        regs[op.a as usize].clamp(a, b)
+                        v.clamp(a, b)
                     }
                     F64OpKind::Lerp => {
                         let x0 = regs[op.a as usize];
@@ -600,8 +613,15 @@ impl UnboxedF64Plan {
                         checked_f64(x0 + (y0 - x0) * alpha).map_err(|e| (op.src_pc, e))?
                     }
                     F64OpKind::NearlyEq => {
-                        let diff = (regs[op.a as usize] - regs[op.b as usize]).abs();
-                        if diff <= regs[op.c as usize].abs() {
+                        let l = regs[op.a as usize];
+                        let r = regs[op.b as usize];
+                        let raw_tol = regs[op.c as usize];
+                        let tol = if raw_tol.is_finite() {
+                            raw_tol.max(0.0)
+                        } else {
+                            1e-4
+                        };
+                        if l.is_finite() && r.is_finite() && (l - r).abs() <= tol {
                             1.0
                         } else {
                             0.0
@@ -613,10 +633,21 @@ impl UnboxedF64Plan {
                         let ok = match mode {
                             CompareMode::Equal => l == r,
                             CompareMode::NotEqual => l != r,
-                            CompareMode::Less => l < r,
-                            CompareMode::LessEqual => l <= r,
-                            CompareMode::Greater => l > r,
-                            CompareMode::GreaterEqual => l >= r,
+                            _ => {
+                                if !l.is_finite() || !r.is_finite() {
+                                    return Err((
+                                        op.src_pc,
+                                        "Compare order expects finite compatible numbers".into(),
+                                    ));
+                                }
+                                match mode {
+                                    CompareMode::Less => l < r,
+                                    CompareMode::LessEqual => l <= r,
+                                    CompareMode::Greater => l > r,
+                                    CompareMode::GreaterEqual => l >= r,
+                                    _ => unreachable!(),
+                                }
+                            }
                         };
                         if ok { 1.0 } else { 0.0 }
                     }
@@ -687,15 +718,17 @@ pub(crate) struct NumericKernel {
 }
 
 impl NumericKernel {
-    /// 尝试基于 `PreparedProgram` 的已编译字节码构造批处理标量内核。
+    /// 尝试基于已校验的 `CheckedNumericFunction` 构造批处理标量内核。
     ///
     /// 若程序未编译出字节码模块（如旧式无执行流入口），返回 `Ok(None)` 交由调用方回退。
     pub(crate) fn try_new(
-        prepared: Arc<PreparedProgram>,
-        selector: NumericFunctionSelector,
+        checked: &CheckedNumericFunction,
         parameters: &NamedValues,
         limits: ExecutionLimits,
     ) -> Result<Option<Self>, String> {
+        checked.validate_parameters(parameters)?;
+        let prepared = checked.prepared().clone();
+        let selector = checked.selector().clone();
         if limits.steps == 0
             || limits.steps > 100_000
             || limits.depth == 0
@@ -906,14 +939,23 @@ impl NumericKernel {
             }
         }
 
-        // 若尚未启动当前样本，原位初始化根帧。
+        // 若尚未启动当前样本，先校验输入 x 有限性再原位初始化根帧。
         if !self.sample_active {
             if remaining == 0 {
                 return NumericEvalSliceOutcome::Yielded {
                     steps_consumed: consumed,
                 };
             }
-            self.init_root_sample(xs[effective_start]);
+            let x = xs[effective_start];
+            if !x.is_finite() {
+                return NumericEvalSliceOutcome::Faulted {
+                    message: "numeric sample input x must be finite Number".into(),
+                    source: None,
+                    library_error: None,
+                    steps_consumed: consumed,
+                };
+            }
+            self.init_root_sample(x);
         }
 
         match self.run_loop(
@@ -1111,12 +1153,23 @@ impl NumericKernel {
                 }
                 Opcode::Cast => {
                     let target_ty = &chunk.types[instr.c as usize];
-                    let raw = self.value_stack[base + instr.b as usize].to_value_cloned();
-                    let converted = match cast_value_in(&raw, target_ty, self.limits.value_bytes) {
-                        Ok(v) => v,
-                        Err(e) => {
-                            self.frames[frame_idx].pc = cur_pc;
-                            return Err(e);
+                    let explicit = instr.flags != 0;
+                    let converted = if explicit {
+                        match self.value_stack[base + instr.b as usize].cast_to(target_ty) {
+                            Some(v) => v,
+                            None => {
+                                self.frames[frame_idx].pc = cur_pc;
+                                return Err("conversion is incompatible".into());
+                            }
+                        }
+                    } else {
+                        let raw = self.value_stack[base + instr.b as usize].to_value_cloned();
+                        match cast_value_in(&raw, target_ty, self.limits.value_bytes) {
+                            Ok(v) => v,
+                            Err(e) => {
+                                self.frames[frame_idx].pc = cur_pc;
+                                return Err(e);
+                            }
                         }
                     };
                     self.value_stack[base + instr.a as usize] = converted;
@@ -1213,9 +1266,9 @@ impl NumericKernel {
                     let r = read_f64(&self.value_stack[base + instr.c as usize])
                         .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
                     let v = l + r;
-                    if !v.is_finite() {
+                    if instr.flags != 0 && !v.is_finite() {
                         self.frames[frame_idx].pc = cur_pc;
-                        return Err("runtime number is not finite".into());
+                        return Err("数学表达式产生非有限数值（NaN 或无穷大）".into());
                     }
                     self.value_stack[base + instr.a as usize] = VmVal::Float(v);
                 }
@@ -1227,7 +1280,7 @@ impl NumericKernel {
                     let v = l - r;
                     if !v.is_finite() {
                         self.frames[frame_idx].pc = cur_pc;
-                        return Err("runtime number is not finite".into());
+                        return Err("nonfinite subtraction".into());
                     }
                     self.value_stack[base + instr.a as usize] = VmVal::Float(v);
                 }
@@ -1237,9 +1290,9 @@ impl NumericKernel {
                     let r = read_f64(&self.value_stack[base + instr.c as usize])
                         .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
                     let v = l * r;
-                    if !v.is_finite() {
+                    if instr.flags != 0 && !v.is_finite() {
                         self.frames[frame_idx].pc = cur_pc;
-                        return Err("runtime number is not finite".into());
+                        return Err("数学表达式产生非有限数值（NaN 或无穷大）".into());
                     }
                     self.value_stack[base + instr.a as usize] = VmVal::Float(v);
                 }
@@ -1292,13 +1345,25 @@ impl NumericKernel {
                         .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
                     let r = read_f64(&self.value_stack[base + instr.c as usize])
                         .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
-                    let res = match decode_compare_mode(instr.flags) {
+                    let mode = decode_compare_mode(instr.flags);
+                    let res = match mode {
                         CompareMode::Equal => l == r,
                         CompareMode::NotEqual => l != r,
-                        CompareMode::Less => l < r,
-                        CompareMode::LessEqual => l <= r,
-                        CompareMode::Greater => l > r,
-                        CompareMode::GreaterEqual => l >= r,
+                        _ => {
+                            if !l.is_finite() || !r.is_finite() {
+                                self.frames[frame_idx].pc = cur_pc;
+                                return Err(
+                                    "Compare order expects finite compatible numbers".into()
+                                );
+                            }
+                            match mode {
+                                CompareMode::Less => l < r,
+                                CompareMode::LessEqual => l <= r,
+                                CompareMode::Greater => l > r,
+                                CompareMode::GreaterEqual => l >= r,
+                                _ => unreachable!(),
+                            }
+                        }
                     };
                     self.value_stack[base + instr.a as usize] = VmVal::Bool(res);
                 }
@@ -1328,16 +1393,23 @@ impl NumericKernel {
                 }
                 Opcode::ClampF64 => {
                     let [v_reg, min_reg, max_reg] = chunk.ternary_descs[instr.b as usize];
-                    let val = read_f64(&self.value_stack[base + v_reg as usize])
-                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
-                    let lo = read_f64(&self.value_stack[base + min_reg as usize])
-                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
-                    let hi = read_f64(&self.value_stack[base + max_reg as usize])
-                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
+                    let val = self.value_stack[base + v_reg as usize]
+                        .as_f64()
+                        .filter(|x| x.is_finite())
+                        .ok_or_else(|| {
+                            self.frames[frame_idx].pc = cur_pc;
+                            "Clamp expects finite value".to_owned()
+                        })?;
+                    let lo = self.value_stack[base + min_reg as usize]
+                        .as_f64()
+                        .filter(|x| x.is_finite())
+                        .unwrap_or(0.0);
+                    let hi = self.value_stack[base + max_reg as usize]
+                        .as_f64()
+                        .filter(|x| x.is_finite())
+                        .unwrap_or(1.0);
                     let (a, b) = if lo <= hi { (lo, hi) } else { (hi, lo) };
-                    let v = checked_f64(val.clamp(a, b))
-                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
-                    self.value_stack[base + instr.a as usize] = VmVal::Float(v);
+                    self.value_stack[base + instr.a as usize] = VmVal::Float(val.clamp(a, b));
                 }
                 Opcode::LerpF64 => {
                     let [x_reg, y_reg, a_reg] = chunk.ternary_descs[instr.b as usize];
@@ -1357,10 +1429,13 @@ impl NumericKernel {
                         .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
                     let r = read_f64(&self.value_stack[base + r_reg as usize])
                         .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
-                    let tol = read_f64(&self.value_stack[base + t_reg as usize])
-                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?
-                        .abs();
-                    self.value_stack[base + instr.a as usize] = VmVal::Bool((l - r).abs() <= tol);
+                    let tol = self.value_stack[base + t_reg as usize]
+                        .as_f64()
+                        .filter(|v| v.is_finite())
+                        .unwrap_or(1e-4)
+                        .max(0.0);
+                    self.value_stack[base + instr.a as usize] =
+                        VmVal::Bool(l.is_finite() && r.is_finite() && (l - r).abs() <= tol);
                 }
                 Opcode::EnsureFiniteF64 => {
                     let x = read_f64(&self.value_stack[base + instr.b as usize])
@@ -1728,8 +1803,12 @@ impl NumericKernel {
                             self.sample_active = false;
                             return Ok(false);
                         }
-                        // 热路径：原位重置根帧并立刻进入下一个样本（零重分配、零重入）。
+                        // 热路径：原位重置根帧并立刻进入下一个样本（零重分配、零重入），先校验 x 有限性。
                         let next_x = xs[cur_index];
+                        if !next_x.is_finite() {
+                            self.sample_active = false;
+                            return Err("numeric sample input x must be finite Number".into());
+                        }
                         self.frames[0].reset_in_place();
                         if !chunk.local_defaults.is_empty() {
                             let local_base = chunk.local_base as usize;

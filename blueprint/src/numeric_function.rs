@@ -97,16 +97,15 @@ pub struct NumericBatchEvaluator {
 }
 
 impl NumericBatchEvaluator {
-    /// 尝试构造可复用的标量字节码批处理求值器。
+    /// 尝试基于已通过闭包校验的 `CheckedNumericFunction` 构造可复用的标量字节码批处理求值器。
     ///
     /// 返回 `Ok(None)` 表示该程序未启用字节码通道，调用方应回退到逐点 `ProgramInvocation`。
     pub fn try_new(
-        prepared: Arc<PreparedProgram>,
-        selector: NumericFunctionSelector,
+        checked: &CheckedNumericFunction,
         parameters: &NamedValues,
         limits: ExecutionLimits,
     ) -> Result<Option<Self>, String> {
-        crate::vm::numeric_kernel::NumericKernel::try_new(prepared, selector, parameters, limits)
+        crate::vm::numeric_kernel::NumericKernel::try_new(checked, parameters, limits)
             .map(|opt| opt.map(|inner| Self { inner }))
     }
 

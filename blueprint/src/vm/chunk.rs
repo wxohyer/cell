@@ -471,7 +471,7 @@ impl CompiledChunk {
         }
     }
 
-    /// 查找指定 PC 是否处于未提交的状态依赖纯求值序言中。
+    /// 查找指定 PC 是否处于未提交的状态依赖纯求值序言中（含尾格 `pc == end_pc`，覆盖纯 HostQuery/LibraryCall 位于需求区尾格让出后的 epoch 回滚）。
     pub(crate) fn demand_region_start(&self, pc: u32) -> Option<u32> {
         let idx = self
             .demand_regions
@@ -480,7 +480,7 @@ impl CompiledChunk {
             return None;
         }
         let region = self.demand_regions[idx - 1];
-        (pc < region.end_pc).then_some(region.start_pc)
+        (pc <= region.end_pc).then_some(region.start_pc)
     }
 }
 

@@ -2260,7 +2260,7 @@ fn full_diff_fuzz_100_random_numeric_programs_three_way() {
             y: y_port,
             valid: valid_port,
         };
-        checked_numeric_function(prepared.clone(), selector.clone()).unwrap();
+        let checked = checked_numeric_function(prepared.clone(), selector.clone()).unwrap();
 
         let params = BTreeMap::from([
             (a_port, Value::Float(rng.f64_small() + 0.3)),
@@ -2299,14 +2299,10 @@ fn full_diff_fuzz_100_random_numeric_programs_three_way() {
 
         // 2. 与 NumericBatchEvaluator（含 UnboxedF64Plan 与通用内核）在多切片下三方对拍
         for slice in [1u32, 7, 1000] {
-            let mut eval = NumericBatchEvaluator::try_new(
-                prepared.clone(),
-                selector.clone(),
-                &params,
-                ExecutionLimits::default(),
-            )
-            .unwrap()
-            .unwrap();
+            let mut eval =
+                NumericBatchEvaluator::try_new(&checked, &params, ExecutionLimits::default())
+                    .unwrap()
+                    .unwrap();
             let mut host = FullDiffHost::default();
             let scope = fixed_scope();
             let mut got = Vec::with_capacity(xs.len());
@@ -2956,4 +2952,614 @@ fn full_diff_fuzz_100_random_control_flow_and_state_programs() {
             &format!("fuzz_cfg[{case}]"),
         );
     }
+}
+
+// ============================================================================
+// 8. P0/P1 收口专项对拍测试
+// ============================================================================
+
+#[test]
+fn full_diff_p0_empty_for_loop_and_break_max_bounds() {
+    let mut ids = SequenceIdGenerator::new(810_000);
+    for with_break in [false, true] {
+        let mut p = CompiledProgram::new(fixed_owner());
+        let gid: GraphId = ids.generate();
+        let exp = ids.generate();
+        let mut g = Graph::new();
+        g.add_node(Node::new("begin", NodeKind::BeginPlay));
+        g.add_node(Node::new(
+            "c0",
+            NodeKind::Const {
+                value: Value::Int(0),
+            },
+        ));
+        g.add_node(Node::new(
+            "cmax",
+            NodeKind::Const {
+                value: Value::Int(i64::MAX),
+            },
+        ));
+        g.add_node(Node::new(
+            "loop",
+            NodeKind::FlowControl(if with_break {
+                FlowControl::ForLoopWithBreak
+            } else {
+                FlowControl::ForLoop
+            }),
+        ));
+        // 刻意不连 loop_body，验证空体大区间在有限步数下立即触发步数耗尽而非卡死。
+        g.connect("c0", "out", "loop", "first_index").unwrap();
+        g.connect("cmax", "out", "loop", "last_index").unwrap();
+        g.connect_execution("begin", "then", "loop").unwrap();
+
+        let entry = EntryKey::Task(exp);
+        p.graphs.insert(gid, Arc::new(g));
+        p.entries.insert(
+            entry,
+            CompiledEntry {
+                graph: gid,
+                node: "begin".into(),
+                inputs: vec![],
+                outputs: vec![],
+            },
+        );
+        let prep = PreparedProgram::prepare(Arc::new(p)).unwrap();
+        let limits = ExecutionLimits {
+            steps: 64,
+            ..Default::default()
+        };
+        let (st, _, _) = assert_full_diff(
+            &prep,
+            entry,
+            BTreeMap::new(),
+            limits,
+            &FullDiffHost::default(),
+            &[1, 16, 1000],
+            &format!("empty_for_max_with_break_{with_break}"),
+        );
+        assert!(
+            matches!(st, InvocationState::Faulted(ref m) if m.contains("step budget")),
+            "空体大区间必须按步数预算终止，实际={st:?}"
+        );
+    }
+}
+
+#[test]
+fn full_diff_p0_flat_for_loop_completed_join_node() {
+    let mut ids = SequenceIdGenerator::new(820_000);
+    let mut p = CompiledProgram::new(fixed_owner());
+    let gid: GraphId = ids.generate();
+    let exp = ids.generate();
+    let out_p: PortId = ids.generate();
+    let acc_loc: LocalVariableId = ids.generate();
+    p.locals.insert(
+        gid,
+        BTreeMap::from([(
+            acc_loc,
+            CompiledLocalVariable {
+                id: acc_loc,
+                name: "acc".into(),
+                data_type: ValueType::Int,
+                default: Value::Int(0),
+            },
+        )]),
+    );
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g.add_node(Node::new(
+        "c0",
+        NodeKind::Const {
+            value: Value::Int(0),
+        },
+    ));
+    g.add_node(Node::new(
+        "c3",
+        NodeKind::Const {
+            value: Value::Int(3),
+        },
+    ));
+    g.add_node(Node::new(
+        "c1",
+        NodeKind::Const {
+            value: Value::Int(1),
+        },
+    ));
+    g.add_node(Node::new(
+        "loop",
+        NodeKind::FlowControl(FlowControl::ForLoop),
+    ));
+    g.add_node(Node::new(
+        "get",
+        NodeKind::GetLocal {
+            variable: acc_loc,
+            ty: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new("add", NodeKind::Add));
+    // `shared_inc` 同时被 `loop_body` 与 `completed` 指向（汇合节点），不能误判为平坦循环体！
+    g.add_node(Node::new(
+        "shared_inc",
+        NodeKind::SetLocal {
+            variable: acc_loc,
+            ty: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new(
+        "log",
+        NodeKind::ConsoleLog {
+            prefix: Some("join:".into()),
+        },
+    ));
+    g.add_node(Node::new(
+        "get_end",
+        NodeKind::GetLocal {
+            variable: acc_loc,
+            ty: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new(
+        "ret",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(out_p.to_string(), ValueType::Int)]),
+        },
+    ));
+    g.connect("c0", "out", "loop", "first_index").unwrap();
+    g.connect("c3", "out", "loop", "last_index").unwrap();
+    g.connect("get", "out", "add", "lhs").unwrap();
+    g.connect("c1", "out", "add", "rhs").unwrap();
+    g.connect("add", "sum", "shared_inc", "value").unwrap();
+    g.connect("shared_inc", "out", "log", "in").unwrap();
+    g.connect("get_end", "out", "ret", &out_p.to_string())
+        .unwrap();
+
+    g.connect_execution("begin", "then", "loop").unwrap();
+    g.connect_execution("loop", "loop_body", "shared_inc")
+        .unwrap();
+    g.connect_execution("loop", "completed", "shared_inc")
+        .unwrap();
+    g.connect_execution("shared_inc", "then", "log").unwrap();
+
+    // 再用外层 Sequence 在循环结束后返回最终值
+    g.add_node(Node::new(
+        "seq",
+        NodeKind::FlowControl(FlowControl::Sequence {
+            outputs: vec!["out_0".into(), "out_1".into()],
+        }),
+    ));
+    g.connect_execution("begin", "then", "seq").unwrap();
+    g.connect_execution("seq", "out_0", "loop").unwrap();
+    g.connect_execution("seq", "out_1", "ret").unwrap();
+
+    let entry = EntryKey::Task(exp);
+    p.graphs.insert(gid, Arc::new(g));
+    p.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: gid,
+            node: "begin".into(),
+            inputs: vec![],
+            outputs: vec![EntryPort {
+                id: out_p,
+                name: "out".into(),
+                ty: ValueType::Int,
+            }],
+        },
+    );
+    let prep = PreparedProgram::prepare(Arc::new(p)).unwrap();
+    let (st, host, _) = assert_full_diff(
+        &prep,
+        entry,
+        BTreeMap::new(),
+        ExecutionLimits::default(),
+        &FullDiffHost::default(),
+        &[1, 3, 1000],
+        "flat_for_completed_join",
+    );
+    // 4 次循环体 + 1 次 completed 汇合 = 5
+    assert_eq!(
+        st,
+        InvocationState::Completed(BTreeMap::from([(out_p, Value::Int(5))]))
+    );
+    assert_eq!(host.messages.len(), 5);
+}
+
+#[test]
+fn full_diff_p0_explicit_cast_color_to_str_and_bool_to_int() {
+    let mut ids = SequenceIdGenerator::new(830_000);
+    let mut p = CompiledProgram::new(fixed_owner());
+    let gid: GraphId = ids.generate();
+    let exp = ids.generate();
+    let str_out: PortId = ids.generate();
+    let int_out: PortId = ids.generate();
+
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g.add_node(Node::new(
+        "col",
+        NodeKind::Const {
+            value: Value::Color([1.0, 0.25, 0.5, 1.0]),
+        },
+    ));
+    g.add_node(Node::new("cast_str", NodeKind::Cast { ty: ValueType::Str }));
+    g.add_node(Node::new(
+        "flag",
+        NodeKind::Const {
+            value: Value::Bool(true),
+        },
+    ));
+    g.add_node(Node::new("cast_int", NodeKind::Cast { ty: ValueType::Int }));
+    g.add_node(Node::new(
+        "ret",
+        NodeKind::Return {
+            outputs: BTreeMap::from([
+                (str_out.to_string(), ValueType::Str),
+                (int_out.to_string(), ValueType::Int),
+            ]),
+        },
+    ));
+    g.connect("col", "out", "cast_str", "in").unwrap();
+    g.connect("flag", "out", "cast_int", "in").unwrap();
+    g.connect("cast_str", "out", "ret", &str_out.to_string())
+        .unwrap();
+    g.connect("cast_int", "out", "ret", &int_out.to_string())
+        .unwrap();
+    g.connect_execution("begin", "then", "ret").unwrap();
+
+    let entry = EntryKey::Function(exp);
+    p.graphs.insert(gid, Arc::new(g));
+    p.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: gid,
+            node: "begin".into(),
+            inputs: vec![],
+            outputs: vec![
+                EntryPort {
+                    id: str_out,
+                    name: "s".into(),
+                    ty: ValueType::Str,
+                },
+                EntryPort {
+                    id: int_out,
+                    name: "i".into(),
+                    ty: ValueType::Int,
+                },
+            ],
+        },
+    );
+    let prep = PreparedProgram::prepare(Arc::new(p)).unwrap();
+    let (st, _, _) = assert_full_diff(
+        &prep,
+        entry,
+        BTreeMap::new(),
+        ExecutionLimits::default(),
+        &FullDiffHost::default(),
+        &[1, 100],
+        "explicit_cast_color_str_bool_int",
+    );
+    assert_eq!(
+        st,
+        InvocationState::Completed(BTreeMap::from([
+            (str_out, Value::Str("(1.000, 0.250, 0.500, 1.000)".into())),
+            (int_out, Value::Int(1)),
+        ]))
+    );
+}
+
+#[test]
+fn full_diff_p0_mid_loop_cancel_and_safe_point_interrupt() {
+    struct InterruptHost {
+        safe_after: usize,
+        checks: std::cell::Cell<usize>,
+    }
+    impl Host for InterruptHost {
+        fn operation_spec(&self, _: HostOperation) -> Option<HostOperationSpec> {
+            None
+        }
+        fn state_epoch(&self, _: &InvocationScope) -> u64 {
+            0
+        }
+        fn safe_point_required(&self) -> bool {
+            let n = self.checks.get() + 1;
+            self.checks.set(n);
+            n >= self.safe_after
+        }
+        fn query(
+            &mut self,
+            _: &InvocationScope,
+            _: &EffectCallId,
+            _: HostOperation,
+            _: HostValues,
+        ) -> Result<HostValues, String> {
+            Err("unused".into())
+        }
+        fn command(
+            &mut self,
+            _: &InvocationScope,
+            _: &EffectCallId,
+            _: HostOperation,
+            _: HostValues,
+        ) -> Result<HostValues, String> {
+            Err("unused".into())
+        }
+        fn begin_task(
+            &mut self,
+            _: &InvocationScope,
+            _: &EffectCallId,
+            _: HostOperation,
+            _: HostValues,
+        ) -> Result<HostTaskHandle, String> {
+            Err("unused".into())
+        }
+        fn variable_get(&mut self, _: &InvocationScope, _: VariableId) -> Result<Value, String> {
+            Err("unused".into())
+        }
+        fn variable_set(
+            &mut self,
+            _: &InvocationScope,
+            _: VariableId,
+            _: Value,
+        ) -> Result<(), String> {
+            Err("unused".into())
+        }
+        fn self_value(&mut self, scope: &InvocationScope) -> Result<Value, String> {
+            Ok(Value::Handle(RuntimeHandle::Instance(scope.instance)))
+        }
+    }
+
+    let mut ids = SequenceIdGenerator::new(840_000);
+    let mut p = CompiledProgram::new(fixed_owner());
+    let gid: GraphId = ids.generate();
+    let exp = ids.generate();
+    let loc: LocalVariableId = ids.generate();
+    p.locals.insert(
+        gid,
+        BTreeMap::from([(
+            loc,
+            CompiledLocalVariable {
+                id: loc,
+                name: "s".into(),
+                data_type: ValueType::Int,
+                default: Value::Int(0),
+            },
+        )]),
+    );
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g.add_node(Node::new(
+        "c0",
+        NodeKind::Const {
+            value: Value::Int(0),
+        },
+    ));
+    g.add_node(Node::new(
+        "c5000",
+        NodeKind::Const {
+            value: Value::Int(5000),
+        },
+    ));
+    g.add_node(Node::new(
+        "loop",
+        NodeKind::FlowControl(FlowControl::ForLoop),
+    ));
+    g.add_node(Node::new(
+        "gl",
+        NodeKind::GetLocal {
+            variable: loc,
+            ty: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new("add", NodeKind::Add));
+    g.add_node(Node::new(
+        "sl",
+        NodeKind::SetLocal {
+            variable: loc,
+            ty: ValueType::Int,
+        },
+    ));
+    g.connect("c0", "out", "loop", "first_index").unwrap();
+    g.connect("c5000", "out", "loop", "last_index").unwrap();
+    g.connect("gl", "out", "add", "lhs").unwrap();
+    g.connect("loop", "index", "add", "rhs").unwrap();
+    g.connect("add", "sum", "sl", "value").unwrap();
+    g.connect_execution("begin", "then", "loop").unwrap();
+    g.connect_execution("loop", "loop_body", "sl").unwrap();
+
+    let entry = EntryKey::Task(exp);
+    p.graphs.insert(gid, Arc::new(g));
+    p.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: gid,
+            node: "begin".into(),
+            inputs: vec![],
+            outputs: vec![],
+        },
+    );
+    let prep = PreparedProgram::prepare(Arc::new(p)).unwrap();
+
+    // 1. 大切片中途触发 safe_point_required 必须立刻 Yielded，不吃光 50_000 步
+    let mut sp_host = InterruptHost {
+        safe_after: 10,
+        checks: std::cell::Cell::new(0),
+    };
+    let mut vm = ProgramInvocation::new_prepared(
+        prep.clone(),
+        entry,
+        fixed_scope(),
+        BTreeMap::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    let res = vm.step(&mut sp_host, 50_000);
+    assert!(matches!(res.state, InvocationState::Yielded));
+    assert!(res.steps_consumed < 500, "安全点必须在循环回边尽快中断");
+
+    // 2. 取消后立即返回 Cancelled
+    let mut dummy = FullDiffHost::default();
+    vm.cancel(&mut dummy);
+    assert!(matches!(vm.state(), InvocationState::Cancelled));
+    let after_cancel = vm.step(&mut dummy, 100);
+    assert!(matches!(after_cancel.state, InvocationState::Cancelled));
+}
+
+#[test]
+fn full_diff_p0_nearly_eq_negative_tol_and_neg_zero_const() {
+    let mut ids = SequenceIdGenerator::new(850_000);
+    let mut p = CompiledProgram::new(fixed_owner());
+    let gid: GraphId = ids.generate();
+    let exp = ids.generate();
+    let x_port: PortId = ids.generate();
+    let y_port: PortId = ids.generate();
+    let valid_port: PortId = ids.generate();
+
+    // 测试：(1) 常量池同时存在 +0.0 与 -0.0 不混淆符号位（1.0 / (-0.0) 或 atan2(-0.0, -1.0) = -pi）；
+    //       (2) NearlyEqual 负容差 -1.0 必须钳制为 0.0（而非 abs() = 1.0），所以 NearlyEqual(0.0, 0.5, -1.0) == false！
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g.add_node(Node::new(
+        "x",
+        NodeKind::Input {
+            name: x_port.to_string(),
+            ty: ValueType::Float,
+        },
+    ));
+    g.add_node(Node::new(
+        "pos0",
+        NodeKind::Const {
+            value: Value::Float(0.0),
+        },
+    ));
+    g.add_node(Node::new(
+        "neg0",
+        NodeKind::Const {
+            value: Value::Float(-0.0),
+        },
+    ));
+    g.add_node(Node::new(
+        "neg_tol",
+        NodeKind::Const {
+            value: Value::Float(-1.0),
+        },
+    ));
+    g.add_node(Node::new("neq", NodeKind::NearlyEqual));
+    g.add_node(Node::new(
+        "sign_expr",
+        NodeKind::MathExpression(Arc::new(MathExpression::parse("atan2(z, -1)").unwrap())),
+    ));
+    g.add_node(Node::new(
+        "ret",
+        NodeKind::Return {
+            outputs: BTreeMap::from([
+                (y_port.to_string(), ValueType::Float),
+                (valid_port.to_string(), ValueType::Bool),
+            ]),
+        },
+    ));
+
+    g.connect("pos0", "out", "neq", "lhs").unwrap();
+    g.connect("x", "out", "neq", "rhs").unwrap();
+    g.connect("neg_tol", "out", "neq", "tolerance").unwrap();
+    g.connect("neg0", "out", "sign_expr", "z").unwrap();
+    g.connect("sign_expr", "result", "ret", &y_port.to_string())
+        .unwrap();
+    g.connect("neq", "out", "ret", &valid_port.to_string())
+        .unwrap();
+    g.connect_execution("begin", "then", "ret").unwrap();
+
+    let entry = EntryKey::Function(exp);
+    p.graphs.insert(gid, Arc::new(g));
+    p.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: gid,
+            node: "begin".into(),
+            inputs: vec![EntryPort {
+                id: x_port,
+                name: "x".into(),
+                ty: ValueType::Float,
+            }],
+            outputs: vec![
+                EntryPort {
+                    id: y_port,
+                    name: "y".into(),
+                    ty: ValueType::Float,
+                },
+                EntryPort {
+                    id: valid_port,
+                    name: "valid".into(),
+                    ty: ValueType::Bool,
+                },
+            ],
+        },
+    );
+    p.function_purities.insert(exp, FunctionPurity::Pure);
+
+    let prep = PreparedProgram::prepare(Arc::new(p)).unwrap();
+    let selector = NumericFunctionSelector {
+        function: exp,
+        x: x_port,
+        y: y_port,
+        valid: Some(valid_port),
+    };
+    let checked = checked_numeric_function(prep.clone(), selector).unwrap();
+
+    // 1. Legacy vs FastVm 对拍
+    for (x, expect_valid) in [(0.5, false), (0.0, true)] {
+        let (st, _, _) = assert_full_diff(
+            &prep,
+            entry,
+            BTreeMap::from([(x_port, Value::Float(x))]),
+            ExecutionLimits::default(),
+            &FullDiffHost::default(),
+            &[1, 100],
+            &format!("neg_tol_and_neg_zero_x_{x}"),
+        );
+        let InvocationState::Completed(out) = st else {
+            panic!("expected completion");
+        };
+        assert_eq!(out[&valid_port], Value::Bool(expect_valid));
+        let Value::Float(angle) = out[&y_port] else {
+            panic!("expected float");
+        };
+        assert!(
+            angle < -3.14,
+            "-0.0 符号位必须保留，atan2(-0.0, -1.0) 应为 -pi，实际={angle}"
+        );
+    }
+
+    // 2. NumericBatchEvaluator（UnboxedF64Plan）三方对拍 + 非有限输入 x=NaN 校验
+    let mut eval =
+        NumericBatchEvaluator::try_new(&checked, &BTreeMap::new(), ExecutionLimits::default())
+            .unwrap()
+            .unwrap();
+    let mut got = Vec::new();
+    let res = eval.eval_slice(
+        &[0.5, 0.0],
+        0,
+        &mut FullDiffHost::default(),
+        &fixed_scope(),
+        1000,
+        |s| got.push(s),
+    );
+    assert!(matches!(res, NumericEvalSliceOutcome::Completed { .. }));
+    assert_eq!(got.len(), 2);
+    assert!(!got[0].valid, "负容差 -1.0 必须钳 0，0.5 不应近似等于 0.0");
+    assert!(got[1].valid);
+    assert!(got[0].y < -3.14);
+
+    // 非有限 x 在通用内核入口必须报错
+    let mut eval_nan =
+        NumericBatchEvaluator::try_new(&checked, &BTreeMap::new(), ExecutionLimits::default())
+            .unwrap()
+            .unwrap();
+    let nan_res = eval_nan.eval_slice(
+        &[f64::NAN],
+        0,
+        &mut FullDiffHost::default(),
+        &fixed_scope(),
+        1,
+        |_| {},
+    );
+    assert!(matches!(nan_res, NumericEvalSliceOutcome::Faulted { .. }));
 }

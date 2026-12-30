@@ -1741,7 +1741,7 @@ fn diff_m3_numeric_kernel_matches_invocation_across_slices_and_faults() {
         y: y_port,
         valid: Some(valid_port),
     };
-    checked_numeric_function(prepared.clone(), selector.clone()).unwrap();
+    let checked = checked_numeric_function(prepared.clone(), selector.clone()).unwrap();
 
     let params = BTreeMap::from([(a_port, Value::Float(2.5))]);
     let xs = vec![-2.0, -0.5, 0.0, 1.5, 3.0];
@@ -1772,14 +1772,10 @@ fn diff_m3_numeric_kernel_matches_invocation_across_slices_and_faults() {
 
     // 用 NumericBatchEvaluator 在极小切片（1/2/5/1000）下全量对拍
     for slice in [1u32, 2, 5, 1000] {
-        let mut eval = NumericBatchEvaluator::try_new(
-            prepared.clone(),
-            selector.clone(),
-            &params,
-            ExecutionLimits::default(),
-        )
-        .unwrap()
-        .unwrap();
+        let mut eval =
+            NumericBatchEvaluator::try_new(&checked, &params, ExecutionLimits::default())
+                .unwrap()
+                .unwrap();
         let mut host = DiffHost::default();
         let scope = diff_scope();
         let mut actual = Vec::new();
@@ -2327,7 +2323,7 @@ fn diff_unboxed_f64_numeric_plan_matches_invocation_and_fault_source() {
         y: y_port,
         valid: None,
     };
-    checked_numeric_function(prepared.clone(), selector.clone()).unwrap();
+    let checked = checked_numeric_function(prepared.clone(), selector.clone()).unwrap();
     let params = BTreeMap::from([
         (a_port, Value::Float(1.5)),
         (b_port, Value::Float(0.25)),
@@ -2356,14 +2352,10 @@ fn diff_unboxed_f64_numeric_plan_matches_invocation_and_fault_source() {
     }
 
     for slice in [1u32, 3, 28, 1000] {
-        let mut eval = NumericBatchEvaluator::try_new(
-            prepared.clone(),
-            selector.clone(),
-            &params,
-            ExecutionLimits::default(),
-        )
-        .unwrap()
-        .unwrap();
+        let mut eval =
+            NumericBatchEvaluator::try_new(&checked, &params, ExecutionLimits::default())
+                .unwrap()
+                .unwrap();
         let mut host = DiffHost::default();
         let scope = diff_scope();
         let mut actual = Vec::new();
@@ -2461,14 +2453,11 @@ fn diff_unboxed_f64_numeric_plan_matches_invocation_and_fault_source() {
         y: ey_port,
         valid: None,
     };
-    let mut eval = NumericBatchEvaluator::try_new(
-        err_prep,
-        err_sel,
-        &BTreeMap::new(),
-        ExecutionLimits::default(),
-    )
-    .unwrap()
-    .unwrap();
+    let err_checked = checked_numeric_function(err_prep, err_sel).unwrap();
+    let mut eval =
+        NumericBatchEvaluator::try_new(&err_checked, &BTreeMap::new(), ExecutionLimits::default())
+            .unwrap()
+            .unwrap();
     let mut host = DiffHost::default();
     let mut got = Vec::new();
     let outcome = eval.eval_slice(&[2.0, 0.0, 4.0], 0, &mut host, &diff_scope(), 1000, |s| {

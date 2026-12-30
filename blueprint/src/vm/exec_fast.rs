@@ -156,6 +156,8 @@ pub(super) struct VmFrame {
     pub cont_base: usize,
     /// 本帧单调递增的操作序号（用于 `EffectCallId`、`MultiGate`、`DelayedPath`）。
     pub ordinal: u64,
+    /// 调试检查点专用访问序号（与 `ordinal` 彻底隔离，避免调试器产生观察者效应）。
+    pub debug_ordinal: u64,
     /// 本帧局部变量写入纪元（每次 `SetLocal` 自增，供调试快照与监视面板观测）。
     pub local_epoch: u64,
     /// 调试轨迹去重掩码（仅在开启轨迹捕获时更新）。
@@ -315,6 +317,7 @@ impl FastVm {
             pc: 0,
             cont_base: 0,
             ordinal: 0,
+            debug_ordinal: 0,
             local_epoch: 0,
             trace_visit: None,
             debug_point_cursor: None,
@@ -661,6 +664,16 @@ impl FastVm {
 
             match instr.op {
                 Opcode::ChargeBlock => {
+                    // 在基本块与循环回边周期性响应取消与宿主安全点，避免大 slice_steps 下迟迟无法中断。
+                    if self.budget.is_cancelled() {
+                        self.frames[frame_idx].pc = (pc - 1) as u32;
+                        return Err("execution cancelled".into());
+                    }
+                    if host.safe_point_required() {
+                        self.frames[frame_idx].pc = (pc - 1) as u32;
+                        self.state = InvocationState::Yielded;
+                        return Ok(());
+                    }
                     let cost = instr.a as u32;
                     if *remaining < cost {
                         // 本切片不足以支付整个基本块：消费完当前切片余量并记入 step_debt，
@@ -760,13 +773,18 @@ impl FastVm {
                 Opcode::Cast => {
                     let target = &chunk.types[instr.c as usize];
                     let src = &self.value_stack[base + instr.b as usize];
-                    let actual = src.value_type();
-                    if !target.can_cast_from(&actual) {
-                        return Err(format!("runtime value type {actual:?} is not {target:?}"));
+                    let explicit = instr.flags != 0;
+                    if !explicit {
+                        let actual = src.value_type();
+                        if !target.can_cast_from(&actual) {
+                            return Err(format!("runtime value type {actual:?} is not {target:?}"));
+                        }
                     }
-                    let converted = src
-                        .cast_to(target)
-                        .ok_or("runtime value conversion is incompatible")?;
+                    let converted = src.cast_to(target).ok_or(if explicit {
+                        "conversion is incompatible"
+                    } else {
+                        "runtime value conversion is incompatible"
+                    })?;
                     self.value_stack[base + instr.a as usize] = converted;
                 }
 
@@ -845,8 +863,9 @@ impl FastVm {
                     let a = read_f64(&self.value_stack[base + instr.b as usize])?;
                     let b = read_f64(&self.value_stack[base + instr.c as usize])?;
                     let v = a + b;
-                    if !v.is_finite() {
-                        return Err("runtime number is not finite".into());
+                    // `flags != 0` 来自 MathExpression 需即时拦截非有限值；普通 Add 节点与旧引擎对齐允许先产出 IEEE 浮点。
+                    if instr.flags != 0 && !v.is_finite() {
+                        return Err("数学表达式产生非有限数值（NaN 或无穷大）".into());
                     }
                     self.value_stack[base + instr.a as usize] = VmVal::Float(v);
                 }
@@ -865,8 +884,8 @@ impl FastVm {
                     let a = read_f64(&self.value_stack[base + instr.b as usize])?;
                     let b = read_f64(&self.value_stack[base + instr.c as usize])?;
                     let v = a * b;
-                    if !v.is_finite() {
-                        return Err("runtime number is not finite".into());
+                    if instr.flags != 0 && !v.is_finite() {
+                        return Err("数学表达式产生非有限数值（NaN 或无穷大）".into());
                     }
                     self.value_stack[base + instr.a as usize] = VmVal::Float(v);
                 }
@@ -927,16 +946,24 @@ impl FastVm {
                 Opcode::CmpF64 => {
                     let a = read_f64(&self.value_stack[base + instr.b as usize])?;
                     let b = read_f64(&self.value_stack[base + instr.c as usize])?;
-                    if !a.is_finite() || !b.is_finite() {
-                        return Err("Compare order expects finite compatible numbers".into());
-                    }
-                    let res = match decode_compare_mode(instr.flags) {
+                    let mode = decode_compare_mode(instr.flags);
+                    let res = match mode {
                         CompareMode::Equal => a == b,
                         CompareMode::NotEqual => a != b,
-                        CompareMode::Less => a < b,
-                        CompareMode::LessEqual => a <= b,
-                        CompareMode::Greater => a > b,
-                        CompareMode::GreaterEqual => a >= b,
+                        _ => {
+                            if !a.is_finite() || !b.is_finite() {
+                                return Err(
+                                    "Compare order expects finite compatible numbers".into()
+                                );
+                            }
+                            match mode {
+                                CompareMode::Less => a < b,
+                                CompareMode::LessEqual => a <= b,
+                                CompareMode::Greater => a > b,
+                                CompareMode::GreaterEqual => a >= b,
+                                _ => unreachable!(),
+                            }
+                        }
                     };
                     self.value_stack[base + instr.a as usize] = VmVal::Bool(res);
                 }
@@ -1049,18 +1076,30 @@ impl FastVm {
                         };
                         inputs.push(mv);
                     }
+                    let mut extra_steps = 0u32;
+                    let remaining_budget = self.budget.remaining_steps();
                     let result = desc.expr.eval_with_values(&inputs, || {
-                        if *remaining == 0 {
-                            return Err("execution step budget exhausted".into());
+                        if *remaining > 0 {
+                            *remaining -= 1;
+                            Ok(())
+                        } else if (extra_steps as usize) < remaining_budget {
+                            extra_steps = extra_steps.saturating_add(1);
+                            Ok(())
+                        } else {
+                            Err("execution step budget exhausted".into())
                         }
-                        *remaining -= 1;
-                        Ok(())
                     })?;
                     self.value_stack[base + instr.a as usize] = match result {
                         blueprint_definition::MathValue::Number(v) => VmVal::Float(v),
                         blueprint_definition::MathValue::Boolean(b) => VmVal::Bool(b),
                         blueprint_definition::MathValue::Vector(v) => VmVal::vector(v),
                     };
+                    if extra_steps > 0 {
+                        self.step_debt = self.step_debt.saturating_add(extra_steps);
+                        self.frames[frame_idx].pc = pc as u32;
+                        self.state = InvocationState::Yielded;
+                        return Ok(());
+                    }
                 }
 
                 // ---- 泛化算术兜底 ----
@@ -1372,6 +1411,7 @@ impl FastVm {
                         pc: 0,
                         cont_base,
                         ordinal: 0,
+                        debug_ordinal: 0,
                         local_epoch: 0,
                         trace_visit: None,
                         debug_point_cursor: None,
@@ -1667,6 +1707,10 @@ impl FastVm {
                 Opcode::CollectionOp => {
                     self.frames[frame_idx].pc = pc as u32;
                     self.exec_collection_op(chunk_idx, base, instr.a, instr.b, remaining)?;
+                    if self.step_debt > 0 {
+                        self.state = InvocationState::Yielded;
+                        return Ok(());
+                    }
                 }
 
                 Opcode::ForEachEnter => {
@@ -1774,6 +1818,29 @@ impl FastVm {
                             *pc = completed_pc as usize;
                             return Ok(false);
                         }
+                        // 每次 For 续体迭代推进均受取消、安全点与切片步数约束，防止空循环体大区间卡死。
+                        if self.budget.is_cancelled() {
+                            return Err("execution cancelled".into());
+                        }
+                        if host.safe_point_required() || *remaining == 0 {
+                            self.cont_stack.push(VmCont::For {
+                                loop_id,
+                                idx_reg,
+                                last_reg,
+                                eff_reg,
+                                body_pc,
+                                completed_pc,
+                                broken,
+                            });
+                            if !host.safe_point_required() && self.budget.remaining_steps() == 0 {
+                                return Err("execution step budget exhausted".into());
+                            }
+                            self.frames[frame_idx].pc =
+                                self.module.chunk(*chunk_idx).code.len() as u32;
+                            self.state = InvocationState::Yielded;
+                            return Ok(true);
+                        }
+                        *remaining -= 1;
                         let next_i = cur.checked_add(1).ok_or("integer addition overflow")?;
                         self.value_stack[*base + idx_reg as usize] = VmVal::Int(next_i);
                         self.value_stack[*base + eff_reg as usize] = VmVal::Int(next_i);

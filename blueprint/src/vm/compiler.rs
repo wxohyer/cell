@@ -390,7 +390,11 @@ impl<'a> ChunkCompiler<'a> {
     }
 
     fn intern_const(&mut self, val: VmVal) -> Result<u16, Bail> {
-        if let Some(pos) = self.consts.iter().position(|c| *c == val) {
+        // 浮点常量按 `f64::to_bits()` 去重，防止 `-0.0` 与 `+0.0` 折叠丢失符号位。
+        if let Some(pos) = self.consts.iter().position(|c| match (c, &val) {
+            (VmVal::Float(a), VmVal::Float(b)) => a.to_bits() == b.to_bits(),
+            _ => *c == val,
+        }) {
             return Ok(pos as u16);
         }
         let idx = u16::try_from(self.consts.len()).map_err(|_| Bail::Fallback)?;
@@ -524,7 +528,11 @@ impl<'a> ChunkCompiler<'a> {
                 || node.kind.has_execution_input()
                 || matches!(node.kind, NodeKind::BeginPlay)
             {
-                let slot = u16::try_from(self.effect_slots.len()).map_err(|_| Bail::Fallback)?;
+                // 保留 `u16::MAX` 作为“无 Effect 槽位”哨兵，禁止与真实槽位号碰撞。
+                if self.effect_slots.len() >= u16::MAX as usize {
+                    return Err(Bail::Fallback);
+                }
+                let slot = self.effect_slots.len() as u16;
                 self.effect_slots.insert((*id).clone(), slot);
 
                 let mut out_pins: Vec<&String> = node.output_types.keys().collect();
@@ -690,14 +698,14 @@ impl<'a> ChunkCompiler<'a> {
     /// 识别满足“平坦循环快路径”条件的 `ForLoop`：
     /// 循环体不含嵌套循环、`Sequence` 或跨出共享节点，所有体尾均直接回跳步进块，零续体压弹栈。
     fn analyze_flat_for_loops(&mut self) {
-        // 先统计每个执行节点的入边来源，便于判断循环体节点是否被外部共享。
-        let mut incoming: HashMap<String, Vec<String>> = HashMap::new();
+        // 先统计每个执行节点的入边来源 `(src_id, from_pin)`，便于判断循环体是否与 completed 或外部节点汇合。
+        let mut incoming: HashMap<String, Vec<(String, String)>> = HashMap::new();
         for (src_id, node) in &self.graph.nodes {
-            for dst_id in node.execution_outputs.values() {
+            for (from_pin, dst_id) in &node.execution_outputs {
                 incoming
                     .entry(dst_id.clone())
                     .or_default()
-                    .push(src_id.clone());
+                    .push((src_id.clone(), from_pin.clone()));
             }
         }
 
@@ -715,13 +723,32 @@ impl<'a> ChunkCompiler<'a> {
             let Some(body_start) = loop_node.execution_outputs.get("loop_body") else {
                 continue;
             };
+            // 收集从 `completed` 出口可达的全部下游节点，禁止平坦循环体与 `completed` 出口汇合。
+            let mut completed_reachable = HashSet::new();
+            if let Some(comp_start) = loop_node.execution_outputs.get("completed") {
+                let mut cq = VecDeque::new();
+                cq.push_back(comp_start.clone());
+                while let Some(cid) = cq.pop_front() {
+                    if !completed_reachable.insert(cid.clone()) {
+                        continue;
+                    }
+                    if let Some(cn) = self.graph.nodes.get(&cid) {
+                        for next in cn.execution_outputs.values() {
+                            cq.push_back(next.clone());
+                        }
+                    }
+                }
+            }
             // BFS 收集循环体可达节点。
             let mut body_nodes = HashSet::new();
             let mut queue = VecDeque::new();
             queue.push_back(body_start.clone());
             let mut eligible = true;
             while let Some(nid) = queue.pop_front() {
-                if nid == loop_id || self.flat_for_owner.contains_key(&nid) {
+                if nid == loop_id
+                    || self.flat_for_owner.contains_key(&nid)
+                    || completed_reachable.contains(&nid)
+                {
                     eligible = false;
                     break;
                 }
@@ -764,12 +791,12 @@ impl<'a> ChunkCompiler<'a> {
             if !eligible || body_nodes.is_empty() {
                 continue;
             }
-            // 确认循环体内所有节点仅被该 ForLoop 或循环体内部引用（无外部跳入，保证不会误跳到 step 块）。
+            // 确认循环体内所有节点仅被该 ForLoop 的 `loop_body` 边或循环体内部引用（排除 `completed` 边与外部跳入）。
             let isolated = body_nodes.iter().all(|nid| {
                 incoming.get(nid).is_none_or(|preds| {
-                    preds
-                        .iter()
-                        .all(|p| p == &loop_id || body_nodes.contains(p))
+                    preds.iter().all(|(p, pin)| {
+                        (p == &loop_id && pin == "loop_body") || body_nodes.contains(p)
+                    })
                 })
             });
             if !isolated {
@@ -1029,7 +1056,20 @@ impl<'a> ChunkCompiler<'a> {
                     )?;
                     let weight = 1u16.saturating_add(cache.len().min(u16::MAX as usize) as u16);
                     self.code[charge_idx].a = weight;
-                    let end_pc = self.cur_pc()?;
+                    // 不纯 CallFunction 仅保护 CallFn 之前的前置纯序言，避免提交后 epoch 变更误重放；
+                    // 纯 CallFunction 保护到 CallFn 之后一格，支持子帧内 epoch 变更回退重算。
+                    let tail_trim = if *purity == FunctionPurity::Pure {
+                        if self.effect_slots.contains_key(&node.id) {
+                            1
+                        } else {
+                            0
+                        }
+                    } else if self.effect_slots.contains_key(&node.id) {
+                        2
+                    } else {
+                        1
+                    };
+                    let end_pc = self.cur_pc()?.saturating_sub(tail_trim);
                     if state_dep && end_pc > start_pc {
                         self.demand_regions.push(DemandRegion { start_pc, end_pc });
                     }
@@ -1835,6 +1875,10 @@ impl<'a> ChunkCompiler<'a> {
             return Ok((dummy, ValueType::Any));
         }
 
+        // 防止极端超深纯 DAG 触发编译期递归爆栈，超限时优雅回退旧解释器。
+        if active.len() >= 128 {
+            return Err(Bail::Fallback);
+        }
         if !active.insert(node_id.to_owned()) {
             let err = self.intern_trap("data evaluation cycle".into())?;
             self.emit(Instr::ab(Opcode::Trap, err, 0));
@@ -2228,7 +2272,8 @@ impl<'a> ChunkCompiler<'a> {
             NodeKind::Cast { ty } => {
                 let (r, src_ty) =
                     self.emit_pin_input(node, "in", &ValueType::Any, cache, active, state_dep)?;
-                let casted = self.emit_cast_if_needed(r, &src_ty, ty)?;
+                // 显式 Cast 节点直接走 `cast_to`（不拦截 `can_cast_from`，与旧引擎对齐）。
+                let casted = self.emit_explicit_cast(r, &src_ty, ty)?;
                 Ok((casted, ty.clone()))
             }
             NodeKind::Append => {
@@ -2590,9 +2635,14 @@ impl<'a> ChunkCompiler<'a> {
                     let rr = self.emit_math_ir_node(expr, rhs, input_regs)?;
                     let dst = self.alloc_temp()?;
                     match op {
-                        MathIrBinaryOp::Add => self.emit(Instr::abc(Opcode::AddF64, dst, lr, rr)),
+                        // `flags = 1` 表示来自 MathExpression，要求输出保持有限浮点。
+                        MathIrBinaryOp::Add => {
+                            self.emit(Instr::new(Opcode::AddF64, 1, dst, lr, rr))
+                        }
                         MathIrBinaryOp::Sub => self.emit(Instr::abc(Opcode::SubF64, dst, lr, rr)),
-                        MathIrBinaryOp::Mul => self.emit(Instr::abc(Opcode::MulF64, dst, lr, rr)),
+                        MathIrBinaryOp::Mul => {
+                            self.emit(Instr::new(Opcode::MulF64, 1, dst, lr, rr))
+                        }
                         MathIrBinaryOp::Div => self.emit(Instr::abc(Opcode::DivF64, dst, lr, rr)),
                         MathIrBinaryOp::Rem => self.emit(Instr::abc(Opcode::RemF64, dst, lr, rr)),
                         MathIrBinaryOp::Pow => self.emit(Instr::abc(Opcode::PowF64, dst, lr, rr)),
@@ -2735,6 +2785,22 @@ impl<'a> ChunkCompiler<'a> {
                 _ => Err(Bail::Fallback),
             },
         }
+    }
+
+    /// 显式 `NodeKind::Cast` 节点发射转换指令（`Opcode::Cast` 置 `flags = 1` 跳过 `can_cast_from` 隐式限制）。
+    fn emit_explicit_cast(
+        &mut self,
+        src: u16,
+        from: &ValueType,
+        to: &ValueType,
+    ) -> Result<u16, Bail> {
+        if from == to || *to == ValueType::Any {
+            return Ok(src);
+        }
+        let dst = self.alloc_temp()?;
+        let ty_idx = self.intern_type(to.clone())?;
+        self.emit(Instr::new(Opcode::Cast, 1, dst, src, ty_idx));
+        Ok(dst)
     }
 
     /// 静态类型一致时零指令跳过转换；否则发射最窄的特化转换指令。

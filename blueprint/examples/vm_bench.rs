@@ -112,10 +112,21 @@ fn run_to_completion(
     args: NamedValues,
     limits: ExecutionLimits,
     host: &mut BenchHost,
+    legacy: bool,
 ) -> (NamedValues, u32) {
     let scope = dummy_scope();
-    let mut vm = ProgramInvocation::new_prepared(prepared.clone(), entry, scope, args, limits)
-        .expect("invocation init");
+    let mut vm = if legacy {
+        ProgramInvocation::new_prepared_legacy_for_bench(
+            prepared.clone(),
+            entry,
+            scope,
+            args,
+            limits,
+        )
+    } else {
+        ProgramInvocation::new_prepared(prepared.clone(), entry, scope, args, limits)
+    }
+    .expect("invocation init");
     let mut total_steps = 0u32;
     loop {
         let res = vm.step(host, 50_000);
@@ -728,20 +739,36 @@ fn build_fn_call_loop() -> (Arc<PreparedProgram>, EntryKey, PortId, PortId) {
     )
 }
 
-fn bench(name: &str, iters: usize, mut f: impl FnMut() -> u32) {
-    // 预热
-    for _ in 0..iters.clamp(3, 20) {
-        black_box(f());
+fn measure(
+    host: &mut BenchHost,
+    iters: usize,
+    mut f: impl FnMut(&mut BenchHost) -> u32,
+) -> (f64, u32) {
+    for _ in 0..iters.clamp(2, 10) {
+        black_box(f(host));
     }
     let start = Instant::now();
     let mut last_steps = 0;
     for _ in 0..iters {
-        last_steps = black_box(f());
+        last_steps = black_box(f(host));
     }
     let elapsed = start.elapsed();
-    let us_per_iter = elapsed.as_secs_f64() * 1e6 / iters as f64;
+    (elapsed.as_secs_f64() * 1e6 / iters as f64, last_steps)
+}
+
+fn bench_compare(
+    host: &mut BenchHost,
+    name: &str,
+    legacy_iters: usize,
+    fast_iters: usize,
+    legacy_fn: impl FnMut(&mut BenchHost) -> u32,
+    fast_fn: impl FnMut(&mut BenchHost) -> u32,
+) {
+    let (legacy_us, _) = measure(host, legacy_iters, legacy_fn);
+    let (fast_us, fast_steps) = measure(host, fast_iters, fast_fn);
+    let speedup = legacy_us / fast_us.max(1e-6);
     println!(
-        "{name:<32} | {iters:>5} iters | {us_per_iter:>10.2} us/iter | steps/iter={last_steps}"
+        "{name:<28} | legacy={legacy_us:>10.2} us | fast={fast_us:>9.2} us | speedup={speedup:>6.1}x | steps={fast_steps}"
     );
 }
 
@@ -751,7 +778,7 @@ fn main() {
     };
     let limits = ExecutionLimits::default();
 
-    println!("=== Cell Blueprint Executor Benchmark ===");
+    println!("=== Cell Blueprint Executor Benchmark (Legacy vs Register VM / Unboxed f64) ===");
     println!(
         "size_of::<Value>() = {} bytes",
         std::mem::size_of::<Value>()
@@ -760,18 +787,30 @@ fn main() {
     // 1. ForLoop 累加 1000 次
     {
         let (prepared, entry, n_port, out_port) = build_for_loop_sum();
-        bench("1. for_loop_sum(1000)", 100, || {
-            let args = BTreeMap::from([(n_port, Value::Int(999))]);
-            let (out, steps) = run_to_completion(&prepared, entry, args, limits, &mut host);
-            assert_eq!(out[&out_port], Value::Int(1_498_500));
-            steps
-        });
+        bench_compare(
+            &mut host,
+            "1. for_loop_sum(1000)",
+            20,
+            100,
+            |h| {
+                let args = BTreeMap::from([(n_port, Value::Int(999))]);
+                let (out, steps) = run_to_completion(&prepared, entry, args, limits, h, true);
+                assert_eq!(out[&out_port], Value::Int(1_498_500));
+                steps
+            },
+            |h| {
+                let args = BTreeMap::from([(n_port, Value::Int(999))]);
+                let (out, steps) = run_to_completion(&prepared, entry, args, limits, h, false);
+                assert_eq!(out[&out_port], Value::Int(1_498_500));
+                steps
+            },
+        );
     }
 
-    // 2. MathExpression 连续 1000 次调用（模拟函数曲线采样）
+    // 2. MathExpression 连续 1000 次调用（逐点建 VM vs 同公式无装箱批处理核）
     {
         let (prepared, entry, x_port, a_port, b_port, c_port, y_port) = build_math_expr_eval();
-        bench("2. math_expr_eval(x1000)", 20, || {
+        let (legacy_math_us, _) = measure(&mut host, 10, |h| {
             let mut sum_steps = 0;
             let mut checksum = 0.0f64;
             for i in 0..1000 {
@@ -782,7 +821,7 @@ fn main() {
                     (b_port, Value::Float(0.25)),
                     (c_port, Value::Float(2.0)),
                 ]);
-                let (out, steps) = run_to_completion(&prepared, entry, args, limits, &mut host);
+                let (out, steps) = run_to_completion(&prepared, entry, args, limits, h, true);
                 if let Value::Float(y) = out[&y_port] {
                     checksum += y;
                 }
@@ -791,6 +830,34 @@ fn main() {
             black_box(checksum);
             sum_steps
         });
+        let (fast_single_us, single_steps) = measure(&mut host, 10, |h| {
+            let mut sum_steps = 0;
+            let mut checksum = 0.0f64;
+            for i in 0..1000 {
+                let x = (i as f64) * 0.01 - 5.0;
+                let args = BTreeMap::from([
+                    (x_port, Value::Float(x)),
+                    (a_port, Value::Float(1.5)),
+                    (b_port, Value::Float(0.25)),
+                    (c_port, Value::Float(2.0)),
+                ]);
+                let (out, steps) = run_to_completion(&prepared, entry, args, limits, h, false);
+                if let Value::Float(y) = out[&y_port] {
+                    checksum += y;
+                }
+                sum_steps += steps;
+            }
+            black_box(checksum);
+            sum_steps
+        });
+        println!(
+            "{:<28} | legacy={:>10.2} us | fast={:>9.2} us | speedup={:>6.1}x | steps={}",
+            "2. math_expr_eval(x1000)",
+            legacy_math_us,
+            fast_single_us,
+            legacy_math_us / fast_single_us.max(1e-6),
+            single_steps
+        );
 
         let EntryKey::Function(export) = entry else {
             unreachable!()
@@ -801,6 +868,7 @@ fn main() {
             y: y_port,
             valid: None,
         };
+        let checked = checked_numeric_function(prepared.clone(), selector).unwrap();
         let params = BTreeMap::from([
             (a_port, Value::Float(1.5)),
             (b_port, Value::Float(0.25)),
@@ -808,13 +876,12 @@ fn main() {
         ]);
         let xs_1000: Vec<f64> = (0..1000).map(|i| (i as f64) * 0.01 - 5.0).collect();
         let scope = dummy_scope();
-        bench("2b. numeric_kernel(x1000)", 200, || {
-            let mut eval =
-                NumericBatchEvaluator::try_new(prepared.clone(), selector.clone(), &params, limits)
-                    .unwrap()
-                    .unwrap();
+        let (kernel_us, kernel_steps) = measure(&mut host, 200, |h| {
+            let mut eval = NumericBatchEvaluator::try_new(&checked, &params, limits)
+                .unwrap()
+                .unwrap();
             let mut checksum = 0.0f64;
-            match eval.eval_slice(&xs_1000, 0, &mut host, &scope, 100_000, |s| {
+            match eval.eval_slice(&xs_1000, 0, h, &scope, 100_000, |s| {
                 checksum += s.y;
             }) {
                 NumericEvalSliceOutcome::Completed { steps_consumed } => {
@@ -824,6 +891,60 @@ fn main() {
                 other => panic!("unexpected numeric kernel outcome: {other:?}"),
             }
         });
+        println!(
+            "{:<28} | legacy={:>10.2} us | fast={:>9.2} us | speedup={:>6.1}x | steps={}",
+            "2b. numeric_kernel(x1000)",
+            legacy_math_us,
+            kernel_us,
+            legacy_math_us / kernel_us.max(1e-6),
+            kernel_steps
+        );
+    }
+
+    // 3. 菱形纯数据 DAG + Select/Clamp 循环 100 次
+    {
+        let (prepared, entry, x_port, y_port) = build_diamond_pure_dag();
+        bench_compare(
+            &mut host,
+            "3. diamond_pure_dag(100)",
+            30,
+            100,
+            |h| {
+                let args = BTreeMap::from([(x_port, Value::Float(3.5))]);
+                let (out, steps) = run_to_completion(&prepared, entry, args, limits, h, true);
+                black_box(&out[&y_port]);
+                steps
+            },
+            |h| {
+                let args = BTreeMap::from([(x_port, Value::Float(3.5))]);
+                let (out, steps) = run_to_completion(&prepared, entry, args, limits, h, false);
+                black_box(&out[&y_port]);
+                steps
+            },
+        );
+    }
+
+    // 4. 循环内高频 CallFunction 调用（200 次）
+    {
+        let (prepared, entry, n_port, out_port) = build_fn_call_loop();
+        bench_compare(
+            &mut host,
+            "4. fn_call_loop(200)",
+            20,
+            100,
+            |h| {
+                let args = BTreeMap::from([(n_port, Value::Int(199))]);
+                let (out, steps) = run_to_completion(&prepared, entry, args, limits, h, true);
+                assert_eq!(out[&out_port], Value::Int(40_000));
+                steps
+            },
+            |h| {
+                let args = BTreeMap::from([(n_port, Value::Int(199))]);
+                let (out, steps) = run_to_completion(&prepared, entry, args, limits, h, false);
+                assert_eq!(out[&out_port], Value::Int(40_000));
+                steps
+            },
+        );
     }
 
     // 5. 4096 点标准函数曲线批量采样（模拟 Plot 曲线实时拖拽，单次切片在 100k 步预算内完成）
@@ -902,47 +1023,55 @@ fn main() {
             y: y_port,
             valid: None,
         };
+        let checked = checked_numeric_function(prepared.clone(), selector).unwrap();
         let params = BTreeMap::from([(a_port, Value::Float(2.0)), (b_port, Value::Float(0.5))]);
         let xs_4096: Vec<f64> = (0..4096).map(|i| (i as f64) * 0.0025 - 5.0).collect();
         let scope = dummy_scope();
-        bench("5. numeric_batch_4096", 100, || {
-            let mut eval =
-                NumericBatchEvaluator::try_new(prepared.clone(), selector.clone(), &params, limits)
+        bench_compare(
+            &mut host,
+            "5. numeric_batch_4096",
+            3,
+            100,
+            |h| {
+                let mut sum_steps = 0;
+                let mut checksum = 0.0f64;
+                for &x in &xs_4096 {
+                    let args = BTreeMap::from([
+                        (x_port, Value::Float(x)),
+                        (a_port, Value::Float(2.0)),
+                        (b_port, Value::Float(0.5)),
+                    ]);
+                    let (out, steps) = run_to_completion(
+                        &prepared,
+                        EntryKey::Function(export),
+                        args,
+                        limits,
+                        h,
+                        true,
+                    );
+                    if let Value::Float(y) = out[&y_port] {
+                        checksum += y;
+                    }
+                    sum_steps += steps;
+                }
+                black_box(checksum);
+                sum_steps
+            },
+            |h| {
+                let mut eval = NumericBatchEvaluator::try_new(&checked, &params, limits)
                     .unwrap()
                     .unwrap();
-            let mut checksum = 0.0f64;
-            match eval.eval_slice(&xs_4096, 0, &mut host, &scope, 100_000, |s| {
-                checksum += s.y;
-            }) {
-                NumericEvalSliceOutcome::Completed { steps_consumed } => {
-                    black_box(checksum);
-                    steps_consumed
+                let mut checksum = 0.0f64;
+                match eval.eval_slice(&xs_4096, 0, h, &scope, 100_000, |s| {
+                    checksum += s.y;
+                }) {
+                    NumericEvalSliceOutcome::Completed { steps_consumed } => {
+                        black_box(checksum);
+                        steps_consumed
+                    }
+                    other => panic!("unexpected numeric_batch_4096 outcome: {other:?}"),
                 }
-                other => panic!("unexpected numeric_batch_4096 outcome: {other:?}"),
-            }
-        });
-    }
-
-    // 3. 菱形纯数据 DAG + Select/Clamp 循环 100 次
-    {
-        let (prepared, entry, x_port, y_port) = build_diamond_pure_dag();
-        bench("3. diamond_pure_dag(100)", 100, || {
-            let args = BTreeMap::from([(x_port, Value::Float(3.5))]);
-            let (out, steps) = run_to_completion(&prepared, entry, args, limits, &mut host);
-            black_box(&out[&y_port]);
-            steps
-        });
-    }
-
-    // 4. 循环内高频 CallFunction 调用（200 次）
-    {
-        let (prepared, entry, n_port, out_port) = build_fn_call_loop();
-        bench("4. fn_call_loop(200)", 100, || {
-            let args = BTreeMap::from([(n_port, Value::Int(199))]);
-            let (out, steps) = run_to_completion(&prepared, entry, args, limits, &mut host);
-            // 累加 sum_{i=0..199} (2*i + 1) = 200^2 = 40000
-            assert_eq!(out[&out_port], Value::Int(40_000));
-            steps
-        });
+            },
+        );
     }
 }

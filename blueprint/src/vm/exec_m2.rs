@@ -1201,8 +1201,11 @@ impl FastVm {
                 *remaining -= steps;
             } else {
                 let extra = steps - *remaining;
+                if (extra as usize) > self.budget.remaining_steps() {
+                    return Err("execution step budget exhausted".into());
+                }
                 *remaining = 0;
-                self.budget.spend_steps(extra as usize)?;
+                self.step_debt = self.step_debt.saturating_add(extra);
             }
             let scratch = if constructor.is_some_and(|key| crate::type_requires_numeric(table, key))
             {
@@ -1534,6 +1537,7 @@ impl FastVm {
             pc: 0,
             cont_base,
             ordinal: 0,
+            debug_ordinal: 0,
             local_epoch: 0,
             trace_visit: None,
             debug_point_cursor: None,

@@ -104,12 +104,12 @@ impl FastVm {
             _ => 0,
         };
         let point = points.get(next_idx)?.clone();
-        // `BeforeNode` 表示进入一次新的节点访问，递增当前帧访问序号以对齐断点/步进去重。
+        // `BeforeNode` 表示进入一次新的节点访问，仅推进独立的 `debug_ordinal`，严禁污染业务 `frame.ordinal`。
         if point.phase == DebugPhase::BeforeNode {
-            let ordinal = frame.ordinal.saturating_add(1);
+            let ordinal = frame.debug_ordinal.saturating_add(1);
             Some((fid, chunk.graph_id, ordinal, point))
         } else {
-            Some((fid, chunk.graph_id, frame.ordinal.max(1), point))
+            Some((fid, chunk.graph_id, frame.debug_ordinal.max(1), point))
         }
     }
 
@@ -124,7 +124,7 @@ impl FastVm {
             _ => 1,
         };
         if phase == DebugPhase::BeforeNode {
-            frame.ordinal = frame.ordinal.saturating_add(1);
+            frame.debug_ordinal = frame.debug_ordinal.saturating_add(1);
         }
         frame.debug_point_cursor = Some((pc, next_idx));
     }
@@ -253,7 +253,7 @@ impl FastVm {
         let frame = self.frames.last_mut()?;
         let fid = frame.ensure_frame_id();
         let graph = self.module.chunk(frame.chunk_idx).graph_id;
-        Some((fid, graph, frame.pc, frame.ordinal))
+        Some((fid, graph, frame.pc, frame.debug_ordinal))
     }
 
     /// 返回当前帧栈顶部对应的源码节点 ID（若存在）。

@@ -405,12 +405,11 @@ impl RunSession {
                 retained_bytes: job.limits.retained_bytes.saturating_sub(job.allocated),
                 ..self.execution_limits
             };
-            match NumericBatchEvaluator::try_new(
-                job.prepared.clone(),
-                job.plan.selector().clone(),
-                &job.parameters,
-                limits,
-            ) {
+            match checked_numeric_function(job.prepared.clone(), job.plan.selector().clone())
+                .map_err(|e| e.message)
+                .and_then(|checked| {
+                    NumericBatchEvaluator::try_new(&checked, &job.parameters, limits)
+                }) {
                 Ok(Some(eval)) => {
                     let initial = eval.retained_bytes();
                     if initial > allocation_remaining {

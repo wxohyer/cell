@@ -657,7 +657,8 @@ impl Workbench {
             return false;
         };
         if ctx.phase() == UiEventPhase::Capture
-            && self.title_bar.has_hovered_control()
+            && (self.title_bar.has_hovered_control()
+                || self.title_bar.has_hovered_command_center())
             && matches!(
                 pointer.kind,
                 PointerEventKind::Move | PointerEventKind::Leave | PointerEventKind::Cancel
@@ -671,7 +672,10 @@ impl Workbench {
         if ctx.phase() != UiEventPhase::Target
             || !(self.title_bar.contains_layout_control(pointer.position)
                 || self.title_bar.has_hovered_control()
-                || self.title_bar.has_pressed_control())
+                || self.title_bar.has_pressed_control()
+                || self.title_bar.contains_command_center(pointer.position)
+                || self.title_bar.has_hovered_command_center()
+                || self.title_bar.has_pressed_command_center())
         {
             return false;
         }
@@ -806,6 +810,7 @@ impl eui::WidgetSurface for Workbench {
             .iter()
             .any(|splitter| rect_contains(splitter.hit, position))
             || self.title_bar.contains_layout_control(position)
+            || self.title_bar.contains_command_center(position)
     }
 
     fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {

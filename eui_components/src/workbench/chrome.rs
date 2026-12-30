@@ -1,4 +1,4 @@
-use eui::{EventState, Renderer, WidgetUpdate};
+use eui::{EventState, Renderer, WidgetExt, WidgetUpdate};
 use math::Color32;
 
 use super::types::splitter_handle_centers;
@@ -289,7 +289,22 @@ impl Workbench {
 
     pub(super) fn update_layout_controls(&mut self, interaction: EventState) -> WidgetUpdate {
         let mut output = WidgetUpdate::default();
-        if let Some(index) = self.title_bar.update_controls(&interaction) {
+        let control_clicked = self.title_bar.update_controls(&interaction);
+        let command_clicked = self.title_bar.update_command_center(&interaction);
+        if self.title_bar.has_hovered_control() || self.title_bar.has_hovered_command_center() {
+            output.cursor_icon = Some(CursorIcon::Pointer);
+        }
+        if self.title_bar.is_dirty() {
+            self.dirty = true;
+        }
+        if command_clicked {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::Activated)
+                    .with_value(UiActionValue::Text("command-center".into())),
+            );
+            self.dirty = true;
+        }
+        if let Some(index) = control_clicked {
             if self.exclusive_layout_controls().is_some() {
                 let key = match index {
                     1 => "exclusive-panel",

@@ -75,6 +75,9 @@ pub struct WorkbenchTitleBar {
     center: Option<WidgetRef>,
     trailing: Option<WidgetRef>,
     command_text: String,
+    command_shortcut: Option<String>,
+    command_hovered: bool,
+    command_pressed: bool,
     controls: [WorkbenchTitleBarControl; 3],
     exclusive_controls: Option<[bool; 2]>,
     control_placements: Vec<(usize, LayoutControlPlacement)>,
@@ -103,6 +106,9 @@ impl WorkbenchTitleBar {
             center: None,
             trailing: None,
             command_text: "Search workspace and commands".into(),
+            command_shortcut: Some(default_command_shortcut().to_owned()),
+            command_hovered: false,
+            command_pressed: false,
             controls: [
                 WorkbenchTitleBarControl {
                     edge: WorkbenchBarEdge::Left,
@@ -141,9 +147,25 @@ impl WorkbenchTitleBar {
     }
 
     pub fn set_center(&mut self, center: Option<WidgetRef>) {
+        if center.is_some() {
+            self.command_hovered = false;
+            self.command_pressed = false;
+        }
         self.center = center;
         self.layout_dirty = true;
         self.dirty = true;
+    }
+
+    pub fn command_shortcut(&self) -> Option<&str> {
+        self.command_shortcut.as_deref()
+    }
+
+    pub fn set_command_shortcut(&mut self, shortcut: Option<String>) {
+        let normalized = shortcut.filter(|text| !text.is_empty());
+        if self.command_shortcut != normalized {
+            self.command_shortcut = normalized;
+            self.dirty = true;
+        }
     }
 
     pub fn set_trailing(&mut self, trailing: Option<WidgetRef>) {
@@ -285,6 +307,54 @@ impl WorkbenchTitleBar {
 
     pub(crate) fn has_hovered_control(&self) -> bool {
         self.hovered_control.is_some()
+    }
+
+    pub(crate) fn contains_command_center(&self, position: Vec2) -> bool {
+        self.center.is_none() && rect_contains(self.command_bounds(), position)
+    }
+
+    pub(crate) fn has_hovered_command_center(&self) -> bool {
+        self.command_hovered
+    }
+
+    pub(crate) fn has_pressed_command_center(&self) -> bool {
+        self.command_pressed
+    }
+
+    pub(crate) fn update_command_center(&mut self, interaction: &EventState) -> bool {
+        if self.center.is_some() {
+            if self.command_hovered || self.command_pressed {
+                self.command_hovered = false;
+                self.command_pressed = false;
+                self.dirty = true;
+            }
+            return false;
+        }
+        let Some(pointer) = interaction.pointer.as_ref() else {
+            if self.command_hovered || self.command_pressed {
+                self.command_hovered = false;
+                self.command_pressed = false;
+                self.dirty = true;
+            }
+            return false;
+        };
+        let hovered = rect_contains(self.command_bounds(), pointer.position);
+        if self.command_hovered != hovered {
+            self.command_hovered = hovered;
+            self.dirty = true;
+        }
+        if pointer.pressed && !self.command_pressed && hovered {
+            self.command_pressed = true;
+            self.dirty = true;
+        }
+        if pointer.released {
+            let was_pressed = std::mem::take(&mut self.command_pressed);
+            if was_pressed {
+                self.dirty = true;
+                return hovered;
+            }
+        }
+        false
     }
 
     pub(crate) fn update_controls(&mut self, interaction: &EventState) -> Option<usize> {
@@ -461,6 +531,143 @@ impl WorkbenchTitleBar {
             );
         }
     }
+
+    fn render_command_center(&self, renderer: &mut Renderer) {
+        let command = self.command_bounds();
+        if command.width() <= 0.0 || command.height() <= 0.0 {
+            return;
+        }
+        let active = self.command_hovered || self.command_pressed;
+        let fill = if self.command_pressed {
+            blend_color(
+                self.style.control_hover_background,
+                self.style.command_background,
+                0.35,
+            )
+        } else if self.command_hovered {
+            self.style.control_hover_background
+        } else {
+            self.style.command_background
+        };
+        let border = if active {
+            blend_color(self.style.border, self.style.text, 0.24)
+        } else {
+            self.style.border
+        };
+        let fg = if active {
+            self.style.text
+        } else {
+            self.style.muted
+        };
+        renderer.draw_rounded_rect(
+            command,
+            CornerRadii::same(6.0),
+            Some(fill),
+            Some(StrokeStyle::new(border, 1.0)),
+        );
+
+        // Optional VS Code-style shortcut keycap badge on the trailing side.
+        let shortcut_font = 9.5;
+        let badge_layout = self.command_shortcut.as_deref().and_then(|shortcut| {
+            let text_size = eui::widgets::widget::estimate_text_size(shortcut, shortcut_font);
+            let badge_w = (text_size.x + 10.0).ceil();
+            let badge_h = (command.height() - 7.0).clamp(14.0, 17.0);
+            if command.width() < badge_w + 96.0 {
+                return None;
+            }
+            let rect = rect_xywh(
+                command.max.x - 5.0 - badge_w,
+                command.min.y + (command.height() - badge_h) * 0.5,
+                badge_w,
+                badge_h,
+            );
+            Some((shortcut, text_size, rect))
+        });
+
+        let pad_x = 10.0;
+        let content_left = command.min.x + pad_x;
+        let content_right = badge_layout
+            .as_ref()
+            .map_or(command.max.x - pad_x, |(_, _, rect)| rect.min.x - 8.0);
+        let max_content_w = (content_right - content_left).max(0.0);
+
+        let icon_size = 11.0;
+        let icon_gap = 6.0;
+        let label_font = 11.0;
+        let max_label_w = (max_content_w - icon_size - icon_gap).max(0.0);
+        let display_text = if max_label_w > 4.0 && !self.command_text.is_empty() {
+            eui::widgets::widget::ellipsize_to_width(
+                &self.command_text,
+                "…",
+                max_label_w,
+                |candidate| eui::widgets::widget::estimate_text_size(candidate, label_font).x,
+            )
+        } else {
+            String::new()
+        };
+        let label_size = if display_text.is_empty() {
+            Vec2::ZERO
+        } else {
+            eui::widgets::widget::estimate_text_size(&display_text, label_font)
+        };
+        let group_w = if display_text.is_empty() {
+            icon_size
+        } else {
+            icon_size + icon_gap + label_size.x
+        };
+        let ideal_x = command.min.x + (command.width() - group_w) * 0.5;
+        let group_x = ideal_x.clamp(content_left, (content_right - group_w).max(content_left));
+
+        if max_content_w >= icon_size {
+            renderer.push_clip(rect_xywh(
+                content_left,
+                command.min.y,
+                max_content_w,
+                command.height(),
+            ));
+            let center_y = command.min.y + command.height() * 0.5;
+            render_search_icon(renderer, Vec2::new(group_x, center_y), icon_size, fg);
+            if !display_text.is_empty() {
+                renderer.draw_text(
+                    Vec2::new(
+                        group_x + icon_size + icon_gap,
+                        command.min.y + (command.height() - label_size.y) * 0.5,
+                    ),
+                    &display_text,
+                    fg,
+                    label_font,
+                    Some(max_label_w),
+                );
+            }
+            renderer.pop_clip();
+        }
+
+        if let Some((shortcut, text_size, badge_rect)) = badge_layout {
+            let badge_fill = blend_color(fill, self.style.text, if active { 0.09 } else { 0.05 });
+            let badge_border = blend_color(border, fill, 0.35);
+            let badge_fg = if active {
+                self.style.muted
+            } else {
+                blend_color(self.style.muted, fill, 0.18)
+            };
+            renderer.draw_rounded_rect(
+                badge_rect,
+                CornerRadii::same(3.5),
+                Some(badge_fill),
+                Some(StrokeStyle::new(badge_border, 1.0)),
+            );
+            renderer.draw_text(
+                Vec2::new(
+                    badge_rect.min.x + (badge_rect.width() - text_size.x) * 0.5,
+                    badge_rect.min.y + (badge_rect.height() - text_size.y) * 0.5,
+                ),
+                shortcut,
+                badge_fg,
+                shortcut_font,
+                None,
+            );
+        }
+    }
 }
 
 impl Widget for WorkbenchTitleBar {
@@ -492,20 +699,7 @@ impl Widget for WorkbenchTitleBar {
             return;
         }
         if self.center.is_none() {
-            let command = self.command_bounds();
-            renderer.draw_rounded_rect(
-                command,
-                CornerRadii::same(5.0),
-                Some(self.style.command_background),
-                Some(StrokeStyle::new(self.style.border, 1.0)),
-            );
-            renderer.draw_text(
-                command.min + Vec2::new(22.0, 7.0),
-                &self.command_text,
-                self.style.muted,
-                10.5,
-                None,
-            );
+            self.render_command_center(renderer);
         }
         if let Some(slot) = &self.leading {
             renderer.render_widget(slot.as_ref());
@@ -1145,6 +1339,48 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
         && point.x <= rect.max.x
         && point.y >= rect.min.y
         && point.y <= rect.max.y
+}
+
+fn default_command_shortcut() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        "⌘P"
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        "Ctrl+P"
+    }
+}
+
+fn render_search_icon(renderer: &mut Renderer, origin_mid_left: Vec2, size: f32, color: Color32) {
+    let radius = size * 0.32;
+    let lens_center = Vec2::new(
+        origin_mid_left.x + radius + 0.6,
+        origin_mid_left.y - size * 0.08,
+    );
+    renderer.draw_circle(lens_center, radius, None, Some(StrokeStyle::new(color, 1.25)));
+    let diag = radius * std::f32::consts::FRAC_1_SQRT_2;
+    let handle_start = Vec2::new(lens_center.x + diag, lens_center.y + diag);
+    let handle_end = Vec2::new(
+        origin_mid_left.x + size - 0.5,
+        origin_mid_left.y + size * 0.42,
+    );
+    renderer.draw_polyline_aa(&[handle_start, handle_end], StrokeStyle::new(color, 1.35));
+}
+
+fn blend_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let lerp = |from: u8, to: u8| -> u8 {
+        ((from as f32) + ((to as f32) - (from as f32)) * t)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    Color32::from_rgba_unmultiplied(
+        lerp(a.r(), b.r()),
+        lerp(a.g(), b.g()),
+        lerp(a.b(), b.b()),
+        lerp(a.a(), b.a()),
+    )
 }
 
 #[cfg(test)]

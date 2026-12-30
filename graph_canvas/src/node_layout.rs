@@ -9,7 +9,7 @@ use cell_graphics::{
     PIN_STATE_ERROR, PIN_STATE_HOVERED, PIN_STATE_INCOMPATIBLE_DIM, PIN_STATE_SELECTED,
     SurfaceInstance, pack_graph_rgba8,
 };
-use math::{Color32, Rect, Rgba, Vec2};
+use math::{Color32, Rect, Vec2};
 
 use crate::camera::GraphCamera;
 use crate::delegate::{SlotWidgetBuilder, SlotWidgetContext};
@@ -31,14 +31,16 @@ fn rect_intersects(a: Rect, b: Rect) -> bool {
     a.min.x <= b.max.x && a.max.x >= b.min.x && a.min.y <= b.max.y && a.max.y >= b.min.y
 }
 
+/// Converts straight sRGB `Color32` to normalized `[0.0, 1.0]` sRGB floats expected by `SurfaceInstance`.
 #[inline]
-fn srgb_to_linear_arr(color: Color32) -> [f32; 4] {
-    let [r, g, b, a] = Rgba::from(color).to_array();
-    if a > 1.0e-5 {
-        [r / a, g / a, b / a, a]
-    } else {
-        [0.0, 0.0, 0.0, 0.0]
-    }
+fn srgb_norm_arr(color: Color32) -> [f32; 4] {
+    let [r, g, b, a] = color.to_rgba();
+    [
+        f32::from(r) / 255.0,
+        f32::from(g) / 255.0,
+        f32::from(b) / 255.0,
+        f32::from(a) / 255.0,
+    ]
 }
 
 /// Cached local geometry for one pin relative to its owning node top-left at `zoom = 1.0`.
@@ -247,7 +249,7 @@ impl NodeLayoutCache {
             inst.rect = [center.x, center.y, half.x.max(1.0), half.y.max(1.0)];
             inst.corner_radii = [12.0 * zoom; 4];
             inst.shape_cfg = [0.25, if c.selected { 2.0 } else { 1.1 }, 0.0, 0.0];
-            inst.fill_color = srgb_to_linear_arr(c.tint);
+            inst.fill_color = srgb_norm_arr(c.tint);
             inst.stroke_color = if c.selected {
                 [1.0, 0.78, 0.28, 0.9]
             } else {
@@ -313,8 +315,8 @@ impl NodeLayoutCache {
                 0.0,
                 0.0,
             ];
-            inst.fill_color = srgb_to_linear_arr(body_col);
-            inst.stroke_color = srgb_to_linear_arr(stroke_col);
+            inst.fill_color = srgb_norm_arr(body_col);
+            inst.stroke_color = srgb_norm_arr(stroke_col);
             inst.shadow_offset = [0.0, 6.0 * zoom, 14.0 * zoom, 0.34];
             if node.has_error {
                 inst.outer_glow = [0.96, 0.24, 0.28, 0.45];

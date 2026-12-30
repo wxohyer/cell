@@ -2856,9 +2856,12 @@ dependencies = [
  "eui",
  "eui_winit",
  "graph_canvas",
+ "input",
+ "log",
  "math",
  "mimalloc",
  "render",
+ "uuid",
  "web-time",
 ]
 

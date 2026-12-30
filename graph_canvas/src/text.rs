@@ -95,6 +95,8 @@ pub struct ProjectedGraphLabel {
     pub glyph_mode: u8,
     pub packed_sdf_params: u32,
     pub opentype_tnum: bool,
+    /// True when the label should be right-aligned against `screen_origin.x` (e.g. output pins).
+    pub right_aligned: bool,
     pub lines: Vec<String>,
 }
 
@@ -330,6 +332,7 @@ impl ZoomDecoupledTextCache {
                 glyph_mode: mode,
                 packed_sdf_params,
                 opentype_tnum: false,
+                right_aligned: false,
                 lines,
             });
         }
@@ -367,10 +370,11 @@ impl ZoomDecoupledTextCache {
                     effective_font_px: title_eff,
                     scale_factor: zoom,
                     opacity: title_opacity * if node.dimmed { 0.45 } else { 1.0 },
-                    color: title_col,
+                    color: Color32::from_rgb(246, 249, 255),
                     glyph_mode: mode,
                     packed_sdf_params,
                     opentype_tnum: false,
+                    right_aligned: false,
                     lines,
                 });
             }
@@ -380,7 +384,7 @@ impl ZoomDecoupledTextCache {
             let pin_opacity = Self::effective_opacity(GraphLabelKind::PinLabel, pin_eff, config);
             if pin_opacity > 0.01 {
                 for (idx, pin) in node.inputs.iter().enumerate() {
-                    let y = 34.0 + 18.0 + idx as f32 * 26.0 - 6.0;
+                    let y = 34.0 + 18.0 + idx as f32 * 26.0 - 7.0;
                     let is_numeric = pin.type_tag == "float" || pin.type_tag == "int";
                     let use_tnum = config.enable_tabular_nums && is_numeric;
                     let lines = self
@@ -401,14 +405,50 @@ impl ZoomDecoupledTextCache {
                         } else {
                             GraphLabelKind::PinLabel
                         },
-                        screen_origin: camera.world_to_screen(node.position + Vec2::new(20.0, y)),
+                        screen_origin: camera.world_to_screen(node.position + Vec2::new(18.0, y)),
                         effective_font_px: pin_eff,
                         scale_factor: zoom,
-                        opacity: pin_opacity,
+                        opacity: pin_opacity * if node.dimmed { 0.45 } else { 1.0 },
                         color: pin_col,
                         glyph_mode: mode,
                         packed_sdf_params,
                         opentype_tnum: use_tnum,
+                        right_aligned: false,
+                        lines,
+                    });
+                }
+                for (idx, pin) in node.outputs.iter().enumerate() {
+                    let y = 34.0 + 18.0 + idx as f32 * 26.0 - 7.0;
+                    let is_numeric = pin.type_tag == "float" || pin.type_tag == "int";
+                    let use_tnum = config.enable_tabular_nums && is_numeric;
+                    let lines = self
+                        .shape_once_at_unit_zoom(
+                            node.key,
+                            200 + idx as u32,
+                            &pin.label,
+                            pin_base,
+                            node.size.x * 0.55,
+                            use_tnum,
+                        )
+                        .lines
+                        .clone();
+                    out.push(ProjectedGraphLabel {
+                        owner: node.key,
+                        kind: if use_tnum {
+                            GraphLabelKind::LiveNumeric
+                        } else {
+                            GraphLabelKind::PinLabel
+                        },
+                        screen_origin: camera
+                            .world_to_screen(node.position + Vec2::new(node.size.x - 18.0, y)),
+                        effective_font_px: pin_eff,
+                        scale_factor: zoom,
+                        opacity: pin_opacity * if node.dimmed { 0.45 } else { 1.0 },
+                        color: pin_col,
+                        glyph_mode: mode,
+                        packed_sdf_params,
+                        opentype_tnum: use_tnum,
+                        right_aligned: true,
                         lines,
                     });
                 }

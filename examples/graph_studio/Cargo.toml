@@ -10,8 +10,11 @@ cell_graphics = { workspace = true }
 eui = { path = "../../eui", default-features = false, features = ["all-widgets"] }
 eui_winit = { workspace = true }
 graph_canvas = { workspace = true }
+input = { path = "../../input" }
+log = { workspace = true }
 math = { path = "../../math" }
 render = { path = "../../render" }
+uuid = { workspace = true }
 web-time = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

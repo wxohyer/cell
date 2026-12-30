@@ -11,8 +11,10 @@
 
 pub mod canvas_target;
 pub mod grid_pipeline;
+pub mod pin_pipeline;
 pub mod wire_pipeline;
 
 pub use canvas_target::{GraphCanvasDrawData, GraphCanvasGpuTarget, GraphGpuFrameStats};
 pub use grid_pipeline::{GRAPH_GRID_WGSL_SOURCE, GraphGridPipeline};
+pub use pin_pipeline::{GRAPH_PIN_WGSL_SOURCE, GraphPinPipeline};
 pub use wire_pipeline::{GRAPH_WIRE_WGSL_SOURCE, GraphWirePipeline, WireUploadStats};

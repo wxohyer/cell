@@ -1,14 +1,19 @@
 //! Standalone debug & benchmark studio for `graph_canvas` (zero blueprint/db/vm dependencies).
 //!
-//! Phase 1 pages:
-//! - **Wire Lab**: interactive OBB `sdSegment` wires, dual-stage Early-Z deduplication,
-//!   teardrop pulse orbs, Reroute anchors, quality/style sliders, and camera spring bounce-back.
-//! - **Theme Contrast (Light / Dark)**: instant zero-buffer-rebuild `WireThemeUniform` switching
-//!   and Premultiplied Alpha parity across dark & light canvas themes.
+//! Pages:
+//! 1. **Wire Lab**: interactive OBB `sdSegment` wires, dual-stage Early-Z deduplication,
+//!    teardrop pulse orbs, Reroute anchors, quality/style tokens, and camera spring bounce-back.
+//! 2. **Theme Contrast (Light / Dark)**: zero-buffer-rebuild `WireThemeUniform` switching
+//!    and Premultiplied Alpha parity.
+//! 3. **Multi-Domain Mock Scenes**: Blueprint Flow, Shader Material Graph, Geometry Nodes.
+//! 4. **Text Zoom Compare (`ALPHA8` vs `MSDF`)**: zoom-decoupled shaping, `< 8-9px` fade,
+//!    and `150ms` settle dual-track mode.
+//! 5. **Stress & Telemetry (`200` / `1000` / `5000` wires)**: Draw Calls, Segments, Orb Segs,
+//!    Culling, Incremental `k/N` Dirty Upload, Overdraw, and Pin batching.
 
 pub mod mock_graphs;
 
-use cell_graphics::{SurfaceInstance, paint_image::ExternalImageId};
+use cell_graphics::paint_image::ExternalImageId;
 use eui::{
     Button, ExternalImage, HBox, Label, Theme, UiActionKind, UiFrame, UiRuntime, UiScene, VBox,
     Widget, WidgetId,
@@ -16,18 +21,23 @@ use eui::{
 use eui_winit::{EuiApplication, FrameOutput, UiGpuFrame, WindowSpec, run_app};
 use graph_canvas::{
     GraphCamera, GraphFrameTelemetry, GraphHostDelegate, GraphViewModel, GridPattern,
-    GridStyleTokens, WireGeometryCache, WireQualityConfig, WireStyleTokens,
+    GridStyleTokens, NodeLayoutCache, NodePinGpuBatch, NodePinInteractionState,
+    NullSlotWidgetBuilder, TabletWireInteraction, WireGeometryCache, WireQualityConfig,
+    WireStyleTokens, ZoomDecoupledTextCache, ZoomTextConfig, ZoomTextTrackMode,
 };
-use math::{Color32, Rect, Rgba, Vec2};
+use math::{Rect, Vec2};
 use render::{GraphCanvasDrawData, GraphCanvasGpuTarget};
 use web_time::Instant;
 
-use crate::mock_graphs::MockGraph;
+use crate::mock_graphs::{MockDomain, MockGraph};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StudioPage {
     WireLab,
     ThemeContrast,
+    MultiDomain(MockDomain),
+    TextZoomCompare,
+    StressBenchmark(usize),
 }
 
 pub struct GraphStudioApp {
@@ -39,19 +49,32 @@ pub struct GraphStudioApp {
     wire_style: WireStyleTokens,
     wire_quality: WireQualityConfig,
     grid_style: GridStyleTokens,
+    text_config: ZoomTextConfig,
+    node_layout: NodeLayoutCache,
+    node_batch: NodePinGpuBatch,
+    interaction: NodePinInteractionState,
+    text_cache: ZoomDecoupledTextCache,
+    touch_kit: TabletWireInteraction,
     wire_cache: WireGeometryCache,
     gpu_target: GraphCanvasGpuTarget,
     canvas_image_id: ExternalImageId,
     telemetry: GraphFrameTelemetry,
+    visible_labels_count: usize,
     last_frame: Instant,
     elapsed_sec: f32,
     viewport_bounds: Rect,
-    // Interactive control widget IDs
+    // Toolbar widget IDs
     btn_page_wire_lab: WidgetId,
     btn_page_theme: WidgetId,
+    btn_page_domain: WidgetId,
+    btn_page_text_zoom: WidgetId,
+    btn_stress_200: WidgetId,
+    btn_stress_1000: WidgetId,
+    btn_stress_5000: WidgetId,
     btn_toggle_theme: WidgetId,
     btn_cycle_grid: WidgetId,
     btn_cycle_quality: WidgetId,
+    btn_cycle_text_track: WidgetId,
     btn_toggle_orb_split: WidgetId,
     btn_toggle_culling: WidgetId,
     btn_toggle_error: WidgetId,
@@ -61,83 +84,36 @@ pub struct GraphStudioApp {
     canvas_widget_id: WidgetId,
 }
 
-fn srgb_to_linear_arr(c: Color32) -> [f32; 4] {
-    let [r, g, b, a] = Rgba::from(c).to_array();
-    if a > 1.0e-5 {
-        [r / a, g / a, b / a, a]
-    } else {
-        [0.0, 0.0, 0.0, 0.0]
-    }
-}
-
 impl GraphStudioApp {
-    fn build_surface_instances(&self) -> (Vec<SurfaceInstance>, Vec<SurfaceInstance>, Vec<f32>) {
-        let mut comments = Vec::with_capacity(self.graph.comments.len());
-        let is_light = if self.dark_theme { 0.0 } else { 1.0 };
-        for c in &self.graph.comments {
-            let min = self.camera.world_to_screen(c.rect.min);
-            let max = self.camera.world_to_screen(c.rect.max);
-            let center = (min + max) * 0.5;
-            let half = (max - min) * 0.5;
-            let mut inst = SurfaceInstance::default();
-            inst.rect = [center.x, center.y, half.x.max(1.0), half.y.max(1.0)];
-            inst.corner_radii = [12.0 * self.camera.zoom; 4];
-            inst.shape_cfg = [0.25, 1.25, 0.0, 0.0];
-            inst.fill_color = srgb_to_linear_arr(c.tint);
-            inst.stroke_color = [0.42, 0.62, 0.92, 0.45];
-            inst.bg_ambient = [0.1, 0.12, 0.16, is_light];
-            inst.concentric_cfg = [0.0, 0.0, 1.0, 1.0];
-            comments.push(inst);
+    pub fn switch_page(&mut self, page: StudioPage) {
+        self.page = page;
+        match page {
+            StudioPage::WireLab => {
+                self.graph = MockGraph::wire_lab();
+                self.camera.zoom = 1.0;
+                self.camera.raw_pan = Vec2::new(140.0, 120.0);
+                self.camera.render_pan = Vec2::new(140.0, 120.0);
+            }
+            StudioPage::ThemeContrast => {
+                self.toggle_theme();
+            }
+            StudioPage::MultiDomain(domain) => {
+                self.graph = MockGraph::for_domain(domain);
+                self.camera.zoom = 1.0;
+                self.camera.raw_pan = Vec2::new(110.0, 110.0);
+                self.camera.render_pan = Vec2::new(110.0, 110.0);
+            }
+            StudioPage::TextZoomCompare => {
+                self.graph = MockGraph::shader_material_scene();
+                self.cycle_text_track();
+            }
+            StudioPage::StressBenchmark(count) => {
+                self.graph = MockGraph::stress_benchmark(count);
+                self.camera.zoom = 0.65;
+                self.camera.raw_pan = Vec2::new(60.0, 60.0);
+                self.camera.render_pan = Vec2::new(60.0, 60.0);
+            }
         }
-
-        let mut nodes = Vec::with_capacity(self.graph.nodes.len());
-        let mut depths = Vec::with_capacity(self.graph.nodes.len());
-        let total = self.graph.nodes.len().max(1);
-        for (i, n) in self.graph.nodes.iter().enumerate() {
-            let r = n.world_rect();
-            let min = self.camera.world_to_screen(r.min);
-            let max = self.camera.world_to_screen(r.max);
-            let center = (min + max) * 0.5;
-            let half = (max - min) * 0.5;
-            let body_col = n.body_color.unwrap_or_else(|| {
-                if self.dark_theme {
-                    Color32::from_rgb(30, 35, 44)
-                } else {
-                    Color32::from_rgb(252, 253, 255)
-                }
-            });
-            let stroke_col = if n.has_error {
-                Color32::from_rgb(246, 68, 76)
-            } else if n.selected {
-                Color32::from_rgb(255, 204, 77)
-            } else if self.dark_theme {
-                Color32::from_rgb(66, 76, 94)
-            } else {
-                Color32::from_rgb(198, 206, 220)
-            };
-            let mut inst = SurfaceInstance::default();
-            inst.rect = [center.x, center.y, half.x.max(2.0), half.y.max(2.0)];
-            inst.corner_radii = [10.0 * self.camera.zoom; 4];
-            inst.shape_cfg = [0.3, if n.selected { 2.0 } else { 1.1 }, 0.0, 0.0];
-            inst.fill_color = srgb_to_linear_arr(body_col);
-            inst.stroke_color = srgb_to_linear_arr(stroke_col);
-            inst.shadow_offset = [0.0, 6.0 * self.camera.zoom, 14.0 * self.camera.zoom, 0.34];
-            inst.bg_ambient = if self.dark_theme {
-                [0.06, 0.08, 0.11, 0.0]
-            } else {
-                [0.95, 0.96, 0.98, 1.0]
-            };
-            inst.concentric_cfg = [0.0, 0.0, 1.0, if n.dimmed { 0.45 } else { 1.0 }];
-            nodes.push(inst);
-            let z = if n.selected {
-                0.28 + (i as f32 / total as f32) * 0.04
-            } else {
-                0.35 + (i as f32 / total as f32) * 0.09
-            };
-            depths.push(z);
-        }
-
-        (comments, nodes, depths)
     }
 
     pub fn toggle_theme(&mut self) {
@@ -171,9 +147,19 @@ impl GraphStudioApp {
         };
     }
 
+    pub fn cycle_text_track(&mut self) {
+        self.text_config.track_mode = match self.text_config.track_mode {
+            ZoomTextTrackMode::MsdfPrimary => ZoomTextTrackMode::Alpha8Legacy,
+            ZoomTextTrackMode::Alpha8Legacy => ZoomTextTrackMode::DynamicMsdfStaticAlpha8,
+            ZoomTextTrackMode::DynamicMsdfStaticAlpha8 => ZoomTextTrackMode::MsdfPrimary,
+        };
+    }
+
     pub fn trigger_bounce_demo(&mut self) {
         let vp = self.viewport_bounds.size();
-        let bounds = self.camera.compute_pan_bounds(vp, self.graph.content_bounds());
+        let bounds = self
+            .camera
+            .compute_pan_bounds(vp, self.graph.content_bounds());
         self.camera.begin_pan_drag();
         self.camera
             .apply_pan_drag(Vec2::new(680.0, -320.0), 1.0 / 60.0, vp, bounds);
@@ -200,20 +186,30 @@ impl GraphStudioApp {
         &self.grid_style
     }
 
+    pub fn touch_kit(&self) -> &TabletWireInteraction {
+        &self.touch_kit
+    }
+
     pub fn telemetry(&self) -> GraphFrameTelemetry {
         self.telemetry
     }
 
     fn update_telemetry_label(&mut self) {
+        let page_str = match self.page {
+            StudioPage::WireLab => "Wire Lab".to_string(),
+            StudioPage::ThemeContrast => "Theme Contrast".to_string(),
+            StudioPage::MultiDomain(d) => format!("Domain: {}", d.label()),
+            StudioPage::TextZoomCompare => format!("Text: {:?}", self.text_config.track_mode),
+            StudioPage::StressBenchmark(n) => format!("Stress {n}w"),
+        };
         let text = format!(
-            "[{} | {} | Grid:{:?} | Tol:{:.2}px] {}",
-            match self.page {
-                StudioPage::WireLab => "Wire Lab",
-                StudioPage::ThemeContrast => "Theme Contrast",
-            },
+            "[{page_str} | {} | Grid:{:?} | Zoom:{:.2}x | Pins:{} | Labels:{} | Shapes:{}] {}",
             if self.dark_theme { "Dark" } else { "Light" },
             self.grid_style.pattern,
-            self.wire_quality.flatness_tol_px,
+            self.camera.zoom,
+            self.node_batch.pins.len(),
+            self.visible_labels_count,
+            self.text_cache.shape_invocations(),
             self.telemetry.format_summary()
         );
         let id = self.lbl_telemetry;
@@ -231,68 +227,34 @@ impl GraphStudioApp {
 impl EuiApplication for GraphStudioApp {
     fn init() -> Self {
         let canvas_image_id = ExternalImageId::new();
-        let mut toolbar = HBox::new();
-        toolbar.set_spacing(8.0);
-        let btn_page_wire_lab = {
-            let b = Button::new("Wire Lab");
+        let mut row1 = HBox::new();
+        row1.set_spacing(6.0);
+        let push_btn = |row: &mut HBox, title: &str| -> WidgetId {
+            let b = Button::new(title);
             let id = b.id();
-            toolbar.push(b);
+            row.push(b);
             id
         };
-        let btn_page_theme = {
-            let b = Button::new("Theme Contrast");
-            let id = b.id();
-            toolbar.push(b);
-            id
-        };
-        let btn_toggle_theme = {
-            let b = Button::new("Light / Dark");
-            let id = b.id();
-            toolbar.push(b);
-            id
-        };
-        let btn_cycle_grid = {
-            let b = Button::new("Grid: Dots/Cross/Lines");
-            let id = b.id();
-            toolbar.push(b);
-            id
-        };
-        let btn_cycle_quality = {
-            let b = Button::new("Quality Tier");
-            let id = b.id();
-            toolbar.push(b);
-            id
-        };
-        let btn_toggle_orb_split = {
-            let b = Button::new("Orb Split");
-            let id = b.id();
-            toolbar.push(b);
-            id
-        };
-        let btn_toggle_culling = {
-            let b = Button::new("AABB Cull");
-            let id = b.id();
-            toolbar.push(b);
-            id
-        };
-        let btn_toggle_error = {
-            let b = Button::new("Error Wire");
-            let id = b.id();
-            toolbar.push(b);
-            id
-        };
-        let btn_test_bounce = {
-            let b = Button::new("Spring Bounce");
-            let id = b.id();
-            toolbar.push(b);
-            id
-        };
-        let btn_nudge_node = {
-            let b = Button::new("Nudge Node (k/N)");
-            let id = b.id();
-            toolbar.push(b);
-            id
-        };
+
+        let btn_page_wire_lab = push_btn(&mut row1, "Wire Lab");
+        let btn_page_theme = push_btn(&mut row1, "Theme Contrast");
+        let btn_page_domain = push_btn(&mut row1, "Domain: BP/Shader/Geo");
+        let btn_page_text_zoom = push_btn(&mut row1, "Text: ALPHA8/MSDF");
+        let btn_stress_200 = push_btn(&mut row1, "Stress 200");
+        let btn_stress_1000 = push_btn(&mut row1, "Stress 1000");
+        let btn_stress_5000 = push_btn(&mut row1, "Stress 5000");
+
+        let mut row2 = HBox::new();
+        row2.set_spacing(6.0);
+        let btn_toggle_theme = push_btn(&mut row2, "Light / Dark");
+        let btn_cycle_grid = push_btn(&mut row2, "Grid Mode");
+        let btn_cycle_quality = push_btn(&mut row2, "Quality Tier");
+        let btn_cycle_text_track = push_btn(&mut row2, "Text Track");
+        let btn_toggle_orb_split = push_btn(&mut row2, "Orb Split");
+        let btn_toggle_culling = push_btn(&mut row2, "AABB Cull");
+        let btn_toggle_error = push_btn(&mut row2, "Error Wire");
+        let btn_test_bounce = push_btn(&mut row2, "Spring Bounce");
+        let btn_nudge_node = push_btn(&mut row2, "Nudge Node (k/N)");
 
         let telemetry_label = Label::new("Graph Studio — initializing...");
         let lbl_telemetry = telemetry_label.id();
@@ -301,8 +263,9 @@ impl EuiApplication for GraphStudioApp {
         let canvas_widget_id = canvas_widget.id();
 
         let mut root = VBox::new();
-        root.set_spacing(6.0);
-        root.push(toolbar);
+        root.set_spacing(5.0);
+        root.push(row1);
+        root.push(row2);
         root.push(telemetry_label);
         root.push(canvas_widget);
 
@@ -323,18 +286,31 @@ impl EuiApplication for GraphStudioApp {
             wire_style: WireStyleTokens::dark(),
             wire_quality: WireQualityConfig::high(),
             grid_style: GridStyleTokens::dark(),
+            text_config: ZoomTextConfig::default(),
+            node_layout: NodeLayoutCache::new(),
+            node_batch: NodePinGpuBatch::default(),
+            interaction: NodePinInteractionState::default(),
+            text_cache: ZoomDecoupledTextCache::new(),
+            touch_kit: TabletWireInteraction::default(),
             wire_cache: WireGeometryCache::new(),
             gpu_target: GraphCanvasGpuTarget::default(),
             canvas_image_id,
             telemetry: GraphFrameTelemetry::default(),
+            visible_labels_count: 0,
             last_frame: Instant::now(),
             elapsed_sec: 0.0,
             viewport_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::new(1280.0, 720.0)),
             btn_page_wire_lab,
             btn_page_theme,
+            btn_page_domain,
+            btn_page_text_zoom,
+            btn_stress_200,
+            btn_stress_1000,
+            btn_stress_5000,
             btn_toggle_theme,
             btn_cycle_grid,
             btn_cycle_quality,
+            btn_cycle_text_track,
             btn_toggle_orb_split,
             btn_toggle_culling,
             btn_toggle_error,
@@ -354,7 +330,6 @@ impl EuiApplication for GraphStudioApp {
     }
 
     fn needs_continuous_redraw(&self) -> bool {
-        // Keep animated pulse orbs and spring bounce-back smooth.
         true
     }
 
@@ -367,7 +342,6 @@ impl EuiApplication for GraphStudioApp {
         self.last_frame = now;
         self.elapsed_sec += dt;
 
-        // Read actual laid-out canvas rect.
         let canvas_id = self.canvas_widget_id;
         if let Ok(bounds) = self.runtime.scene().with_widget_bounded(
             canvas_id,
@@ -379,8 +353,8 @@ impl EuiApplication for GraphStudioApp {
             self.viewport_bounds = bounds;
         } else {
             self.viewport_bounds = Rect::from_min_max(
-                Vec2::new(0.0, 72.0),
-                Vec2::new(size.x.max(120.0), size.y.max(200.0)),
+                Vec2::new(0.0, 108.0),
+                Vec2::new(size.x.max(120.0), size.y.max(240.0)),
             );
         }
 
@@ -390,11 +364,29 @@ impl EuiApplication for GraphStudioApp {
                 continue;
             }
             if action.source == self.btn_page_wire_lab {
-                self.page = StudioPage::WireLab;
+                self.switch_page(StudioPage::WireLab);
                 actions_handled = true;
             } else if action.source == self.btn_page_theme {
-                self.page = StudioPage::ThemeContrast;
-                self.toggle_theme();
+                self.switch_page(StudioPage::ThemeContrast);
+                actions_handled = true;
+            } else if action.source == self.btn_page_domain {
+                let next = match self.page {
+                    StudioPage::MultiDomain(d) => d.next(),
+                    _ => MockDomain::ShaderMaterial,
+                };
+                self.switch_page(StudioPage::MultiDomain(next));
+                actions_handled = true;
+            } else if action.source == self.btn_page_text_zoom {
+                self.switch_page(StudioPage::TextZoomCompare);
+                actions_handled = true;
+            } else if action.source == self.btn_stress_200 {
+                self.switch_page(StudioPage::StressBenchmark(200));
+                actions_handled = true;
+            } else if action.source == self.btn_stress_1000 {
+                self.switch_page(StudioPage::StressBenchmark(1000));
+                actions_handled = true;
+            } else if action.source == self.btn_stress_5000 {
+                self.switch_page(StudioPage::StressBenchmark(5000));
                 actions_handled = true;
             } else if action.source == self.btn_toggle_theme {
                 self.toggle_theme();
@@ -404,6 +396,9 @@ impl EuiApplication for GraphStudioApp {
                 actions_handled = true;
             } else if action.source == self.btn_cycle_quality {
                 self.cycle_quality();
+                actions_handled = true;
+            } else if action.source == self.btn_cycle_text_track {
+                self.cycle_text_track();
                 actions_handled = true;
             } else if action.source == self.btn_toggle_orb_split {
                 self.wire_quality.orb_layer_split = !self.wire_quality.orb_layer_split;
@@ -423,6 +418,12 @@ impl EuiApplication for GraphStudioApp {
             }
         }
 
+        // Smooth automatic zoom oscillation on TextZoomCompare page to verify zero re-shaping.
+        if self.page == StudioPage::TextZoomCompare {
+            self.camera.zoom = 1.05 + 0.65 * (self.elapsed_sec * 1.1).sin();
+            self.wire_cache.notify_zoom_changed(self.camera.zoom);
+        }
+
         self.graph.advance_pulses(dt);
         let vp_size = self.viewport_bounds.size();
         let bounds = self
@@ -430,11 +431,40 @@ impl EuiApplication for GraphStudioApp {
             .compute_pan_bounds(vp_size, self.graph.content_bounds());
         let _ = self.camera.step_bounce_back(dt, vp_size, bounds);
 
-        let pins = self.graph.compute_pin_positions();
+        // 1. Sync cached `zoom = 1.0` node & pin geometry (position-only on drags).
+        self.node_layout.sync_nodes(self.graph.nodes());
         let visible_world = self.camera.visible_world_rect(vp_size, 64.0);
+
+        // 2. Build culled 96B node surfaces + 32B pin instances + LOD slot widgets (`zoom >= 0.45`).
+        let mut null_slots = NullSlotWidgetBuilder;
+        self.node_layout.build_gpu_batch(
+            self.graph.nodes(),
+            self.graph.wires(),
+            self.graph.comments(),
+            &self.camera,
+            visible_world,
+            self.dark_theme,
+            &self.interaction,
+            &mut null_slots,
+            &mut self.node_batch,
+        );
+
+        // 3. Project zoom-decoupled MSDF / ALPHA8 labels with `< 8-9px` smooth fade-out.
+        let labels = self.text_cache.project_visible_labels(
+            self.graph.nodes(),
+            self.graph.comments(),
+            &self.camera,
+            visible_world,
+            self.dark_theme,
+            &self.text_config,
+            now,
+        );
+        self.visible_labels_count = labels.len();
+
+        // 4. Sync adaptive wire geometry cache with incremental `k / N` dirty tracking.
         self.wire_cache.sync(
             self.graph.wires(),
-            &pins,
+            self.node_layout.world_pin_positions(),
             visible_world,
             self.camera.zoom,
             &self.wire_style,
@@ -469,7 +499,6 @@ impl EuiApplication for GraphStudioApp {
             false,
         );
         let wire_theme = self.wire_style.to_uniform(self.elapsed_sec);
-        let (comments, nodes, depths) = self.build_surface_instances();
 
         let draw_data = GraphCanvasDrawData {
             bounds: self.viewport_bounds,
@@ -481,9 +510,10 @@ impl EuiApplication for GraphStudioApp {
             core_wire_segments: self.wire_cache.core_segments(),
             dirty_wire_ranges: self.wire_cache.dirty_core_ranges(),
             orb_wire_segments: self.wire_cache.orb_segments(),
-            comment_surfaces: &comments,
-            node_surfaces: &nodes,
-            node_depths: &depths,
+            comment_surfaces: &self.node_batch.comment_surfaces,
+            node_surfaces: &self.node_batch.node_surfaces,
+            node_depths: &self.node_batch.node_depths,
+            pins: &self.node_batch.pins,
         };
 
         if let Ok(gpu_stats) = self.gpu_target.encode(
@@ -498,7 +528,7 @@ impl EuiApplication for GraphStudioApp {
                 self.wire_cache.stats(),
                 gpu_stats,
                 upload_us,
-                0,
+                self.node_batch.mounted_slot_widgets,
                 60.0,
             );
         }
@@ -531,39 +561,127 @@ mod tests {
         cache.sync(graph.wires(), &pins, visible, 1.0, &dark, &quality, false, now);
         assert_eq!(cache.stats().full_rebuilds, 1);
 
-        // Switching to light theme changes ONLY colors/is_light_theme (same geometry params) -> 0 rebuilds!
         let mut light = WireStyleTokens::light();
         light.base_half_width_px = dark.base_half_width_px;
         cache.sync(graph.wires(), &pins, visible, 1.0, &light, &quality, false, now);
-        assert_eq!(
-            cache.stats().full_rebuilds,
-            1,
-            "theme toggle must not trigger segment buffer rebuild"
-        );
+        assert_eq!(cache.stats().full_rebuilds, 1);
         assert_eq!(cache.stats().dirty_wires, 0);
     }
 
     #[test]
-    fn reroute_insertion_and_incremental_node_nudge() {
-        let mut graph = MockGraph::wire_lab();
-        let mut cache = WireGeometryCache::new();
+    fn multi_domain_mock_scenes_validate_domain_independence() {
+        for domain in [
+            MockDomain::BlueprintFlow,
+            MockDomain::ShaderMaterial,
+            MockDomain::GeometryNodes,
+        ] {
+            let graph = MockGraph::for_domain(domain);
+            let mut layout = NodeLayoutCache::new();
+            layout.sync_nodes(graph.nodes());
+            let mut batch = NodePinGpuBatch::default();
+            let cam = GraphCamera::default();
+            let visible = Rect::from_min_max(Vec2::new(-200.0, -200.0), Vec2::new(1400.0, 900.0));
+            let mut slots = NullSlotWidgetBuilder;
+            layout.build_gpu_batch(
+                graph.nodes(),
+                graph.wires(),
+                graph.comments(),
+                &cam,
+                visible,
+                true,
+                &NodePinInteractionState::default(),
+                &mut slots,
+                &mut batch,
+            );
+            assert!(!batch.node_surfaces.is_empty(), "{domain:?} must emit nodes");
+            assert!(!batch.pins.is_empty(), "{domain:?} must emit 32B pins");
+        }
+    }
+
+    #[test]
+    fn stress_benchmarks_200_1000_5000_wires_telemetry() {
         let style = WireStyleTokens::dark();
         let quality = WireQualityConfig::high();
-        let visible = Rect::from_min_max(Vec2::new(-200.0, -200.0), Vec2::new(1400.0, 900.0));
-        let now = Instant::now();
+        let visible = Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(1440.0, 900.0));
 
-        let pins = graph.compute_pin_positions();
-        cache.sync(graph.wires(), &pins, visible, 1.0, &style, &quality, false, now);
-        let initial_segs = cache.core_segments().len();
+        for &target in &[200usize, 1000, 5000] {
+            let mut graph = MockGraph::stress_benchmark(target);
+            let mut layout = NodeLayoutCache::new();
+            let mut cache = WireGeometryCache::new();
+            let mut batch = NodePinGpuBatch::default();
+            let cam = GraphCamera::default();
+            let mut slots = NullSlotWidgetBuilder;
 
-        // Double-click insert reroute on wire #1
-        graph.on_command(GraphCommand::InsertReroute {
-            wire: graph_canvas::WireKey(1),
-            segment_index: 0,
-            world_pos: Vec2::new(260.0, 90.0),
-        });
-        let pins2 = graph.compute_pin_positions();
-        cache.sync(graph.wires(), &pins2, visible, 1.0, &style, &quality, false, now);
-        assert!(cache.core_segments().len() >= initial_segs);
+            let t0 = Instant::now();
+            layout.sync_nodes(graph.nodes());
+            cache.sync(
+                graph.wires(),
+                layout.world_pin_positions(),
+                visible,
+                cam.zoom,
+                &style,
+                &quality,
+                false,
+                t0,
+            );
+            layout.build_gpu_batch(
+                graph.nodes(),
+                graph.wires(),
+                graph.comments(),
+                &cam,
+                visible,
+                true,
+                &NodePinInteractionState::default(),
+                &mut slots,
+                &mut batch,
+            );
+            let full_us = t0.elapsed().as_secs_f64() * 1_000_000.0;
+            let full_stats = cache.stats();
+
+            // Simulate dragging 1 node and verify incremental `k / N` dirty upload!
+            let moved_pos = graph.nodes[0].position + Vec2::new(4.0, 3.0);
+            graph.on_command(GraphCommand::MoveNodes(vec![(graph.nodes[0].key, moved_pos)]));
+            let t1 = Instant::now();
+            layout.sync_nodes(graph.nodes());
+            cache.sync(
+                graph.wires(),
+                layout.world_pin_positions(),
+                visible,
+                cam.zoom,
+                &style,
+                &quality,
+                false,
+                t1,
+            );
+            let inc_us = t1.elapsed().as_secs_f64() * 1_000_000.0;
+            let inc_stats = cache.stats();
+
+            eprintln!(
+                "[STRESS {target}w] full_sync={full_us:.0}µs segs={} orb_segs={} visible_w={}/{} culled_w={} visible_n={}/{} pins={} overdraw={:.3}x | drag_1_node: dirty={}/{target} inc_sync={inc_us:.0}µs",
+                full_stats.core_segments,
+                full_stats.orb_segments,
+                full_stats.visible_wires,
+                full_stats.total_wires,
+                full_stats.culled_wires,
+                batch.visible_nodes,
+                graph.nodes.len(),
+                batch.pins.len(),
+                full_stats.estimated_overdraw,
+                inc_stats.dirty_wires,
+            );
+
+            assert_eq!(full_stats.total_wires, target);
+            assert!(
+                inc_stats.dirty_wires <= 6,
+                "dragging 1 node must touch only connected k wires, got {}/{}",
+                inc_stats.dirty_wires,
+                target
+            );
+            assert_eq!(layout.position_only_updates(), 1);
+            assert!(
+                full_stats.orb_segments < full_stats.core_segments,
+                "decoupled orb layer must be strictly smaller than core segments"
+            );
+        }
     }
 }

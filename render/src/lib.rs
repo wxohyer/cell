@@ -30,8 +30,9 @@ pub use input::{
     InputConfigError, InputContext, InputFrame, InputManager, UiInputFrame,
 };
 pub use ui::graph::{
-    GRAPH_GRID_WGSL_SOURCE, GRAPH_WIRE_WGSL_SOURCE, GraphCanvasDrawData, GraphCanvasGpuTarget,
-    GraphGpuFrameStats, GraphGridPipeline, GraphWirePipeline, WireUploadStats,
+    GRAPH_GRID_WGSL_SOURCE, GRAPH_PIN_WGSL_SOURCE, GRAPH_WIRE_WGSL_SOURCE, GraphCanvasDrawData,
+    GraphCanvasGpuTarget, GraphGpuFrameStats, GraphGridPipeline, GraphPinPipeline,
+    GraphWirePipeline, WireUploadStats,
 };
 pub use ui::grid::{UiGridPattern, UiGridRenderer, UiGridState, UiGridStyle, UiGridTarget};
 pub use ui::mesh_renderer::{EarlyZStats, UiDebugMode, UiMeshRenderer, UiRenderStats};

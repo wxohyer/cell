@@ -8,8 +8,11 @@
 pub mod camera;
 pub mod delegate;
 pub mod model;
+pub mod node_layout;
 pub mod telemetry;
+pub mod text;
 pub mod tokens;
+pub mod touch;
 pub mod wire_cache;
 
 pub use camera::{
@@ -25,8 +28,22 @@ pub use model::{
     GraphPinView, GraphViewModel, GraphWireView, NodeKey, PinDirection, PinKey, PinShape,
     RerouteAnchor, RerouteKey, WireKey, WireKind,
 };
+pub use node_layout::{
+    CachedNodeGeometry, CachedPinLocal, DEFAULT_NODE_HEADER_HEIGHT, DEFAULT_PIN_RADIUS_WORLD,
+    DEFAULT_PIN_ROW_GAP, LOD_WIDGET_MIN_ZOOM, NodeLayoutCache, NodePinGpuBatch,
+    NodePinInteractionState,
+};
 pub use telemetry::GraphFrameTelemetry;
+pub use text::{
+    GraphLabelKind, ProjectedGraphLabel, ShapedLabelRun, TEXT_FADE_FULL_PX, TEXT_FADE_MIN_PX,
+    TEXT_SETTLE_REBAKE_MS, ZoomDecoupledTextCache, ZoomTextConfig, ZoomTextTrackMode,
+    format_tabular_numeric,
+};
 pub use tokens::{GridPattern, GridStyleTokens, WireQualityConfig, WireStyleTokens};
+pub use touch::{
+    DEFAULT_MAGNETIC_SNAP_RADIUS_PX, DEFAULT_RETICLE_OFFSET_PX, FloatingPinBubble,
+    PortPickerCandidate, PortPickerPopup, TabletTouchConfig, TabletWireInteraction,
+};
 pub use wire_cache::{
     WireCacheStats, WireGeometryCache, WireHit, WireRebuildTrigger, wire_span_control_points,
 };

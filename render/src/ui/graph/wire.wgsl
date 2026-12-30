@@ -97,6 +97,11 @@ fn build_vs_out(vid: u32, iid: u32, is_core_pass: bool) -> VsOut {
     );
     let corner = quad[vid];
     let seg = segments[iid];
+    if (seg.taper_and_alpha.y <= 0.0001) {
+        var culled: VsOut;
+        culled.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+        return culled;
+    }
     let dims = max(camera.viewport.xy, vec2<f32>(1.0, 1.0));
     let zoom = max(camera.viewport.w, 1e-4);
 

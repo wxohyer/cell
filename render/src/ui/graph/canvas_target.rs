@@ -10,12 +10,13 @@ use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable, cast_slice};
 use cell_graphics::{
-    GraphCameraUniform, GridUniform, SurfaceInstance, WireSegInstance, WireThemeUniform,
-    paint_image::ExternalImageId,
+    GraphCameraUniform, GraphPinInstance, GridUniform, SurfaceInstance, WireSegInstance,
+    WireThemeUniform, paint_image::ExternalImageId,
 };
 use math::Rect;
 
 use super::grid_pipeline::GraphGridPipeline;
+use super::pin_pipeline::GraphPinPipeline;
 use super::wire_pipeline::{GraphWirePipeline, WireUploadStats};
 use crate::core::context::RenderContext;
 use crate::ui::external_image::{ExternalImageEncoding, ExternalImageRegistry};
@@ -268,6 +269,7 @@ pub struct GraphCanvasDrawData<'a> {
     pub comment_surfaces: &'a [SurfaceInstance],
     pub node_surfaces: &'a [SurfaceInstance],
     pub node_depths: &'a [f32],
+    pub pins: &'a [GraphPinInstance],
 }
 
 /// Self-contained offscreen GPU target for rendering a `graph_canvas` viewport to an [`ExternalImageId`].
@@ -280,6 +282,7 @@ pub struct GraphCanvasGpuTarget {
     depth_view: Option<wgpu::TextureView>,
     grid: Option<GraphGridPipeline>,
     wires: Option<GraphWirePipeline>,
+    pins: Option<GraphPinPipeline>,
     surfaces: Option<SurfacePipeline>,
     node_depth_prepass: Option<NodeDepthPrepass>,
     surface_scratch: Vec<SurfaceInstance>,
@@ -299,6 +302,7 @@ impl GraphCanvasGpuTarget {
         }
         self.grid = Some(GraphGridPipeline::new(device, format));
         self.wires = Some(GraphWirePipeline::new(device, format));
+        self.pins = Some(GraphPinPipeline::new(device, format));
         self.surfaces = Some(SurfacePipeline::new(device, format));
         self.node_depth_prepass = Some(NodeDepthPrepass::new(device, format));
         self.depth_texture = None;
@@ -440,6 +444,10 @@ impl GraphCanvasGpuTarget {
             self.surface_clips_scratch.push(None);
         }
 
+        let pin_pipe = self.pins.as_mut().unwrap();
+        pin_pipe.write_camera(queue, &camera);
+        let pin_upload_bytes = pin_pipe.upload_pins(&device, queue, data.pins);
+
         let surfaces = self.surfaces.as_mut().unwrap();
         surfaces.write_globals(queue, [size.x, size.y], scale, data.time_sec, [0.0, 0.0], false);
         let surface_upload_bytes = surfaces.upload_instances(
@@ -448,7 +456,8 @@ impl GraphCanvasGpuTarget {
             &self.surface_scratch,
             &self.surface_clips_scratch,
             &self.surface_depths_scratch,
-        ) + prepass_bytes;
+        ) + prepass_bytes
+            + pin_upload_bytes;
 
         let depth_view = self.depth_view.as_ref().unwrap();
         let mut draw_calls = 0u32;
@@ -498,6 +507,9 @@ impl GraphCanvasGpuTarget {
                 surfaces.draw_range_with_depth(&mut pass, start..(start + node_count as u32));
                 draw_calls += 1;
             }
+
+            // 6. Pins & reroute dots via 32B GraphPinInstance single-batch SDF pass.
+            draw_calls += pin_pipe.draw_depth(&mut pass);
         }
 
         Ok(GraphGpuFrameStats {
@@ -507,7 +519,7 @@ impl GraphCanvasGpuTarget {
             node_depth_prepass_count: prepass.count,
             comment_surface_count: comment_count as u32,
             node_surface_count: node_count as u32,
-            pin_count: 0,
+            pin_count: data.pins.len() as u32,
         })
     }
 }
@@ -517,6 +529,7 @@ impl GraphCanvasGpuTarget {
 mod tests {
     use super::*;
     use crate::ui::graph::grid_pipeline::GRAPH_GRID_WGSL_SOURCE;
+    use crate::ui::graph::pin_pipeline::GRAPH_PIN_WGSL_SOURCE;
     use crate::ui::graph::wire_pipeline::GRAPH_WIRE_WGSL_SOURCE;
 
     fn validate_wgsl(name: &str, src: &str) {
@@ -535,6 +548,7 @@ mod tests {
     fn graph_wgsl_shaders_pass_naga_validation() {
         validate_wgsl("wire.wgsl", GRAPH_WIRE_WGSL_SOURCE);
         validate_wgsl("grid.wgsl", GRAPH_GRID_WGSL_SOURCE);
+        validate_wgsl("pin.wgsl", GRAPH_PIN_WGSL_SOURCE);
         validate_wgsl("node_depth_prepass.wgsl", NODE_DEPTH_PREPASS_WGSL);
     }
 }

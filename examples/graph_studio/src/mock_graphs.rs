@@ -1,4 +1,7 @@
 //! Domain-agnostic mock graph scenarios for `graph_studio` (zero blueprint/db/vm deps).
+//!
+//! Covers three distinct domains (Blueprint Flow, Shader Material Graph, Geometry Nodes)
+//! plus scalable stress-test graphs (`200` / `1000` / `5000` wires).
 
 use std::collections::HashMap;
 
@@ -8,6 +11,32 @@ use graph_canvas::{
     PinKey, PinShape, RerouteAnchor, RerouteKey, WireKey, WireKind,
 };
 use math::{Color32, Rect, Vec2};
+
+/// Mock domain presets proving `graph_canvas` is 100% domain-agnostic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MockDomain {
+    BlueprintFlow,
+    ShaderMaterial,
+    GeometryNodes,
+}
+
+impl MockDomain {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::BlueprintFlow => "Blueprint Flow",
+            Self::ShaderMaterial => "Shader Material",
+            Self::GeometryNodes => "Geometry Nodes",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::BlueprintFlow => Self::ShaderMaterial,
+            Self::ShaderMaterial => Self::GeometryNodes,
+            Self::GeometryNodes => Self::BlueprintFlow,
+        }
+    }
+}
 
 /// In-memory domain-agnostic mock graph implementing both [`GraphViewModel`] and [`GraphHostDelegate`].
 pub struct MockGraph {
@@ -22,20 +51,57 @@ pub struct MockGraph {
     next_wire_id: u64,
 }
 
+fn make_pin(
+    id: u64,
+    node: u64,
+    dir: PinDirection,
+    label: &str,
+    tag: &str,
+    color: Color32,
+    shape: PinShape,
+    connected: bool,
+    has_inline_slot: bool,
+) -> GraphPinView {
+    GraphPinView {
+        key: PinKey(id),
+        node: NodeKey(node),
+        direction: dir,
+        label: label.into(),
+        type_tag: tag.into(),
+        color,
+        shape,
+        connected,
+        has_inline_slot,
+        local_offset: None,
+    }
+}
+
 impl MockGraph {
-    pub fn wire_lab() -> Self {
-        let mut g = Self {
-            id: GraphId(1),
+    fn empty(id: u64) -> Self {
+        Self {
+            id: GraphId(id),
             revision: 1,
             nodes: Vec::new(),
             wires: Vec::new(),
             comments: Vec::new(),
             diagnostics: Vec::new(),
             command_log: Vec::new(),
-            next_reroute_id: 1000,
-            next_wire_id: 500,
-        };
+            next_reroute_id: 100_000,
+            next_wire_id: 100_000,
+        }
+    }
 
+    pub fn for_domain(domain: MockDomain) -> Self {
+        match domain {
+            MockDomain::BlueprintFlow => Self::wire_lab(),
+            MockDomain::ShaderMaterial => Self::shader_material_scene(),
+            MockDomain::GeometryNodes => Self::geometry_nodes_scene(),
+        }
+    }
+
+    /// Domain 1: Blueprint-style Exec + Data + Reroute + Error diagnostic channel.
+    pub fn wire_lab() -> Self {
+        let mut g = Self::empty(1);
         g.comments.push(GraphCommentView {
             key: NodeKey(900),
             title: "Wire Lab · OBB sdSegment + Early-Z + Teardrop Orb".into(),
@@ -44,22 +110,6 @@ impl MockGraph {
             selected: false,
         });
 
-        let make_pin = |id: u64, node: u64, dir: PinDirection, label: &str, tag: &str, color: Color32, shape: PinShape| {
-            GraphPinView {
-                key: PinKey(id),
-                node: NodeKey(node),
-                direction: dir,
-                label: label.into(),
-                type_tag: tag.into(),
-                color,
-                shape,
-                connected: true,
-                has_inline_slot: false,
-                local_offset: None,
-            }
-        };
-
-        // Node 1: Event Source
         g.nodes.push(GraphNodeView {
             key: NodeKey(1),
             title: "On Tick".into(),
@@ -75,13 +125,12 @@ impl MockGraph {
             is_reroute: false,
             inputs: vec![],
             outputs: vec![
-                make_pin(11, 1, PinDirection::Output, "Exec", "exec", Color32::from_rgb(238, 244, 255), PinShape::ExecArrow),
-                make_pin(12, 1, PinDirection::Output, "DeltaSec", "float", Color32::from_rgb(76, 209, 132), PinShape::Circle),
-                make_pin(13, 1, PinDirection::Output, "Position", "vec3", Color32::from_rgb(245, 194, 66), PinShape::Diamond),
+                make_pin(11, 1, PinDirection::Output, "Exec", "exec", Color32::from_rgb(238, 244, 255), PinShape::ExecArrow, true, false),
+                make_pin(12, 1, PinDirection::Output, "DeltaSec", "float", Color32::from_rgb(76, 209, 132), PinShape::Circle, true, false),
+                make_pin(13, 1, PinDirection::Output, "Position", "vec3", Color32::from_rgb(245, 194, 66), PinShape::Diamond, true, false),
             ],
         });
 
-        // Node 2: Curve Solver
         g.nodes.push(GraphNodeView {
             key: NodeKey(2),
             title: "De Casteljau Solver".into(),
@@ -96,18 +145,17 @@ impl MockGraph {
             has_error: false,
             is_reroute: false,
             inputs: vec![
-                make_pin(21, 2, PinDirection::Input, "Exec", "exec", Color32::from_rgb(238, 244, 255), PinShape::ExecArrow),
-                make_pin(22, 2, PinDirection::Input, "Delta", "float", Color32::from_rgb(76, 209, 132), PinShape::Circle),
-                make_pin(23, 2, PinDirection::Input, "Origin", "vec3", Color32::from_rgb(245, 194, 66), PinShape::Diamond),
+                make_pin(21, 2, PinDirection::Input, "Exec", "exec", Color32::from_rgb(238, 244, 255), PinShape::ExecArrow, true, false),
+                make_pin(22, 2, PinDirection::Input, "Delta 0.016", "float", Color32::from_rgb(76, 209, 132), PinShape::Circle, true, true),
+                make_pin(23, 2, PinDirection::Input, "Origin", "vec3", Color32::from_rgb(245, 194, 66), PinShape::Diamond, true, false),
             ],
             outputs: vec![
-                make_pin(24, 2, PinDirection::Output, "Next", "exec", Color32::from_rgb(238, 244, 255), PinShape::ExecArrow),
-                make_pin(25, 2, PinDirection::Output, "Samples", "stream", Color32::from_rgb(92, 184, 255), PinShape::Square),
-                make_pin(26, 2, PinDirection::Output, "Fault", "error", Color32::from_rgb(246, 68, 76), PinShape::Circle),
+                make_pin(24, 2, PinDirection::Output, "Next", "exec", Color32::from_rgb(238, 244, 255), PinShape::ExecArrow, true, false),
+                make_pin(25, 2, PinDirection::Output, "Samples", "stream", Color32::from_rgb(92, 184, 255), PinShape::Square, true, false),
+                make_pin(26, 2, PinDirection::Output, "Fault", "error", Color32::from_rgb(246, 68, 76), PinShape::Circle, true, false),
             ],
         });
 
-        // Node 3: Sink Output
         g.nodes.push(GraphNodeView {
             key: NodeKey(3),
             title: "Render Output".into(),
@@ -122,14 +170,13 @@ impl MockGraph {
             has_error: false,
             is_reroute: false,
             inputs: vec![
-                make_pin(31, 3, PinDirection::Input, "Exec", "exec", Color32::from_rgb(238, 244, 255), PinShape::ExecArrow),
-                make_pin(32, 3, PinDirection::Input, "Stream", "stream", Color32::from_rgb(92, 184, 255), PinShape::Square),
-                make_pin(33, 3, PinDirection::Input, "Diagnostic", "error", Color32::from_rgb(246, 68, 76), PinShape::Circle),
+                make_pin(31, 3, PinDirection::Input, "Exec", "exec", Color32::from_rgb(238, 244, 255), PinShape::ExecArrow, true, false),
+                make_pin(32, 3, PinDirection::Input, "Stream", "stream", Color32::from_rgb(92, 184, 255), PinShape::Square, true, false),
+                make_pin(33, 3, PinDirection::Input, "Diagnostic", "error", Color32::from_rgb(246, 68, 76), PinShape::Circle, true, false),
             ],
             outputs: vec![],
         });
 
-        // Node 4: Lower Branch (demonstrates Reroute & feedback curves)
         g.nodes.push(GraphNodeView {
             key: NodeKey(4),
             title: "Spring Monitor".into(),
@@ -143,12 +190,28 @@ impl MockGraph {
             dimmed: false,
             has_error: false,
             is_reroute: false,
-            inputs: vec![
-                make_pin(41, 4, PinDirection::Input, "Delta", "float", Color32::from_rgb(76, 209, 132), PinShape::Circle),
-            ],
-            outputs: vec![
-                make_pin(42, 4, PinDirection::Output, "Velocity", "vec3", Color32::from_rgb(245, 194, 66), PinShape::Diamond),
-            ],
+            inputs: vec![make_pin(
+                41,
+                4,
+                PinDirection::Input,
+                "Delta",
+                "float",
+                Color32::from_rgb(76, 209, 132),
+                PinShape::Circle,
+                true,
+                true,
+            )],
+            outputs: vec![make_pin(
+                42,
+                4,
+                PinDirection::Output,
+                "Velocity",
+                "vec3",
+                Color32::from_rgb(245, 194, 66),
+                PinShape::Diamond,
+                false,
+                false,
+            )],
         });
 
         g.wires = vec![
@@ -271,15 +334,484 @@ impl MockGraph {
         g
     }
 
+    /// Domain 2: PBR Shader Material Graph (TextureCoord -> Noise -> ColorRamp / NormalMap -> Principled BSDF -> Surface).
+    pub fn shader_material_scene() -> Self {
+        let mut g = Self::empty(2);
+        let col_vec = Color32::from_rgb(122, 118, 242);
+        let col_rgba = Color32::from_rgb(232, 198, 66);
+        let col_float = Color32::from_rgb(168, 176, 190);
+        let col_bsdf = Color32::from_rgb(84, 206, 122);
+
+        g.comments.push(GraphCommentView {
+            key: NodeKey(901),
+            title: "PBR Procedural Wood Shader · Shader Graph Domain".into(),
+            rect: Rect::from_min_max(Vec2::new(-30.0, -40.0), Vec2::new(980.0, 420.0)),
+            tint: Color32::from_rgba_unmultiplied(198, 124, 52, 42),
+            selected: false,
+        });
+
+        g.nodes.push(GraphNodeView {
+            key: NodeKey(101),
+            title: "Texture Coordinate".into(),
+            subtitle: Some("Object UV".into()),
+            category: "Input".into(),
+            position: Vec2::new(10.0, 80.0),
+            size: Vec2::new(185.0, 120.0),
+            header_color: Color32::from_rgb(186, 72, 92),
+            body_color: None,
+            selected: false,
+            dimmed: false,
+            has_error: false,
+            is_reroute: false,
+            inputs: vec![],
+            outputs: vec![
+                make_pin(1011, 101, PinDirection::Output, "UV", "vec3", col_vec, PinShape::Circle, true, false),
+                make_pin(1012, 101, PinDirection::Output, "Normal", "vec3", col_vec, PinShape::Circle, false, false),
+            ],
+        });
+
+        g.nodes.push(GraphNodeView {
+            key: NodeKey(102),
+            title: "Noise Texture 3D".into(),
+            subtitle: Some("fBm Octave".into()),
+            category: "Texture".into(),
+            position: Vec2::new(260.0, 50.0),
+            size: Vec2::new(200.0, 155.0),
+            header_color: Color32::from_rgb(206, 128, 48),
+            body_color: None,
+            selected: true,
+            dimmed: false,
+            has_error: false,
+            is_reroute: false,
+            inputs: vec![
+                make_pin(1021, 102, PinDirection::Input, "Vector", "vec3", col_vec, PinShape::Circle, true, false),
+                make_pin(1022, 102, PinDirection::Input, "Scale 8.50", "float", col_float, PinShape::Circle, false, true),
+                make_pin(1023, 102, PinDirection::Input, "Roughness 0.55", "float", col_float, PinShape::Circle, false, true),
+            ],
+            outputs: vec![
+                make_pin(1024, 102, PinDirection::Output, "Fac", "float", col_float, PinShape::Circle, true, false),
+                make_pin(1025, 102, PinDirection::Output, "Color", "rgba", col_rgba, PinShape::Circle, true, false),
+            ],
+        });
+
+        g.nodes.push(GraphNodeView {
+            key: NodeKey(103),
+            title: "Principled BSDF".into(),
+            subtitle: Some("GGX Metallic".into()),
+            category: "Shader".into(),
+            position: Vec2::new(540.0, 40.0),
+            size: Vec2::new(210.0, 185.0),
+            header_color: Color32::from_rgb(54, 162, 104),
+            body_color: None,
+            selected: false,
+            dimmed: false,
+            has_error: false,
+            is_reroute: false,
+            inputs: vec![
+                make_pin(1031, 103, PinDirection::Input, "Base Color", "rgba", col_rgba, PinShape::Circle, true, false),
+                make_pin(1032, 103, PinDirection::Input, "Roughness", "float", col_float, PinShape::Circle, true, true),
+                make_pin(1033, 103, PinDirection::Input, "Coat 0.20", "float", col_float, PinShape::Circle, false, true),
+            ],
+            outputs: vec![make_pin(
+                1034,
+                103,
+                PinDirection::Output,
+                "BSDF",
+                "shader",
+                col_bsdf,
+                PinShape::Square,
+                true,
+                false,
+            )],
+        });
+
+        g.nodes.push(GraphNodeView {
+            key: NodeKey(104),
+            title: "Material Output".into(),
+            subtitle: Some("Surface Target".into()),
+            category: "Output".into(),
+            position: Vec2::new(800.0, 90.0),
+            size: Vec2::new(160.0, 110.0),
+            header_color: Color32::from_rgb(138, 62, 68),
+            body_color: None,
+            selected: false,
+            dimmed: false,
+            has_error: false,
+            is_reroute: false,
+            inputs: vec![make_pin(
+                1041,
+                104,
+                PinDirection::Input,
+                "Surface",
+                "shader",
+                col_bsdf,
+                PinShape::Square,
+                true,
+                false,
+            )],
+            outputs: vec![],
+        });
+
+        g.wires = vec![
+            GraphWireView {
+                key: WireKey(101),
+                from_pin: PinKey(1011),
+                to_pin: PinKey(1021),
+                from_node: NodeKey(101),
+                to_node: NodeKey(102),
+                kind: WireKind::Data,
+                color: col_vec,
+                selected: false,
+                hovered: false,
+                has_error: false,
+                dimmed: false,
+                pulse_u: Some(0.3),
+                reroutes: vec![],
+            },
+            GraphWireView {
+                key: WireKey(102),
+                from_pin: PinKey(1025),
+                to_pin: PinKey(1031),
+                from_node: NodeKey(102),
+                to_node: NodeKey(103),
+                kind: WireKind::Data,
+                color: col_rgba,
+                selected: true,
+                hovered: false,
+                has_error: false,
+                dimmed: false,
+                pulse_u: Some(0.7),
+                reroutes: vec![],
+            },
+            GraphWireView {
+                key: WireKey(103),
+                from_pin: PinKey(1024),
+                to_pin: PinKey(1032),
+                from_node: NodeKey(102),
+                to_node: NodeKey(103),
+                kind: WireKind::Data,
+                color: col_float,
+                selected: false,
+                hovered: false,
+                has_error: false,
+                dimmed: false,
+                pulse_u: None,
+                reroutes: vec![],
+            },
+            GraphWireView {
+                key: WireKey(104),
+                from_pin: PinKey(1034),
+                to_pin: PinKey(1041),
+                from_node: NodeKey(103),
+                to_node: NodeKey(104),
+                kind: WireKind::Exec,
+                color: col_bsdf,
+                selected: false,
+                hovered: false,
+                has_error: false,
+                dimmed: false,
+                pulse_u: Some(0.5),
+                reroutes: vec![],
+            },
+        ];
+
+        g
+    }
+
+    /// Domain 3: Procedural Geometry Nodes (Grid -> Distribute Points -> Instance on Points -> Group Output).
+    pub fn geometry_nodes_scene() -> Self {
+        let mut g = Self::empty(3);
+        let col_geo = Color32::from_rgb(56, 212, 168);
+        let col_field = Color32::from_rgb(138, 178, 255);
+        let col_inst = Color32::from_rgb(228, 140, 92);
+
+        g.comments.push(GraphCommentView {
+            key: NodeKey(902),
+            title: "Procedural Scatter Pipeline · Geometry Nodes Domain".into(),
+            rect: Rect::from_min_max(Vec2::new(-30.0, -40.0), Vec2::new(980.0, 420.0)),
+            tint: Color32::from_rgba_unmultiplied(46, 178, 148, 42),
+            selected: false,
+        });
+
+        g.nodes.push(GraphNodeView {
+            key: NodeKey(201),
+            title: "Grid Mesh".into(),
+            subtitle: Some("256×256 Quad".into()),
+            category: "Mesh".into(),
+            position: Vec2::new(10.0, 60.0),
+            size: Vec2::new(180.0, 125.0),
+            header_color: Color32::from_rgb(44, 168, 134),
+            body_color: None,
+            selected: false,
+            dimmed: false,
+            has_error: false,
+            is_reroute: false,
+            inputs: vec![
+                make_pin(2011, 201, PinDirection::Input, "Size X 10.0", "float", col_field, PinShape::Diamond, false, true),
+            ],
+            outputs: vec![make_pin(
+                2012,
+                201,
+                PinDirection::Output,
+                "Mesh",
+                "geometry",
+                col_geo,
+                PinShape::Square,
+                true,
+                false,
+            )],
+        });
+
+        g.nodes.push(GraphNodeView {
+            key: NodeKey(202),
+            title: "Distribute Points".into(),
+            subtitle: Some("Poisson Disk".into()),
+            category: "Point".into(),
+            position: Vec2::new(260.0, 40.0),
+            size: Vec2::new(205.0, 150.0),
+            header_color: Color32::from_rgb(66, 132, 212),
+            body_color: None,
+            selected: true,
+            dimmed: false,
+            has_error: false,
+            is_reroute: false,
+            inputs: vec![
+                make_pin(2021, 202, PinDirection::Input, "Mesh", "geometry", col_geo, PinShape::Square, true, false),
+                make_pin(2022, 202, PinDirection::Input, "Density 12.0", "float", col_field, PinShape::Diamond, false, true),
+            ],
+            outputs: vec![
+                make_pin(2023, 202, PinDirection::Output, "Points", "geometry", col_geo, PinShape::Square, true, false),
+                make_pin(2024, 202, PinDirection::Output, "Rotation", "field_vec3", col_field, PinShape::Diamond, true, false),
+            ],
+        });
+
+        g.nodes.push(GraphNodeView {
+            key: NodeKey(203),
+            title: "Instance on Points".into(),
+            subtitle: Some("GPU Instancing".into()),
+            category: "Instances".into(),
+            position: Vec2::new(540.0, 60.0),
+            size: Vec2::new(210.0, 165.0),
+            header_color: Color32::from_rgb(198, 114, 58),
+            body_color: None,
+            selected: false,
+            dimmed: false,
+            has_error: false,
+            is_reroute: false,
+            inputs: vec![
+                make_pin(2031, 203, PinDirection::Input, "Points", "geometry", col_geo, PinShape::Square, true, false),
+                make_pin(2032, 203, PinDirection::Input, "Rotation", "field_vec3", col_field, PinShape::Diamond, true, false),
+            ],
+            outputs: vec![make_pin(
+                2033,
+                203,
+                PinDirection::Output,
+                "Instances",
+                "instances",
+                col_inst,
+                PinShape::Square,
+                true,
+                false,
+            )],
+        });
+
+        g.nodes.push(GraphNodeView {
+            key: NodeKey(204),
+            title: "Group Output".into(),
+            subtitle: Some("Scene Mesh".into()),
+            category: "Output".into(),
+            position: Vec2::new(810.0, 90.0),
+            size: Vec2::new(155.0, 110.0),
+            header_color: Color32::from_rgb(112, 82, 198),
+            body_color: None,
+            selected: false,
+            dimmed: false,
+            has_error: false,
+            is_reroute: false,
+            inputs: vec![make_pin(
+                2041,
+                204,
+                PinDirection::Input,
+                "Geometry",
+                "instances",
+                col_inst,
+                PinShape::Square,
+                true,
+                false,
+            )],
+            outputs: vec![],
+        });
+
+        g.wires = vec![
+            GraphWireView {
+                key: WireKey(201),
+                from_pin: PinKey(2012),
+                to_pin: PinKey(2021),
+                from_node: NodeKey(201),
+                to_node: NodeKey(202),
+                kind: WireKind::Exec,
+                color: col_geo,
+                selected: false,
+                hovered: false,
+                has_error: false,
+                dimmed: false,
+                pulse_u: Some(0.2),
+                reroutes: vec![],
+            },
+            GraphWireView {
+                key: WireKey(202),
+                from_pin: PinKey(2023),
+                to_pin: PinKey(2031),
+                from_node: NodeKey(202),
+                to_node: NodeKey(203),
+                kind: WireKind::Exec,
+                color: col_geo,
+                selected: true,
+                hovered: false,
+                has_error: false,
+                dimmed: false,
+                pulse_u: Some(0.65),
+                reroutes: vec![],
+            },
+            GraphWireView {
+                key: WireKey(203),
+                from_pin: PinKey(2024),
+                to_pin: PinKey(2032),
+                from_node: NodeKey(202),
+                to_node: NodeKey(203),
+                kind: WireKind::Field,
+                color: col_field,
+                selected: false,
+                hovered: false,
+                has_error: false,
+                dimmed: false,
+                pulse_u: None,
+                reroutes: vec![],
+            },
+            GraphWireView {
+                key: WireKey(204),
+                from_pin: PinKey(2033),
+                to_pin: PinKey(2041),
+                from_node: NodeKey(203),
+                to_node: NodeKey(204),
+                kind: WireKind::Exec,
+                color: col_inst,
+                selected: false,
+                hovered: false,
+                has_error: false,
+                dimmed: false,
+                pulse_u: Some(0.85),
+                reroutes: vec![],
+            },
+        ];
+
+        g
+    }
+
+    /// Generates a deterministic layered stress-test graph with exact `target_wires` wires
+    /// (`200`, `1000`, or `5000`) to benchmark Draw Calls, Segments, Culling, Overdraw, and `k/N` uploads.
+    pub fn stress_benchmark(target_wires: usize) -> Self {
+        let mut g = Self::empty(10_000 + target_wires as u64);
+        let target_wires = target_wires.max(10);
+        // ~2.5 wires per node -> 80 / 400 / 2000 nodes arranged in a clean spatial lattice.
+        let node_count = ((target_wires as f32 / 2.5).ceil() as usize).max(12);
+        let cols = ((node_count as f32).sqrt().ceil() as usize).max(4);
+        let palette = [
+            Color32::from_rgb(92, 184, 255),
+            Color32::from_rgb(76, 209, 132),
+            Color32::from_rgb(245, 194, 66),
+            Color32::from_rgb(218, 122, 246),
+            Color32::from_rgb(238, 244, 255),
+        ];
+
+        for i in 0..node_count {
+            let col = i % cols;
+            let row = i / cols;
+            let n_id = (i + 1) as u64;
+            let base_pin = n_id * 10;
+            let color = palette[i % palette.len()];
+            g.nodes.push(GraphNodeView {
+                key: NodeKey(n_id),
+                title: format!("Node #{n_id}"),
+                subtitle: None,
+                category: "Stress".into(),
+                position: Vec2::new(col as f32 * 290.0, row as f32 * 155.0),
+                size: Vec2::new(180.0, 115.0),
+                header_color: color,
+                body_color: None,
+                selected: i == 0,
+                dimmed: false,
+                has_error: i % 97 == 13,
+                is_reroute: false,
+                inputs: vec![
+                    make_pin(base_pin + 1, n_id, PinDirection::Input, "In A", "data", color, PinShape::Circle, true, false),
+                    make_pin(base_pin + 2, n_id, PinDirection::Input, "In B", "float", palette[(i + 1) % palette.len()], PinShape::Diamond, true, true),
+                ],
+                outputs: vec![
+                    make_pin(base_pin + 3, n_id, PinDirection::Output, "Out A", "data", color, PinShape::Circle, true, false),
+                    make_pin(base_pin + 4, n_id, PinDirection::Output, "Out B", "float", palette[(i + 1) % palette.len()], PinShape::Diamond, true, false),
+                ],
+            });
+        }
+
+        let mut w_id = 1u64;
+        for i in 0..node_count {
+            if g.wires.len() >= target_wires {
+                break;
+            }
+            let from_n = (i + 1) as u64;
+            let targets = [i + 1, i + cols, i + cols + 1];
+            for (slot, &t_idx) in targets.iter().enumerate() {
+                if g.wires.len() >= target_wires || t_idx >= node_count {
+                    break;
+                }
+                let to_n = (t_idx + 1) as u64;
+                let out_pin = from_n * 10 + if slot % 2 == 0 { 3 } else { 4 };
+                let in_pin = to_n * 10 + if slot % 2 == 0 { 1 } else { 2 };
+                let color = palette[(i + slot) % palette.len()];
+                g.wires.push(GraphWireView {
+                    key: WireKey(w_id),
+                    from_pin: PinKey(out_pin),
+                    to_pin: PinKey(in_pin),
+                    from_node: NodeKey(from_n),
+                    to_node: NodeKey(to_n),
+                    kind: if slot == 0 && i % 5 == 0 {
+                        WireKind::Exec
+                    } else {
+                        WireKind::Data
+                    },
+                    color,
+                    selected: w_id == 1,
+                    hovered: false,
+                    has_error: w_id % 120 == 7,
+                    dimmed: false,
+                    // ~5% of wires carry live pulse orbs to exercise decoupled orb wide-quads.
+                    pulse_u: if w_id % 20 == 0 {
+                        Some(((w_id * 37) % 100) as f32 / 100.0)
+                    } else {
+                        None
+                    },
+                    reroutes: Vec::new(),
+                });
+                w_id += 1;
+            }
+        }
+
+        g
+    }
+
     /// Computes canonical world-space pin positions for all nodes (at `zoom = 1.0`).
     pub fn compute_pin_positions(&self) -> HashMap<PinKey, Vec2> {
-        let mut map = HashMap::new();
+        let mut map = HashMap::with_capacity(self.nodes.len() * 4);
         for node in &self.nodes {
             let header_h = 34.0;
             let row_gap = 26.0;
             for (idx, pin) in node.inputs.iter().enumerate() {
                 let pos = pin.local_offset.map(|o| node.position + o).unwrap_or_else(|| {
-                    Vec2::new(node.position.x + 8.0, node.position.y + header_h + 18.0 + idx as f32 * row_gap)
+                    Vec2::new(
+                        node.position.x + 8.0,
+                        node.position.y + header_h + 18.0 + idx as f32 * row_gap,
+                    )
                 });
                 map.insert(pin.key, pos);
             }
@@ -326,10 +858,15 @@ impl MockGraph {
         }
     }
 
-    /// Toggles error highlight on wire #6 (for Wire Lab demo).
+    /// Toggles error highlight on wire #6 (or first wire in other scenes).
     pub fn toggle_error_demo(&mut self) {
-        if let Some(w) = self.wires.iter_mut().find(|w| w.key == WireKey(6)) {
-            w.has_error = !w.has_error;
+        let idx = self
+            .wires
+            .iter()
+            .position(|w| w.key == WireKey(6))
+            .or_else(|| (!self.wires.is_empty()).then_some(0));
+        if let Some(i) = idx {
+            self.wires[i].has_error = !self.wires[i].has_error;
             self.revision += 1;
         }
     }
@@ -450,7 +987,9 @@ impl GraphHostDelegate for MockGraph {
                 }
             }
             GraphCommand::ConnectPins { from, to } => {
-                if let (Some(a), Some(b)) = (self.find_pin(from).cloned(), self.find_pin(to).cloned()) {
+                if let (Some(a), Some(b)) =
+                    (self.find_pin(from).cloned(), self.find_pin(to).cloned())
+                {
                     let id = self.next_wire_id;
                     self.next_wire_id += 1;
                     self.wires.push(GraphWireView {
@@ -480,8 +1019,11 @@ impl GraphHostDelegate for MockGraph {
                 self.revision += 1;
             }
             GraphCommand::DeleteSelection { nodes, wires } => {
-                self.wires
-                    .retain(|w| !wires.contains(&w.key) && !nodes.contains(&w.from_node) && !nodes.contains(&w.to_node));
+                self.wires.retain(|w| {
+                    !wires.contains(&w.key)
+                        && !nodes.contains(&w.from_node)
+                        && !nodes.contains(&w.to_node)
+                });
                 self.nodes.retain(|n| !nodes.contains(&n.key));
                 self.revision += 1;
             }

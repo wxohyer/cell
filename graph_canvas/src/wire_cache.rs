@@ -436,26 +436,7 @@ impl WireGeometryCache {
                     &mut self.scratch_spans,
                 );
                 let old_range = entry.seg_range.clone();
-                if self.scratch_segs.len() == old_range.len() {
-                    self.core_segments[old_range.clone()].copy_from_slice(&self.scratch_segs);
-                    let entry_mut = &mut self.entries[idx];
-                    entry_mut.from_pos = from_pos;
-                    entry_mut.to_pos = to_pos;
-                    entry_mut.reroute_positions =
-                        wire.reroutes.iter().map(|r| r.position).collect();
-                    entry_mut.aabb = aabb;
-                    entry_mut.span_indices = self.scratch_spans.clone();
-                    entry_mut.selected = wire.selected;
-                    entry_mut.hovered = wire.hovered;
-                    entry_mut.has_error = wire.has_error;
-                    entry_mut.dimmed = wire.dimmed;
-                    entry_mut.kind = wire.kind;
-                    entry_mut.color = wire.color;
-                    entry_mut.pulse_u = wire.pulse_u;
-                    self.dirty_ranges.push(old_range);
-                } else if self.scratch_segs.len() < old_range.len() {
-                    // Pad trailing slot entries with degenerate zero-alpha segments so we stay
-                    // 100% incremental during drags without reallocating the whole buffer!
+                if self.scratch_segs.len() <= old_range.len() {
                     let write_end = old_range.start + self.scratch_segs.len();
                     self.core_segments[old_range.start..write_end]
                         .copy_from_slice(&self.scratch_segs);
@@ -564,6 +545,13 @@ impl WireGeometryCache {
             );
             let start = self.core_segments.len();
             self.core_segments.extend_from_slice(&self.scratch_segs);
+            // Reserve modest per-wire slot headroom so dragging a node whose wire bends from
+            // straight to curved stays 100% incremental (`k / N`) without full buffer compaction.
+            let slot_cap = (self.scratch_segs.len() + 8).max(16);
+            let pad_count = slot_cap.saturating_sub(self.scratch_segs.len());
+            for _ in 0..pad_count {
+                self.core_segments.push(WireSegInstance::default());
+            }
             let end = self.core_segments.len();
 
             let entry_idx = self.entries.len();
@@ -609,12 +597,17 @@ impl WireGeometryCache {
         self.orb_segments.clear();
         let mut visible_wires = 0usize;
         let mut culled_wires = 0usize;
+        let mut active_core_segments = 0usize;
         let mut total_obb_area_world = 0.0_f32;
 
         let tail_len = style.orb_tail_length.clamp(0.02, 0.65);
         let head_len = (tail_len * 0.18).min(0.03);
 
         for entry in &self.entries {
+            let segs = &self.core_segments[entry.seg_range.clone()];
+            let entry_active = segs.iter().filter(|s| s.taper_and_alpha[1] > 0.0).count();
+            active_core_segments += entry_active;
+
             let is_visible = !quality.viewport_culling || rect_intersects(entry.aabb, visible_world);
             if !is_visible {
                 culled_wires += 1;
@@ -622,7 +615,6 @@ impl WireGeometryCache {
             }
             visible_wires += 1;
 
-            let segs = &self.core_segments[entry.seg_range.clone()];
             for seg in segs {
                 if seg.taper_and_alpha[1] <= 0.0 {
                     continue;
@@ -658,7 +650,7 @@ impl WireGeometryCache {
         self.stats.total_wires = self.entries.len();
         self.stats.visible_wires = visible_wires;
         self.stats.culled_wires = culled_wires;
-        self.stats.core_segments = self.core_segments.len();
+        self.stats.core_segments = active_core_segments;
         self.stats.orb_segments = self.orb_segments.len();
         self.stats.estimated_overdraw = total_obb_area_world / vp_area;
     }

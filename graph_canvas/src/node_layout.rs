@@ -1,0 +1,536 @@
+//! Cached `zoom = 1.0` node & pin geometry, 96B `SurfaceInstanceCompact` node/comment builders,
+//! 32B `GraphPinInstance` batch emitter, bitmask visual states, and LOD (`zoom >= 0.45`)
+//! embedded EUI widget mounting.
+
+use std::collections::{HashMap, HashSet};
+
+use cell_graphics::{
+    GraphPinInstance, PIN_SHAPE_REROUTE_DOT, PIN_STATE_COMPATIBLE, PIN_STATE_CONNECTED,
+    PIN_STATE_ERROR, PIN_STATE_HOVERED, PIN_STATE_INCOMPATIBLE_DIM, PIN_STATE_SELECTED,
+    SurfaceInstance, pack_graph_rgba8,
+};
+use math::{Color32, Rect, Rgba, Vec2};
+
+use crate::camera::GraphCamera;
+use crate::delegate::{SlotWidgetBuilder, SlotWidgetContext};
+use crate::model::{
+    GraphCommentView, GraphNodeView, GraphWireView, NodeKey, PinDirection, PinKey,
+};
+
+/// Minimum zoom threshold to mount embedded `eui` widgets inside node slots.
+pub const LOD_WIDGET_MIN_ZOOM: f32 = 0.45;
+/// Default pin radius in logical world units at `zoom = 1.0`.
+pub const DEFAULT_PIN_RADIUS_WORLD: f32 = 5.5;
+/// Default node header height in logical world units at `zoom = 1.0`.
+pub const DEFAULT_NODE_HEADER_HEIGHT: f32 = 34.0;
+/// Default vertical row spacing between pins at `zoom = 1.0`.
+pub const DEFAULT_PIN_ROW_GAP: f32 = 26.0;
+
+#[inline]
+fn rect_intersects(a: Rect, b: Rect) -> bool {
+    a.min.x <= b.max.x && a.max.x >= b.min.x && a.min.y <= b.max.y && a.max.y >= b.min.y
+}
+
+#[inline]
+fn srgb_to_linear_arr(color: Color32) -> [f32; 4] {
+    let [r, g, b, a] = Rgba::from(color).to_array();
+    if a > 1.0e-5 {
+        [r / a, g / a, b / a, a]
+    } else {
+        [0.0, 0.0, 0.0, 0.0]
+    }
+}
+
+/// Cached local geometry for one pin relative to its owning node top-left at `zoom = 1.0`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CachedPinLocal {
+    pub key: PinKey,
+    pub direction: PinDirection,
+    pub local_offset: Vec2,
+    pub radius: f32,
+    pub has_inline_slot: bool,
+    pub slot_local_rect: Option<Rect>,
+}
+
+/// Cached local geometry for one node at `zoom = 1.0` (dragging only shifts `world_pos`).
+#[derive(Clone, Debug)]
+pub struct CachedNodeGeometry {
+    pub key: NodeKey,
+    pub world_pos: Vec2,
+    pub size: Vec2,
+    pub pins: Vec<CachedPinLocal>,
+    pub pin_count_signature: (usize, usize),
+}
+
+/// Per-frame interaction highlight context used to compute GPU bitmasks without rebuilding geometry.
+#[derive(Clone, Debug, Default)]
+pub struct NodePinInteractionState {
+    pub hovered_node: Option<NodeKey>,
+    pub hovered_pin: Option<PinKey>,
+    pub active_source_pin: Option<PinKey>,
+    pub compatible_pins: HashSet<PinKey>,
+    pub incompatible_pins: HashSet<PinKey>,
+    pub error_pins: HashSet<PinKey>,
+}
+
+/// Output frame batches ready for [`render::GraphCanvasGpuTarget`].
+#[derive(Clone, Debug, Default)]
+pub struct NodePinGpuBatch {
+    pub comment_surfaces: Vec<SurfaceInstance>,
+    pub node_surfaces: Vec<SurfaceInstance>,
+    pub node_depths: Vec<f32>,
+    pub pins: Vec<GraphPinInstance>,
+    pub visible_nodes: usize,
+    pub culled_nodes: usize,
+    pub mounted_slot_widgets: usize,
+}
+
+/// Maintains `zoom = 1.0` local node/pin geometry so node drags only update `(x, y)`
+/// and emits culled GPU batches + LOD-gated embedded `eui` slot widgets.
+#[derive(Default)]
+pub struct NodeLayoutCache {
+    cached: HashMap<NodeKey, CachedNodeGeometry>,
+    world_pin_positions: HashMap<PinKey, Vec2>,
+    layout_rebuilds: u64,
+    position_only_updates: u64,
+}
+
+impl NodeLayoutCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Synchronizes cached local geometry at `zoom = 1.0`.
+    /// When a node only changes `(x, y)`, local pin offsets & slot rects are reused verbatim.
+    pub fn sync_nodes(&mut self, nodes: &[GraphNodeView]) {
+        let mut live_keys = HashSet::with_capacity(nodes.len());
+        self.world_pin_positions.clear();
+        self.world_pin_positions.reserve(nodes.len() * 4);
+
+        for node in nodes {
+            live_keys.insert(node.key);
+            let sig = (node.inputs.len(), node.outputs.len());
+            let needs_local_rebuild = match self.cached.get(&node.key) {
+                Some(entry) => {
+                    entry.pin_count_signature != sig
+                        || (entry.size - node.size).length_squared() > 1.0e-4
+                }
+                None => true,
+            };
+
+            if needs_local_rebuild {
+                let mut pins = Vec::with_capacity(node.inputs.len() + node.outputs.len());
+                for (idx, pin) in node.inputs.iter().enumerate() {
+                    let y = DEFAULT_NODE_HEADER_HEIGHT + 18.0 + idx as f32 * DEFAULT_PIN_ROW_GAP;
+                    let local_offset = pin.local_offset.unwrap_or(Vec2::new(8.0, y));
+                    let slot_local_rect = pin.has_inline_slot.then(|| {
+                        Rect::from_min_max(
+                            Vec2::new(24.0, y - 10.0),
+                            Vec2::new((node.size.x - 24.0).max(56.0), y + 10.0),
+                        )
+                    });
+                    pins.push(CachedPinLocal {
+                        key: pin.key,
+                        direction: pin.direction,
+                        local_offset,
+                        radius: DEFAULT_PIN_RADIUS_WORLD,
+                        has_inline_slot: pin.has_inline_slot,
+                        slot_local_rect,
+                    });
+                }
+                for (idx, pin) in node.outputs.iter().enumerate() {
+                    let y = DEFAULT_NODE_HEADER_HEIGHT + 18.0 + idx as f32 * DEFAULT_PIN_ROW_GAP;
+                    let local_offset = pin
+                        .local_offset
+                        .unwrap_or(Vec2::new(node.size.x - 8.0, y));
+                    pins.push(CachedPinLocal {
+                        key: pin.key,
+                        direction: pin.direction,
+                        local_offset,
+                        radius: DEFAULT_PIN_RADIUS_WORLD,
+                        has_inline_slot: false,
+                        slot_local_rect: None,
+                    });
+                }
+                self.cached.insert(
+                    node.key,
+                    CachedNodeGeometry {
+                        key: node.key,
+                        world_pos: node.position,
+                        size: node.size,
+                        pins,
+                        pin_count_signature: sig,
+                    },
+                );
+                self.layout_rebuilds += 1;
+            } else if let Some(entry) = self.cached.get_mut(&node.key) {
+                if (entry.world_pos - node.position).length_squared() > 1.0e-5 {
+                    entry.world_pos = node.position;
+                    self.position_only_updates += 1;
+                }
+            }
+
+            if let Some(entry) = self.cached.get(&node.key) {
+                for p in &entry.pins {
+                    self.world_pin_positions
+                        .insert(p.key, entry.world_pos + p.local_offset);
+                }
+            }
+        }
+
+        self.cached.retain(|k, _| live_keys.contains(k));
+    }
+
+    /// World-space pin positions map (reused by `WireGeometryCache` and `TabletWireInteraction`).
+    #[inline]
+    pub fn world_pin_positions(&self) -> &HashMap<PinKey, Vec2> {
+        &self.world_pin_positions
+    }
+
+    /// Number of full local-layout rebuilds performed.
+    #[inline]
+    pub fn layout_rebuilds(&self) -> u64 {
+        self.layout_rebuilds
+    }
+
+    /// Number of fast `(x, y)`-only drag updates performed without relayout.
+    #[inline]
+    pub fn position_only_updates(&self) -> u64 {
+        self.position_only_updates
+    }
+
+    /// Builds culled GPU batches (`SurfaceInstance` shells/comments + 32B `GraphPinInstance` pins)
+    /// and mounts inline `eui` slot widgets ONLY when node is inside viewport and `zoom >= 0.45`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_gpu_batch(
+        &self,
+        nodes: &[GraphNodeView],
+        wires: &[GraphWireView],
+        comments: &[GraphCommentView],
+        camera: &GraphCamera,
+        visible_world: Rect,
+        dark_theme: bool,
+        interaction: &NodePinInteractionState,
+        slot_builder: &mut dyn SlotWidgetBuilder,
+        out: &mut NodePinGpuBatch,
+    ) {
+        out.comment_surfaces.clear();
+        out.node_surfaces.clear();
+        out.node_depths.clear();
+        out.pins.clear();
+        out.visible_nodes = 0;
+        out.culled_nodes = 0;
+        out.mounted_slot_widgets = 0;
+
+        let is_light = if dark_theme { 0.0 } else { 1.0 };
+        let zoom = camera.zoom;
+
+        // 1. Comment group frames (visible only).
+        for c in comments {
+            if !rect_intersects(c.rect, visible_world) {
+                continue;
+            }
+            let min = camera.world_to_screen(c.rect.min);
+            let max = camera.world_to_screen(c.rect.max);
+            let center = (min + max) * 0.5;
+            let half = (max - min) * 0.5;
+            let mut inst = SurfaceInstance::default();
+            inst.rect = [center.x, center.y, half.x.max(1.0), half.y.max(1.0)];
+            inst.corner_radii = [12.0 * zoom; 4];
+            inst.shape_cfg = [0.25, if c.selected { 2.0 } else { 1.1 }, 0.0, 0.0];
+            inst.fill_color = srgb_to_linear_arr(c.tint);
+            inst.stroke_color = if c.selected {
+                [1.0, 0.78, 0.28, 0.9]
+            } else {
+                [0.42, 0.62, 0.92, 0.42]
+            };
+            inst.bg_ambient = [0.1, 0.12, 0.16, is_light];
+            inst.concentric_cfg = [0.0, 0.0, 1.0, 1.0];
+            out.comment_surfaces.push(inst);
+        }
+
+        // 2. Node shells (96B compact via SurfacePipeline) + 32B GraphPinInstance pins + LOD widgets.
+        let total = nodes.len().max(1);
+        let allow_widgets = zoom >= LOD_WIDGET_MIN_ZOOM;
+        let ring_color = if dark_theme {
+            pack_graph_rgba8(Color32::from_rgba_unmultiplied(18, 22, 29, 255))
+        } else {
+            pack_graph_rgba8(Color32::from_rgba_unmultiplied(248, 250, 254, 255))
+        };
+
+        for (i, node) in nodes.iter().enumerate() {
+            let world_rect = node.world_rect();
+            if !rect_intersects(world_rect, visible_world) {
+                out.culled_nodes += 1;
+                continue;
+            }
+            out.visible_nodes += 1;
+
+            let min = camera.world_to_screen(world_rect.min);
+            let max = camera.world_to_screen(world_rect.max);
+            let center = (min + max) * 0.5;
+            let half = (max - min) * 0.5;
+            let is_hovered = interaction.hovered_node == Some(node.key);
+
+            let body_col = node.body_color.unwrap_or_else(|| {
+                if dark_theme {
+                    Color32::from_rgb(30, 35, 44)
+                } else {
+                    Color32::from_rgb(252, 253, 255)
+                }
+            });
+            let stroke_col = if node.has_error {
+                Color32::from_rgb(246, 68, 76)
+            } else if node.selected {
+                Color32::from_rgb(255, 204, 77)
+            } else if is_hovered {
+                Color32::from_rgb(112, 168, 248)
+            } else if dark_theme {
+                Color32::from_rgb(66, 76, 94)
+            } else {
+                Color32::from_rgb(196, 204, 218)
+            };
+
+            let mut inst = SurfaceInstance::default();
+            inst.rect = [center.x, center.y, half.x.max(2.0), half.y.max(2.0)];
+            inst.corner_radii = [10.0 * zoom; 4];
+            inst.shape_cfg = [
+                0.30,
+                if node.selected || node.has_error {
+                    2.0
+                } else {
+                    1.15
+                },
+                0.0,
+                0.0,
+            ];
+            inst.fill_color = srgb_to_linear_arr(body_col);
+            inst.stroke_color = srgb_to_linear_arr(stroke_col);
+            inst.shadow_offset = [0.0, 6.0 * zoom, 14.0 * zoom, 0.34];
+            if node.has_error {
+                inst.outer_glow = [0.96, 0.24, 0.28, 0.45];
+                inst.edge_cfg = [10.0 * zoom, 0.0, 0.0, 0.0];
+            } else if node.selected {
+                inst.outer_glow = [1.0, 0.78, 0.28, 0.30];
+                inst.edge_cfg = [8.0 * zoom, 0.0, 0.0, 0.0];
+            }
+            inst.bg_ambient = if dark_theme {
+                [0.06, 0.08, 0.11, 0.0]
+            } else {
+                [0.95, 0.96, 0.98, 1.0]
+            };
+            inst.concentric_cfg = [0.0, 0.0, 1.0, if node.dimmed { 0.42 } else { 1.0 }];
+            out.node_surfaces.push(inst);
+
+            let node_z = if node.selected || node.has_error {
+                0.28 + (i as f32 / total as f32) * 0.04
+            } else {
+                0.35 + (i as f32 / total as f32) * 0.09
+            };
+            out.node_depths.push(node_z);
+
+            // Emit 32B GraphPinInstance records for all pins on this visible node.
+            let cached_node = self.cached.get(&node.key);
+            for (pin_idx, pin) in node.inputs.iter().chain(node.outputs.iter()).enumerate() {
+                let world_pin_pos = self
+                    .world_pin_positions
+                    .get(&pin.key)
+                    .copied()
+                    .unwrap_or(node.position);
+                let mut state_flags = 0u32;
+                if pin.connected {
+                    state_flags |= PIN_STATE_CONNECTED;
+                }
+                if interaction.hovered_pin == Some(pin.key) {
+                    state_flags |= PIN_STATE_HOVERED;
+                }
+                if node.selected || interaction.active_source_pin == Some(pin.key) {
+                    state_flags |= PIN_STATE_SELECTED;
+                }
+                if interaction.compatible_pins.contains(&pin.key) {
+                    state_flags |= PIN_STATE_COMPATIBLE;
+                }
+                if interaction.incompatible_pins.contains(&pin.key) {
+                    state_flags |= PIN_STATE_INCOMPATIBLE_DIM;
+                }
+                if node.has_error || interaction.error_pins.contains(&pin.key) {
+                    state_flags |= PIN_STATE_ERROR;
+                }
+
+                out.pins.push(GraphPinInstance {
+                    pos: [world_pin_pos.x, world_pin_pos.y],
+                    radius: DEFAULT_PIN_RADIUS_WORLD,
+                    color_rgba8: pack_graph_rgba8(pin.color),
+                    shape_kind: pin.shape.to_gpu_shape_kind(),
+                    state_flags,
+                    depth_z: (0.18 + (pin_idx as f32 * 0.0001)).min(0.24),
+                    ring_rgba8: ring_color,
+                });
+
+                // LOD-gated embedded `eui` widget mounting: ONLY inside viewport and `zoom >= 0.45`.
+                if allow_widgets
+                    && pin.has_inline_slot
+                    && slot_builder.has_slot_widget(node.key, Some(pin.key))
+                    && let Some(local_rect) = cached_node
+                        .and_then(|c| c.pins.iter().find(|p| p.key == pin.key))
+                        .and_then(|p| p.slot_local_rect)
+                {
+                    let screen_rect = Rect::from_min_max(
+                        camera.world_to_screen(node.position + local_rect.min),
+                        camera.world_to_screen(node.position + local_rect.max),
+                    );
+                    slot_builder.mount_slot_widget(SlotWidgetContext {
+                        node: node.key,
+                        pin: Some(pin.key),
+                        screen_rect,
+                        zoom,
+                    });
+                    out.mounted_slot_widgets += 1;
+                }
+            }
+        }
+
+        // 3. Emit Reroute anchor dots into the same 32B GraphPinInstance single batch!
+        for wire in wires {
+            for rr in &wire.reroutes {
+                if rr.position.x < visible_world.min.x
+                    || rr.position.x > visible_world.max.x
+                    || rr.position.y < visible_world.min.y
+                    || rr.position.y > visible_world.max.y
+                {
+                    continue;
+                }
+                let mut state_flags = PIN_STATE_CONNECTED;
+                if wire.selected {
+                    state_flags |= PIN_STATE_SELECTED;
+                }
+                if wire.has_error {
+                    state_flags |= PIN_STATE_ERROR;
+                }
+                out.pins.push(GraphPinInstance {
+                    pos: [rr.position.x, rr.position.y],
+                    radius: DEFAULT_PIN_RADIUS_WORLD * 0.9,
+                    color_rgba8: pack_graph_rgba8(wire.color),
+                    shape_kind: PIN_SHAPE_REROUTE_DOT,
+                    state_flags,
+                    depth_z: 0.22,
+                    ring_rgba8: ring_color,
+                });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{GraphPinView, PinShape};
+
+    struct CountingSlotBuilder {
+        mounted: usize,
+    }
+
+    impl SlotWidgetBuilder for CountingSlotBuilder {
+        fn has_slot_widget(&self, _node: NodeKey, pin: Option<PinKey>) -> bool {
+            pin.is_some()
+        }
+
+        fn mount_slot_widget(&mut self, _ctx: SlotWidgetContext) {
+            self.mounted += 1;
+        }
+    }
+
+    fn sample_node(pos: Vec2) -> GraphNodeView {
+        GraphNodeView {
+            key: NodeKey(1),
+            title: "Test".into(),
+            subtitle: None,
+            category: "Math".into(),
+            position: pos,
+            size: Vec2::new(180.0, 110.0),
+            header_color: Color32::from_rgb(80, 140, 220),
+            body_color: None,
+            selected: false,
+            dimmed: false,
+            has_error: false,
+            is_reroute: false,
+            inputs: vec![GraphPinView {
+                key: PinKey(10),
+                node: NodeKey(1),
+                direction: PinDirection::Input,
+                label: "Val".into(),
+                type_tag: "float".into(),
+                color: Color32::from_rgb(90, 200, 130),
+                shape: PinShape::Circle,
+                connected: false,
+                has_inline_slot: true,
+                local_offset: None,
+            }],
+            outputs: vec![],
+        }
+    }
+
+    #[test]
+    fn node_drag_reuses_zoom1_local_layout_without_rebuild() {
+        let mut cache = NodeLayoutCache::new();
+        let mut node = sample_node(Vec2::new(100.0, 100.0));
+        cache.sync_nodes(&[node.clone()]);
+        assert_eq!(cache.layout_rebuilds(), 1);
+        assert_eq!(cache.position_only_updates(), 0);
+
+        node.position = Vec2::new(240.0, 180.0);
+        cache.sync_nodes(&[node]);
+        assert_eq!(cache.layout_rebuilds(), 1, "dragging must not relayout");
+        assert_eq!(cache.position_only_updates(), 1);
+        assert_eq!(
+            cache.world_pin_positions().get(&PinKey(10)).copied(),
+            Some(Vec2::new(248.0, 232.0))
+        );
+    }
+
+    #[test]
+    fn lod_mounts_inline_widgets_only_when_visible_and_zoom_at_least_045() {
+        let mut cache = NodeLayoutCache::new();
+        let node = sample_node(Vec2::new(50.0, 50.0));
+        cache.sync_nodes(&[node.clone()]);
+
+        let mut cam = GraphCamera::default();
+        let visible = Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(800.0, 600.0));
+        let interaction = NodePinInteractionState::default();
+        let mut batch = NodePinGpuBatch::default();
+
+        // Zoom 0.44 -> must NOT mount embedded widgets.
+        cam.zoom = 0.44;
+        let mut builder = CountingSlotBuilder { mounted: 0 };
+        cache.build_gpu_batch(
+            &[node.clone()],
+            &[],
+            &[],
+            &cam,
+            visible,
+            true,
+            &interaction,
+            &mut builder,
+            &mut batch,
+        );
+        assert_eq!(builder.mounted, 0);
+        assert_eq!(batch.mounted_slot_widgets, 0);
+
+        // Zoom 0.45 -> mounts embedded widget inside viewport.
+        cam.zoom = 0.45;
+        cache.build_gpu_batch(
+            &[node],
+            &[],
+            &[],
+            &cam,
+            visible,
+            true,
+            &interaction,
+            &mut builder,
+            &mut batch,
+        );
+        assert_eq!(builder.mounted, 1);
+        assert_eq!(batch.mounted_slot_widgets, 1);
+        assert_eq!(batch.pins.len(), 1);
+    }
+}

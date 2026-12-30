@@ -90,6 +90,15 @@
       "math",
       "render"
     ],
+    "graph_canvas": [
+      "cell_graphics",
+      "eui",
+      "eui_components",
+      "eui_font",
+      "input",
+      "math",
+      "render"
+    ],
     "render": [
       "cell_3d",
       "cell_fire",

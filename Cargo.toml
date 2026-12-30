@@ -66,6 +66,7 @@ members = [
     "eui_components",
     "eui_project",
     "eui_winit",
+    "graph_canvas",
     "animation",
     "audio",
     "core",
@@ -85,6 +86,7 @@ members = [
     "examples/eui/plot",
     "examples/plot_studio",
     "examples/eui_studio",
+    "examples/graph_studio",
 ]
 resolver = "3"
 
@@ -231,6 +233,7 @@ eui_font = { path = "eui_font" }
 eui_declarative = { path = "eui_declarative" }
 eui_winit = { path = "eui_winit" }
 eui_components = { path = "eui_components" }
+graph_canvas = { path = "graph_canvas" }
 
 # Keep package optimizations below, but avoid redoing cross-unit optimization
 # after small edits. Cargo's boolean false still allows local ThinLTO.

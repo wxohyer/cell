@@ -1,0 +1,11 @@
+[package]
+name = "graph_canvas"
+version = "0.1.0"
+edition = "2024"
+description = "Domain-agnostic high-performance node-graph canvas kernel built on EUI and Render"
+
+[dependencies]
+cell_graphics = { workspace = true }
+eui = { path = "../eui", default-features = false, features = ["all-widgets"] }
+math = { path = "../math" }
+serde = { workspace = true }

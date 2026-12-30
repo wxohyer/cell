@@ -834,7 +834,13 @@ impl UiSurfaces {
             self.fallback(owner, CaptureBudget);
             return None;
         }
-        if mesh.vertices.len() + mesh.indices.len() + mesh.glyphs.len() > MAX_CAPTURE_ELEMENTS {
+        if mesh.vertices.len()
+            + mesh.indices.len()
+            + mesh.glyphs.len()
+            + mesh.surfaces.len()
+            + mesh.border_beams.len()
+            > MAX_CAPTURE_ELEMENTS
+        {
             self.fallback(owner, CaptureBudget);
             return None;
         }
@@ -982,6 +988,13 @@ fn paint_matches(
     previous.vertices == current.vertices
         && previous.indices == current.indices
         && previous.glyphs == current.glyphs
+        && previous.surfaces == current.surfaces
+        && previous.border_beams == current.border_beams
+        && previous.effect_params == current.effect_params
+        && previous.transform_slots == current.transform_slots
+        && previous.vertex_transform_ids == current.vertex_transform_ids
+        && previous.glyph_transform_ids == current.glyph_transform_ids
+        && previous.surface_transform_ids == current.surface_transform_ids
         && previous.draw_ranges == current.draw_ranges
         && paint_images_match(&previous.paint_images, &current.paint_images)
 }
@@ -1053,6 +1066,42 @@ fn glyph_bounds(glyph: &GlyphQuad) -> Option<Rect> {
     )
 }
 
+fn surface_bounds(entry: &cell_graphics::surface_gpu::SurfaceDrawEntry) -> Option<Rect> {
+    let [cx, cy, hw, hh] = entry.instance.rect;
+    let pad = entry.instance.expansion_margin().max(0.0);
+    let bounds = Rect::from_min_max(
+        Vec2::new(cx - hw.abs() - pad, cy - hh.abs() - pad),
+        Vec2::new(cx + hw.abs() + pad, cy + hh.abs() + pad),
+    );
+    match entry.clip_rect {
+        Some(clip) => intersection(
+            bounds,
+            Rect::from_min_max(Vec2::new(clip[0], clip[1]), Vec2::new(clip[2], clip[3])),
+        ),
+        None => Some(bounds),
+    }
+}
+
+fn border_beam_bounds(beam: &cell_graphics::surface_gpu::BorderBeamInstance) -> Option<Rect> {
+    let [cx, cy, hw, hh] = beam.rect;
+    let pad = beam.params[0].abs() + 8.0;
+    let bounds = Rect::from_min_max(
+        Vec2::new(cx - hw.abs() - pad, cy - hh.abs() - pad),
+        Vec2::new(cx + hw.abs() + pad, cy + hh.abs() + pad),
+    );
+    if beam.clip_rect[2] >= beam.clip_rect[0] && beam.clip_rect[3] >= beam.clip_rect[1] {
+        intersection(
+            bounds,
+            Rect::from_min_max(
+                Vec2::new(beam.clip_rect[0], beam.clip_rect[1]),
+                Vec2::new(beam.clip_rect[2], beam.clip_rect[3]),
+            ),
+        )
+    } else {
+        Some(bounds)
+    }
+}
+
 fn capture_rect(
     mesh: &UiMesh,
     bounds: Rect,
@@ -1065,6 +1114,14 @@ fn capture_rect(
             .glyphs
             .iter()
             .any(|g| !finite_point(g.min) || !finite_point(g.max))
+        || mesh
+            .surfaces
+            .iter()
+            .any(|s| !s.instance.rect.iter().all(|v| v.is_finite()))
+        || mesh
+            .border_beams
+            .iter()
+            .any(|b| !b.rect.iter().all(|v| v.is_finite()))
     {
         return Err(InvalidGeometry);
     }
@@ -1084,6 +1141,12 @@ fn capture_rect(
     }
     for glyph in &mesh.glyphs {
         extend_bounds(&mut extent, glyph_bounds(glyph), viewport);
+    }
+    for surface in &mesh.surfaces {
+        extend_bounds(&mut extent, surface_bounds(surface), viewport);
+    }
+    for beam in &mesh.border_beams {
+        extend_bounds(&mut extent, border_beam_bounds(beam), viewport);
     }
     let Some(extent) = extent else {
         return Ok(None);
@@ -1147,6 +1210,11 @@ fn localize(mesh: &mut UiMesh, origin: Vec2, size: Vec2) {
     for vertex in &mut mesh.vertices {
         vertex.pos -= origin;
     }
+    for slot in &mut mesh.transform_slots {
+        slot.origin[0] -= origin.x;
+        slot.origin[1] -= origin.y;
+    }
+    let mut interpolated_clips = false;
     for indices in mesh.indices.as_chunks::<3>().0 {
         let [a, b, c] = [
             mesh.vertices[indices[0] as usize],
@@ -1158,21 +1226,26 @@ fn localize(mesh: &mut UiMesh, origin: Vec2, size: Vec2) {
             || a.clip_max != b.clip_max
             || a.clip_max != c.clip_max
         {
-            // Interpolated clip planes cannot be clamped vertex by vertex.
-            // Keep them in local coordinates and let the target bound the draw.
-            for vertex in &mut mesh.vertices {
-                vertex.clip_min -= origin;
-                vertex.clip_max -= origin;
-            }
-            localize_glyphs(&mut mesh.glyphs, origin, size);
-            return;
+            interpolated_clips = true;
+            break;
         }
     }
-    for vertex in &mut mesh.vertices {
-        vertex.clip_min = max_point(vertex.clip_min - origin, Vec2::ZERO);
-        vertex.clip_max = min_point(vertex.clip_max - origin, size);
+    if interpolated_clips {
+        // Interpolated clip planes cannot be clamped vertex by vertex.
+        // Keep them in local coordinates and let the target bound the draw.
+        for vertex in &mut mesh.vertices {
+            vertex.clip_min -= origin;
+            vertex.clip_max -= origin;
+        }
+    } else {
+        for vertex in &mut mesh.vertices {
+            vertex.clip_min = max_point(vertex.clip_min - origin, Vec2::ZERO);
+            vertex.clip_max = min_point(vertex.clip_max - origin, size);
+        }
     }
     localize_glyphs(&mut mesh.glyphs, origin, size);
+    localize_surfaces(&mut mesh.surfaces, origin, size);
+    localize_border_beams(&mut mesh.border_beams, origin, size);
 }
 
 fn localize_glyphs(glyphs: &mut [GlyphQuad], origin: Vec2, size: Vec2) {
@@ -1181,6 +1254,42 @@ fn localize_glyphs(glyphs: &mut [GlyphQuad], origin: Vec2, size: Vec2) {
         glyph.max -= origin;
         glyph.clip_min = max_point(glyph.clip_min - origin, Vec2::ZERO);
         glyph.clip_max = min_point(glyph.clip_max - origin, size);
+    }
+}
+
+fn localize_surfaces(
+    surfaces: &mut [cell_graphics::surface_gpu::SurfaceDrawEntry],
+    origin: Vec2,
+    size: Vec2,
+) {
+    for entry in surfaces {
+        entry.instance.translate(-origin.x, -origin.y);
+        if let Some(clip) = &mut entry.clip_rect {
+            let min = max_point(Vec2::new(clip[0], clip[1]) - origin, Vec2::ZERO);
+            let max = min_point(Vec2::new(clip[2], clip[3]) - origin, size);
+            *clip = [min.x, min.y, max.x, max.y];
+        }
+    }
+}
+
+fn localize_border_beams(
+    beams: &mut [cell_graphics::surface_gpu::BorderBeamInstance],
+    origin: Vec2,
+    size: Vec2,
+) {
+    for beam in beams {
+        beam.translate(-origin.x, -origin.y);
+        if beam.clip_rect[2] >= beam.clip_rect[0] && beam.clip_rect[3] >= beam.clip_rect[1] {
+            let min = max_point(
+                Vec2::new(beam.clip_rect[0], beam.clip_rect[1]) - origin,
+                Vec2::ZERO,
+            );
+            let max = min_point(
+                Vec2::new(beam.clip_rect[2], beam.clip_rect[3]) - origin,
+                size,
+            );
+            beam.clip_rect = [min.x, min.y, max.x, max.y];
+        }
     }
 }
 

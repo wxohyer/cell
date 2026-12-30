@@ -178,6 +178,8 @@ struct Series {
     source_changed: bool,
     /// 上一次替换数据源的时钟时刻（用于区分“离散切预设”与“高频连续拖滑杆”）。
     last_source_replace: Option<f64>,
+    /// 上一次写入快照时的视口修订号（用于区分纯平移/缩放重采与参数变更，避免平移触发形变弹簧）。
+    last_view_revision: u64,
     /// 处于 Sampling 状态的累计时长（秒），仅长时间卡顿时才给极克制的提示。
     sampling_elapsed: f32,
     job: Option<FunctionSampler>,
@@ -875,6 +877,7 @@ impl Plot {
             let morph = if self.curve_transition
                 && !curve.segments.is_empty()
                 && let Some(idx) = i
+                && self.series[idx].last_view_revision == self.revision
                 && !self.series[idx].render_curve.segments.is_empty()
                 && self.series[idx].curve.segments != curve.segments
             {
@@ -909,6 +912,7 @@ impl Plot {
             morph,
             source_changed,
             last_source_replace,
+            last_view_revision: self.revision,
             sampling_elapsed: 0.0,
             job: None,
             status,

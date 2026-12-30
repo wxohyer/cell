@@ -1725,3 +1725,54 @@ fn overlay_buttons_hidden_on_tiny_canvas_and_available_on_normal_canvas() {
     assert_eq!(btns.len(), 3);
     assert!(btns[0].max.y < btns[1].min.y && btns[1].max.y < btns[2].min.y);
 }
+
+#[test]
+fn external_sampled_curve_pan_does_not_trigger_curve_morph_or_drop_overscanned_fill() {
+    let mut plot = Plot::controlled();
+    plot.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(800., 500.)));
+    let initial_view = PlotView::new([-16.0, 16.0], [-34.0, 2.0]).unwrap();
+    plot.set_view(initial_view).unwrap();
+    // 模拟带左右 50% 过采样的外部 Blueprint 抛物线 y = -0.5x^2 - 2x - 3（在 x≈6.4 处离开下边界）。
+    let make_curve = |x0: f64, x1: f64| {
+        let steps = 200;
+        let pts: Vec<PlotPoint> = (0..=steps)
+            .map(|i| {
+                let x = x0 + (x1 - x0) * (i as f64 / steps as f64);
+                PlotPoint::new(x, -0.5 * x * x - 2.0 * x - 3.0)
+            })
+            .collect();
+        Arc::new(SampledCurve {
+            segments: vec![pts],
+            ..Default::default()
+        })
+    };
+    plot.set_sampled_curve("f", "f(x)", Color32::white(), make_curve(-32.0, 32.0))
+        .unwrap();
+    assert!(!plot.is_curve_animating());
+
+    // 向右平移视口 4 个单位（仍在过采样范围内）：面积填充在重采完成前必须保持全宽覆盖无断崖。
+    let panned_view = PlotView::new([-12.0, 20.0], [-34.0, 2.0]).unwrap();
+    plot.set_view(panned_view).unwrap();
+    let runs_before = unified_area_fill_runs(
+        &plot.series[0].display_curve(36.0).segments,
+        plot.plot_rect(),
+        plot.view(),
+    );
+    let max_x = runs_before
+        .iter()
+        .flatten()
+        .map(|p| p.x)
+        .fold(f32::MIN, f32::max);
+    assert!(
+        (max_x - plot.plot_rect().max.x).abs() < 1.5,
+        "overscanned fill must stay flush with right edge during pan, got {max_x}"
+    );
+
+    // 外部重采新快照到达后，因视口修订号已变化，不应触发 CurveMorph 弹簧动画。
+    plot.set_sampled_curve("f", "f(x)", Color32::white(), make_curve(-28.0, 36.0))
+        .unwrap();
+    assert!(
+        !plot.is_curve_animating(),
+        "view pan resample must not trigger CurveMorph back to stale curve"
+    );
+}

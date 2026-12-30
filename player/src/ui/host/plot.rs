@@ -354,11 +354,23 @@ impl RuntimeUiHost {
                     f64::NEG_INFINITY,
                 ];
                 for c in p.curves.values().filter(|c| c.visible && c.job.is_none()) {
+                    let mut matched_in_view = false;
                     for point in c.geometry.segments.iter().flatten() {
-                        bounds[0] = bounds[0].min(point.x);
-                        bounds[1] = bounds[1].max(point.x);
-                        bounds[2] = bounds[2].min(point.y);
-                        bounds[3] = bounds[3].max(point.y);
+                        if point.x >= p.config.view.x[0] && point.x <= p.config.view.x[1] {
+                            matched_in_view = true;
+                            bounds[0] = bounds[0].min(point.x);
+                            bounds[1] = bounds[1].max(point.x);
+                            bounds[2] = bounds[2].min(point.y);
+                            bounds[3] = bounds[3].max(point.y);
+                        }
+                    }
+                    if !matched_in_view {
+                        for point in c.geometry.segments.iter().flatten() {
+                            bounds[0] = bounds[0].min(point.x);
+                            bounds[1] = bounds[1].max(point.x);
+                            bounds[2] = bounds[2].min(point.y);
+                            bounds[3] = bounds[3].max(point.y);
+                        }
                     }
                 }
                 if mode == "annotations" {
@@ -994,7 +1006,7 @@ impl RuntimeUiHost {
                             .numeric_function(instance, selector)
                             .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
                         p.generation = next(p.generation)?;
-                        let x = if let Some(domain) = c.binding.domain {
+                        let vis_x = if let Some(domain) = c.binding.domain {
                             [
                                 p.config.view.x[0].max(domain[0]),
                                 p.config.view.x[1].min(domain[1]),
@@ -1002,17 +1014,40 @@ impl RuntimeUiHost {
                         } else {
                             p.config.view.x
                         };
-                        if x[0] >= x[1] {
+                        if vis_x[0] >= vis_x[1] {
                             c.geometry = Arc::new(SampledCurve::default());
                             c.status = display::Status::Ready;
                             c.dirty = true;
                             continue;
                         }
+                        // 左右各扩展 50% 屏宽过采样（受定义域与有限范围约束），与内置 Plot 采样对齐，
+                        // 消除左右平移时未覆盖边界触发面积填充断崖闪动。
+                        let vis_span = p.config.view.x[1] - p.config.view.x[0];
+                        let overscan_pad = vis_span * 0.5;
+                        let mut sample_x = [
+                            (p.config.view.x[0] - overscan_pad).max(-1e150),
+                            (p.config.view.x[1] + overscan_pad).min(1e150),
+                        ];
+                        if let Some(domain) = c.binding.domain {
+                            sample_x = [sample_x[0].max(domain[0]), sample_x[1].min(domain[1])];
+                        }
+                        if !sample_x[0].is_finite()
+                            || !sample_x[1].is_finite()
+                            || sample_x[0] >= sample_x[1]
+                        {
+                            sample_x = vis_x;
+                        }
+                        let sample_span = sample_x[1] - sample_x[0];
+                        let width_scale = if vis_span > 0. {
+                            (sample_span / vis_span).clamp(1.0, 2.5)
+                        } else {
+                            1.0
+                        };
                         let config = SamplingConfig {
-                            x,
+                            x: sample_x,
                             y: p.config.view.y,
-                            pixels: [pixels[0] as f64, pixels[1] as f64],
-                            max_evaluations: 128,
+                            pixels: [pixels[0] as f64 * width_scale, pixels[1] as f64],
+                            max_evaluations: (128.0 * width_scale).round() as usize,
                             tolerance: 0.3,
                             ..Default::default()
                         };

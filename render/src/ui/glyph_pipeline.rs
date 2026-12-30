@@ -363,6 +363,76 @@ impl GlyphPipeline {
         (inst_bytes.len() + clip_bytes.len() + depth_bytes.len()) as u64
     }
 
+    /// Builds an immutable per-surface storage bind group so multiple offscreen surfaces encoded
+    /// into the same `wgpu::CommandEncoder` never overwrite shared glyph instance buffers.
+    pub fn create_transient_storage_bind_group(
+        &mut self,
+        device: &Device,
+        instances: &[GlyphInstanceCompact],
+        clips: &[GlyphClipRect],
+        depths: &[f32],
+    ) -> Option<BindGroup> {
+        use wgpu::util::DeviceExt;
+        if instances.is_empty() {
+            return None;
+        }
+        let clip_slice: &[GlyphClipRect] = if clips.is_empty() {
+            self.fallback_clips.clear();
+            self.fallback_clips.push(GlyphClipRect::unclipped());
+            &self.fallback_clips
+        } else {
+            clips
+        };
+        let depth_slice: &[f32] = if depths.len() == instances.len() {
+            depths
+        } else {
+            self.fallback_depths.clear();
+            self.fallback_depths.resize(instances.len(), 0.5_f32);
+            &self.fallback_depths
+        };
+        let instance_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render.ui.glyph.transient.instances"),
+            contents: bytemuck::cast_slice(instances),
+            usage: BufferUsages::STORAGE,
+        });
+        let clip_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render.ui.glyph.transient.clips"),
+            contents: bytemuck::cast_slice(clip_slice),
+            usage: BufferUsages::STORAGE,
+        });
+        let depth_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render.ui.glyph.transient.depths"),
+            contents: bytemuck::cast_slice(depth_slice),
+            usage: BufferUsages::STORAGE,
+        });
+        Some(Self::create_storage_bind_group(
+            device,
+            &self.storage_layout,
+            &instance_buffer,
+            &clip_buffer,
+            &depth_buffer,
+        ))
+    }
+
+    pub fn draw_range_with_bind_group<'a>(
+        &'a self,
+        pass: &mut RenderPass<'a>,
+        uniform_bind_group: &'a BindGroup,
+        glyph_bind_group: &'a BindGroup,
+        storage_bind_group: &'a BindGroup,
+        instance_count: u32,
+        range: Range<u32>,
+    ) {
+        if range.is_empty() || range.end > instance_count {
+            return;
+        }
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, Some(uniform_bind_group), &[]);
+        pass.set_bind_group(1, Some(glyph_bind_group), &[]);
+        pass.set_bind_group(2, Some(storage_bind_group), &[]);
+        pass.draw(0..6, range);
+    }
+
     pub fn draw_range<'a>(
         &'a self,
         pass: &mut RenderPass<'a>,

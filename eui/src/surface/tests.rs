@@ -936,3 +936,131 @@ fn prepared_raster_image_is_captured_in_offscreen_surface_and_invalidates_on_cha
     let second = plan(&scene, owner);
     assert!(second.generation > first.generation);
 }
+
+#[test]
+fn cached_surface_localizes_surface_and_border_beam_instances_and_invalidates_on_change() {
+    use cell_graphics::surface_gpu::SurfaceInstance;
+
+    struct SurfaceInstanceProbe {
+        id: WidgetId,
+        bounds: Rect,
+        fill_r: f32,
+        dirty: bool,
+    }
+
+    impl Widget for SurfaceInstanceProbe {
+        fn id(&self) -> WidgetId {
+            self.id
+        }
+        fn preferred_size(&self) -> Vec2 {
+            Vec2::new(100.0, 60.0)
+        }
+        fn layout(&mut self, origin: Vec2, size: Vec2) {
+            self.bounds = Rect::from_min_max(origin, origin + size);
+        }
+        fn bounds(&self) -> Rect {
+            self.bounds
+        }
+        fn render(&self, renderer: &mut Renderer) {
+            let center = (self.bounds.min + self.bounds.max) * 0.5;
+            let half = self.bounds.size() * 0.5;
+            let mut inst = SurfaceInstance::default();
+            inst.rect = [center.x, center.y, half.x, half.y];
+            inst.fill_color = [self.fill_r, 0.2, 0.3, 1.0];
+            renderer.push_clip(self.bounds);
+            renderer.draw_surface(inst);
+            renderer.draw_border_beam(
+                self.bounds,
+                crate::widgets::surface::CornerRadii::all(6.0).into(),
+                Color32::white(),
+                Color32::white(),
+                2.0,
+                0.5,
+                0.3,
+            );
+            renderer.pop_clip();
+        }
+        fn invalidation(&self) -> WidgetInvalidation {
+            if self.dirty {
+                WidgetInvalidation::Paint
+            } else {
+                WidgetInvalidation::Clean
+            }
+        }
+        fn mark_clean(&mut self) {
+            self.dirty = false;
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    // Place the cached panel at a non-zero offset (x = 120) so localization must translate it.
+    let mut spacer = SizeBox::new();
+    spacer.set_width(Some(120.0));
+    spacer.set_height(Some(60.0));
+
+    let probe = SurfaceInstanceProbe {
+        id: WidgetId::new_v4(),
+        bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+        fill_r: 0.25,
+        dirty: true,
+    };
+    let probe_id = probe.id();
+    let mut panel = SizeBox::new().with_child(probe);
+    panel.set_width(Some(100.0));
+    panel.set_height(Some(60.0));
+    let panel_id = panel.id();
+
+    let mut row = HBox::new();
+    row.push(spacer);
+    row.push(panel);
+
+    let mut scene = UiScene::new(row);
+    scene.set_surface_policy(panel_id, UiSurfacePolicy::Cached);
+    let viewport = Vec2::new(300.0, 120.0);
+    scene.render(viewport);
+
+    let first = plan(&scene, panel_id);
+    assert_eq!(first.mesh.surfaces.len(), 1);
+    assert_eq!(first.mesh.border_beams.len(), 1);
+    // Surface center must be localized into [0..logical_size] instead of staying in window coords.
+    let probe_bounds = scene.with_widget(probe_id, Widget::bounds).unwrap();
+    let expected_center = (probe_bounds.min + probe_bounds.max) * 0.5 - first.rect.min;
+    assert!(probe_bounds.min.x > 100.0, "panel should be placed at non-zero x");
+    let s_rect = first.mesh.surfaces[0].instance.rect;
+    assert!(
+        (s_rect[0] - expected_center.x).abs() < 1e-3
+            && (s_rect[1] - expected_center.y).abs() < 1e-3,
+        "surface center not localized: rect={s_rect:?}, expected={expected_center:?}, surface_origin={:?}",
+        first.rect.min
+    );
+    let s_clip = first.mesh.surfaces[0].clip_rect.expect("clip preserved");
+    assert!(s_clip[0] >= 0.0 && s_clip[2] <= first.logical_size.x + 1e-3);
+    let b_rect = first.mesh.border_beams[0].rect;
+    assert!(
+        (b_rect[0] - expected_center.x).abs() < 1e-3
+            && (b_rect[1] - expected_center.y).abs() < 1e-3,
+        "border beam center not localized: rect={b_rect:?}, expected={expected_center:?}"
+    );
+    assert!(
+        first.mesh.border_beams[0].clip_rect[0] >= 0.0
+            && first.mesh.border_beams[0].clip_rect[2] <= first.logical_size.x + 1e-3
+    );
+
+    // Changing only the SurfaceInstance fill color must invalidate the cached generation.
+    scene.with_widget_mut_preserving_structure(probe_id, |w| {
+        let p = w.as_any_mut().downcast_mut::<SurfaceInstanceProbe>().unwrap();
+        p.fill_r = 0.85;
+        p.dirty = true;
+    });
+    scene.render(viewport);
+    let second = plan(&scene, panel_id);
+    assert!(
+        second.generation > first.generation,
+        "changing SurfaceInstance payload must bump surface generation"
+    );
+}

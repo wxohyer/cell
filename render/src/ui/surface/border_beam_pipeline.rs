@@ -283,6 +283,65 @@ impl BorderBeamPipeline {
         (inst_bytes.len() + depth_bytes.len()) as u64
     }
 
+    /// Builds an immutable per-surface bind group so multiple offscreen surfaces encoded into the
+    /// same `wgpu::CommandEncoder` never overwrite shared pipeline buffers via `queue.write_buffer`.
+    pub fn create_transient_bind_group(
+        &mut self,
+        device: &Device,
+        globals: SurfaceGlobals,
+        instances: &[BorderBeamInstance],
+        depths: &[f32],
+    ) -> Option<BindGroup> {
+        use wgpu::util::DeviceExt;
+        if instances.is_empty() {
+            return None;
+        }
+        let globals_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("cell_ui_border_beam_transient_globals"),
+            contents: bytemuck::bytes_of(&globals),
+            usage: BufferUsages::UNIFORM,
+        });
+        let instance_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("cell_ui_border_beam_transient_instances"),
+            contents: bytemuck::cast_slice(instances),
+            usage: BufferUsages::STORAGE,
+        });
+        let depth_slice: &[f32] = if depths.len() == instances.len() {
+            depths
+        } else {
+            self.fallback_depths.clear();
+            self.fallback_depths.resize(instances.len(), 0.5_f32);
+            &self.fallback_depths
+        };
+        let depth_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("cell_ui_border_beam_transient_depths"),
+            contents: bytemuck::cast_slice(depth_slice),
+            usage: BufferUsages::STORAGE,
+        });
+        Some(Self::create_bind_group(
+            device,
+            &self.bind_group_layout,
+            &globals_buffer,
+            &instance_buffer,
+            &depth_buffer,
+        ))
+    }
+
+    pub fn draw_range_with_bind_group<'a>(
+        &'a self,
+        pass: &mut RenderPass<'a>,
+        bind_group: &'a BindGroup,
+        instance_count: u32,
+        range: Range<u32>,
+    ) {
+        if range.is_empty() || range.end > instance_count {
+            return;
+        }
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, Some(bind_group), &[]);
+        pass.draw(0..6, range);
+    }
+
     pub fn draw_range<'a>(&'a self, pass: &mut RenderPass<'a>, range: Range<u32>) {
         self.encode_range(pass, range);
     }

@@ -678,7 +678,18 @@ impl UiMeshRenderer {
         }
         let has_surfaces = !mesh.surface_instances.is_empty();
         let has_beams = !mesh.border_beam_instances.is_empty();
-        if has_surfaces {
+        let surface_transform_buf = if has_surfaces && !mesh.transform_slots.is_empty() {
+            Some(ctx.device().create_buffer_init(
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("render.ui.surface.transient.transforms"),
+                    contents: bytemuck::cast_slice(&mesh.transform_slots),
+                    usage: wgpu::BufferUsages::STORAGE,
+                },
+            ))
+        } else {
+            None
+        };
+        let offscreen_surface_bg = if has_surfaces {
             let offscreen_surface = self
                 .offscreen_surface_pipelines
                 .entry(target_format)
@@ -689,23 +700,23 @@ impl UiMeshRenderer {
                         ctx.pipeline_cache(),
                     )
                 });
-            offscreen_surface.upload_instances(
+            offscreen_surface.create_transient_bind_group(
                 ctx.device(),
-                ctx.queue(),
-                &mesh.surface_instances,
-                &mesh.surface_clips,
-                &mesh.surface_depths,
-            );
-            offscreen_surface.write_globals(
-                ctx.queue(),
                 [logical_size.x, logical_size.y],
                 scale,
                 0.0,
                 [0.0, 0.0],
                 false,
-            );
-        }
-        if has_beams {
+                &mesh.surface_instances,
+                &mesh.surface_clips,
+                &mesh.surface_depths,
+                &mesh.surface_transform_ids,
+                surface_transform_buf.as_ref(),
+            )
+        } else {
+            None
+        };
+        let offscreen_beam_bg = if has_beams {
             let offscreen_beam = self
                 .offscreen_border_beam_pipelines
                 .entry(target_format)
@@ -716,14 +727,8 @@ impl UiMeshRenderer {
                         ctx.pipeline_cache(),
                     )
                 });
-            offscreen_beam.upload_instances(
+            offscreen_beam.create_transient_bind_group(
                 ctx.device(),
-                ctx.queue(),
-                &mesh.border_beam_instances,
-                &mesh.border_beam_depths,
-            );
-            offscreen_beam.upload_globals(
-                ctx.queue(),
                 cell_graphics::SurfaceGlobals {
                     viewport: [
                         logical_size.x.max(1.0),
@@ -738,20 +743,13 @@ impl UiMeshRenderer {
                         0.0,
                     ],
                 },
-            );
-        }
-        let (pipeline_main, pipeline_external_srgb) = if target_format == self.target_format {
-            (&self.pipeline_main, &self.pipeline_external_srgb)
-        } else {
-            let (main, ext) = &self.extra_surface_pipelines[&target_format];
-            (main, ext)
-        };
-        let offscreen_surface = if has_surfaces {
-            self.offscreen_surface_pipelines.get(&target_format)
+                &mesh.border_beam_instances,
+                &mesh.border_beam_depths,
+            )
         } else {
             None
         };
-        if has_glyphs {
+        let offscreen_glyph_bg = if has_glyphs {
             let offscreen_glyph = self
                 .offscreen_glyph_pipelines
                 .entry(target_format)
@@ -764,14 +762,26 @@ impl UiMeshRenderer {
                         ctx.pipeline_cache(),
                     )
                 });
-            offscreen_glyph.upload_instances(
+            offscreen_glyph.create_transient_storage_bind_group(
                 ctx.device(),
-                ctx.queue(),
                 &mesh.glyph_instances,
                 &mesh.glyph_clips,
                 &mesh.glyph_depths,
-            );
-        }
+            )
+        } else {
+            None
+        };
+        let (pipeline_main, pipeline_external_srgb) = if target_format == self.target_format {
+            (&self.pipeline_main, &self.pipeline_external_srgb)
+        } else {
+            let (main, ext) = &self.extra_surface_pipelines[&target_format];
+            (main, ext)
+        };
+        let offscreen_surface = if has_surfaces {
+            self.offscreen_surface_pipelines.get(&target_format)
+        } else {
+            None
+        };
         let offscreen_beam = if has_beams {
             self.offscreen_border_beam_pipelines.get(&target_format)
         } else {
@@ -782,6 +792,8 @@ impl UiMeshRenderer {
         } else {
             None
         };
+        let beam_instance_count = mesh.border_beam_instances.len() as u32;
+        let glyph_instance_count = mesh.glyph_instances.len() as u32;
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("render.ui.surface"),
@@ -851,27 +863,38 @@ impl UiMeshRenderer {
                         }
                         super::mesh_compile::CompiledPainterStep::Surface { start, end } => {
                             if start < end {
-                                if let Some(sp) = offscreen_surface {
-                                    sp.draw_range(&mut pass, start..end);
+                                if let (Some(sp), Some(bg)) =
+                                    (offscreen_surface, offscreen_surface_bg.as_ref())
+                                {
+                                    sp.draw_range_with_bind_group(&mut pass, bg, start..end);
                                 }
                             }
                         }
                         super::mesh_compile::CompiledPainterStep::BorderBeam { start, end } => {
                             if start < end {
-                                if let Some(bp) = offscreen_beam {
-                                    bp.draw_range(&mut pass, start..end);
+                                if let (Some(bp), Some(bg)) =
+                                    (offscreen_beam, offscreen_beam_bg.as_ref())
+                                {
+                                    bp.draw_range_with_bind_group(
+                                        &mut pass,
+                                        bg,
+                                        beam_instance_count,
+                                        start..end,
+                                    );
                                 }
                             }
                         }
                         super::mesh_compile::CompiledPainterStep::Glyph { start, end } => {
                             if start < end {
-                                if let (Some(gp), Some((binding, _, _))) =
-                                    (offscreen_glyph, &buffers)
+                                if let (Some(gp), Some(bg), Some((binding, _, _))) =
+                                    (offscreen_glyph, offscreen_glyph_bg.as_ref(), &buffers)
                                 {
-                                    gp.draw_range(
+                                    gp.draw_range_with_bind_group(
                                         &mut pass,
                                         binding,
                                         &self.glyph_bind_group,
+                                        bg,
+                                        glyph_instance_count,
                                         start..end,
                                     );
                                 }

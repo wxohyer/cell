@@ -594,6 +594,118 @@ impl SurfacePipeline {
         (inst_bytes.len() + clip_bytes.len() + depth_bytes.len() + xform_id_bytes.len()) as u64
     }
 
+    /// Builds an immutable per-surface bind group backed by fresh `create_buffer_init` buffers
+    /// so multiple offscreen surfaces encoded into the same `wgpu::CommandEncoder` never overwrite
+    /// shared pipeline buffers via `queue.write_buffer`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_transient_bind_group(
+        &mut self,
+        device: &wgpu::Device,
+        viewport_size: [f32; 2],
+        dpr: f32,
+        time_sec: f32,
+        translation: [f32; 2],
+        reduced_motion: bool,
+        instances: &[SurfaceInstance],
+        clips: &[Option<[f32; 4]>],
+        depths: &[f32],
+        transform_ids: &[u32],
+        transform_buffer: Option<&wgpu::Buffer>,
+    ) -> Option<wgpu::BindGroup> {
+        if instances.is_empty() {
+            return None;
+        }
+        pack_compact_instances_with_clips(
+            instances,
+            clips,
+            &mut self.compact_scratch,
+            &mut self.clip_table_scratch,
+        );
+        self.depth_scratch.clear();
+        self.depth_scratch.reserve(instances.len());
+        for i in 0..instances.len() {
+            self.depth_scratch.push(depths.get(i).copied().unwrap_or(0.5));
+        }
+        self.transform_id_scratch.clear();
+        self.transform_id_scratch.reserve(instances.len());
+        for i in 0..instances.len() {
+            self.transform_id_scratch
+                .push(transform_ids.get(i).copied().unwrap_or(0));
+        }
+        let pma_mode = if self.format_is_srgb { 2.0 } else { 1.0 };
+        let globals = SurfaceGlobals {
+            viewport: [
+                viewport_size[0].max(1.0),
+                viewport_size[1].max(1.0),
+                dpr.max(1.0),
+                time_sec,
+            ],
+            flags: [
+                pma_mode,
+                if reduced_motion { 1.0 } else { 0.0 },
+                translation[0],
+                translation[1],
+            ],
+        };
+        let globals_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render.ui.surface.transient.globals"),
+            contents: bytemuck::bytes_of(&globals),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let instance_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render.ui.surface.transient.instances"),
+            contents: bytemuck::cast_slice(&self.compact_scratch),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let clip_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render.ui.surface.transient.clips"),
+            contents: bytemuck::cast_slice(&self.clip_table_scratch),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let depth_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render.ui.surface.transient.depths"),
+            contents: bytemuck::cast_slice(&self.depth_scratch),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let transform_id_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render.ui.surface.transient.transform_ids"),
+            contents: bytemuck::cast_slice(&self.transform_id_scratch),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let owned_default_transform;
+        let xform_buf = if let Some(buf) = transform_buffer {
+            buf
+        } else {
+            owned_default_transform = Self::create_default_transform_buffer(device);
+            &owned_default_transform
+        };
+        Some(Self::create_bind_group(
+            device,
+            &self.bind_group_layout,
+            &globals_buffer,
+            &instance_buffer,
+            &clip_buffer,
+            &depth_buffer,
+            xform_buf,
+            &transform_id_buffer,
+        ))
+    }
+
+    /// Encodes an instanced draw using an explicit per-surface bind group.
+    pub fn draw_range_with_bind_group<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        bind_group: &'a wgpu::BindGroup,
+        range: Range<u32>,
+    ) {
+        if range.is_empty() {
+            return;
+        }
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, Some(bind_group), &[]);
+        pass.draw(0..6, range);
+    }
+
     /// Encodes an instanced draw for `range` (`0..6` vertices × `range` instances) inside a depthless `RenderPass`.
     pub fn draw_range<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, range: Range<u32>) {
         self.encode_range(pass, range);

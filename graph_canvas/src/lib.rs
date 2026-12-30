@@ -7,6 +7,7 @@
 
 pub mod camera;
 pub mod delegate;
+pub mod field_feedback;
 pub mod model;
 pub mod node_layout;
 pub mod telemetry;
@@ -23,6 +24,7 @@ pub use delegate::{
     ConnectDecision, GraphCommand, GraphHostDelegate, NullSlotWidgetBuilder, SlotWidgetBuilder,
     SlotWidgetContext,
 };
+pub use field_feedback::{PinFieldCandidate, PinFieldConfig, PinFieldFeedback, PinFieldOutcome};
 pub use model::{
     DiagnosticSeverity, GraphCommentView, GraphDiagnosticBadge, GraphId, GraphNodeView,
     GraphPinView, GraphViewModel, GraphWireView, NodeKey, PinDirection, PinKey, PinShape,
@@ -33,13 +35,17 @@ pub use node_layout::{
     DEFAULT_PIN_ROW_GAP, LOD_WIDGET_MIN_ZOOM, NodeBatchParams, NodeLayoutCache, NodePinGpuBatch,
     NodePinInteractionState,
 };
-pub use telemetry::GraphFrameTelemetry;
+pub use telemetry::{GraphFrameTelemetry, SURFACE_INSTANCE_COMPACT_BYTES};
 pub use text::{
     GraphLabelKind, ProjectedGraphLabel, ShapedLabelRun, TEXT_FADE_FULL_PX, TEXT_FADE_MIN_PX,
     TEXT_SETTLE_REBAKE_MS, TextProjectParams, ZoomDecoupledTextCache, ZoomTextConfig,
     ZoomTextTrackMode, format_tabular_numeric,
 };
-pub use tokens::{GridPattern, GridStyleTokens, WireQualityConfig, WireStyleTokens};
+pub use tokens::{
+    GridPattern, GridStyleTokens, InteractionTokens, NodeHeaderStyle, NodeStyleTokens,
+    PerfToggleConfig, STUDIO_PRESET_SCHEMA_VERSION, StudioPreset, WireQualityConfig,
+    WireStyleTokens,
+};
 pub use touch::{
     DEFAULT_MAGNETIC_SNAP_RADIUS_PX, DEFAULT_RETICLE_OFFSET_PX, FloatingPinBubble,
     PortPickerCandidate, PortPickerPopup, TabletTouchConfig, TabletWireInteraction,

@@ -42,6 +42,8 @@ pub struct ZoomTextConfig {
     pub settle_rebake_ms: u64,
     pub stem_darkening: f32,
     pub sdf_px_range: f32,
+    /// Enable `< 8-9px` smooth LOD fade-out for node/pin labels (A/B toggle).
+    pub lod_fade_enabled: bool,
     /// Enable OpenType `tnum` (tabular numerals) for live numeric readouts to avoid jitter.
     pub enable_tabular_nums: bool,
 }
@@ -55,6 +57,7 @@ impl Default for ZoomTextConfig {
             settle_rebake_ms: TEXT_SETTLE_REBAKE_MS,
             stem_darkening: 0.12,
             sdf_px_range: 4.0,
+            lod_fade_enabled: true,
             enable_tabular_nums: true,
         }
     }
@@ -251,6 +254,9 @@ impl ZoomDecoupledTextCache {
         effective_px: f32,
         config: &ZoomTextConfig,
     ) -> f32 {
+        if !config.lod_fade_enabled {
+            return 1.0;
+        }
         match kind {
             GraphLabelKind::GroupCommentTitle => {
                 // Keep group titles readable even when zoomed far out; only fade below 4.5px.

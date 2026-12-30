@@ -337,16 +337,40 @@ impl GraphDepthAttachment {
 }
 
 /// Self-contained offscreen GPU target for rendering a `graph_canvas` viewport to an [`ExternalImageId`].
-#[derive(Default)]
 pub struct GraphCanvasGpuTarget {
     pipelines: Option<GraphCanvasPipelines>,
     depth: Option<GraphDepthAttachment>,
     surface_scratch: Vec<SurfaceInstance>,
     surface_depths_scratch: Vec<f32>,
     surface_clips_scratch: Vec<Option<[f32; 4]>>,
+    early_z_enabled: bool,
+    dual_stage_wire_depth: bool,
+}
+
+impl Default for GraphCanvasGpuTarget {
+    fn default() -> Self {
+        Self {
+            pipelines: None,
+            depth: None,
+            surface_scratch: Vec::new(),
+            surface_depths_scratch: Vec::new(),
+            surface_clips_scratch: Vec::new(),
+            early_z_enabled: true,
+            dual_stage_wire_depth: true,
+        }
+    }
 }
 
 impl GraphCanvasGpuTarget {
+    /// Toggles the Early-Z opaque node depth prepass (`true` by default) for A/B benchmarking.
+    pub fn set_early_z_enabled(&mut self, enabled: bool) {
+        self.early_z_enabled = enabled;
+    }
+
+    /// Toggles dual-stage wire depth deduplication vs single-pass feather blending (`true` by default).
+    pub fn set_dual_stage_wire_depth(&mut self, enabled: bool) {
+        self.dual_stage_wire_depth = enabled;
+    }
     fn ensure_pipelines(&mut self, device: &Arc<wgpu::Device>, format: wgpu::TextureFormat) {
         let needs_init = self
             .pipelines
@@ -449,13 +473,18 @@ impl GraphCanvasGpuTarget {
             data.orb_wire_segments,
         );
 
-        let prepass_bytes = pipes.node_depth_prepass.upload(
-            &device,
-            queue,
-            data.node_surfaces,
-            data.node_depths,
-            [size.x, size.y],
-        );
+        let prepass_bytes = if self.early_z_enabled {
+            pipes.node_depth_prepass.upload(
+                &device,
+                queue,
+                data.node_surfaces,
+                data.node_depths,
+                [size.x, size.y],
+            )
+        } else {
+            pipes.node_depth_prepass.count = 0;
+            0
+        };
 
         // Combine comment frames + node shells into a single 96B SurfaceInstanceCompact upload.
         self.surface_scratch.clear();
@@ -523,7 +552,9 @@ impl GraphCanvasGpuTarget {
             });
 
             // 1. Opaque node Early-Z depth prepass (color write disabled, depth write enabled).
-            draw_calls += pipes.node_depth_prepass.draw(&mut pass);
+            if self.early_z_enabled {
+                draw_calls += pipes.node_depth_prepass.draw(&mut pass);
+            }
 
             // 2. Infinite fwidth grid (3-vertex fullscreen triangle, Early-Z tested against opaque nodes).
             draw_calls += pipes.grid.draw_depth(&mut pass);
@@ -536,8 +567,12 @@ impl GraphCanvasGpuTarget {
                 draw_calls += 1;
             }
 
-            // 4. Wires: Sub-pass A core (depthWrite: true) + Sub-pass B feather & orb wide-quads.
-            draw_calls += pipes.wires.draw_depth(&mut pass);
+            // 4. Wires: Dual-stage depth dedup OR single-pass feather blend A/B comparison.
+            if self.dual_stage_wire_depth {
+                draw_calls += pipes.wires.draw_depth(&mut pass);
+            } else {
+                draw_calls += pipes.wires.draw_single_pass_depth(&mut pass);
+            }
 
             // 5. Node shells & erf() shadows via 96B SurfaceInstanceCompact.
             if node_count > 0 {

@@ -732,10 +732,22 @@ impl MockGraph {
     /// Generates a deterministic layered stress-test graph with exact `target_wires` wires
     /// (`200`, `1000`, or `5000`) to benchmark Draw Calls, Segments, Culling, Overdraw, and `k/N` uploads.
     pub fn stress_benchmark(target_wires: usize) -> Self {
-        let mut g = Self::empty(10_000 + target_wires as u64);
         let target_wires = target_wires.max(10);
-        // ~2.5 wires per node -> 80 / 400 / 2000 nodes arranged in a clean spatial lattice.
         let node_count = ((target_wires as f32 / 2.5).ceil() as usize).max(12);
+        Self::build_lattice_stress(node_count, target_wires, 10_000 + target_wires as u64)
+    }
+
+    /// Generates a deterministic node-count stress-test graph (`200`, `500`, `1_000`, `2_000`,
+    /// `5_000`, or `10_000` nodes) with configurable wire density multiplier (`wires_per_node`).
+    pub fn stress_benchmark_nodes(node_count: usize, wires_per_node: f32) -> Self {
+        let node_count = node_count.max(12);
+        let density = wires_per_node.clamp(0.5, 4.0);
+        let target_wires = ((node_count as f32 * density).round() as usize).max(node_count);
+        Self::build_lattice_stress(node_count, target_wires, 50_000 + node_count as u64)
+    }
+
+    fn build_lattice_stress(node_count: usize, target_wires: usize, graph_id: u64) -> Self {
+        let mut g = Self::empty(graph_id);
         let cols = ((node_count as f32).sqrt().ceil() as usize).max(4);
         let palette = [
             Color32::from_rgb(92, 184, 255),
@@ -745,6 +757,7 @@ impl MockGraph {
             Color32::from_rgb(238, 244, 255),
         ];
 
+        g.nodes.reserve(node_count);
         for i in 0..node_count {
             let col = i % cols;
             let row = i / cols;
@@ -776,12 +789,13 @@ impl MockGraph {
         }
 
         let mut w_id = 1u64;
+        g.wires.reserve(target_wires);
         for i in 0..node_count {
             if g.wires.len() >= target_wires {
                 break;
             }
             let from_n = (i + 1) as u64;
-            let targets = [i + 1, i + cols, i + cols + 1];
+            let targets = [i + 1, i + cols, i + cols + 1, i + 2];
             for (slot, &t_idx) in targets.iter().enumerate() {
                 if g.wires.len() >= target_wires || t_idx >= node_count {
                     break;
@@ -820,6 +834,103 @@ impl MockGraph {
         g.rebuild_pulsing_index();
 
         g
+    }
+
+    /// Creates a new domain-neutral mock node at `world_pos` and optionally connects `source_pin`.
+    pub fn spawn_node_and_connect(
+        &mut self,
+        title: &str,
+        category: &str,
+        header_color: Color32,
+        world_pos: Vec2,
+        source_pin: Option<PinKey>,
+    ) -> NodeKey {
+        let next_n = self.nodes.iter().map(|n| n.key.0).max().unwrap_or(1000) + 1;
+        let base_pin = next_n * 100;
+        let src_info = source_pin.and_then(|pk| self.find_pin(pk).cloned());
+        let (pin_tag, pin_col, pin_shape) = src_info
+            .as_ref()
+            .map(|p| (p.type_tag.as_str(), p.color, p.shape))
+            .unwrap_or(("float", Color32::from_rgb(76, 209, 132), PinShape::Circle));
+
+        let in_key = PinKey(base_pin + 1);
+        let out_key = PinKey(base_pin + 2);
+        self.nodes.push(GraphNodeView {
+            key: NodeKey(next_n),
+            title: title.into(),
+            subtitle: Some(category.into()),
+            category: category.into(),
+            position: world_pos,
+            size: Vec2::new(190.0, 118.0),
+            header_color,
+            body_color: None,
+            selected: true,
+            dimmed: false,
+            has_error: false,
+            is_reroute: false,
+            inputs: vec![make_pin(
+                in_key.0,
+                next_n,
+                PinDirection::Input,
+                "In",
+                pin_tag,
+                pin_col,
+                pin_shape,
+                src_info
+                    .as_ref()
+                    .is_some_and(|p| p.direction == PinDirection::Output),
+                true,
+            )],
+            outputs: vec![make_pin(
+                out_key.0,
+                next_n,
+                PinDirection::Output,
+                "Out",
+                pin_tag,
+                pin_col,
+                pin_shape,
+                src_info
+                    .as_ref()
+                    .is_some_and(|p| p.direction == PinDirection::Input),
+                false,
+            )],
+        });
+
+        if let Some(src) = src_info {
+            let (from, to) = if src.direction == PinDirection::Output {
+                (src.key, in_key)
+            } else {
+                (out_key, src.key)
+            };
+            self.on_command(GraphCommand::ConnectPins { from, to });
+        } else {
+            self.revision += 1;
+        }
+        NodeKey(next_n)
+    }
+
+    /// Toggles dimmed state on unselected nodes and wires for state contrast testing.
+    pub fn set_dim_unselected(&mut self, enabled: bool) {
+        let any_selected = self.nodes.iter().any(|n| n.selected) || self.wires.iter().any(|w| w.selected);
+        let dim_active = enabled && any_selected;
+        let mut changed = false;
+        for n in &mut self.nodes {
+            let next = dim_active && !n.selected;
+            if n.dimmed != next {
+                n.dimmed = next;
+                changed = true;
+            }
+        }
+        for w in &mut self.wires {
+            let next = dim_active && !w.selected && !w.has_error;
+            if w.dimmed != next {
+                w.dimmed = next;
+                changed = true;
+            }
+        }
+        if changed {
+            self.revision += 1;
+        }
     }
 
     /// Computes canonical world-space pin positions for all nodes (at `zoom = 1.0`).
@@ -897,8 +1008,11 @@ impl MockGraph {
     }
 
     /// Advances animated pulse orbs at uniform normalized arc-length speed (touches ONLY pulsing wires).
-    pub fn advance_pulses(&mut self, dt: f32) {
-        let step = dt * 0.42;
+    pub fn advance_pulses(&mut self, dt: f32, speed_scale: f32) {
+        let step = dt * 0.42 * speed_scale.clamp(0.0, 4.0);
+        if step <= 0.0 {
+            return;
+        }
         for &i in &self.pulsing_wire_indices {
             if let Some(wire) = self.wires.get_mut(i)
                 && let Some(u) = wire.pulse_u.as_mut()

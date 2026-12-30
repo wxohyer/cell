@@ -4,17 +4,76 @@
 //! momentum handling, and Edge Auto-Pan when dragging nodes near viewport edges.
 
 use cell_graphics::GraphCameraUniform;
-use eui_components::canvas_overscroll::{
-    BOUNCE_SPRING_OMEGA, CanvasStretchTransform, clamp_pan, step_critically_damped_axis_with_thresholds,
-};
 use math::{Rect, Vec2};
+use serde::{Deserialize, Serialize};
 
+/// Default critically damped spring angular frequency (rad/s) for boundary bounce-back.
+pub const BOUNCE_SPRING_OMEGA: f32 = 16.0;
 /// Position stop threshold for spring bounce-back (`< 0.5px` snaps cleanly to zero).
 pub const CAMERA_BOUNCE_STOP_PX: f32 = 0.5;
 /// Velocity stop threshold for spring bounce-back (`< 2.0px/s` snaps cleanly to zero).
 pub const CAMERA_BOUNCE_STOP_VEL: f32 = 2.0;
 /// Maximum micro-stretch amplitude (±1.8%) when dragging past the legal pan boundary.
 pub const CAMERA_MICRO_STRETCH_MAX: f32 = 0.018;
+
+/// Subtle edge-anchored stretch transform when overscrolled past legal pan bounds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CanvasStretchTransform {
+    pub pivot: Vec2,
+    pub scale: Vec2,
+}
+
+impl CanvasStretchTransform {
+    pub const IDENTITY: Self = Self {
+        pivot: Vec2::ZERO,
+        scale: Vec2::new(1.0, 1.0),
+    };
+
+    #[inline]
+    pub fn is_identity(&self) -> bool {
+        (self.scale.x - 1.0).abs() <= 1.0e-6 && (self.scale.y - 1.0).abs() <= 1.0e-6
+    }
+}
+
+#[inline]
+fn clamp_pan(pan: Vec2, pan_bounds: Option<(Vec2, Vec2)>) -> Vec2 {
+    let Some((min_pan, max_pan)) = pan_bounds else {
+        return pan;
+    };
+    Vec2::new(
+        pan.x.clamp(min_pan.x, max_pan.x),
+        pan.y.clamp(min_pan.y, max_pan.y),
+    )
+}
+
+fn step_critically_damped_axis_with_thresholds(
+    pos: &mut f32,
+    velocity: &mut f32,
+    target: f32,
+    omega: f32,
+    stop_epsilon: f32,
+    stop_velocity: f32,
+    dt: f32,
+) -> bool {
+    let x = *pos - target;
+    let vel = *velocity;
+    if x.abs() <= stop_epsilon && vel.abs() <= stop_velocity {
+        *pos = target;
+        *velocity = 0.0;
+        return false;
+    }
+    let exp = (-omega * dt).exp();
+    let next_x = (x + (vel + omega * x) * dt) * exp;
+    let next_v = (vel - omega * (vel + omega * x) * dt) * exp;
+    if next_x.abs() <= stop_epsilon && next_v.abs() <= stop_velocity {
+        *pos = target;
+        *velocity = 0.0;
+        return true;
+    }
+    *pos = target + next_x;
+    *velocity = next_v;
+    true
+}
 
 /// Platform scroll gesture phase (aligned with macOS trackpad `NSEventPhase` / momentum).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -30,7 +89,8 @@ pub enum ScrollPhase {
 }
 
 /// Configuration for camera zoom limits, boundary padding, rubber-banding, and edge auto-pan.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct GraphCameraConfig {
     pub min_zoom: f32,
     pub max_zoom: f32,
@@ -40,8 +100,12 @@ pub struct GraphCameraConfig {
     pub rubber_band_stiffness_px: f32,
     /// Maximum allowed rendered overscroll per axis (screen px).
     pub max_overscroll_px: f32,
+    /// Critically damped spring angular frequency `omega` (rad/s, default `16.0`).
+    pub bounce_spring_omega: f32,
     /// Enables subtle ±1-2% micro-scale stretch during boundary overscroll.
     pub micro_stretch_enabled: bool,
+    /// Maximum micro-scale stretch amplitude (`0.0..=0.04`, default `0.018`).
+    pub micro_stretch_max: f32,
     /// Edge auto-pan activation band thickness in logical px from viewport border.
     pub edge_auto_pan_margin_px: f32,
     /// Maximum edge auto-pan speed in logical px/s.
@@ -56,7 +120,9 @@ impl Default for GraphCameraConfig {
             content_padding_world: 220.0,
             rubber_band_stiffness_px: 96.0,
             max_overscroll_px: 140.0,
+            bounce_spring_omega: BOUNCE_SPRING_OMEGA,
             micro_stretch_enabled: true,
+            micro_stretch_max: CAMERA_MICRO_STRETCH_MAX,
             edge_auto_pan_margin_px: 48.0,
             edge_auto_pan_max_speed_px: 520.0,
         }
@@ -224,7 +290,7 @@ impl GraphCamera {
                     }
                     let frac = (o.abs() / self.config.max_overscroll_px.max(1.0)).clamp(0.0, 1.0);
                     let pivot = if o > 0.0 { 0.0 } else { edge };
-                    (pivot, 1.0 + CAMERA_MICRO_STRETCH_MAX * frac)
+                    (pivot, 1.0 + self.config.micro_stretch_max.clamp(0.0, 0.05) * frac)
                 };
                 let (px, sx) = axis_scale(over.x, viewport_size.x);
                 let (py, sy) = axis_scale(over.y, viewport_size.y);
@@ -416,11 +482,12 @@ impl GraphCamera {
             return true;
         }
 
+        let omega = self.config.bounce_spring_omega.clamp(4.0, 40.0);
         let moved_x = step_critically_damped_axis_with_thresholds(
             &mut self.render_pan.x,
             &mut self.pan_velocity.x,
             target.x,
-            BOUNCE_SPRING_OMEGA,
+            omega,
             CAMERA_BOUNCE_STOP_PX,
             CAMERA_BOUNCE_STOP_VEL,
             dt,
@@ -429,7 +496,7 @@ impl GraphCamera {
             &mut self.render_pan.y,
             &mut self.pan_velocity.y,
             target.y,
-            BOUNCE_SPRING_OMEGA,
+            omega,
             CAMERA_BOUNCE_STOP_PX,
             CAMERA_BOUNCE_STOP_VEL,
             dt,

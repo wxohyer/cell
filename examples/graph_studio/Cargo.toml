@@ -8,12 +8,14 @@ description = "Standalone domain-agnostic debug, comparison, and stress-test stu
 anyhow = { workspace = true }
 cell_graphics = { workspace = true }
 eui = { path = "../../eui", default-features = false, features = ["all-widgets"] }
+eui_components = { workspace = true }
 eui_winit = { workspace = true }
 graph_canvas = { workspace = true }
 input = { path = "../../input" }
 log = { workspace = true }
 math = { path = "../../math" }
 render = { path = "../../render" }
+serde_json = { workspace = true }
 uuid = { workspace = true }
 web-time = { workspace = true }
 

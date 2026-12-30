@@ -10,7 +10,8 @@ use cell_graphics::{
     WIRE_FLAG_ORB_LAYER, WIRE_FLAG_SELECTED, WireSegInstance, pack_graph_rgba8,
 };
 use math::algorithm::discrete::{
-    cubic_bezier_aabb_2d, point_to_segment_distance_sq, subdivide_cubic_bezier_adaptive,
+    cubic_bezier_aabb_2d, de_casteljau_2d, point_to_segment_distance_sq,
+    subdivide_cubic_bezier_adaptive,
 };
 use math::{Color32, Point2, Rect, Vec2};
 use web_time::{Duration, Instant};
@@ -50,6 +51,8 @@ pub struct WireCacheStats {
     pub culled_wires: usize,
     pub dirty_wires: usize,
     pub core_segments: usize,
+    /// Total active segments across ALL wires prior to viewport culling.
+    pub unculled_core_segments: usize,
     pub orb_segments: usize,
     pub full_rebuilds: u64,
     pub incremental_updates: u64,
@@ -154,12 +157,24 @@ fn tessellate_wire_chain(
         aabb_min = Vec2::new(aabb_min.x.min(span_aabb.min.x), aabb_min.y.min(span_aabb.min.y));
         aabb_max = Vec2::new(aabb_max.x.max(span_aabb.max.x), aabb_max.y.max(span_aabb.max.y));
 
-        let pts = subdivide_cubic_bezier_adaptive(p0, p1, p2, p3, world_tol, quality.max_depth);
-        for (i, pt) in pts.into_iter().enumerate() {
-            if span_idx > 0 && i == 0 {
-                continue;
+        if quality.adaptive_subdivision {
+            let pts = subdivide_cubic_bezier_adaptive(p0, p1, p2, p3, world_tol, quality.max_depth);
+            for (i, pt) in pts.into_iter().enumerate() {
+                if span_idx > 0 && i == 0 {
+                    continue;
+                }
+                raw_points.push((pt.pos, span_idx));
             }
-            raw_points.push((pt.pos, span_idx));
+        } else {
+            let segs = usize::from(quality.fixed_segments.clamp(2, 48));
+            for i in 0..=segs {
+                if span_idx > 0 && i == 0 {
+                    continue;
+                }
+                let t = i as f32 / segs as f32;
+                let pt = de_casteljau_2d(&[p0, p1, p2, p3], t);
+                raw_points.push((pt, span_idx));
+            }
         }
     }
 
@@ -395,6 +410,8 @@ impl WireGeometryCache {
             (q.flatness_tol_px - quality.flatness_tol_px).abs() > 1.0e-5
                 || q.max_depth != quality.max_depth
                 || q.rebuild_debounce_ms != quality.rebuild_debounce_ms
+                || q.adaptive_subdivision != quality.adaptive_subdivision
+                || (!quality.adaptive_subdivision && q.fixed_segments != quality.fixed_segments)
         }) || (self.last_tension - style.curve_tension).abs() > 1.0e-4
             || (self.last_base_half_width - style.base_half_width_px).abs() > 1.0e-4;
 
@@ -427,6 +444,8 @@ impl WireGeometryCache {
         let full_rebuild_trigger = if topology_changed {
             Some(WireRebuildTrigger::TopologyChanged)
         } else if tess_params_changed {
+            Some(WireRebuildTrigger::ParamsChanged)
+        } else if !quality.incremental_dirty_upload && !same_revision {
             Some(WireRebuildTrigger::ParamsChanged)
         } else {
             zoom_trigger
@@ -830,9 +849,11 @@ impl WireGeometryCache {
         self.orb_segments.clear();
         let mut active_visible_segments = 0usize;
         let mut total_obb_area_world = 0.0_f32;
+        let unculled_core_segments: usize = self.entries.iter().map(|e| e.active_seg_count).sum();
 
-        let tail_len = style.orb_tail_length.clamp(0.02, 0.65);
+        let tail_len = style.orb_tail_length.clamp(0.02, 0.85);
         let head_len = (tail_len * 0.18).min(0.03);
+        let glow_strength = style.orb_glow_intensity.clamp(0.0, 2.5);
 
         for &idx in &self.visible_entry_indices {
             let entry = &mut self.entries[idx];
@@ -847,7 +868,7 @@ impl WireGeometryCache {
                 .unwrap_or(entry.pulse_u);
             entry.pulse_u = pulse_u;
 
-            if let Some(pu) = pulse_u {
+            if style.orb_enabled && glow_strength > 0.005 && let Some(pu) = pulse_u {
                 let u_lo = (pu - tail_len).max(0.0);
                 let u_hi = (pu + head_len).min(1.0);
                 let p_start = entry.pool_range.start;
@@ -857,7 +878,7 @@ impl WireGeometryCache {
                         || (seg.u_range[1] >= u_lo && seg.u_range[0] <= u_hi);
                     if overlaps_orb {
                         let mut orb_seg = *seg;
-                        orb_seg.pulse_params = [pu, 1.0];
+                        orb_seg.pulse_params = [pu, glow_strength];
                         orb_seg.flags |= WIRE_FLAG_ORB_LAYER;
                         // Slightly closer depth so orb glows cleanly above wire core.
                         orb_seg.width_z[1] = (orb_seg.width_z[1] - 0.002).max(0.49);
@@ -874,6 +895,7 @@ impl WireGeometryCache {
         self.stats.visible_wires = visible_wires;
         self.stats.culled_wires = total_wires.saturating_sub(visible_wires);
         self.stats.core_segments = active_visible_segments;
+        self.stats.unculled_core_segments = unculled_core_segments;
         self.stats.orb_segments = self.orb_segments.len();
         self.stats.estimated_overdraw = total_obb_area_world / vp_area;
     }

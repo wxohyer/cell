@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 
 use math::{Color32, Vec2};
+use serde::{Deserialize, Serialize};
 
 use crate::camera::GraphCamera;
 use crate::delegate::{ConnectDecision, GraphCommand, GraphHostDelegate};
@@ -23,7 +24,8 @@ pub const DEFAULT_RETICLE_OFFSET_PX: f32 = 56.0;
 pub const DEFAULT_MAGNETIC_SNAP_RADIUS_PX: f32 = 42.0;
 
 /// Configuration for tablet anti-occlusion wire connection aids.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TabletTouchConfig {
     /// Vertical offset in logical pixels applied upward (`-Y`) during touch wire drag.
     pub reticle_offset_px: f32,

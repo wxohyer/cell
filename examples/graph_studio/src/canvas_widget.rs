@@ -11,7 +11,7 @@ use eui::{
     WidgetId, WidgetInvalidation, WidgetPolicy, WidgetSemantics, WidgetSurface,
 };
 use graph_canvas::{
-    ConnectDecision, FloatingPinBubble, GraphLabelKind, PinKey, PortPickerPopup,
+    ConnectDecision, FloatingPinBubble, GraphLabelKind, NodeHeaderStyle, PinKey, PortPickerPopup,
     ProjectedGraphLabel, ZoomTextTrackMode, wire_span_control_points,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
@@ -24,6 +24,41 @@ pub struct NodeHeaderOverlay {
     pub corner_radius: f32,
     pub color: Color32,
     pub opacity: f32,
+    pub style: NodeHeaderStyle,
+}
+
+/// Visual indicator for active [`graph_canvas::PinFieldFeedback`] attraction or repulsion.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PinFieldOverlay {
+    pub screen_pos: Vec2,
+    pub radius_px: f32,
+    pub is_repulsion: bool,
+    pub intensity: f32,
+    pub color: Color32,
+}
+
+/// One clickable node template inside [`NodeCreatePopup`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct NodeCreateTemplate {
+    pub title: String,
+    pub category: String,
+    pub color: Color32,
+}
+
+/// Popup opened when dragging a wire tip onto empty canvas space.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NodeCreatePopup {
+    pub screen_pos: Vec2,
+    pub world_pos: Vec2,
+    pub source_pin: Option<PinKey>,
+    pub templates: Vec<NodeCreateTemplate>,
+}
+
+/// Hit-testable button rect emitted for [`NodeCreatePopup`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct NodeCreateButtonHit {
+    pub template_idx: usize,
+    pub rect_local: Rect,
 }
 
 /// Diagnostic badge pill attached to a node or wire (e.g. `DIAG-ERR` / `frame.pc FAULT`).
@@ -69,7 +104,15 @@ pub struct StudioCanvasOverlay {
     pub node_headers: Vec<NodeHeaderOverlay>,
     pub labels: Vec<ProjectedGraphLabel>,
     pub diagnostics: Vec<DiagnosticBadgeOverlay>,
+    /// Optional rotated OBB wireframe hulls for visible wire segments (screen-local).
+    pub obb_wireframes: Vec<[Vec2; 4]>,
     pub wire_preview: Option<WirePreviewOverlay>,
+    /// Active Shift-drag marquee box selection rect (viewport-local screen px).
+    pub marquee_rect: Option<Rect>,
+    /// Active pin distance-field attraction / repulsion visual cue.
+    pub pin_field: Option<PinFieldOverlay>,
+    /// Drop-on-empty-canvas quick node creation popup.
+    pub node_create_popup: Option<NodeCreatePopup>,
     /// Tablet drag finger position & `56px` offset crosshair reticle (viewport-local screen px).
     pub tablet_finger_and_reticle: Option<(Vec2, Vec2)>,
     /// Tablet `42px` magnetic snap ring `(center_local, radius_px)`.
@@ -78,10 +121,41 @@ pub struct StudioCanvasOverlay {
     pub port_picker: Option<PortPickerPopup>,
     pub text_compare: Option<TextCompareOverlay>,
     pub page_banner: Option<String>,
+    /// Compact corner telemetry HUD rendered at bottom-right of canvas.
+    pub corner_hud: Option<String>,
     pub gpu_error: Option<String>,
 }
 
 impl StudioCanvasOverlay {
+    /// Computes clickable viewport-local button rectangles for [`NodeCreatePopup`].
+    pub fn node_create_buttons(&self, viewport_size: Vec2) -> Vec<NodeCreateButtonHit> {
+        let Some(popup) = &self.node_create_popup else {
+            return Vec::new();
+        };
+        let popup_w = 216.0_f32;
+        let row_h = 30.0_f32;
+        let header_h = 28.0_f32;
+        let total_h = header_h + popup.templates.len() as f32 * (row_h + 5.0) + 10.0;
+        let origin = Vec2::new(
+            popup.screen_pos.x.clamp(12.0, (viewport_size.x - popup_w - 12.0).max(12.0)),
+            popup.screen_pos.y.clamp(12.0, (viewport_size.y - total_h - 12.0).max(12.0)),
+        );
+        popup
+            .templates
+            .iter()
+            .enumerate()
+            .map(|(idx, _)| {
+                let y = origin.y + header_h + 4.0 + idx as f32 * (row_h + 5.0);
+                NodeCreateButtonHit {
+                    template_idx: idx,
+                    rect_local: Rect::from_min_max(
+                        Vec2::new(origin.x + 8.0, y),
+                        Vec2::new(origin.x + popup_w - 8.0, y + row_h),
+                    ),
+                }
+            })
+            .collect()
+    }
     /// Computes clickable viewport-local button rectangles for the active [`PortPickerPopup`].
     pub fn port_picker_buttons(&self, viewport_size: Vec2) -> Vec<PortPickerButtonHit> {
         let Some(popup) = &self.port_picker else {
@@ -199,7 +273,7 @@ impl StudioCanvasWidget {
     fn paint_text_compare_card(&self, renderer: &mut Renderer, cmp: &TextCompareOverlay) {
         let card_w = 560.0_f32.min((self.bounds.size().x - 32.0).max(260.0));
         let card_h = 188.0_f32;
-        let min = Vec2::new(self.bounds.max.x - card_w - 16.0, self.bounds.min.y + 16.0);
+        let min = Vec2::new(self.bounds.max.x - card_w - 16.0, self.bounds.min.y + 46.0);
         let rect = Rect::from_min_max(min, min + Vec2::new(card_w, card_h));
 
         let (bg, border, title_col, sub_col, divider_col) = if cmp.dark_theme {
@@ -411,20 +485,67 @@ impl Widget for StudioCanvasWidget {
 
         let origin = self.bounds.min;
 
-        // 2. Crisp node header color bars (aligned to GPU node top edges).
+        // 2. Crisp node header color bars (aligned to GPU node top edges & NodeHeaderStyle).
         for hdr in &self.overlay.node_headers {
             let rect = Rect::from_min_max(origin + hdr.screen_rect.min, origin + hdr.screen_rect.max);
-            let fill = Self::color_with_opacity(hdr.color, hdr.opacity);
             let r = hdr.corner_radius;
-            if r < 2.5 || rect.size().y < 6.0 {
-                renderer.draw_rect(rect, Some(fill), None);
-            } else {
-                renderer.draw_rounded_rect(
-                    rect,
-                    CornerRadii::new(r, r, 2.0, 2.0),
-                    Some(fill),
-                    None,
-                );
+            match hdr.style {
+                NodeHeaderStyle::ColorBar => {
+                    let fill = Self::color_with_opacity(hdr.color, hdr.opacity);
+                    if r < 2.5 || rect.size().y < 6.0 {
+                        renderer.draw_rect(rect, Some(fill), None);
+                    } else {
+                        renderer.draw_rounded_rect(
+                            rect,
+                            CornerRadii::new(r, r, 2.0, 2.0),
+                            Some(fill),
+                            None,
+                        );
+                    }
+                }
+                NodeHeaderStyle::Flat => {
+                    let subtle = Self::color_with_opacity(hdr.color, hdr.opacity * 0.24);
+                    if r < 2.5 || rect.size().y < 6.0 {
+                        renderer.draw_rect(rect, Some(subtle), None);
+                    } else {
+                        renderer.draw_rounded_rect(
+                            rect,
+                            CornerRadii::new(r, r, 2.0, 2.0),
+                            Some(subtle),
+                            None,
+                        );
+                    }
+                }
+                NodeHeaderStyle::Divider => {
+                    let line_y = rect.max.y;
+                    let line_col = Self::color_with_opacity(hdr.color, hdr.opacity * 0.9);
+                    renderer.draw_polyline(
+                        &[Vec2::new(rect.min.x + 6.0, line_y), Vec2::new(rect.max.x - 6.0, line_y)],
+                        StrokeStyle::new(line_col, 2.0),
+                        false,
+                    );
+                }
+            }
+        }
+
+        // 2b. Optional rotated OBB wireframe overlay (debug inspection of segment culling/packing).
+        if !self.overlay.obb_wireframes.is_empty() {
+            let obb_stroke = StrokeStyle::new(
+                if self.overlay.dark_theme {
+                    Color32::from_rgba_unmultiplied(110, 226, 255, 130)
+                } else {
+                    Color32::from_rgba_unmultiplied(32, 118, 210, 140)
+                },
+                1.0,
+            );
+            for quad in &self.overlay.obb_wireframes {
+                let pts = [
+                    origin + quad[0],
+                    origin + quad[1],
+                    origin + quad[2],
+                    origin + quad[3],
+                ];
+                renderer.draw_polyline(&pts, obb_stroke, true);
             }
         }
 
@@ -481,6 +602,92 @@ impl Widget for StudioCanvasWidget {
                 Color32::from_rgb(246, 84, 88)
             };
             renderer.draw_polyline_aa(&pts, StrokeStyle::new(col, 2.6));
+        }
+
+        // 5b. Pin distance-field attraction / repulsion ring cue.
+        if let Some(pf) = &self.overlay.pin_field {
+            let c = origin + pf.screen_pos;
+            let fill = Self::color_with_opacity(pf.color, (pf.intensity * 0.28).clamp(0.06, 0.35));
+            let stroke = Self::color_with_opacity(pf.color, (0.45 + pf.intensity * 0.55).clamp(0.4, 1.0));
+            renderer.draw_circle(
+                c,
+                pf.radius_px.max(8.0),
+                Some(fill),
+                Some(StrokeStyle::new(stroke, if pf.is_repulsion { 2.0 } else { 1.6 })),
+            );
+        }
+
+        // 5c. Shift-drag marquee box selection rect.
+        if let Some(m) = self.overlay.marquee_rect {
+            let mr = Rect::from_min_max(origin + m.min, origin + m.max);
+            renderer.draw_rounded_rect(
+                mr,
+                CornerRadii::uniform(4.0),
+                Some(Color32::from_rgba_unmultiplied(64, 152, 255, 36)),
+                Some(StrokeStyle::new(Color32::from_rgba_unmultiplied(92, 184, 255, 220), 1.3)),
+            );
+        }
+
+        // 5d. Drop-on-empty-canvas quick node creation popup.
+        if let Some(popup) = &self.overlay.node_create_popup {
+            let buttons = self.overlay.node_create_buttons(self.bounds.size());
+            if !buttons.is_empty() {
+                let first = buttons[0].rect_local;
+                let last = buttons[buttons.len() - 1].rect_local;
+                let card = Rect::from_min_max(
+                    origin + Vec2::new(first.min.x - 8.0, first.min.y - 32.0),
+                    origin + Vec2::new(first.max.x + 8.0, last.max.y + 8.0),
+                );
+                let (bg, fg) = if self.overlay.dark_theme {
+                    (
+                        Color32::from_rgba_unmultiplied(22, 28, 38, 245),
+                        Color32::from_rgb(236, 242, 252),
+                    )
+                } else {
+                    (
+                        Color32::from_rgba_unmultiplied(252, 253, 255, 248),
+                        Color32::from_rgb(22, 28, 38),
+                    )
+                };
+                renderer.draw_rounded_rect(
+                    card,
+                    CornerRadii::uniform(10.0),
+                    Some(bg),
+                    Some(StrokeStyle::new(Color32::from_rgb(92, 184, 255), 1.4)),
+                );
+                renderer.draw_text(
+                    card.min + Vec2::new(10.0, 8.0),
+                    "Create Node Here:",
+                    fg,
+                    11.5,
+                    Some(card.size().x - 20.0),
+                );
+                for (btn, tmpl) in buttons.iter().zip(popup.templates.iter()) {
+                    let r = Rect::from_min_max(
+                        origin + btn.rect_local.min,
+                        origin + btn.rect_local.max,
+                    );
+                    let fill = Color32::from_rgba_unmultiplied(
+                        tmpl.color.r(),
+                        tmpl.color.g(),
+                        tmpl.color.b(),
+                        42,
+                    );
+                    renderer.draw_rounded_rect(
+                        r,
+                        CornerRadii::uniform(6.0),
+                        Some(fill),
+                        Some(StrokeStyle::new(tmpl.color, 1.1)),
+                    );
+                    renderer.draw_text(
+                        r.min + Vec2::new(10.0, 7.0),
+                        &format!("+ {} ({})", tmpl.title, tmpl.category),
+                        fg,
+                        11.5,
+                        Some(r.size().x - 16.0),
+                    );
+                }
+            }
         }
 
         // 6. Tablet anti-occlusion overlays: 42px magnetic snap ring, 56px offset crosshair reticle, pin bubble.
@@ -562,6 +769,26 @@ impl Widget for StudioCanvasWidget {
             };
             renderer.draw_rounded_rect(rect, CornerRadii::uniform(6.0), Some(bg), None);
             renderer.draw_text(b_min + Vec2::new(12.0, 6.0), banner, fg, 11.5, Some(bw - 20.0));
+        }
+
+        // 9b. Compact corner HUD badge (bottom-right of canvas: FPS, Zoom, Segs, VRAM, Dirty).
+        if let Some(hud) = &self.overlay.corner_hud {
+            let hw = (hud.chars().count() as f32 * 6.5 + 22.0).min(self.bounds.size().x - 28.0);
+            let h_min = Vec2::new(self.bounds.max.x - hw - 12.0, self.bounds.max.y - 34.0);
+            let rect = Rect::from_min_max(h_min, h_min + Vec2::new(hw, 24.0));
+            let (bg, fg) = if self.overlay.dark_theme {
+                (
+                    Color32::from_rgba_unmultiplied(16, 20, 28, 214),
+                    Color32::from_rgb(196, 214, 238),
+                )
+            } else {
+                (
+                    Color32::from_rgba_unmultiplied(250, 252, 255, 228),
+                    Color32::from_rgb(36, 48, 66),
+                )
+            };
+            renderer.draw_rounded_rect(rect, CornerRadii::uniform(6.0), Some(bg), None);
+            renderer.draw_text(h_min + Vec2::new(10.0, 5.5), hud, fg, 10.8, Some(hw - 16.0));
         }
 
         // 10. Non-silent GPU error banner if encode ever fails.

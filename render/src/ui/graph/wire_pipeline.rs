@@ -42,6 +42,7 @@ pub struct GraphWirePipeline {
     core_buffer: wgpu::Buffer,
     core_capacity: usize,
     core_count: u32,
+    core_uploaded_once: bool,
     core_bind_group: wgpu::BindGroup,
     orb_buffer: wgpu::Buffer,
     orb_capacity: usize,
@@ -291,6 +292,7 @@ impl GraphWirePipeline {
             core_buffer,
             core_capacity,
             core_count: 0,
+            core_uploaded_once: false,
             core_bind_group,
             orb_buffer,
             orb_capacity,
@@ -359,8 +361,11 @@ impl GraphWirePipeline {
         }
 
         if !core_segments.is_empty() {
+            let must_full_upload = reallocated_core
+                || !self.core_uploaded_once
+                || core_segments.len() != self.core_count as usize;
             match dirty_core_ranges {
-                Some(ranges) if !reallocated_core => {
+                Some(ranges) if !must_full_upload => {
                     for range in ranges {
                         let start = range.start.min(core_segments.len());
                         let end = range.end.min(core_segments.len());
@@ -381,6 +386,7 @@ impl GraphWirePipeline {
                     stats.dirty_segments = core_segments.len();
                     stats.uploaded_bytes += bytes.len() as u64;
                     stats.full_reupload = true;
+                    self.core_uploaded_once = true;
                 }
             }
         }
@@ -435,6 +441,24 @@ impl GraphWirePipeline {
         }
         if self.orb_count > 0 {
             // Sub-pass B (orb layer): wide quads only for the 2-4 segments covered by active orbs.
+            pass.set_pipeline(&self.pipeline_feather);
+            pass.set_bind_group(0, &self.orb_bind_group, &[]);
+            pass.draw(0..6, 0..self.orb_count);
+            draws += 1;
+        }
+        draws
+    }
+
+    /// Single-pass depth-tested feather draw (skips Sub-pass A core depth write for A/B comparison).
+    pub fn draw_single_pass_depth<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) -> u32 {
+        let mut draws = 0u32;
+        if self.core_count > 0 {
+            pass.set_pipeline(&self.pipeline_feather);
+            pass.set_bind_group(0, &self.core_bind_group, &[]);
+            pass.draw(0..6, 0..self.core_count);
+            draws += 1;
+        }
+        if self.orb_count > 0 {
             pass.set_pipeline(&self.pipeline_feather);
             pass.set_bind_group(0, &self.orb_bind_group, &[]);
             pass.draw(0..6, 0..self.orb_count);

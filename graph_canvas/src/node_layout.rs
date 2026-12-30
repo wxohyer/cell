@@ -16,6 +16,7 @@ use crate::delegate::{SlotWidgetBuilder, SlotWidgetContext};
 use crate::model::{
     GraphCommentView, GraphNodeView, GraphWireView, NodeKey, PinDirection, PinKey,
 };
+use crate::tokens::NodeStyleTokens;
 
 /// Minimum zoom threshold to mount embedded `eui` widgets inside node slots.
 pub const LOD_WIDGET_MIN_ZOOM: f32 = 0.45;
@@ -98,18 +99,47 @@ pub struct NodePinGpuBatch {
 
 /// Maintains `zoom = 1.0` local node/pin geometry so node drags only update `(x, y)`
 /// and emits culled GPU batches + LOD-gated embedded `eui` slot widgets.
-#[derive(Default)]
 pub struct NodeLayoutCache {
     cached: HashMap<NodeKey, CachedNodeGeometry>,
     world_pin_positions: HashMap<PinKey, Vec2>,
     last_revision: Option<u64>,
     layout_rebuilds: u64,
     position_only_updates: u64,
+    node_style: NodeStyleTokens,
+    viewport_culling: bool,
+    lod_widget_min_zoom: f32,
+}
+
+impl Default for NodeLayoutCache {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl NodeLayoutCache {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            cached: HashMap::new(),
+            world_pin_positions: HashMap::new(),
+            last_revision: None,
+            layout_rebuilds: 0,
+            position_only_updates: 0,
+            node_style: NodeStyleTokens::dark(),
+            viewport_culling: true,
+            lod_widget_min_zoom: LOD_WIDGET_MIN_ZOOM,
+        }
+    }
+
+    pub fn set_node_style(&mut self, style: NodeStyleTokens) {
+        self.node_style = style;
+    }
+
+    pub fn set_viewport_culling(&mut self, enabled: bool) {
+        self.viewport_culling = enabled;
+    }
+
+    pub fn set_lod_widget_min_zoom(&mut self, min_zoom: f32) {
+        self.lod_widget_min_zoom = min_zoom.clamp(0.1, 2.0);
     }
 
     /// Revision-gated fast-path variant of [`NodeLayoutCache::sync_nodes`].
@@ -307,7 +337,14 @@ impl NodeLayoutCache {
 
         // 2. Node shells (96B compact via SurfacePipeline) + 32B GraphPinInstance pins + LOD widgets.
         let total = nodes.len().max(1);
-        let allow_widgets = zoom >= LOD_WIDGET_MIN_ZOOM;
+        let allow_widgets = zoom >= self.lod_widget_min_zoom;
+        let ns = self.node_style;
+        let selected_c32 = Color32::from_rgba_unmultiplied(
+            ns.selected_color[0],
+            ns.selected_color[1],
+            ns.selected_color[2],
+            ns.selected_color[3],
+        );
         let ring_color = if dark_theme {
             pack_graph_rgba8(Color32::from_rgba_unmultiplied(18, 22, 29, 255))
         } else {
@@ -316,7 +353,7 @@ impl NodeLayoutCache {
 
         for (i, node) in nodes.iter().enumerate() {
             let world_rect = node.world_rect();
-            if !rect_intersects(world_rect, visible_world) {
+            if self.viewport_culling && !rect_intersects(world_rect, visible_world) {
                 out.culled_nodes += 1;
                 continue;
             }
@@ -338,7 +375,7 @@ impl NodeLayoutCache {
             let stroke_col = if node.has_error {
                 Color32::from_rgb(246, 68, 76)
             } else if node.selected {
-                Color32::from_rgb(255, 204, 77)
+                selected_c32
             } else if is_hovered {
                 Color32::from_rgb(112, 168, 248)
             } else if dark_theme {
@@ -349,26 +386,31 @@ impl NodeLayoutCache {
 
             let mut inst = SurfaceInstance::default();
             inst.rect = [center.x, center.y, half.x.max(2.0), half.y.max(2.0)];
-            inst.corner_radii = [10.0 * zoom; 4];
+            inst.corner_radii = [ns.corner_radius_px.clamp(0.0, 28.0) * zoom; 4];
+            let border_w = ns.border_width_px.clamp(0.5, 4.0);
             inst.shape_cfg = [
-                0.30,
+                ns.squircle_curvature.clamp(0.0, 1.0),
                 if node.selected || node.has_error {
-                    2.0
+                    (border_w * 1.7).clamp(1.5, 5.0)
                 } else {
-                    1.15
+                    border_w
                 },
                 0.0,
                 0.0,
             ];
             inst.fill_color = srgb_norm_arr(body_col);
             inst.stroke_color = srgb_norm_arr(stroke_col);
-            inst.shadow_offset = [0.0, 6.0 * zoom, 14.0 * zoom, 0.34];
+            let sd = ns.shadow_depth.clamp(0.0, 2.5);
+            inst.shadow_offset = [0.0, 6.0 * sd * zoom, 14.0 * sd * zoom, (0.34 * sd).clamp(0.0, 0.72)];
             if node.has_error {
                 inst.outer_glow = [0.96, 0.24, 0.28, 0.45];
-                inst.edge_cfg = [10.0 * zoom, 0.0, 0.0, 0.0];
+                inst.edge_cfg = [10.0 * zoom, ns.inner_highlight.clamp(0.0, 1.0), 0.0, 0.0];
             } else if node.selected {
-                inst.outer_glow = [1.0, 0.78, 0.28, 0.30];
-                inst.edge_cfg = [8.0 * zoom, 0.0, 0.0, 0.0];
+                let sel_arr = srgb_norm_arr(selected_c32);
+                inst.outer_glow = [sel_arr[0], sel_arr[1], sel_arr[2], 0.30];
+                inst.edge_cfg = [8.0 * zoom, ns.inner_highlight.clamp(0.0, 1.0), 0.0, 0.0];
+            } else {
+                inst.edge_cfg = [0.0, ns.inner_highlight.clamp(0.0, 1.0), 0.0, 0.0];
             }
             inst.bg_ambient = if dark_theme {
                 [0.06, 0.08, 0.11, 0.0]

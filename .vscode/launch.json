@@ -111,6 +111,20 @@
             "cwd": "${workspaceFolder}",
         },
         {
+            "name": "Debug executable 'graph_studio'",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": [
+                    "run",
+                    "--bin=graph_studio",
+                    "--package=graph_studio"
+                ]
+            },
+            "args": [],
+            "cwd": "${workspaceFolder}",
+        },
+        {
             "name": "Debug executable 'layout'",
             "type": "lldb",
             "request": "launch",
